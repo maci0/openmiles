@@ -147,15 +147,24 @@ pub const Filter = struct {
 
     /// Detach a sample from this filter, routing it back to the engine endpoint.
     pub fn detachSample(self: *Filter, sample: *root.Sample) void {
-        sample.attached_filter = null;
         if (sample.is_initialized) {
-            _ = ma.ma_node_attach_output_bus(
+            const attach = ma.ma_node_attach_output_bus(
                 @ptrCast(&sample.sound),
                 0,
                 ma.ma_engine_get_endpoint(&self.driver.engine),
                 0,
             );
+            if (attach != ma.MA_SUCCESS) {
+                // Keep the back-reference and tracking entry: the sample
+                // still feeds this filter, so reporting it detached would
+                // free this node out from under a live sound (Sample
+                // removeReverb keeps its node on the same failure) and a
+                // later deinit would re-route it again.
+                log("Filter.detachSample: reattaching the sample to the endpoint failed ({d}: {s}); it stays attached to this filter\n", .{ attach, root.maResultDescription(attach) });
+                return;
+            }
         }
+        sample.attached_filter = null;
         root.removeFirst(&self.attached_samples, sample);
     }
 

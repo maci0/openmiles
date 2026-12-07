@@ -2553,6 +2553,22 @@ test "Sample start on uninitialized resets done flag" {
     try testing.expectEqual(openmiles.SampleStatus.done, sample.status());
 }
 
+test "Sequence start agrees with its reported status" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+
+    const seq = try openmiles.Sequence.init(driver);
+    defer seq.deinit();
+
+    seq.start();
+    if (seq.is_playing.load(.acquire)) {
+        try testing.expectEqual(openmiles.MidiStatus.playing, seq.status());
+    } else {
+        try testing.expect(seq.status() != .playing);
+    }
+}
+
 test "AIL_set/stream_reverb + AIL_quick_set_reverb param roles (level, reflect, decay)" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
@@ -9615,6 +9631,7 @@ test "file callbacks route through the VFS with the correct ABI" {
 var zero_len_open_calls: u32 = 0;
 var zero_len_close_calls: u32 = 0;
 var zero_len_seek_end: i32 = 0;
+var zero_len_seek_set: i32 = 0;
 fn zeroLenOpen(name: [*:0]const u8, handle: *u32) callconv(.winapi) u32 {
     _ = name;
     zero_len_open_calls += 1;
@@ -9627,6 +9644,7 @@ fn zeroLenClose(h: u32) callconv(.winapi) void {
 fn zeroLenSeek(h: u32, offset: i32, typ: u32) callconv(.winapi) i32 {
     _ = h;
     if (typ == openmiles.SEEK_END and offset == 0) return zero_len_seek_end;
+    if (typ == openmiles.SEEK_SET) return zero_len_seek_set;
     return 0;
 }
 
@@ -9648,8 +9666,18 @@ test "AIL_file_size closes the VFS handle when open reports length 0" {
     // returned and the handle is closed exactly once more.
     zero_len_close_calls = 0;
     zero_len_seek_end = 42;
+    zero_len_seek_set = 0;
     try testing.expectEqual(@as(u32, 42), api_file.AIL_file_size("sizeless"));
     try testing.expectEqual(@as(u32, 1), zero_len_close_calls);
+
+    // A rewind that reports failure refuses the size instead of returning a
+    // length whose read would start at end-of-file; the handle still closes.
+    zero_len_close_calls = 0;
+    zero_len_seek_set = -1;
+    try testing.expectEqual(@as(u32, 0), api_file.AIL_file_size("sizeless"));
+    try testing.expectEqual(@as(u32, 1), zero_len_close_calls);
+    try testing.expectEqualStrings("File not found", std.mem.span(api_file.AIL_file_error()));
+    zero_len_seek_set = 0;
 }
 
 test "AIL_mem_alloc_lock_info actually allocates (the real exported allocator)" {

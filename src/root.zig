@@ -574,7 +574,15 @@ fn resolveVfsSize(cbs: FileCallbacks, reported: u32, handle: u32) u32 {
     const seek_fn = cbs.seek orelse return 0;
     const end_pos = seek_fn(handle, 0, SEEK_END);
     if (end_pos <= 0) return 0;
-    _ = seek_fn(handle, 0, SEEK_SET);
+    // Rewinding is the point of the probe: the read that follows starts at
+    // the file offset, so a seek back that reports failure (a negative
+    // position) means the read would start at end-of-file and deliver
+    // nothing. Refusing the size turns that into the callers FileNotFound
+    // instead of a silent zero-byte load logged as success.
+    if (seek_fn(handle, 0, SEEK_SET) < 0) {
+        log("resolveVfsSize: rewinding a {d}-byte VFS file to its start failed; the size is refused and the handle is closed by the caller\n", .{end_pos});
+        return 0;
+    }
     return @intCast(end_pos);
 }
 

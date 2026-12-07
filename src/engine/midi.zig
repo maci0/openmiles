@@ -1315,7 +1315,17 @@ pub const Sequence = struct {
             };
         }
         self.resetToBeginning();
-        _ = ma.ma_sound_start(&self.sound);
+        const start_result = ma.ma_sound_start(&self.sound);
+        if (start_result != ma.MA_SUCCESS) {
+            // Same contract as pause/resume below: a failed start must not be
+            // recorded as playing, or status() reports SEQ_PLAYING for a
+            // silent sequence and the game waits forever for its end callback.
+            log("Sequence.start: ma_sound_start failed ({d}: {s}); the sequence stays stopped\n", .{ start_result, root.maResultDescription(start_result) });
+            self.is_playing.store(false, .release);
+            self.is_done.store(false, .release);
+            self.was_stopped.store(true, .release);
+            return;
+        }
         self.is_playing.store(true, .release);
         self.is_paused = false;
         self.is_done.store(false, .release);

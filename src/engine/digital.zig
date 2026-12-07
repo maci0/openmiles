@@ -1977,10 +1977,17 @@ pub const Sample = struct {
             // (buf[tail].pos = 0) before playing -- it does NOT resume from the
             // current position. Continuing from where a sample was stopped is
             // AIL_resume_sample's role (Sample.resumePlayback).
-            _ = ma.ma_sound_seek_to_pcm_frame(&self.sound, 0);
-
+            const seek_result = ma.ma_sound_seek_to_pcm_frame(&self.sound, 0);
+            if (seek_result != ma.MA_SUCCESS) {
+                log("Sample.start: rewinding to frame 0 failed ({d}: {s}); the sample starts from its current position\n", .{ seek_result, root.maResultDescription(seek_result) });
+            }
             const res = ma.ma_sound_start(&self.sound);
-            log("Sample.start: ma_sound_start returned {d} ({s})\n", .{ res, root.maResultDescription(res) });
+            if (res != ma.MA_SUCCESS) {
+                log("Sample.start: ma_sound_start failed ({d}: {s}); the sample stays silent\n", .{ res, root.maResultDescription(res) });
+                self.is_done.store(true, .release);
+                self.has_played = false;
+                return;
+            }
         }
         fireSampleCallback(&self.sob_callback, self);
     }
@@ -2751,6 +2758,7 @@ pub const Sample3D = struct {
             const start_result = ma.ma_sound_start(&self.sound);
             if (start_result != ma.MA_SUCCESS) {
                 log("Sample3D.start: ma_sound_start failed ({d}: {s}); the sample stays silent\n", .{ start_result, root.maResultDescription(start_result) });
+                self.is_done.store(true, .release);
             }
         }
     }
