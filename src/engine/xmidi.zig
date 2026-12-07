@@ -114,10 +114,14 @@ fn readVlq(data: []const u8, pos: *usize) u32 {
     while (pos.* < data.len) {
         const b = data[pos.*];
         pos.* += 1;
-        result = (result << 7) | (b & 0x7F);
         bytes_read += 1;
+        // Past the fourth byte the value is already saturated at 2^28 - 1,
+        // so later bytes only carry the continuation: consume them without
+        // shifting them in. Stopping at four bytes instead left the fifth
+        // byte to be read as the next status, and the 0x7F it decoded to
+        // ended the whole conversion, dropping every event after it.
+        if (bytes_read <= max_vlq_bytes) result = (result << 7) | (b & 0x7F);
         if (b & 0x80 == 0) break;
-        if (bytes_read >= max_vlq_bytes) break;
     }
     return result;
 }

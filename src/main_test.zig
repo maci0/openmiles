@@ -869,6 +869,31 @@ test "xmidiBareToSmf produces valid SMF with note-on and synthetic note-off" {
     try testing.expectEqualSlices(u8, &[_]u8{ 0xFF, 0x2F, 0x00 }, smf[smf.len - 3 ..]);
 }
 
+test "xmidiBareToSmf survives an over-long VLQ delta without losing the track" {
+    const allocator = testing.allocator;
+    // Delta encoded as a five-byte VLQ (FF FF FF FF 7F): readVlq caps the
+    // VALUE at four bytes, but stopping there leaves the fifth byte to be
+    // read as a status (0x7F), which ends the conversion and drops every
+    // event after it. The note-on must still convert.
+    const evnt_data = [_]u8{ 0xFF, 0xFF, 0xFF, 0xFF, 0x7F, 0x90, 0x3C, 0x64, 0x78 };
+    const xmidi = [_]u8{
+        'F', 'O', 'R', 'M',
+        0x00, 0x00, 0x00, 0x15, // body size = 4 (XMID) + 8 (EVNT hdr) + 9 data
+        'X',  'M',  'I',  'D',
+        'E',  'V',  'N',  'T',
+        0x00, 0x00, 0x00, 0x09,
+    } ++ evnt_data;
+
+    const smf = try openmiles.xmidiBareToSmf(allocator, &xmidi);
+    defer allocator.free(smf);
+
+    var found_note_on = false;
+    for (0..smf.len -| 2) |i| {
+        if (smf[i] == 0x90 and smf[i + 1] == 0x3C and smf[i + 2] == 0x64) found_note_on = true;
+    }
+    try testing.expect(found_note_on);
+}
+
 test "xmidiToSmf with XDIR wrapper produces valid SMF" {
     const allocator = testing.allocator;
     // XDIR-wrapped XMIDI: FORM/XDIR → CAT /XMID → FORM/XMID → EVNT
