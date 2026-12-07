@@ -2,7 +2,9 @@
 """Shared plumbing for the scripts/*.py gates: project root and --version."""
 
 import signal
+import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 # Python ignores SIGPIPE, so a reader closing the pipe (`| head`) surfaces as
@@ -60,3 +62,21 @@ def version_scan(prog: str, root: Path, argv: list[str]) -> int | None:
         print(f"{prog}: --version takes no other arguments", file=sys.stderr)
         return 2
     return None
+
+
+def main_guard(prog: str, main: Callable[[], int], fail_code: int = 1) -> None:
+    """Run `main`, mapping a closed pipe to 141 and an unreadable input to `fail_code`.
+
+    141 is 128 + SIGPIPE; stderr is left alone so nothing is written into a
+    second closed pipe on the way out. SubprocessError covers a bounded
+    subprocess (zig version/compile) timing out or failing to exec --
+    TimeoutExpired is a SubprocessError, not an OSError.
+    """
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        sys.stdout = None  # type: ignore[assignment]
+        sys.exit(141)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f"{prog}: {exc}", file=sys.stderr)
+        sys.exit(fail_code)

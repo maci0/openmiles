@@ -37,7 +37,6 @@ fn dummyTimerCb(_: u32) callconv(.winapi) void {}
 
 const ITERS = 3000;
 
-/// Fill `buf` with `len` random bytes and return the slice.
 fn randBytes(rand: std.Random, buf: []u8, len: usize) []u8 {
     const n = @min(len, buf.len);
     rand.bytes(buf[0..n]);

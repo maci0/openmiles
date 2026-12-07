@@ -34,7 +34,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from gate_common import ROOT, prefix_map_flags, version_scan
+from gate_common import ROOT, main_guard, prefix_map_flags, version_scan
 
 PROG = "check_header.py"
 
@@ -801,21 +801,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except BrokenPipeError:
-        # The reader closed the pipe (`| head`): not a finding and not a
-        # traceback. 141 is 128 + SIGPIPE, the code a shell reports for
-        # a process killed that way; stderr is left alone so nothing is
-        # written into a second closed pipe on the way out.
-        sys.stdout = None  # type: ignore[assignment]
-        sys.exit(141)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        # A file this gate reads is missing or unparsable, or a bounded
-        # subprocess (zig version/compile) timed out or failed to exec: the
-        # invocation was fine, the check could not run. 1, the code the
-        # sibling gates use for the same condition, not a traceback.
-        # TimeoutExpired is a SubprocessError, not an OSError, so naming
-        # only OSError/ValueError let a hung compiler escape as a traceback.
-        print(f"{PROG}: {exc}", file=sys.stderr)
-        sys.exit(1)
+    main_guard(PROG, main)

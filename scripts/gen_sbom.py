@@ -41,7 +41,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from check_vendored import DEPS, read_sums, readme_entries
-from gate_common import ROOT, version_scan
+from gate_common import ROOT, main_guard, version_scan
 
 PROG = "gen_sbom.py"
 SBOM = ROOT / "SBOM.cdx.json"
@@ -696,18 +696,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except BrokenPipeError:
-        # The reader closed the pipe (`| head`): not a finding and not a
-        # traceback. 141 is 128 + SIGPIPE, the code a shell reports for
-        # a process killed that way; stderr is left alone so nothing is
-        # written into a second closed pipe on the way out.
-        sys.stdout = None  # type: ignore[assignment]
-        sys.exit(141)
-    except (OSError, ValueError) as exc:
-        # A file this gate reads is missing or unparsable: the invocation was
-        # fine, the check could not run. 1, the code the sibling gates use for
-        # the same condition, not a traceback.
-        print(f"{PROG}: {exc}", file=sys.stderr)
-        sys.exit(1)
+    main_guard(PROG, main)

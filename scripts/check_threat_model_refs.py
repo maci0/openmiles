@@ -31,7 +31,7 @@ import sys
 from collections import Counter
 from typing import NamedTuple
 
-from gate_common import ROOT, version_scan
+from gate_common import ROOT, main_guard, version_scan
 
 # A source path (has an extension we ship), a line number, and a bare anchor
 # identifier. Ranges are deliberately not accepted: "138-176" cannot be checked
@@ -247,18 +247,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except BrokenPipeError:
-        # The reader closed the pipe (`| head`): not a finding and not a
-        # traceback. 141 is 128 + SIGPIPE, the code a shell reports for
-        # a process killed that way; stderr is left alone so nothing is
-        # written into a second closed pipe on the way out.
-        sys.stdout = None  # type: ignore[assignment]
-        sys.exit(141)
-    except (OSError, ValueError) as exc:
-        # A file this gate reads is missing or unparsable: the invocation was
-        # fine, the check could not run. 1, the code the sibling gates use for
-        # the same condition, not a traceback.
-        print(f"{PROG}: {exc}", file=sys.stderr)
-        sys.exit(1)
+    main_guard(PROG, main)

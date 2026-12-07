@@ -67,7 +67,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from gate_common import ROOT, version_scan
+from gate_common import ROOT, main_guard, version_scan
 
 PROG = "check_test_collection.py"
 EXPECTED_TEST_BINARIES = 2  # test_root.zig + engine_test_root.zig
@@ -292,19 +292,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except BrokenPipeError:
-        # The reader closed the pipe (`| head`): not a finding and not a
-        # traceback. 141 is 128 + SIGPIPE, the code a shell reports for a
-        # process killed that way; stdout is dropped so the interpreter's
-        # exit flush does not raise it again.
-        sys.stdout = None  # type: ignore[assignment]
-        sys.exit(141)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        # A source or binary this gate reads is missing or unparsable, or a
-        # bounded subprocess timed out: the invocation was fine, the check
-        # could not run. 1, not a traceback. TimeoutExpired is a
-        # SubprocessError, not an OSError.
-        print(f"{PROG}: {exc}", file=sys.stderr)
-        sys.exit(1)
+    main_guard(PROG, main)
