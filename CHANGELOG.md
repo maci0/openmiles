@@ -57,6 +57,10 @@ All notable changes to OpenMiles are recorded here. The format follows
 - Plugin names carrying bidi control characters are rejected, the ADPCM
   mix is bounded, and non-finite 3D doppler/rolloff factors are rejected
   at the API boundary instead of propagating NaN/Inf into the mixer.
+- Tracked Miles sound instances are bounded (4096): at the cap the oldest
+  tracked instance is evicted to make room, and a poll through
+  `MilesGetEventSystemState` now reaps instances it expires to COMPLETE
+  in the same pass instead of holding them until the next creation.
 - `make test`, `make test-shipped`, and `make sanitize` fail the run when
   the conditional-skip notes cannot be printed, rather than reporting a
   pass whose skips were never named.
