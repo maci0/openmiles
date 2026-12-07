@@ -45,6 +45,35 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-07
+
+### Fixed
+
+- Bare-pointer DLS and ASI loads are bounded again: `AIL_DLS_load_memory`
+  refuses a streaming-format header (whose sentinel is a bound, not a
+  length) instead of handing it to TinySoundFont as a 16 MiB image size
+  past a shorter caller's buffer, and WAV/ASI decode expansion is capped
+  at the shared file-load bound instead of growing owned memory without
+  limit from a small compressed image.
+- The aarch64 support claim is corrected: a plain `zig build` of the
+  library succeeds on aarch64 hosts (no stdcall export is emitted off
+  x86-Windows); only `zig build test` is blocked there. The parity sweep
+  and test-skip printer no longer interpolate `$TMPDIR` into `mktemp`
+  templates, so a Windows-style `TMPDIR` cannot break them.
+- Stale reaping, test-count, and export-parity claims in the docs are
+  corrected to name the paths that actually free completed Miles
+  instances (`MilesClearEventQueue`, `MilesStopSoundInstances`, the
+  shutdown walk, per-label cap eviction) and the current counts, and
+  threat-model anchors are re-pointed at the lines their symbols moved
+  to (`make lint` passes again).
+
+### Changed
+
+- The pefile requirements file is digest-pinned (`REQUIREMENTS_SHA256` in
+  the `Makefile`, checked before import by `make check-parity-tools`) and
+  the Zig toolchain is inventoried in `SBOM.cdx.json` as an unshipped
+  component. No runtime behaviour change.
+
 ## [0.10.0] - 2026-12-07
 
 ### Fixed
@@ -84,6 +113,19 @@ All notable changes to OpenMiles are recorded here. The format follows
   instances — and their name/label copies — without bound.
 
 ## [0.9.1] - 2026-12-07
+
+### Breaking
+
+- Zig API (`src/api/`): `max_3d_samples` (`src/api/3d.zig`),
+  `max_mix_operations` (`src/api/digital.zig`), `output_speaker_order`
+  (`src/api/v7.zig`), `SPK_MAX_INDEX`/`SPK_X`/`output_speaker_index`
+  (`src/api/v8.zig`), and `MSSGraphPoint` (`src/api/v9.zig`) are no longer
+  exported from their C-ABI modules. The speaker tables now live in
+  `openmiles.speaker` (`src/engine/speaker.zig`, beside the forward map
+  they invert); use `openmiles.speaker.output_speaker_order` /
+  `output_speaker_index` and `openmiles.FalloffGraphPoint` for the graph
+  point type. The remaining constants are internal caps (64, 256) with no
+  replacement. The C ABI export tables are unchanged.
 
 ### Fixed
 
@@ -1670,7 +1712,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/maci0/openmiles/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/maci0/openmiles/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/maci0/openmiles/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/maci0/openmiles/compare/v0.9.0...v0.9.1
