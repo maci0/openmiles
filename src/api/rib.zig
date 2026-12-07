@@ -451,7 +451,7 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
                 return null;
             };
             if (!in_tmp_dir) break;
-            if (std.Io.Dir.createFileAbsolute(io, path, .{ .exclusive = true, .permissions = temp_image_permissions })) |f| {
+            if (openmiles.fs_compat.createFileAbsolute(io, path, .{ .exclusive = true, .permissions = temp_image_permissions })) |f| {
                 created = f;
                 break;
             } else |abs_err| switch (abs_err) {

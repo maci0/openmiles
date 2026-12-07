@@ -428,8 +428,7 @@ pub fn AIL_end_sample_group(dig: ?*DigitalDriver, end_id: i32) callconv(.winapi)
 // MSSGRAPHPOINT: { F32 X, Y, ITX, ITY, OTX, OTY; S32 IType, OType; } — X is the
 // distance, Y the value. The graph's first/last X give the falloff's near/far
 // distance, which we map onto miniaudio's distance attenuation.
-const MSSGraphPoint = openmiles.FalloffGraphPoint;
-fn falloffPtr(graph: ?*anyopaque) ?[*]const MSSGraphPoint {
+fn falloffPtr(graph: ?*anyopaque) ?[*]const openmiles.FalloffGraphPoint {
     return @ptrCast(@alignCast(graph orelse return null));
 }
 pub fn AIL_set_sample_3D_volume_falloff(s_opt: ?*Sample, graph: ?*anyopaque, pointcount: i32) callconv(.winapi) void {
