@@ -688,6 +688,8 @@ def compile_header(zig, tu, out_dir):
             "-Wover-aligned",
             "-Wextra-semi",
             "-Wshift-sign-overflow",
+            "-Wnonnull",
+            "-Wstack-protector",
             "-Wcast-align",
             "-Wcast-qual",
             "-Wdouble-promotion",

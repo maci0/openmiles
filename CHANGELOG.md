@@ -45,6 +45,25 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.12] - 2026-12-07
+
+### Fixed
+
+- The lint gate is green again: a `scripts/check_release_version.py` line
+  the formatter splits now passes `ruff check` and `ruff format --check`,
+  and the post-cut commits carry an entry here instead of sitting under
+  the cut `[0.10.11]` section, so the release-version gate no longer
+  reports the section stale.
+
+### Changed
+
+- Static analysis is stricter where the tree already passed: C compiles
+  carry `-Wnonnull` and `-Wstack-protector` (in `build.zig` and the
+  `scripts/check_header.py` / `scripts/check_examples.py` copies the pin
+  gate holds to it), and `ruff.toml` selects the remaining stable
+  docstring rules (`D100`–`D107`, `D200`–`D215` subset, `D300`, `D407`,
+  `D417`). No source behaviour changes.
+
 ## [0.10.11] - 2026-12-07
 
 ### Fixed
@@ -1928,7 +1947,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.11...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.12...HEAD
+[0.10.12]: https://github.com/maci0/openmiles/compare/v0.10.11...v0.10.12
 [0.10.11]: https://github.com/maci0/openmiles/compare/v0.10.10...v0.10.11
 [0.10.10]: https://github.com/maci0/openmiles/compare/v0.10.9...v0.10.10
 [0.10.9]: https://github.com/maci0/openmiles/compare/v0.10.8...v0.10.9

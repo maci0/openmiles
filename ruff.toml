@@ -49,6 +49,16 @@
 # T203 runs beside T10: a stray `pprint` is a debugger left in a gate whose
 # stdout is the report, and nothing in the tree uses it. T201 stays out with
 # T20 above: printing the report is these scripts' job.
+#
+# The remaining stable D rules run too: D100/D101/D102/D104/D105/D106/D107
+# (every module, class, method, and magic method documented), D200/D201/
+# D202/D204/D206/D207/D208/D210/D211/D212/D214/D215/D300/D407/D417 (blank
+# lines, indentation, quoting, section underlines, and documented
+# parameters). The tree passes every one today; D103/D401 stay out with
+# ANN001/ANN201 above, and D203/D213 stay out as the incompatible halves
+# of D211/D212. DOC stays out: its DOC201/DOC501/DOC402 findings are
+# doc-completeness gaps owned by the docstring pass, not a reason to leave
+# the stable D set half-selected.
 
 line-length = 100
 # The floor the scripts/ gates need, not a guess. Entry, a typing.NamedTuple in
@@ -147,6 +157,28 @@ select = [
     "D416", # missing-section-name-colon
     "D418", # overload-with-docstring
     "D419", # empty-docstring
+    "D100", # undocumented-public-module
+    "D101", # undocumented-public-class
+    "D102", # undocumented-public-method
+    "D104", # undocumented-public-package
+    "D105", # undocumented-magic-method
+    "D106", # undocumented-public-nested-class
+    "D107", # undocumented-public-init
+    "D200", # unnecessary-multiline-docstring
+    "D201", # blank-line-before-function
+    "D202", # blank-line-after-function
+    "D204", # incorrect-blank-line-after-class
+    "D206", # docstring-tab-indentation
+    "D207", # under-indentation
+    "D208", # over-indentation
+    "D210", # surrounding-whitespace
+    "D211", # no-blank-line-before-class
+    "D212", # multi-line-summary-first-line
+    "D214", # overindented-section
+    "D215", # overindented-section-underline
+    "D300", # triple-single-quotes
+    "D407", # missing-dashed-underline-after-section
+    "D417", # undocumented-param
 ]
 # TRY003: every message here names the offending symbol and version, which is
 # the point of the tool; moving them into exception classes would hide it.

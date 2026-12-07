@@ -106,6 +106,8 @@ CFLAGS = [
     "-Wover-aligned",
     "-Wextra-semi",
     "-Wshift-sign-overflow",
+    "-Wnonnull",
+    "-Wstack-protector",
     "-Wcast-align",
     "-Wcast-qual",
     "-Wdouble-promotion",

@@ -135,7 +135,9 @@ def last_tagged_version() -> str | None:
         # A timeout or exec failure is not "no tag": skipping the tagged
         # check would pass a stale .version on an unreadable tree. Caller
         # reports None through its note; record why in the message.
-        print(f"note: git describe failed ({exc}); skipped the tagged-version check", file=sys.stderr)
+        print(
+            f"note: git describe failed ({exc}); skipped the tagged-version check", file=sys.stderr
+        )
         return None
     if out.returncode != 0:
         return None

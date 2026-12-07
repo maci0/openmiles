@@ -200,6 +200,8 @@ const OpenmilesModule = struct {
 // -Wassign-enum for an enum value assigned through the wrong type,
 // -Wconstant-conversion and -Widiomatic-parentheses and -Wbool-conversion
 // for a value folded or grouped in a way that changes it silently,
+// -Wnonnull for passing null where an attribute forbids it and
+// -Wstack-protector for a function with no canary the caller assumes gets one,
 // -Wconditional-uninitialized for maybe-uninitialized reads, -Wnarrowing and
 // -Wint-conversion and -Wfloat-overflow-conversion (not -Wconversion/-
 // Wsign-conversion: vendored miniaudio.h trips those wholesale, so enabling
@@ -267,7 +269,8 @@ const c_flags = [_][]const u8{
     "-Wbool-conversion",           "-Wdocumentation",             "-Wparentheses",         "-Wsign-compare",
     "-Wunreachable-code",          "-Wthread-safety",             "-Wnarrowing",           "-Wint-conversion",
     "-Wfloat-overflow-conversion", "-Wconditional-uninitialized", "-Wenum-compare-switch", "-Winfinite-recursion",
-    "-Wover-aligned",              "-Wextra-semi",                "-Wshift-sign-overflow",
+    "-Wover-aligned",              "-Wextra-semi",                "-Wshift-sign-overflow", "-Wnonnull",
+    "-Wstack-protector",
 };
 // The wider set for translation units with no vendored implementation
 // header: every tests/*.c harness, and (by copy, held to this list by
