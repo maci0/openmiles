@@ -514,6 +514,16 @@ pub fn build(b: *std.Build) void {
             std.debug.print("       run without -Dtest-filter to run the whole suite\n", .{});
             std.process.exit(2);
         }
+        // "a swap whose bank ..." asserts a wall-clock bound that only holds
+        // in ReleaseFast (src/engine/midi.zig) and skips in every other mode.
+        // Asked for by name through the single-test loop it must not pass
+        // with nothing run: refuse here, on the raw zig path every caller
+        // shares, and name the shipped route. An unfiltered run leaves it
+        // out and prints the skip note (scripts/print_test_skips.sh).
+        if (std.mem.indexOf(u8, f, "a swap whose bank") != null and build_optimize != .fast) {
+            std.debug.print("error: 'a swap whose bank...' asserts its wall-clock bound only in the shipped ReleaseFast mode and skips in {s}; run: zig build test -Doptimize=ReleaseFast -Dtest-filter=\"{s}\"\n", .{ @tagName(build_optimize), f });
+            std.process.exit(2);
+        }
     }
     const test_filters: []const []const u8 = if (test_filter) |f| &.{f} else &.{};
 

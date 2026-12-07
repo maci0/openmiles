@@ -1,4 +1,4 @@
-.PHONY: all build test check clean setup-tools check-setup lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected check-test-skips test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom update-sbom cross parity sanitize harnesses help
+.PHONY: all build test check clean setup-tools check-setup lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected check-test-skips check-install-set test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom update-sbom cross parity sanitize harnesses help
 
 # The one toolchain this project builds with. build.zig.zon carries
 # .minimum_zig_version, but that is a floor, not the version the output was
@@ -254,6 +254,22 @@ harnesses: check-toolchain
 # scripts/check_test_collection.py.
 check-tests-collected: check-interpreter
 	$(PYTHON) scripts/check_test_collection.py
+
+# The default install collects by rule (build.zig's installArtifact +
+# installFile), so a new artifact on the default step would ride into
+# every consumer prefix unnoticed: the parity sweep asserts its own
+# Windows set, but nothing asserted the plain native install every
+# contributor and `zig build` consumer gets. Install into a fresh
+# prefix and compare the whole set with the declared deliverables
+# (libmss32.so + include/mss.h native). A name-pattern check would let
+# other additions through.
+check-install-set: check-toolchain
+	@prefix=$$(mktemp -d); trap 'rm -rf "$$prefix"' EXIT; \
+	zig build --prefix "$$prefix" >/dev/null 2>&1 || { echo "error: native install build failed" >&2; exit 1; }; \
+	installed=$$(find "$$prefix" -type f | sed "s|^$$prefix/||" | LC_ALL=C sort); \
+	want=$$(printf 'include/mss.h\nlib/libmss32.so\n'); \
+	if [ "$$installed" != "$$want" ]; then echo "error: native install set mismatch (expected: include/mss.h, lib/libmss32.so)" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; fi; \
+	echo "native install set exact: include/mss.h, lib/libmss32.so"
 
 # Every gate under scripts/ needs an interpreter, and $(PYTHON) is resolved
 # when make reads the makefile, so on a machine with neither name the recipe
@@ -642,6 +658,7 @@ help:
 	@echo "  check-yaml          assert yamllint on PATH is the pinned version, then lint .github"
 	@echo "  check-tests-collected  assert every test a source declares ran in a test binary"
 	@echo "  check-test-skips    assert every conditional skip site is named in scripts/print_test_skips.sh"
+	@echo "  check-install-set   assert the plain native install carries exactly libmss32.so + include/mss.h"
 	@echo "  check-interpreter   assert the resolved Python is the pinned PYTHON_VERSION minor"
 	@echo "  check-parity-tools  assert pefile is importable (only make parity needs it)"
 	@echo "  check-pins          assert the zig, uv, ruff, yamllint, shellcheck, and git-floor pins agree across the tree, no workflow repeats one, the C warning set matches c_flags, and the interpreter meets ruff.toml's floor"
