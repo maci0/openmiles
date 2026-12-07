@@ -586,13 +586,34 @@ const Decoder = struct {
         // parseFloat accepts "nan", "-nan", "inf" and "-inf" as valid text, so a
         // step string carrying one decodes to a non-finite value that every
         // later comparison silently fails (NaN != NaN, and @min/@max skip it).
-        // Map a non-finite field to the same 0 an unparsable one gets.
-        const v = std.fmt.parseFloat(f32, self.fieldText()) catch 0;
+        // Map a non-finite field to the same 0 an unparsable one gets, but an
+        // unparsable field must not decode as 0 silently (a ramp to 0s, a
+        // volume of 0, a fade of 0s): flag overflow so nextStep refuses the
+        // step, exactly as a premature NUL in the same field does. Empty
+        // fields (a step written with a gap) keep reading as 0: that is the
+        // SDK's own spelling for a default, not a parse failure.
+        const text = self.fieldText();
+        const v = std.fmt.parseFloat(f32, text) catch |err| blk: {
+            if (text.len == 0) break :blk @as(f32, 0);
+            log("event decoder: float field '{s}' does not parse ({any}); the step is refused\n", .{ text, err });
+            self.overflow = true;
+            break :blk @as(f32, 0);
+        };
+        if (!std.math.isFinite(v)) {
+            log("event decoder: float field '{s}' is non-finite; the step is refused\n", .{text});
+            self.overflow = true;
+        }
         x.* = if (std.math.isFinite(v)) v else 0;
     }
     // A decimal integer field written with "%d" (may be more than one digit).
     fn copyDecimal(self: *Decoder, x: *i32) void {
-        x.* = std.fmt.parseInt(i32, self.fieldText(), 10) catch 0;
+        const text = self.fieldText();
+        x.* = std.fmt.parseInt(i32, text, 10) catch |err| blk: {
+            if (text.len == 0) break :blk @as(i32, 0);
+            log("event decoder: decimal field '{s}' does not parse ({any}); the step is refused\n", .{ text, err });
+            self.overflow = true;
+            break :blk @as(i32, 0);
+        };
     }
     // Split the colon-separated cache/purge sound list into namelist/namecount,
     // mirroring the SDK: reserve `count` pointers in the scratch buffer, copy the
@@ -816,23 +837,24 @@ fn nextStepDepth(event_string: [*:0]const u8, step: *EVENT_STEP_INFO, scratch: [
     return @ptrCast(d.p);
 }
 
-test "a non-finite float field decodes to 0 rather than reaching the step" {
+test "a non-finite or unparsable float field refuses the step instead of decoding as 0" {
     const testing = std.testing;
     var step: EVENT_STEP_INFO = undefined;
     var scratch: [256]u8 align(8) = undefined;
 
     // parseFloat reads "nan" and "inf" as valid text, so a step string can
-    // carry a value that every later comparison silently mishandles.
-    _ = nextStep(":n;l;nan;tg;0;0;0;", &step, &scratch) orelse return error.TestUnexpectedResult;
-    try testing.expect(std.math.isFinite(step.u.ramp.time));
-    try testing.expectEqual(@as(f32, 0), step.u.ramp.time);
+    // carry a value that every later comparison silently mishandles. Refuse
+    // the step (nextStep null) rather than handing the VM a 0s ramp.
+    try testing.expectEqual(@as(?[*:0]const u8, null), nextStep(":n;l;nan;tg;0;0;0;", &step, &scratch));
+    try testing.expectEqual(@as(?[*:0]const u8, null), nextStep(":n;l;-inf;tg;0;0;0;", &step, &scratch));
+    // Text that does not parse at all is the same refusal, not a silent 0.
+    try testing.expectEqual(@as(?[*:0]const u8, null), nextStep(":n;l;soon;tg;0;0;0;", &step, &scratch));
 
-    _ = nextStep(":n;l;-inf;tg;0;0;0;", &step, &scratch) orelse return error.TestUnexpectedResult;
-    try testing.expectEqual(@as(f32, 0), step.u.ramp.time);
-
-    // A finite field is unaffected.
+    // A finite field is unaffected, and an empty (gap) field still reads 0.
     _ = nextStep(":n;l;2.500000;tg;0;0;0;", &step, &scratch) orelse return error.TestUnexpectedResult;
     try testing.expectEqual(@as(f32, 2.5), step.u.ramp.time);
+    _ = nextStep(":n;l;;tg;0;0;0;", &step, &scratch) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(@as(f32, 0), step.u.ramp.time);
 }
 
 test "a hex field decodes the same in upper and lower case" {

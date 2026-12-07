@@ -225,25 +225,35 @@ pub const MidiDriver = struct {
             // still a close under a possibly-live render, the same trade
             // deinit makes for banks still pending at teardown, but never
             // with soundfont_mutex held.
-            var orphaned: std.ArrayListUnmanaged(*tsf.tsf) = .empty;
-            defer orphaned.deinit(self.allocator);
-            for (to_close.items) |sf| {
-                self.pending_closes.append(self.allocator, sf) catch |err| {
-                    log("MidiDriver: cannot requeue a displaced bank for a later close ({any}); it is closed now rather than stranded\n", .{err});
-                    orphaned.append(self.allocator, sf) catch {};
-                };
-            }
-            var stranded_to_close: ?*tsf.tsf = null;
-            if (stranded) |sf| {
-                self.pending_closes.append(self.allocator, sf) catch {
-                    log("MidiDriver: cannot requeue a displaced bank for a later close; it is closed now rather than stranded\n", .{});
-                    stranded_to_close = sf;
-                };
+            // Reserve room for every requeued bank before moving any: both
+            // lists are only mutated under this lock, so appendAssumeCapacity
+            // below cannot fail. The old fallback collected banks whose
+            // requeue append failed into a second list whose own append could
+            // fail too, and that `catch {}` stranded the bank (leaked, never
+            // closed). When the reservation itself fails, close the whole
+            // taken list (plus `stranded`) after the unlock instead: still a
+            // close under a possibly-live render, the same trade deinit
+            // makes, but never with soundfont_mutex held and never stranded.
+            const stranded_count: usize = @intFromBool(stranded != null);
+            const needed = self.pending_closes.items.len +| to_close.items.len +| stranded_count;
+            var close_all = false;
+            self.pending_closes.ensureTotalCapacity(self.allocator, needed) catch |err| {
+                log("MidiDriver: cannot reserve room to requeue {d} displaced bank(s) for a later close ({any}); they are closed now rather than stranded\n", .{ to_close.items.len + stranded_count, err });
+                close_all = true;
+            };
+            if (!close_all) {
+                for (to_close.items) |sf| self.pending_closes.appendAssumeCapacity(sf);
+                if (stranded) |sf| {
+                    self.pending_closes.appendAssumeCapacity(sf);
+                    stranded = null;
+                }
             }
             const kept = self.pending_closes.items.len;
             self.soundfont_mutex.unlock(io);
-            if (stranded_to_close) |sf| tsf.tsf_close(sf);
-            for (orphaned.items) |sf| tsf.tsf_close(sf);
+            if (close_all) {
+                if (stranded) |sf| tsf.tsf_close(sf);
+                for (to_close.items) |sf| tsf.tsf_close(sf);
+            }
             log("MidiDriver: a render still holds a displaced bank after {d} ms; {d} bank(s) stay pending until the next swap\n", .{ swap_wait_budget_ms, kept });
             return;
         }

@@ -514,6 +514,7 @@ pub fn AIL_mem_close(mem: ?*anyopaque, data_out: ?*?*anyopaque, size_out: ?*u32)
             } else {
                 d.* = null;
                 ret = 0; // SDK sets ret=0 when the copy buffer can't be allocated
+                log("AIL_mem_close: cannot allocate {d} bytes for the output copy; the stream closes with no data handed back\n", .{m.len});
             }
         } else {
             d.* = null;
@@ -639,7 +640,13 @@ pub fn AIL_mem_write(mem: ?*anyopaque, src: ?*anyopaque, n: i32) callconv(.winap
         if (new_cap_capped > m.buf.len) {
             if (openmiles.global_allocator.realloc(m.buf, new_cap_capped)) |nb| {
                 m.buf = nb;
-            } else |_| {}
+            } else |err| {
+                // The truncate below flags m.err, but only the caller asking
+                // AIL_mem_error learns the write was short; name the failed
+                // growth here or a partial write reads as an unexplained
+                // short count with no operation or cause in the log.
+                log("AIL_mem_write: cannot grow stream to {d} bytes ({any}); the write truncates at {d} bytes\n", .{ new_cap_capped, err, m.buf.len });
+            }
         }
     }
     const room = if (m.pos < m.buf.len) m.buf.len - m.pos else 0;

@@ -61,6 +61,7 @@ var debug_source: []const u8 = "the build default";
 var log_path_buf: [max_log_path_bytes]u8 = undefined;
 var log_path_len: usize = default_log_name.len;
 var write_error_reported = false;
+var wide_error_reported = false;
 var mutex: std.Io.Mutex = .init;
 
 // The W (UTF-16) entry points, not the A ones: the value of a UTF-8 env var
@@ -317,6 +318,7 @@ pub fn deinit() void {
     @atomicStore(bool, &config_echoed, false, .release);
     @atomicStore(bool, &write_error_reported, false, .release);
     config_line_reported = false;
+    @atomicStore(bool, &wide_error_reported, false, .release);
     // The flag says a run asked for its configuration on stderr, which is a
     // claim about the environment this process has now left. Carrying it into
     // the next init is how a run that exported nothing ends up printing a
@@ -667,15 +669,30 @@ fn emit(out: []const u8) void {
         // left.
         if (wide.toWide(out, &w_buf)) |w| {
             OutputDebugStringW(w.ptr);
-        } else |_| {
+        } else |orig_err| {
+            // The cut prefix is valid UTF-8 by construction, so its conversion
+            // failure is NoSpaceLeft only, and emitting just "\n" would be a
+            // meaningless record. Emit the truncated prefix on every failure
+            // (including an empty cut: the marker alone proves the sink saw
+            // the record) and note the spill once on stderr without
+            // recursing through the logger (emit holds `mutex`).
             const cut = wide.utf8PrefixValid(out, wide_record_units - 2);
-            if (cut.len > 0) {
-                var lossy: [wide_record_units]u8 = undefined;
-                @memcpy(lossy[0..cut.len], cut);
-                lossy[cut.len] = '\n';
-                if (wide.toWide(lossy[0 .. cut.len + 1], &w_buf)) |w| {
-                    OutputDebugStringW(w.ptr);
-                } else |_| {}
+            const marker = "openmiles: log record truncated at first invalid byte for debug stream\n";
+            var lossy: [wide_record_units]u8 = undefined;
+            @memcpy(lossy[0..cut.len], cut);
+            @memcpy(lossy[cut.len..][0..marker.len], marker);
+            const lossy_len = cut.len + marker.len;
+            if (wide.toWide(lossy[0..lossy_len], &w_buf)) |w| {
+                OutputDebugStringW(w.ptr);
+            } else |cut_err| {
+                if (!wide_error_reported) {
+                    wide_error_reported = true;
+                    std.debug.print("openmiles: cannot spell log record for debug stream ({any}, truncated form: {any}); record is file/console-only\n", .{ orig_err, cut_err });
+                }
+            }
+            if (!wide_error_reported) {
+                wide_error_reported = true;
+                std.debug.print("openmiles: log record cut at first invalid byte for debug stream ({any}); full record is in the file sink\n", .{orig_err});
             }
         }
     } else {
