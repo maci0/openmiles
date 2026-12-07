@@ -9753,7 +9753,7 @@ test "a 22050 Hz sound upsampled to a 44100 Hz mix leaves no mirror image, at an
     for (0..40) |k| {
         dg.AIL_set_sample_playback_rate(s, if (k % 2 == 0) 16000 else 30000);
         try testing.expectEqual(openmiles.ma.MA_SUCCESS, openmiles.ma.ma_engine_read_pcm_frames(&drv.engine, &out, 256, &read));
-        for (out[0 .. read * 2]) |v| try testing.expect(std.math.isFinite(v) and @abs(v) < 2.0);
+        for (out[0 .. @as(usize, @intCast(read)) * 2]) |v| try testing.expect(std.math.isFinite(v) and @abs(v) < 2.0);
     }
 }
 
@@ -9856,7 +9856,7 @@ test "the mix is clipped to full scale, hard, as Miles 6 saturates it" {
     try testing.expectEqual(openmiles.ma.MA_SUCCESS, openmiles.ma.ma_engine_read_pcm_frames(&drv.engine, &out, 1024, &read));
     try testing.expectEqual(@as(u64, 1024), read);
     var peak: f32 = 0;
-    for (out[0 .. read * 2]) |v| peak = @max(peak, @abs(v));
+    for (out[0 .. @as(usize, @intCast(read)) * 2]) |v| peak = @max(peak, @abs(v));
     try testing.expectEqual(@as(f32, 1.0), peak);
     // past the resampler's start the whole block sits flat at full scale
     try testing.expectEqual(@as(f32, 1.0), out[out.len - 1]);

@@ -1,7 +1,7 @@
 #include "../deps/windows_stub.h"
 #include <stdio.h>
 #include <stdint.h>
-#include <malloc.h>
+#include <stdlib.h>
 #include "test_utils.h"
 
 #define SMP_PLAYING 4

@@ -39,13 +39,13 @@ const file_type_constants: Parsed = blk: {
     var n: usize = 0;
     var lines = std.mem.splitScalar(u8, header, '\n');
     while (lines.next()) |line| {
-        const trimmed = std.mem.trim(u8, line, " \t");
+        const trimmed = std.mem.trim(u8, line, " \t\r");
         if (!std.mem.startsWith(u8, trimmed, file_type_prefix)) continue;
         const rest = trimmed[file_type_prefix.len..];
         const space = std.mem.indexOfScalar(u8, rest, ' ') orelse continue;
         buf[n] = .{
             .name = rest[0..space],
-            .value = std.fmt.parseInt(i32, std.mem.trim(u8, rest[space..], " \t"), 10) catch continue,
+            .value = std.fmt.parseInt(i32, std.mem.trim(u8, rest[space..], " \t\r"), 10) catch continue,
         };
         n += 1;
     }
@@ -78,11 +78,11 @@ fn headerDefine(comptime name: []const u8) ?i32 {
         const prefix = define_prefix ++ name;
         var lines = std.mem.splitScalar(u8, header, '\n');
         while (lines.next()) |line| {
-            const trimmed = std.mem.trim(u8, line, " \t");
+            const trimmed = std.mem.trim(u8, line, " \t\r");
             if (!std.mem.startsWith(u8, trimmed, prefix)) continue;
-            var rest = std.mem.trim(u8, trimmed[prefix.len..], " \t");
+            var rest = std.mem.trim(u8, trimmed[prefix.len..], " \t\r");
             if (rest.len >= 2 and rest[0] == '(' and rest[rest.len - 1] == ')') {
-                rest = std.mem.trim(u8, rest[1 .. rest.len - 1], " \t");
+                rest = std.mem.trim(u8, rest[1 .. rest.len - 1], " \t\r");
             }
             break :blk std.fmt.parseInt(i32, rest, 10) catch null;
         }
