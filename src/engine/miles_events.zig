@@ -466,6 +466,27 @@ pub fn updateInstances() void {
     for (g_instances.items) |inst| expireInstanceAt(inst, now);
 }
 
+/// Expire PLAYING instances and free the ones already COMPLETE, in one pass.
+/// Caller holds state_mutex. COMPLETE is terminal: MilesCompleteEventQueueProcessing
+/// is the only other reaper, so a game that starts sounds via
+/// MilesStartSoundInstance without completing a queue per frame would
+/// otherwise grow g_instances (and its name/label copies) without bound.
+/// Reaping at creation keeps the list to live instances on that path too.
+pub fn reapCompletedInstances() void {
+    const now = root.getMsCount64();
+    var w: usize = 0;
+    for (g_instances.items) |inst| {
+        expireInstanceAt(inst, now);
+        if (inst.status == STATUS_COMPLETE) {
+            destroyInstance(inst);
+            continue;
+        }
+        g_instances.items[w] = inst;
+        w += 1;
+    }
+    g_instances.shrinkRetainingCapacity(w);
+}
+
 pub fn destroyInstance(inst: *SoundInstance) void {
     root.global_allocator.free(inst.sound_name);
     root.global_allocator.free(inst.labels);
@@ -475,6 +496,7 @@ pub fn destroyInstance(inst: *SoundInstance) void {
 // Create a tracked instance for a start-sound step. soundname is taken up to the
 // first ':'; its duration is resolved from the loaded-bank container.
 pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []const u8, user_buffer: ?*anyopaque, ubl: i32) u64 {
+    reapCompletedInstances();
     enforceLimits(labels_in); // evict to make room under each labelled cap
     const cut = std.mem.indexOfScalar(u8, soundname_full, ':') orelse soundname_full.len;
     const sound = soundname_full[0..cut];
