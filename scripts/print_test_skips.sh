@@ -180,7 +180,7 @@ machine=$(uname -m 2>/dev/null || echo unknown)
 # is narrower than 64 bits.
 # check_test_skips.py fails if the two lists drift apart.
 case "$machine" in
-  x86_64|amd64|i386|i486|i586|i686|x86|aarch64|arm64|armv6l|armv7l|arm|armeb|thumb|thumbeb|riscv64|riscv32|ppc64|powerpc64|ppc64le|powerpc64le|ppc|powerpc|loongarch64|sparc64|sparc)
+  x86_64|amd64|i386|i486|i586|i686|x86|aarch64|arm64|armv6l|armv7l|arm|armhf|armeb|thumb|thumbv7l|thumbeb|riscv64|riscv32|ppc64|powerpc64|ppc64le|powerpc64le|ppc|powerpc|loongarch64|sparc64|sparc)
     ;;
   *)
     echo "note: 'a relative relocation rebases the slot against the load base' skipped: no named RELATIVE relocation for this CPU (x86/x86_64/aarch64/arm/thumb/riscv32/riscv64/powerpc/powerpc64/loongarch64/sparc/sparc64 only)"

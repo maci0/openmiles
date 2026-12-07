@@ -45,6 +45,23 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.9] - 2026-12-07
+
+### Fixed
+
+- Non-finite 3D doppler and rolloff factors are rejected instead of
+  propagating through the spatial gain.
+- Plugin filenames containing bidirectional control characters are
+  rejected, and the ADPCM mix is bounded.
+- SF2 sample extents are bounded before TinySoundFont render, so a
+  crafted soundfont cannot drive reads past its sample chunk.
+- SMF and WAV chunk walks stay aligned on malformed chunks.
+- 32-bit builds compile and plugin loading works on 32-bit targets.
+- The test-skip probe names the 32-bit architectures (`riscv32`, `x86`,
+  `arm`, `powerpc`, `sparc`) that `relative_reloc_type` names, so it no
+  longer claims their relocation tests are skipped.
+- Threat-model `file:line` anchors re-anchored to current lines.
+
 ## [0.10.8] - 2026-12-07
 
 ### Fixed
@@ -1868,7 +1885,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.8...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.9...HEAD
+[0.10.9]: https://github.com/maci0/openmiles/compare/v0.10.8...v0.10.9
 [0.10.8]: https://github.com/maci0/openmiles/compare/v0.10.7...v0.10.8
 [0.10.7]: https://github.com/maci0/openmiles/compare/v0.10.6...v0.10.7
 [0.10.6]: https://github.com/maci0/openmiles/compare/v0.10.5...v0.10.6
