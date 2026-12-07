@@ -188,7 +188,7 @@ def built_test_binaries():
 
 
 def pick_test_binaries():
-    """One binary per root, classified by listing prefix, largest first.
+    """One binary per root, classified by listing prefix, newest first.
 
     Zig names the test binary "test" on POSIX and "test.exe" on Windows;
     the extension check plus os.X_OK (a no-op verdict on Windows) keeps
@@ -202,19 +202,20 @@ def pick_test_binaries():
         and p.name in ("test", "test.exe")
         and os.access(p, os.X_OK)
     ]
-    candidates.sort(key=lambda p: p.stat().st_size, reverse=True)
+    # Newest first. The build that just ran in built_test_binaries rewrites
+    # nothing on a cache hit, but a fresh compile lands in a new cache dir
+    # with the newest mtime; a superseded pair is older. Largest-first was
+    # tried here and picked an 85MB stale binary (ReleaseFast build) over
+    # the current 54MB Debug pair, reporting its newest tests MISSING.
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     # Classify without running: a test binary carries the fully-qualified
     # names of its tests as strings (the runner prints them), so one byte
     # search per candidate picks the pair. Running every cached candidate
     # instead re-ran the suite once per superseded build in the cache --
     # 85 distinct sizes here, each run seconds to ~11s -- which made this
-    # gate slower the longer the cache lived. The largest binary carrying
-    # a root's marker wins: a cache hit rewrites nothing, and a stale
-    # larger build could only outrank a shrunk current one, in which case
-    # the current tests are a subset of the picked binary's and the
-    # declared-vs-collected comparison below still runs against it. The
-    # picked pair is still executed by collected_names, so a binary whose
-    # embedded names print nothing fails there, not here.
+    # gate slower the longer the cache lived. The picked pair is still
+    # executed by collected_names, so a binary whose embedded names print
+    # nothing fails there, not here.
     markers = (b"main_test.test.", b"engine.digital.test.")
     picked: list[Path] = []
     picked_markers: set[bytes] = set()
@@ -271,7 +272,7 @@ def main(argv=None):
     # Collected names are fully qualified; a declared name matches as the
     # `.test.<name>` suffix (or the whole name, for anonymous tests the
     # runner names by their enclosing decl).
-    def suffixes(full):
+    def suffixes(full: str) -> set[str]:
         # `...test.<declared>` -> the declared string; anything else is
         # itself (an anonymous test the runner names by its decl).
         return {full.split(".test.", 1)[-1]} if ".test." in full else {full}

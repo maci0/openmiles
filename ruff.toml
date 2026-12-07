@@ -6,12 +6,18 @@
 # Enforced by `make lint` (ruff check + ruff format --check); run directly with
 #   ruff check . && ruff format --check .
 #
-# Not selected, and why: T20 (printing the report is the job), ANN001/201/202
-# and D (annotating 60-line scripts and documenting every three-line accessor
-# is a separate pass). COM812/COM819 are ignored below (they fight the
-# formatter over trailing commas, and the formatter wins); every other COM
-# rule is selected. ANN002/ANN003/ANN204/ANN401 are selected (see below). S is selected: the scripts parse vendored C headers and
-# a DLL, which is exactly the untrusted-shape input worth checking, and the
+# Not selected, and why: T20 (printing the report is the job), ANN001/201
+# and D in full (annotating 60-line scripts and documenting every three-line
+# accessor is a separate pass). ANN202/ANN205/ANN206 run: the tree's only
+# private function now carries its `-> set[str]`, and no static or class
+# method lacks a return type. The D400 family runs beside them (first-line
+# punctuated, section headers and blank lines around sections already
+# conform; D420/D421 stay out as preview rules). COM812/COM819
+# are ignored below (they fight the formatter over trailing commas, and the
+# formatter wins); every other COM rule is selected. ANN002/ANN003/ANN204/
+# ANN401 are selected (see below). S is selected: the scripts parse vendored
+# C headers and a DLL, which is exactly the untrusted-shape input worth
+# checking, and the
 # tree passes it. So are BLE, PGH, SLF and T10: a swallowed exception, a bare
 # `# noqa` that silences every rule on the line, a reach into another object's
 # private member, and a leftover breakpoint are all defects a gate should
@@ -114,8 +120,28 @@ select = [
     "COM",  # commas (except COM812/COM819, ignored below)
     "ANN002", # *args annotation
     "ANN003", # **kwargs annotation
+    "ANN202", # private-function return annotation
     "ANN204", # special-method annotation
+    "ANN205", # static-method return annotation
+    "ANN206", # class-method return annotation
     "ANN401", # Any annotation
+    "D400", # missing-trailing-period (first line)
+    "D402", # signature-in-docstring
+    "D403", # first-word-uncapitalized
+    "D404", # docstring-starts-with-this
+    "D405", # non-capitalized-section-name
+    "D406", # missing-new-line-after-section-name
+    "D408", # missing-section-underline-after-name
+    "D409", # mismatched-section-underline-length
+    "D410", # no-blank-line-after-section
+    "D411", # no-blank-line-before-section
+    "D412", # blank-lines-between-header-and-content
+    "D413", # missing-blank-line-after-last-section
+    "D414", # empty-docstring-section
+    "D415", # missing-terminal-punctuation (first line)
+    "D416", # missing-section-name-colon
+    "D418", # overload-with-docstring
+    "D419", # empty-docstring
 ]
 # TRY003: every message here names the offending symbol and version, which is
 # the point of the tool; moving them into exception classes would hide it.
