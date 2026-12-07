@@ -69,8 +69,14 @@ fn enable3D(s: *Sample) void {
 pub fn AIL_set_sample_3D_position(obj: ?*Sample, x: f32, y: f32, z: f32) callconv(.winapi) void {
     const s = obj orelse return;
     enable3D(s);
-    s.s3d_pos = .{ x, y, z }; // SDK stores S3D.position verbatim (MSS space)
-    if (s.is_initialized) ma.ma_sound_set_position(&s.sound, x, y, -z);
+    // Finite axes store verbatim (MSS space); a non-finite axis keeps the old
+    // coordinate, like the velocity guard below, instead of poisoning the
+    // stored position for every later dead-reckoning step.
+    const px = if (std.math.isFinite(x)) x else s.s3d_pos[0];
+    const py = if (std.math.isFinite(y)) y else s.s3d_pos[1];
+    const pz = if (std.math.isFinite(z)) z else s.s3d_pos[2];
+    s.s3d_pos = .{ px, py, pz };
+    if (s.is_initialized) ma.ma_sound_set_position(&s.sound, px, py, -pz);
 }
 pub fn AIL_set_sample_3D_velocity(obj: ?*Sample, dx: f32, dy: f32, dz: f32, magnitude: f32) callconv(.winapi) void {
     // SDK (m3d.cpp): scale the (unit-ish) direction by magnitude, then defer to
@@ -109,10 +115,15 @@ pub fn AIL_set_sample_3D_cone(obj: ?*Sample, inner_angle: f32, outer_angle: f32,
     // S3D struct is the source of truth (SDK stores DEGS_TO_DIAMS(angle) and
     // outer_volume verbatim; the getter recovers degrees). Keep the raw degrees
     // / gain so the getter round-trips even before the voice is initialized.
-    s.s3d_cone_inner_deg = inner_angle;
-    s.s3d_cone_outer_deg = outer_angle;
-    s.s3d_cone_outer_vol = outer_volume_level;
-    if (s.is_initialized) ma.ma_sound_set_cone(&s.sound, inner_angle * openmiles.deg2rad, outer_angle * openmiles.deg2rad, openmiles.clampUnit(outer_volume_level));
+    // A non-finite angle/gain has no cone; keep the previous value per axis
+    // rather than storing NaN the getter would hand back forever.
+    const ia = if (std.math.isFinite(inner_angle)) inner_angle else s.s3d_cone_inner_deg;
+    const oa = if (std.math.isFinite(outer_angle)) outer_angle else s.s3d_cone_outer_deg;
+    const ov = if (std.math.isFinite(outer_volume_level)) outer_volume_level else s.s3d_cone_outer_vol;
+    s.s3d_cone_inner_deg = ia;
+    s.s3d_cone_outer_deg = oa;
+    s.s3d_cone_outer_vol = ov;
+    if (s.is_initialized) ma.ma_sound_set_cone(&s.sound, ia * openmiles.deg2rad, oa * openmiles.deg2rad, openmiles.clampUnit(ov));
 }
 pub fn AIL_set_sample_3D_distances(obj: ?*Sample, max_dist: f32, min_dist: f32, auto_3D_wet_atten: i32) callconv(.winapi) void {
     const s = obj orelse return;

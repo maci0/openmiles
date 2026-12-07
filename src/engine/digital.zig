@@ -54,11 +54,19 @@ fn finiteOrZero(v: f32) f32 {
 /// Normalize a 3-vector in place, matching MSS RAD_vector_normalize (m3d.cpp):
 /// a vector shorter than 1e-4 is left unchanged (avoids divide-by-zero).
 fn normalize3(v: *[3]f32) void {
-    const len = @sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    // Widen to f64 first: squaring 1.5e38 overflows f32 to Inf, and Inf/Inf
+    // then zeroed a valid direction. Non-finite components have no
+    // direction at all, so they collapse to the zero vector (left unchanged by
+    // the epsilon guard below, like a sub-epsilon input).
+    for (v) |*c| c.* = finiteOrZero(c.*);
+    const x: f64 = v[0];
+    const y: f64 = v[1];
+    const z: f64 = v[2];
+    const len = @sqrt(x * x + y * y + z * z);
     if (len > root.mss_epsilon) {
-        v[0] /= len;
-        v[1] /= len;
-        v[2] /= len;
+        v[0] = @floatCast(x / len);
+        v[1] = @floatCast(y / len);
+        v[2] = @floatCast(z / len);
     }
 }
 
@@ -945,6 +953,9 @@ pub const DigitalDriver = struct {
 
     pub fn setMasterVolume(self: *DigitalDriver, volume: f32) void {
         log("DigitalDriver.setMasterVolume: f32={d}\n", .{volume});
+        // A non-finite master volume would silence (or blast) every voice for
+        // the driver's life; keep the current volume instead.
+        if (!std.math.isFinite(volume)) return;
         _ = ma.ma_engine_set_volume(&self.engine, volume);
     }
 
@@ -1012,7 +1023,7 @@ pub const DigitalDriver = struct {
 
     // Z is negated on the miniaudio boundary; see Sample3D.setPosition.
     pub fn setListenerPosition(self: *DigitalDriver, x: f32, y: f32, z: f32) void {
-        ma.ma_engine_listener_set_position(&self.engine, 0, x, y, -z);
+        ma.ma_engine_listener_set_position(&self.engine, 0, finiteOrZero(x), finiteOrZero(y), -finiteOrZero(z));
     }
 
     pub fn setListenerVelocity(self: *DigitalDriver, x: f32, y: f32, z: f32) void {
@@ -2765,11 +2776,13 @@ pub const Sample3D = struct {
     // and the listener getters) so the spatializer reproduces MSS geometry,
     // while stored values and getters stay in MSS space.
     pub fn setPosition(self: *Sample3D, x: f32, y: f32, z: f32) void {
-        self.pos_x = x;
-        self.pos_y = y;
-        self.pos_z = z;
+        // Like setVelocity: a non-finite axis would stick in the stored
+        // position and poison every later dead-reckoning step. Zero it.
+        self.pos_x = finiteOrZero(x);
+        self.pos_y = finiteOrZero(y);
+        self.pos_z = finiteOrZero(z);
         if (self.is_initialized) {
-            ma.ma_sound_set_position(&self.sound, x, y, -z);
+            ma.ma_sound_set_position(&self.sound, self.pos_x, self.pos_y, -self.pos_z);
         }
     }
 

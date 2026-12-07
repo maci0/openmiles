@@ -9941,3 +9941,45 @@ test "mixDispatch clips using the cached engine channel count" {
     try testing.expectEqual(@as(f32, 2.0), block[2]);
     try testing.expectEqual(@as(f32, -2.0), block[3]);
 }
+
+test "non-finite rate_factor is ignored, like factor <= 0" {
+    const s = try loadedSample(testing.allocator, 64, 1, 8000);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+    dg.AIL_set_sample_playback_rate(s, 4000);
+    api_v8.AIL_set_sample_playback_rate_factor(s, 2.0);
+    try testing.expectEqual(@as(f32, 2.0), api_v8.AIL_sample_playback_rate_factor(s));
+    api_v8.AIL_set_sample_playback_rate_factor(s, std.math.nan(f32));
+    try testing.expectEqual(@as(f32, 2.0), api_v8.AIL_sample_playback_rate_factor(s));
+    api_v8.AIL_set_sample_playback_rate_factor(s, std.math.inf(f32));
+    try testing.expectEqual(@as(f32, 2.0), api_v8.AIL_sample_playback_rate_factor(s));
+    try testing.expect(@abs(openmiles.ma.ma_sound_get_pitch(&s.sound) - 1.0) < 0.001);
+}
+
+test "non-finite positions and master volume do not stick" {
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const s3d = try openmiles.Sample3D.init(drv);
+    defer s3d.deinit();
+    s3d.setPosition(1.0, 2.0, 3.0);
+    s3d.setPosition(std.math.nan(f32), std.math.inf(f32), 3.0);
+    try testing.expectEqual(@as(f32, 0.0), s3d.pos_x);
+    try testing.expectEqual(@as(f32, 0.0), s3d.pos_y);
+    try testing.expectEqual(@as(f32, 3.0), s3d.pos_z);
+    drv.setMasterVolume(0.5);
+    drv.setMasterVolume(std.math.nan(f32));
+    try testing.expect(drv.getMasterVolume() > 0.49 and drv.getMasterVolume() < 0.51);
+    drv.setMasterVolume(std.math.inf(f32));
+    try testing.expect(drv.getMasterVolume() > 0.49 and drv.getMasterVolume() < 0.51);
+}
+
+test "orientation normalize handles huge components without collapse" {
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    api_3d.AIL_set_listener_3D_orientation(drv, 1.5e38, 2.0e38, 0.0, 0.0, 1.0, 0.0);
+    const dir = drv.getListenerDirection();
+    try testing.expect(std.math.isFinite(dir.x) and std.math.isFinite(dir.y) and std.math.isFinite(dir.z));
+    try testing.expect(@abs(dir.x - 0.6) < 0.001);
+    try testing.expect(@abs(dir.y - 0.8) < 0.001);
+}
