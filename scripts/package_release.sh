@@ -157,6 +157,22 @@ command -v zip >/dev/null 2>&1 || {
   exit 1
 }
 
+# zip writes the archive bytes, so its version is part of the reproducibility
+# claim: a different Info-ZIP build can compress the same staged entries to
+# different bytes, and the repackaging check would then fail on the tool
+# rather than the tree. ZIP_VERSION in the Makefile is the pin, read here
+# rather than repeated, so a bump lands in one place; `make check-pins`
+# holds it there. `zip -v` prints "This is Zip 3.0 (July 5th 2008)...", so
+# the version is the field after "Zip" on that line.
+zip_version=$(sed -n 's/^ZIP_VERSION := //p' Makefile)
+[ -n "$zip_version" ] || { echo "error: no ZIP_VERSION in the Makefile" >&2; exit 1; }
+have_zip=$(zip -v 2>/dev/null | sed -n 's/^This is Zip \([^ ]*\).*/\1/p' | head -1)
+[ -n "$have_zip" ] || { echo "error: could not read zip version from 'zip -v'" >&2; exit 1; }
+[ "$have_zip" = "$zip_version" ] || {
+  echo "error: zip $zip_version required, found $have_zip (see ZIP_VERSION in the Makefile)" >&2
+  exit 1
+}
+
 # Digests. `sha256sum` is GNU coreutils; the BSD/macOS spelling is
 # `shasum -a 256`, and both write the same "<digest>  <name>" line `sha256sum -c`
 # reads. Probe the capability rather than the OS name, and name the tool that is

@@ -2,7 +2,7 @@
 
 ## Setup
 
-Seven tools, all version-pinned in the tree:
+Eight tools, all version-pinned in the tree:
 
 | Tool | Version | Declared in | Install (any equivalent works) |
 |------|---------|-------------|---------------------------------|
@@ -13,6 +13,7 @@ Seven tools, all version-pinned in the tree:
 | shellcheck | 0.9.0 | `SHELLCHECK_VERSION` in the `Makefile` | pinned binary download in `.github/workflows/ci.yml` (a package-manager build at any other version is refused by `make lint`) |
 | objdump | 2.42 | `OBJDUMP_VERSION` in the `Makefile` | binutils 2.42 (`release.yml` refuses any other version when it smoke-tests the shipped DLL) |
 | Python | 3.12 | `PYTHON_VERSION` in the `Makefile` | any 3.12.x named `python3` or `python` on PATH (`make lint` and the `scripts/*.py` gates refuse any other minor) |
+| zip | 3.0 | `ZIP_VERSION` in the `Makefile` | Info-ZIP 3.0 (`scripts/package_release.sh` refuses any other version when it writes the release archive) |
 
 `uv` is only the installer for the two pinned linters (CI brings it in the same
 way), so nothing else in the tree needs it.

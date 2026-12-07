@@ -213,4 +213,3 @@ test "temp image name pattern matches only images this module writes" {
     try testing.expect(!rib.isTempImageName("xom_asi_0123456789abcdef.dll"));
     try testing.expect(!rib.isTempImageName("game.dll"));
 }
-

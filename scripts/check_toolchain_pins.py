@@ -84,6 +84,7 @@ PINS = (
     "TOOLS_REQUIREMENTS_SHA256",
     "OBJDUMP_VERSION",
     "PYTHON_VERSION",
+    "ZIP_VERSION",
 )
 
 # scripts/requirements-tools.txt pins ruff and yamllint (and yamllint's
@@ -107,9 +108,10 @@ TOOLS_REQUIREMENTS = ROOT / "scripts" / "requirements-tools.txt"
 # differ from the tree's, and the drift is invisible in the way that matters
 # (CI installs the old tool, the old tool is happy with the old tree).
 DERIVED_PINS = (
-    (CI_YML, PINS[:-2] + PINS[-1:]),
+    (CI_YML, PINS[:-3] + PINS[-2:-1]),
     (RELEASE_YML, PINS),
-)  # ci.yml does not read OBJDUMP_VERSION; both read PYTHON_VERSION
+)  # ci.yml reads neither OBJDUMP_VERSION nor ZIP_VERSION (it never packages
+# or smoke-tests the shipped PE); both read PYTHON_VERSION
 
 # Workflows that build the tree, so each has to take its zig from build.zig.zon
 # rather than repeating it.
@@ -383,6 +385,7 @@ def contributing_problems(floor, pins):
         "yamllint": pins.get("YAMLLINT_VERSION"),
         "shellcheck": pins.get("SHELLCHECK_VERSION"),
         "Python": pins.get("PYTHON_VERSION"),
+        "zip": pins.get("ZIP_VERSION"),
     }
     for tool, want in expected.items():
         m = re.search(rf"^\| {re.escape(tool)} \| ([\d.]+) \|", text, re.MULTILINE)
@@ -539,7 +542,7 @@ def main():
         print(f"{len(problems)} toolchain pin(s) disagree: {', '.join(problems)}")
         print(
             "build.zig.zon pins zig; the Makefile literals pin uv, ruff, yamllint, "
-            "shellcheck with its tarball digest, and objdump."
+            "shellcheck with its tarball digest, objdump, and zip."
         )
         print(
             "ruff.toml pins the Python floor; the Makefile pins the exact minor the gates run on."
@@ -550,7 +553,7 @@ def main():
         f"toolchain pins agree: zig {zig}, uv {pins['UV_VERSION']}, "
         f"ruff {pins['RUFF_VERSION']}, yamllint {pins['YAMLLINT_VERSION']}, "
         f"shellcheck {pins['SHELLCHECK_VERSION']}, objdump {pins['OBJDUMP_VERSION']}, "
-        f"python {pins['PYTHON_VERSION']}"
+        f"python {pins['PYTHON_VERSION']}, zip {pins['ZIP_VERSION']}"
     )
     return 0
 

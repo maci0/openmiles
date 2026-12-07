@@ -19,17 +19,21 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
-permissions:
-  contents: write
-  # Attestations for the release assets below: the publisher signs what it
-  # built, so a consumer verifies the archive against this workflow's build
-  # rather than trusting the SHA256SUMS file the same job wrote beside it.
-  id-token: write
-  attestations: write
+# No job inherits a write token by default: the one job below declares the
+# write scopes it publishes with, so a future job that only builds cannot
+# silently gain them from the top level.
+permissions: {}
 
 jobs:
   build:
     name: Build Windows DLL
+    permissions:
+      contents: write
+      # Attestations for the release assets below: the publisher signs what it
+      # built, so a consumer verifies the archive against this workflow's build
+      # rather than trusting the SHA256SUMS file the same job wrote beside it.
+      id-token: write
+      attestations: write
     # Pinned, not ubuntu-latest: a floating runner label drifts the OS and
     # tools under the release build. Bump deliberately, as in ci.yml.
     runs-on: ubuntu-24.04
@@ -394,6 +398,21 @@ jobs:
       # own entry list, so they name exactly the files the archive holds. Those
       # name the entries *inside* the archive, so the script also writes the
       # digest of the archive itself beside it; the release attaches both.
+      # zip writes the archive bytes, so its version is part of the
+      # reproducibility claim below: a different Info-ZIP build can emit
+      # different bytes for the same staged entries. Assert the Makefile
+      # pin here, before the first packaging run, so a runner-image bump
+      # fails named rather than as a cmp mismatch between two runs that
+      # happened to share a tool. package_release.sh asserts the same pin.
+      - name: Verify pinned zip
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^ZIP_VERSION := //p' Makefile)
+          [ -n "$version" ] || { echo "no ZIP_VERSION in the Makefile" >&2; exit 1; }
+          have=$(zip -v 2>/dev/null | sed -n 's/^This is Zip \([^ ]*\).*/\1/p' | head -1)
+          [ -n "$have" ] || { echo "could not read zip version from 'zip -v'" >&2; exit 1; }
+          [ "$have" = "$version" ] || { echo "zip $version required, found $have" >&2; exit 1; }
+
       - name: Package release
         run: ./scripts/package_release.sh "openmiles-${TAG}-win32.zip" release/SHA256SUMS
 
@@ -446,6 +465,25 @@ jobs:
           fi
           head -1 release/NOTES.md
 
+      # Publisher attestation over the archive, signed by this workflow OIDC
+      # identity, before anything is visible. The SHA256SUMS file beside the
+      # archive is written by the same job that built it, so it proves
+      # consistency, not origin; the attestation binds the archive digest to
+      # the tag and the build that produced it, verifiable with
+      # `gh attestation verify`. Attesting after the publish step left a
+      # window where the live release carried no attestation a consumer could
+      # verify, and a failed attestation then stranded that same live
+      # release behind the immutability check above.
+      - name: Attest release archive
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2.4.0
+        with:
+          subject-path: openmiles-${{ env.TAG }}-win32.zip
+
+      # Created as a draft, then published. A direct publish made the
+      # release live before this step could run; as a draft the assets are
+      # already in place when the publish step flips it, and a failed
+      # publish leaves a draft a re-run can still retire, not a live release
+      # whose assets never landed.
       - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3  # v3.0.4
         with:
@@ -460,13 +498,11 @@ jobs:
           # A release published with no assets is a silent failure: the action
           # skips a glob that matched nothing and reports success.
           fail_on_unmatched_files: true
+          draft: true
 
-      # Publisher attestation over the shipped archive, signed by this
-      # workflow OIDC identity. The SHA256SUMS file beside the archive is
-      # written by the same job that built it, so it proves consistency, not
-      # origin; the attestation binds the archive digest to the tag and the
-      # build that produced it, verifiable with gh attestation verify.
-      - name: Attest release archive
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2.4.0
-        with:
-          subject-path: openmiles-${{ env.TAG }}-win32.zip
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release edit "${TAG}" --draft=false

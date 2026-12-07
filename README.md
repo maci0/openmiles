@@ -240,8 +240,9 @@ in it resolves in an unpacked archive, and the third-party inventory
 DLL was built with, read from `build.zig.zon`. The other two records say which
 third-party code the DLL carries and what the vendored headers hash to, but
 neither says what compiled it, so an archive holding only those leaves a rebuild
-with no toolchain to reach for. It needs `zip` on PATH and says so if it is
-missing, and
+with no toolchain to reach for. It needs `zip` 3.0 on PATH (the
+`ZIP_VERSION` pin in the `Makefile`) and says so if it is
+missing or another version, and
 takes the digests for the optional checksum file from `sha256sum` or, where
 that is not the name
 (GNU vs BSD), from `shasum -a 256`. `--help` prints the same usage.
@@ -277,7 +278,9 @@ release would not carry.
 
 Publishing is a tag push: set `.version` in `build.zig.zon`, push `v<version>`,
 and the workflow builds, smoke-tests the DLL, verifies the archive is
-reproducible, and creates the GitHub release. The workflow refuses a tag whose
+reproducible, attests it, and publishes the GitHub release (created as a
+draft, then flipped live, so the attestation is in place before anyone can
+fetch the assets). The workflow refuses a tag whose
 version does not match `build.zig.zon`. A failed run is retried with a manual
 dispatch of the same tag from the Actions tab. Both triggers refuse a tag whose
 release already exists: a published version is not republished, because a

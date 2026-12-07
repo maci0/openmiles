@@ -234,6 +234,16 @@ PYTHON_VERSION := 3.12
 # here; release.yml asserts it before it reads the DLL.
 OBJDUMP_VERSION := 2.42
 
+# zip (Info-ZIP) writes the release archive, so its version is part of what a
+# byte-identical rebuild is compared against: a different compressor can emit
+# different bytes for the same staged entries, and the release workflow's
+# repackaging check would then fail on the tool rather than the tree.
+# scripts/package_release.sh asserts this pin before it stages anything;
+# release.yml asserts it too, before the first packaging run. Zip 3.0 is the
+# long-stable 2008 build every host in the tree's support range ships, so the
+# pin refuses a surprise rather than chasing a newer release.
+ZIP_VERSION := 3.0
+
 # The SHA-256 of the release tarball named by SHELLCHECK_VERSION above
 # (shellcheck-v0.9.0.linux.x86_64.tar.xz, byte-identical across machines and
 # listed independently by Spack and Hermit). Upstream publishes no digest
@@ -251,9 +261,10 @@ SHELLCHECK_SHA256 := 700324c6dd0ebea0117591c6cc9d7350d9c7c5c287acbad7630fa17b1d4
 # RUFF_VERSION/YAMLLINT_VERSION, from the regenerated file.
 TOOLS_REQUIREMENTS_SHA256 := 2bffa084949f512881f886eeb807f219ed179ffc08b72f3d5a681ca13a8f40da
 
-# The Zig pin lives in build.zig.zon and the ruff, yamllint, and uv pins here;
-# ci.yml and release.yml read all five from here rather than repeating them,
-# and check-pins fails a workflow that types one of its own.
+# The Zig pin lives in build.zig.zon and the ruff, yamllint, uv, shellcheck,
+# objdump, and zip pins here; ci.yml and release.yml read them from here
+# rather than repeating them, and check-pins fails a workflow that types one
+# of its own.
 check-pins: check-interpreter
 	$(PYTHON) scripts/check_toolchain_pins.py
 
