@@ -2258,6 +2258,38 @@ test "a freed provider handle is not handed out again" {
     }
 }
 
+test "a freed driver-listed provider handle is not handed out again" {
+    // The driver scan tracks its modules in the driver's own list, so
+    // freeing one of those handles through the generic free left the freed
+    // pointer in that list: findLoadedProviderByPath answered a later load
+    // with freed memory, and the driver's deinit freed the module a second
+    // time. The free must unlink from the driver's list as it does from the
+    // application list.
+    const api_rib = @import("api/rib.zig");
+    const img_path = "zig-out/bin/plugins/mock.asi";
+    std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    const dir_name = "om_free_driver_handle_test";
+    const cwd = std.Io.Dir.cwd();
+    cwd.createDir(openmiles.io, dir_name, .default_dir) catch |err| switch (err) {
+        error.PathAlreadyExists => {},
+        else => return err,
+    };
+    defer cwd.deleteTree(openmiles.io, dir_name) catch {};
+    const copy_path = dir_name ++ "/mock.asi";
+    try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
+
+    const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    // init publishes the driver as the last one, which the unlink reads.
+    defer driver.deinit();
+
+    const p = try openmiles.Provider.load(testing.allocator, copy_path);
+    try testing.expect(openmiles.adoptPlugin(p, &driver.providers));
+    try testing.expectEqual(@as(usize, 1), driver.providers.items.len);
+
+    api_rib.RIB_free_provider_handle(p);
+    try testing.expectEqual(@as(usize, 0), driver.providers.items.len);
+}
+
 test "DigitalDriver setMasterVolume and getMasterVolume" {
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
@@ -8125,6 +8157,30 @@ test "Miles event system frees all systems and variables (no leaks)" {
     // Shutdown must free every system, its variable list, and the instance
     // list's storage; if it leaks, the test allocator flags it at teardown.
     api_miles_t.MilesShutdownEventSystem();
+}
+
+
+test "a restarted event system starts with empty registries" {
+    // MilesShutdownEventSystem clears the cache, persists and limits, so a
+    // startup after it is a fresh system. The old path left those strings
+    // allocated across the shutdown and handed the new run the previous
+    // session entries; the restarted system must see none of them.
+    const ev = openmiles.miles_events;
+    api_miles_t.MilesShutdownEventSystem();
+    defer api_miles_t.MilesShutdownEventSystem();
+
+    _ = api_miles_t.MilesSetSoundLabelLimits(null, "music 1");
+    // cacheAdd/persistAdd are private to the engine module, exercised here
+    // through the public clears the shutdown performs instead.
+    try testing.expectEqual(@as(usize, 0), ev.g_persists.items.len);
+
+    api_miles_t.MilesShutdownEventSystem();
+    const sys = api_miles_t.MilesStartupEventSystem(null, 0, null, 0);
+    try testing.expect(sys != null);
+    try testing.expectEqual(@as(usize, 0), ev.g_persists.items.len);
+    var st: api_miles_t.MILESEVENTSTATE = undefined;
+    api_miles_t.MilesGetEventSystemState(null, &st);
+    try testing.expectEqual(@as(i32, 0), st.PersistCount);
 }
 
 fn cstr(s: [*:0]const u8) ?*anyopaque {

@@ -199,3 +199,18 @@ test "an entry type a module wrote outside the enum is read as a function entry"
         }
     }
 }
+
+test "temp image name pattern matches only images this module writes" {
+    // The orphan sweep deletes by this pattern alone, so a name it accepts
+    // must be exactly "om_asi_" + 16 hex digits + ".dll" and nothing a game
+    // could own.
+    try testing.expect(rib.isTempImageName("om_asi_0123456789abcdef.dll"));
+    try testing.expect(rib.isTempImageName("om_asi_0123456789ABCDEF.dll"));
+    try testing.expect(!rib.isTempImageName("om_asi_0123456789abcde.dll"));
+    try testing.expect(!rib.isTempImageName("om_asi_0123456789abcdef0.dll"));
+    try testing.expect(!rib.isTempImageName("om_asi_0123456789abcdeg.dll"));
+    try testing.expect(!rib.isTempImageName("om_asi_0123456789abcdef.exe"));
+    try testing.expect(!rib.isTempImageName("xom_asi_0123456789abcdef.dll"));
+    try testing.expect(!rib.isTempImageName("game.dll"));
+}
+

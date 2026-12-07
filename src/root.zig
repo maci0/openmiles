@@ -1080,6 +1080,13 @@ pub fn driverProviders() []const *Provider {
 /// providers itself, so it unpublishes them where it stands rather than here.
 pub fn unpublishProvider(p: *Provider) void {
     _ = startup_provider.cmpxchgStrong(p, null, .acq_rel, .acquire);
+    // A module a driver scan loaded lives only in that driver's own list,
+    // which provider_mutex guards (see adoptPlugin), so it leaves there too:
+    // freed while still listed, the driver's deinit frees it a second time
+    // and a rescan is answered with the freed copy instead of loading afresh.
+    // The driver's list is an ownership list, not an enumeration order, so
+    // the swapRemove removeFirst uses is safe there.
+    if (lastDigitalDriver()) |driver| removeFirst(&driver.providers, p);
     provider_mutex.lockUncancelable(io);
     defer provider_mutex.unlock(io);
     for (global_providers.items, 0..) |q, i| {

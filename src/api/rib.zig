@@ -294,6 +294,51 @@ fn deleteTempImage(path: []const u8) void {
     };
 }
 
+/// Drop temp images a dead process left behind. Each image is deleted by its
+/// provider on release, so one still on disk names a process that exited
+/// without closing it. A loaded image cannot be deleted on Windows, so a
+/// live provider's file survives the attempt and is reported, never forced.
+/// The sweep runs once per open; the directory is the temp one, or the
+/// current directory when there is none, which is where the fallback writes.
+/// A sweep that cannot open its directory leaves the orphans and says so.
+fn sweepOrphanTempImages(dir: []const u8) void {
+    var d = openmiles.fs_compat.openDir(io, dir, .{ .iterate = true }) catch |err| {
+        log("AIL_open_ASI_provider: cannot sweep orphaned temp images in '{s}' ({any})\n", .{ dir, err });
+        return;
+    };
+    defer d.close(io);
+    var it = d.iterate();
+    while (it.next(io) catch |err| {
+        log("AIL_open_ASI_provider: temp image sweep of '{s}' stopped ({any})\n", .{ dir, err });
+        return;
+    }) |entry| {
+        if (entry.kind != .file) continue;
+        if (!isTempImageName(entry.name)) continue;
+        var path_buf: [max_temp_path_units * 3 + 32:0]u8 = undefined;
+        const path = if (std.fs.path.isAbsolute(dir))
+            std.fmt.bufPrintSentinel(&path_buf, "{s}{s}", .{ dir, entry.name }, 0) catch continue
+        else
+            std.fmt.bufPrintSentinel(&path_buf, "{s}", .{entry.name}, 0) catch continue;
+        openmiles.fs_compat.deleteFile(io, path) catch |err| {
+            log("AIL_open_ASI_provider: orphaned temp image '{s}' remains ({any})\n", .{ path, err });
+        };
+    }
+}
+
+/// Whether `name` is one this module writes: "om_asi_" plus sixteen hex
+/// digits plus ".dll". The random id is the only variable part, so the sweep
+/// cannot mistake a game's own file for an orphan.
+pub fn isTempImageName(name: []const u8) bool {
+    // "om_asi_" + 16 hex digits + ".dll".
+    if (name.len != 7 + 16 + 4) return false;
+    if (!std.mem.startsWith(u8, name, "om_asi_")) return false;
+    if (!std.mem.endsWith(u8, name, ".dll")) return false;
+    for (name[7..][0..16]) |c| {
+        if (!std.ascii.isHex(c)) return false;
+    }
+    return true;
+}
+
 pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.winapi) ?*Provider {
     log("AIL_open_ASI_provider(buffer={*}, size={d})\n", .{ buffer, size });
     if (size < 2) {
@@ -334,6 +379,12 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
     // name, or the create fails for any reason but an occupied name), so the
     // retry below builds the process-relative path the game directory needs.
     var in_tmp_dir = use_tmp_dir;
+
+    // A previous process that exited with a provider open left its image on
+    // disk. Sweep the directory this open will write to before creating
+    // ours, so the next open reclaims it instead of accumulating one file
+    // per crashed run.
+    sweepOrphanTempImages(if (in_tmp_dir) tmp_dir.? else ".");
 
     // The image is written to TEMP and then LoadLibrary'd, so the file name must
     // not be predictable: a sequential counter would let a local process plant

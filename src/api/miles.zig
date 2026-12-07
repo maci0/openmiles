@@ -97,7 +97,15 @@ pub fn MilesStartupEventSystem(driver: ?*anyopaque, command_buf_len: i32, memory
         openmiles.setLastError("MilesStartupEventSystem: cannot allocate the event system");
         return null;
     };
+    errdefer openmiles.global_allocator.destroy(sys);
     sys.* = .{ .driver = driver, .command_buffer_size = command_buf_len };
+    // A startup after a shutdown is a fresh system: the registries the
+    // shutdown cleared hold names from the run that just ended, and carried
+    // over they would answer the new run's cache/persist queries with a
+    // previous session's entries.
+    ev.cacheClear();
+    ev.persistClear();
+    ev.limitsClear();
     ev.g_root = sys;
     log("MilesStartupEventSystem(driver={*}, cmdbuf={d})\n", .{ driver, command_buf_len });
     return @ptrCast(sys);
@@ -111,6 +119,10 @@ pub fn MilesAddEventSystem(driver: ?*anyopaque) callconv(.winapi) ?*anyopaque {
         return null;
     };
     sys.* = .{ .driver = driver };
+    errdefer openmiles.global_allocator.destroy(sys);
+    // Same fresh start as the startup above: an added system after a
+    // shutdown must not inherit the cleared run's registries.
+    if (ev.g_root == null) ev.cacheClear();
     // append to the tail of the list (root must stay at index 0)
     if (ev.g_root) |r| {
         var tail = r;
