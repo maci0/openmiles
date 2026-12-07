@@ -228,9 +228,10 @@ if __name__ == "__main__":
         # written into a second closed pipe on the way out.
         sys.stdout = None  # type: ignore[assignment]
         sys.exit(141)
-    except (OSError, ValueError) as exc:
-        # A file this gate reads is missing or unparsable: the invocation was
-        # fine, the check could not run. 1, the code the sibling gates use for
-        # the same condition, not a traceback.
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        # A file this gate reads is missing or unparsable, or a bounded
+        # subprocess timed out: the invocation was fine, the check could
+        # not run. 1, not a traceback. TimeoutExpired is a
+        # SubprocessError, not an OSError.
         print(f"{PROG}: {exc}", file=sys.stderr)
         sys.exit(1)

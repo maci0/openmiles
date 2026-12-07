@@ -120,15 +120,35 @@ fn anyTestNameContains(b: *std.Build, filter: []const u8) bool {
     }
     var dir = b.root.root_dir.handle.openDir(io, sub, .{ .iterate = true }) catch return false;
     defer dir.close(io);
-    var walker = dir.walk(b.allocator) catch return false;
+    var walker = dir.walk(b.allocator) catch |err| {
+        std.debug.print("error: cannot walk src/ to check -Dtest-filter: {t}\n", .{err});
+        return false;
+    };
     defer walker.deinit();
-    while (walker.next(io) catch return false) |entry| {
+    var unreadable = false;
+    while (walker.next(io) catch |err| {
+        std.debug.print("error: cannot walk src/ to check -Dtest-filter: {t}\n", .{err});
+        return false;
+    }) |entry| {
         if (entry.kind != .file or !std.mem.endsWith(u8, entry.basename, ".zig")) continue;
         // Read through the entry's own directory handle: entry.path is
         // relative to the directory being walked, not to the cwd.
-        const src = entry.dir.readFileAlloc(io, entry.basename, b.allocator, .limited(max_test_scan_bytes)) catch continue;
+        const src = entry.dir.readFileAlloc(io, entry.basename, b.allocator, .limited(max_test_scan_bytes)) catch |err| {
+            switch (err) {
+                error.StreamTooLong => continue,
+                else => {
+                    std.debug.print("error: cannot read '{s}' while checking -Dtest-filter: {t}\n", .{ entry.path, err });
+                    unreadable = true;
+                    continue;
+                },
+            }
+        };
         defer b.allocator.free(src);
         if (sourceHasTestName(src, filter)) return true;
+    }
+    if (unreadable) {
+        std.debug.print("error: -Dtest-filter scan left a source unread: refusing to report no match over an incomplete scan\n", .{});
+        std.process.exit(2);
     }
     return false;
 }
@@ -386,7 +406,10 @@ pub fn build(b: *std.Build) void {
     // ambient host value must not reach a gate subprocess or a codegen
     // sort and make a local artifact differ from CI's.
     for ([_][2][]const u8{ .{ "LC_ALL", "C" }, .{ "TZ", "UTC" }, .{ "PYTHONHASHSEED", "0" } }) |kv| {
-        b.graph.environ_map.put(kv[0], kv[1]) catch {};
+        b.graph.environ_map.put(kv[0], kv[1]) catch |err| {
+            std.debug.print("error: cannot pin {s} for build subprocesses: {t}\n", .{ kv[0], err });
+            std.process.exit(1);
+        };
     }
 
     // -Dsanitize builds every C translation unit with the undefined-behaviour

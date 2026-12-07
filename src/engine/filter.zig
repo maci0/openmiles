@@ -142,8 +142,8 @@ pub const Filter = struct {
         // would dangle once this Filter is deinit'd (Sample.deinit calls
         // attached_filter.detachSample). Also undo the audio re-route so the
         // sample never feeds a filter node that no longer knows about it.
-        self.attached_samples.append(self.allocator, sample) catch {
-            log("Filter.attachSample: failed to track sample\n", .{});
+        self.attached_samples.append(self.allocator, sample) catch |err| {
+            log("Filter.attachSample: failed to track sample ({any})\n", .{err});
             _ = ma.ma_node_attach_output_bus(
                 @ptrCast(&sample.sound),
                 0,

@@ -1215,9 +1215,9 @@ pub fn tickAllTimers() void {
 
 pub fn releaseAllTimers() void {
     global_timers_mutex.lockUncancelable(io);
-    const snapshot = global_allocator.dupe(*Timer, global_timers.items) catch {
+    const snapshot = global_allocator.dupe(*Timer, global_timers.items) catch |err| {
         global_timers_mutex.unlock(io);
-        log("releaseAllTimers: cannot snapshot the timer list; timers left registered\n", .{});
+        log("releaseAllTimers: cannot snapshot the timer list ({any}); timers left registered\n", .{err});
         return;
     };
     global_timers.items.len = 0;
@@ -1232,8 +1232,8 @@ pub fn releaseAllTimers() void {
 fn snapshotTimers(caller: []const u8) ?[]*Timer {
     global_timers_mutex.lockUncancelable(io);
     defer global_timers_mutex.unlock(io);
-    return global_allocator.dupe(*Timer, global_timers.items) catch {
-        log("{s}: cannot snapshot the timer list; the registry is unchanged\n", .{caller});
+    return global_allocator.dupe(*Timer, global_timers.items) catch |err| {
+        log("{s}: cannot snapshot the timer list ({any}); the registry is unchanged\n", .{ caller, err });
         return null;
     };
 }
@@ -1307,8 +1307,8 @@ var driver_table_mutex: std.Io.Mutex = .init;
 pub fn registerDriver(driver: *DigitalDriver) bool {
     driver_table_mutex.lockUncancelable(io);
     defer driver_table_mutex.unlock(io);
-    known_drivers.append(global_allocator, driver) catch {
-        log("registerDriver: driver table allocation failed; this handle cannot be tracked\n", .{});
+    known_drivers.append(global_allocator, driver) catch |err| {
+        log("registerDriver: driver table allocation failed ({any}); this handle cannot be tracked\n", .{err});
         return false;
     };
     return true;
@@ -1346,8 +1346,8 @@ pub fn claimMidiDriverClose(driver: *MidiDriver) bool {
 pub fn registerMidiDriver(driver: *MidiDriver) bool {
     driver_table_mutex.lockUncancelable(io);
     defer driver_table_mutex.unlock(io);
-    known_midi_drivers.append(global_allocator, driver) catch {
-        log("registerMidiDriver: driver table allocation failed; this handle cannot be tracked\n", .{});
+    known_midi_drivers.append(global_allocator, driver) catch |err| {
+        log("registerMidiDriver: driver table allocation failed ({any}); this handle cannot be tracked\n", .{err});
         return false;
     };
     return true;
@@ -1474,8 +1474,8 @@ var global_sequences_mutex: std.Io.Mutex = .init;
 pub fn registerSequence(seq: *Sequence) bool {
     global_sequences_mutex.lockUncancelable(io);
     defer global_sequences_mutex.unlock(io);
-    global_sequences.append(global_allocator, seq) catch {
-        log("registerSequence: sequence table allocation failed; this handle cannot be tracked\n", .{});
+    global_sequences.append(global_allocator, seq) catch |err| {
+        log("registerSequence: sequence table allocation failed ({any}); this handle cannot be tracked\n", .{err});
         return false;
     };
     return true;
@@ -1599,8 +1599,8 @@ pub fn setRedistDirectory(path: []const u8) void {
     // them, so the reload only happens when the directory actually changed.
     if (unchanged) return;
     const driver = lastDigitalDriver() orelse return;
-    const scan_path = global_allocator.dupe(u8, path) catch {
-        log("setRedistDirectory: cannot copy the path; '{s}' was not rescanned\n", .{path});
+    const scan_path = global_allocator.dupe(u8, path) catch |err| {
+        log("setRedistDirectory: cannot copy the path ({any}); '{s}' was not rescanned\n", .{ err, path });
         return;
     };
     defer global_allocator.free(scan_path);
@@ -1892,10 +1892,10 @@ pub const Clock = struct {
         // is a busy loop, which is the failure being reported. Say it once, then
         // stop saying it: a run loop that logs per iteration would drown the
         // thread that has to keep making progress.
-        io.sleep(dur, .awake) catch {
+        io.sleep(dur, .awake) catch |err| {
             if (!sleep_reported) {
                 sleep_reported = true;
-                log("Clock.sleep: the platform refused a {d} ns wait; the caller is spinning until it can wait again\n", .{dur.nanoseconds});
+                log("Clock.sleep: the platform refused a {d} ns wait ({any}); the caller is spinning until it can wait again\n", .{ dur.nanoseconds, err });
             }
         };
     }
@@ -2057,8 +2057,8 @@ pub fn startup() void {
     log("startup: ensureStartupTime\n", .{});
     ensureStartupTime();
     log("startup: Provider.init\n", .{});
-    const p = Provider.init(global_allocator) catch {
-        log("startup: Provider.init FAILED\n", .{});
+    const p = Provider.init(global_allocator) catch |err| {
+        log("startup: Provider.init FAILED ({any})\n", .{err});
         // AIL_startup returns a use count whatever this did, so a bring-up that
         // never happened would look like a success and every later provider
         // query would answer "absent" with nothing saying why. AIL_last_error is
@@ -2070,8 +2070,8 @@ pub fn startup() void {
     var src = get_ASI_INTERFACE();
 
     log("startup: registerInterface\n", .{});
-    _ = p.registerInterface("ASI codec", @intCast(src.len), &src) catch {
-        log("startup: registerInterface FAILED\n", .{});
+    _ = p.registerInterface("ASI codec", @intCast(src.len), &src) catch |err| {
+        log("startup: registerInterface FAILED ({any})\n", .{err});
         p.deinit();
         setLastError("Failed to register the built-in ASI codec interface");
         return;
@@ -2082,8 +2082,8 @@ pub fn startup() void {
     // handles MP3, OGG, WAV and FLAC natively, so no external .asi plugins
     // are required. Not fatal: streaming is a subset of what the codec
     // interface above already serves, so the provider is published either way.
-    _ = p.registerInterface("ASI stream", @intCast(src.len), &src) catch {
-        log("startup: registerInterface ASI stream FAILED; streaming formats are unavailable\n", .{});
+    _ = p.registerInterface("ASI stream", @intCast(src.len), &src) catch |err| {
+        log("startup: registerInterface ASI stream FAILED ({any}); streaming formats are unavailable\n", .{err});
         setLastError("Streaming ASI interface unavailable");
     };
     startup_provider.store(p, .release);
@@ -2148,8 +2148,8 @@ pub fn openDigitalDriver(frequency: u32, bits: i32, channels: i32) ?*DigitalDriv
     // reaches this device; without it every AIL_open_digital_driver built
     // another miniaudio engine and left it running past AIL_shutdown.
     last_digital_driver.store(driver, .release);
-    const rd = getRedistDirectoryCopy(global_allocator) catch {
-        log("openDigitalDriver: cannot snapshot the redist directory; no plugins were scanned\n", .{});
+    const rd = getRedistDirectoryCopy(global_allocator) catch |err| {
+        log("openDigitalDriver: cannot snapshot the redist directory ({any}); no plugins were scanned\n", .{err});
         return driver;
     };
     defer global_allocator.free(rd);
@@ -2232,12 +2232,12 @@ pub fn destroyMidiDriver(driver: *MidiDriver) void {
     // itself runs with the lock released: it synchronizes with the audio
     // thread, and holding the table across that blocks every handle operation.
     global_sequences_mutex.lockUncancelable(io);
-    const snapshot = global_allocator.dupe(*Sequence, global_sequences.items) catch {
+    const snapshot = global_allocator.dupe(*Sequence, global_sequences.items) catch |err| {
         // Fallback: stop sequences while holding the lock (less ideal but correct).
         // The sequences are still stopped, so the engine teardown below is safe;
         // what changes is that the driver close now blocks any thread that
         // allocates or releases a sequence handle for the duration.
-        log("closeMidiDriver: cannot snapshot the sequence list; the driver's sequences are stopped under the lock\n", .{});
+        log("closeMidiDriver: cannot snapshot the sequence list ({any}); the driver's sequences are stopped under the lock\n", .{err});
         for (global_sequences.items) |seq| {
             if (seq.driver != driver) continue;
             seq.orphaned = true;

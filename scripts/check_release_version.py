@@ -131,7 +131,11 @@ def last_tagged_version() -> str | None:
             check=False,
             timeout=30,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as exc:
+        # A timeout or exec failure is not "no tag": skipping the tagged
+        # check would pass a stale .version on an unreadable tree. Caller
+        # reports None through its note; record why in the message.
+        print(f"note: git describe failed ({exc}); skipped the tagged-version check", file=sys.stderr)
         return None
     if out.returncode != 0:
         return None
@@ -269,7 +273,11 @@ def _git(*args: str) -> str | None:
             check=False,
             timeout=30,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as exc:
+        # Same rule as the tag probe: a timed-out history read must not read
+        # as "no commits past the cut" (post_cut_problems already treats
+        # None as unread history and fails closed on it).
+        print(f"note: git {' '.join(args[:1])} failed ({exc}); history unread", file=sys.stderr)
         return None
     return out.stdout.strip() if out.returncode == 0 else None
 

@@ -304,8 +304,8 @@ pub fn setLimits(limits_str: []const u8) u32 {
             dropped += 1;
             continue;
         };
-        const count = std.fmt.parseInt(u32, count_s, 10) catch {
-            root.log("MilesSetSoundLabelLimits: count '{s}' for label '{s}' is not a number; the cap is not applied\n", .{ count_s, label });
+        const count = std.fmt.parseInt(u32, count_s, 10) catch |err| {
+            root.log("MilesSetSoundLabelLimits: count '{s}' for label '{s}' is not a number ({any}); the cap is not applied\n", .{ count_s, label, err });
             dropped += 1;
             continue;
         };
@@ -325,9 +325,9 @@ pub fn setLimits(limits_str: []const u8) u32 {
             dropped += 1;
             continue;
         };
-        g_limits.put(root.global_allocator, key, count) catch {
+        g_limits.put(root.global_allocator, key, count) catch |err| {
             root.global_allocator.free(key);
-            root.log("MilesSetSoundLabelLimits: cannot store the cap for label '{s}'; the cap is not applied\n", .{label});
+            root.log("MilesSetSoundLabelLimits: cannot store the cap for label '{s}' ({any}); the cap is not applied\n", .{ label, err });
             dropped += 1;
         };
     }
@@ -373,8 +373,8 @@ fn evictOldestWithLabel(label: []const u8, lim: u32) void {
         // A scan that cannot finish leaves the cap unenforced and the new sound
         // pushes the instance count past it, so say the limit was not applied
         // rather than let the caller read a bounded count as a true one.
-        matches.append(root.global_allocator, inst) catch {
-            root.setLastErrorFmt("Cannot enforce the concurrent-sound limit for label '{s}'", .{label});
+        matches.append(root.global_allocator, inst) catch |err| {
+            root.setLastErrorFmt("Cannot enforce the concurrent-sound limit for label '{s}' ({any})", .{ label, err });
             return;
         };
     }

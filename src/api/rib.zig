@@ -328,9 +328,15 @@ fn sweepOrphanTempImages(dir: []const u8) void {
         if (!isTempImageName(entry.name)) continue;
         var path_buf: [max_temp_path_units * 3 + 32:0]u8 = undefined;
         const path = if (std.fs.path.isAbsolute(dir))
-            std.fmt.bufPrintSentinel(&path_buf, "{s}{s}", .{ dir, entry.name }, 0) catch continue
+            std.fmt.bufPrintSentinel(&path_buf, "{s}{s}", .{ dir, entry.name }, 0) catch |err| {
+                log("AIL_open_ASI_provider: orphaned temp image '{s}' in '{s}' not swept ({any}); it stays on disk\n", .{ entry.name, dir, err });
+                continue;
+            }
         else
-            std.fmt.bufPrintSentinel(&path_buf, "{s}", .{entry.name}, 0) catch continue;
+            std.fmt.bufPrintSentinel(&path_buf, "{s}", .{entry.name}, 0) catch |err| {
+                log("AIL_open_ASI_provider: orphaned temp image '{s}' in '{s}' not swept ({any}); it stays on disk\n", .{ entry.name, dir, err });
+                continue;
+            };
         openmiles.fs_compat.deleteFile(io, path) catch |err| {
             log("AIL_open_ASI_provider: orphaned temp image '{s}' remains ({any})\n", .{ path, err });
         };

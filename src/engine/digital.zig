@@ -508,10 +508,10 @@ pub const MixBus = struct {
     fn installEffect(self: *MixBus, comptime Node: type, slot: *?*Node) void {
         if (slot.* != null) return;
         const eng = &self.driver.engine;
-        const node = self.driver.allocator.create(Node) catch {
+        const node = self.driver.allocator.create(Node) catch |err| {
             // No error channel on this void API; say why the effect is absent
             // or a later query will lie.
-            log("MixBus: {s} node allocation failed\n", .{@typeName(Node)});
+            log("MixBus: {s} node allocation failed ({any})\n", .{ @typeName(Node), err });
             return;
         };
         var chans = [_]u32{2};
@@ -802,8 +802,8 @@ pub const DigitalDriver = struct {
         // reading itself (serve_started), so the opening frame advances every
         // auto-updating 3D source by its own duration rather than by the whole
         // process uptime.
-        self.system_state_stack.ensureTotalCapacity(allocator, max_system_state_level) catch {
-            log("DigitalDriver.init: system-state stack reservation failed\n", .{});
+        self.system_state_stack.ensureTotalCapacity(allocator, max_system_state_level) catch |err| {
+            log("DigitalDriver.init: system-state stack reservation failed ({any})\n", .{err});
             allocator.destroy(self);
             return error.OutOfMemory;
         };
@@ -932,8 +932,8 @@ pub const DigitalDriver = struct {
         // AIL_allocate_bus reports only "no bus". Three different failures
         // reach it, so each says which one, naming the bus index the driver
         // would have given it.
-        const bus = self.allocator.create(MixBus) catch {
-            log("allocateBus: bus {d} could not be allocated; no mixer bus was created\n", .{self.buses.items.len});
+        const bus = self.allocator.create(MixBus) catch |err| {
+            log("allocateBus: bus {d} could not be allocated ({any}); no mixer bus was created\n", .{ self.buses.items.len, err });
             return null;
         };
         bus.* = .{ .group = undefined, .index = @intCast(self.buses.items.len), .driver = self };
@@ -943,8 +943,8 @@ pub const DigitalDriver = struct {
             self.allocator.destroy(bus);
             return null;
         }
-        self.buses.append(self.allocator, bus) catch {
-            log("allocateBus: bus {d} could not be added to the driver's bus list; no mixer bus was created\n", .{bus.index});
+        self.buses.append(self.allocator, bus) catch |err| {
+            log("allocateBus: bus {d} could not be added to the driver's bus list ({any}); no mixer bus was created\n", .{ bus.index, err });
             ma.ma_sound_group_uninit(&bus.group);
             self.allocator.destroy(bus);
             return null;
@@ -1746,14 +1746,23 @@ pub const Sample = struct {
             else => return error.FileOpenFailed,
         };
         defer file.close(io);
-        const file_len = file.length(io) catch return error.UnknownSize;
+        const file_len = file.length(io) catch |err| {
+            log("Sample.loadFromFile: cannot stat '{s}' ({any})\n", .{ path, err });
+            return error.UnknownSize;
+        };
         if (file_len == 0 or file_len > root.max_file_load_bytes) return error.BadSize;
         const size: usize = @intCast(file_len);
-        const buf = try self.driver.allocator.alloc(u8, size);
+        const buf = self.driver.allocator.alloc(u8, size) catch |err| {
+            log("Sample.loadFromFile: cannot allocate {d} bytes for '{s}' ({any})\n", .{ size, path, err });
+            return error.OutOfMemory;
+        };
         errdefer self.driver.allocator.free(buf);
         // Through the injected length, so a fault schedule that models a write
         // that never finished reaches this load path as well.
-        const n = file.readPositionalAll(io, buf[0..fs_compat.readLength(path, size)], 0) catch return error.ReadFailed;
+        const n = file.readPositionalAll(io, buf[0..fs_compat.readLength(path, size)], 0) catch |err| {
+            log("Sample.loadFromFile: cannot read '{s}' ({any})\n", .{ path, err });
+            return error.ReadFailed;
+        };
         // A short read means the file shrank or became unreadable mid-load; the
         // truncated image would decode as garbage (or fail confusingly inside
         // miniaudio), so refuse it like readWholeFile does.
@@ -2368,8 +2377,8 @@ pub const Sample = struct {
             ma.ma_delay_node_set_dry(node, std.math.clamp(self.reverb_dry_level, 0.0, 1.0));
             ma.ma_delay_node_set_decay(node, decay);
         } else {
-            const node = self.driver.allocator.create(ma.ma_delay_node) catch {
-                log("Sample.setReverb: failed to allocate delay node\n", .{});
+            const node = self.driver.allocator.create(ma.ma_delay_node) catch |err| {
+                log("Sample.setReverb: failed to allocate delay node ({any})\n", .{err});
                 return;
             };
             const config = ma.ma_delay_node_config_init(channels, sample_rate, delay_frames, decay);

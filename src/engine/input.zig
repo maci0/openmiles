@@ -60,15 +60,15 @@ pub const Input = struct {
         // capture target: a buffer that failed to pre-allocate has no capacity
         // and silently drops every chunk until the process exits. That is a
         // capture device that can never capture, so fail the open instead.
-        self.buffer.ensureTotalCapacity(self.allocator, self.max_buffer_bytes) catch {
-            log("Input.init: capture ring pre-allocation of {d} bytes failed\n", .{self.max_buffer_bytes});
+        self.buffer.ensureTotalCapacity(self.allocator, self.max_buffer_bytes) catch |err| {
+            log("Input.init: capture ring pre-allocation of {d} bytes failed ({any})\n", .{ self.max_buffer_bytes, err });
             ma.ma_device_uninit(&self.device);
             self.is_initialized = false;
             allocator.destroy(self);
             return error.CaptureBufferAllocFailed;
         };
-        self.snapshot.ensureTotalCapacity(self.allocator, self.max_buffer_bytes) catch {
-            log("Input.init: snapshot pre-allocation of {d} bytes failed\n", .{self.max_buffer_bytes});
+        self.snapshot.ensureTotalCapacity(self.allocator, self.max_buffer_bytes) catch |err| {
+            log("Input.init: snapshot pre-allocation of {d} bytes failed ({any})\n", .{ self.max_buffer_bytes, err });
             self.buffer.deinit(self.allocator);
             ma.ma_device_uninit(&self.device);
             self.is_initialized = false;

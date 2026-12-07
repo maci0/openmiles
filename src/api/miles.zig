@@ -104,8 +104,8 @@ pub fn MilesStartupEventSystem(driver: ?*anyopaque, command_buf_len: i32, memory
     ev.stateLock();
     defer ev.stateUnlock();
     if (ev.g_root) |r| return @ptrCast(r);
-    const sys = openmiles.global_allocator.create(ev.EventSystem) catch {
-        openmiles.setLastError("MilesStartupEventSystem: cannot allocate the event system");
+    const sys = openmiles.global_allocator.create(ev.EventSystem) catch |err| {
+        openmiles.setLastErrorFmt("MilesStartupEventSystem: cannot allocate the event system ({any})", .{err});
         return null;
     };
     errdefer openmiles.global_allocator.destroy(sys);
@@ -125,8 +125,8 @@ pub fn MilesStartupEventSystem(driver: ?*anyopaque, command_buf_len: i32, memory
 pub fn MilesAddEventSystem(driver: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     ev.stateLock();
     defer ev.stateUnlock();
-    const sys = openmiles.global_allocator.create(ev.EventSystem) catch {
-        openmiles.setLastError("MilesAddEventSystem: cannot allocate the event system");
+    const sys = openmiles.global_allocator.create(ev.EventSystem) catch |err| {
+        openmiles.setLastErrorFmt("MilesAddEventSystem: cannot allocate the event system ({any})", .{err});
         return null;
     };
     sys.* = .{ .driver = driver };
@@ -538,8 +538,8 @@ pub fn MilesTextDumpEventSystem() callconv(.winapi) ?[*:0]u8 {
         ev.g_instances.items.len,
         ev.g_persists.items.len,
         openmiles.soundbank.loadedCount(),
-    }) catch {
-        openmiles.setLastError("Cannot format the event system status");
+    }) catch |err| {
+        openmiles.setLastErrorFmt("Cannot format the event system status ({any})", .{err});
         return null;
     };
     const out: [*]u8 = @ptrCast(std.c.malloc(text.len + 1) orelse {
