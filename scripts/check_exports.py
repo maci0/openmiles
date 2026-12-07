@@ -127,6 +127,10 @@ def main(argv=None):
     # must not demand the DLLs first. Likewise a stray positional beside
     # --check-deps is a bad invocation, not a silent ignore.
     if "--check-deps" in argv and "-h" not in argv and "--help" not in argv:
+        usage_line = "usage: check_exports.py [-h] [--version] [--check-deps] [--names-only]"
+        print(usage_line, file=sys.stderr)
+        print("                        [--strict]", file=sys.stderr)
+        print("                        OURS.dll REFERENCE.dll", file=sys.stderr)
         print(f"{PROG}: --check-deps takes no other arguments", file=sys.stderr)
         return EXIT_USAGE
 

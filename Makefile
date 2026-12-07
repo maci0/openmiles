@@ -450,19 +450,19 @@ check-yaml:
 # is missing or at the wrong version.
 check-setup:
 	@fail=0; \
-	if ! command -v zig >/dev/null 2>&1; then echo "missing: zig $(ZIG_VERSION) not found on PATH (see .minimum_zig_version in build.zig.zon; CONTRIBUTING.md Setup)"; fail=1; \
-	elif [ "`zig version`" != "$(ZIG_VERSION)" ]; then echo "wrong version: zig `zig version` found, zig $(ZIG_VERSION) required (see .minimum_zig_version in build.zig.zon)"; fail=1; fi; \
-	if ! command -v uv >/dev/null 2>&1; then echo "missing: uv $(UV_VERSION) not found on PATH (needed by 'make setup-tools'; see CONTRIBUTING.md Setup)"; fail=1; \
-	elif [ "`uv --version | cut -d' ' -f2`" != "$(UV_VERSION)" ]; then echo "wrong version: uv `uv --version | cut -d' ' -f2` found, uv $(UV_VERSION) required (see UV_VERSION)"; fail=1; fi; \
-	if [ -z "$(PYTHON)" ]; then echo "missing: neither python3 nor python found on PATH (the scripts/*.py gates need Python $(PYTHON_VERSION); see .python-version)"; fail=1; \
-	elif [ "`$(PYTHON) --version 2>&1 | sed 's/^Python //' | cut -d. -f1-2`" != "$(PYTHON_VERSION)" ]; then echo "wrong version: python `$(PYTHON) --version 2>&1 | sed 's/^Python //' | cut -d. -f1-2` found, Python $(PYTHON_VERSION) required (see PYTHON_VERSION and .python-version)"; fail=1; fi; \
+	if ! command -v zig >/dev/null 2>&1; then echo "missing: zig $(ZIG_VERSION) not found on PATH (see .minimum_zig_version in build.zig.zon; CONTRIBUTING.md Setup)" >&2; fail=1; \
+	elif [ "`zig version`" != "$(ZIG_VERSION)" ]; then echo "wrong version: zig `zig version` found, zig $(ZIG_VERSION) required (see .minimum_zig_version in build.zig.zon)" >&2; fail=1; fi; \
+	if ! command -v uv >/dev/null 2>&1; then echo "missing: uv $(UV_VERSION) not found on PATH (needed by 'make setup-tools'; see CONTRIBUTING.md Setup)" >&2; fail=1; \
+	elif [ "`uv --version | cut -d' ' -f2`" != "$(UV_VERSION)" ]; then echo "wrong version: uv `uv --version | cut -d' ' -f2` found, uv $(UV_VERSION) required (see UV_VERSION)" >&2; fail=1; fi; \
+	if [ -z "$(PYTHON)" ]; then echo "missing: neither python3 nor python found on PATH (the scripts/*.py gates need Python $(PYTHON_VERSION); see .python-version)" >&2; fail=1; \
+	elif [ "`$(PYTHON) --version 2>&1 | sed 's/^Python //' | cut -d. -f1-2`" != "$(PYTHON_VERSION)" ]; then echo "wrong version: python `$(PYTHON) --version 2>&1 | sed 's/^Python //' | cut -d. -f1-2` found, Python $(PYTHON_VERSION) required (see PYTHON_VERSION and .python-version)" >&2; fail=1; fi; \
 	for tool in ruff yamllint; do \
 	  if [ "$$tool" = ruff ]; then want="$(RUFF_VERSION)"; else want="$(YAMLLINT_VERSION)"; fi; \
-	  if ! command -v $$tool >/dev/null 2>&1; then echo "missing: $$tool $$want not found on PATH; run 'make setup-tools' (needs uv $(UV_VERSION))"; fail=1; \
-	  elif [ "`$$tool --version | cut -d' ' -f2`" != "$$want" ]; then echo "wrong version: $$tool `$$tool --version | cut -d' ' -f2` found, $$tool $$want required; run 'make setup-tools'"; fail=1; fi; \
+	  if ! command -v $$tool >/dev/null 2>&1; then echo "missing: $$tool $$want not found on PATH; run 'make setup-tools' (needs uv $(UV_VERSION))" >&2; fail=1; \
+	  elif [ "`$$tool --version | cut -d' ' -f2`" != "$$want" ]; then echo "wrong version: $$tool `$$tool --version | cut -d' ' -f2` found, $$tool $$want required; run 'make setup-tools'" >&2; fail=1; fi; \
 	done; \
-	if ! command -v shellcheck >/dev/null 2>&1; then echo "missing: shellcheck $(SHELLCHECK_VERSION) not found on PATH; install the pinned binary (versioned download in .github/workflows/ci.yml)"; fail=1; \
-	elif [ "`shellcheck --version | sed -n 's/^version: //p'`" != "$(SHELLCHECK_VERSION)" ]; then echo "wrong version: shellcheck `shellcheck --version | sed -n 's/^version: //p'` found, shellcheck $(SHELLCHECK_VERSION) required; install the pinned binary (versioned download in .github/workflows/ci.yml)"; fail=1; fi; \
+	if ! command -v shellcheck >/dev/null 2>&1; then echo "missing: shellcheck $(SHELLCHECK_VERSION) not found on PATH; install the pinned binary (versioned download in .github/workflows/ci.yml)" >&2; fail=1; \
+	elif [ "`shellcheck --version | sed -n 's/^version: //p'`" != "$(SHELLCHECK_VERSION)" ]; then echo "wrong version: shellcheck `shellcheck --version | sed -n 's/^version: //p'` found, shellcheck $(SHELLCHECK_VERSION) required; install the pinned binary (versioned download in .github/workflows/ci.yml)" >&2; fail=1; fi; \
 	if [ $$fail -eq 0 ]; then echo "setup ok: zig $(ZIG_VERSION), uv $(UV_VERSION), python $(PYTHON_VERSION), ruff $(RUFF_VERSION), yamllint $(YAMLLINT_VERSION), shellcheck $(SHELLCHECK_VERSION)"; else echo "run 'make setup-tools' for the Python linters, then re-run 'make check-setup'; zig/uv/shellcheck/Python installs are in CONTRIBUTING.md Setup" >&2; exit 1; fi
 
 check-host-tools:

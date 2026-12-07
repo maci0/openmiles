@@ -599,7 +599,7 @@ if [ -n "$SUMS" ]; then
   echo "wrote $sums_abs ($sums_count entries)"
 fi
 
-rm -f "$OUT"
+rm -f -- "$OUT"
 # -X: no extra file attributes. -9: max compression, deterministic for a given
 # zlib. Entry order comes from ${names[@]}, not from a directory read.
 out_dir=$(dirname -- "$OUT")
