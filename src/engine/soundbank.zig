@@ -246,7 +246,7 @@ pub const Bank = struct {
     // fixed-width and may use all 4 bytes, so handing out a pointer into meta
     // would let C-string consumers run past the block (over-read under
     // ReleaseFast). Immutable after load, so sharing it is race-free.
-    name_buf: [5]u8 = [_]u8{0} ** 5,
+    name_buf: [5]u8 = @splat(0),
     /// Whether the 4-byte name field ended in a character rather than a NUL,
     /// i.e. whether name_buf is shorter than the field because a multi-byte
     /// character was cut in half rather than because the field ended there. A
@@ -518,15 +518,15 @@ pub const Bank = struct {
         // The 44-byte total survives any reorder of the eleven 4-byte fields, but
         // the compiled-bank record is memcpy'd in verbatim, so each field must sit
         // at its mss.h offset. Lock the field order, not just the size.
-        const fields = @typeInfo(MILESBANKSOUNDINFO).@"struct".fields;
+        const field_names = @typeInfo(MILESBANKSOUNDINFO).@"struct".field_names;
         const order = [_][]const u8{
             "ChannelCount", "ChannelMask", "Rate",             "DataLen", "SoundLimit",
             "IsExternal",   "DurationMs",  "StreamBufferSize", "IsAdpcm", "AdpcmBlockSize",
             "MixVolumeDAC",
         };
-        if (fields.len != order.len) @compileError("MILESBANKSOUNDINFO field count drifted");
+        if (field_names.len != order.len) @compileError("MILESBANKSOUNDINFO field count drifted");
         for (order, 0..) |fname, i| {
-            if (!std.mem.eql(u8, fields[i].name, fname)) @compileError("MILESBANKSOUNDINFO field order drifted at " ++ fname);
+            if (!std.mem.eql(u8, field_names[i], fname)) @compileError("MILESBANKSOUNDINFO field order drifted at " ++ fname);
         }
     }
 
@@ -687,7 +687,7 @@ pub fn loadFromMemory(allocator: std.mem.Allocator, filename: []const u8, image:
     errdefer allocator.free(meta);
     @memcpy(meta[0..msz], image[0..msz]);
     meta[msz] = 0;
-    const fname = try allocator.dupeZ(u8, filename);
+    const fname = try allocator.dupeSentinel(u8, filename, 0);
     errdefer allocator.free(fname);
 
     const self = try allocator.create(Bank);
@@ -706,7 +706,7 @@ pub fn loadFromMemory(allocator: std.mem.Allocator, filename: []const u8, image:
     // scratch carries a NUL past the field because utf8Prefix only trims a
     // string longer than its limit, and 4 bytes is exactly the field.
     const nlen = @min(msz - off_name, bank_name_field_bytes);
-    var name_field: [5]u8 = [_]u8{0} ** 5;
+    var name_field: [5]u8 = @splat(0);
     @memcpy(name_field[0..nlen], image[off_name..][0..nlen]);
     const cut_name = wide.utf8Prefix(&name_field, nlen);
     @memcpy(self.name_buf[0..cut_name.len], cut_name);

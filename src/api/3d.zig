@@ -145,7 +145,7 @@ pub fn AIL_end_3D_sample(s: ?*anyopaque) callconv(.winapi) void {
 pub fn AIL_3D_sample_status(s: ?*anyopaque) callconv(.winapi) u32 {
     const p = s orelse return 0;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    return @intFromEnum(sample.status());
+    return @backingInt(sample.status());
 }
 pub fn AIL_3D_sample_volume(s: ?*anyopaque) callconv(.winapi) i32 {
     const p = s orelse return 0;
@@ -452,7 +452,7 @@ pub fn AIL_3D_sample_attribute(s: ?*anyopaque, name: [*:0]const u8, val: *anyopa
         v.* = sample.exclusion;
     } else if (std.mem.eql(u8, n, "Status")) {
         const v: *u32 = @ptrCast(@alignCast(val));
-        v.* = @intFromEnum(sample.status());
+        v.* = @backingInt(sample.status());
     } else if (std.mem.eql(u8, n, "Loop count")) {
         const v: *i32 = @ptrCast(@alignCast(val));
         // The remaining count, matching AIL_3D_sample_loop_count: the SDK field

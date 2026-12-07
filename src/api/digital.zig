@@ -329,7 +329,7 @@ pub fn AIL_end_sample(s_opt: ?*Sample) callconv(.winapi) void {
 }
 pub fn AIL_sample_status(s_opt: ?*Sample) callconv(.winapi) u32 {
     const s = s_opt orelse return 0;
-    return @intFromEnum(s.status());
+    return @backingInt(s.status());
 }
 pub fn AIL_set_sample_volume(s_opt: ?*Sample, volume: i32) callconv(.winapi) void {
     const s = s_opt orelse return;

@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/maci0/openmiles/actions"><img src="https://github.com/maci0/openmiles/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License: GPL-3.0"></a>
-  <a href="https://ziglang.org"><img src="https://img.shields.io/badge/built%20with-Zig%200.16.0-f7a41d.svg" alt="Built with Zig"></a>
+  <a href="https://ziglang.org"><img src="https://img.shields.io/badge/built%20with-Zig%200.17.1-f7a41d.svg" alt="Built with Zig"></a>
 </p>
 
 ---
@@ -39,7 +39,7 @@ It replaces the proprietary MSS audio stack with [miniaudio](https://miniaud.io/
 
 ## Building
 
-Requires [Zig 0.16.0](https://ziglang.org/download/). The version is declared
+Requires [Zig 0.17.1](https://ziglang.org/download/). The version is declared
 once, as `.minimum_zig_version` in `build.zig.zon`; the Makefile, CI, and the
 release workflow all read it from there. `make build` and `make test` run a
 version check first and refuse to build on any other Zig; the raw `zig build`

@@ -43,7 +43,7 @@ const alloc = std.heap.page_allocator;
 // this is deterministic, not racy, but a cursor left over from an earlier test
 // makes a test's first enumerate call start mid-list. resetEnumerators() gives
 // every test the same starting enumeration state.
-var scratch: [512]u8 align(64) = [_]u8{0} ** 512;
+var scratch: [512]u8 align(64) = @splat(0);
 var u32o: u32 = 0;
 var i32o: i32 = 0;
 var f32o: f32 = 0;
@@ -99,7 +99,7 @@ test "coverage: digital.zig exports" {
     // that get dereferenced.
     const drv = try openmiles.DigitalDriver.init(alloc, 44100, 16, 2);
     defer drv.deinit();
-    const pcm: [64]u8 align(2) = [_]u8{0} ** 64;
+    const pcm: [64]u8 align(2) = @splat(0);
     const wav = try openmiles.buildWavFromPcm(alloc, &pcm, 1, 8000, 16);
     defer alloc.free(wav);
     const s = try openmiles.Sample.init(drv);
@@ -230,7 +230,7 @@ test "coverage: 3d.zig exports" {
     const dp: *anyopaque = @ptrCast(drv); // our 3D provider handle IS the driver
     // A real WAV image for the size-less set_3D_sample_file (it reads up to the
     // streaming sentinel from the pointer, so a tiny scratch would overread).
-    const pcm3: [64]u8 align(2) = [_]u8{0} ** 64;
+    const pcm3: [64]u8 align(2) = @splat(0);
     const wav3 = try openmiles.buildWavFromPcm(alloc, &pcm3, 1, 8000, 16);
     defer alloc.free(wav3);
 
@@ -773,7 +773,7 @@ test "coverage: v7.zig unified exports" {
     const v7 = @import("api/v7.zig");
     const drv = try openmiles.DigitalDriver.init(alloc, 44100, 16, 2);
     defer drv.deinit();
-    const pcm7: [64]u8 align(2) = [_]u8{0} ** 64;
+    const pcm7: [64]u8 align(2) = @splat(0);
     const wav7 = try openmiles.buildWavFromPcm(alloc, &pcm7, 1, 8000, 16);
     defer alloc.free(wav7);
     const s = try openmiles.Sample.init(drv);

@@ -43,7 +43,7 @@ pub const StreamSource = struct {
     sample_rate: u32 = 22050,
     frame_size: usize = 4,
     mutex: std.Io.Mutex = .init,
-    slots: [max_slots]Slot = [_]Slot{.{}} ** max_slots,
+    slots: [max_slots]Slot = @splat(.{}),
     // Active ring depth. Seeded from the sample's configured buffer count
     // (AIL_set_sample_buffer_count) at stream creation and resized by
     // setSlotCount whenever that count changes; indices beyond it are invalid.

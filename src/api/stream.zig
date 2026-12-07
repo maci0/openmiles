@@ -219,12 +219,12 @@ pub fn AIL_stream_status(s_opt: ?*Sample) callconv(.winapi) i32 {
     // SMP_PLAYING and a never-started sample reports SMP_DONE. Only a stream that
     // has actually finished reports SMP_DONE.
     const ma = openmiles.ma;
-    const done: i32 = @intFromEnum(openmiles.SampleStatus.done);
-    const stopped: i32 = @intFromEnum(openmiles.SampleStatus.stopped);
+    const done: i32 = @backingInt(openmiles.SampleStatus.done);
+    const stopped: i32 = @backingInt(openmiles.SampleStatus.stopped);
     if (s.is_done.load(.acquire)) return done;
     if (s.is_paused) return stopped;
     if (s.is_initialized) {
-        if (ma.ma_sound_is_playing(&s.sound) != 0) return @intFromEnum(openmiles.SampleStatus.playing);
+        if (ma.ma_sound_is_playing(&s.sound) != 0) return @backingInt(openmiles.SampleStatus.playing);
         if (ma.ma_sound_at_end(&s.sound) != 0) return done;
     }
     // Opened but not playing / explicitly stopped -> SMP_STOPPED.

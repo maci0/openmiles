@@ -225,7 +225,7 @@ pub fn writeAll(io: std.Io, file: std.Io.File, path: []const u8, bytes: []const 
     return len;
 }
 
-pub fn openFile(io: std.Io, path: []const u8, options: std.Io.File.OpenFlags) !std.Io.File {
+pub fn openFile(io: std.Io, path: []const u8, options: std.Io.Dir.OpenFileOptions) !std.Io.File {
     if (checkOpenFault(path)) |err| return err;
     const cwd = std.Io.Dir.cwd();
     if (std.fs.path.isAbsolute(path)) {
@@ -340,5 +340,5 @@ pub fn dupeResolvedPathZ(allocator: std.mem.Allocator, path: []const u8) ![:0]u8
     var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
     const resolved = maybeResolveCaseInsensitivePath(path, &resolved_buf) orelse path;
     logResolvedPath(path, resolved);
-    return try allocator.dupeZ(u8, resolved);
+    return try allocator.dupeSentinel(u8, resolved, 0);
 }

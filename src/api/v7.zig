@@ -611,8 +611,8 @@ pub const MSSVECTOR3D = extern struct { x: f32, y: f32, z: f32 };
 // pointer fields, so its 88-byte layout is identical on 32- and 64-bit.
 pub const MSS_RECEIVER_LIST = extern struct {
     direction: MSSVECTOR3D = .{ .x = 0, .y = 0, .z = 0 },
-    speaker_index: [9]i32 = [_]i32{0} ** 9, // MAX_SPEAKERS
-    speaker_level: [9]f32 = [_]f32{0} ** 9,
+    speaker_index: [9]i32 = @splat(0), // MAX_SPEAKERS
+    speaker_level: [9]f32 = @splat(0),
     n_speakers_affected: i32 = 0,
 };
 comptime {
@@ -620,15 +620,15 @@ comptime {
     // caller, so its 88-byte size (MSSVECTOR3D + 2*MAX_SPEAKERS[9] arrays + S32)
     // and mss.h field order are ABI. Lock both.
     if (@sizeOf(MSS_RECEIVER_LIST) != 88) @compileError("MSS_RECEIVER_LIST must be 88 bytes (vec3 + 9+9 + S32)");
-    const fields = @typeInfo(MSS_RECEIVER_LIST).@"struct".fields;
+    const field_names = @typeInfo(MSS_RECEIVER_LIST).@"struct".field_names;
     const order = [_][]const u8{ "direction", "speaker_index", "speaker_level", "n_speakers_affected" };
-    if (fields.len != order.len) @compileError("MSS_RECEIVER_LIST field count drifted");
+    if (field_names.len != order.len) @compileError("MSS_RECEIVER_LIST field count drifted");
     for (order, 0..) |fname, i| {
-        if (!std.mem.eql(u8, fields[i].name, fname)) @compileError("MSS_RECEIVER_LIST field order drifted at " ++ fname);
+        if (!std.mem.eql(u8, field_names[i], fname)) @compileError("MSS_RECEIVER_LIST field order drifted at " ++ fname);
     }
 }
 const MAX_RECEIVER_SPECS: i32 = 32;
-var g_receiver_specs = [_]MSS_RECEIVER_LIST{.{}} ** 32; // dig->D3D.receiver_specifications
+var g_receiver_specs: [32]MSS_RECEIVER_LIST = @splat(.{}); // dig->D3D.receiver_specifications
 var g_n_receiver_specs: i32 = 0;
 // Default stereo speaker layout (mssdig.cpp): left-handed frame (face=+Z,
 // right=+X, up=+Y), speakers at ±45° -> x=∓1/√2, z=1/√2. Mutable storage so the
@@ -638,7 +638,7 @@ const rsqrtf: f32 = 0.707106781;
 var g_speaker_positions = [_]MSSVECTOR3D{
     .{ .x = -rsqrtf, .y = 0.0, .z = rsqrtf }, // front-left
     .{ .x = rsqrtf, .y = 0.0, .z = rsqrtf }, // front-right
-} ++ [_]MSSVECTOR3D{.{ .x = 0, .y = 0, .z = 0 }} ** 7;
+} ++ @as([7]MSSVECTOR3D, @splat(.{ .x = 0, .y = 0, .z = 0 }));
 var g_falloff_power: f32 = 1.0; // D3D.falloff_power, set/queried via the pair below
 pub fn AIL_speaker_configuration(dig_opt: ?*DigitalDriver, n_physical: ?*i32, n_logical: ?*i32, falloff_power: ?*f32, channel_spec: ?*anyopaque) callconv(.winapi) ?*MSSVECTOR3D {
     _ = dig_opt orelse return null; // SDK (wavefile.cpp): NULL dig -> NULL
@@ -665,7 +665,7 @@ pub fn AIL_set_speaker_configuration(dig_opt: ?*DigitalDriver, array: ?*anyopaqu
 // output_speaker_order[m][channel] = the MSS_SPEAKER for output channel in an
 // m-channel config (wavefile.cpp). Only the first m entries are valid (-1 fill).
 fn ord(comptime prefix: []const i32) [18]i32 {
-    var r = [_]i32{-1} ** 18;
+    var r: [18]i32 = @splat(-1);
     for (prefix, 0..) |v, i| r[i] = v;
     return r;
 }
@@ -675,8 +675,8 @@ pub const output_speaker_order = [10][18]i32{
     ord(&.{ 0, 1, 4, 5 }),              ord(&.{ 0, 1, 2, 4, 5 }),              ord(&.{ 0, 1, 2, 3, 4, 5 }), ord(&.{ 0, 1, 2, 3, 4, 5, 8 }),
     ord(&.{ 0, 1, 2, 3, 4, 5, 9, 10 }), ord(&.{ 0, 1, 2, 3, 4, 5, 8, 9, 10 }),
 };
-var g_speaker_wet_reverb = [_]f32{1.0} ** 9; // D3D.speaker_wet_reverb_response
-var g_speaker_dry_reverb = [_]f32{1.0} ** 9; // D3D.speaker_dry_reverb_response
+var g_speaker_wet_reverb: [9]f32 = @splat(1.0); // D3D.speaker_wet_reverb_response
+var g_speaker_dry_reverb: [9]f32 = @splat(1.0); // D3D.speaker_dry_reverb_response
 pub fn AIL_speaker_reverb_levels(dig_opt: ?*DigitalDriver, wet_array: ?*?*f32, dry_array: ?*?*f32, speaker_index_array: ?*?*const anyopaque) callconv(.winapi) i32 {
     // SDK (wavefile.cpp): hand back pointers to the driver's per-speaker wet/dry
     // reverb response arrays and the speaker order, returning the channel count.

@@ -74,7 +74,7 @@ pub const MidiDriver = struct {
     // by the next swap that finds the render threads idle, or left to the
     // driver's teardown. A bank sitting here is not freed, only delayed, and
     // the delay is logged.
-    pending_closes: [max_pending_closes]?*tsf.tsf = [_]?*tsf.tsf{null} ** max_pending_closes,
+    pending_closes: [max_pending_closes]?*tsf.tsf = @splat(null),
     pending_close_count: usize = 0,
     master_volume: f32 = 1.0,
     sample_rate: u32 = 44100,
@@ -222,7 +222,7 @@ pub const MidiDriver = struct {
         // Take the whole list under the lock and close outside it: tsf_close
         // runs the bank's teardown, and a callback it reaches must not find the
         // driver lock held.
-        var to_close: [max_pending_closes]?*tsf.tsf = [_]?*tsf.tsf{null} ** max_pending_closes;
+        var to_close: [max_pending_closes]?*tsf.tsf = @splat(null);
         var count: usize = 0;
         self.soundfont_mutex.lockUncancelable(io);
         for (self.pending_closes[0..self.pending_close_count]) |sf| {
@@ -529,7 +529,7 @@ pub const MidiDriver = struct {
 // Channel locks reserve a MIDI channel at the driver level; the owner pointer
 // is opaque (the SDK's AIL_lock_channel/release_channel take an HMDIDRIVER) and
 // used only for release matching.
-pub var locked_channels: [16]?*anyopaque = .{null} ** 16;
+pub var locked_channels: [16]?*anyopaque = @splat(null);
 var locked_channels_mutex: std.Io.Mutex = .init;
 
 pub fn lockChannel(owner: *anyopaque) i32 {
@@ -678,7 +678,7 @@ pub const Sequence = struct {
     // while holding state_mutex, so this cannot be a plain field: the game
     // calls AIL_set_sequence_user_data from that same callback and would
     // deadlock on the mutex.
-    user_data: [root.user_data_slots]std.atomic.Value(u32) = [_]std.atomic.Value(u32){.init(0)} ** root.user_data_slots,
+    user_data: [root.user_data_slots]std.atomic.Value(u32) = @splat(.init(0)),
     // Beat/measure tracking
     ms_per_beat: f64 = 500.0, // current ms/beat (MIDI-time units = file BPM based)
     next_beat_ms: f64 = 500.0,
@@ -696,11 +696,11 @@ pub const Sequence = struct {
     trigger_callback: std.atomic.Value(usize) = .init(0),
     sequence_callback: std.atomic.Value(usize) = .init(0),
     // Per-channel bank select (CC0 MSB) for timbre_callback
-    channel_bank: [16]i32 = [_]i32{0} ** 16,
+    channel_bank: [16]i32 = @splat(0),
     // XMIDI FOR/NEXT loop stack. A deeper FOR is ignored; the NEXT that would
     // have closed it then finds the enclosing loop instead.
     xmidi_loop_depth: usize = 0,
-    xmidi_loop_stack: [max_xmidi_loop_depth]XmidiLoopEntry = [_]XmidiLoopEntry{.{}} ** max_xmidi_loop_depth,
+    xmidi_loop_stack: [max_xmidi_loop_depth]XmidiLoopEntry = @splat(.{}),
     // Channel mapping: channel_map[logical] = physical. Identity by default.
     // AIL_map_sequence_channel writes it from the game's thread while the audio
     // thread resolves channels in onRead, so each slot is atomic.

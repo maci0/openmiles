@@ -224,7 +224,7 @@ fn persistAdd(name: []const u8) void {
     for (g_persists.items) |n| {
         if (std.ascii.eqlIgnoreCase(n, name)) return;
     }
-    const dup = root.global_allocator.dupeZ(u8, name) catch return;
+    const dup = root.global_allocator.dupeSentinel(u8, name, 0) catch return;
     g_persists.append(root.global_allocator, dup) catch root.global_allocator.free(dup);
 }
 pub fn persistClear() void {
@@ -449,8 +449,8 @@ pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []c
     const cut = std.mem.indexOfScalar(u8, soundname_full, ':') orelse soundname_full.len;
     const sound = soundname_full[0..cut];
     const dur: u32 = root.soundbank.containerSoundDurationMs(sound) orelse 0;
-    const name = root.global_allocator.dupeZ(u8, sound) catch return 0;
-    const labels = root.global_allocator.dupeZ(u8, labels_in) catch {
+    const name = root.global_allocator.dupeSentinel(u8, sound, 0) catch return 0;
+    const labels = root.global_allocator.dupeSentinel(u8, labels_in, 0) catch {
         root.global_allocator.free(name);
         return 0;
     };
@@ -515,19 +515,19 @@ pub fn enqueueParse(event: ?[*]const u8, user_buffer: ?*anyopaque, ubl: i32, fla
     walker.init(event);
     const qid = nextId();
     while (walker.next()) |st| {
-        if (st.type == @intFromEnum(root.event.StepType.start_sound)) {
+        if (st.type == @backingInt(root.event.StepType.start_sound)) {
             const sn = st.u.start.soundname;
             const lb = st.u.start.labels;
             const lbl: []const u8 = if (lb.str) |lp| lp[0..@intCast(@max(lb.len, 0))] else "";
             if (sn.str) |sp| _ = createInstance(qid, sp[0..@intCast(@max(sn.len, 0))], lbl, user_buffer, ubl);
-        } else if (st.type == @intFromEnum(root.event.StepType.cache_sounds)) {
+        } else if (st.type == @backingInt(root.event.StepType.cache_sounds)) {
             applyCacheStep(st.u.load, true);
-        } else if (st.type == @intFromEnum(root.event.StepType.purge_sounds)) {
+        } else if (st.type == @backingInt(root.event.StepType.purge_sounds)) {
             applyCacheStep(st.u.load, false);
-        } else if (st.type == @intFromEnum(root.event.StepType.persist)) {
+        } else if (st.type == @backingInt(root.event.StepType.persist)) {
             const pn = st.u.persist.name;
             if (pn.str) |sp| persistAdd(sp[0..@intCast(@max(pn.len, 0))]);
-        } else if (st.type == @intFromEnum(root.event.StepType.set_limits)) {
+        } else if (st.type == @backingInt(root.event.StepType.set_limits)) {
             // Caps the event declares in its own text, not only the ones a game
             // installs out of band with MilesSetSoundLabelLimits. The walk is in
             // event order, so a limits step gates the start-sound steps after it.

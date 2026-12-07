@@ -114,7 +114,7 @@ fn expectScratchName(entry: [*]const u8, scratch: []const []const u8) !void {
 
 fn expectReadableStepStrings(step: openmiles.event.EVENT_STEP_INFO, text: []const u8, scratch: []const []const u8) !void {
     const S = openmiles.event;
-    switch (@as(S.StepType, @enumFromInt(step.type))) {
+    switch (@as(S.StepType, @fromBackingInt(step.type))) {
         .start_sound => {
             const s = step.u.start;
             try expectReadableString(s.soundname, text, scratch);
@@ -648,7 +648,7 @@ fn expectSoundRecord(bank: *const openmiles.soundbank.Bank, name: []const u8) !v
 // answer for instead of from a header the loader rejects on the first field.
 const seed_meta_size: u32 = 181;
 fn makeBankSeed() [seed_meta_size]u8 {
-    var s: [seed_meta_size]u8 = [_]u8{0} ** seed_meta_size;
+    var s: [seed_meta_size]u8 = @splat(0);
     @memcpy(s[0..4], "BANK");
     std.mem.writeInt(i32, s[4..8], openmiles.soundbank.BANK_VERSION, .little);
     std.mem.writeInt(i32, s[8..12], @bitCast(seed_meta_size), .little);
@@ -879,7 +879,7 @@ fn expectClassification(img: []const u8) !void {
     }
 }
 
-const adpcm_seed = [_]u8{ 0x11, 0x22, 0x33, 0x44 } ++ [_]u8{0x55} ** 60;
+const adpcm_seed = [_]u8{ 0x11, 0x22, 0x33, 0x44 } ++ @as([60]u8, @splat(0x55));
 const adpcm_wav_seed = "RIFF" ++ "\x4A\x00\x00\x00" ++ "WAVE" ++
     "fmt " ++ "\x28\x00\x00\x00" ++ "\x11\x00\x01\x00" ++ "\x22\x56\x00\x00" ++
     "\x00\x2C\x00\x00" ++ "\x00\x01\x04\x00" ++ "\x02\x00" ++
@@ -1182,7 +1182,7 @@ fn expectMarkers(img: []const u8) !void {
 const marker_seed_bytes: usize = 192;
 const marker_seed_layout = blk: {
     const Seed = struct { bytes: [marker_seed_bytes]u8, len: usize, cue_count: usize, list_type: usize, labl1_body: usize, labl1_size: usize, labl2_size: usize, data_size: usize };
-    var s: [marker_seed_bytes]u8 = [_]u8{0} ** marker_seed_bytes;
+    var s: [marker_seed_bytes]u8 = @splat(0);
     var cw: ChunkWriter = .{ .buf = s[0..] };
     @memcpy(s[0..4], "RIFF");
     @memcpy(s[8..12], "WAVE");
@@ -1449,7 +1449,7 @@ fn countStartSteps(text: []const u8) usize {
     while (guard < 256) : (guard += 1) {
         var step_out: ?*openmiles.event.EVENT_STEP_INFO = null;
         const next = api_v8.AIL_next_event_step(@ptrCast(p), &step_out, &scratch, scratch.len) orelse break;
-        if (step_out.?.type == @intFromEnum(openmiles.event.StepType.start_sound)) starts += 1;
+        if (step_out.?.type == @backingInt(openmiles.event.StepType.start_sound)) starts += 1;
         p = @ptrCast(next);
     }
     return starts;

@@ -166,7 +166,7 @@ pub fn AIL_DLS_compact(driver_opt: ?*MidiDriver) callconv(.winapi) void {
 // AILDLSINFO (mss.h): 148-byte device-info struct returned by AIL_DLS_get_info.
 // Games inspect CurrentDLSMemory for "how much RAM does the soundfont use?".
 const AILDLSINFO = extern struct {
-    Description: [128]u8 = [_]u8{0} ** 128,
+    Description: [128]u8 = @splat(0),
     MaxDLSMemory: i32 = 0,
     CurrentDLSMemory: i32 = 0,
     LargestSize: i32 = 0,
@@ -178,11 +178,11 @@ comptime {
     // mss.h field order are ABI. Lock both: a swap of the five S32 fields keeps the
     // size but corrupts the values a game reads.
     if (@sizeOf(AILDLSINFO) != 148) @compileError("AILDLSINFO must be 148 bytes (char[128] + 5 S32)");
-    const fields = @typeInfo(AILDLSINFO).@"struct".fields;
+    const field_names = @typeInfo(AILDLSINFO).@"struct".field_names;
     const order = [_][]const u8{ "Description", "MaxDLSMemory", "CurrentDLSMemory", "LargestSize", "GMAvailable", "GMBankSize" };
-    if (fields.len != order.len) @compileError("AILDLSINFO field count drifted");
+    if (field_names.len != order.len) @compileError("AILDLSINFO field count drifted");
     for (order, 0..) |fname, i| {
-        if (!std.mem.eql(u8, fields[i].name, fname)) @compileError("AILDLSINFO field order drifted at " ++ fname);
+        if (!std.mem.eql(u8, field_names[i], fname)) @compileError("AILDLSINFO field order drifted at " ++ fname);
     }
 }
 

@@ -360,11 +360,11 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
         // the "no free temp name" report below could never be reached.
         var occupied: u32 = 0;
         while (true) {
-            path = if (in_tmp_dir) std.fmt.bufPrintZ(&path_buf, "{s}om_asi_{x:016}.dll", .{ tmp_dir.?, id }) catch |err| {
+            path = if (in_tmp_dir) std.fmt.bufPrintSentinel(&path_buf, "{s}om_asi_{x:016}.dll", .{ tmp_dir.?, id }, 0) catch |err| {
                 log("AIL_open_ASI_provider: cannot format temp path: {any}\n", .{err});
                 openmiles.setLastError("Failed to format temp path for ASI provider");
                 return null;
-            } else std.fmt.bufPrintZ(&path_buf, ".{c}om_asi_{x:016}.dll", .{ std.fs.path.sep, id }) catch |err| {
+            } else std.fmt.bufPrintSentinel(&path_buf, ".{c}om_asi_{x:016}.dll", .{ std.fs.path.sep, id }, 0) catch |err| {
                 log("AIL_open_ASI_provider: cannot format temp path: {any}\n", .{err});
                 openmiles.setLastError("Failed to format temp path for ASI provider");
                 return null;
@@ -450,7 +450,7 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
         openmiles.setLastError("Failed to load ASI provider image");
         return null;
     };
-    p.temp_path = openmiles.global_allocator.dupeZ(u8, path) catch |err| {
+    p.temp_path = openmiles.global_allocator.dupeSentinel(u8, path, 0) catch |err| {
         // Without the recorded path the temp image can never be deleted (the
         // provider would otherwise leak one loaded-DLL file per call), so fail
         // the open rather than leave the file behind.
@@ -856,7 +856,7 @@ test "a rejected TMPDIR returns null instead of a partial path" {
     try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("tmp", &buf));
     try testing.expectEqual(@as(?[]const u8, null), configuredTempDir(".", &buf));
     // Longer than the buffer, with room for the separator it would need.
-    try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("/" ++ "a" ** 32, &buf));
+    try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("/" ++ @as([32]u8, @splat('a')), &buf));
 }
 
 test "a temp directory is used only while the image name still fits the limit" {
@@ -865,8 +865,8 @@ test "a temp directory is used only while the image name still fits the limit" {
     // call can make without the long-path opt-in.
     const fits_units = 64;
     const room = fits_units - temp_image_name_units - 1;
-    try testing.expect(pathFitsUnitLimit("/" ++ "a" ** (room - 2) ++ "/", fits_units));
-    try testing.expect(!pathFitsUnitLimit("/" ++ "a" ** (room - 1) ++ "/", fits_units));
+    try testing.expect(pathFitsUnitLimit("/" ++ @as([room - 2]u8, @splat('a')) ++ "/", fits_units));
+    try testing.expect(!pathFitsUnitLimit("/" ++ @as([room - 1]u8, @splat('a')) ++ "/", fits_units));
     // Counted in UTF-16 units, not UTF-8 bytes: a directory of characters
     // outside ASCII spends fewer units than it spends bytes, so a byte count
     // would reject a path that opens.

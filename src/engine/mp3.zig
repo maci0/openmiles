@@ -64,7 +64,7 @@ pub const MP3_INFO = extern struct {
     frame_count: i32 = 0,
     byte_count: i32 = 0,
     VBR_scale: i32 = 0,
-    TOC: [100]u8 = [_]u8{0} ** 100,
+    TOC: [100]u8 = @splat(0),
     enc_delay: i32 = 0,
     enc_padding: i32 = 0,
     ptr: ?[*]u8 = null,
@@ -99,7 +99,7 @@ comptime {
     // its layout is ABI. Lock the leading, game-visible fields to the mss.h order
     // (the rest are private inspector state) -- an accidental reorder/insert that
     // shifts sample_rate..samples_per_frame would corrupt every reader.
-    const fields = @typeInfo(MP3_INFO).@"struct".fields;
+    const field_names = @typeInfo(MP3_INFO).@"struct".field_names;
     const expected = [_][]const u8{
         "MP3_file_image",    "MP3_image_size", "ID3v2",               "ID3v2_size",         "ID3v1",
         "start_MP3_data",    "end_MP3_data",   "sample_rate",         "bit_rate",           "channels_per_sample",
@@ -107,7 +107,7 @@ comptime {
         "header_size",       "side_info_size", "ngr",                 "main_data_begin",    "hpos",
     };
     for (expected, 0..) |name, i| {
-        if (!std.mem.eql(u8, fields[i].name, name)) {
+        if (!std.mem.eql(u8, field_names[i], name)) {
             @compileError("MP3_INFO field order drifted from mss.h at index " ++ name);
         }
     }
@@ -231,7 +231,7 @@ pub fn enumerateFrames(es: *MP3_INFO) i32 {
         es.byte_offset = @as(i32, @intCast(@intFromPtr(ptr) - @intFromPtr(start))) - 4;
 
         // Parse the 4-byte header (skip the 11-bit sync).
-        var header_buffer = [_]u8{0} ** 64;
+        var header_buffer: [64]u8 = @splat(0);
         header_buffer[0..4].* = window;
         es.hpos = 11;
         es.MPEG25 = @intFromBool(readBits(&header_buffer, &es.hpos, 1) == 0);

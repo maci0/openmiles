@@ -23,10 +23,11 @@ pub const max_falloff_points: usize = 5;
 pub const FalloffKind = enum(usize) { volume = 0, exclusion = 1, lowpass = 2, spread = 3 };
 /// Width of the per-sample falloff arrays. Taken from the enum so a new
 /// variant widens the storage instead of writing past the last kind.
-pub const falloff_kind_count: usize = @typeInfo(FalloffKind).@"enum".fields.len;
+pub const falloff_kind_count: usize = @typeInfo(FalloffKind).@"enum".field_names.len;
 comptime {
-    for (@typeInfo(FalloffKind).@"enum".fields, 0..) |f, i| {
-        if (f.value != i) @compileError("FalloffKind values must be dense from 0: " ++ f.name);
+    const info = @typeInfo(FalloffKind).@"enum";
+    for (info.field_names, info.field_values, 0..) |name, value, i| {
+        if (value != i) @compileError("FalloffKind values must be dense from 0: " ++ name);
     }
 }
 
@@ -1173,7 +1174,7 @@ pub const Sample = struct {
     // Slot most recently resolved by AIL_load_sample_buffer, or the slot that
     // last drained a stream buffer.
     last_loaded_buffer: std.atomic.Value(i32) = .init(0),
-    user_data: [root.user_data_slots]u32 = [_]u32{0} ** root.user_data_slots,
+    user_data: [root.user_data_slots]u32 = @splat(0),
     // Bounded memory context for streaming formats loaded from raw pointers (freed on deinit)
     bounded_mem_ctx: ?*BoundedMemCtx = null,
     // Filter attached to this sample (set by AIL_set_sample_filter)
@@ -1252,7 +1253,7 @@ pub const Sample = struct {
     v9_level_mask: u8 = 0xFF,
     // S3D falloff graphs (volume, exclusion, lowpass, spread). Stored verbatim
     // per AIL_set_sample_3D_*_falloff; count 0 = no graph. Mirrors HSAMPLE.S3D.
-    falloff_count: [falloff_kind_count]u8 = [_]u8{0} ** falloff_kind_count,
+    falloff_count: [falloff_kind_count]u8 = @splat(0),
     falloff_graph: [falloff_kind_count][max_falloff_points]FalloffGraphPoint = undefined,
     // AIL_schedule_start_sample's mix timestamp, in mixer milliseconds, and the
     // absolute engine PCM frame the voice is scheduled to start at (0 =
@@ -1262,14 +1263,14 @@ pub const Sample = struct {
     scheduled_start_frames: u64 = 0,
     v9_playback_delay: i32 = 0, // ms before playback starts (AIL_set_sample_playback_delay)
     // 5.1 levels in SDK order: f_left, f_right, b_left, b_right, center, sub.
-    v51_levels: [6]f32 = [_]f32{1.0} ** 6,
+    v51_levels: [6]f32 = @splat(1.0),
     // Per-driver-channel speaker scale factors (HSAMPLE.speaker_levels), indexed
     // by output channel 0..MAX_SPEAKERS-1. Set/read by AIL_*_sample_speaker_scale_factors.
-    speaker_levels: [9]f32 = [_]f32{1.0} ** 9,
+    speaker_levels: [9]f32 = @splat(1.0),
     // user_channel_levels[dest_chan][src_chan] mixing matrix (wavefile.cpp). Set
     // via AIL_set_sample_channel_levels; read via AIL_sample_channel_levels. When
     // not explicitly set, the getter synthesizes the default mono/stereo routing.
-    user_channel_levels: [9][9]f32 = [_][9]f32{[_]f32{0} ** 9} ** 9,
+    user_channel_levels: [9][9]f32 = @splat(@splat(0)),
     user_channel_levels_set: bool = false,
 
     /// Fire the app's EOB then EOS callback (AILSAMPLECB: void callback(HSAMPLE S),
@@ -1709,9 +1710,9 @@ pub const Sample = struct {
         self.channel_mask = ~@as(u32, 0);
         self.n_buffers = 2; // AIL_init_sample sets the ring count to 2 (wavefile.cpp)
         self.stream_head = 0;
-        self.speaker_levels = [_]f32{1.0} ** 9;
+        self.speaker_levels = @splat(1.0);
         self.user_channel_levels_set = false;
-        self.falloff_count = [_]u8{0} ** falloff_kind_count;
+        self.falloff_count = @splat(0);
         self.s3d_face = .{ 1, 0, 0 };
         self.s3d_up = .{ 0, 1, 0 };
         self.is_3D = 0; // AIL_init_sample clears 3D state (wavefile.cpp)
@@ -1737,7 +1738,7 @@ pub const Sample = struct {
         //   wet_level=0; exclusion=obstruction=occlusion=0.
         // The v9 level mask is not in that list: AIL_API_init_sample predates it,
         // so a reused handle keeps whatever AIL_set_sample_level_mask left.
-        self.v51_levels = [_]f32{1.0} ** 6; // volume_levels(1,1) -> front/back 1.0
+        self.v51_levels = @splat(1.0); // volume_levels(1,1) -> front/back 1.0
         self.v51_fb_pan = 0.5;
         self.v51_center_level = 1.0;
         self.v51_sub_level = 1.0;
@@ -1772,7 +1773,7 @@ pub const Sample = struct {
     /// 0 clears the graph; otherwise the points are copied in verbatim.
     pub fn setFalloff(self: *Sample, kind: FalloffKind, graph: ?[*]const FalloffGraphPoint, pointcount: i32) void {
         if (pointcount < 0 or pointcount > max_falloff_points) return;
-        const idx = @intFromEnum(kind);
+        const idx = @backingInt(kind);
         const n: u8 = @intCast(pointcount);
         self.falloff_count[idx] = n;
         if (n > 0) {
@@ -2344,7 +2345,7 @@ pub const Sample3D = struct {
     orient_ux: f32 = 0.0,
     orient_uy: f32 = 1.0,
     orient_uz: f32 = 0.0,
-    user_data: [root.user_data_slots]u32 = [_]u32{0} ** root.user_data_slots,
+    user_data: [root.user_data_slots]u32 = @splat(0),
     bounded_mem_ctx: ?*Sample.BoundedMemCtx = null,
     cached_length_frames: u64 = 0,
 

@@ -112,7 +112,7 @@ const adpcm_wav = "RIFF" ++ "\x70\x00\x00\x00" ++ "WAVE" ++
     "fmt " ++ "\x10\x00\x00\x00" ++ "\x11\x00\x01\x00" ++ "\x22\x56\x00\x00" ++
     "\x00\x2C\x00\x00" ++ "\x00\x01\x04\x00" ++
     "fact" ++ "\x04\x00\x00\x00" ++ "\x40\x00\x00\x00" ++
-    "data" ++ "\x40\x00\x00\x00" ++ "\x11\x22\x33\x44" ++ "\x55" ** 60;
+    "data" ++ "\x40\x00\x00\x00" ++ "\x11\x22\x33\x44" ++ @as([60]u8, @splat(0x55));
 
 // Two more plain WAVs, distinguished only by their fmt format tag: 0x0003 is a
 // codec this build has no name for, so the classifier falls back to
@@ -127,7 +127,7 @@ const xbox_adpcm_wav = "RIFF" ++ "\x2C\x00\x00\x00" ++ "WAVE" ++ "fmt " ++ "\x10
     "\x69\x00\x01\x00" ++ "\x44\xAC\x00\x00" ++ "\x88\x58\x01\x00" ++
     "\x04\x00\x04\x00" ++ "data" ++ "\x00\x00\x00\x00";
 
-const ogg = "OggS" ++ "\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00" ++ "\x00" ** 120;
+const ogg = "OggS" ++ "\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00" ++ @as([120]u8, @splat(0));
 const speex = "OggS" ++ "\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00" ++ "Speex   " ++ "Speex   " ++ "1.2rc1";
 const voc = "Creative Voice File\x1A" ++ "\x1A\x00\x00";
 const midi = "MThd" ++ "\x00\x00\x00\x06\x00\x01\x00\x01\x01\xE0";

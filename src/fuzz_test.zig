@@ -148,12 +148,12 @@ test "fuzz AIL_compress/decompress_ADPCM with adversarial AILSOUNDINFO" {
 
 test "lying chunk sizes do not overflow the cursor" {
     // FORM with a 0xFFFFFFFF body size (would overflow `8 + size` on 32-bit).
-    var form = [_]u8{ 'F', 'O', 'R', 'M', 0xFF, 0xFF, 0xFF, 0xFF } ++ [_]u8{ 'X', 'D', 'I', 'R' } ++ [_]u8{0} ** 16;
+    var form = [_]u8{ 'F', 'O', 'R', 'M', 0xFF, 0xFF, 0xFF, 0xFF } ++ [_]u8{ 'X', 'D', 'I', 'R' } ++ @as([16]u8, @splat(0));
     const fsz = openmiles.dls_container.xmiImageSize(&form);
     try testing.expect(fsz <= form.len);
 
     // MThd claiming a huge header length and track count.
-    var mthd = [_]u8{ 'M', 'T', 'h', 'd', 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x01, 0xFF, 0xFF, 0x01, 0xE0 } ++ [_]u8{0} ** 16;
+    var mthd = [_]u8{ 'M', 'T', 'h', 'd', 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x01, 0xFF, 0xFF, 0x01, 0xE0 } ++ @as([16]u8, @splat(0));
     const msz = openmiles.dls_container.xmiImageSize(&mthd);
     try testing.expect(msz <= mthd.len);
 
@@ -172,8 +172,7 @@ test "lying chunk sizes do not overflow the cursor" {
     // A well-formed XDIR whose CAT group claims an absurd size is rejected too:
     // end lands exactly on the CAT header (all reads stay inside this array).
     var cat_huge = [_]u8{ 'F', 'O', 'R', 'M', 0, 0, 0, 20 } ++ // body 20 -> first group ends at 28
-        [_]u8{ 'X', 'D', 'I', 'R' } ++
-        [_]u8{0} ** 16 ++ // pad first group out to offset 28
+        [_]u8{ 'X', 'D', 'I', 'R' } ++ @as([16]u8, @splat(0)) ++ // pad first group out to offset 28
         [_]u8{ 'C', 'A', 'T', ' ', 0xFF, 0xFF, 0xFF, 0xFF } ++ // claimed CAT body: absurd
         [_]u8{ 'X', 'M', 'I', 'D' };
     try testing.expectEqual(@as(usize, 0), openmiles.dls_container.xmiImageSizePtr(@ptrCast(&cat_huge)));
@@ -263,7 +262,7 @@ test "fuzz Sample scalar setters with adversarial values" {
     defer driver.deinit();
 
     // A small valid 16-bit mono WAV so the sample is fully initialized.
-    const pcm = [_]u8{0} ** 256;
+    const pcm: [256]u8 = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 8000, 16);
     defer testing.allocator.free(wav);
 
@@ -417,7 +416,7 @@ test "fuzz 6.5/6.6 stream + DLS reverb-level setters with adversarial floats" {
     defer driver.deinit();
     const md = try openmiles.MidiDriver.init(testing.allocator);
     defer md.deinit();
-    const pcm = [_]u8{0} ** 256;
+    const pcm: [256]u8 = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 8000, 16);
     defer testing.allocator.free(wav);
 
@@ -619,7 +618,7 @@ test "fuzz AIL digital sample seek/position exports with adversarial values" {
     const rand = prng.random();
     const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer driver.deinit();
-    const pcm = [_]u8{0} ** 256;
+    const pcm: [256]u8 = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 8000, 16);
     defer testing.allocator.free(wav);
 
@@ -865,7 +864,7 @@ test "fuzz v7/v8 unified sample setters with adversarial floats" {
     const rand = prng.random();
     const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer driver.deinit();
-    const pcm = [_]u8{0} ** 256;
+    const pcm: [256]u8 = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 8000, 16);
     defer testing.allocator.free(wav);
     const advf = [_]f32{ std.math.nan(f32), std.math.inf(f32), -std.math.inf(f32), -1.0e30, -1, 0, 1, 1.0e30 };

@@ -45,6 +45,12 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
+### Changed
+
+- Updated toolchain and codebase to Zig 0.17.1 (`build.zig.zon`, `build.zig`, `Makefile`, `README.md`, `CONTRIBUTING.md`, `docs/THREAT_MODEL.md`, and Zig sources/tests).
+
 ## [0.5.0] - 2026-12-08
 
 Miles 6 compatibility fixes for LithTech games (NOLF, Aliens versus Predator 2, Primal Hunt): sample user-data retention, pre-6.5 volume/pan curves, Win32 handle streaming, resampler low-pass filtering, IMA ADPCM loop block offsets, native-rate ASI decoding, mixer full-scale clipping, and 3D provider attribute queries.

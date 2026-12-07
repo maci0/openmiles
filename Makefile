@@ -48,7 +48,7 @@ build: check-toolchain
 # a quoted shell argument read from the environment, so a value carrying
 # spaces or shell metacharacters is passed through rather than re-split.
 #
-# The unfiltered run asks for --summary all. Zig 0.16.0 prints a "failed
+# The unfiltered run asks for --summary all. Zig 0.17.1 prints a "failed
 # command: ... --listen=-" line after a test artifact writes to stderr and
 # exits 0, so a green full run otherwise ends on a line that reads as a
 # failure; the summary's "N/N tests passed" is what settles it. A filtered run

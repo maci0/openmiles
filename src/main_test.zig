@@ -48,7 +48,7 @@ fn loadedSample(allocator: std.mem.Allocator, pcm_len: usize, channels: u16, rat
 
 // 100 ms of silence as a mono 8-bit 44100 Hz WAV; the caller owns the buffer.
 fn zeroWav(allocator: std.mem.Allocator) ![]u8 {
-    const pcm = [_]u8{0} ** 4410;
+    const pcm: [4410]u8 = @splat(0);
     return openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 8);
 }
 
@@ -172,7 +172,7 @@ test "MidiDriver loading the same soundfont file twice keeps one bank" {
     defer allocator.free(resolved);
     driver.soundfont = sentinel;
     driver.owns_soundfont = false;
-    driver.soundfont_path = try allocator.dupeZ(u8, resolved);
+    driver.soundfont_path = try allocator.dupeSentinel(u8, resolved, 0);
     driver.soundfont_refs = 1;
 
     try driver.loadSoundfont("level1.sf2");
@@ -432,38 +432,38 @@ test "Provider registry allows duplicate interface names" {
 
 test "detectAudioSize RIFF/WAVE" {
     // RIFF header: "RIFF" + 4-byte LE body size. Total = body + 8.
-    const header = [_]u8{ 'R', 'I', 'F', 'F', 0x10, 0x00, 0x00, 0x00 } ++ [_]u8{0} ** 8;
+    const header = [_]u8{ 'R', 'I', 'F', 'F', 0x10, 0x00, 0x00, 0x00 } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(@as(usize, 0x10 + 8), openmiles.detectAudioSize(&header));
 }
 
 test "detectAudioSize IFF/FORM" {
     // FORM header: "FORM" + 4-byte BE body size. Total = body + 8.
-    const header = [_]u8{ 'F', 'O', 'R', 'M', 0x00, 0x00, 0x00, 0x20 } ++ [_]u8{0} ** 8;
+    const header = [_]u8{ 'F', 'O', 'R', 'M', 0x00, 0x00, 0x00, 0x20 } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(@as(usize, 0x20 + 8), openmiles.detectAudioSize(&header));
 }
 
 test "detectAudioSize unknown format returns 0" {
-    const header = [_]u8{ 0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x00, 0x00, 0x00 } ++ [_]u8{0} ** 8;
+    const header = [_]u8{ 0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x00, 0x00, 0x00 } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(@as(usize, 0), openmiles.detectAudioSize(&header));
 }
 
 test "detectAudioSize OGG returns sentinel" {
-    const header = [_]u8{ 'O', 'g', 'g', 'S', 0x00, 0x00, 0x00, 0x00 } ++ [_]u8{0} ** 8;
+    const header = [_]u8{ 'O', 'g', 'g', 'S', 0x00, 0x00, 0x00, 0x00 } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectAudioSize(&header));
 }
 
 test "detectAudioSize MP3 sync word returns sentinel" {
-    const header = [_]u8{ 0xFF, 0xFB, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00 } ++ [_]u8{0} ** 8;
+    const header = [_]u8{ 0xFF, 0xFB, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00 } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectAudioSize(&header));
 }
 
 test "detectAudioSize MP3 ID3 tag returns sentinel" {
-    const header = [_]u8{ 'I', 'D', '3', 0x04, 0x00, 0x00, 0x00, 0x00 } ++ [_]u8{0} ** 8;
+    const header = [_]u8{ 'I', 'D', '3', 0x04, 0x00, 0x00, 0x00, 0x00 } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectAudioSize(&header));
 }
 
 test "detectAudioSize FLAC returns sentinel" {
-    const header = [_]u8{ 'f', 'L', 'a', 'C', 0x00, 0x00, 0x00, 0x00 } ++ [_]u8{0} ** 8;
+    const header = [_]u8{ 'f', 'L', 'a', 'C', 0x00, 0x00, 0x00, 0x00 } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectAudioSize(&header));
 }
 
@@ -473,7 +473,7 @@ test "a lying RIFF/FORM body size clamps to max_declared_image_size" {
     // ~4 GiB past the caller's buffer. Every declared-size path must clamp:
     // 0xFFFFFFFF is the worst a u32 field can carry, and a size just under the
     // cap is the boundary the clamp must not clip.
-    const lying_le = [_]u8{ 'R', 'I', 'F', 'F', 0xFF, 0xFF, 0xFF, 0xFF } ++ [_]u8{0} ** 8;
+    const lying_le = [_]u8{ 'R', 'I', 'F', 'F', 0xFF, 0xFF, 0xFF, 0xFF } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(openmiles.max_declared_image_size, openmiles.detectAudioSize(&lying_le));
 
     // detectMidiSize has no RIFF branch: an unrecognized tag reports the
@@ -483,19 +483,19 @@ test "a lying RIFF/FORM body size clamps to max_declared_image_size" {
     // FORM reads the same field big-endian. A small BE body (0x10) is 0x10000000
     // read little-endian, which the clamp would hide, so the exact 24 proves
     // the byte order is honored rather than masked by the clamp.
-    const form_be = [_]u8{ 'F', 'O', 'R', 'M', 0x00, 0x00, 0x00, 0x10 } ++ [_]u8{0} ** 8;
+    const form_be = [_]u8{ 'F', 'O', 'R', 'M', 0x00, 0x00, 0x00, 0x10 } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(@as(usize, 0x10 + 8), openmiles.detectAudioSize(&form_be));
 
     // The clamp boundary. max_declared_image_size is 0x10000000, so a body of
     // 0x0FFFFFF8 lands body + 8 exactly on the cap; one byte either side shows
     // which side of the clamp a given header falls on. LE bytes of 0x0FFFFFF8.
-    const at_cap = [_]u8{ 'R', 'I', 'F', 'F', 0xF8, 0xFF, 0xFF, 0x0F } ++ [_]u8{0} ** 8;
+    const at_cap = [_]u8{ 'R', 'I', 'F', 'F', 0xF8, 0xFF, 0xFF, 0x0F } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(openmiles.max_declared_image_size, openmiles.detectAudioSize(&at_cap));
     // One byte over the cap clips to the same value rather than growing.
-    const over_cap = [_]u8{ 'R', 'I', 'F', 'F', 0xF9, 0xFF, 0xFF, 0x0F } ++ [_]u8{0} ** 8;
+    const over_cap = [_]u8{ 'R', 'I', 'F', 'F', 0xF9, 0xFF, 0xFF, 0x0F } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(openmiles.max_declared_image_size, openmiles.detectAudioSize(&over_cap));
     // One byte under the cap is the true declared extent, not the cap.
-    const under_cap = [_]u8{ 'R', 'I', 'F', 'F', 0xF7, 0xFF, 0xFF, 0x0F } ++ [_]u8{0} ** 8;
+    const under_cap = [_]u8{ 'R', 'I', 'F', 'F', 0xF7, 0xFF, 0xFF, 0x0F } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(openmiles.max_declared_image_size - 1, openmiles.detectAudioSize(&under_cap));
 }
 
@@ -509,7 +509,7 @@ test "detectMidiSize returns the sentinel for a MIDI track walk that leaves the 
     const huge_hdr = [_]u8{
         'M',  'T',  'h',  'd',  0xFF, 0xFF, 0xFF, 0xFF,
         0x00, 0x01, 0x00, 0x01, 0x00, 0x78,
-    } ++ [_]u8{0} ** 16;
+    } ++ @as([16]u8, @splat(0));
     try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectMidiSize(&huge_hdr));
 
     // hdr_size = 6 (first track at 14), track length 0xFFFFFFFF: the walk
@@ -518,7 +518,7 @@ test "detectMidiSize returns the sentinel for a MIDI track walk that leaves the 
         'M',  'T',  'h',  'd',  0x00, 0x00, 0x00, 0x06,
         0x00, 0x01, 0x00, 0x01, 0x00, 0x78, 'M',  'T',
         'r',  'k',  0xFF, 0xFF, 0xFF, 0xFF,
-    } ++ [_]u8{0} ** 16;
+    } ++ @as([16]u8, @splat(0));
     try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectMidiSize(&huge_track));
 
     // One byte under the walk limit is still walked, so the result is that exact
@@ -529,7 +529,7 @@ test "detectMidiSize returns the sentinel for a MIDI track walk that leaves the 
         'M',  'T',  'h',  'd',  0x00, 0x00, 0x00, 0x06,
         0x00, 0x01, 0x00, 0x01, 0x00, 0x78,
         'M', 'T', 'r', 'k', 0x00, 0xFF, 0xFF, 0xE9, // BE 0x00FFFFE9 = sentinel - 23
-    } ++ [_]u8{0} ** 16;
+    } ++ @as([16]u8, @splat(0));
     try testing.expectEqual(
         openmiles.streaming_sentinel_size - 1,
         openmiles.detectMidiSize(&just_under),
@@ -593,7 +593,7 @@ test "Sample reset clears all state" {
 }
 
 test "Preference get and set" {
-    const pref = @intFromEnum(openmiles.Pref.DIG_MIXER_CHANNELS);
+    const pref = @backingInt(openmiles.Pref.DIG_MIXER_CHANNELS);
     const old = openmiles.setPreference(pref, 42);
     defer _ = openmiles.setPreference(pref, old);
     try testing.expectEqual(@as(i32, 42), openmiles.getPreference(pref));
@@ -854,8 +854,8 @@ test "setFileError and clearFileError" {
 }
 
 test "setLastError truncates long messages" {
-    const long_msg = "A" ** 300;
-    openmiles.setLastError(long_msg);
+    const long_msg = @as([300]u8, @splat('A'));
+    openmiles.setLastError(&long_msg);
     defer openmiles.clearLastError();
     const stored = std.mem.sliceTo(&openmiles.last_error_buf, 0);
     try testing.expectEqual(@as(usize, 255), stored.len);
@@ -1027,12 +1027,12 @@ test "detectMidiSize for FORM/XMID header" {
     const data = [_]u8{
         'F', 'O', 'R', 'M',
         0x00, 0x00, 0x00, 0x10, // body = 16
-    } ++ [_]u8{0} ** 16;
+    } ++ @as([16]u8, @splat(0));
     try testing.expectEqual(@as(usize, 24), openmiles.detectMidiSize(&data)); // 16 + 8
 }
 
 test "detectMidiSize unknown format returns sentinel" {
-    const data = [_]u8{ 0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x00, 0x00, 0x00 } ++ [_]u8{0} ** 8;
+    const data = [_]u8{ 0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x00, 0x00, 0x00 } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectMidiSize(&data));
 }
 
@@ -1114,7 +1114,7 @@ test "setRedistDirectory refuses a path longer than MAX_PATH" {
     // the buffer holds the byte form of that many units.
     openmiles.setRedistDirectory("./test_plugins");
     defer openmiles.setRedistDirectory("");
-    const long_path = "/" ++ "a" ** 800;
+    const long_path = "/" ++ @as([800]u8, @splat('a'));
     openmiles.setRedistDirectory(long_path);
     try testing.expectEqualStrings("./test_plugins", openmiles.getRedistDirectory());
     openmiles.setRedistDirectory("");
@@ -1300,12 +1300,12 @@ test "preference defaults match MSS spec at version-correct indices" {
         // cannot pass. Each row is the old index against the value the old
         // layout stored there.
         const old_layout = [_]struct { number: u32, old_default: i32 }{
-            .{ .number = @intFromEnum(openmiles.Pref.DIG_MIXER_CHANNELS), .old_default = 64 },
-            .{ .number = @intFromEnum(openmiles.Pref.MDI_SERVICE_RATE), .old_default = 120 },
-            .{ .number = @intFromEnum(openmiles.Pref.MDI_SEQUENCES), .old_default = 8 },
-            .{ .number = @intFromEnum(openmiles.Pref.MDI_DEFAULT_VOLUME), .old_default = 127 },
-            .{ .number = @intFromEnum(openmiles.Pref.DIG_OUTPUT_BUFFER_SIZE), .old_default = 49152 },
-            .{ .number = @intFromEnum(openmiles.Pref.AIL_MM_PERIOD), .old_default = 5 },
+            .{ .number = @backingInt(openmiles.Pref.DIG_MIXER_CHANNELS), .old_default = 64 },
+            .{ .number = @backingInt(openmiles.Pref.MDI_SERVICE_RATE), .old_default = 120 },
+            .{ .number = @backingInt(openmiles.Pref.MDI_SEQUENCES), .old_default = 8 },
+            .{ .number = @backingInt(openmiles.Pref.MDI_DEFAULT_VOLUME), .old_default = 127 },
+            .{ .number = @backingInt(openmiles.Pref.DIG_OUTPUT_BUFFER_SIZE), .old_default = 49152 },
+            .{ .number = @backingInt(openmiles.Pref.AIL_MM_PERIOD), .old_default = 5 },
         };
         for (old_layout) |row| {
             testing.expect(get(row.number) != row.old_default) catch |err| {
@@ -1316,13 +1316,13 @@ test "preference defaults match MSS spec at version-correct indices" {
     } else {
         // 3.x..8.x numbering (Pref enum) + that era's DEFAULT_* values.
         const P = openmiles.Pref;
-        try testing.expectEqual(@as(i32, 131), get(@intFromEnum(P.DIG_RESAMPLING_TOLERANCE)));
-        try testing.expectEqual(@as(i32, 64), get(@intFromEnum(P.DIG_MIXER_CHANNELS)));
-        try testing.expectEqual(@as(i32, 127), get(@intFromEnum(P.DIG_DEFAULT_VOLUME)));
-        try testing.expectEqual(@as(i32, 120), get(@intFromEnum(P.MDI_SERVICE_RATE)));
-        try testing.expectEqual(@as(i32, 8), get(@intFromEnum(P.MDI_SEQUENCES)));
-        try testing.expectEqual(@as(i32, 127), get(@intFromEnum(P.MDI_DEFAULT_VOLUME)));
-        try testing.expectEqual(@as(i32, 5), get(@intFromEnum(P.AIL_MM_PERIOD)));
+        try testing.expectEqual(@as(i32, 131), get(@backingInt(P.DIG_RESAMPLING_TOLERANCE)));
+        try testing.expectEqual(@as(i32, 64), get(@backingInt(P.DIG_MIXER_CHANNELS)));
+        try testing.expectEqual(@as(i32, 127), get(@backingInt(P.DIG_DEFAULT_VOLUME)));
+        try testing.expectEqual(@as(i32, 120), get(@backingInt(P.MDI_SERVICE_RATE)));
+        try testing.expectEqual(@as(i32, 8), get(@backingInt(P.MDI_SEQUENCES)));
+        try testing.expectEqual(@as(i32, 127), get(@backingInt(P.MDI_DEFAULT_VOLUME)));
+        try testing.expectEqual(@as(i32, 5), get(@backingInt(P.AIL_MM_PERIOD)));
     }
 }
 
@@ -1342,8 +1342,8 @@ test "detectMidiSize MThd with multiple tracks" {
 }
 
 test "setFileError truncates long messages" {
-    const long_msg = "B" ** 300;
-    openmiles.setFileError(long_msg);
+    const long_msg = @as([300]u8, @splat('B'));
+    openmiles.setFileError(&long_msg);
     defer openmiles.clearFileError();
     const stored = std.mem.sliceTo(&openmiles.last_file_error_buf, 0);
     try testing.expectEqual(@as(usize, 255), stored.len);
@@ -1355,11 +1355,11 @@ test "error and path buffers cut on a character boundary" {
     // inside a character of a long one, so what is stored has to drop that
     // character whole: a lead byte left in the buffer is a broken sequence for
     // the caller reading it as UTF-8.
-    openmiles.setLastError("cannot open \u{1F600}" ++ "x" ** 300);
+    openmiles.setLastError("cannot open \u{1F600}" ++ @as([300]u8, @splat('x')));
     defer openmiles.clearLastError();
     try testing.expect(std.unicode.utf8ValidateSlice(std.mem.sliceTo(&openmiles.last_error_buf, 0)));
 
-    openmiles.setFileError("cannot read \u{00e9}" ++ "y" ** 300);
+    openmiles.setFileError("cannot read \u{00e9}" ++ @as([300]u8, @splat('y')));
     defer openmiles.clearFileError();
     try testing.expect(std.unicode.utf8ValidateSlice(std.mem.sliceTo(&openmiles.last_file_error_buf, 0)));
 
@@ -1367,7 +1367,7 @@ test "error and path buffers cut on a character boundary" {
     // path of 200 CJK characters is inside it (200 units, 600 UTF-8 bytes) even
     // though its byte count is well past what a byte-for-byte reading of the
     // limit allows. Refusing it dropped every plugin with a report nothing reads.
-    const cjk = "/" ++ "\u{00e9}" ** 199;
+    const cjk = "/" ++ comptimeRepeat("\u{00e9}", 199);
     openmiles.setRedistDirectory(cjk);
     defer openmiles.setRedistDirectory("");
     try testing.expectEqualStrings(cjk, openmiles.getRedistDirectory());
@@ -1377,12 +1377,20 @@ test "error and path buffers cut on a character boundary" {
     // characters (300 units, 300 bytes) is over it while the 600-byte CJK path
     // above is not. The two error buffers above are the ones that cut, and each
     // has to drop a partial character whole.
-    openmiles.setRedistDirectory("/" ++ "a" ** 299);
+    openmiles.setRedistDirectory("/" ++ @as([299]u8, @splat('a')));
     try testing.expectEqualStrings(cjk, openmiles.getRedistDirectory());
-    openmiles.setRedistDirectory("/games/" ++ "\u{1F600}" ** 200);
+    openmiles.setRedistDirectory("/games/" ++ comptimeRepeat("\u{1F600}", 200));
     try testing.expectEqualStrings(cjk, openmiles.getRedistDirectory());
     openmiles.setRedistDirectory("");
     try testing.expectEqual(@as(usize, 0), openmiles.getRedistDirectory().len);
+}
+
+fn comptimeRepeat(comptime s: []const u8, comptime n: usize) [s.len * n]u8 {
+    var out: [s.len * n]u8 = undefined;
+    for (0..n) |i| {
+        @memcpy(out[i * s.len ..][0..s.len], s);
+    }
+    return out;
 }
 
 test "xmidiToSmf returns error on invalid data" {
@@ -1614,7 +1622,7 @@ test "Sample3D setObstruction and setOcclusion" {
 test "Sample3D obstruction has no volume effect; occlusion attenuates (m3d model)" {
     const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer driver.deinit();
-    const pcm: [64]u8 align(2) = [_]u8{0} ** 64;
+    const pcm: [64]u8 align(2) = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 8000, 16);
     defer testing.allocator.free(wav);
     const s = try openmiles.Sample3D.init(driver);
@@ -1691,7 +1699,7 @@ test "loadApplicationProviders skips corrupt plugins and missing directories" {
     };
     defer cwd.deleteTree(io, dirname) catch {};
     try cwd.writeFile(io, .{ .sub_path = dirname ++ "/readme.txt", .data = "not a plugin" });
-    try cwd.writeFile(io, .{ .sub_path = dirname ++ "/broken.asi", .data = "\xDE\xAD\xBE\xEF" ** 4 });
+    try cwd.writeFile(io, .{ .sub_path = dirname ++ "/broken.asi", .data = "\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF" });
 
     const before = openmiles.getProviderCount();
     try testing.expectEqual(@as(i32, 0), openmiles.loadApplicationProviders(dirname));
@@ -2545,7 +2553,7 @@ test "AIL_set_sample_file loads a whole image and reports failure on garbage" {
     // sample is not left half-initialized claiming a working sound.
     const s3 = try openmiles.Sample.init(driver);
     defer s3.deinit();
-    var junk = [_]u8{ 0xDE, 0xAD, 0xBE, 0xEF } ** 4;
+    var junk = "\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF".*;
     try testing.expectEqual(@as(i32, 0), api_digital.AIL_set_sample_file(s3, @ptrCast(&junk), -1));
     try testing.expect(!s3.is_initialized);
     try testing.expect(!std.mem.eql(u8, "No error", std.mem.span(api_digital.AIL_last_error())));
@@ -2650,7 +2658,7 @@ test "AIL_stream_status: paused/never-started -> SMP_STOPPED, playing -> PLAYING
     defer driver.deinit();
     const s = try openmiles.Sample.init(driver);
     defer s.deinit();
-    const pcm = [_]u8{0} ** 8820;
+    const pcm: [8820]u8 = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 44100, 8);
     defer testing.allocator.free(wav);
     try s.loadFromMemory(wav, false);
@@ -2823,7 +2831,7 @@ test "AIL_quick_play returns S32 success (1) and 0 for a null handle" {
     defer driver.deinit();
     const sample = try openmiles.Sample.init(driver);
     defer sample.deinit();
-    const pcm = [_]u8{0} ** 256;
+    const pcm: [256]u8 = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 8000, 8);
     defer testing.allocator.free(wav);
     try sample.loadFromMemory(wav, true);
@@ -2837,7 +2845,7 @@ test "AIL_quick_load_mem owns its image, so AIL_quick_copy duplicates the audio"
     openmiles.setLastDigitalDriver(driver);
     defer openmiles.setLastDigitalDriver(null);
 
-    const pcm = [_]u8{0} ** 256;
+    const pcm: [256]u8 = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 8000, 8);
     defer testing.allocator.free(wav);
 
@@ -2885,7 +2893,7 @@ test "concurrent startups leave exactly one startup provider" {
     const thread_count = 8;
     const CB = struct {
         var gate: std.atomic.Value(u32) = .init(0);
-        var seen: [thread_count]?*openmiles.Provider = .{null} ** thread_count;
+        var seen: [thread_count]?*openmiles.Provider = @splat(null);
 
         fn worker(slot: usize) void {
             // All threads leave the gate together, so the calls overlap the
@@ -3303,7 +3311,7 @@ test "timer can stop itself from inside its callback without deadlocking" {
 
 test "AIL_file_type classifies WAV/MIDI/XMIDI/OGG/VOC/BINKA/DLS/MLS (SDK)" {
     // Complete PCM WAV — AIL_WAV_info (and thus file_type) needs a data chunk.
-    const pcm = [_]u8{0} ** 32;
+    const pcm: [32]u8 = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 8000, 16);
     defer testing.allocator.free(wav);
     try testing.expectEqual(@as(i32, 1), api_file.AIL_file_type(wav.ptr, @intCast(wav.len))); // PCM_WAV
@@ -3347,7 +3355,7 @@ test "AIL_file_type MPEG scan honors the version-dependent header-size cap" {
     // 7.0, 8192 from 7.0 on (verified by disassembling AIL_file_type). Place a
     // valid MPEG-1 Layer III frame sync (FF FB 90 00) at offset 5000 -- inside the
     // 8192 window but past the 4096 one -- so the classification flips on version.
-    var buf = [_]u8{0} ** 5104;
+    var buf: [5104]u8 = @splat(0);
     buf[5000] = 0xFF;
     buf[5001] = 0xFB;
     buf[5002] = 0x90;
@@ -3480,7 +3488,7 @@ test "AIL_compress_ADPCM: SDK block alignment, 8-bit input, and validation guard
         .{ .ch = 1, .rate = 44100, .blk = 1024 }, // 256 * ((44100+5000)/11025=4)
         .{ .ch = 2, .rate = 44100, .blk = 2048 }, // 512 * 4
     };
-    var pcm = [_]i16{0} ** 64;
+    var pcm: [64]i16 = @splat(0);
     for (cases) |c| {
         var info: openmiles.AILSOUNDINFO = .{};
         info.data_ptr = @ptrCast(&pcm);
@@ -3498,7 +3506,7 @@ test "AIL_compress_ADPCM: SDK block alignment, 8-bit input, and validation guard
         try testing.expectEqual(c.blk, wi.block_size);
     }
     // 8-bit unsigned PCM is accepted (promoted to 16-bit) and compresses.
-    var u8pcm = [_]u8{128} ** 64;
+    var u8pcm: [64]u8 = @splat(128);
     var info8: openmiles.AILSOUNDINFO = .{};
     info8.data_ptr = @ptrCast(&u8pcm);
     info8.data_len = u8pcm.len;
@@ -3527,9 +3535,9 @@ test "AIL_file_type detects MPEG audio by frame sync (MP3 = layer III)" {
 test "AIL_redbook_status returns REDBOOK_* codes (STOPPED=0, ERROR=3)" {
     // Values are the REDBOOK_* defines in src/mss.h; the engine enum only holds
     // the three a live drive can be in.
-    try testing.expectEqual(@as(u32, 0), @intFromEnum(openmiles.RedbookStatus.stopped));
-    try testing.expectEqual(@as(u32, 1), @intFromEnum(openmiles.RedbookStatus.playing));
-    try testing.expectEqual(@as(u32, 2), @intFromEnum(openmiles.RedbookStatus.paused));
+    try testing.expectEqual(@as(u32, 0), @backingInt(openmiles.RedbookStatus.stopped));
+    try testing.expectEqual(@as(u32, 1), @backingInt(openmiles.RedbookStatus.playing));
+    try testing.expectEqual(@as(u32, 2), @backingInt(openmiles.RedbookStatus.paused));
     const allocator = testing.allocator;
     const rb = try openmiles.Redbook.init(allocator);
     defer rb.deinit();
@@ -3561,7 +3569,7 @@ test "AILSOUNDINFO layout: channel_mask present only for v8+" {
 test "AIL_WAV_info reports the WAVE format tag and SDK fields" {
     const allocator = testing.allocator;
     // PCM stereo 16-bit -> format is the WAVE tag WAVE_FORMAT_PCM = 1 (NOT DIG_F_).
-    const pcm = [_]u8{0} ** 64;
+    const pcm: [64]u8 = @splat(0);
     const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 2, 44100, 16);
     defer allocator.free(wav);
     var info: openmiles.AILSOUNDINFO = .{};
@@ -3594,7 +3602,7 @@ test "AIL_WAV_info reports the WAVE format tag and SDK fields" {
 }
 
 test "AIL_WAV_file_write interprets the DIG_F format code (not a bit depth)" {
-    const data = [_]u8{0} ** 64;
+    const data: [64]u8 = @splat(0);
     // Relative scratch path: "/tmp" is not writable on Windows (no C:\tmp), so
     // keep the file next to the test's working directory and clean it up.
     const path = "om_wavfmt_test.wav";
@@ -3752,7 +3760,7 @@ test "AIL_load_sample_buffer returns the resolved slot (-1 on bad input) (SDK)" 
     info.channels = 1;
     info.bits = 16;
     _ = api_v7.AIL_set_sample_info(s, &info); // give it a PCM format -> streaming path
-    var buf = [_]u8{0} ** 64;
+    var buf: [64]u8 = @splat(0);
     const p: *anyopaque = @ptrCast(&buf);
     // n_buffers defaults to 2: slots 0 and 1 are valid and echoed back.
     try testing.expectEqual(@as(i32, 0), api_digital.AIL_load_sample_buffer(s, 0, p, 64));
@@ -3792,7 +3800,7 @@ test "AIL_sample_buffer_info: null -> head/tail -1, return is starved not succes
     defer drv.deinit();
     const s = try openmiles.Sample.init(drv);
     defer s.deinit();
-    const pcm = [_]u8{0} ** 64;
+    const pcm: [64]u8 = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 8000, 16);
     defer testing.allocator.free(wav);
     try s.loadFromMemory(wav, false);
@@ -3837,7 +3845,7 @@ test "AIL_set/sample_buffer_count validates [2,8] and round-trips" {
 test "AIL_stream_filled_percent is 1.0 for a loaded (preloaded) stream" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
-    const pcm = [_]u8{0} ** 64;
+    const pcm: [64]u8 = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 8000, 16);
     defer testing.allocator.free(wav);
     const s = try openmiles.Sample.init(drv);
@@ -3879,7 +3887,7 @@ test "v8 AIL_sample_buffer_available follows the ring, not just an active stream
 
 test "AIL_file_type_named delegates to file_type, special-cases voice suffixes" {
     const allocator = testing.allocator;
-    const pcm = [_]u8{0} ** 16;
+    const pcm: [16]u8 = @splat(0);
     const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 1, 8000, 16);
     defer allocator.free(wav);
     // No special suffix -> delegates to AIL_file_type(data) -> PCM_WAV (1).
@@ -3976,7 +3984,7 @@ test "AIL_start_sample rewinds to the beginning (SDK buf[tail].pos = 0)" {
 test "AIL_sample_granularity returns bytes-per-frame (SDK SS_granularity)" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
-    const pcm: [128]u8 align(2) = [_]u8{0} ** 128;
+    const pcm: [128]u8 align(2) = @splat(0);
     // Stereo 16-bit -> granularity 4 (DIG_F_STEREO_16).
     const wav_st = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 2, 44100, 16);
     defer testing.allocator.free(wav_st);
@@ -4975,7 +4983,7 @@ test "injected short reads reach AIL_file_read and the sample load" {
     var path_buf: [256]u8 = undefined;
     const path = try std.fmt.bufPrint(&path_buf, ".zig-cache/tmp/{s}/clip.wav", .{&tmp.sub_path});
     var path_z_buf: [256]u8 = undefined;
-    const path_z = try std.fmt.bufPrintZ(&path_z_buf, "{s}", .{path});
+    const path_z = try std.fmt.bufPrintSentinel(&path_z_buf, "{s}", .{path}, 0);
 
     const Faults = struct {
         var keep: usize = 8;
@@ -4994,14 +5002,14 @@ test "injected short reads reach AIL_file_read and the sample load" {
     var dst: [32]u8 = @splat(0xAA);
     try testing.expect(@intFromPtr(api_file.AIL_file_read(path_z.ptr, &dst)) == @intFromPtr(&dst));
     try testing.expectEqualStrings("RIFFxxxx", dst[0..8]);
-    try testing.expectEqualSlices(u8, &[_]u8{0} ** (body.len - 8), dst[8..body.len]);
-    try testing.expectEqualSlices(u8, &[_]u8{0xAA} ** (dst.len - body.len), dst[body.len..]);
+    try testing.expectEqualSlices(u8, &@as([body.len - 8]u8, @splat(0)), dst[8..body.len]);
+    try testing.expectEqualSlices(u8, &@as([dst.len - body.len]u8, @splat(0xAA)), dst[body.len..]);
 
     const owned = api_file.AIL_file_read(path_z.ptr, null) orelse return error.MissingFileReadResult;
     defer std.c.free(owned);
     const owned_slice: []u8 = @as([*]u8, @ptrCast(owned))[0..body.len];
     try testing.expectEqualStrings("RIFFxxxx", owned_slice[0..8]);
-    try testing.expectEqualSlices(u8, &[_]u8{0} ** (body.len - 8), owned_slice[8..]);
+    try testing.expectEqualSlices(u8, &@as([body.len - 8]u8, @splat(0)), owned_slice[8..]);
 
     // A sample load refuses the short read rather than decoding a truncated
     // image, which is the behaviour the fault models.
@@ -5023,7 +5031,7 @@ test "a denied open is not reported as a missing file" {
     // as "File not found", pointing an operator at a file that was there.
     const missing = ".zig-cache/tmp/no_such_bank_here.mbnk";
     var path_z_buf: [256:0]u8 = undefined;
-    const path_z = try std.fmt.bufPrintZ(&path_z_buf, "{s}", .{missing});
+    const path_z = try std.fmt.bufPrintSentinel(&path_z_buf, "{s}", .{missing}, 0);
 
     // Absence keeps the name it has always had.
     try testing.expectError(error.FileNotFound, openmiles.readWholeFile(missing));
@@ -5175,20 +5183,20 @@ test "preference defaults cover the 3.x..8.x Pref values" {
     // It pins the preferences named below, not every member of the table.
     if (openmiles.mss_version >= 90) return;
     const P = openmiles.Pref;
-    try testing.expectEqual(@as(i32, 64), openmiles.getPreference(@intFromEnum(P.DIG_MIXER_CHANNELS)));
-    try testing.expectEqual(@as(i32, 1), openmiles.getPreference(@intFromEnum(P.MDI_QUANT_ADVANCE)));
-    try testing.expectEqual(@as(i32, 0), openmiles.getPreference(@intFromEnum(P.MDI_ALLOW_LOOP_BRANCHING)));
-    try testing.expectEqual(@as(i32, 2), openmiles.getPreference(@intFromEnum(P.MDI_DEFAULT_BEND_RANGE)));
-    try testing.expectEqual(@as(i32, 0), openmiles.getPreference(@intFromEnum(P.MDI_DOUBLE_NOTE_OFF)));
-    try testing.expectEqual(@as(i32, 1536), openmiles.getPreference(@intFromEnum(P.MDI_SYSEX_BUFFER_SIZE)));
-    try testing.expectEqual(@as(i32, 49152), openmiles.getPreference(@intFromEnum(P.DIG_OUTPUT_BUFFER_SIZE)));
-    try testing.expectEqual(@as(i32, 5), openmiles.getPreference(@intFromEnum(P.AIL_MM_PERIOD)));
-    try testing.expectEqual(@as(i32, 1), openmiles.getPreference(@intFromEnum(P.DIG_ENABLE_RESAMPLE_FILTER)));
-    try testing.expectEqual(@as(i32, 2048), openmiles.getPreference(@intFromEnum(P.DIG_DECODE_BUFFER_SIZE)));
+    try testing.expectEqual(@as(i32, 64), openmiles.getPreference(@backingInt(P.DIG_MIXER_CHANNELS)));
+    try testing.expectEqual(@as(i32, 1), openmiles.getPreference(@backingInt(P.MDI_QUANT_ADVANCE)));
+    try testing.expectEqual(@as(i32, 0), openmiles.getPreference(@backingInt(P.MDI_ALLOW_LOOP_BRANCHING)));
+    try testing.expectEqual(@as(i32, 2), openmiles.getPreference(@backingInt(P.MDI_DEFAULT_BEND_RANGE)));
+    try testing.expectEqual(@as(i32, 0), openmiles.getPreference(@backingInt(P.MDI_DOUBLE_NOTE_OFF)));
+    try testing.expectEqual(@as(i32, 1536), openmiles.getPreference(@backingInt(P.MDI_SYSEX_BUFFER_SIZE)));
+    try testing.expectEqual(@as(i32, 49152), openmiles.getPreference(@backingInt(P.DIG_OUTPUT_BUFFER_SIZE)));
+    try testing.expectEqual(@as(i32, 5), openmiles.getPreference(@backingInt(P.AIL_MM_PERIOD)));
+    try testing.expectEqual(@as(i32, 1), openmiles.getPreference(@backingInt(P.DIG_ENABLE_RESAMPLE_FILTER)));
+    try testing.expectEqual(@as(i32, 2048), openmiles.getPreference(@backingInt(P.DIG_DECODE_BUFFER_SIZE)));
 }
 
 test "preference set returns old value" {
-    const pref = @intFromEnum(openmiles.Pref.DIG_MIXER_CHANNELS);
+    const pref = @backingInt(openmiles.Pref.DIG_MIXER_CHANNELS);
     const original = openmiles.getPreference(pref);
     defer _ = openmiles.setPreference(pref, original);
 
@@ -5626,7 +5634,7 @@ test "AIL_init_sample resets level/reverb/filter/occlusion state to defaults (SD
     defer driver.deinit();
     const s = try openmiles.Sample.init(driver);
     defer s.deinit();
-    const pcm = [_]u8{0} ** 4410;
+    const pcm: [4410]u8 = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 44100, 16); // mono16 -> bpf 2
     defer testing.allocator.free(wav);
     try s.loadFromMemory(wav, false);
@@ -5925,7 +5933,7 @@ test "a loop block that spans no whole frame plays through instead of cutting of
     const sample = try openmiles.Sample.init(driver);
     defer sample.deinit();
 
-    const wav = try openmiles.buildWavFromPcm(allocator, &([_]u8{0} ** 4410), 1, 44100, 16);
+    const wav = try openmiles.buildWavFromPcm(allocator, &@as([4410]u8, @splat(0)), 1, 44100, 16);
     defer allocator.free(wav);
 
     try sample.loadFromMemory(wav, true);
@@ -5992,7 +6000,7 @@ test "Sample3D loadFromPcm initializes sample" {
     const s = try openmiles.Sample3D.init(driver);
     defer s.deinit();
 
-    const pcm = [_]u8{0} ** 4410;
+    const pcm: [4410]u8 = @splat(0);
     try s.loadFromPcm(&pcm, 1, 44100, 8);
     try testing.expect(s.is_initialized);
     try testing.expectEqual(openmiles.SampleStatus.done, s.status()); // loaded, never played -> SMP_DONE
@@ -6181,13 +6189,13 @@ test "StreamSource underrun emits silence and keeps playing" {
     const buf_a = [_]u8{ 9, 9 }; // 1 frame
     _ = ss.loadBuffer(0, &buf_a, buf_a.len);
 
-    var out: [8]u8 = [_]u8{0xAA} ** 8; // request 4 frames, only 1 available
+    var out: [8]u8 = @splat(0xAA); // request 4 frames, only 1 available
     var read: u64 = 0;
     const r = openmiles.ma.ma_data_source_read_pcm_frames(&ss.base, &out, 4, &read);
     try testing.expectEqual(openmiles.ma.MA_SUCCESS, r); // not ended — starved
     try testing.expectEqual(@as(u64, 4), read); // padded with silence
     try testing.expectEqualSlices(u8, &buf_a, out[0..2]);
-    try testing.expectEqualSlices(u8, &([_]u8{0} ** 6), out[2..8]); // silence
+    try testing.expectEqualSlices(u8, &@as([6]u8, @splat(0)), out[2..8]); // silence
 }
 
 // A buffer whose length is not a whole number of frames must still drain: the
@@ -6236,7 +6244,7 @@ test "StreamSource honors a 4-slot ring end to end" {
     _ = ss.loadBuffer(3, &buf_d, buf_d.len);
     try testing.expectEqual(@as(i32, -1), ss.bufferReady()); // ring full
 
-    var out: [20]u8 = [_]u8{0xAA} ** 20; // request 5 frames; only 4 are queued
+    var out: [20]u8 = @splat(0xAA); // request 5 frames; only 4 are queued
     var read: u64 = 0;
     const r = openmiles.ma.ma_data_source_read_pcm_frames(&ss.base, &out, 5, &read);
     try testing.expectEqual(openmiles.ma.MA_SUCCESS, r); // underrun, not ended
@@ -6245,7 +6253,7 @@ test "StreamSource honors a 4-slot ring end to end" {
     try testing.expectEqualSlices(u8, &buf_b, out[4..8]);
     try testing.expectEqualSlices(u8, &buf_c, out[8..12]);
     try testing.expectEqualSlices(u8, &buf_d, out[12..16]);
-    try testing.expectEqualSlices(u8, &([_]u8{0} ** 4), out[16..20]);
+    try testing.expectEqualSlices(u8, &@as([4]u8, @splat(0)), out[16..20]);
     // Every drain fired its hook, in ring order.
     try testing.expectEqual(@as(u32, 4), ctx.eob_count);
     try testing.expectEqual(@as(i32, 3), ctx.last_idx);
@@ -6280,7 +6288,7 @@ test "StreamSource a repeated submit into a live slot keeps the first buffer" {
     try testing.expectEqual(openmiles.ma.MA_SUCCESS, r);
     try testing.expectEqual(@as(u64, 4), read);
     try testing.expectEqualSlices(u8, &buf_a, out[0..8]);
-    try testing.expectEqualSlices(u8, &([_]u8{0} ** 8), out[8..16]);
+    try testing.expectEqualSlices(u8, &@as([8]u8, @splat(0)), out[8..16]);
     try testing.expectEqual(@as(u32, 1), ctx.eob_count);
     try testing.expectEqual(@as(i32, 0), ctx.last_idx);
     try testing.expectEqual(@as(u32, buf_a.len), ctx.last_len);
@@ -6517,7 +6525,7 @@ test "AIL_open_stream_by_sample (never_export internal) is a safe null stub" {
 test "AIL_decompress_ASI decodes to a WAV (runs the decode loop; align-safe)" {
     const api_rib = @import("api/rib.zig");
     // A real PCM WAV (mono) that miniaudio can decode through the ASI path.
-    const pcm = [_]u8{0} ** 512;
+    const pcm: [512]u8 = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 22050, 16);
     defer testing.allocator.free(wav);
     var out_ptr: ?*anyopaque = null;
@@ -6562,7 +6570,7 @@ test "AIL_decompress_ASI decodes a mono 22050 Hz MP3 as mono 22050 Hz" {
     // (72 * 32000 / 22050) of 576 samples, all-zero side info, so silence.
     const frame_len = 104;
     const frame_count = 16;
-    var mp3: [frame_len * frame_count]u8 = [_]u8{0} ** (frame_len * frame_count);
+    var mp3: [frame_len * frame_count]u8 = @splat(0);
     for (0..frame_count) |f| @memcpy(mp3[f * frame_len ..][0..4], &[_]u8{ 0xFF, 0xF3, 0x40, 0xC0 });
     var out_ptr: ?*anyopaque = null;
     var out_size: u32 = 0;
@@ -6730,7 +6738,7 @@ test "v7 3D position/velocity round-trip via S3D struct (uninitialized sample)" 
 test "AIL_3D_sample_attribute Position returns MSS-space Z (not negated) when live" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
-    const pcm: [64]u8 align(2) = [_]u8{0} ** 64;
+    const pcm: [64]u8 align(2) = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 8000, 16);
     defer testing.allocator.free(wav);
     const s = try openmiles.Sample3D.init(drv);
@@ -6871,7 +6879,7 @@ test "set_sample_volume_pan applies the 4+ channel front/back factor (SDK)" {
     try testing.expect(@abs(ms.v51_levels[0] - (0.812252196 * 0.812252196)) < 0.0005);
 
     // Same via the public API path (AIL_set_sample_volume_pan -> volume_levels).
-    const pcm: [64]u8 align(2) = [_]u8{0} ** 64;
+    const pcm: [64]u8 align(2) = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 8000, 16);
     defer testing.allocator.free(wav);
     const ms2 = try openmiles.Sample.init(mc);
@@ -7056,7 +7064,7 @@ test "v9 system-state level cap keeps pushes and pops paired" {
 test "distance_factor folds into the per-sample Doppler factor (matches MSS)" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
-    const pcm: [64]u8 align(2) = [_]u8{0} ** 64;
+    const pcm: [64]u8 align(2) = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 8000, 16);
     defer testing.allocator.free(wav);
     const s = try openmiles.Sample3D.init(drv);
@@ -7240,7 +7248,7 @@ test "v9 set_sample_3D_volume_falloff maps graph range to distance attenuation" 
     try testing.expect(@abs(openmiles.ma.ma_sound_get_min_distance(&s.sound) - 2.0) < 0.01);
     try testing.expect(@abs(openmiles.ma.ma_sound_get_max_distance(&s.sound) - 50.0) < 0.01);
     // The graph is stored verbatim on the sample (mirrors HSAMPLE.S3D).
-    try testing.expectEqual(@as(u8, 2), s.falloff_count[@intFromEnum(openmiles.FalloffKind.volume)]);
+    try testing.expectEqual(@as(u8, 2), s.falloff_count[@backingInt(openmiles.FalloffKind.volume)]);
 }
 
 test "v9 falloff setters store all four graphs and honor the SDK pointcount guard" {
@@ -7249,26 +7257,26 @@ test "v9 falloff setters store all four graphs and honor the SDK pointcount guar
     const s = try openmiles.Sample.init(drv);
     defer s.deinit();
     const zero: openmiles.FalloffGraphPoint = .{ .x = 0, .y = 0, .itx = 0, .ity = 0, .otx = 0, .oty = 0, .itype = 0, .otype = 0 };
-    var graph = [_]api_v9.MSSGraphPoint{zero} ** 5;
+    var graph: [5]api_v9.MSSGraphPoint = @splat(zero);
     graph[0].x = 1.0;
     graph[2].x = 9.0;
     // exclusion / lowpass / spread all store the count and points.
     api_v9.AIL_set_sample_3D_exclusion_falloff(s, &graph, 3);
     api_v9.AIL_set_sample_3D_lowpass_falloff(s, &graph, 4);
     api_v9.AIL_set_sample_3D_spread_falloff(s, &graph, 5);
-    try testing.expectEqual(@as(u8, 3), s.falloff_count[@intFromEnum(openmiles.FalloffKind.exclusion)]);
-    try testing.expectEqual(@as(u8, 4), s.falloff_count[@intFromEnum(openmiles.FalloffKind.lowpass)]);
-    try testing.expectEqual(@as(u8, 5), s.falloff_count[@intFromEnum(openmiles.FalloffKind.spread)]);
-    try testing.expect(s.falloff_graph[@intFromEnum(openmiles.FalloffKind.lowpass)][2].x == 9.0);
+    try testing.expectEqual(@as(u8, 3), s.falloff_count[@backingInt(openmiles.FalloffKind.exclusion)]);
+    try testing.expectEqual(@as(u8, 4), s.falloff_count[@backingInt(openmiles.FalloffKind.lowpass)]);
+    try testing.expectEqual(@as(u8, 5), s.falloff_count[@backingInt(openmiles.FalloffKind.spread)]);
+    try testing.expect(s.falloff_graph[@backingInt(openmiles.FalloffKind.lowpass)][2].x == 9.0);
     // pointcount > MILES_MAX_FALLOFF_GRAPH_POINTS (5) is rejected: count unchanged.
     api_v9.AIL_set_sample_3D_lowpass_falloff(s, &graph, 6);
-    try testing.expectEqual(@as(u8, 4), s.falloff_count[@intFromEnum(openmiles.FalloffKind.lowpass)]);
+    try testing.expectEqual(@as(u8, 4), s.falloff_count[@backingInt(openmiles.FalloffKind.lowpass)]);
     // pointcount 0 clears the graph.
     api_v9.AIL_set_sample_3D_spread_falloff(s, &graph, 0);
-    try testing.expectEqual(@as(u8, 0), s.falloff_count[@intFromEnum(openmiles.FalloffKind.spread)]);
+    try testing.expectEqual(@as(u8, 0), s.falloff_count[@backingInt(openmiles.FalloffKind.spread)]);
     // A null graph with a positive count is a safe no-op (count cleared, no crash).
     api_v9.AIL_set_sample_3D_exclusion_falloff(s, null, 2);
-    try testing.expectEqual(@as(u8, 0), s.falloff_count[@intFromEnum(openmiles.FalloffKind.exclusion)]);
+    try testing.expectEqual(@as(u8, 0), s.falloff_count[@backingInt(openmiles.FalloffKind.exclusion)]);
 }
 
 test "v9 bus mixer allocates, routes samples, and frees" {
@@ -7475,8 +7483,8 @@ test "v9 bus compressor installs and reduces peaks" {
     // Drive a loud block through the node's process and confirm the envelope
     // pulls gain below unity (peaks are compressed).
     const node = mb.compressor.?;
-    var in_buf = [_]f32{0.9} ** 64; // 32 stereo frames at 0.9 (> threshold 0.5)
-    var out_buf = [_]f32{0} ** 64;
+    var in_buf: [64]f32 = @splat(0.9); // 32 stereo frames at 0.9 (> threshold 0.5)
+    var out_buf: [64]f32 = @splat(0);
     var ip: [*c]const f32 = &in_buf;
     var op: [*c]f32 = &out_buf;
     var inc: u32 = 32;
@@ -7558,7 +7566,7 @@ test "MP3 inspector parses real Layer III frames" {
     // Two MPEG-1 Layer III frames, 128 kbps, 44100 Hz, stereo (header FF FB 90 00).
     // frame size = 144*128000/44100 = 417 bytes each.
     const frame_size = 417;
-    var img: [frame_size * 2]u8 = [_]u8{0} ** (frame_size * 2);
+    var img: [frame_size * 2]u8 = @splat(0);
     inline for (.{ 0, frame_size }) |base| {
         img[base + 0] = 0xFF;
         img[base + 1] = 0xFB;
@@ -7589,7 +7597,7 @@ test "MP3 inspector parses real Layer III frames" {
 test "MP3 inspector skips a free-format zero-length frame instead of looping" {
     // A valid 128 kbps frame (FF FB 90 00, 417 bytes) followed by two free-format
     // headers (bitrate_index 0) that no tabulated bitrate can size.
-    var img: [417 + 8]u8 = [_]u8{0} ** (417 + 8);
+    var img: [417 + 8]u8 = @splat(0);
     inline for (.{ 0, 417, 421 }) |base| {
         img[base + 0] = 0xFF;
         img[base + 1] = 0xFB;
@@ -7631,7 +7639,7 @@ test "MP3 inspector: mono channel mode and 192 kbps bitrate index" {
     // the stereo/128k case above. frame size = 144*192000/44100 = 626; two frames
     // so the first is confirmed by the second's sync.
     const frame_size = 626;
-    var img: [frame_size * 2]u8 = [_]u8{0} ** (frame_size * 2);
+    var img: [frame_size * 2]u8 = @splat(0);
     inline for (.{ 0, frame_size }) |base| {
         img[base + 0] = 0xFF;
         img[base + 1] = 0xFB;
@@ -7654,7 +7662,7 @@ test "MP3 inspector: MPEG-2 Layer III is 576 samples/frame at the lower rates" {
     // MPEG-2/2.5 Layer III has half the samples per frame (576, not 1152) and the
     // frame-size multiplier 72 instead of 144 -- frame size = 72*64000/22050 = 208.
     const frame_size = 208;
-    var img: [frame_size * 2]u8 = [_]u8{0} ** (frame_size * 2);
+    var img: [frame_size * 2]u8 = @splat(0);
     inline for (.{ 0, frame_size }) |base| {
         img[base + 0] = 0xFF;
         img[base + 1] = 0xF3;
@@ -7685,15 +7693,15 @@ test "event constructor + decoder round-trip (byte-faithful text)" {
     var cur: ?*const anyopaque = @ptrCast(str);
     // clear_state
     cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
-    try testing.expectEqual(@intFromEnum(openmiles.event.StepType.clear_state), sp.?.type);
+    try testing.expectEqual(@backingInt(openmiles.event.StepType.clear_state), sp.?.type);
     // comment "hello"
     cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
-    try testing.expectEqual(@intFromEnum(openmiles.event.StepType.comment), sp.?.type);
+    try testing.expectEqual(@backingInt(openmiles.event.StepType.comment), sp.?.type);
     const c = sp.?.u.comment.comment;
     try testing.expectEqualStrings("hello", c.str.?[0..@intCast(c.len)]);
     // exec_event "boom"
     cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
-    try testing.expectEqual(@intFromEnum(openmiles.event.StepType.exec_event), sp.?.type);
+    try testing.expectEqual(@backingInt(openmiles.event.StepType.exec_event), sp.?.type);
     const e2 = sp.?.u.exec.eventname;
     try testing.expectEqualStrings("boom", e2.str.?[0..@intCast(e2.len)]);
     // end
@@ -7711,7 +7719,7 @@ test "event decoder rejects a step-type tag outside the enum range" {
     }
     // A leading version header still decodes into the step after it.
     const ok = openmiles.event.nextStep("9;4;<;", &step, &buf).?;
-    try testing.expectEqual(@intFromEnum(openmiles.event.StepType.clear_state), step.type);
+    try testing.expectEqual(@backingInt(openmiles.event.StepType.clear_state), step.type);
     try testing.expect(ok[0] == 0);
 }
 
@@ -7871,7 +7879,7 @@ test "Miles event variables hold a long name and many entries" {
 
     // A name past the 128-byte stack buffer the key probe holds it in, so the
     // table has to keep the name on the heap and still match it case-blind.
-    const long_name = "var" ++ ("x" ** 200) ++ "end";
+    const long_name = "var" ++ (@as([200]u8, @splat('x'))) ++ "end";
     var long_buf: [long_name.len + 1]u8 = undefined;
     for (long_name, 0..) |c, i| long_buf[i] = c;
     long_buf[long_name.len] = 0;
@@ -7924,7 +7932,7 @@ test "Miles event system frees all systems and variables (no leaks)" {
     var n: i32 = 0;
     while (n < 32) : (n += 1) {
         var buf: [16]u8 = undefined;
-        const name = std.fmt.bufPrintZ(&buf, "var{d}", .{n}) catch unreachable;
+        const name = std.fmt.bufPrintSentinel(&buf, "var{d}", .{n}, 0) catch unreachable;
         api_miles_t.MilesSetVarI(0, name, n);
         api_miles_t.MilesSetVarF(0, name, @floatFromInt(n)); // overwrite path
     }
@@ -7957,7 +7965,7 @@ test "ramp event step encodes byte-faithfully and round-trips" {
     var sp: ?*openmiles.event.EVENT_STEP_INFO = null;
     var cur: ?*const anyopaque = @ptrCast(str);
     cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
-    try testing.expectEqual(@intFromEnum(openmiles.event.StepType.ramp), sp.?.type);
+    try testing.expectEqual(@backingInt(openmiles.event.StepType.ramp), sp.?.type);
     const r = sp.?.u.ramp;
     try testing.expectEqualStrings("vol", r.name.str.?[0..@intCast(r.name.len)]);
     try testing.expectEqualStrings("music", r.labels.str.?[0..@intCast(r.labels.len)]);
@@ -7983,7 +7991,7 @@ test "control_sounds and start_sound steps round-trip all fields" {
     var sp: ?*openmiles.event.EVENT_STEP_INFO = null;
     var cur: ?*const anyopaque = @ptrCast(str);
     cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
-    try testing.expectEqual(@intFromEnum(openmiles.event.StepType.control_sounds), sp.?.type);
+    try testing.expectEqual(@backingInt(openmiles.event.StepType.control_sounds), sp.?.type);
     const c = sp.?.u.control;
     try testing.expectEqualStrings("amb", c.labels.str.?[0..@intCast(c.labels.len)]);
     try testing.expectEqualStrings("pre", c.presetname.str.?[0..@intCast(c.presetname.len)]);
@@ -7993,7 +8001,7 @@ test "control_sounds and start_sound steps round-trip all fields" {
     try testing.expectEqual(@as(u8, 4), c.presetapplytype);
 
     cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
-    try testing.expectEqual(@intFromEnum(openmiles.event.StepType.start_sound), sp.?.type);
+    try testing.expectEqual(@backingInt(openmiles.event.StepType.start_sound), sp.?.type);
     const s = sp.?.u.start;
     try testing.expectEqualStrings("snd", s.soundname.str.?[0..@intCast(s.soundname.len)]);
     try testing.expectEqualStrings("lbl", s.labels.str.?[0..@intCast(s.labels.len)]);
@@ -8027,7 +8035,7 @@ test "set_lfo, enable_limit and move_var steps round-trip" {
     var sp: ?*openmiles.event.EVENT_STEP_INFO = null;
     var cur: ?*const anyopaque = @ptrCast(str);
     cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
-    try testing.expectEqual(@intFromEnum(openmiles.event.StepType.set_lfo), sp.?.type);
+    try testing.expectEqual(@backingInt(openmiles.event.StepType.set_lfo), sp.?.type);
     const l = sp.?.u.setlfo;
     try testing.expectEqualStrings("lvol", l.name.str.?[0..@intCast(l.name.len)]);
     try testing.expectEqualStrings("0.5", l.base.str.?[0..@intCast(l.base.len)]);
@@ -8038,12 +8046,12 @@ test "set_lfo, enable_limit and move_var steps round-trip" {
     try testing.expectEqual(@as(i32, 1), l.islfo);
 
     cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
-    try testing.expectEqual(@intFromEnum(openmiles.event.StepType.enable_limit), sp.?.type);
+    try testing.expectEqual(@backingInt(openmiles.event.StepType.enable_limit), sp.?.type);
     const el = sp.?.u.enablelimit.limitname;
     try testing.expectEqualStrings("mylimit", el.str.?[0..@intCast(el.len)]);
 
     cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
-    try testing.expectEqual(@intFromEnum(openmiles.event.StepType.move_var), sp.?.type);
+    try testing.expectEqual(@backingInt(openmiles.event.StepType.move_var), sp.?.type);
     const mv = sp.?.u.movevar;
     try testing.expectEqualStrings("hp", mv.name.str.?[0..@intCast(mv.name.len)]);
     try testing.expectApproxEqAbs(@as(f32, 1.0), mv.times[0], 0.0001);
@@ -8072,7 +8080,7 @@ test "set_blend step round-trips name, count and per-sound curves" {
     var sp: ?*openmiles.event.EVENT_STEP_INFO = null;
     var cur: ?*const anyopaque = @ptrCast(str);
     cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
-    try testing.expectEqual(@intFromEnum(openmiles.event.StepType.set_blend), sp.?.type);
+    try testing.expectEqual(@backingInt(openmiles.event.StepType.set_blend), sp.?.type);
     const b = sp.?.u.blend;
     try testing.expectEqualStrings("blend1", b.name.str.?[0..@intCast(b.name.len)]);
     try testing.expectEqual(@as(u8, 2), b.count);
@@ -8093,7 +8101,7 @@ test "cache_sounds step splits the colon-separated sound list into namelist" {
     var sp: ?*openmiles.event.EVENT_STEP_INFO = null;
     var cur: ?*const anyopaque = @ptrCast(str);
     cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
-    try testing.expectEqual(@intFromEnum(openmiles.event.StepType.cache_sounds), sp.?.type);
+    try testing.expectEqual(@backingInt(openmiles.event.StepType.cache_sounds), sp.?.type);
     const ld = sp.?.u.load;
     try testing.expectEqualStrings("bank", ld.lib.str.?[0..@intCast(ld.lib.len)]);
     try testing.expectEqual(@as(i32, 3), ld.namecount);
@@ -8214,7 +8222,7 @@ test "the bank name check compares over the field, not the caller's length" {
             f.close(openmiles.io);
             var path_buf: [256]u8 = undefined;
             const path = try std.fmt.bufPrint(&path_buf, ".zig-cache/tmp/{s}/n.mbnk", .{&tmp.sub_path});
-            const path_z: [:0]u8 = try openmiles.global_allocator.dupeZ(u8, path);
+            const path_z: [:0]u8 = try openmiles.global_allocator.dupeSentinel(u8, path, 0);
             defer openmiles.global_allocator.free(path_z);
 
             const before = openmiles.soundbank.loadedCount();
@@ -8252,7 +8260,7 @@ test "opening the same soundbank file twice loads one bank" {
     }
     var path_buf: [256]u8 = undefined;
     const path = try std.fmt.bufPrint(&path_buf, ".zig-cache/tmp/{s}/once.mbnk", .{&tmp.sub_path});
-    const path_z: [:0]u8 = try openmiles.global_allocator.dupeZ(u8, path);
+    const path_z: [:0]u8 = try openmiles.global_allocator.dupeSentinel(u8, path, 0);
     defer openmiles.global_allocator.free(path_z);
 
     const before = openmiles.soundbank.loadedCount();
@@ -8817,7 +8825,7 @@ test "cache_sounds namelist handles a trailing colon without a wild slot" {
     var sp: ?*openmiles.event.EVENT_STEP_INFO = null;
     var cur: ?*const anyopaque = @ptrCast(str);
     cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
-    try testing.expectEqual(@intFromEnum(openmiles.event.StepType.cache_sounds), sp.?.type);
+    try testing.expectEqual(@backingInt(openmiles.event.StepType.cache_sounds), sp.?.type);
     const ld = sp.?.u.load;
     const list = ld.namelist.?;
     try testing.expectEqualStrings("a", std.mem.span(@as([*:0]const u8, @ptrCast(list[0].?))));
@@ -9218,7 +9226,7 @@ test "StreamSource.setSlotCount clamps to the SDK ring range" {
 
     var pos: u32 = 0;
     var len: u32 = 0;
-    const pcm = [_]u8{0} ** 8;
+    const pcm: [8]u8 = @splat(0);
 
     // Below mss.h's low end: the ring still offers min_slots fillable slots.
     ss.setSlotCount(0);
@@ -9249,7 +9257,7 @@ test "StreamSource.loadBuffer ignores a slot index past the ring depth" {
     defer ss.deinit();
 
     // A 2-deep ring is the default; slot 2 belongs to no configured ring.
-    const pcm = [_]u8{0xAB} ** 8;
+    const pcm: [8]u8 = @splat(0xAB);
     _ = ss.loadBuffer(2, &pcm, pcm.len);
 
     var pos: u32 = 0;
@@ -9276,8 +9284,8 @@ test "StreamSource.bufferInfo reports each slot's play position and length" {
     try testing.expectEqual(@as(u32, 0), pos1);
     try testing.expectEqual(@as(u32, 0), len1);
 
-    const first = [_]u8{0} ** 8;
-    const second = [_]u8{0} ** 4;
+    const first: [8]u8 = @splat(0);
+    const second: [4]u8 = @splat(0);
     _ = ss.loadBuffer(0, &first, first.len);
     _ = ss.loadBuffer(1, &second, second.len);
 
@@ -9310,7 +9318,7 @@ test "StreamSource.isStarved latches until the next submission" {
     try testing.expectEqual(@as(u64, 4), read);
     try testing.expect(ss.isStarved());
 
-    _ = ss.loadBuffer(0, &[_]u8{0} ** 4, 4);
+    _ = ss.loadBuffer(0, &@as([4]u8, @splat(0)), 4);
     try testing.expect(!ss.isStarved());
 }
 
@@ -9356,9 +9364,9 @@ test "concurrent Miles starts, drains and queries lose no instance" { // A game'
                 // A distinct label per thread and per iteration, so the stop
                 // filter below is exact rather than an approximation.
                 var buf: [32]u8 = undefined;
-                const nm = std.fmt.bufPrintZ(&buf, "s{d}_{d}", .{ slot, i }) catch unreachable;
+                const nm = std.fmt.bufPrintSentinel(&buf, "s{d}_{d}", .{ slot, i }, 0) catch unreachable;
                 var lb: [32]u8 = undefined;
-                const label = std.fmt.bufPrintZ(&lb, "w{d}", .{slot}) catch unreachable;
+                const label = std.fmt.bufPrintSentinel(&lb, "w{d}", .{slot}, 0) catch unreachable;
                 _ = api_miles_t.MilesStartSoundInstance(null, nm, 0, 0, label, null, 0, 0);
             }
         }
@@ -9652,7 +9660,7 @@ test "AIL_open_stream reads a RIFF file at an open handle's position (Windows)" 
     const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer driver.deinit();
 
-    const pcm = [_]u8{0} ** 4410; // 100 ms of mono 16-bit at 22050 Hz
+    const pcm: [4410]u8 = @splat(0); // 100 ms of mono 16-bit at 22050 Hz
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 22050, 16);
     defer testing.allocator.free(wav);
 
@@ -9670,7 +9678,7 @@ test "AIL_open_stream reads a RIFF file at an open handle's position (Windows)" 
     defer _ = k.CloseHandle(h);
 
     // an archive: something before the sound, the sound, something after
-    const pad = [_]u8{0xAA} ** 100;
+    const pad: [100]u8 = @splat(0xAA);
     var n: u32 = 0;
     try testing.expect(k.WriteFile(h, &pad, pad.len, &n, null) != 0);
     try testing.expect(k.WriteFile(h, wav.ptr, @intCast(wav.len), &n, null) != 0);
@@ -9678,7 +9686,7 @@ test "AIL_open_stream reads a RIFF file at an open handle's position (Windows)" 
     try testing.expectEqual(@as(u32, pad.len), k.SetFilePointer(h, pad.len, null, 0));
 
     var name_buf: [32]u8 = undefined;
-    const name = try std.fmt.bufPrintZ(&name_buf, "\\\\{d}", .{@intFromPtr(h)});
+    const name = try std.fmt.bufPrintSentinel(&name_buf, "\\\\{d}", .{@intFromPtr(h)}, 0);
     const s = api_stream.AIL_open_stream(driver, name.ptr, 0) orelse return error.StreamDidNotOpen;
     defer api_stream.AIL_close_stream(s);
 
@@ -9807,7 +9815,7 @@ test "an IMA ADPCM loop block is in bytes of its compressed blocks (Miles 6.0i, 
     try testing.expectEqual(@as(i32, 8704), hi);
 
     // a PCM sample still counts its loop block in bytes of frames
-    const pcm = [_]u8{0} ** 4410;
+    const pcm: [4410]u8 = @splat(0);
     const pcm_wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 22050, 16);
     defer testing.allocator.free(pcm_wav);
     try s.loadFromMemory(pcm_wav, false);

@@ -31,7 +31,7 @@ const api_v9 = @import("api/v9.zig");
 const api_miles = @import("api/miles.zig");
 fn dummyTimerCb(_: u32) callconv(.winapi) void {}
 const alloc = std.heap.page_allocator;
-var g_scratch: [65536]u8 align(8) = [_]u8{0} ** 65536;
+var g_scratch: [65536]u8 align(8) = @splat(0);
 test "fuzz: invoke every export with adversarial inputs" {
     var prng = std.Random.DefaultPrng.init(0xF0F0F0F0);
     const rand = prng.random();
@@ -39,7 +39,7 @@ test "fuzz: invoke every export with adversarial inputs" {
     const advi = [_]i32{ std.math.minInt(i32), -1, 0, 1, 127, 44100, std.math.maxInt(i32) };
     const hd = openmiles.DigitalDriver.init(alloc, 44100, 16, 2) catch return;
     defer hd.deinit();
-    const pcm: [64]u8 align(2) = [_]u8{0} ** 64;
+    const pcm: [64]u8 align(2) = @splat(0);
     const wav = openmiles.buildWavFromPcm(alloc, &pcm, 1, 8000, 16) catch return;
     defer alloc.free(wav);
     const hm = openmiles.MidiDriver.init(alloc) catch return;
@@ -552,7 +552,7 @@ test "fuzz: invoke every export with adversarial inputs" {
                 const idxs = [_]i32{ 0, 1, 2, 3, 4, 5 };
                 const lvls = [_]f32{ rf, rf, rf, rf, rf, rf };
                 api_v8.AIL_set_sample_speaker_scale_factors(hs, &idxs, &lvls, 6);
-                var outl = [_]f32{0} ** 6;
+                var outl: [6]f32 = @splat(0);
                 api_v8.AIL_sample_speaker_scale_factors(hs, &idxs, &outl, 6);
             }
             api_v7.AIL_set_sample_stage_preference(hs, rstr, scp);
@@ -576,8 +576,8 @@ test "fuzz: invoke every export with adversarial inputs" {
             api_v7.AIL_set_speaker_reverb_levels(hd, &fo, &fo, null, rszi);
             {
                 // Store path: sized wet/dry buffers + scratch speaker indexes, n bounded.
-                var wbuf = [_]f32{0} ** 9;
-                var dbuf = [_]f32{0} ** 9;
+                var wbuf: [9]f32 = @splat(0);
+                var dbuf: [9]f32 = @splat(0);
                 api_v7.AIL_set_speaker_reverb_levels(hd, &wbuf[0], &dbuf[0], scp, @min(@max(ri, 0), 9));
             }
             api_stream.AIL_set_stream_loop_block(hs, ri, ri);

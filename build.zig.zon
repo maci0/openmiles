@@ -1,8 +1,8 @@
 .{
     .name = .openmiles,
-    .version = "0.5.0",
+    .version = "0.6.0",
     .fingerprint = 0x9534407657751f71, // Changing this has security and trust implications.
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.1",
     .dependencies = .{},
     // What a consumer gets from `zig fetch`. The license travels with the
     // source: this package is GPL-3.0-only, and a fetched tree carrying

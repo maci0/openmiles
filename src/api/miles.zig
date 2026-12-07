@@ -139,7 +139,7 @@ pub fn MilesShutdownEventSystem() callconv(.winapi) void {
     // enumeration, the label eviction) reads it before the next append. The
     // empty slice is what those walks need, not the undefined pointer
     // `.empty` carries.
-    ev.g_instances = .{ .items = &.{}, .capacity = 0 };
+    ev.g_instances = .empty;
     ev.cacheClear();
     ev.persistClear();
     ev.limitsClear();
@@ -471,7 +471,7 @@ pub fn MilesGetEventLength(event_name: ?[*:0]const u8) callconv(.winapi) i32 {
     var walker: ev.StepWalker = undefined;
     walker.init(found.data);
     while (walker.next()) |st| {
-        if (st.type != @intFromEnum(openmiles.event.StepType.start_sound)) continue;
+        if (st.type != @backingInt(openmiles.event.StepType.start_sound)) continue;
         const sn = st.u.start.soundname;
         const sp = sn.str orelse return 0;
         const full = sp[0..@intCast(@max(sn.len, 0))];

@@ -84,7 +84,7 @@ pub fn AIL_resume_sequence(seq_opt: ?*Sequence) callconv(.winapi) void {
 }
 pub fn AIL_sequence_status(seq_opt: ?*Sequence) callconv(.winapi) u32 {
     const seq = seq_opt orelse return 0;
-    return @intFromEnum(seq.status());
+    return @backingInt(seq.status());
 }
 pub fn AIL_set_sequence_volume(seq_opt: ?*Sequence, volume: i32, ms: i32) callconv(.winapi) void {
     const seq = seq_opt orelse return;

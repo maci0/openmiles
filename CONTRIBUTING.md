@@ -6,7 +6,7 @@ Five tools, the first four version-pinned in the tree:
 
 | Tool | Version | Declared in | Install (any equivalent works) |
 |------|---------|-------------|---------------------------------|
-| Zig | 0.16.0 | `.minimum_zig_version` in `build.zig.zon` | <https://ziglang.org/download/> |
+| Zig | 0.17.1 | `.minimum_zig_version` in `build.zig.zon` | <https://ziglang.org/download/> |
 | uv | 0.12.19 | `UV_VERSION` in the `Makefile` | <https://docs.astral.sh/uv/getting-started/installation/> |
 | ruff | 0.16.4 | `RUFF_VERSION` in the `Makefile` | `uv tool install ruff==0.16.4` |
 | yamllint | 1.38.0 | `YAMLLINT_VERSION` in the `Makefile` | `uv tool install yamllint==1.38.0` |
@@ -63,7 +63,7 @@ is quiet by default; set `OPENMILES_DEBUG=1` to get the engine trace and the
 `openmiles.log` it writes.
 
 An unfiltered `make test` ends with a `failed command: ... --listen=-` line and
-still exits 0 whenever a test wrote to stderr. Zig 0.16.0 emits it for a run
+still exits 0 whenever a test wrote to stderr. Zig 0.17.1 emits it for a run
 that passed (reproducible in an empty project whose only test prints a line),
 so the exit status and the `N/N tests passed` summary the recipe asks for are
 what decide the outcome, not that line.

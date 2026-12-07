@@ -95,21 +95,21 @@ pub const RampStep = extern struct {
 };
 pub const BlendStep = extern struct {
     name: MSSStringC = .{},
-    inmin: [10]f32 = [_]f32{0} ** 10,
-    inmax: [10]f32 = [_]f32{0} ** 10,
-    outmin: [10]f32 = [_]f32{0} ** 10,
-    outmax: [10]f32 = [_]f32{0} ** 10,
-    minp: [10]f32 = [_]f32{0} ** 10,
-    maxp: [10]f32 = [_]f32{0} ** 10,
+    inmin: [10]f32 = @splat(0),
+    inmax: [10]f32 = @splat(0),
+    outmin: [10]f32 = @splat(0),
+    outmax: [10]f32 = @splat(0),
+    minp: [10]f32 = @splat(0),
+    maxp: [10]f32 = @splat(0),
     count: u8 = 0,
 };
 pub const ExecStep = extern struct { eventname: MSSStringC = .{} };
 pub const EnableLimitStep = extern struct { limitname: MSSStringC = .{} };
 pub const MoveVarStep = extern struct {
     name: MSSStringC = .{},
-    times: [2]f32 = [_]f32{0} ** 2,
-    interp_types: [2]i32 = [_]i32{0} ** 2,
-    values: [3]f32 = [_]f32{0} ** 3,
+    times: [2]f32 = @splat(0),
+    interp_types: [2]i32 = @splat(0),
+    values: [3]f32 = @splat(0),
 };
 pub const SetLfoStep = extern struct {
     name: MSSStringC = .{},
@@ -196,7 +196,7 @@ pub const EventConstruct = struct {
         return self;
     }
     fn printType(self: *EventConstruct, t: StepType) void {
-        self.bytes.append(self.allocator, @intCast(@as(i32, @intFromEnum(t)) + '0')) catch {
+        self.bytes.append(self.allocator, @intCast(@as(i32, @backingInt(t)) + '0')) catch {
             self.markFailed();
         };
     }
@@ -686,8 +686,8 @@ fn nextStepDepth(event_string: [*:0]const u8, step: *EVENT_STEP_INFO, scratch: [
     const t: i32 = @as(i32, event_string[0]) - '0';
     // The step-type byte is file data: a tag outside the enum range must end the
     // walk, not trap the conversion.
-    if (t < @intFromEnum(StepType.start_sound) or t > @intFromEnum(StepType.move_var)) return null;
-    const st: StepType = @enumFromInt(t);
+    if (t < @backingInt(StepType.start_sound) or t > @backingInt(StepType.move_var)) return null;
+    const st: StepType = @fromBackingInt(t);
     step.type = t;
     // Zero the union so fields the decoder writes partially (e.g. a byte via
     // copyUChar into a wider field) and fields a step doesn't use read back clean.
@@ -898,7 +898,7 @@ test "nextStep stops at a version header cut off after the type byte" {
     // A well-formed header ("9;4;") is consumed and the step behind it is what
     // comes back: the cursor points past that step, not at its first byte.
     const after = nextStep("9;4;<;", &step, &scratch).?;
-    try testing.expectEqual(@intFromEnum(StepType.clear_state), step.type);
+    try testing.expectEqual(@backingInt(StepType.clear_state), step.type);
     try testing.expect(after[0] == 0);
 }
 
@@ -957,7 +957,7 @@ test "a cache_sounds namelist that cannot fit the scratch buffer is refused" {
 
     // A list that does fit still decodes, with the pointer array and the name
     // text written after the step record.
-    const ok = try testing.allocator.dupeZ(u8, "5;;a:b:c;");
+    const ok = try testing.allocator.dupeSentinel(u8, "5;;a:b:c;", 0);
     defer testing.allocator.free(ok);
     const after = nextStep(ok, &step, &scratch) orelse return error.StepRefused;
     try testing.expectEqual(@as(i32, 3), step.u.load.namecount);

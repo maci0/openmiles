@@ -243,21 +243,21 @@ pub const ADPCMDATA = extern struct {
     srcend: usize = 0,
     samplesL: u32 = 0,
     samplesR: u32 = 0,
-    moresamples: [16]u16 = [_]u16{0} ** 16,
+    moresamples: [16]u16 = @splat(0),
 };
 comptime {
     // ADPCMDATA sizes the mss_adpcm member of AILMIXINFO, so its layout sets that
     // struct's stride. Lock the mss.h field order (UINTa savesrc/destend/srcend are
     // pointer-sized; the rest U32 + U16[16]).
-    const fields = @typeInfo(ADPCMDATA).@"struct".fields;
+    const field_names = @typeInfo(ADPCMDATA).@"struct".field_names;
     const order = [_][]const u8{
         "blocksize",   "extrasamples", "blockleft", "step",     "savesrc",
         "sample",      "destend",      "srcend",    "samplesL", "samplesR",
         "moresamples",
     };
-    if (fields.len != order.len) @compileError("ADPCMDATA field count drifted");
+    if (field_names.len != order.len) @compileError("ADPCMDATA field count drifted");
     for (order, 0..) |fname, i| {
-        if (!std.mem.eql(u8, fields[i].name, fname)) @compileError("ADPCMDATA field order drifted at " ++ fname);
+        if (!std.mem.eql(u8, field_names[i], fname)) @compileError("ADPCMDATA field order drifted at " ++ fname);
     }
 }
 
@@ -277,11 +277,11 @@ comptime {
     // the first source's Info -- so Info MUST be at offset 0 and the field order
     // is ABI. Lock both (a leading-field change would mis-stride every source).
     if (@offsetOf(AILMIXINFO, "Info") != 0) @compileError("AILMIXINFO.Info must be at offset 0 (AILSOUNDINFO* aliases AILMIXINFO*)");
-    const fields = @typeInfo(AILMIXINFO).@"struct".fields;
+    const field_names = @typeInfo(AILMIXINFO).@"struct".field_names;
     const order = [_][]const u8{ "Info", "mss_adpcm", "src_fract", "left_val", "right_val" };
-    if (fields.len != order.len) @compileError("AILMIXINFO field count drifted");
+    if (field_names.len != order.len) @compileError("AILMIXINFO field count drifted");
     for (order, 0..) |fname, i| {
-        if (!std.mem.eql(u8, fields[i].name, fname)) @compileError("AILMIXINFO field order drifted at " ++ fname);
+        if (!std.mem.eql(u8, field_names[i], fname)) @compileError("AILMIXINFO field order drifted at " ++ fname);
     }
 }
 
@@ -330,8 +330,8 @@ pub var global_allocator: std.mem.Allocator = default_allocator;
 // messages spliced. Serialized so a reader gets one whole message.
 var error_buf_mutex: std.Io.Mutex = .init;
 
-pub var last_error_buf: [256:0]u8 = [_:0]u8{0} ** 256;
-pub var last_file_error_buf: [256:0]u8 = [_:0]u8{0} ** 256;
+pub var last_error_buf: [256:0]u8 = @splat(0);
+pub var last_file_error_buf: [256:0]u8 = @splat(0);
 pub fn setLastError(msg: []const u8) void {
     error_buf_mutex.lockUncancelable(io);
     defer error_buf_mutex.unlock(io);
@@ -344,7 +344,7 @@ pub fn setLastError(msg: []const u8) void {
 pub fn setLastErrorFmt(comptime fmt: []const u8, args: anytype) void {
     error_buf_mutex.lockUncancelable(io);
     defer error_buf_mutex.unlock(io);
-    if (std.fmt.bufPrintZ(&last_error_buf, fmt, args)) |_| {} else |_| writeErrorLocked(&last_error_buf, "Error message too long");
+    if (std.fmt.bufPrintSentinel(&last_error_buf, fmt, args, 0)) |_| {} else |_| writeErrorLocked(&last_error_buf, "Error message too long");
 }
 
 pub fn clearLastError() void {
@@ -363,7 +363,7 @@ pub fn setFileError(msg: []const u8) void {
 pub fn setFileErrorFmt(comptime fmt: []const u8, args: anytype) void {
     error_buf_mutex.lockUncancelable(io);
     defer error_buf_mutex.unlock(io);
-    if (std.fmt.bufPrintZ(&last_file_error_buf, fmt, args)) |_| {} else |_| writeErrorLocked(&last_file_error_buf, "Error message too long");
+    if (std.fmt.bufPrintSentinel(&last_file_error_buf, fmt, args, 0)) |_| {} else |_| writeErrorLocked(&last_file_error_buf, "Error message too long");
 }
 
 /// Copy into one of the two error buffers. Callers hold error_buf_mutex.
@@ -1284,7 +1284,7 @@ const redist_max_path_units: usize = 260;
 /// plugin loaded, for a path half the limit long.
 const redist_max_path_bytes: usize = redist_max_path_units * 3;
 
-var redist_directory: [redist_max_path_bytes:0]u8 = [_:0]u8{0} ** redist_max_path_bytes;
+var redist_directory: [redist_max_path_bytes:0]u8 = @splat(0);
 var redist_mutex: std.Io.Mutex = .init;
 
 /// Whether `path` is one the store below can hold: inside the byte buffer, and
@@ -1373,7 +1373,7 @@ pub fn getRedistDirectoryCopy(allocator: std.mem.Allocator) ![]u8 {
 /// own buffer), and redist_directory itself is rewritten by setRedistDirectory
 /// on whatever thread calls it, so a pointer into it would be read while
 /// another thread was mid-memcpy.
-threadlocal var redist_scratch: [redist_max_path_bytes:0]u8 = [_:0]u8{0} ** redist_max_path_bytes;
+threadlocal var redist_scratch: [redist_max_path_bytes:0]u8 = @splat(0);
 
 pub fn redistDirectoryZ() [*:0]const u8 {
     redist_mutex.lockUncancelable(io);
@@ -1416,7 +1416,7 @@ pub const Pref = enum(u32) {
 // 11 slots apart (old: indices 0 and 11), 9.1d writes them 13 slots apart (new:
 // indices 5 and 18). So the defaults must sit at version-correct slots.
 var preferences: [512]i32 = init: {
-    var p = [_]i32{0} ** 512;
+    var p: [512]i32 = @splat(0);
     if (mss_version >= 90) {
         // MSS 9.x layout + DEFAULT_* values (genericmss.cpp init_preferences).
         p[0] = 1; // AIL_MM_PERIOD (DEFAULT_AMP)
@@ -1449,21 +1449,21 @@ var preferences: [512]i32 = init: {
         p[36] = 32768; // DLS_ADPCM_TO_ASI_THRESHOLD
     } else {
         // MSS 3.x..8.x layout (Pref enum) + that era's DEFAULT_* values.
-        p[@intFromEnum(Pref.DIG_RESAMPLING_TOLERANCE)] = 131;
-        p[@intFromEnum(Pref.DIG_MIXER_CHANNELS)] = 64;
-        p[@intFromEnum(Pref.DIG_DEFAULT_VOLUME)] = 127;
-        p[@intFromEnum(Pref.MDI_SERVICE_RATE)] = 120;
-        p[@intFromEnum(Pref.MDI_SEQUENCES)] = 8;
-        p[@intFromEnum(Pref.MDI_DEFAULT_VOLUME)] = 127;
-        p[@intFromEnum(Pref.MDI_QUANT_ADVANCE)] = 1;
-        p[@intFromEnum(Pref.MDI_ALLOW_LOOP_BRANCHING)] = 0;
-        p[@intFromEnum(Pref.MDI_DEFAULT_BEND_RANGE)] = 2;
-        p[@intFromEnum(Pref.MDI_DOUBLE_NOTE_OFF)] = 0;
-        p[@intFromEnum(Pref.MDI_SYSEX_BUFFER_SIZE)] = 1536;
-        p[@intFromEnum(Pref.DIG_OUTPUT_BUFFER_SIZE)] = 49152;
-        p[@intFromEnum(Pref.AIL_MM_PERIOD)] = 5;
-        p[@intFromEnum(Pref.DIG_ENABLE_RESAMPLE_FILTER)] = 1;
-        p[@intFromEnum(Pref.DIG_DECODE_BUFFER_SIZE)] = 2048;
+        p[@backingInt(Pref.DIG_RESAMPLING_TOLERANCE)] = 131;
+        p[@backingInt(Pref.DIG_MIXER_CHANNELS)] = 64;
+        p[@backingInt(Pref.DIG_DEFAULT_VOLUME)] = 127;
+        p[@backingInt(Pref.MDI_SERVICE_RATE)] = 120;
+        p[@backingInt(Pref.MDI_SEQUENCES)] = 8;
+        p[@backingInt(Pref.MDI_DEFAULT_VOLUME)] = 127;
+        p[@backingInt(Pref.MDI_QUANT_ADVANCE)] = 1;
+        p[@backingInt(Pref.MDI_ALLOW_LOOP_BRANCHING)] = 0;
+        p[@backingInt(Pref.MDI_DEFAULT_BEND_RANGE)] = 2;
+        p[@backingInt(Pref.MDI_DOUBLE_NOTE_OFF)] = 0;
+        p[@backingInt(Pref.MDI_SYSEX_BUFFER_SIZE)] = 1536;
+        p[@backingInt(Pref.DIG_OUTPUT_BUFFER_SIZE)] = 49152;
+        p[@backingInt(Pref.AIL_MM_PERIOD)] = 5;
+        p[@backingInt(Pref.DIG_ENABLE_RESAMPLE_FILTER)] = 1;
+        p[@backingInt(Pref.DIG_DECODE_BUFFER_SIZE)] = 2048;
     }
     break :init p;
 };

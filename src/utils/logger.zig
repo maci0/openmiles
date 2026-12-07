@@ -118,7 +118,7 @@ fn setDefaultLogPath() void {
 /// resolved configuration is set here, so a value left over from a previous
 /// init cannot describe the run that is starting.
 fn applyBuildDefaults() void {
-    @atomicStore(bool, &debug_enabled, builtin.mode == .Debug and build_options.log_by_default, .release);
+    @atomicStore(bool, &debug_enabled, builtin.mode == .debug and build_options.log_by_default, .release);
     debug_source = "the build default";
     debug_from_env = false;
     setDefaultLogPath();
@@ -233,7 +233,7 @@ pub fn init() void {
             switch (classifyEnvRead(len, path_w.len, GetLastError() == error_envvar_not_found)) {
                 .unset => {},
                 .empty => applyLogPath(""),
-                .too_long => applyLogPath(&[_]u8{'x'} ** max_log_path_bytes),
+                .too_long => applyLogPath(&@as([max_log_path_bytes]u8, @splat('x'))),
                 .value => if (wide.toUtf8(path_w[0..len], &path_utf8)) |val| {
                     applyLogPath(val);
                 } else |_| {
@@ -473,7 +473,7 @@ fn secondPrefix(epoch_secs: u64, out: *[stamp_second_bytes]u8) void {
         "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}",
         .{
             year_day.year,
-            @intFromEnum(month_day.month),
+            @backingInt(month_day.month),
             @as(u16, month_day.day_index) + 1,
             day_secs.getHoursIntoDay(),
             day_secs.getMinutesIntoHour(),
@@ -524,7 +524,7 @@ test "the cached second prefix renders the same text as a direct conversion" {
         var want: [stamp_second_bytes]u8 = undefined;
         _ = try std.fmt.bufPrint(&want, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}", .{
             year_day.year,
-            @intFromEnum(month_day.month),
+            @backingInt(month_day.month),
             @as(u16, month_day.day_index) + 1,
             day_secs.getHoursIntoDay(),
             day_secs.getMinutesIntoHour(),
@@ -645,16 +645,16 @@ test "OPENMILES_LOG_PATH selects the file and rejects an empty or oversized valu
     try testing.expectEqualStrings("traces/om.log", logPath());
     applyLogPath("");
     try testing.expectEqualStrings(default_log_name, logPath());
-    applyLogPath(&[_]u8{'p'} ** max_log_path_bytes);
+    applyLogPath(&@as([max_log_path_bytes]u8, @splat('p')));
     try testing.expectEqualStrings(default_log_name, logPath());
     applyLogPath("/var/tmp/openmiles.log");
     try testing.expectEqualStrings("/var/tmp/openmiles.log", logPath());
     // The boundary is one byte under the buffer: the longest path the README
     // documents as accepted, and the first one refused.
-    const longest = &[_]u8{'p'} ** (max_log_path_bytes - 1);
+    const longest = &@as([max_log_path_bytes - 1]u8, @splat('p'));
     applyLogPath(longest);
     try testing.expectEqual(max_log_path_bytes - 1, logPath().len);
-    applyLogPath(&[_]u8{'p'} ** max_log_path_bytes);
+    applyLogPath(&@as([max_log_path_bytes]u8, @splat('p')));
     try testing.expectEqualStrings(default_log_name, logPath());
 }
 
@@ -668,7 +668,7 @@ test "the configuration line fits behind the stamp it is written with" {
     // restoring it would memcpy the buffer onto itself.
     defer setDefaultLogPath();
     var line_buf: [max_log_body_bytes]u8 = undefined;
-    const candidate = "p" ** max_log_path_bytes;
+    const candidate = @as([max_log_path_bytes]u8, @splat('p'));
     var path_len: usize = 0;
     while (path_len <= max_log_path_bytes - 1) : (path_len += 1) {
         applyLogPath(candidate[0..path_len]);
@@ -710,7 +710,7 @@ test "a rejected OPENMILES_DEBUG leaves the build default in place" {
     applyDebugEnvValue("");
     try testing.expectEqual(before, debug_enabled);
     try testing.expectEqualStrings(source_before, debug_source);
-    applyDebugEnvValue(&[_]u8{'x'} ** (max_echoed_debug_value + 1));
+    applyDebugEnvValue(&@as([max_echoed_debug_value + 1]u8, @splat('x')));
     try testing.expectEqual(before, debug_enabled);
     try testing.expectEqualStrings(source_before, debug_source);
     applyDebugEnvValue("1");
@@ -808,7 +808,7 @@ test "an oversized record is replaced by a marker, not dropped silently" {
     // A record buffer smaller than the real one, so the message cannot fit and
     // the overflow path is taken without a string a megabyte long.
     var rec: [128]u8 = undefined;
-    const long = "x" ** 200;
+    const long = @as([200]u8, @splat('x'));
     const out = formatRecord(&rec, "{s}", .{long});
     // The record did not fit, so the marker names the failure and the format
     // string, rather than the caller receiving an empty log line. The stamp
@@ -821,7 +821,7 @@ test "an oversized record is replaced by a marker, not dropped silently" {
     // The same at the size log() actually renders, so the cap the marker
     // reports is the one a real call hits rather than a test's own buffer.
     var full: [max_log_record_bytes]u8 = undefined;
-    const out_full = formatRecord(&full, "{s}", .{"x" ** (max_log_message_bytes + 512)});
+    const out_full = formatRecord(&full, "{s}", .{@as([max_log_message_bytes + 512]u8, @splat('x'))});
     try testing.expectEqual(stamp_bytes, stampWidth(out_full));
     try testing.expect(std.mem.indexOf(u8, out_full, "was dropped") != null);
     // A record that fits keeps its content, so the marker above is not simply

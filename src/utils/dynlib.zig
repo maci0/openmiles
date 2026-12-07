@@ -36,10 +36,10 @@ const needs_elf_fixup = native_os == .linux and
 /// recopy that precedes this pass needs no architecture at all, so it runs on
 /// every Linux target either way.
 const relative_reloc_type: ?u32 = switch (builtin.cpu.arch) {
-    .x86_64 => @intFromEnum(std.elf.R_X86_64.RELATIVE),
-    .aarch64 => @intFromEnum(std.elf.R_AARCH64.RELATIVE),
-    .riscv64 => @intFromEnum(std.elf.R_RISCV.RELATIVE),
-    .powerpc64 => @intFromEnum(std.elf.R_PPC64.RELATIVE),
+    .x86_64 => @backingInt(std.elf.R_X86_64.RELATIVE),
+    .aarch64 => @backingInt(std.elf.R_AARCH64.RELATIVE),
+    .riscv64 => @backingInt(std.elf.R_RISCV.RELATIVE),
+    .powerpc64 => @backingInt(std.elf.R_PPC64.RELATIVE),
     else => null,
 };
 
@@ -72,13 +72,13 @@ const StdDynLib = struct {
 /// compared there: a crafted e_phoff plus e_phentsize * e_phnum lands far past
 /// the end of any image, and a comparison made in u32 would truncate it back to
 /// a small value that passes.
-fn programHeaderTableFits(eh: *const std.elf.Ehdr, img_len: usize) bool {
-    if (eh.e_phoff == 0) return false;
+fn programHeaderTableFits(eh: *const std.elf.ElfN.Ehdr, img_len: usize) bool {
+    if (eh.phoff == 0) return false;
     // The walk below indexes a [*]Phdr, so it strides by @sizeOf(Phdr), not by
-    // e_phentsize. A file whose declared entry size is smaller makes the two
+    // phentsize. A file whose declared entry size is smaller makes the two
     // disagree and the loop reads past the image the bound was computed for.
-    if (eh.e_phentsize < @sizeOf(std.elf.Phdr)) return false;
-    const end = @as(u64, eh.e_phoff) + @as(u64, eh.e_phentsize) * @as(u64, eh.e_phnum);
+    if (eh.phentsize < @sizeOf(std.elf.ElfN.Phdr)) return false;
+    const end = @as(u64, eh.phoff) + @as(u64, eh.phentsize) * @as(u64, eh.phnum);
     return end <= @as(u64, img_len);
 }
 
@@ -114,7 +114,7 @@ fn readSegmentFromFd(fd: ?*const std.posix.fd_t, offset: u64, buf: []u8) anyerro
 }
 
 fn applyElfFixups(lib: *std.DynLib, path: []const u8) !void {
-    const path_z = try std.heap.page_allocator.dupeZ(u8, path);
+    const path_z = try std.heap.page_allocator.dupeSentinel(u8, path, 0);
     defer std.heap.page_allocator.free(path_z);
     const fd = std.posix.openat(std.posix.AT.FDCWD, path_z, .{ .ACCMODE = .RDONLY }, 0) catch return error.ImageFixupFailed;
     defer _ = std.os.linux.close(fd);
@@ -129,21 +129,21 @@ fn applyElfFixups(lib: *std.DynLib, path: []const u8) !void {
 /// unchecked ones (`[*]Phdr`, `[*]usize`, `[*]Rela`), so each bound is checked
 /// against the image before the pointer is formed rather than left to the
 /// slice bounds checks that a raw pointer does not get.
-fn fixupImage(img: []align(@alignOf(std.elf.Ehdr)) u8, seg: SegmentSource) !void {
+fn fixupImage(img: []align(@alignOf(std.elf.ElfN.Ehdr)) u8, seg: SegmentSource) !void {
     const base = @intFromPtr(img.ptr);
-    if (img.len < @sizeOf(std.elf.Ehdr)) return error.ImageFixupFailed;
-    const eh: *const std.elf.Ehdr = @ptrCast(img.ptr);
-    if (!std.mem.eql(u8, eh.e_ident[0..4], std.elf.MAGIC)) return error.ImageFixupFailed;
+    if (img.len < @sizeOf(std.elf.ElfN.Ehdr)) return error.ImageFixupFailed;
+    const eh: *const std.elf.ElfN.Ehdr = @ptrCast(img.ptr);
+    if (!std.mem.eql(u8, &eh.ident.magic, std.elf.MAGIC)) return error.ImageFixupFailed;
     if (!programHeaderTableFits(eh, img.len)) return error.ImageFixupFailed;
 
-    const phdrs: [*]align(1) const std.elf.Phdr = @ptrFromInt(base + @as(usize, @intCast(eh.e_phoff)));
+    const phdrs: [*]align(1) const std.elf.ElfN.Phdr = @ptrFromInt(base + @as(usize, @intCast(eh.phoff)));
     var dynamic_vaddr: ?usize = null;
-    for (phdrs[0..eh.e_phnum]) |ph| {
-        switch (ph.p_type) {
-            std.elf.PT_LOAD => if ((ph.p_flags & std.elf.PF_W) != 0) {
+    for (phdrs[0..eh.phnum]) |ph| {
+        switch (ph.type) {
+            .LOAD => if (ph.flags.W) {
                 recopyWritableSegment(img, seg, ph) catch return error.ImageFixupFailed;
             },
-            std.elf.PT_DYNAMIC => dynamic_vaddr = std.math.cast(usize, ph.p_vaddr) orelse return error.ImageFixupFailed,
+            .DYNAMIC => dynamic_vaddr = std.math.cast(usize, ph.vaddr) orelse return error.ImageFixupFailed,
             else => {},
         }
     }
@@ -193,23 +193,23 @@ fn applyRelativeRelocations(base: usize, img_len: usize, rel_type: u32, relas: [
         const slot: *usize = @ptrFromInt(base + r.r_offset);
         // The addend is a signed file-controlled field; a negative one wraps
         // rather than traps, and the load base added to it wraps the same way.
-        const addend: std.meta.Int(.unsigned, @bitSizeOf(@TypeOf(r.r_addend))) = @bitCast(r.r_addend);
+        const addend: @Int(.unsigned, @bitSizeOf(@TypeOf(r.r_addend))) = @bitCast(r.r_addend);
         slot.* = base +% @as(usize, @truncate(addend));
     }
 }
 
 /// Copy the segment's initialized bytes from p_offset (the source std uses,
 /// file offset 0, yields ELF-header garbage for every non-first segment).
-fn recopyWritableSegment(img: []u8, seg: SegmentSource, ph: std.elf.Phdr) !void {
-    if (ph.p_filesz == 0) return;
-    // Saturating: p_vaddr and p_filesz are file-controlled, so a sum that wraps
+fn recopyWritableSegment(img: []u8, seg: SegmentSource, ph: std.elf.ElfN.Phdr) !void {
+    if (ph.filesz == 0) return;
+    // Saturating: vaddr and filesz are file-controlled, so a sum that wraps
     // would compare as small and pass the bound with a segment that lies past
     // the mapping.
-    if (@as(u64, ph.p_vaddr) +| ph.p_filesz > img.len) return error.ImageFixupFailed;
-    const buf = try std.heap.page_allocator.alloc(u8, @intCast(ph.p_filesz));
+    if (@as(u64, ph.vaddr) +| ph.filesz > img.len) return error.ImageFixupFailed;
+    const buf = try std.heap.page_allocator.alloc(u8, @intCast(ph.filesz));
     defer std.heap.page_allocator.free(buf);
-    try seg.readAt(seg.fd, ph.p_offset, buf);
-    @memcpy(img[ph.p_vaddr..][0..@intCast(ph.p_filesz)], buf);
+    try seg.readAt(seg.fd, ph.offset, buf);
+    @memcpy(img[ph.vaddr..][0..@intCast(ph.filesz)], buf);
 }
 
 /// Win32 module loader. Mirrors the original MSS behavior: plugins are ordinary
@@ -254,7 +254,7 @@ const WindowsDynLib = struct {
         // the plugin's name.
         const module = LoadLibraryW(path_w.ptr) orelse {
             const err = windows.GetLastError();
-            last_load_error = .{ .win32 = @intFromEnum(err), .name = @tagName(err) };
+            last_load_error = .{ .win32 = @backingInt(err), .name = @tagName(err) };
             return error.LoadLibraryFailed;
         };
         last_load_error = null;
@@ -275,19 +275,19 @@ const WindowsDynLib = struct {
 const testing = std.testing;
 
 test "a program header table inside the image is accepted" {
-    var eh: std.elf.Ehdr = std.mem.zeroes(std.elf.Ehdr);
-    eh.e_phoff = 64;
-    eh.e_phentsize = @sizeOf(std.elf.Phdr);
-    eh.e_phnum = 4;
-    try testing.expect(programHeaderTableFits(&eh, 64 + 4 * @sizeOf(std.elf.Phdr)));
+    var eh: std.elf.ElfN.Ehdr = std.mem.zeroes(std.elf.ElfN.Ehdr);
+    eh.phoff = 64;
+    eh.phentsize = @sizeOf(std.elf.ElfN.Phdr);
+    eh.phnum = 4;
+    try testing.expect(programHeaderTableFits(&eh, 64 + 4 * @sizeOf(std.elf.ElfN.Phdr)));
     try testing.expect(programHeaderTableFits(&eh, 4096));
 }
 
 test "a program header table past the end of the image is rejected" {
-    var eh: std.elf.Ehdr = std.mem.zeroes(std.elf.Ehdr);
-    eh.e_phoff = 4096;
-    eh.e_phentsize = @sizeOf(std.elf.Phdr);
-    eh.e_phnum = 4;
+    var eh: std.elf.ElfN.Ehdr = std.mem.zeroes(std.elf.ElfN.Ehdr);
+    eh.phoff = 4096;
+    eh.phentsize = @sizeOf(std.elf.ElfN.Phdr);
+    eh.phnum = 4;
     try testing.expect(!programHeaderTableFits(&eh, 4096));
 }
 
@@ -295,21 +295,21 @@ test "a program header table whose end overflows u64 is rejected" {
     // The field is 32 bits on a 32-bit target, so the image this describes
     // cannot be spelled there and the overflow cannot happen: the literal would
     // not compile, taking the whole test binary down with it.
-    if (@bitSizeOf(@TypeOf(std.mem.zeroes(std.elf.Ehdr).e_phoff)) < 64) return error.SkipZigTest;
-    var eh: std.elf.Ehdr = std.mem.zeroes(std.elf.Ehdr);
-    // e_phoff + e_phentsize * e_phnum stays inside u64 but lands at
+    if (@bitSizeOf(@TypeOf(std.mem.zeroes(std.elf.ElfN.Ehdr).phoff)) < 64) return error.SkipZigTest;
+    var eh: std.elf.ElfN.Ehdr = std.mem.zeroes(std.elf.ElfN.Ehdr);
+    // phoff + phentsize * phnum stays inside u64 but lands at
     // 2^64 - 122879, which a u32 bound would truncate to 0x2001 and accept as a
     // table inside a 16 KiB image.
-    eh.e_phoff = 0xffffffff00002000;
-    eh.e_phentsize = 0xffff;
-    eh.e_phnum = 0xffff;
+    eh.phoff = 0xffffffff00002000;
+    eh.phentsize = 0xffff;
+    eh.phnum = 0xffff;
     try testing.expect(!programHeaderTableFits(&eh, 0x4000));
 }
 
 test "an image with no program header table is rejected" {
-    var eh: std.elf.Ehdr = std.mem.zeroes(std.elf.Ehdr);
-    eh.e_phentsize = @sizeOf(std.elf.Phdr);
-    eh.e_phnum = 4;
+    var eh: std.elf.ElfN.Ehdr = std.mem.zeroes(std.elf.ElfN.Ehdr);
+    eh.phentsize = @sizeOf(std.elf.ElfN.Phdr);
+    eh.phnum = 4;
     try testing.expect(!programHeaderTableFits(&eh, 4096));
 }
 
@@ -367,7 +367,7 @@ const GuardedImage = struct {
     /// Aligned as a mapped image is, so the pass can form the `*Ehdr` and
     /// `*Phdr` it forms over a real map without the test asserting an alignment
     /// the image does not have.
-    img: []align(@alignOf(std.elf.Ehdr)) u8,
+    img: []align(@alignOf(std.elf.ElfN.Ehdr)) u8,
 
     fn init(img_len: usize) !GuardedImage {
         const page = std.heap.page_size_min;
@@ -376,7 +376,7 @@ const GuardedImage = struct {
         errdefer std.heap.page_allocator.free(buf);
         if (@intFromPtr(buf.ptr) % page != 0) return error.ImageFixupFailed;
         const img_end = std.mem.alignForward(usize, img_len, page);
-        if (img_end % @alignOf(std.elf.Ehdr) != 0) return error.ImageFixupFailed;
+        if (img_end % @alignOf(std.elf.ElfN.Ehdr) != 0) return error.ImageFixupFailed;
         if (std.os.linux.mprotect(buf.ptr + img_end, page, .{ .READ = true }) != 0) {
             return error.ImageFixupFailed;
         }
@@ -420,13 +420,13 @@ fn writeDynamic(img: []u8, dyn_vaddr: usize, pairs: usize, off: usize, off_value
 /// the in-image bound, and relocation slots that pass the alignment and range
 /// bound. Over-marking is harmless (a slot the pass never reached is marked but
 /// stays untouched), so the check the caller runs stays one-directional.
-fn writableBytes(alloc: std.mem.Allocator, img_len: usize, phdrs: []const std.elf.Phdr, relas: []align(1) const std.elf.Rela) ![]bool {
+fn writableBytes(alloc: std.mem.Allocator, img_len: usize, phdrs: []const std.elf.ElfN.Phdr, relas: []align(1) const std.elf.Rela) ![]bool {
     const owned = try alloc.alloc(bool, img_len);
     @memset(owned, false);
     for (phdrs) |ph| {
-        if (ph.p_type != std.elf.PT_LOAD or (ph.p_flags & std.elf.PF_W) == 0 or ph.p_filesz == 0) continue;
-        if (@as(u64, ph.p_vaddr) +| ph.p_filesz > img_len) continue;
-        @memset(owned[@intCast(ph.p_vaddr)..][0..@intCast(ph.p_filesz)], true);
+        if (ph.type != .LOAD or !ph.flags.W or ph.filesz == 0) continue;
+        if (@as(u64, ph.vaddr) +| ph.filesz > img_len) continue;
+        @memset(owned[@intCast(ph.vaddr)..][0..@intCast(ph.filesz)], true);
     }
     for (relas) |r| {
         if (r.r_offset % @alignOf(usize) != 0 or r.r_offset > img_len -| @sizeOf(usize)) continue;
@@ -463,28 +463,28 @@ test "fuzz: a crafted ELF image is refused or repaired inside its own bytes" {
         @memset(img, 0);
         rand.bytes(img);
 
-        const eh: *std.elf.Ehdr = @ptrCast(@alignCast(img.ptr));
-        @memcpy(eh.e_ident[0..4], std.elf.MAGIC);
-        eh.e_phoff = phoff;
-        eh.e_phentsize = @sizeOf(std.elf.Phdr);
-        eh.e_phnum = phnum;
+        const eh: *std.elf.ElfN.Ehdr = @ptrCast(@alignCast(img.ptr));
+        @memcpy(&eh.ident.magic, std.elf.MAGIC);
+        eh.phoff = phoff;
+        eh.phentsize = @sizeOf(std.elf.ElfN.Phdr);
+        eh.phnum = phnum;
 
-        // Two writable loads whose p_vaddr and p_filesz lie about where their
+        // Two writable loads whose vaddr and filesz lie about where their
         // bytes go, the dynamic section, and a type the walk must ignore.
-        const phdrs: [*]std.elf.Phdr = @ptrCast(@alignCast(img.ptr + phoff));
-        for (phdrs[0..phnum]) |*ph| ph.* = std.mem.zeroes(std.elf.Phdr);
-        phdrs[0].p_type = std.elf.PT_LOAD;
-        phdrs[0].p_flags = std.elf.PF_W | std.elf.PF_R;
-        phdrs[0].p_vaddr = rand.intRangeAtMost(u64, 0, img_len);
-        phdrs[0].p_filesz = rand.intRangeAtMost(u64, 0, img_len);
-        phdrs[0].p_offset = rand.int(u64);
-        phdrs[2].p_type = std.elf.PT_LOAD;
-        phdrs[2].p_flags = std.elf.PF_W;
-        phdrs[2].p_vaddr = rand.intRangeAtMost(u64, 0, img_len);
-        phdrs[2].p_filesz = rand.intRangeAtMost(u64, 0, img_len);
-        phdrs[1].p_type = std.elf.PT_DYNAMIC;
-        phdrs[1].p_vaddr = dyn_vaddr;
-        phdrs[3].p_type = std.elf.PT_NOTE;
+        const phdrs: [*]std.elf.ElfN.Phdr = @ptrCast(@alignCast(img.ptr + phoff));
+        for (phdrs[0..phnum]) |*ph| ph.* = std.mem.zeroes(std.elf.ElfN.Phdr);
+        phdrs[0].type = .LOAD;
+        phdrs[0].flags = .{ .W = true, .R = true };
+        phdrs[0].vaddr = rand.intRangeAtMost(u64, 0, img_len);
+        phdrs[0].filesz = rand.intRangeAtMost(u64, 0, img_len);
+        phdrs[0].offset = rand.int(u64);
+        phdrs[2].type = .LOAD;
+        phdrs[2].flags = .{ .W = true };
+        phdrs[2].vaddr = rand.intRangeAtMost(u64, 0, img_len);
+        phdrs[2].filesz = rand.intRangeAtMost(u64, 0, img_len);
+        phdrs[1].type = .DYNAMIC;
+        phdrs[1].vaddr = dyn_vaddr;
+        phdrs[3].type = .NOTE;
 
         // The relocation table: entries with a fuzzed r_info, so most are
         // skipped as another type and a few are applied, with r_offset ranging
@@ -556,19 +556,19 @@ test "fuzz: a second pass over a crafted image settles where the first one did" 
     while (i < 500) : (i += 1) {
         @memset(img, 0);
         rand.bytes(img);
-        const eh: *std.elf.Ehdr = @ptrCast(@alignCast(img.ptr));
-        @memcpy(eh.e_ident[0..4], std.elf.MAGIC);
-        eh.e_phoff = 64;
-        eh.e_phentsize = @sizeOf(std.elf.Phdr);
-        eh.e_phnum = 2;
-        const phdrs: [*]std.elf.Phdr = @ptrCast(@alignCast(img.ptr + 64));
-        for (phdrs[0..2]) |*ph| ph.* = std.mem.zeroes(std.elf.Phdr);
-        phdrs[0].p_type = std.elf.PT_LOAD;
-        phdrs[0].p_flags = std.elf.PF_W;
-        phdrs[0].p_vaddr = rand.intRangeAtMost(u64, 0, img_len);
-        phdrs[0].p_filesz = rand.intRangeAtMost(u64, 0, img_len);
-        phdrs[1].p_type = std.elf.PT_DYNAMIC;
-        phdrs[1].p_vaddr = 512;
+        const eh: *std.elf.ElfN.Ehdr = @ptrCast(@alignCast(img.ptr));
+        @memcpy(&eh.ident.magic, std.elf.MAGIC);
+        eh.phoff = 64;
+        eh.phentsize = @sizeOf(std.elf.ElfN.Phdr);
+        eh.phnum = 2;
+        const phdrs: [*]std.elf.ElfN.Phdr = @ptrCast(@alignCast(img.ptr + 64));
+        for (phdrs[0..2]) |*ph| ph.* = std.mem.zeroes(std.elf.ElfN.Phdr);
+        phdrs[0].type = .LOAD;
+        phdrs[0].flags = .{ .W = true };
+        phdrs[0].vaddr = rand.intRangeAtMost(u64, 0, img_len);
+        phdrs[0].filesz = rand.intRangeAtMost(u64, 0, img_len);
+        phdrs[1].type = .DYNAMIC;
+        phdrs[1].vaddr = 512;
         writeDynamic(img, 512, 4, 0, rela_off, 2, rand.intRangeAtMost(usize, 0, 512));
 
         fixupImage(img, mem_source) catch {};

@@ -117,8 +117,8 @@ pub const Provider = struct {
     // from a file on disk. See publishImage / releaseImage.
     image_key: ?ImageKey = null,
     image_refs: u32 = 0,
-    user_data: [root.user_data_slots]usize = [_]usize{0} ** root.user_data_slots,
-    system_data: [root.user_data_slots]usize = [_]usize{0} ** root.user_data_slots,
+    user_data: [root.user_data_slots]usize = @splat(0),
+    system_data: [root.user_data_slots]usize = @splat(0),
     // Source of the interface handles handed to the plugin. Monotonic and
     // never reused, so a handle a plugin still holds cannot name a different
     // interface registered after the one it was given. Same width as the
@@ -129,7 +129,7 @@ pub const Provider = struct {
 
     pub fn init(allocator: std.mem.Allocator) !*Provider {
         log("Provider.init called\n", .{});
-        const name = try allocator.dupeZ(u8, "unknown");
+        const name = try allocator.dupeSentinel(u8, "unknown", 0);
         errdefer allocator.free(name);
         const self = try allocator.create(Provider);
         errdefer allocator.destroy(self);
@@ -145,14 +145,14 @@ pub const Provider = struct {
 
     pub fn load(allocator: std.mem.Allocator, path: []const u8) !*Provider {
         const self = try allocator.create(Provider);
-        // Cover every fallible step from here on: the dupeZ below can fail while
+        // Cover every fallible step from here on: the dupeSentinel below can fail while
         // self is allocated but uninitialized, so the guard must precede it.
         errdefer allocator.destroy(self);
-        const name = try allocator.dupeZ(u8, std.fs.path.basename(path));
+        const name = try allocator.dupeSentinel(u8, std.fs.path.basename(path), 0);
         errdefer allocator.free(name);
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved_path = fs_compat.maybeResolveCaseInsensitivePath(path, &resolved_buf) orelse path;
-        const source = try allocator.dupeZ(u8, resolved_path);
+        const source = try allocator.dupeSentinel(u8, resolved_path, 0);
         errdefer allocator.free(source);
         self.* = .{
             .handle = @ptrCast(self),
@@ -512,7 +512,7 @@ pub const Interface = struct {
             self.order.items[existing].subtype = subtype;
             return;
         }
-        const duped = try self.allocator.dupeZ(u8, name);
+        const duped = try self.allocator.dupeSentinel(u8, name, 0);
         errdefer self.allocator.free(duped);
         try self.order.append(self.allocator, .{
             .name = duped,
@@ -621,5 +621,5 @@ comptime {
 /// `entry_type` argument, so a module that passes 1 for an attribute and a
 /// module that passes anything else for a function agree.
 fn entryTypeFromWire(value: u32) RIB_ENTRY_TYPE {
-    return if (value == @intFromEnum(RIB_ENTRY_TYPE.RIB_ATTRIBUTE)) .RIB_ATTRIBUTE else .RIB_FUNCTION;
+    return if (value == @backingInt(RIB_ENTRY_TYPE.RIB_ATTRIBUTE)) .RIB_ATTRIBUTE else .RIB_FUNCTION;
 }

@@ -19,7 +19,7 @@ const mss_version_map = [_]struct { k: []const u8, v: u16 }{
 /// buffer is a global const rather than a comptime var because a slice that
 /// points into a comptime var is not allowed at container scope.
 const mss_version_help_buf: [mss_version_map.len * 8]u8 = blk: {
-    var buf: [mss_version_map.len * 8]u8 = [_]u8{0} ** (mss_version_map.len * 8);
+    var buf: [mss_version_map.len * 8]u8 = @splat(0);
     var n: usize = 0;
     for (mss_version_map, 0..) |m, i| {
         if (i != 0) {
@@ -131,8 +131,8 @@ const c_flags_tsf = c_flags ++ [_][]const u8{"-Wno-null-pointer-subtraction"};
 /// "the selected target does not support stack protection" on every target,
 /// gnu and musl alike, where a safe build already has Zig's own bounds and
 /// integer checks doing the same job.
-fn stackCanariesFor(optimize: std.builtin.OptimizeMode) bool {
-    return optimize != .Debug;
+fn stackCanariesFor(optimize: std.lang.Optimize) bool {
+    return optimize != .debug;
 }
 
 /// Build an (anonymous) openmiles module plus its c_impl object for a given
@@ -141,7 +141,7 @@ fn stackCanariesFor(optimize: std.builtin.OptimizeMode) bool {
 fn addOpenmilesModule(
     b: *std.Build,
     rtarget: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
     build_opts_mod: *std.Build.Module,
     sanitize_c: ?std.zig.SanitizeC,
 ) OpenmilesModule {
@@ -193,11 +193,11 @@ pub fn build(b: *std.Build) void {
     // silently strip both out from under it.
     const sanitize = b.option(bool, "sanitize", "Instrument the C sources with the undefined-behaviour sanitizer (forces Debug)") orelse false;
     const sanitize_c: ?std.zig.SanitizeC = if (sanitize) .full else null;
-    const build_optimize: std.builtin.OptimizeMode = if (sanitize) .Debug else optimize;
+    const build_optimize: std.lang.Optimize = if (sanitize) .debug else optimize;
     // -Doptimize is ignored under -Dsanitize, so a build that asked for both
     // says so rather than producing an uninstrumented release and reporting it
     // as a sanitizer run.
-    if (sanitize and optimize != .Debug) {
+    if (sanitize and optimize != .debug) {
         std.debug.print("note: -Dsanitize forces -Doptimize=Debug (requested {s})\n", .{@tagName(optimize)});
     }
 
@@ -221,7 +221,7 @@ pub fn build(b: *std.Build) void {
     // the compile directory, so the same source built from two different paths
     // yields different bytes and the build path lands in the CI artifact. A
     // Debug build keeps its symbols so a test panic still names a function.
-    const strip_installed = build_optimize != .Debug;
+    const strip_installed = build_optimize != .debug;
 
     // Target MSS version: gates which API groups are compiled/exported so the
     // DLL is ABI-shaped like a specific Miles release. Encoded major*10+minor:
