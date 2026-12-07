@@ -180,15 +180,15 @@ def built_test_binaries():
     if len(roots) < EXPECTED_TEST_BINARIES:
         print("error: verbose trace named fewer than two test roots", file=sys.stderr)
         sys.exit(1)
-    candidates = pick_test_binaries()
+    candidates = pick_test_binaries(declared_tests())
     if len(candidates) < EXPECTED_TEST_BINARIES:
         print("error: fewer than two test binaries in .zig-cache/o", file=sys.stderr)
         sys.exit(1)
     return candidates[:EXPECTED_TEST_BINARIES]
 
 
-def pick_test_binaries():
-    """One binary per root, classified by listing prefix, newest first.
+def pick_test_binaries(declared=None):
+    """One binary per root, classified by listing prefix, most tests embedded.
 
     Zig names the test binary "test" on POSIX and "test.exe" on Windows;
     the extension check plus os.X_OK (a no-op verdict on Windows) keeps
@@ -213,21 +213,41 @@ def pick_test_binaries():
     # search per candidate picks the pair. Running every cached candidate
     # instead re-ran the suite once per superseded build in the cache --
     # 85 distinct sizes here, each run seconds to ~11s -- which made this
-    # gate slower the longer the cache lived. The picked pair is still
-    # executed by collected_names, so a binary whose embedded names print
-    # nothing fails there, not here.
+    # gate slower the longer the cache lived. Size must not decide alone:
+    # a stale sanitize build (85 MiB, 512 tests) outranked the current
+    # debug build (54 MiB, 513 tests) and reported the newest test
+    # MISSING on a warm cache, while a filtered subset embeds few names.
+    # Rank by embedded ".test." count first (one pass per candidate), then
+    # break near-ties by exact declared-name membership among the top
+    # three per marker. The picked pair is still executed by
+    # collected_names, so a binary whose embedded names print nothing
+    # fails there, not here.
     markers = (b"main_test.test.", b"engine.digital.test.")
-    picked: list[Path] = []
-    picked_markers: set[bytes] = set()
-    for p in candidates:
-        data = p.read_bytes()
-        hit = next((m for m in markers if m in data and m not in picked_markers), None)
-        if hit is None:
+    ranked: dict[bytes, list[tuple[int, int, Path]]] = {m: [] for m in markers}
+    for path in candidates:
+        data = path.read_bytes()
+        hits = data.count(b".test.")
+        if not hits:
             continue
-        picked.append(p)
-        picked_markers.add(hit)
-        if len(picked_markers) >= EXPECTED_TEST_BINARIES:
-            break
+        size = path.stat().st_size
+        for marker in markers:
+            if marker in data:
+                ranked[marker].append((hits, size, path))
+    declared_bytes = [name.encode() for name in declared] if declared else []
+    picked: list[Path] = []
+    for marker in markers:
+        pool = sorted(ranked[marker], reverse=True)[:3]
+        if not pool:
+            continue
+        if declared_bytes and len(ranked[marker]) > 1:
+
+            def exact(counts_path) -> int:
+                return sum(1 for name in declared_bytes if name in counts_path[2].read_bytes())
+
+            best = max(pool, key=lambda e: (exact(e), e[0], e[1]))
+        else:
+            best = pool[0]
+        picked.append(best[2])
     return picked
 
 

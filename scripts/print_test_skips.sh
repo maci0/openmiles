@@ -41,7 +41,7 @@
 #         "a slot at a misaligned or out-of-image offset is rejected"
 #         when the test target CPU has no named RELATIVE relocation
 #         (relative_reloc_type is null: anything but x86_64, aarch64,
-#         riscv64 or powerpc64);
+#         riscv64, powerpc64, loongarch64 or sparc64);
 #       - "fuzz: a crafted ELF image is refused or repaired inside its
 #         own bytes" and "fuzz: a second pass over a crafted image
 #         settles where the first one did" unless the test target OS is
@@ -50,8 +50,8 @@
 #     resolves the test binaries to musl on the host CPU (build.zig's
 #     test_target), so the host uname below is the test target except
 #     that a *-linux-gnu machine still reports x86_64/aarch64/riscv64/
-#     powerpc64 CPUs to the same RELATIVE outcome. A CPU outside the
-#     four named above, or a runner whose uname -m spells it otherwise,
+#     powerpc64, loongarch64 or sparc64 CPUs to the same RELATIVE outcome. A CPU outside the
+#     six named above, or a runner whose uname -m spells it otherwise,
 #     reads as "no named RELATIVE relocation" here, which is the
 #     conservative direction: it names a skip that may not fire rather
 #     than hiding one that does.
@@ -142,12 +142,12 @@ esac
 
 machine=$(uname -m 2>/dev/null || echo unknown)
 case "$machine" in
-  x86_64|amd64|aarch64|arm64|riscv64|ppc64|powerpc64|ppc64le|powerpc64le)
+  x86_64|amd64|aarch64|arm64|riscv64|ppc64|powerpc64|ppc64le|powerpc64le|loongarch64|sparc64)
     ;;
   *)
-    echo "note: 'a relative relocation rebases the slot against the load base' skipped: no named RELATIVE relocation for this CPU (x86_64/aarch64/riscv64/powerpc64 only)"
-    echo "note: 'a relocation of another type leaves the slot alone' skipped: no named RELATIVE relocation for this CPU (x86_64/aarch64/riscv64/powerpc64 only)"
-    echo "note: 'a slot at a misaligned or out-of-image offset is rejected' skipped: no named RELATIVE relocation for this CPU (x86_64/aarch64/riscv64/powerpc64 only)"
+    echo "note: 'a relative relocation rebases the slot against the load base' skipped: no named RELATIVE relocation for this CPU (x86_64/aarch64/riscv64/powerpc64/loongarch64/sparc64 only)"
+    echo "note: 'a relocation of another type leaves the slot alone' skipped: no named RELATIVE relocation for this CPU (x86_64/aarch64/riscv64/powerpc64/loongarch64/sparc64 only)"
+    echo "note: 'a slot at a misaligned or out-of-image offset is rejected' skipped: no named RELATIVE relocation for this CPU (x86_64/aarch64/riscv64/powerpc64/loongarch64/sparc64 only)"
     ;;
 esac
 

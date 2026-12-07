@@ -404,14 +404,14 @@ check-python:
 # --strict promotes warning-level rules to failures: the tree passes clean
 # today, and a warning nobody reads is a finding that merges unseen.
 check-yaml:
-	@command -v yamllint >/dev/null 2>&1 || { echo "error: yamllint $(YAMLLINT_VERSION) not found on PATH; 'make lint' checks .github with it, uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt" >&2; exit 1; }
+	@command -v yamllint >/dev/null 2>&1 || { echo "error: yamllint $(YAMLLINT_VERSION) not found on PATH; 'make lint' checks .github with it, run 'make setup-tools' (needs uv $(UV_VERSION))" >&2; exit 1; }
 	@v=`yamllint --version | cut -d' ' -f2`; [ "$$v" = "$(YAMLLINT_VERSION)" ] || { echo "error: yamllint $(YAMLLINT_VERSION) required, found $$v; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin on PATH" >&2; exit 1; }
 	yamllint --strict .github
 
 check-host-tools:
 	@command -v shellcheck >/dev/null 2>&1 || { echo "error: shellcheck $(SHELLCHECK_VERSION) not found on PATH; 'make lint' shellchecks scripts/*.sh and the workflow run blocks" >&2; exit 1; }
 	@v=`shellcheck --version | sed -n 's/^version: //p'`; [ "$$v" = "$(SHELLCHECK_VERSION)" ] || { echo "error: shellcheck $(SHELLCHECK_VERSION) required, found $$v; install the pinned shellcheck binary (versioned download in .github/workflows/ci.yml)" >&2; exit 1; }
-	@command -v yamllint >/dev/null 2>&1 || { echo "error: yamllint $(YAMLLINT_VERSION) not found on PATH; 'make lint' checks .github with it, uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt" >&2; exit 1; }
+	@command -v yamllint >/dev/null 2>&1 || { echo "error: yamllint $(YAMLLINT_VERSION) not found on PATH; 'make lint' checks .github with it, run 'make setup-tools' (needs uv $(UV_VERSION))" >&2; exit 1; }
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
 
 # The parity sweep alone needs a third-party package. `make lint` deliberately
@@ -421,7 +421,7 @@ check-host-tools:
 check-parity-tools:
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
 	@if command -v sha256sum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | shasum -a 256 -c - >/dev/null; else echo "error: neither sha256sum nor shasum found on PATH (needed to verify scripts/requirements.txt)" >&2; exit 1; fi || { echo "error: scripts/requirements.txt digest does not match REQUIREMENTS_SHA256; bump it with the pefile pin" >&2; exit 1; }
-	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'uv venv', then activate '.venv' (.venv/Scripts/activate.bat on Windows, '.venv/bin/activate' elsewhere), 'uv pip install --require-hashes -r scripts/requirements.txt'" >&2; exit 1; }
+	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'uv venv --clear', then activate '.venv' (.venv/Scripts/activate.bat on Windows, '.venv/bin/activate' elsewhere), 'uv pip install --require-hashes -r scripts/requirements.txt'" >&2; exit 1; }
 
 # check-toolchain comes first because `zig fmt` is part of this gate: a stray
 # zig on PATH would format-check the tree with a formatter no other step
@@ -455,11 +455,11 @@ format: check-toolchain
 # at the pinned Python minor, so `make lint`'s interpreter check and the
 # linters agree. Needs uv on PATH at UV_VERSION; zig/shellcheck stay
 # host-installed (check-toolchain/check-host-tools name them). Re-running
-# is idempotent: uv pip re-installs the same pins.
+# is idempotent: the venv is recreated and uv pip re-installs the same pins.
 setup-tools:
 	@command -v uv >/dev/null 2>&1 || { echo "error: uv $(UV_VERSION) not found on PATH; see CONTRIBUTING.md Setup" >&2; exit 1; }
 	@v=`uv --version | cut -d' ' -f2`; [ "$$v" = "$(UV_VERSION)" ] || { echo "error: uv $(UV_VERSION) required, found $$v; the .venv-tools tree is pinned to it (see UV_VERSION); see CONTRIBUTING.md Setup" >&2; exit 1; }
-	uv venv .venv-tools --python $(PYTHON_VERSION) --no-python-downloads
+	uv venv .venv-tools --python $(PYTHON_VERSION) --no-python-downloads --clear
 	VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt
 	@echo "tools ready in .venv-tools/bin (ruff, yamllint); make lint finds them automatically"
 

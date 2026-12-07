@@ -56,6 +56,7 @@ All notable changes to OpenMiles are recorded here. The format follows
   past that cap instead of reading or copying up to 4 GiB from a pointer
   of unknown extent (or sizing a header-derived output allocation from a
   lying count), so a crafted size cannot drive an out-of-bounds read.
+- A stale reverb delay is cleared on sample re-init.
 
 ### Changed
 
@@ -67,6 +68,11 @@ All notable changes to OpenMiles are recorded here. The format follows
   `SBOM.cdx.json`. No runtime behaviour change.
 - Release publisher attestation now covers every release asset (the
   archive and both checksum files), not only the zip.
+- The `harnesses` build step no longer installs the mock plugin it only
+  compiles, and the test-collection gate classifies cached test binaries
+  by embedded marker instead of re-running every superseded build.
+- The pefile digest probe is portable (`sha256sum` or `shasum`) and ELF
+  RELATIVE relocation coverage gains loongarch64 and sparc64.
 
 ## [0.10.1] - 2026-12-07
 
