@@ -45,6 +45,35 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-07
+
+### Fixed
+
+- The float and 0..127 views of a sample's volume/pan now agree after
+  `AIL_set_sample_volume_levels`: a finite level pair moves both
+  `AIL_sample_volume_pan` and `AIL_sample_volume`/`AIL_sample_pan`, where
+  before only the float view moved. `AIL_sequence_loop_count` likewise
+  reports the remaining plays, as the sample, stream, and 3D getters
+  already did, instead of the count first set.
+- A failed reverb-node rebuild no longer orphans the surviving delay node:
+  when removing the old node failed to reattach to the endpoint, the new
+  wet/dry/decay levels are applied to the surviving node in place instead
+  of installing a second one over its slot.
+- `make lint` and the clean-clone parity check are restored: the
+  threat-model anchors again name the lines their symbols are on, the
+  harness compile step in `make check` has a CI equivalent, and the
+  version-aware test skips are named in filtered runs.
+
+### Changed
+
+- Performance only, no behaviour change: `AIL_serve` serves the sole
+  digital driver unlocked, the invariant engine sample rate and WAV cue
+  walks are hoisted out of per-call/per-marker scans, and repeated
+  soundfont loads compare paths on the stack instead of copying the
+  resolved name on the heap. Toolchain and packaging pins (uv, locale,
+  `ZIPOPT`, release epoch, fortify-required header gates) are unchanged
+  in effect.
+
 ## [0.9.1] - 2026-12-07
 
 ### Fixed
@@ -1632,7 +1661,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/maci0/openmiles/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/maci0/openmiles/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/maci0/openmiles/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/maci0/openmiles/compare/v0.7.0...v0.8.0
