@@ -585,10 +585,7 @@ pub fn AIL_digital_CPU_percent(driver_opt: ?*DigitalDriver) callconv(.winapi) i3
     // the count need not resolve the tail of two long handle lists. One
     // combined cap: 32 playing 2D samples already saturate the budget, and
     // walking the 3D list after that could only repeat the capped answer.
-    const active: f32 = @floatFromInt(driver.getActiveSampleCountCombined(32));
-    const nominal_budget: f32 = 32.0;
-    const pct = (active / nominal_budget) * 100.0;
-    return @intFromFloat(@min(pct, 100.0));
+    return driver.cpuPercent();
 }
 pub fn AIL_digital_latency(driver_opt: ?*DigitalDriver) callconv(.winapi) u32 {
     const driver = driver_opt orelse return 0; // SDK: null -> 0

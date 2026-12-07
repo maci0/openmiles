@@ -183,6 +183,14 @@ pub fn clampUnit(v: f32) f32 {
     return std.math.clamp(v, 0.0, 1.0);
 }
 
+/// `clampUnit` with a caller-chosen NaN fallback (0 for volume, 0.5 for pan):
+/// std.math.clamp maps NaN to hi, so a NaN level would otherwise become full
+/// volume / hard right. Infinite inputs still clamp to the nearer bound.
+pub fn clampUnitOr(v: f32, nan_fallback: f32) f32 {
+    if (std.math.isNan(v)) return nan_fallback;
+    return std.math.clamp(v, 0.0, 1.0);
+}
+
 /// Slots in the per-handle user/system data array every AIL_/RIB_*_user_data
 /// call indexes. The MSS SDK stores eight per handle, and so do Sample,
 /// Sample3D, Sequence and Provider.

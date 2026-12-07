@@ -1137,6 +1137,15 @@ pub const DigitalDriver = struct {
         return count;
     }
 
+    /// CPU-percent estimate both polls report: playing count over the
+    /// nominal 32-voice budget, truncated to an integer percent and
+    /// capped at 100. Integer arithmetic keeps the result independent of
+    /// float rounding and immune to `@intFromFloat` on a non-finite pct.
+    pub fn cpuPercent(self: *DigitalDriver) i32 {
+        const active = self.getActiveSampleCountCombined(32);
+        return @intCast(@min(@as(u64, active) * 100 / 32, 100));
+    }
+
     // Z is negated on the miniaudio boundary; see Sample3D.setPosition.
     pub fn setListenerPosition(self: *DigitalDriver, x: f32, y: f32, z: f32) void {
         ma.ma_engine_listener_set_position(&self.engine, 0, finiteOrZero(x), finiteOrZero(y), -finiteOrZero(z));
@@ -2206,8 +2215,8 @@ pub const Sample = struct {
     pub fn setVolumePanF(self: *Sample, volume: f32, pan: f32) void {
         // NaN fails safe (silence, centre): clamp() would map NaN to the upper
         // bound (@min/@max skip NaN), i.e. garbage input -> full volume.
-        const v = if (std.math.isNan(volume)) 0.0 else std.math.clamp(volume, 0.0, 1.0);
-        const p = if (std.math.isNan(pan)) 0.5 else std.math.clamp(pan, 0.0, 1.0);
+        const v = root.clampUnitOr(volume, 0.0);
+        const p = root.clampUnitOr(pan, 0.5);
         self.original_volume = @intFromFloat(v * 127.0);
         self.original_pan = @intFromFloat(p * 127.0);
         // SDK AIL_API_set_sample_volume_pan stores save_volume = pow(volume,10/6)
@@ -2290,7 +2299,7 @@ pub const Sample = struct {
         }
         const center_level: f32 = if (std.math.isFinite(save_volume)) save_volume else blk: {
             const p = @max(left, right);
-            break :blk if (std.math.isNan(p)) 0.0 else std.math.clamp(p, 0.0, 1.0);
+            break :blk root.clampUnitOr(p, 0.0);
         };
         self.v51_levels = .{ left, right, left, right, center_level, center_level };
         self.v51_fb_pan = 0.5;
@@ -2298,7 +2307,7 @@ pub const Sample = struct {
         // (@min/@max skip NaN), i.e. garbage input -> full volume. Same guard
         // setVolumePanF applies for the same reason.
         const peak = @max(left, right);
-        const vol = if (std.math.isNan(peak)) 0.0 else std.math.clamp(peak, 0.0, 1.0);
+        const vol = root.clampUnitOr(peak, 0.0);
         self.setVolume(@intFromFloat(vol * 127.0));
         const sum = left + right;
         if (sum > root.mss_epsilon) {
@@ -2307,18 +2316,19 @@ pub const Sample = struct {
             // right. Centre is the neutral answer setVolumePanF uses for the
             // same input.
             const balance = right / sum;
-            self.setPan(@intFromFloat((if (std.math.isNan(balance)) 0.5 else std.math.clamp(balance, 0.0, 1.0)) * 127.0));
+            self.setPan(@intFromFloat(root.clampUnitOr(balance, 0.5) * 127.0));
         }
         // setVolume/setPan clobbered save_*; overwrite with the exact reconstruction.
         // A non-finite save_volume (an Inf level) would store Inf here and the
         // float getter would hand it back verbatim while the engine played the
         // clamped peak: fall back to that clamped peak, as setVolumePanF does.
-        self.save_pan_f = std.math.clamp(save_pan, 0.0, 1.0);
+        self.save_pan_f = root.clampUnitOr(save_pan, 0.5);
         self.save_vol_f = if (std.math.isFinite(save_volume)) std.math.pow(f32, @max(save_volume, 0.0), 6.0 / 10.0) else vol;
         // The 0..127 getters read original_*; the float getters read save_*.
         // Both views of one setting must move together, as the 5.1 twin does.
-        self.original_pan = @intFromFloat(std.math.clamp(self.save_pan_f, 0.0, 1.0) * 127.0);
-        self.original_volume = @intFromFloat(std.math.clamp(self.save_vol_f, 0.0, 1.0) * 127.0);
+        // save_* are already unit-clamped above, so no NaN can reach these.
+        self.original_pan = @intFromFloat(self.save_pan_f * 127.0);
+        self.original_volume = @intFromFloat(root.clampUnitOr(self.save_vol_f, 0.0) * 127.0);
     }
 
     /// The 6.5/6.6 dry/wet reverb pair (AIL_set_sample_reverb_levels and its

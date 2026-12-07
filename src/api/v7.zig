@@ -428,7 +428,7 @@ pub fn AIL_redbook_set_volume_level(hand: ?*Redbook, volume: f32) callconv(.wina
     const rb = hand orelse return 0;
     const old = @as(f32, @floatFromInt(rb.volume)) / 127.0;
     // NaN fails safe to silence; clamp() alone maps NaN to full volume.
-    const cv = if (std.math.isNan(volume)) 0.0 else std.math.clamp(volume, 0.0, 1.0);
+    const cv = openmiles.clampUnitOr(volume, 0.0);
     rb.volume = @intFromFloat(cv * 127.0);
     return old;
 }
@@ -480,9 +480,7 @@ pub fn AIL_find_filter(name: [*:0]const u8, ret: ?*?*openmiles.Provider) callcon
 // AIL_digital_CPU_percent scales. With no driver opened there is no load.
 pub fn AIL_background_CPU_percent() callconv(.winapi) i32 {
     const driver = openmiles.lastDigitalDriver() orelse return 0;
-    const active: f32 = @floatFromInt(driver.getActiveSampleCountCombined(32));
-    const pct = (active / 32.0) * 100.0;
-    return @intFromFloat(@min(pct, 100.0));
+    return driver.cpuPercent();
 }
 
 // --- v7 subsystems with no engine equivalent -------------------------------

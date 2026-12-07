@@ -932,23 +932,23 @@ pub fn AIL_set_sample_51_volume_levels(s_opt: ?*Sample, f_left: f32, f_right: f3
     // garbage level pair came out at full volume, the failure the 2D
     // AIL_set_sample_volume_levels path already guards against.
     const peak: f32 = @max(f_left, f_right);
-    s.setVolume(@intFromFloat((if (std.math.isNan(peak)) 0.0 else std.math.clamp(peak, 0.0, 1.0)) * 127.0));
+    s.setVolume(@intFromFloat(openmiles.clampUnitOr(peak, 0.0) * 127.0));
     const sum = f_left + f_right;
     if (sum > openmiles.mss_epsilon) {
         // Two infinite levels sum to Inf and their ratio is NaN, which clamp()
         // would hand to setPan as the upper bound: garbage in, hard right.
         const balance = f_right / sum;
-        s.setPan(@intFromFloat((if (std.math.isNan(balance)) 0.5 else std.math.clamp(balance, 0.0, 1.0)) * 127.0));
+        s.setPan(@intFromFloat(openmiles.clampUnitOr(balance, 0.5) * 127.0));
     }
 
     // Store the reconstructed save_* (the F32 getter returns volume = save_volume^(6/10)).
     // A non-finite save_volume would store Inf and hand it back verbatim while
     // the engine played the clamped peak above.
-    s.save_pan_f = std.math.clamp(save_pan, 0.0, 1.0);
-    s.save_vol_f = if (std.math.isFinite(save_volume)) std.math.pow(f32, @max(save_volume, 0.0), 6.0 / 10.0) else if (std.math.isNan(peak)) 0.0 else std.math.clamp(peak, 0.0, 1.0);
-    s.original_pan = @intFromFloat(std.math.clamp(s.save_pan_f, 0.0, 1.0) * 127.0);
-    s.original_volume = @intFromFloat(std.math.clamp(s.save_vol_f, 0.0, 1.0) * 127.0);
-    s.v51_fb_pan = std.math.clamp(save_fb_pan, 0.0, 1.0);
+    s.save_pan_f = openmiles.clampUnitOr(save_pan, 0.5);
+    s.save_vol_f = if (std.math.isFinite(save_volume)) std.math.pow(f32, @max(save_volume, 0.0), 6.0 / 10.0) else openmiles.clampUnitOr(peak, 0.0);
+    s.original_pan = @intFromFloat(s.save_pan_f * 127.0);
+    s.original_volume = @intFromFloat(openmiles.clampUnitOr(s.save_vol_f, 0.0) * 127.0);
+    s.v51_fb_pan = openmiles.clampUnitOr(save_fb_pan, 0.5);
     s.v51_center_level = center_ratio;
     s.v51_sub_level = sub_ratio;
 }
@@ -957,9 +957,9 @@ pub fn AIL_set_sample_51_volume_pan(s_opt: ?*Sample, volume: f32, pan: f32, fb_p
     const s = s_opt orelse return;
     // NaN fails safe (silence, centre): clamp() alone maps NaN to the upper
     // bound, i.e. garbage input -> full volume / hard pan.
-    const v = if (std.math.isNan(volume)) 0.0 else std.math.clamp(volume, 0.0, 1.0);
-    const p = if (std.math.isNan(pan)) 0.5 else std.math.clamp(pan, 0.0, 1.0);
-    const fb = if (std.math.isNan(fb_pan)) 0.5 else std.math.clamp(fb_pan, 0.0, 1.0);
+    const v = openmiles.clampUnitOr(volume, 0.0);
+    const p = openmiles.clampUnitOr(pan, 0.5);
+    const fb = openmiles.clampUnitOr(fb_pan, 0.5);
     // Compute the 6 channel levels exactly as AIL_API_set_sample_51_volume_pan
     // does. (v51_fb_pan/center/sub are stored after setVolumePanF below, which
     // resets them to the 2D-neutral defaults.)
