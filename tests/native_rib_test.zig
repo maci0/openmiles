@@ -17,6 +17,7 @@
 //! failed, 2 bad invocation.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const build_options = @import("build_options");
 const openmiles = @import("openmiles");
 
@@ -40,6 +41,18 @@ fn fail(comptime fmt: []const u8, args: anytype) u8 {
 }
 
 pub fn main(init: std.process.Init) !u8 {
+    // Zig ignores SIGPIPE and printTo swallows write errors, so a reader
+    // closing the pipe (`| head`) would lose the report yet exit 0. Restore
+    // the default disposition (as the C harnesses get from libc startup) so
+    // a closed pipe kills the run with SIGPIPE -- 141 in a shell -- instead.
+    // Windows has no SIGPIPE; its writes fail without a signal and stay as-is.
+    if (builtin.os.tag != .windows) {
+        var act: std.posix.Sigaction = undefined;
+        act.handler = .{ .handler = std.posix.SIG.DFL };
+        act.mask = std.posix.sigemptyset();
+        act.flags = 0;
+        std.posix.sigaction(std.posix.SIG.PIPE, &act, null);
+    }
     const args = init.minimal.args.toSlice(init.arena.allocator()) catch |err| {
         return fail("error: cannot read arguments ({t})\n", .{err});
     };

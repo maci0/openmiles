@@ -1,8 +1,22 @@
 #!/usr/bin/env python3
 """Shared plumbing for the scripts/*.py gates: project root and --version."""
 
+import signal
 import sys
 from pathlib import Path
+
+# Python ignores SIGPIPE, so a reader closing the pipe (`| head`) surfaces as
+# BrokenPipeError. The gates' handlers catch that only for output large enough
+# to flush during the run; a smaller report stays buffered until interpreter
+# shutdown, where the flush raises outside the handler and the process exits
+# 120 with an "Exception ignored" traceback fragment on stderr. Restoring the
+# default disposition makes the kernel kill the gate with SIGPIPE on flush --
+# exit 141 in a shell, no stderr -- for every output size and for --help too.
+# SIGPIPE does not exist on Windows, where the BrokenPipeError handlers still
+# apply. Only gate processes import this module, so the disposition it sets is
+# each gate's own.
+if hasattr(signal, "SIGPIPE"):
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
 # Walk up for the project marker rather than assuming a fixed depth, so a gate
 # runs the same from the repo root, from scripts/, and from a build dir.
