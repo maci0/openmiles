@@ -68,7 +68,7 @@ line-length = 100
 # lower one had ruff applying 3.8 rules to code that cannot run on 3.8.
 # check_toolchain_pins.py asserts the interpreter is at least this.
 target-version = "py310"
-extend-exclude = ["deps", "zig-out", ".zig-cache", ".scratch"]
+extend-exclude = ["deps", "zig-out", ".zig-cache", ".scratch", ".venv", ".venv-tools"]
 
 [lint]
 select = [

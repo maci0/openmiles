@@ -291,12 +291,21 @@ def post_cut_problems(version: str) -> list[str]:
         # Unreadable history (no git, a failed or timed-out call) is not
         # "no cut yet": returning [] here passes a STALE changelog on a
         # checkout whose history simply could not be read, which is the
-        # shallow-checkout class ci.yml documents for this gate.
+        # shallow-checkout class ci.yml documents for this gate. Name the
+        # likely cause and the fix: on a `--depth 1` clone the cut commit is
+        # simply not in the history this reads, whether one was ever made.
+        shallow = _git("rev-parse", "--is-shallow-repository") == "true"
+        remedy = (
+            "this looks like a shallow clone (git fetch --unshallow, or re-clone "
+            "with full history); "
+            if shallow
+            else ""
+        )
         return [
             (
                 "MISSING    cannot read git history for the post-cut check "
                 f"(no cut commit found for section [{version}]); "
-                "refusing to pass on unread history"
+                f"{remedy}refusing to pass on unread history"
             )
         ]
     if not cut:

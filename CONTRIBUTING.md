@@ -28,7 +28,7 @@ Makefile and `build.zig.zon` disagree, and when the C warning set in
 `scripts/check_header.py` drifts from `c_flags` in `build.zig`. Nothing else is
 fetched: every dependency is a vendored header under `deps/`, verified by
 `make check-vendored` against `deps/SHA256SUMS`, and listed for consumers in
-`SBOM.cdx.json`, which `make check-sbom` compares without writing (regenerate it with `python3 scripts/gen_sbom.py`).
+`SBOM.cdx.json`, which `make check-sbom` compares without writing (regenerate it with `make update-sbom`, i.e. `python3 scripts/gen_sbom.py` under the pinned interpreter). `make lint` also needs full git history: the release-version gate fails closed on a shallow clone (`git clone --depth 1`), so unshallow with `git fetch --unshallow` if it reports it cannot find a cut commit.
 
 `make parity` is the one exception. It diffs each `-Dmss-version` build against
 a reference DLL under `references/`, which is copyrighted and not distributed,
@@ -136,7 +136,7 @@ configuration-documentation, release-archive, and pin-agreement checks.
 
 A change that goes under `## [Unreleased]` must bump `.version` in
 `build.zig.zon`, move the notes under `## [<version>] - <date>`, and
-regenerate `SBOM.cdx.json` (`python3 scripts/gen_sbom.py`) in the same
+regenerate `SBOM.cdx.json` (`make update-sbom`) in the same
 commit; `make check-release-version` (in `make lint`) fails otherwise.
 
 ## The harnesses in `tests/`

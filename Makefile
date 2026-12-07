@@ -1,4 +1,4 @@
-.PHONY: all build test check clean setup-tools check-setup lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected check-test-skips test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom cross parity sanitize harnesses help
+.PHONY: all build test check clean setup-tools check-setup lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected check-test-skips test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom update-sbom cross parity sanitize harnesses help
 
 # The one toolchain this project builds with. build.zig.zon carries
 # .minimum_zig_version, but that is a floor, not the version the output was
@@ -27,14 +27,17 @@ export TZ := UTC
 
 # The pinned linters live in .venv-tools (see `make setup-tools`); put that
 # venv's bin on PATH for recipe shells only when it exists, so a contributor
-# who ran setup-tools needs no activation step and no global install. An
-# activated venv or a ~/.local/bin symlink (the CI shape) still wins: this
-# is appended, not prepended. On Windows the venv is .venv-tools/Scripts.
+# who ran setup-tools needs no activation step and no global install. It is
+# prepended, not appended: a stray global ruff/yamllint earlier on PATH would
+# otherwise shadow the pinned pair, and `make setup-tools` then fixes nothing
+# (`check-setup` refuses the wrong version it finds first). The venv wins
+# whenever it exists, CI's ~/.local/bin symlinks included. On Windows the
+# venv is .venv-tools/Scripts.
 ifneq ($(wildcard .venv-tools/bin/ruff),)
-export PATH := $(PATH):$(CURDIR)/.venv-tools/bin
+export PATH := $(CURDIR)/.venv-tools/bin:$(PATH)
 endif
 ifneq ($(wildcard .venv-tools/Scripts/ruff.exe),)
-export PATH := $(PATH):$(CURDIR)/.venv-tools/Scripts
+export PATH := $(CURDIR)/.venv-tools/Scripts:$(PATH)
 endif
 
 # The harness binary carries a .exe suffix on a Windows host, where the file
@@ -281,6 +284,13 @@ check-vendored: check-interpreter
 # inventory. See scripts/gen_sbom.py.
 check-sbom: check-interpreter
 	$(PYTHON) scripts/gen_sbom.py --check
+
+# Regenerate SBOM.cdx.json (the write side of check-sbom): a vendored-header
+# or pip-pin change that does not regenerate it fails check-sbom in
+# `make lint`. Same generator the docs name as
+# `python3 scripts/gen_sbom.py`, run under the pinned interpreter.
+update-sbom: check-interpreter
+	$(PYTHON) scripts/gen_sbom.py
 
 # The gate scripts are the linter, so ruff checks them too: ruff.toml pins the
 # rule set, and a script that crashes or stops reporting fails the gate
@@ -580,6 +590,7 @@ help:
 	@echo "  check-release-version  assert .version, the changelog section and footer links, and SBOM.cdx.json agree"
 	@echo "  check-vendored      assert deps/ matches the digests in deps/SHA256SUMS, that each vendored entry names its upstream commit and states the version its own header carries, and that README.md's dependency table agrees with deps/README.md"
 	@echo "  check-sbom          assert SBOM.cdx.json matches the vendored deps and the declared pip pins"
+	@echo "  update-sbom         regenerate SBOM.cdx.json (the write side of check-sbom)"
 	@echo "  check-threat-model  assert every file:line anchor in docs/THREAT_MODEL.md resolves"
 	@echo "  check-config        assert the documented configuration values are the ones the code reads"
 	@echo "  check-release-archive  assert the release archive carries every file deps/SHA256SUMS records and every file the shipped docs link"
