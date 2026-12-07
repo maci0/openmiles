@@ -1605,9 +1605,41 @@ test "Sample3D setVolume uses cubic curve" {
 
     s.setVolume(127);
     try testing.expectEqual(@as(f32, 1.0), s.volume);
+    try testing.expectEqual(@as(i32, 127), s.original_volume);
 
     s.setVolume(0);
     try testing.expectEqual(@as(f32, 0.0), s.volume);
+    try testing.expectEqual(@as(i32, 0), s.original_volume);
+
+    // Endpoints pass under any monotonic curve (linear, cubic, ^(10/6) all
+    // give 0 at 0 and 1 at 127). Pin interior points to the SDK table so a
+    // regression to linear (64/127=0.504) or plain cubic (v^3) fails here:
+    // v^3 gives 0.016/0.128/0.430 at 32/64/96, ^(10/6) gives the constants
+    // below. mssVolumeToGain is pinned byte-for-byte elsewhere; this asserts
+    // Sample3D.setVolume actually routes through that table (and clamps
+    // original_volume for the 0..127 getter), not merely that endpoints hold.
+    if (openmiles.mss_version < 65) {
+        inline for (.{ .{ 32, 32.0 / 127.0 }, .{ 64, 64.0 / 127.0 }, .{ 96, 96.0 / 127.0 } }) |c| {
+            s.setVolume(c[0]);
+            try testing.expectApproxEqAbs(@as(f32, c[1]), s.volume, 0.001);
+            try testing.expectEqual(@as(i32, c[0]), s.original_volume);
+        }
+    } else {
+        inline for (.{ .{ 32, 0.1005 }, .{ 64, 0.3191 }, .{ 96, 0.6273 } }) |c| {
+            s.setVolume(c[0]);
+            try testing.expectApproxEqAbs(@as(f32, c[1]), s.volume, 0.001);
+            try testing.expectEqual(@as(i32, c[0]), s.original_volume);
+        }
+    }
+
+    // Out-of-range input clamps in both stored fields: gain saturates via
+    // mssVolumeToGain, original_volume via clamp(0..127) for the getter.
+    s.setVolume(200);
+    try testing.expectEqual(@as(f32, 1.0), s.volume);
+    try testing.expectEqual(@as(i32, 127), s.original_volume);
+    s.setVolume(-5);
+    try testing.expectEqual(@as(f32, 0.0), s.volume);
+    try testing.expectEqual(@as(i32, 0), s.original_volume);
 }
 
 test "Sample3D setPosition updates coordinates" {
@@ -2681,12 +2713,22 @@ test "Sequence start agrees with its reported status" {
     const seq = try openmiles.Sequence.init(driver);
     defer seq.deinit();
 
+    // start() on a never-loaded sequence: ensureSoundInitialized succeeds
+    // (no soundfont needed to init the empty sound) and ma_sound_start
+    // succeeds on the null-device engine used here, so the documented
+    // outcome is .playing with is_done cleared. The old form branched on
+    // is_playing itself, so it passed whether start() worked, silently
+    // failed, or status() was hardcoded to either answer -- it asserted
+    // only that status() agrees with the flag it reads, a tautology.
+    // Pin the concrete outcome instead; if start() regresses to leaving
+    // the sequence stopped, this fails instead of following it.
     seq.start();
-    if (seq.is_playing.load(.acquire)) {
-        try testing.expectEqual(openmiles.MidiStatus.playing, seq.status());
-    } else {
-        try testing.expect(seq.status() != .playing);
-    }
+    try testing.expect(seq.is_playing.load(.acquire));
+    try testing.expect(!seq.is_paused);
+    try testing.expect(!seq.is_done.load(.acquire));
+    try testing.expect(!seq.was_stopped.load(.acquire));
+    try testing.expectEqual(openmiles.MidiStatus.playing, seq.status());
+    try testing.expectEqual(@as(u32, 4), @backingInt(seq.status())); // SEQ_PLAYING
 }
 
 test "AIL_set/stream_reverb + AIL_quick_set_reverb param roles (level, reflect, decay)" {
@@ -5929,8 +5971,21 @@ test "Sample bytesPerFrame never returns zero before load" {
     defer driver.deinit();
     const sample = try openmiles.Sample.init(driver);
     defer sample.deinit();
+    // No decoder, no pcm_format: documented fallback is 16-bit stereo = 4
+    // bytes/frame. "> 0" alone would pass 1, 2, or 999 -- all of which make
+    // every byte<->frame conversion wrong while staying nonzero.
+    try testing.expectEqual(@as(u32, 4), sample.bytesPerFrame());
+    // setType(0,0) = DIG_F_MONO_8: 1 channel * 1 byte = 1.
     sample.setType(0, 0);
-    try testing.expect(sample.bytesPerFrame() > 0);
+    try testing.expectEqual(@as(u32, 1), sample.bytesPerFrame());
+    // DIG_F_MONO_16 (1): 1 * 2 = 2. DIG_F_STEREO_8 (2): 2 * 1 = 2.
+    // DIG_F_STEREO_16 (3): 2 * 2 = 4.
+    sample.setType(1, 0);
+    try testing.expectEqual(@as(u32, 2), sample.bytesPerFrame());
+    sample.setType(2, 0);
+    try testing.expectEqual(@as(u32, 2), sample.bytesPerFrame());
+    sample.setType(3, 0);
+    try testing.expectEqual(@as(u32, 4), sample.bytesPerFrame());
     sample.setLoopBlock(0, 100);
 }
 
@@ -8326,13 +8381,28 @@ test "DLS unload C-ABI variants free a loaded soundfont" {
 fn noopTimerCb(_: u32) callconv(.winapi) void {}
 
 test "release_all_timers frees registered timers and registration still works" {
+    // `!= null` alone would pass if release_all_timers freed nothing (leak)
+    // or poisoned the registry so the next register returned a stale handle.
+    // Pin the registry contents: exactly the new timer after register,
+    // empty after the bulk release, and usable again afterwards.
+    api_timer_t.AIL_release_all_timers();
+    try testing.expectEqual(@as(usize, 0), openmiles.global_timers.items.len);
+
     const h1 = api_timer_t.AIL_register_timer(noopTimerCb);
     try testing.expect(h1 != null);
+    try testing.expectEqual(@as(usize, 1), openmiles.global_timers.items.len);
+    try testing.expectEqual(@intFromPtr(h1.?), @intFromPtr(openmiles.global_timers.items[0]));
+
     api_timer_t.AIL_release_all_timers();
+    try testing.expectEqual(@as(usize, 0), openmiles.global_timers.items.len);
+
     // Registry usable again after a bulk release.
     const h2 = api_timer_t.AIL_register_timer(noopTimerCb);
     try testing.expect(h2 != null);
+    try testing.expectEqual(@as(usize, 1), openmiles.global_timers.items.len);
+    try testing.expectEqual(@intFromPtr(h2.?), @intFromPtr(openmiles.global_timers.items[0]));
     api_timer_t.AIL_release_all_timers();
+    try testing.expectEqual(@as(usize, 0), openmiles.global_timers.items.len);
 }
 
 const api_miles_t = @import("api/miles.zig");
