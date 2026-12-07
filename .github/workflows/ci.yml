@@ -131,6 +131,19 @@ jobs:
           install -m 0755 "$RUNNER_TEMP/shellcheck/shellcheck" "$HOME/.local/bin/shellcheck"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      - name: Verify pinned Python
+        if: matrix.os == 'ubuntu-24.04'
+        # The gate interpreter is pinned to a minor in the Makefile, like the
+        # analyzers above: `make lint` refuses any other minor, so CI asserts
+        # the runner's interpreter is that minor here by name rather than
+        # letting the lint step fail on a mismatch it cannot attribute.
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
+          [ -n "$version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
+          have=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+          [ "$have" = "$version" ] || { echo "python $version required, found $have" >&2; exit 1; }
+
       - name: Lint (zig fmt + ruff + shellcheck + yamllint + C header parity, same rules as `make lint`)
         if: matrix.os == 'ubuntu-24.04'
         run: make lint
@@ -145,7 +158,7 @@ jobs:
         # on the runner, as the "Read pinned Zig version" step relies on.
         shell: bash
         # --summary all is what `make test` asks for, and the reason is in the
-        # Makefile: zig 0.16 prints a "failed command: ... --listen=-" line after
+        # Makefile: zig 0.17.1 prints a "failed command: ... --listen=-" line after
         # a test artifact writes to stderr and still exits 0, so an unannotated
         # run ends on a line that reads as a failure and the "N/N tests passed"
         # line that settles it never appears. CI invokes zig directly rather

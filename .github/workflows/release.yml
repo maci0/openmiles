@@ -208,12 +208,24 @@ jobs:
           tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP/shellcheck" --strip-components=1
           install -m 0755 "$RUNNER_TEMP/shellcheck/shellcheck" "$HOME/.local/bin/shellcheck"
 
+      - name: Verify pinned Python
+        # The gate interpreter is pinned to a minor in the Makefile, like the
+        # analyzers above: `make lint` refuses any other minor, so CI asserts
+        # the runner's interpreter is that minor here by name rather than
+        # letting the lint step fail on a mismatch it cannot attribute.
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
+          [ -n "$version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
+          have=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+          [ "$have" = "$version" ] || { echo "python $version required, found $have" >&2; exit 1; }
+
       - name: Lint (zig fmt, ruff, shellcheck, yamllint, gate parity, pins)
         run: make lint
 
       - name: Run Tests
         # --summary all is what `make test` asks for, and the reason is in the
-        # Makefile: zig 0.16 prints a "failed command: ... --listen=-" line after
+        # Makefile: zig 0.17.1 prints a "failed command: ... --listen=-" line after
         # a test artifact writes to stderr and still exits 0, so an unannotated
         # run ends on a line that reads as a failure and the "N/N tests passed"
         # line that settles it never appears.
@@ -289,6 +301,17 @@ jobs:
             fi
           done
           echo "DllCharacteristics $chars: DYNAMIC_BASE, NX_COMPAT"
+          # Control Flow Guard (GUARD_CF, 0x4000) is the third PE hardening
+          # bit. Zig 0.17.1 has no build option for it, so the shipped DLL
+          # deliberately carries no GUARD_CF: assert the absence, so a
+          # toolchain bump that starts setting it (or drops a bit above)
+          # fails here to be reviewed rather than shipping silently either
+          # way. See build.zig.
+          if [ $((flags & 0x4000)) -ne 0 ]; then
+            printf 'DllCharacteristics %s has GUARD_CF set (unexpected: no build option)\n' "$chars" >&2
+            exit 1
+          fi
+          echo "no GUARD_CF (Zig 0.17.1 has no build option for it)"
           # The shipped DLL is stripped (build.zig), which is what drops the
           # CodeView/PDB record whose GUID is derived from the compile
           # directory. Zig/LLD still emit a Debug Directory entry pointing

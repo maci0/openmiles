@@ -140,7 +140,7 @@ const c_flags_tsf = c_flags ++ [_][]const u8{"-Wno-null-pointer-subtraction"};
 
 /// Whether an artifact built at `optimize` gets stack canaries.
 ///
-/// Zig 0.16 emits the canary itself, so the check is not a call to
+/// Zig 0.17.1 emits the canary itself, so the check is not a call to
 /// __security_check_cookie and a search for that symbol in the shipped image
 /// finds nothing: with this on, the x86-windows ReleaseFast DLL carries about
 /// 78 KiB more .text than without it.
@@ -334,9 +334,11 @@ pub fn build(b: *std.Build) void {
     // The PE hardening this image gets is the canary from stack_canaries plus
     // what the linker sets on its own: LLD marks the image DYNAMIC_BASE and
     // NX_COMPAT, and release.yml asserts both on the built DLL before it is
-    // published. Control Flow Guard is the third PE bit and Zig 0.16 exposes
-    // no build option to turn it on, so the DLL ships without it. Re-check all
-    // three on a Zig bump rather than assuming a newer toolchain adds them.
+    // published. Control Flow Guard is the third PE bit and Zig 0.17.1 exposes
+    // no build option to turn it on (no guard_cf/control-flow field exists in
+    // std.Build.Module or the linker target), so the DLL ships without it;
+    // release.yml asserts GUARD_CF is clear. Re-check all three on a Zig bump
+    // rather than assuming a newer toolchain adds them.
     //
     // Reproducibility, verified by building twice from different paths (and
     // under different TZ/LC_ALL): the PE Time/Date field is a hash of the

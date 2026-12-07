@@ -145,8 +145,13 @@ check-tests-collected: check-interpreter
 # through check-host-tools; the individual targets are what a contributor runs
 # while iterating, so they ask first. The message is the one the sibling
 # preflights use.
+# PYTHON_VERSION (below, beside the other tool pins) is the exact minor
+# the gates run on: check-interpreter asserts the resolved interpreter is
+# that minor, so a host resolving a different one fails here by name rather
+# than running a gate variant nobody else ran.
 check-interpreter:
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
+	@v=`$(PYTHON) -c 'import sys; print("%d.%d" % sys.version_info[:2])'`; [ "$$v" = "$(PYTHON_VERSION)" ] || { echo "error: python $(PYTHON_VERSION) required, found $$v; the scripts/*.py gates are pinned to it (see PYTHON_VERSION)" >&2; exit 1; }
 
 # src/mss.h declares the C surface; src/main.zig is the export table it must
 # agree with, and src/root.zig the struct layouts, for every -Dmss-version.
@@ -211,6 +216,16 @@ UV_VERSION := 0.12.19
 # image rather than with a deliberate bump. Pinned like ruff/yamllint above;
 # check-host-tools refuses any other version, and both workflows install it.
 SHELLCHECK_VERSION := 0.9.0
+
+# The gate interpreter, pinned to a minor version like the tools above: the
+# scripts/*.py gates run on whatever python3 the host resolves, and a host
+# that resolves a different minor runs a gate nobody else ran. The minor is
+# the pin, not the patch: ruff.toml's py310 floor stays the compatibility
+# floor, and a patch bump within 3.12 does not change gate semantics the way
+# a minor bump (new stdlib behaviour, new deprecations) can. Both workflows
+# read it from here (check-pins holds them to that) and assert the runner's
+# interpreter matches before `make lint` runs.
+PYTHON_VERSION := 3.12
 
 # objdump (binutils) is the PE reader the release smoke step gates the shipped
 # DLL on. It was the last verification tool taken from the runner image

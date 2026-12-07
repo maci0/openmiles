@@ -76,6 +76,7 @@ PINS = (
     "SHELLCHECK_VERSION",
     "SHELLCHECK_SHA256",
     "OBJDUMP_VERSION",
+    "PYTHON_VERSION",
 )
 
 # shellcheck is the one analyzer installed from a bare tarball rather than
@@ -93,9 +94,9 @@ PINS = (
 # differ from the tree's, and the drift is invisible in the way that matters
 # (CI installs the old tool, the old tool is happy with the old tree).
 DERIVED_PINS = (
-    (CI_YML, PINS[:-1]),
+    (CI_YML, PINS[:-2] + PINS[-1:]),
     (RELEASE_YML, PINS),
-)  # ci.yml does not read OBJDUMP_VERSION; release.yml reads every pin
+)  # ci.yml does not read OBJDUMP_VERSION; both read PYTHON_VERSION
 
 # Workflows that build the tree, so each has to take its zig from build.zig.zon
 # rather than repeating it.
@@ -392,7 +393,8 @@ def main():
     print(
         f"toolchain pins agree: zig {zig}, uv {pins['UV_VERSION']}, "
         f"ruff {pins['RUFF_VERSION']}, yamllint {pins['YAMLLINT_VERSION']}, "
-        f"shellcheck {pins['SHELLCHECK_VERSION']}, objdump {pins['OBJDUMP_VERSION']}"
+        f"shellcheck {pins['SHELLCHECK_VERSION']}, objdump {pins['OBJDUMP_VERSION']}, "
+        f"python {pins['PYTHON_VERSION']}"
     )
     return 0
 

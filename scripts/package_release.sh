@@ -401,6 +401,15 @@ require_i386_pe() {
       return 1
     fi
   done
+  # GUARD_CF (0x4000): Zig 0.17.1 has no build option for Control Flow
+  # Guard, so the shipped DLL deliberately has no GUARD_CF bit. Assert the
+  # absence so a toolchain bump that starts setting it fails here to be
+  # reviewed rather than changing the shipped hardening silently. Matches
+  # the release workflow's smoke step; see build.zig.
+  if [ $((chars & 16384)) -ne 0 ]; then
+    printf 'error: %s DllCharacteristics %#06x has GUARD_CF set; Zig 0.17.1 cannot enable it, so this is unexpected\n' "$f" "$chars" >&2
+    return 1
+  fi
 }
 if ! require_i386_pe zig-out/bin/mss32.dll; then
   echo "  run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast" >&2
