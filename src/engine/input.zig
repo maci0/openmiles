@@ -180,8 +180,8 @@ pub const Input = struct {
         self.buffer = tmp;
         self.buffer.clearRetainingCapacity();
         self.mutex.unlock(io);
-        const bytes_per_sample = self.channels * (self.bits / 8);
-        const samples: u32 = if (bytes_per_sample == 0) 0 else @as(u32, @intCast(self.snapshot.items.len)) / bytes_per_sample;
+        const bytes_per_frame = self.channels * (self.bits / 8);
+        const samples: u32 = if (bytes_per_frame == 0) 0 else @as(u32, @intCast(self.snapshot.items.len)) / bytes_per_frame;
         return .{
             .format = 0,
             .data_ptr = if (self.snapshot.items.len > 0) @ptrCast(self.snapshot.items.ptr) else null,
@@ -190,7 +190,7 @@ pub const Input = struct {
             .bits = self.bits,
             .channels = self.channels,
             .samples = samples,
-            .block_size = bytes_per_sample,
+            .block_size = bytes_per_frame,
             .initial_ptr = null,
         };
     }

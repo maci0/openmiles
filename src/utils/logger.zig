@@ -331,15 +331,7 @@ fn writeConfigLine(buf: []u8) []const u8 {
         logPath(),
         max_log_bytes,
     }) catch return "";
-    // The format string's trailing LF is the line's terminator, so it is cut
-    // before the pass (which neutralizes any LF a log path carried in) and
-    // restored after, exactly as formatRecord treats a record.
-    if (line.len > 0 and line[line.len - 1] == '\n') {
-        const core = sanitizeText(line[0 .. line.len - 1]);
-        line[core] = '\n';
-        return line[0 .. core + 1];
-    }
-    return line[0..sanitizeText(line)];
+    return line[0..sanitizeTerminated(line)];
 }
 
 /// Record the effective configuration once per init, so a log that opens can be
@@ -448,6 +440,19 @@ fn neutralizeCodepoint(cp: u21) bool {
     // ZERO WIDTH SPACE / NON-JOINER / JOINER, WORD JOINER, BOM.
     if (cp == 0x200b or cp == 0x200c or cp == 0x200d or cp == 0x2060 or cp == 0xfeff) return true;
     return false;
+}
+
+/// Scrub a formatted line/record in place, preserving a single trailing LF
+/// as its terminator: cut it before the pass (which neutralizes every other
+/// LF, including one a name smuggled in) and restore it after. Returns the
+/// scrubbed length including the restored terminator.
+fn sanitizeTerminated(text: []u8) usize {
+    if (text.len > 0 and text[text.len - 1] == '\n') {
+        const core = sanitizeText(text[0 .. text.len - 1]);
+        text[core] = '\n';
+        return core + 1;
+    }
+    return sanitizeText(text);
 }
 
 /// Write one record when logging is enabled. Self-initializing: a call before
@@ -582,12 +587,7 @@ fn formatRecord(rec: []u8, comptime fmt: []const u8, args: anytype) []const u8 {
     // before the pass (which neutralizes every other LF) and put back after:
     // a name carrying LF then cannot start a forged record, and a message
     // that happened to end in LF loses exactly that one framing byte.
-    if (msg.len > 0 and msg[msg.len - 1] == '\n') {
-        const core = sanitizeText(msg[0 .. msg.len - 1]);
-        msg[core] = '\n';
-        return rec[0 .. stamp.len + core + 1];
-    }
-    return rec[0 .. stamp.len + sanitizeText(msg)];
+    return rec[0 .. stamp.len + sanitizeTerminated(msg)];
 }
 
 // The record's UTF-16 form, in units, for the debug stream. A character

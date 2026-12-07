@@ -741,13 +741,20 @@ pub const Sequence = struct {
     }
 
     pub fn getUserData(self: *const Sequence, index: u32) u32 {
-        const idx: usize = @intCast(@min(index, self.user_data.len - 1));
-        return self.user_data[idx].load(.acquire);
+        return self.user_data[userDataSlotIndex(index)].load(.acquire);
     }
 
     pub fn setUserData(self: *Sequence, index: u32, value: u32) void {
-        const idx: usize = @intCast(@min(index, self.user_data.len - 1));
-        self.user_data[idx].store(value, .release);
+        self.user_data[userDataSlotIndex(index)].store(value, .release);
+    }
+
+    /// Fold an unsigned slot index into `0..user_data_slots`, the same clamp
+    /// `root.userDataIndex` applies to the signed ABI value, so both spellings
+    /// land on the same slot. Takes `u32` because the C ABI index is already
+    /// folded by `userDataIndex` before it reaches here; the clamp is the
+    /// guard for any other caller.
+    fn userDataSlotIndex(index: u32) usize {
+        return @intCast(@min(index, @as(u32, @intCast(root.user_data_slots - 1))));
     }
 
     /// Send CC 123 (All Notes Off) on all 16 MIDI channels to avoid stuck notes.
