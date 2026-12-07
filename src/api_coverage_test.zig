@@ -522,11 +522,28 @@ test "coverage: 3d.zig exports" {
     try testing.expectEqual(@as(f32, 0), oux);
     try testing.expectEqual(@as(f32, 1), ouy);
     try testing.expectEqual(@as(f32, 0), ouz);
+    // The enumeration must yield the whole declared attribute surface in
+    // order, then exhaust with a cleared cursor: a walk that sizes its UI
+    // from this list never discovers a name the table dropped, and an
+    // always-1 walk loops forever for a following caller. The first step
+    // alone (the old check) passed with a one-name or non-terminating table.
     next = null;
-    try testing.expectEqual(@as(i32, 1), td.AIL_enumerate_3D_sample_attributes(s3, &next, &namep));
-    try testing.expect(namep[0] != 0);
+    for (openmiles.sample_3d_attr_names) |want| {
+        try testing.expectEqual(@as(i32, 1), td.AIL_enumerate_3D_sample_attributes(s3, &next, &namep));
+        try testing.expectEqualStrings(std.mem.span(want), std.mem.span(namep));
+    }
+    try testing.expectEqual(@as(i32, 0), td.AIL_enumerate_3D_sample_attributes(s3, &next, &namep));
+    try testing.expectEqual(@as(?*anyopaque, null), next);
+    // A valid PCM AILSOUNDINFO loads (1); a zero-length one refuses (0)
+    // without disturbing the loaded sample. Discarding both let a setter
+    // that always returned 0 -- or always loaded silence -- pass.
     var sinfo: openmiles.AILSOUNDINFO = .{ .format = 0, .data_ptr = sc(), .data_len = 16, .rate = 8000, .bits = 16, .channels = 1, .samples = 0, .block_size = 0, .initial_ptr = null };
-    _ = td.AIL_set_3D_sample_info(s3, &sinfo);
+    try testing.expectEqual(@as(i32, 1), td.AIL_set_3D_sample_info(s3, &sinfo));
+    try testing.expectEqual(@as(u32, 16), td.AIL_3D_sample_length(s3));
+    sinfo.data_len = 0;
+    try testing.expectEqual(@as(i32, 0), td.AIL_set_3D_sample_info(s3, &sinfo));
+    try testing.expectEqual(@as(i32, 0), td.AIL_set_3D_sample_info(null, &sinfo));
+    try testing.expectEqual(@as(u32, 16), td.AIL_3D_sample_length(s3));
 }
 
 test "coverage: stream.zig exports" {
@@ -693,18 +710,18 @@ test "coverage: redbook.zig exports" {
     try testing.expectEqual(@as(i32, 1), rb.AIL_redbook_set_volume(h, 200));
     try testing.expectEqual(@as(i32, 127), rb.AIL_redbook_volume(h));
     // A fresh emulated drive has no disc: no tracks, stopped, position 0.
-    const h2 = rb.AIL_redbook_open(0);
-    if (h2) |hh| {
-        defer rb.AIL_redbook_close(hh);
-        try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_status(hh));
-        try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_tracks(hh));
-        try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_position(hh));
-        // The null-handle path reports the error status and zero counts rather
-        // than dereferencing the missing drive.
-        try testing.expectEqual(openmiles.redbook_status_error, rb.AIL_redbook_status(null));
-        try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_tracks(null));
-        try testing.expectEqual(@as(i32, 0), rb.AIL_redbook_set_volume(null, 64));
-    }
+    // Same fail-loud rule as `h` above: a conditional block would report
+    // green with the fresh-state and null-sentinel checks never run.
+    const h2 = rb.AIL_redbook_open(0) orelse return error.NoRedbook;
+    defer rb.AIL_redbook_close(h2);
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_status(h2));
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_tracks(h2));
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_position(h2));
+    // The null-handle path reports the error status and zero counts rather
+    // than dereferencing the missing drive.
+    try testing.expectEqual(openmiles.redbook_status_error, rb.AIL_redbook_status(null));
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_tracks(null));
+    try testing.expectEqual(@as(i32, 0), rb.AIL_redbook_set_volume(null, 64));
 }
 
 test "coverage: timer.zig exports" {
@@ -1417,7 +1434,11 @@ test "coverage: v7.zig unified exports" {
     try testing.expectEqual(@as(*anyopaque, sc()), dg.AIL_set_digital_driver_processor(drv, 0, null).?);
     v7.AIL_sample_stage_attribute(s, "x", sc());
     v7.AIL_set_sample_stage_preference(s, "x", sc());
-    _ = v7.AIL_enumerate_sample_stage_attributes(s, &next, sc());
+    // Stage attributes enumerate as empty (next cleared, 0): discarding let
+    // an always-1 stub pass, sending a following caller into an endless walk.
+    next = sc();
+    try testing.expectEqual(@as(i32, 0), v7.AIL_enumerate_sample_stage_attributes(s, &next, sc()));
+    try testing.expectEqual(@as(?*anyopaque, null), next);
     v7.AIL_sample_channel_levels(s, null, null, &f32o, 0);
     v7.AIL_set_sample_channel_levels(s, null, null, &f32o, 0);
     _ = v7.AIL_listener_relative_receiver_array(drv, &i32o);
@@ -1430,12 +1451,25 @@ test "coverage: v7.zig unified exports" {
     _ = v7.AIL_digital_output_filter(drv);
     v7.AIL_output_filter_driver_attribute(null, "x", sc());
     v7.AIL_set_output_filter_driver_preference(null, "x", sc());
-    _ = v7.AIL_enumerate_output_filter_driver_attributes(null, &next, sc());
-    _ = v7.AIL_enumerate_output_filter_sample_attributes(null, &next, sc());
-    v7.AIL_inspect_MP3(sc(), sc(), 0);
-    _ = v7.AIL_enumerate_MP3_frames(sc());
-    _ = v7.RIB_load_static_provider_library(null, "x");
-    _ = v7.RIB_MAIN(null, "x");
+    // Output-filter attributes enumerate as empty (next cleared, 0), same
+    // contract as the stage walk above.
+    next = sc();
+    try testing.expectEqual(@as(i32, 0), v7.AIL_enumerate_output_filter_driver_attributes(null, &next, sc()));
+    try testing.expectEqual(@as(?*anyopaque, null), next);
+    next = sc();
+    try testing.expectEqual(@as(i32, 0), v7.AIL_enumerate_output_filter_sample_attributes(null, &next, sc()));
+    try testing.expectEqual(@as(?*anyopaque, null), next);
+    // Zero-size MP3 image leaves the state zeroed and no frame to enumerate;
+    // a null state enumerates nothing. The valid-frame walk is in main_test.
+    {
+        var es: openmiles.mp3.MP3_INFO = .{};
+        v7.AIL_inspect_MP3(&es, sc(), 0);
+        try testing.expectEqual(@as(i32, 0), es.MP3_image_size);
+        try testing.expectEqual(@as(i32, 0), v7.AIL_enumerate_MP3_frames(&es));
+        try testing.expectEqual(@as(i32, 0), v7.AIL_enumerate_MP3_frames(null));
+    }
+    try testing.expectEqual(@as(?*anyopaque, null), v7.RIB_load_static_provider_library(null, "x"));
+    try testing.expectEqual(@as(i32, 0), v7.RIB_MAIN(null, "x"));
 }
 
 test "AIL_destroy_wave_synthesizer releases the device it takes" {
