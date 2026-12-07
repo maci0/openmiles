@@ -268,12 +268,14 @@ pub fn AIL_set_3D_sample_loop_block(s: ?*anyopaque, loop_start: i32, loop_end: i
 pub fn AIL_set_3D_sample_cone(s: ?*anyopaque, inner_angle: f32, outer_angle: f32, outer_volume: i32) callconv(.winapi) void {
     const p = s orelse return;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    // NaN angle keeps the stored (omnidirectional) cone: the arithmetic below
-    // would store NaN, applyCone would hand NaN to the spatializer, and the
-    // getter would hand NaN back to the app. Same fail-safe the volume entry
-    // points use.
-    if (!std.math.isNan(inner_angle)) sample.cone_inner_rad = inner_angle * openmiles.deg2rad;
-    if (!std.math.isNan(outer_angle)) sample.cone_outer_rad = outer_angle * openmiles.deg2rad;
+    // A non-finite angle keeps the stored (omnidirectional) cone: the
+    // arithmetic below would store NaN/Inf, applyCone would hand it to the
+    // spatializer (whose `angle < 2*pi` cutoff test a NaN fails and an Inf
+    // passes as "no attenuation" by luck), and the getter would hand it back
+    // to the app. Same fail-safe the v7 cone setter and the volume entry
+    // points use (isFinite, not just isNan).
+    if (std.math.isFinite(inner_angle)) sample.cone_inner_rad = inner_angle * openmiles.deg2rad;
+    if (std.math.isFinite(outer_angle)) sample.cone_outer_rad = outer_angle * openmiles.deg2rad;
     const clamped: f32 = @floatFromInt(@min(@max(outer_volume, 0), 127));
     sample.cone_outer_volume = clamped / 127.0;
     sample.applyCone();
@@ -375,17 +377,18 @@ pub fn AIL_set_3D_sample_preference(s: ?*anyopaque, name: [*:0]const u8, val: *a
         sample.setMinMaxDistance(sample.min_distance, v.*);
     } else if (std.mem.eql(u8, n, "Cone inner angle")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
-        if (!std.math.isNan(v.*)) sample.cone_inner_rad = v.* * openmiles.deg2rad;
+        if (std.math.isFinite(v.*)) sample.cone_inner_rad = v.* * openmiles.deg2rad;
         sample.applyCone();
     } else if (std.mem.eql(u8, n, "Cone outer angle")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
-        if (!std.math.isNan(v.*)) sample.cone_outer_rad = v.* * openmiles.deg2rad;
+        if (std.math.isFinite(v.*)) sample.cone_outer_rad = v.* * openmiles.deg2rad;
         sample.applyCone();
     } else if (std.mem.eql(u8, n, "Cone outer volume")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
-        // Same NaN guard as the two angle branches above: @min/@max below would
-        // skip a NaN and leave a silent full-volume cone.
-        if (!std.math.isNan(v.*)) sample.cone_outer_volume = v.*;
+        // Same non-finite guard as the two angle branches above: @min/@max
+        // below would skip a NaN and leave a silent full-volume cone, and an
+        // Inf gain would hand the spatializer an infinite multiplier.
+        if (std.math.isFinite(v.*)) sample.cone_outer_volume = v.*;
         sample.applyCone();
     } else if (std.mem.eql(u8, n, "Loop count")) {
         const v: *const i32 = @ptrCast(@alignCast(val));

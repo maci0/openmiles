@@ -595,9 +595,17 @@ const min_tempo_bpm: i32 = 1;
 /// callers of this derivation (the live event and the initial-tempo scan)
 /// would otherwise truncate a slow tempo to zero. Any width: the TML accessor
 /// returns a C int while a test literal reads more naturally unsigned.
+///
+/// The quotient is rounded to nearest, not truncated: a standard tempo meta
+/// encodes 120 BPM as 500000 us, but a file written for 121 BPM carries
+/// 495868 us (60e6/121 = 495867.77 rounded), and the true quotient
+/// 120.99999... truncates to 120, understating every such tempo by one
+/// beat. The reported BPM is also the base of the user-tempo ratio, so the
+/// error scaled playback speed. Half values round up (`@round`), matching
+/// the volume getter's nearest-int convention elsewhere.
 fn bpmFromUsPerBeat(us_per_beat: anytype) i32 {
     const ms_per_beat = @as(f64, @floatFromInt(us_per_beat)) / 1000.0;
-    return @max(min_tempo_bpm, root.satI32(60_000.0 / ms_per_beat));
+    return @max(min_tempo_bpm, root.satI32(@round(60_000.0 / ms_per_beat)));
 }
 
 /// Nested XMIDI FOR loops a sequence may keep open at once.
@@ -1509,6 +1517,15 @@ test "bpmFromUsPerBeat never truncates a slow tempo to zero" {
     // reports and no tempo-ratio consumer can divide by.
     try testing.expectEqual(@as(i32, 1), bpmFromUsPerBeat(60_000_001));
     try testing.expectEqual(@as(i32, 1), bpmFromUsPerBeat(std.math.maxInt(u32)));
+}
+
+test "bpmFromUsPerBeat rounds to nearest instead of understating by one" {
+    // 121 BPM written as whole microseconds: 60e6/121 = 495867.77 -> 495868.
+    // The true quotient is 120.99999..., which truncation reported as 120.
+    try testing.expectEqual(@as(i32, 121), bpmFromUsPerBeat(495_868));
+    try testing.expectEqual(@as(i32, 60), bpmFromUsPerBeat(1_000_001));
+    // And a quotient just below .5 still rounds down.
+    try testing.expectEqual(@as(i32, 120), bpmFromUsPerBeat(500_001));
 }
 
 test "an XMIDI loop that never advances the clock stops after the jump budget" {

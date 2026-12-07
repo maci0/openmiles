@@ -223,11 +223,16 @@ fn msPosition(self: anytype, rate_factor: f32) Sample.MsPosition {
         if (self.decoder) |decoder| {
             var cursor: u64 = 0;
             _ = ma.ma_sound_get_cursor_in_pcm_frames(&self.sound, &cursor);
-            const native = @as(f32, @floatFromInt(decoder.outputSampleRate));
-            const effective = (self.target_rate orelse native) * rate_factor;
-            const ms_per_frame: f64 = if (effective > 0) 1000.0 / @as(f64, effective) else 0;
-            pos.current = root.satI32(@as(f64, @floatFromInt(cursor)) * ms_per_frame);
-            pos.total = root.satI32(@as(f64, @floatFromInt(self.cached_length_frames)) * ms_per_frame);
+            const native = @as(f64, @floatFromInt(decoder.outputSampleRate));
+            const base: f64 = if (self.target_rate) |tr| @as(f64, tr) else native;
+            const effective = base * @as(f64, rate_factor);
+            // Multiply before dividing: routing through a pre-rounded
+            // `1000/rate` (in f32 the error is ~1e-9 ms/frame) drifts about
+            // a millisecond per billion frames.
+            if (effective > 0) {
+                pos.current = root.satI32(@as(f64, @floatFromInt(cursor)) * 1000.0 / effective);
+                pos.total = root.satI32(@as(f64, @floatFromInt(self.cached_length_frames)) * 1000.0 / effective);
+            }
         }
     }
     return pos;
@@ -239,9 +244,10 @@ fn msPosition(self: anytype, rate_factor: f32) Sample.MsPosition {
 fn seekMsPosition(self: anytype, ms: i32, rate_factor: f32) void {
     if (!self.is_initialized) return;
     const decoder = self.decoder orelse return;
-    const native = @as(f32, @floatFromInt(decoder.outputSampleRate));
-    const effective = (self.target_rate orelse native) * rate_factor;
-    const frame = satU64(@as(f64, @floatFromInt(ms)) * @as(f64, effective) / 1000.0);
+    const native = @as(f64, @floatFromInt(decoder.outputSampleRate));
+    const base: f64 = if (self.target_rate) |tr| @as(f64, tr) else native;
+    const effective = base * @as(f64, rate_factor);
+    const frame = satU64(@as(f64, @floatFromInt(ms)) * effective / 1000.0);
     _ = ma.ma_sound_seek_to_pcm_frame(&self.sound, frame);
 }
 
