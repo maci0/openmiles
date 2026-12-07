@@ -10,9 +10,10 @@ match against a CVE database. This writes that inventory as CycloneDX 1.6.
 Every field is derived from the tree rather than typed in: the vendored
 components, their upstream commits and their licenses come from deps/README.md
 through check_vendored.readme_entries(), their digests from deps/SHA256SUMS,
-the pip component from scripts/requirements.txt, and the project version from
-build.zig.zon. A vendored file that stops recording its provenance fails here
-the same way it fails check_vendored.py.
+the pip component from scripts/requirements.txt, the GitHub Actions from
+.github/workflows/, and the project version from build.zig.zon. A vendored file
+that stops recording its provenance fails here the same way it fails
+check_vendored.py.
 
 A vendored license is also checked against the project license, not just
 recorded. Those headers are compiled into the shipped DLL, so a grant the
@@ -44,6 +45,7 @@ SBOM = ROOT / "SBOM.cdx.json"
 ZON = ROOT / "build.zig.zon"
 REQUIREMENTS = ROOT / "scripts" / "requirements.txt"
 LICENSE = ROOT / "LICENSE"
+WORKFLOWS = ROOT / ".github" / "workflows"
 
 # CycloneDX spec version and the project's own license id. The license is
 # asserted against LICENSE below rather than trusted here, so a relicensing
@@ -135,6 +137,17 @@ PIP_LICENSES = {"pefile": "MIT"}
 PIP_PIN_RE = re.compile(r"^([A-Za-z0-9_.-]+)==(\S+)((?:\s*--hash=sha256:[0-9a-f]{64})+)$")
 PIP_HASH_RE = re.compile(r"--hash=sha256:([0-9a-f]{64})")
 ZON_VERSION_RE = re.compile(r'^\s*\.version\s*=\s*"([^"]*)"', re.MULTILINE)
+
+# A `uses:` line naming owner/repo@<40-hex> with a trailing "# vX.Y.Z" tag
+# comment. Anything else -- a floating tag, a branch, a missing comment -- is
+# rejected rather than recorded, because a component pinned only by a mutable
+# ref has no integrity to inventory.
+ACTION_RE = re.compile(
+    r"^\s*-?\s*uses:\s*(?P<path>[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@(?P<sha>[0-9a-f]{40})"
+    r"\s+#\s*(?P<version>v\d+\.\d+\.\d+)\s*$",
+    re.MULTILINE,
+)
+USES_RE = re.compile(r"^\s*-?\s*uses:\s*(\S+)", re.MULTILINE)
 
 
 def pip_records(text):
@@ -295,6 +308,62 @@ def pip_components():
     return components
 
 
+def action_components():
+    """One component per distinct SHA-pinned GitHub Action in the workflows.
+
+    The actions run at release time -- one of them publishes the release --
+    so they are supply-chain surface even though none compiles into the DLL.
+    A floating ref (``@v4``, ``@main``) fails here: the inventory would
+    otherwise name bytes nobody pinned, and the drift this gate exists to
+    catch would pass unchecked. The comment tag is the version a scanner
+    matches advisories against; the SHA is the integrity record, carried as
+    the component hash the way a vendored header's digest is.
+    """
+    found = {}
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
+        pinned = {
+            (m.group("path"), m.group("sha"), m.group("version")) for m in ACTION_RE.finditer(text)
+        }
+        for raw in USES_RE.findall(text):
+            if not any(raw == f"{p}@{s}" for p, s, _ in pinned):
+                sys.exit(
+                    f"error: {path.relative_to(ROOT)}: action {raw!r} is not pinned to a "
+                    f"40-hex SHA with a '# vX.Y.Z' tag comment"
+                )
+        for name, sha, version in pinned:
+            prior = found.setdefault(name, (sha, version))
+            if prior != (sha, version):
+                sys.exit(
+                    f"error: action {name} pinned inconsistently: "
+                    f"{prior[0]} ({prior[1]}) vs {sha} ({version})"
+                )
+    if not found:
+        sys.exit(f"error: no pinned GitHub Action in {WORKFLOWS.relative_to(ROOT)}")
+    components = []
+    for name in sorted(found):
+        sha, version = found[name]
+        owner, _, repo = name.partition("/")
+        components.append(
+            {
+                "type": "library",
+                "bom-ref": f"pkg:github/{name}@{version.removeprefix('v')}",
+                "name": repo,
+                "version": version.removeprefix("v"),
+                "purl": f"pkg:github/{name}@{version.removeprefix('v')}",
+                "hashes": [{"alg": "SHA-1", "content": sha}],
+                "externalReferences": [
+                    {"type": "vcs", "url": f"https://github.com/{name}/commit/{sha}"}
+                ],
+                "properties": [
+                    {"name": "openmiles:shipped-in-release", "value": "false"},
+                    {"name": "openmiles:action-owner", "value": owner},
+                ],
+            }
+        )
+    return components
+
+
 def project_version():
     match = ZON_VERSION_RE.search(ZON.read_text(encoding="utf-8"))
     if not match:
@@ -325,7 +394,7 @@ def document():
                 "licenses": [{"license": {"id": PROJECT_LICENSE}}],
             }
         },
-        "components": vendored_components(recorded) + pip_components(),
+        "components": vendored_components(recorded) + pip_components() + action_components(),
     }
 
 

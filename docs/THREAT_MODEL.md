@@ -150,14 +150,14 @@ Three environment variables are read, each through the process environment
 rather than any validated config file. Each value is checked before use, and a
 rejected one is reported on stderr with the reason.
 
-- `OPENMILES_DEBUG` (`src/utils/logger.zig:226 GetEnvironmentVariableW`):
+- `OPENMILES_DEBUG` (`src/utils/logger.zig:222 GetEnvironmentVariableW`):
   enables verbose logging, capped at 64 MiB (`src/utils/logger.zig:14 max_log_bytes`).
   Debug builds enable it by default (`src/utils/logger.zig:121 builtin.mode`), so
   a debug build in a shared directory discloses asset names, file paths, and
   internal state to any local user who can read the file. A value outside the
   documented set is refused rather than read as off, so a typo cannot silently
   suppress the only trace a failure leaves (`src/utils/logger.zig:83 parseDebugFlag`).
-- `OPENMILES_LOG_PATH` (`src/utils/logger.zig:246 GetEnvironmentVariableW`):
+- `OPENMILES_LOG_PATH` (`src/utils/logger.zig:242 GetEnvironmentVariableW`):
   chooses the debug log file. Unset, empty, or longer than 1024 bytes keeps
   `openmiles.log` in the current directory. A path the process can write is
   otherwise followed, so the log can be placed outside a shared game directory.
@@ -183,11 +183,11 @@ rejected one is reported on stderr with the reason.
 
 A run that exports `OPENMILES_DEBUG` also gets the effective configuration on
 stderr, once, whether the value asked for the log on or off
-(`src/utils/logger.zig:378 echoConfigOnce`). The `off` case is the one with no
+(`src/utils/logger.zig:367 echoConfigOnce`). The `off` case is the one with no
 log to read the answer out of. What the line carries is the build mode, the
 `mss_version` the image was built for, and the log path: no secret, since the
 only values the library takes are paths and a boolean, and the path is scrubbed
-of control characters first (`src/utils/logger.zig:327 writeConfigLine`).
+of control characters first (`src/utils/logger.zig:324 writeConfigLine`).
 
 ## 4. Deployment artifact boundary
 
@@ -206,7 +206,7 @@ Three entry points load plugin code, and all three end at the same
    download or per-user shared folder extends plugin execution to every plugin
    extension found there.
 3. `RIB_load_provider_library` (`src/api/rib.zig:505 RIB_load_provider_library`,
-   and its stdcall alias `src/api/rib.zig:842 RIB_load_provider_library_std`)
+   and its stdcall alias `src/api/rib.zig:838 RIB_load_provider_library_std`)
    gates a game-supplied path, answers a repeat load of an already-held module
    with that module, and otherwise calls `Provider.load` directly
    (`src/api/rib.zig:514 isSafeProviderLibraryPath`,
@@ -368,7 +368,7 @@ Gaps:
 | Stream ring depth clamped to the SDK range | `src/engine/stream_buffer.zig:129 clamped` | Caller-supplied buffer count turning into an oversized ring |
 | Plugin extension allowlist and separator rejection | `src/root.zig:716 isPluginExtension` | Directory traversal in the CWD plugin scan |
 | Direct provider-load path gate: anchored `.asi`/`.m3d`/`.flt`, no `..`/NTFS stream/DOS device, already-loaded dedup | `src/root.zig:733 isSafeProviderLibraryPath`, `src/api/rib.zig:514 isSafeProviderLibraryPath`, `src/root.zig:980 findLoadedProviderByPath` | A data-built path reaching `RIB_load_provider_library` as an arbitrary extension, a search-order-relative name, a traversal/stream/device name, or a second copy of a held module |
-| Log-record forge neutralization: CR/LF/ESC/C1/bidi controls in names scrubbed, only the call-site terminator survives | `src/utils/logger.zig:404 sanitizeText`, `src/utils/logger.zig:441 neutralizeCodepoint`, `src/utils/logger.zig:570 formatRecord` | A crafted asset/VFS name forging a second log line or driving a terminal escape when the debug log is read |
+| Log-record forge neutralization: CR/LF/ESC/C1/bidi controls in names scrubbed, only the call-site terminator survives | `src/utils/logger.zig:393 sanitizeText`, `src/utils/logger.zig:430 neutralizeCodepoint`, `src/utils/logger.zig:572 formatRecord` | A crafted asset/VFS name forging a second log line or driving a terminal escape when the debug log is read |
 | Step-type range check, header depth limit, `wlimit`-bounded string copies | `src/engine/event.zig:521 copyString` | Crafted event bytecode |
 | Log cap, 64 MiB | `src/utils/logger.zig:14 max_log_bytes` | Unbounded debug log growth |
 | Fuzz harness over every export that takes input | `src/fuzz_all_test.zig:35 test` | Regression coverage on the export surface |

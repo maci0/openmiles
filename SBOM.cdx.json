@@ -165,6 +165,180 @@
           "value": "false"
         }
       ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:github/actions/attest-build-provenance@2.4.0",
+      "name": "attest-build-provenance",
+      "version": "2.4.0",
+      "purl": "pkg:github/actions/attest-build-provenance@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "e8998f949152b193b063cb0ec769d69d929409be"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/actions/attest-build-provenance/commit/e8998f949152b193b063cb0ec769d69d929409be"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        },
+        {
+          "name": "openmiles:action-owner",
+          "value": "actions"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:github/actions/cache@6.1.0",
+      "name": "cache",
+      "version": "6.1.0",
+      "purl": "pkg:github/actions/cache@6.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/actions/cache/commit/55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        },
+        {
+          "name": "openmiles:action-owner",
+          "value": "actions"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:github/actions/checkout@7.0.1",
+      "name": "checkout",
+      "version": "7.0.1",
+      "purl": "pkg:github/actions/checkout@7.0.1",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "3d3c42e5aac5ba805825da76410c181273ba90b1"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/actions/checkout/commit/3d3c42e5aac5ba805825da76410c181273ba90b1"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        },
+        {
+          "name": "openmiles:action-owner",
+          "value": "actions"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:github/actions/upload-artifact@7.0.2",
+      "name": "upload-artifact",
+      "version": "7.0.2",
+      "purl": "pkg:github/actions/upload-artifact@7.0.2",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/actions/upload-artifact/commit/cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        },
+        {
+          "name": "openmiles:action-owner",
+          "value": "actions"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:github/goto-bus-stop/setup-zig@2.2.1",
+      "name": "setup-zig",
+      "version": "2.2.1",
+      "purl": "pkg:github/goto-bus-stop/setup-zig@2.2.1",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "abea47f85e598557f500fa1fd2ab7464fcb39406"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/goto-bus-stop/setup-zig/commit/abea47f85e598557f500fa1fd2ab7464fcb39406"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        },
+        {
+          "name": "openmiles:action-owner",
+          "value": "goto-bus-stop"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:github/softprops/action-gh-release@3.0.4",
+      "name": "action-gh-release",
+      "version": "3.0.4",
+      "purl": "pkg:github/softprops/action-gh-release@3.0.4",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "8a0cd651e5b2365bd640854a3fa5dfc70e4875f3"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/softprops/action-gh-release/commit/8a0cd651e5b2365bd640854a3fa5dfc70e4875f3"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        },
+        {
+          "name": "openmiles:action-owner",
+          "value": "softprops"
+        }
+      ]
     }
   ]
 }

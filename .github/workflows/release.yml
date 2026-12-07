@@ -21,6 +21,11 @@ concurrency:
 
 permissions:
   contents: write
+  # Attestations for the release assets below: the publisher signs what it
+  # built, so a consumer verifies the archive against this workflow's build
+  # rather than trusting the SHA256SUMS file the same job wrote beside it.
+  id-token: write
+  attestations: write
 
 jobs:
   build:
@@ -440,3 +445,13 @@ jobs:
           # A release published with no assets is a silent failure: the action
           # skips a glob that matched nothing and reports success.
           fail_on_unmatched_files: true
+
+      # Publisher attestation over the shipped archive, signed by this
+      # workflow OIDC identity. The SHA256SUMS file beside the archive is
+      # written by the same job that built it, so it proves consistency, not
+      # origin; the attestation binds the archive digest to the tag and the
+      # build that produced it, verifiable with gh attestation verify.
+      - name: Attest release archive
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2.4.0
+        with:
+          subject-path: openmiles-${{ env.TAG }}-win32.zip
