@@ -3,8 +3,10 @@
 ## What this project is
 
 OpenMiles is a drop-in `mss32.dll` replacement for the Miles Sound System. It is
-a library loaded into a game process. It opens no network port, has no server
-component, and handles no user accounts or personal data. Its input surface is
+a library loaded into a game process. It opens no network port and has no server
+component or user accounts. It can capture microphone audio when the game opens
+the input device (`AIL_open_input`); that PCM stays in process memory and is
+handed to the caller. Its input surface is
 the data files a game opens through it (audio, MIDI/XMIDI, DLS, MSS soundbanks)
 and the `.asi`/`.m3d`/`.flt` plugin DLLs it loads from the game's directory.
 
@@ -30,15 +32,25 @@ No disclosure deadline or embargo policy is defined by this project yet.
 ## What is in scope
 
 - Memory safety problems reached from a data file the game opens (soundbank,
-  event bytecode, XMIDI/MIDI, MP3, OGG, WAV, FLAC, DLS).
+  event bytecode, XMIDI/MIDI, MP3, OGG, WAV, FLAC, DLS), including the
+  handle-named stream form of `AIL_open_stream` and the in-memory decode in
+  `AIL_decompress_ASI`.
 - The temporary-file handling in `AIL_open_ASI_provider`, which writes a
-  caller-supplied PE image to a temporary file before loading it. On Windows
+  caller-supplied PE image to a temporary file before loading it. Note this
+  symbol is currently in `never_export`: no shipped build exports it, so it is
+  reachable only to in-process callers/tests linking it directly. Reports
+  against that temp-write/sweep logic are still in scope, but a claim that a
+  shipped game can reach it by name alone is not. On Windows
   that directory comes from `GetTempPathW`; elsewhere it comes from `TMPDIR`,
   falling back to the game's own working directory, so a process that controls
   that variable chooses where the image lands. Each open also sweeps that
   directory for orphaned `om_asi_<random>.dll` images from dead processes and
   deletes matches before writing its own; a sweep deletion, a planted file
   with that exact name shape, or a sweep gone wrong is also in scope.
+- Capture-device misuse or missing consent around `AIL_open_input` /
+  `AIL_set_input_state` / `AIL_input_info` beyond the OS capture prompt, and
+  buffer overruns through `AIL_sprintf` (fixed 4096-byte ceiling, no
+  destination length in the ABI).
 - Anything reachable from `AIL_startup`'s scan of the game directory for
   plugin files.
 - `RIB_load_provider_library`, which loads a caller-named path as plugin code.
@@ -63,6 +75,9 @@ No disclosure deadline or embargo policy is defined by this project yet.
   inside it. A zip that does not verify, or a build that never entered that
   workflow, is in scope as a supply-chain problem. Attestation is not an
   Authenticode signature on the DLL itself.
+- A vendored-header swap bypassing this repo's provenance gates (`deps/SHA256SUMS`,
+  40-hex upstream commit and approved-host checks, SBOM regeneration in lint);
+  decoder bugs in the vendored headers themselves go upstream (see Out of scope).
 
 ## What is out of scope
 

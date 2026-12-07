@@ -45,6 +45,20 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-07
+
+### Fixed
+
+- Volume views and sequence loop count synced between the API and engine
+  views, so setters and getters no longer disagree. Invariant engine rate
+  and WAV cue walks hoisted out of hot loops (performance, no behaviour
+  change intended).
+- Threat model anchors re-verified against current code; model now covers
+  the capture device, `AIL_sprintf` ceiling, handle-named streams,
+  `AIL_decompress_ASI`, vendored-header provenance, and corrects the
+  reachability of `AIL_open_ASI_provider` (internal only, `never_export`).
+  `SECURITY.md` scope corrected to match (microphone capture is in-surface).
+
 ## [0.9.0] - 2026-12-07
 
 ### Added
@@ -1618,7 +1632,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/maci0/openmiles/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/maci0/openmiles/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/maci0/openmiles/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/maci0/openmiles/compare/v0.6.0...v0.7.0
