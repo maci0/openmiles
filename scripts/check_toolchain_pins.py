@@ -21,7 +21,11 @@ The README names the Zig version in prose, and nothing else reads a version
 out of prose. It is also the page that decides whether a contributor's first
 command works, so a pin bump that stops there leaves the front page asking for
 a compiler every gate in the tree refuses, and the drift is invisible to all
-of them.
+of them. The badge at the top of the README and the lint-tool versions in its
+text restate pins the same way, and CONTRIBUTING.md's setup table restates
+every pin in one place, so all three are read back and compared here too: a
+bump that lands in build.zig.zon or the Makefile but not in the documents a
+contributor installs from is exactly the drift this gate exists to catch.
 
 The gates themselves run on whatever `python3` the host resolves, so the
 interpreter is the fourth pin: ruff.toml names the floor the scripts need, and
@@ -58,6 +62,7 @@ else:  # pragma: no cover - the script always lives inside the repository
 
 MAKEFILE = ROOT / "Makefile"
 README = ROOT / "README.md"
+CONTRIBUTING = ROOT / "CONTRIBUTING.md"
 CI_YML = ROOT / ".github" / "workflows" / "ci.yml"
 RELEASE_YML = ROOT / ".github" / "workflows" / "release.yml"
 ZON = ROOT / "build.zig.zon"
@@ -114,7 +119,7 @@ ZIG_WORKFLOWS = (CI_YML, RELEASE_YML)
 C_FLAGS_BUILD_ZIG_RE = re.compile(r"const c_flags = \[_\]\[\]const u8\{(?P<body>.*?)\};", re.DOTALL)
 C_FLAGS_HEADER_RE = re.compile(r'"cc",(?P<body>.*?)str\(tu\)', re.DOTALL)
 C_FLAGS_EXAMPLES_RE = re.compile(r"^CFLAGS = \[(?P<body>.*?)^\]", re.DOTALL | re.MULTILINE)
-QUOTED_RE = re.compile(r'"(-W[A-Za-z0-9=-]+|-std=[A-Za-z0-9]+)"')
+QUOTED_RE = re.compile(r'"(-W[A-Za-z0-9=-]+|-std=[A-Za-z0-9]+|-D_FORTIFY_SOURCE=[0-9]+)"')
 
 
 def read(path):
@@ -292,20 +297,93 @@ def readme_zig_problems(floor):
     text = read(README)
     if text is None:
         return ["README.md missing"]
+    bad = []
     # One version is named, in the build requirements. Reading every `Zig x.y.z`
     # rather than that one line keeps a second mention (a flag example, a
     # changelog quote) from making the gate pass or fail on the wrong one.
     stated = re.search(r"^Requires \[Zig ([\d.]+)\]", text, re.MULTILINE)
     if not stated:
         print("README.md UNPINNED  the build requirements name no Zig version")
-        return ["README ZIG_VERSION"]
-    if stated.group(1) != floor:
+        bad.append("README ZIG_VERSION")
+    elif stated.group(1) != floor:
         print(
             f"README.md DRIFT     build requirements name Zig {stated.group(1)}, "
             f"build.zig.zon pins {floor}"
         )
-        return ["README ZIG_VERSION"]
-    return []
+        bad.append("README ZIG_VERSION")
+    # The badge restates the same version at the top of the page. It is
+    # decoration a reader never acts on, which is exactly why nothing bumps
+    # it: a Zig bump that updates the requirements line and misses the badge
+    # leaves the front page claiming a compiler the gates refuse.
+    badge = re.search(r"built%20with-Zig%20([\d.]+)-", text)
+    if not badge:
+        print("README.md UNPINNED  the Zig badge names no version")
+        bad.append("README ZIG_VERSION badge")
+    elif badge.group(1) != floor:
+        print(f"README.md DRIFT     Zig badge names {badge.group(1)}, build.zig.zon pins {floor}")
+        bad.append("README ZIG_VERSION badge")
+    return bad
+
+
+def readme_lint_problems(pins):
+    """Report a README whose lint-tool versions disagree with the Makefile.
+
+    `make lint` refuses any ruff, yamllint, or shellcheck other than the
+    Makefile pins, and the README's lint paragraph is where a contributor
+    learns to install them (line 84-86, beside the Zig requirement the gate
+    already checks). A bump that stops at the Makefile leaves that paragraph
+    asking for analyzers `make lint` then refuses, the same invisible drift
+    as the Zig version one paragraph above it.
+    """
+    bad = []
+    text = read(README)
+    if text is None:
+        return ["README.md missing"]
+    for tool, var in (
+        ("ruff", "RUFF_VERSION"),
+        ("yamllint", "YAMLLINT_VERSION"),
+        ("shellcheck", "SHELLCHECK_VERSION"),
+    ):
+        m = re.search(rf"\[{tool}\]\([^)]*\)\s*([\d.]+)\b", text)
+        if not m:
+            print(f"README.md UNPINNED  the lint paragraph names no {tool} version")
+            bad.append(f"README {var}")
+        elif pins.get(var) and m.group(1) != pins[var]:
+            print(f"README.md DRIFT     {tool} is named {m.group(1)}, Makefile pins {pins[var]}")
+            bad.append(f"README {var}")
+    return bad
+
+
+def contributing_problems(floor, pins):
+    """Report a CONTRIBUTING.md setup table naming a different pin.
+
+    The setup table restates every toolchain the tree gates on, in one place,
+    with the file each version is declared in: it is the page a contributor
+    installs from before their first `make`, so a stale row sends them to a
+    version `make check-toolchain` or `check-host-tools` then refuses. No
+    other gate reads the table, so a bump in build.zig.zon or the Makefile
+    that misses it passes every check and misleads the next contributor.
+    """
+    bad = []
+    text = read(CONTRIBUTING)
+    if text is None:
+        return ["CONTRIBUTING.md missing"]
+    expected = {
+        "Zig": floor,
+        "uv": pins.get("UV_VERSION"),
+        "ruff": pins.get("RUFF_VERSION"),
+        "yamllint": pins.get("YAMLLINT_VERSION"),
+        "shellcheck": pins.get("SHELLCHECK_VERSION"),
+    }
+    for tool, want in expected.items():
+        m = re.search(rf"^\| {re.escape(tool)} \| ([\d.]+) \|", text, re.MULTILINE)
+        if not m:
+            print(f"CONTRIBUTING.md UNPINNED  the setup table names no {tool} version")
+            bad.append(f"CONTRIBUTING {tool}")
+        elif want and m.group(1) != want:
+            print(f"CONTRIBUTING.md DRIFT     {tool} is named {m.group(1)}, declared {want}")
+            bad.append(f"CONTRIBUTING {tool}")
+    return bad
 
 
 def interpreter_problems():
@@ -379,6 +457,8 @@ def main():
 
     problems.extend(c_flag_problems())
     problems.extend(readme_zig_problems(floor))
+    problems.extend(readme_lint_problems(pins))
+    problems.extend(contributing_problems(floor, pins))
     problems.extend(interpreter_problems())
 
     if problems:

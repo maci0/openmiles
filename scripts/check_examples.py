@@ -82,6 +82,7 @@ CFLAGS = [
     "-Wnull-dereference",
     "-Wmisleading-indentation",
     "-Wstrict-aliasing=2",
+    "-D_FORTIFY_SOURCE=2",
 ]
 
 

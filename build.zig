@@ -110,6 +110,14 @@ const OpenmilesModule = struct {
 // rather than the source: a signed overflow that is only undefined once the
 // optimizer assumes it cannot happen. At -O0 it is a plain overflow.
 //
+// -D_FORTIFY_SOURCE=2 turns the libc headers' checked variants on
+// (a bounds-known memcpy/strcpy becomes a call that traps instead of
+// overrunning). It needs optimization to do anything, so a Debug compile
+// is unaffected and a ReleaseFast one gets the checks; musl and the
+// Windows headers accept the macro and simply have no checked variants
+// to enable. `zig build test`'s C compiles pass it too, which is why the
+// error set is the same in Debug even though only Release* checks fire.
+//
 // Four of them need a counter-flag, each for vendored code, never ours:
 // -Wno-c11-extensions because tml.h declares an anonymous union, and
 // -Wno-format-nonliteral because miniaudio.h passes a format string through a
@@ -134,7 +142,7 @@ const c_flags = [_][]const u8{
     "-Wwrite-strings",        "-Wenum-conversion",      "-Winit-self",         "-Wredundant-decls",
     "-Wnested-externs",       "-Wpointer-arith",        "-Wstrict-overflow=2", "-Wno-gcc-install-dir-libstdcxx",
     "-Wjump-misses-init",     "-Wtautological-compare", "-Wnull-dereference",  "-Wmisleading-indentation",
-    "-Wstrict-aliasing=2",
+    "-Wstrict-aliasing=2",    "-D_FORTIFY_SOURCE=2",
 };
 const c_flags_tsf = c_flags ++ [_][]const u8{"-Wno-null-pointer-subtraction"};
 

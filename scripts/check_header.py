@@ -632,6 +632,7 @@ def compile_header(zig, tu, out_dir):
             "-Wnull-dereference",
             "-Wmisleading-indentation",
             "-Wstrict-aliasing=2",
+            "-D_FORTIFY_SOURCE=2",
             str(tu),
             "-o",
             str(Path(out_dir) / "header_check.o"),
