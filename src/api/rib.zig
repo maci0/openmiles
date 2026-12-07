@@ -672,6 +672,20 @@ pub fn AIL_request_EOB_ASI_reset(s_opt: ?*Sample, buff_num: u32, new_stream_posi
         s.is_done.store(false, .release);
     }
 }
+/// Hand `bytes` to the caller as a malloc'd buffer (free with
+/// AIL_mem_free_lock). Returns 0 if the allocation fails.
+fn adoptBytesOut(bytes: []const u8, out: ?*?*anyopaque, out_size: ?*u32, err_msg: []const u8) i32 {
+    if (out) |pp| {
+        const buf: [*]u8 = @ptrCast(std.c.malloc(bytes.len) orelse {
+            openmiles.setLastError(err_msg);
+            return 0;
+        });
+        @memcpy(buf[0..bytes.len], bytes);
+        pp.* = buf;
+    }
+    if (out_size) |p| p.* = @intCast(bytes.len);
+    return 1;
+}
 /// AIL_compress_ASI(info, ext, outdata, outsize, callback)
 /// Real MSS compresses the PCM described by `info` to the ASI codec implied by
 /// the `ext` extension, returning a freshly malloc'd buffer in outdata/outsize.
@@ -701,16 +715,7 @@ pub fn AIL_compress_ASI(info_opt: ?*const openmiles.AILSOUNDINFO, ext: ?[*:0]con
     defer openmiles.global_allocator.free(wav);
     // C-allocated only when there is an out-pointer to take it: a copy made
     // for a caller that passed none could be freed by no one.
-    if (outdata) |o| {
-        const buf: [*]u8 = @ptrCast(std.c.malloc(wav.len) orelse {
-            openmiles.setLastError("AIL_compress_ASI: out of memory");
-            return 0;
-        });
-        @memcpy(buf[0..wav.len], wav);
-        o.* = buf;
-    }
-    if (outsize) |o| o.* = @intCast(wav.len);
-    return 1;
+    return adoptBytesOut(wav, outdata, outsize, "AIL_compress_ASI: out of memory");
 }
 /// AIL_decompress_ASI(indata, insize, ext, wav, wavsize, callback)
 /// Decode a compressed in-memory audio image (any format miniaudio recognizes)
@@ -801,16 +806,7 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
     defer openmiles.global_allocator.free(wav);
     // C-allocated only when there is an out-pointer to take it: a copy made
     // for a caller that passed none could be freed by no one.
-    if (wav_out) |o| {
-        const buf: [*]u8 = @ptrCast(std.c.malloc(wav.len) orelse {
-            openmiles.setLastError("AIL_decompress_ASI: out of memory");
-            return 0;
-        });
-        @memcpy(buf[0..wav.len], wav);
-        o.* = buf;
-    }
-    if (wavsize) |o| o.* = @intCast(wav.len);
-    return 1;
+    return adoptBytesOut(wav, wav_out, wavsize, "AIL_decompress_ASI: out of memory");
 }
 
 // --- v8.0j+ / v9 stdcall RIB exports ------------------------------------------

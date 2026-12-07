@@ -52,6 +52,12 @@ fn zeroWav(allocator: std.mem.Allocator) ![]u8 {
     return openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 8);
 }
 
+// Poll-step sleep: a swallowed refusal must not fail a poll, only a stalled
+// clock may (see the header conventions).
+fn pollSleep() void {
+    openmiles.io.sleep(std.Io.Duration.fromNanoseconds(10 * std.time.ns_per_ms), .awake) catch {};
+}
+
 test "DigitalDriver init and deinit" {
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
@@ -1038,11 +1044,9 @@ test "detectMidiSize unknown format returns sentinel" {
 
 test "getMsCount returns monotonically increasing values" {
     const t1 = openmiles.getMsCount();
-    // Poll until the clock ticks (bounded) rather than trusting a fixed sleep:
-    // a swallowed sleep error must not fail the assertion, a stalled clock must.
     var waited: u32 = 0;
     while (openmiles.getMsCount() == t1 and waited < 5000) : (waited += 10) {
-        openmiles.io.sleep(std.Io.Duration.fromNanoseconds(10 * std.time.ns_per_ms), .awake) catch {};
+        pollSleep();
     }
     try testing.expect(openmiles.getMsCount() > t1);
 }
@@ -1051,7 +1055,7 @@ test "getUsCount returns monotonically increasing values" {
     const t1 = openmiles.getUsCount();
     var waited: u32 = 0;
     while (openmiles.getUsCount() == t1 and waited < 5000) : (waited += 10) {
-        openmiles.io.sleep(std.Io.Duration.fromNanoseconds(10 * std.time.ns_per_ms), .awake) catch {};
+        pollSleep();
     }
     try testing.expect(openmiles.getUsCount() > t1);
 }
@@ -3340,7 +3344,7 @@ test "timer can stop itself from inside its callback without deadlocking" {
     // window, then require that the thread actually wound down.
     var waited: u32 = 0;
     while (fired.load(.monotonic) == 0 and waited < 5000) : (waited += 10) {
-        openmiles.io.sleep(std.Io.Duration.fromNanoseconds(10 * std.time.ns_per_ms), .awake) catch {};
+        pollSleep();
     }
     try testing.expect(fired.load(.monotonic) >= 1);
     try testing.expect(!@atomicLoad(bool, &t.is_running, .acquire));
@@ -4391,14 +4395,12 @@ test "Redbook getPosition advances during playback" {
     defer rb.deinit();
 
     rb.play(1, 5);
-    // Poll until the position ticks (bounded): robust to a swallowed sleep
-    // error, still fails if playback never advances the position.
     var pos: u32 = 0;
     var waited: u32 = 0;
     while (pos == 0 and waited < 5000) : (waited += 10) {
         pos = rb.getPosition();
         if (pos > 0) break;
-        openmiles.io.sleep(std.Io.Duration.fromNanoseconds(10 * std.time.ns_per_ms), .awake) catch {};
+        pollSleep();
     }
     try testing.expect(pos > 0);
 }
@@ -4413,7 +4415,7 @@ test "Redbook paused position is stable" {
     // pause-time position, so two later reads must be identical.
     var waited: u32 = 0;
     while (rb.getPosition() == 0 and waited < 5000) : (waited += 10) {
-        openmiles.io.sleep(std.Io.Duration.fromNanoseconds(10 * std.time.ns_per_ms), .awake) catch {};
+        pollSleep();
     }
     rb.pause();
     const p1 = rb.getPosition();
@@ -4577,7 +4579,7 @@ test "Timer start and stop lifecycle" {
     // a fixed sleep on a possibly loaded machine.
     var waited: u32 = 0;
     while (called.load(.monotonic) == 0 and waited < 5000) : (waited += 10) {
-        openmiles.io.sleep(std.Io.Duration.fromNanoseconds(10 * std.time.ns_per_ms), .awake) catch {};
+        pollSleep();
     }
     timer.stop();
     try testing.expect(!timer.is_running);
@@ -4628,7 +4630,7 @@ test "Timer double stop is safe" {
     try testing.expect(timer.is_running);
     var waited: u32 = 0;
     while (called.load(.monotonic) == 0 and waited < 5000) : (waited += 10) {
-        openmiles.io.sleep(std.Io.Duration.fromNanoseconds(10 * std.time.ns_per_ms), .awake) catch {};
+        pollSleep();
     }
     timer.stop();
     try testing.expect(!timer.is_running);
@@ -4725,7 +4727,7 @@ test "Timer restart while a self-stopped callback is still running keeps one loo
     const before = CB.fired.load(.monotonic);
     var waited: u32 = 0;
     while (CB.fired.load(.monotonic) == before and waited < 5000) : (waited += 10) {
-        openmiles.io.sleep(std.Io.Duration.fromNanoseconds(10 * std.time.ns_per_ms), .awake) catch {};
+        pollSleep();
     }
     try testing.expect(CB.fired.load(.monotonic) > before);
 }
@@ -4762,7 +4764,7 @@ test "Timer restart from inside its own callback resumes the same loop" {
     const before = CB.fires.load(.monotonic);
     var waited: u32 = 0;
     while (CB.fires.load(.monotonic) < before + 3 and waited < 5000) : (waited += 10) {
-        openmiles.io.sleep(std.Io.Duration.fromNanoseconds(10 * std.time.ns_per_ms), .awake) catch {};
+        pollSleep();
     }
     try testing.expect(CB.fires.load(.monotonic) >= before + 3);
     try testing.expect(!CB.overlapped.load(.acquire));
@@ -6455,14 +6457,14 @@ test "v9 64-bit counters advance monotonically and time conversions" {
     const t0 = api_v9.AIL_ms_count64();
     var waited: u32 = 0;
     while (api_v9.AIL_ms_count64() == t0 and waited < 5000) : (waited += 10) {
-        openmiles.io.sleep(std.Io.Duration.fromNanoseconds(10 * std.time.ns_per_ms), .awake) catch {};
+        pollSleep();
     }
     try testing.expect(api_v9.AIL_ms_count64() > t0);
 
     const us0 = api_v9.AIL_us_count64();
     waited = 0;
     while (api_v9.AIL_us_count64() == us0 and waited < 5000) : (waited += 10) {
-        openmiles.io.sleep(std.Io.Duration.fromNanoseconds(10 * std.time.ns_per_ms), .awake) catch {};
+        pollSleep();
     }
     try testing.expect(api_v9.AIL_us_count64() > us0);
 

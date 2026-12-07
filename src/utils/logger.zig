@@ -140,11 +140,7 @@ fn applyLogPath(value: []const u8) void {
 }
 
 /// Copy `text` into `buf` scrubbed like a log record, returning the slice to
-/// print. stderr diagnostics go through it too: a path or env value carrying
-/// LF/ESC forged a second line on the operator's terminal exactly as it would
-/// in the file, and formatRecord's scrub only covered the file/console record
-/// path, not these direct prints. In-place scrub of the caller's bytes would
-/// corrupt the env string / stored path, so copy first.
+/// print. Copy first: scrubbing in place would corrupt the caller's bytes.
 fn scrubbedCopy(buf: []u8, text: []const u8) []const u8 {
     const n = @min(text.len, buf.len);
     @memcpy(buf[0..n], text[0..n]);
@@ -280,9 +276,10 @@ pub fn init() void {
                 log_offset = start;
                 log_file = f;
             } else |_| {
+                var buf: [max_log_path_bytes]u8 = undefined;
                 std.debug.print(
                     "openmiles: cannot size '{s}'; leaving it untouched and logging to the console only\n",
-                    .{logPath()},
+                    .{scrubbedCopy(&buf, logPath())},
                 );
                 f.close(io);
             }
