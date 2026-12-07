@@ -40,10 +40,9 @@ It replaces the proprietary MSS audio stack with [miniaudio](https://miniaud.io/
 ## Building
 
 Requires [Zig 0.17.1](https://ziglang.org/download/). The version is declared
-once, as `.minimum_zig_version` in `build.zig.zon`; the Makefile, CI, and the
-release workflow all read it from there. `make build` and `make test` run a
-version check first and refuse to build on any other Zig; the raw `zig build`
-commands below do not.
+once, as `.minimum_zig_version` in `build.zig.zon`; the Makefile, CI, the
+release workflow, and `build.zig` itself all read it from there and refuse
+any other Zig, including on the raw `zig build` commands below.
 
 ```bash
 # Native build (Linux/Windows -- for tests); installs the library and mss.h

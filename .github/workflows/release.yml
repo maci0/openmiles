@@ -45,6 +45,15 @@ jobs:
     # no failed step at all, only a timeout.
     timeout-minutes: 30
     env:
+      # Deterministic gates on the direct-invocation path, matching the
+      # Makefile's exports: PYTHONHASHSEED=0 stabilises hash iteration in
+      # the gen_sbom import chain, LC_ALL/TZ pin collation and dates.
+      # `make lint` sets these itself; release.yml calls several gates
+      # directly (check_header.py, gen_sbom.py --check, check_vendored.py),
+      # so the job env is the only place they are pinned.
+      PYTHONHASHSEED: "0"
+      LC_ALL: C
+      TZ: UTC
       # The tag being released, on a push and on a manual re-run alike.
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:

@@ -23,6 +23,13 @@ jobs:
     # full compiles of the tree, and 15 minutes made
     # a slow runner the first thing to fail, with no failed step to point at.
     timeout-minutes: 30
+    env:
+      # Deterministic environment on the direct-invocation path, matching
+      # the Makefile's exports (PYTHONHASHSEED, LC_ALL, TZ) for steps that
+      # call gates or zig directly rather than through make.
+      PYTHONHASHSEED: "0"
+      LC_ALL: C
+      TZ: UTC
     strategy:
       fail-fast: false
       # Pinned runner images, not -latest: the runner's OS/toolchain drifts

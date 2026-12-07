@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 
 /// Every -Dmss-version value, in the order the help text and the rejection
 /// message list them. The encoded column is the packed major*10+minor form a
@@ -57,6 +58,34 @@ fn projectVersion(b: *std.Build) []const u8 {
     const open = std.mem.indexOfScalar(u8, rest, '"') orelse return "";
     const close = std.mem.indexOfScalarPos(u8, rest, open + 1, '"') orelse return "";
     return rest[open + 1 .. close];
+}
+
+/// The pinned Zig version read from build.zig.zon's `.minimum_zig_version`,
+/// formatted the same way `zig version` prints it, so build.zig can refuse
+/// any other compiler on the raw `zig build` path too. Zig itself only
+/// enforces that field as a floor, so without this check a newer zig builds
+/// silently and output no gate compared against the references ships.
+/// `builtin.zig_version` is the compiler running this build script.
+/// Best-effort like projectVersion: an unreadable zon reports "" and the
+/// caller decides whether that is fatal (in build() it is).
+fn pinnedZigVersion(b: *std.Build) []const u8 {
+    const io = b.graph.io;
+    const zon = std.Io.Dir.cwd().readFileAlloc(io, "build.zig.zon", b.allocator, .limited(64 * 1024)) catch return "";
+    const marker = ".minimum_zig_version";
+    const at = std.mem.indexOf(u8, zon, marker) orelse return "";
+    const rest = zon[at + marker.len ..];
+    const open = std.mem.indexOfScalar(u8, rest, '"') orelse return "";
+    const close = std.mem.indexOfScalarPos(u8, rest, open + 1, '"') orelse return "";
+    return rest[open + 1 .. close];
+}
+
+/// Format builtin.zig_version as `zig version` does.
+fn runningZigVersion(b: *std.Build) []const u8 {
+    const v = builtin.zig_version;
+    var aw: std.Io.Writer.Allocating = .init(b.allocator);
+    defer aw.deinit();
+    v.format(&aw.writer) catch return "";
+    return aw.writer.buffered();
 }
 
 /// Size cap for one source file read while looking for test names. The
@@ -261,6 +290,9 @@ fn addOpenmilesModule(
             .target = rtarget,
             .optimize = optimize,
             .link_libc = true,
+            // PIC for the same reason as the shipped c_impl below: a
+            // non-PIC object fails the ELF link outright.
+            .pic = true,
             .sanitize_c = sanitize_c,
             .stack_protector = stackCanariesFor(optimize),
         }),
@@ -272,6 +304,25 @@ fn addOpenmilesModule(
 }
 
 pub fn build(b: *std.Build) void {
+    // Exact toolchain pin on every path, including raw `zig build`: Zig
+    // enforces `.minimum_zig_version` only as a floor, so a newer zig
+    // would otherwise build silently with output no gate compared
+    // against the references. Makefile's check-toolchain refuses the
+    // same mismatch earlier and with a shorter message; this is the
+    // refusal for callers who never run make (README's raw commands,
+    // CI's direct `zig build` steps, a consumer's `zig build`).
+    {
+        const want = pinnedZigVersion(b);
+        if (want.len == 0) {
+            std.debug.print("error: no .minimum_zig_version in build.zig.zon\n", .{});
+            std.process.exit(1);
+        }
+        const have = runningZigVersion(b);
+        if (!std.mem.eql(u8, have, want)) {
+            std.debug.print("error: zig {s} required, found {s} (see .minimum_zig_version in build.zig.zon)\n", .{ want, have });
+            std.process.exit(1);
+        }
+    }
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
@@ -534,6 +585,7 @@ pub fn build(b: *std.Build) void {
             .target = test_target,
             .optimize = build_optimize,
             .link_libc = true,
+            .pic = true,
             .stack_protector = stackCanariesFor(build_optimize),
             .sanitize_c = sanitize_c,
         }),
@@ -587,6 +639,7 @@ pub fn build(b: *std.Build) void {
                 .target = test_target,
                 .optimize = build_optimize,
                 .link_libc = true,
+                .pic = true,
                 .stack_protector = stackCanariesFor(build_optimize),
                 .sanitize_c = sanitize_c,
             }),
