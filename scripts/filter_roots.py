@@ -32,6 +32,7 @@ import sys
 from pathlib import Path
 
 from gate_common import ROOT, version_scan
+from gate_common import zig_unescape as unescape
 
 PROG = "filter_roots.py"
 
@@ -46,22 +47,6 @@ IMPORT_RE = re.compile(r'@import\("([^"]+)"\)')
 # folded the way check_test_skips.py folds them: a filter is a plain
 # substring of the name the runner prints, backslashes and all.
 TEST_RE = re.compile(r'^\s*test\s+"((?:[^"\\]|\\.)*)"', re.MULTILINE)
-
-
-def unescape(name: str) -> str:
-    """Fold Zig string escapes the way the test runner prints the name."""
-    out = []
-    i = 0
-    while i + 1 < len(name):
-        if name[i] == "\\":
-            out.append(name[i + 1])
-            i += 2
-        else:
-            out.append(name[i])
-            i += 1
-    if i < len(name):
-        out.append(name[i])
-    return "".join(out)
 
 
 def _imports_of(path: Path) -> list[str]:

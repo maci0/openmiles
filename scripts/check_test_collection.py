@@ -67,7 +67,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from gate_common import ROOT, main_guard, version_scan
+from gate_common import ROOT, main_guard, version_scan, zig_unescape
 
 PROG = "check_test_collection.py"
 EXPECTED_TEST_BINARIES = 2  # test_root.zig + engine_test_root.zig
@@ -77,23 +77,6 @@ TEST_DECL = re.compile(r'^\s*test\s+"([^"]*)"', re.MULTILINE)
 # NUL-terminated. The capture stops at the terminator, so a type fragment
 # appended to a name reads as part of that fragment, itself never a test.
 EMBEDDED_NAME = re.compile(rb"[A-Za-z0-9_]+\.test\.([^\x00-\x1f\x7f]{1,200}?)\x00")
-
-
-def zig_unescape(name):
-    # A test name is a Zig string literal; the runner prints the value, so
-    # a doubled backslash in the source is one backslash in the listing.
-    # Only the simple escapes the tree uses are read; \n, \t etc. in a test
-    # name would read as the letter here and report as missing, not pass.
-    out = []
-    i = 0
-    while i < len(name):
-        if name[i] == "\\" and i + 1 < len(name):
-            out.append(name[i + 1])
-            i += 2
-        else:
-            out.append(name[i])
-            i += 1
-    return "".join(out)
 
 
 def declared_tests():

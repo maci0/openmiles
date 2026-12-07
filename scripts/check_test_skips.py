@@ -36,6 +36,7 @@ import sys
 from pathlib import Path
 
 from gate_common import ROOT, version_scan
+from gate_common import zig_unescape as unescape
 
 PROG = "check_test_skips.py"
 
@@ -165,20 +166,6 @@ def stale_problems(notes: str, declared: set[str]) -> list[str]:
                 "but no SkipZigTest site declares that test; drop the note"
             )
     return problems
-
-
-def unescape(name: str) -> str:
-    """Zig string escapes the tree uses, read the way the runner prints them."""
-    out = []
-    i = 0
-    while i < len(name):
-        if name[i] == "\\" and i + 1 < len(name):
-            out.append(name[i + 1])
-            i += 2
-        else:
-            out.append(name[i])
-            i += 1
-    return "".join(out)
 
 
 def skip_sites(path: Path) -> list[tuple[str, int, str]]:

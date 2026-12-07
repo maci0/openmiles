@@ -47,6 +47,24 @@ def prefix_map_flags(*paths: Path) -> list[str]:
     return [f"-ffile-prefix-map={path.resolve()}=." for path in paths]
 
 
+def zig_unescape(name: str) -> str:
+    r"""Fold Zig string escapes the way the test runner prints the name.
+
+    Only simple escapes are read: `\\n` in a test name reads as `n` and
+    reports as missing, not as a pass.
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(name):
+        if name[i] == "\\" and i + 1 < len(name):
+            out.append(name[i + 1])
+            i += 2
+        else:
+            out.append(name[i])
+            i += 1
+    return "".join(out)
+
+
 def version_scan(prog: str, root: Path, argv: list[str]) -> int | None:
     """Answer a sole --version (exit 0), reject a stray one (exit 2), else None.
 
