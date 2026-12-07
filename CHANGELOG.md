@@ -45,6 +45,58 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+### Breaking
+
+- Zig API (`src/root.zig`): `default_allocator` and `nextEntry` are removed.
+  Use `global_allocator` for the default allocator; directory reads are inlined
+  in `sortedPluginNames`, which logs a failed entry read and ends the scan.
+- Zig API (`src/engine/soundbank.zig`): `containerFindEvent` is removed. Use
+  `containerFindEventOwned`, which returns a `FoundEvent`; drop the reference
+  with `found.bank.deinit()` when the walk is done.
+- `RIB_load_provider_library` now refuses a path that is not an anchored
+  `.asi`/`.m3d`/`.flt` path (a bare name, a `..` segment, or an NTFS stream
+  suffix): the OS loader would otherwise resolve it through its search order
+  rather than the directory named. Pass an anchored path. A repeat load of a
+  module this process already holds now returns that provider instead of
+  loading a second copy, and `RIB_free_provider_library` unpublishes it first.
+
+### Added
+
+- Zig API (`src/root.zig`, `src/engine/digital.zig`): `DigFormat`,
+  `dig_f_16bits_mask`, `dig_f_stereo_mask`, `dig_f_using_asi_mask`,
+  `dig_f_multichannel_mask`, `QuickStatus`, `isSafeProviderLibraryPath`, and
+  `findLoadedProviderByPath`.
+- `src/mss.h`: `DIG_F_16BITS_MASK`, `DIG_F_STEREO_MASK`,
+  `DIG_F_USING_ASI` (pre-8.0) / `DIG_F_MULTICHANNEL_MASK` (8.0+),
+  `QSTAT_DONE` / `QSTAT_LOADED` / `QSTAT_PLAYING` (the codes
+  `AIL_quick_status` reports, correcting its previous SMP_* description),
+  and `SMP_PLAYINGBUTRELEASED` / `SEQ_PLAYINGBUTRELEASED`.
+
+### Changed
+
+- `Sample.setType` derives the PCM layout from the `DIG_F_*` mask bits, so a
+  format word carrying flag bits (for example bit 16) now classifies by those
+  bits instead of by exact equality with 0..3.
+- Errors that were swallowed now log and set `AIL_last_error` with context:
+  quick-sample loads, ADPCM wrapping and WAV decoding, `AIL_WAV_file_write`,
+  and MilesEvents name/instance storage failures.
+- Release verification: the shellcheck tarball digest is checked before
+  unpack, `objdump` is pinned, and the shipped DLL is asserted stripped
+  before packaging.
+
+### Fixed
+
+- `AIL_sample_processor` / `AIL_digital_driver_processor` now return the
+  callback stored by the matching `AIL_set_*_processor` setter instead of
+  always returning null, and `AIL_find_environment_preset` /
+  `AIL_find_sound_preset` now resolve a bank asset by name instead of always
+  returning null.
+- `AIL_WAV_file_write` reports a short write as failure (return 0) instead of
+  returning success for a truncated file.
+- Log records: an LF inside a filename or name is now neutralized like CR, so
+  it cannot forge a log line; only the record's own terminating LF survives.
+  This hardens log parsing against game-supplied names.
+
 ## [0.6.0] - 2026-12-08
 
 ### Changed
