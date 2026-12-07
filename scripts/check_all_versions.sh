@@ -54,15 +54,29 @@ EOF
 # the argument is what was asked about, and a host missing a build tool is not
 # an argument error.
 STRICT=""
+# -h/--help wins from any position (as on the C harnesses in
+# test_utils.h), even after a stray --strict or an unknown token, so scan
+# for help before rejecting anything. --version answers only as the sole
+# argument; a stray beside it is a bad invocation, not a version line.
+for arg in "$@"; do
+  case "$arg" in
+    -h | --help) usage; exit 0 ;;
+    *) ;;
+  esac
+done
+if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
+  # The project version, from build.zig.zon as on the scripts/*.py gates.
+  v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
+  printf '%s %s\n' "${0##*/}" "$v"
+  exit 0
+fi
 for arg in "$@"; do
   case "$arg" in
     --strict) STRICT="--strict" ;;
-    -h | --help) usage; exit 0 ;;
     --version)
-      # The project version, from build.zig.zon as on the scripts/*.py gates.
-      v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
-      printf '%s %s\n' "${0##*/}" "$v"
-      exit 0
+      printf '%s: --version takes no other arguments\n' "${0##*/}" >&2
+      usage >&2
+      exit 2
       ;;
     *)
       printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2

@@ -36,7 +36,7 @@ int play_test_main(int argc, char** argv) {
         "A section whose entry points this build does not export reports\n"
         "SKIPPED and the run continues.";
 
-    char* pos[3];
+    char* pos[3] = {NULL, NULL, NULL};
     int code = 0;
     if (test_parse_args(argc, argv, pos, 3, SYNOPSIS, NOTES, &code) < 0) {
         return code;

@@ -20,21 +20,6 @@ const std = @import("std");
 const build_options = @import("build_options");
 const openmiles = @import("openmiles");
 
-const usage_text =
-    \\Usage: native_rib_test
-    \\
-    \\Scans ./plugins for ASI providers through the RIB and fails when it
-    \\finds none, so it has to run from zig-out/bin next to the plugins the
-    \\build installed. It takes no arguments.
-    \\
-    \\Options:
-    \\  -h, --help  show this help
-    \\  --version   show this harness's version
-    \\
-    \\Exit status: 0 the run completed, 1 a check failed, 2 bad invocation.
-    \\
-;
-
 fn printTo(file: std.Io.File, comptime fmt: []const u8, args: anytype) void {
     var buf: [1024]u8 = undefined;
     var wb = std.Io.File.writerStreaming(file, openmiles.io, &buf);
@@ -42,8 +27,11 @@ fn printTo(file: std.Io.File, comptime fmt: []const u8, args: anytype) void {
     wb.interface.flush() catch {};
 }
 
-fn usage(file: std.Io.File) void {
-    printTo(file, "{s}", .{usage_text});
+// argv[0] in the Usage line, as on the C harnesses (test_usage in
+// test_utils.h): invoked by path it names the path, invoked via PATH the
+// bare name, so a piped run never disagrees with the invocation.
+fn usage(file: std.Io.File, prog: []const u8) void {
+    printTo(file, "Usage: {s}\n\nScans ./plugins for ASI providers through the RIB and fails when it\nfinds none, so it has to run from zig-out/bin next to the plugins the\nbuild installed. It takes no arguments.\n\nOptions:\n  -h, --help  show this help\n  --version   show this harness's version\n\nExit status: 0 the run completed, 1 a check failed, 2 bad invocation.\n", .{prog});
 }
 
 fn fail(comptime fmt: []const u8, args: anytype) u8 {
@@ -61,7 +49,7 @@ pub fn main(init: std.process.Init) !u8 {
     // argument, so a stray beside it is a bad invocation, not a version line.
     for (args[1..]) |arg| {
         if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
-            usage(std.Io.File.stdout());
+            usage(std.Io.File.stdout(), args[0]);
             return 0;
         }
     }
@@ -74,7 +62,7 @@ pub fn main(init: std.process.Init) !u8 {
     }
     for (args[1..]) |arg| {
         printTo(std.Io.File.stderr(), "error: unexpected argument: {s}\n", .{arg});
-        usage(std.Io.File.stderr());
+        usage(std.Io.File.stderr(), args[0]);
         return 2;
     }
 

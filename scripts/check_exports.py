@@ -69,6 +69,23 @@ def norm(n):
     return re.sub(r"@\d+$", "", n.lstrip("_"))
 
 
+def _version_scan(_argv: list[str]) -> int | None:
+    """Answer a sole --version (exit 0), reject a stray one (exit 2), else None.
+
+    -h/--help wins over a stray --version, mirroring the C harnesses in
+    tests/test_utils.h; tokens after -- are positionals, not flags.
+    """
+    if "--" in _argv:
+        _argv = _argv[: _argv.index("--")]
+    if _argv == ["--version"]:
+        print(f"{PROG} {(ROOT / 'build.zig.zon').read_text(encoding='utf-8').split(chr(34))[1]}")
+        return 0
+    if "--version" in _argv and "-h" not in _argv and "--help" not in _argv:
+        print(f"{PROG}: --version takes no other arguments", file=sys.stderr)
+        return 2
+    return None
+
+
 def main(argv=None):
     # Before argparse: the preflight runs this with no DLL arguments at all, and
     # it only wants to know whether the third-party import resolved.
@@ -87,8 +104,12 @@ def main(argv=None):
         print(f"{PROG}: --check-deps takes no other arguments", file=sys.stderr)
         return EXIT_USAGE
 
+    _rc = _version_scan(sys.argv[1:] if argv is None else list(argv))
+    if _rc is not None:
+        return _rc
     parser = argparse.ArgumentParser(
         prog=PROG,
+        allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Diff a built mss32.dll export table against a real Miles DLL.",
         epilog=(
@@ -98,8 +119,8 @@ def main(argv=None):
     )
     parser.add_argument(
         "--version",
-        action="version",
-        version=f"{PROG} {(ROOT / 'build.zig.zon').read_text(encoding='utf-8').split(chr(34))[1]}",
+        action="store_true",
+        help="show this script's version",
     )
     parser.add_argument("ours", metavar="OURS.dll", help="DLL we built")
     parser.add_argument("reference", metavar="REFERENCE.dll", help="real Miles DLL")

@@ -157,6 +157,7 @@ max-complexity = 10
 "scripts/check_header.py" = ["C901"]
 "scripts/check_release_archive.py" = ["C901"]
 "scripts/check_threat_model_refs.py" = ["C901"]
+"scripts/check_vendored.py" = ["C901"]
 
 [format]
 docstring-code-format = true

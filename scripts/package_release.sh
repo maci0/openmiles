@@ -94,11 +94,21 @@ for arg in "$@"; do
       usage
       exit 0
       ;;
+    *) ;;
+  esac
+done
+if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
+  # The project version, from build.zig.zon as on the scripts/*.py gates.
+  v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
+  printf '%s %s\n' "${0##*/}" "$v"
+  exit 0
+fi
+for arg in "$@"; do
+  case "$arg" in
     --version)
-      # The project version, from build.zig.zon as on the scripts/*.py gates.
-      v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
-      printf '%s %s\n' "${0##*/}" "$v"
-      exit 0
+      printf '%s: --version takes no other arguments\n' "${0##*/}" >&2
+      usage >&2
+      exit 2
       ;;
     -?*)
       printf '%s: unknown option: %s\n' "${0##*/}" "$arg" >&2

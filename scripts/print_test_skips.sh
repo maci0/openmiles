@@ -92,24 +92,34 @@ EOF
 # Parsed before any probe, so --help and a bad flag answer the same way
 # regardless of the fixtures present, and a mistyped argument is a usage
 # error rather than a silent run that prints the notes anyway.
+# -h/--help wins from any position (as on the C harnesses in
+# test_utils.h), even after a stray token, so scan for help before
+# rejecting anything. --version answers only as the sole argument; a
+# stray beside it is a bad invocation, not a version line.
 for arg in "$@"; do
   case "$arg" in
     -h | --help)
       usage
       exit 0
       ;;
-    --version)
-      # The project version, from build.zig.zon as on scripts/*.py gates.
-      v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
-      printf '%s %s\n' "${0##*/}" "$v"
-      exit 0
-      ;;
-    *)
-      printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2
-      usage >&2
-      exit 2
-      ;;
+    *) ;;
   esac
+done
+if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
+  # The project version, from build.zig.zon as on scripts/*.py gates.
+  v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
+  printf '%s %s\n' "${0##*/}" "$v"
+  exit 0
+fi
+for arg in "$@"; do
+  [ "$arg" = "--version" ] && {
+    printf '%s: --version takes no other arguments\n' "${0##*/}" >&2
+    usage >&2
+    exit 2
+  }
+  printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2
+  usage >&2
+  exit 2
 done
 
 if [ ! -f test_media/test.sf2 ]; then
