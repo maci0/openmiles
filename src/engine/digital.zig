@@ -1876,6 +1876,7 @@ pub const Sample = struct {
         self.eos_callback.store(0, .release);
         self.eob_callback.store(0, .release);
         self.sob_callback.store(0, .release);
+        self.sample_processors = .{ 0, 0 };
         self.pcm_format = null;
         self.channel_mask = ~@as(u32, 0);
         self.n_buffers = 2; // AIL_init_sample sets the ring count to 2 (wavefile.cpp)
