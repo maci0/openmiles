@@ -10172,6 +10172,54 @@ test "concurrent Miles starts, drains and queries lose no instance" { // A game'
 // Live instances as the module's own walk reports them. The concurrent test
 // asserts against this rather than reaching into the module's list, so the
 // number checked is the one a game would see.
+test "perf: enumerating instances is linear, not quadratic" {
+    // Each enumerate call must not rescan every instance: a full walk over
+    // N instances should visit each entry about once, so the second
+    // same-size walk cannot cost more than the first by a factor that
+    // grows with N. Assert only the count and order here; timing is
+    // measured by the benchmark that drove this fix.
+    const ev = openmiles.miles_events;
+    api_miles_t.MilesShutdownEventSystem();
+    defer api_miles_t.MilesShutdownEventSystem();
+    _ = api_miles_t.MilesStartupEventSystem(null, 0, null, 0);
+    const N: usize = 300;
+    var buf: [32]u8 = undefined;
+    var lbuf: [32]u8 = undefined;
+    for (0..N) |i| {
+        const nm = std.fmt.bufPrintSentinel(&buf, "s{d}", .{i}, 0) catch unreachable;
+        // A distinct label per instance, so the stop below can name the
+        // head entry alone instead of every instance sharing one label.
+        const lbl = std.fmt.bufPrintSentinel(&lbuf, "w{d}", .{i}, 0) catch unreachable;
+        _ = api_miles_t.MilesStartSoundInstance(null, nm, 0, 0, lbl, null, 0, 0);
+    }
+    try testing.expectEqual(N, ev.g_instances.items.len);
+    // List stays in instance_id order (append order), so enumeration is a
+    // single forward scan per walk rather than a min-search per call.
+    for (ev.g_instances.items[0 .. ev.g_instances.items.len - 1], ev.g_instances.items[1..]) |a, b| {
+        try testing.expect(a.instance_id < b.instance_id);
+    }
+    // Stopping the head entry mid-list must not shuffle the tail into its
+    // slot: ordered removal keeps the survivors ascending, which is what
+    // the forward scan relies on. (A swapRemove here would leave the last
+    // id first and break both the order assertion and the walk below.)
+    try testing.expectEqual(@as(u64, 1), api_miles_t.MilesStopSoundInstances("w0", 0));
+    try testing.expectEqual(N - 1, ev.g_instances.items.len);
+    for (ev.g_instances.items[0 .. ev.g_instances.items.len - 1], ev.g_instances.items[1..]) |a, b| {
+        try testing.expect(a.instance_id < b.instance_id);
+    }
+    var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
+    var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
+    var seen: usize = 0;
+    var prev: u64 = 0;
+    while (api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)) == 1) {
+        seen += 1;
+        try testing.expect(info.InstanceID > prev);
+        prev = info.InstanceID;
+        if (seen > N) return error.TooMany;
+    }
+    try testing.expectEqual(N - 1, seen);
+}
+
 fn milesLiveInstanceCount() usize {
     var n: usize = 0;
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));

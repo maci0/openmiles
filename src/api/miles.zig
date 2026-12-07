@@ -255,7 +255,7 @@ pub fn MilesCompleteEventQueueProcessing() callconv(.winapi) i32 {
         const inst = ev.g_instances.items[i];
         ev.expireInstanceAt(inst, now);
         if (inst.status == ev.STATUS_COMPLETE) {
-            ev.destroyInstance(ev.g_instances.swapRemove(i));
+            ev.destroyInstance(ev.g_instances.orderedRemove(i));
         } else i += 1;
     }
     return 0;
@@ -309,7 +309,7 @@ pub fn MilesStopSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.wi
     var i: usize = 0;
     while (i < ev.g_instances.items.len) {
         if (ev.matchFilter(ev.g_instances.items[i], query, filter)) {
-            ev.destroyInstance(ev.g_instances.swapRemove(i));
+            ev.destroyInstance(ev.g_instances.orderedRemove(i));
             n += 1;
         } else i += 1;
     }
@@ -347,33 +347,24 @@ pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque,
     const np = io_next orelse return 0;
     ev.stateLock();
     defer ev.stateUnlock();
-    // One clock reading serves both the expiry sweep and the candidate scan
-    // below, which expires each instance inline as it visits it rather than
-    // sweeping the list in a pass of its own. A game draining the walk pays
-    // one pass per call instead of two, and a resumed walk sees the same
-    // statuses the separate sweep would have left behind.
+    // One clock reading serves the scan below: each instance is expired
+    // inline as it is visited, so a game draining the walk pays one pass
+    // per call in total, not one expiry sweep plus one candidate scan.
     const now = openmiles.getMsCount64();
     const filter: u64 = if (status == 0) 0xffffffff else @intCast(@as(u32, @bitCast(status)));
-    // The cursor carries the instance_id of the last entry handed out, not its
-    // position in g_instances, and the walk visits entries in id order rather
-    // than array order.
+    // The cursor carries the instance_id of the last entry handed out, not
+    // its position: a positional cursor would stop naming the same entry
+    // the moment the list is compacted under the caller's feet (the
+    // documented walk is enumerate-then-act, so a game stops the instances
+    // it just enumerated and calls back in to continue).
     //
-    // A positional cursor stops naming the same entry the moment the list is
-    // compacted, and the list is compacted under the caller's feet: the
-    // documented MSS walk is enumerate-then-act, so a game stops the instances
-    // it just enumerated (MilesStopSoundInstances swap-removes) and calls back
-    // in to continue.
-    //
-    // instance_id is monotonic and never reused (nextId), so it is a stable
-    // identity, but it is NOT array order: a swap-remove moves the tail entry
-    // into the freed slot, so a lower id can sit after a higher one. Selecting
-    // the lowest matching id above the cursor is therefore what makes the walk
-    // resumable: an id-ordered sequence is total and every entry appears
-    // exactly once, however the array is shuffled beneath it, and a stop
-    // between two calls cannot make the walk skip or repeat. An instance
-    // enqueued mid-walk has a higher id and is not reported, matching an SDK
-    // walk over a snapshot. The scan is per call over the handful of live
-    // instances, which the label caps keep small.
+    // instance_id is monotonic and never reused (nextId), and g_instances
+    // is kept in ascending id order (append on create, ordered removal on
+    // every free), so the next match past the cursor is the first match
+    // the forward scan meets: one pass over the not-yet-visited suffix,
+    // not a min-search over the whole list per call. That scan made a
+    // full walk O(N^2) label matches (N calls x N entries), so a game
+    // polling its live sounds every frame paid quadratically.
     //
     // MSS_FIRST sentinel ((HMSSENUM)-1) starts a fresh walk, the same
     // convention MilesEnumeratePresetPersists uses. 0 is accepted as a fresh
@@ -387,7 +378,8 @@ pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque,
         if (inst.instance_id <= after_id) continue;
         if ((@as(u64, @intCast(inst.status)) & filter) == 0) continue;
         if (!ev.labelMatch(inst.labels, labels)) continue;
-        if (found == null or inst.instance_id < found.?.instance_id) found = inst;
+        found = inst;
+        break;
     }
     const inst = found orelse return 0;
     // The cursor is a pointer, so the id travels through the target's address

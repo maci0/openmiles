@@ -134,6 +134,12 @@ pub fn stateUnlock() void {
 pub var g_instances: std.ArrayListUnmanaged(*SoundInstance) = .empty;
 var g_next_id: u64 = 1;
 
+// g_instances stays in ascending instance_id order: createInstance appends
+// (ids are monotonic) and every removal is order-preserving, so the list is
+// always sorted by id. MilesEnumerateSoundInstances relies on that to find
+// the next entry past its cursor in one forward scan instead of a
+// min-search over the whole list per call.
+//
 // Sounds cached into memory by cache_sounds event steps (deduped); reported as
 // MILESEVENTSTATE.LoadedSoundCount and removed by purge_sounds steps.
 // Names are keyed case-insensitively, the way the bank container resolves them
@@ -327,9 +333,7 @@ fn instanceHasLabel(inst: *const SoundInstance, label: []const u8) bool {
     return false;
 }
 // Evict the oldest instances carrying `label` until a slot is free under `lim`
-// (a cap of 0 evicts every one of them). The matches are gathered and ordered
-// by instance_id once, rather than rescanning the whole list to recount and
-// re-find the minimum after each eviction.
+// (a cap of 0 evicts every one of them).
 fn evictOldestWithLabel(label: []const u8, lim: u32) void {
     const cap: usize = lim;
     // Count the matches before gathering them. Every start-sound step runs this
@@ -360,20 +364,14 @@ fn evictOldestWithLabel(label: []const u8, lim: u32) void {
             return;
         };
     }
-    std.sort.block(*SoundInstance, matches.items, {}, struct {
-        fn lt(_: void, a: *SoundInstance, b: *SoundInstance) bool {
-            return a.instance_id < b.instance_id;
-        }
-    }.lt);
+    // g_instances is id-ordered, so the gather is too: victims are its head.
     // One slot short of the cap is enough room for the sound being added; a cap
     // of 0 has no slot, so it evicts all matches.
     const victims = matches.items[0..@min(matches.items.len, matches.items.len - cap + 1)];
     // Compact the array in one pass, testing the mark rather than the victim's
-    // identity. The victims are ordered by instance_id, not by position, so
-    // membership by value was a scan of the victim list per instance, an O(N·V)
-    // pass that a cap of 0 over N instances turned into O(N^2) pointer compares
-    // on a single start-sound step. The write cursor never passes the read
-    // cursor, so the in-place compaction is safe.
+    // identity (membership by value was an O(N·V) victim scan per instance).
+    // The write cursor never passes the read cursor, so the in-place
+    // compaction is safe and keeps the survivors id-ordered.
     for (victims) |victim| victim.evict_mark = true;
     var w: usize = 0;
     for (g_instances.items) |inst| {
