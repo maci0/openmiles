@@ -1870,8 +1870,11 @@ pub const Sample = struct {
         // removeReverb above dropped the delay node, and the reflection time is
         // the delay it was built with: leaving it set made AIL_sample_reverb
         // report the previous sample's value and made setReverbLevels reuse it
-        // instead of default_reverb_reflect_time.
+        // instead of default_reverb_reflect_time. reverb_delay_frames is that
+        // same built delay in frames, compared against the next reflect_time
+        // to decide whether the node needs rebuilding, so it goes with it.
         self.reverb_reflect_time = 0.0;
+        self.reverb_delay_frames = 0;
         self.v7_obstruction = 0.0;
         self.v7_occlusion = 0.0;
         self.v7_exclusion = 0.0;
