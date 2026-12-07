@@ -5,9 +5,9 @@
   "metadata": {
     "component": {
       "type": "library",
-      "bom-ref": "pkg:generic/openmiles@0.10.14",
+      "bom-ref": "pkg:generic/openmiles@0.10.15",
       "name": "openmiles",
-      "version": "0.10.14",
+      "version": "0.10.15",
       "description": "OpenMiles: a reimplementation of the Miles Sound System audio API",
       "licenses": [
         {
@@ -830,6 +830,33 @@
       ]
     },
     {
+      "type": "library",
+      "bom-ref": "pkg:generic/git@2.43.0",
+      "name": "git",
+      "version": "2.43.0",
+      "scope": "excluded",
+      "purl": "pkg:generic/git@2.43.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-2.0-only"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://git-scm.com/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        }
+      ]
+    },
+    {
       "type": "application",
       "bom-ref": "pkg:generic/zig@0.17.1",
       "name": "zig",
@@ -1054,7 +1081,7 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:generic/openmiles@0.10.14",
+      "ref": "pkg:generic/openmiles@0.10.15",
       "dependsOn": [
         "pkg:generic/miniaudio@0.11.25",
         "pkg:generic/TinySoundFont@0.9",
@@ -1114,6 +1141,10 @@
     },
     {
       "ref": "pkg:generic/python@3.12",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:generic/git@2.43.0",
       "dependsOn": []
     },
     {

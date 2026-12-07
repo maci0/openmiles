@@ -35,7 +35,7 @@ EXIT_USAGE = 2
 
 
 DEPS_HINT = (
-    "pefile not importable; uv pip install --require-hashes "
+    "pefile not importable; uv pip install --no-config --require-hashes "
     "--default-index https://pypi.org/simple -r scripts/requirements.txt"
 )
 
@@ -66,13 +66,13 @@ def dep_problem() -> str | None:
     if have is None:
         return (
             f"pefile reports no __version__ (pinned {PINNED_PEFILE_VERSION}); "
-            "uv pip install --require-hashes "
+            "uv pip install --no-config --require-hashes "
             "--default-index https://pypi.org/simple -r scripts/requirements.txt"
         )
     if have != PINNED_PEFILE_VERSION:
         return (
             f"pefile {have} installed, {PINNED_PEFILE_VERSION} pinned in "
-            "scripts/requirements.txt; uv pip install --require-hashes "
+            "scripts/requirements.txt; uv pip install --no-config --require-hashes "
             "--default-index https://pypi.org/simple -r scripts/requirements.txt"
         )
     return None

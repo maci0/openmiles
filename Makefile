@@ -342,6 +342,17 @@ OBJDUMP_VERSION := 2.42
 # pin refuses a surprise rather than chasing a newer release.
 ZIP_VERSION := 3.0
 
+# git reads this clone's history for the release-version gate
+# (scripts/check_release_version.py: git describe/log/rev-parse/merge-base).
+# It stays host-installed like objdump/zip, but unlike them it carried no
+# version floor: any git on PATH served, so the gate's verdict depended on a
+# tool nobody recorded. A floor, not an exact pin, because history reads do
+# not change gate semantics the way a compiler or analyzer version does; the
+# floor is the oldest release whose output the gate was verified against,
+# and it is also the SBOM version (gen_sbom.py inventories it as a system
+# tool). check-setup and check-host-tools refuse only below the floor.
+GIT_MIN_VERSION := 2.43.0
+
 # The SHA-256 of the release tarball named by SHELLCHECK_VERSION above
 # (shellcheck-v0.9.0.linux.x86_64.tar.xz, byte-identical across machines and
 # listed independently by Spack and Hermit). Upstream publishes no digest
@@ -380,7 +391,7 @@ ZIG_WINDOWS_SHA256 := b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec311
 # either tool, so a pin edited without its digests (or the reverse) fails
 # before the install, not after a tool has run unverified. Bump it with
 # RUFF_VERSION/YAMLLINT_VERSION, from the regenerated file.
-TOOLS_REQUIREMENTS_SHA256 := 1b4509888f15d0ca10cc17c2809c337e127786f360351d808f6272069da8848f
+TOOLS_REQUIREMENTS_SHA256 := 9515bafaf893366c03fd15a13981a7d70a8fb8b412d2e6d794edbb6244e537ef
 
 # The SHA-256 of scripts/requirements.txt, which pins pefile with every
 # artifact hash. The pins gate holds it to the file, and check-parity-tools
@@ -388,10 +399,10 @@ TOOLS_REQUIREMENTS_SHA256 := 1b4509888f15d0ca10cc17c2809c337e127786f360351d808f6
 # without its digests (or the reverse) fails before pefile is imported, not
 # after a tampered file has been installed unchecked. Bump it with the
 # pefile pin, from the regenerated file.
-REQUIREMENTS_SHA256 := c76b2644976186f58c49f602579fe0c2c0344cfbcbf6c761a088876682f979e6
+REQUIREMENTS_SHA256 := c5d87f38b8c472bf7b17eaf16f1a5e27891fc18cc0f8e42c29d82f37c4a1f2f3
 
 # The Zig pin lives in build.zig.zon and the ruff, yamllint, uv, shellcheck,
-# objdump, and zip pins here; ci.yml and release.yml read them from here
+# objdump, zip, and git-floor pins here; ci.yml and release.yml read them from here
 # rather than repeating them, and check-pins fails a workflow that types one
 # of its own.
 check-pins: check-interpreter
@@ -459,10 +470,11 @@ check-yaml:
 # `make lint` reaches and sending the contributor through eight round trips.
 # Reports only; installs nothing. `make setup-tools` after this fixes the
 # two Python linters; zig, uv, shellcheck, Python, and git stay host-installed
-# (CONTRIBUTING.md Setup names each install; git is unpinned, any version
-# whose `git log`/`git describe` can read this clone's history serves the
-# release-version gate, which fails closed on unreadable history). Exit 1
-# if anything it names is missing or at the wrong version.
+# (CONTRIBUTING.md Setup names each install; git is held to
+# GIT_MIN_VERSION, a floor rather than an exact pin, because the
+# release-version gate only reads history through it and fails closed on
+# unreadable history). Exit 1 if anything it names is missing, below its
+# floor, or at the wrong exact version.
 check-setup:
 	@fail=0; \
 	if ! command -v zig >/dev/null 2>&1; then echo "missing: zig $(ZIG_VERSION) not found on PATH (see .minimum_zig_version in build.zig.zon; CONTRIBUTING.md Setup)" >&2; fail=1; \
@@ -478,8 +490,9 @@ check-setup:
 	done; \
 	if ! command -v shellcheck >/dev/null 2>&1; then echo "missing: shellcheck $(SHELLCHECK_VERSION) not found on PATH; install the pinned binary (versioned download in .github/workflows/ci.yml)" >&2; fail=1; \
 	elif [ "`shellcheck --version | sed -n 's/^version: //p'`" != "$(SHELLCHECK_VERSION)" ]; then echo "wrong version: shellcheck `shellcheck --version | sed -n 's/^version: //p'` found, shellcheck $(SHELLCHECK_VERSION) required; install the pinned binary (versioned download in .github/workflows/ci.yml)" >&2; fail=1; fi; \
-	if ! command -v git >/dev/null 2>&1; then echo "missing: git not found on PATH; 'make lint' reads this clone's history through it (scripts/check_release_version.py fails closed without it)" >&2; fail=1; fi; \
-	if [ $$fail -eq 0 ]; then echo "setup ok: zig $(ZIG_VERSION), uv $(UV_VERSION), python $(PYTHON_VERSION), ruff $(RUFF_VERSION), yamllint $(YAMLLINT_VERSION), shellcheck $(SHELLCHECK_VERSION), git"; else echo "run 'make setup-tools' for the Python linters, then re-run 'make check-setup'; zig/uv/shellcheck/Python/git installs are in CONTRIBUTING.md Setup" >&2; exit 1; fi
+	if ! command -v git >/dev/null 2>&1; then echo "missing: git not found on PATH; 'make lint' reads this clone's history through it (scripts/check_release_version.py fails closed without it)" >&2; fail=1; \
+	else have=`git --version | sed -n 's/^git version //p' | cut -d' ' -f1`; if [ "$$have" != "$(GIT_MIN_VERSION)" ] && [ "`printf '%s\n%s\n' "$(GIT_MIN_VERSION)" "$$have" | sort -V | head -1`" != "$(GIT_MIN_VERSION)" ]; then echo "too old: git $$have found, $(GIT_MIN_VERSION) or newer required (see GIT_MIN_VERSION; CONTRIBUTING.md Setup)" >&2; fail=1; fi; fi; \
+	if [ $$fail -eq 0 ]; then echo "setup ok: zig $(ZIG_VERSION), uv $(UV_VERSION), python $(PYTHON_VERSION), ruff $(RUFF_VERSION), yamllint $(YAMLLINT_VERSION), shellcheck $(SHELLCHECK_VERSION), git $(GIT_MIN_VERSION)+"; else echo "run 'make setup-tools' for the Python linters, then re-run 'make check-setup'; zig/uv/shellcheck/Python/git installs are in CONTRIBUTING.md Setup" >&2; exit 1; fi
 
 check-host-tools:
 	@command -v shellcheck >/dev/null 2>&1 || { echo "error: shellcheck $(SHELLCHECK_VERSION) not found on PATH; 'make lint' shellchecks scripts/*.sh and the workflow run blocks" >&2; exit 1; }
@@ -489,6 +502,8 @@ check-host-tools:
 	@command -v yamllint >/dev/null 2>&1 || { echo "error: yamllint $(YAMLLINT_VERSION) not found on PATH; 'make lint' checks .github with it, run 'make setup-tools' (needs uv $(UV_VERSION))" >&2; exit 1; }
 	@v=`yamllint --version | cut -d' ' -f2`; [ "$$v" = "$(YAMLLINT_VERSION)" ] || { echo "error: yamllint $(YAMLLINT_VERSION) required, found $$v; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin (.venv-tools/Scripts on Windows) on PATH" >&2; exit 1; }
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
+	@command -v git >/dev/null 2>&1 || { echo "error: git not found on PATH; 'make lint' reads this clone's history through it (scripts/check_release_version.py fails closed without it)" >&2; exit 1; }
+	@v=`git --version | sed -n 's/^git version //p' | cut -d' ' -f1`; [ "$$v" = "$(GIT_MIN_VERSION)" ] || [ "`printf '%s\n%s\n' "$(GIT_MIN_VERSION)" "$$v" | sort -V | head -1`" = "$(GIT_MIN_VERSION)" ] || { echo "error: git $(GIT_MIN_VERSION) or newer required, found $$v; 'make lint' reads this clone's history through it (see GIT_MIN_VERSION)" >&2; exit 1; }
 
 # The parity sweep alone needs a third-party package. `make lint` deliberately
 # does not depend on it, so CI and a contributor without the reference DLLs
@@ -497,7 +512,7 @@ check-host-tools:
 check-parity-tools:
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
 	@if command -v sha256sum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | shasum -a 256 -c - >/dev/null; else echo "error: neither sha256sum nor shasum found on PATH (needed to verify scripts/requirements.txt)" >&2; exit 1; fi || { echo "error: scripts/requirements.txt digest does not match REQUIREMENTS_SHA256; bump it with the pefile pin" >&2; exit 1; }
-	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'uv venv --clear', then activate '.venv' (.venv/Scripts/activate.bat on Windows, '.venv/bin/activate' elsewhere), 'uv pip install --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt'" >&2; exit 1; }
+	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'uv venv --no-config --clear', then activate '.venv' (.venv/Scripts/activate.bat on Windows, '.venv/bin/activate' elsewhere), 'uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt'" >&2; exit 1; }
 
 # check-toolchain comes first because `zig fmt` is part of this gate: a stray
 # zig on PATH would format-check the tree with a formatter no other step
@@ -535,8 +550,8 @@ format: check-toolchain
 setup-tools:
 	@command -v uv >/dev/null 2>&1 || { echo "error: uv $(UV_VERSION) not found on PATH; see CONTRIBUTING.md Setup" >&2; exit 1; }
 	@v=`uv --version | cut -d' ' -f2`; [ "$$v" = "$(UV_VERSION)" ] || { echo "error: uv $(UV_VERSION) required, found $$v; the .venv-tools tree is pinned to it (see UV_VERSION); see CONTRIBUTING.md Setup" >&2; exit 1; }
-	uv venv .venv-tools --python $(PYTHON_VERSION) --no-python-downloads --clear
-	VIRTUAL_ENV=.venv-tools uv pip install --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
+	uv venv --no-config .venv-tools --python $(PYTHON_VERSION) --no-python-downloads --clear
+	VIRTUAL_ENV=.venv-tools uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
 	@echo "tools ready in .venv-tools (ruff, yamllint; .venv-tools/bin, or .venv-tools/Scripts on Windows); make lint finds them automatically"
 
 clean:
@@ -579,7 +594,7 @@ help:
 	@echo "Individual checks:"
 	@echo "  check-setup         name every missing or unpinned tool (zig, uv, Python, ruff, yamllint, shellcheck, git) in one run"
 	@echo "  check-toolchain     assert zig on PATH is the pinned build.zig.zon version"
-	@echo "  check-host-tools    assert pinned shellcheck, ruff, yamllint, and a Python 3 interpreter are installed"
+	@echo "  check-host-tools    assert pinned shellcheck, ruff, yamllint, a Python 3 interpreter, and git at GIT_MIN_VERSION or newer are installed"
 	@echo "  check-header        assert src/mss.h matches the export table and struct layouts per -Dmss-version"
 	@echo "  check-examples      compile every C snippet in README.md and docs/ against src/mss.h"
 	@echo "  check-versions      assert every -Dmss-version is parity-swept or declared unswept"
@@ -597,7 +612,7 @@ help:
 	@echo "  check-test-skips    assert every conditional skip site is named in scripts/print_test_skips.sh"
 	@echo "  check-interpreter   assert the resolved Python is the pinned PYTHON_VERSION minor"
 	@echo "  check-parity-tools  assert pefile is importable (only make parity needs it)"
-	@echo "  check-pins          assert the zig, uv, ruff, yamllint, and shellcheck pins agree across the tree, no workflow repeats one, the C warning set matches c_flags, and the interpreter meets ruff.toml's floor"
+	@echo "  check-pins          assert the zig, uv, ruff, yamllint, shellcheck, and git-floor pins agree across the tree, no workflow repeats one, the C warning set matches c_flags, and the interpreter meets ruff.toml's floor"
 	@echo ""
 	@echo "These targets take no arguments, so 'make check-header --help' is make's own"
 	@echo "help and the check does not run. The Python gates behind them print their own"

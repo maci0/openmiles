@@ -339,8 +339,8 @@ jobs:
           # UV_CACHE_DIR only: a plain export of VIRTUAL_ENV would leak
           # into later steps' python3 choice.
           export UV_CACHE_DIR="$RUNNER_TEMP/uv-cache"
-          uv venv "$RUNNER_TEMP/tools-venv" --python "$python_version" --no-python-downloads
-          VIRTUAL_ENV="$RUNNER_TEMP/tools-venv" uv pip install --require-hashes \
+          uv venv --no-config "$RUNNER_TEMP/tools-venv" --python "$python_version" --no-python-downloads
+          VIRTUAL_ENV="$RUNNER_TEMP/tools-venv" uv pip install --no-config --require-hashes \
             --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
           mkdir -p "$HOME/.local/bin"
           ln -sf "$RUNNER_TEMP/tools-venv/bin/ruff" "$HOME/.local/bin/ruff"

@@ -45,6 +45,28 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.15] - 2026-12-07
+
+### Fixed
+
+- Three stale threat-model anchors (`deleteFile`, `publishImage`,
+  `maybeResolveCaseInsensitivePath`) that made `make lint` fail on a clean
+  tree, re-anchored to the lines the code now sits on.
+- Dependency audit fixes. Vendored-header provenance now binds the
+  repository, not only the host: `scripts/check_vendored.py` approves
+  `mackron/miniaudio` and `schellingb/TinySoundFont` specifically, so a
+  `Source:` line on the approved host naming an unrelated repo fails too.
+  Every prescribed `uv pip install`/`uv venv` now carries `--no-config`,
+  and `scripts/check_toolchain_pins.py` refuses any `UV_INDEX` /
+  `UV_EXTRA_INDEX_URL` / `UV_FIND_LINKS` / `UV_INDEX_URL` assignment, so
+  resolution cannot silently fall through past the named PyPI index via the
+  environment or a stray `uv.toml`/`pyproject.toml` beside
+  `--require-hashes`. Git, previously unpinned and absent from
+  `SBOM.cdx.json`, is now floored at `GIT_MIN_VERSION` 2.43.0 in the
+  `Makefile` (refused below it by `check-setup`/`check-host-tools`, named
+  in `CONTRIBUTING.md`, held to the pin by `check-pins`) and inventoried
+  in the SBOM as a system tool.
+
 ## [0.10.14] - 2026-12-07
 
 ### Fixed
@@ -2022,7 +2044,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.14...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.15...HEAD
+[0.10.15]: https://github.com/maci0/openmiles/compare/v0.10.14...v0.10.15
 [0.10.14]: https://github.com/maci0/openmiles/compare/v0.10.13...v0.10.14
 [0.10.13]: https://github.com/maci0/openmiles/compare/v0.10.12...v0.10.13
 [0.10.12]: https://github.com/maci0/openmiles/compare/v0.10.11...v0.10.12

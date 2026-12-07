@@ -85,6 +85,7 @@ PINS = (
     "OBJDUMP_VERSION",
     "PYTHON_VERSION",
     "ZIP_VERSION",
+    "GIT_MIN_VERSION",
 )
 
 # scripts/requirements-tools.txt pins ruff and yamllint (and yamllint's
@@ -119,17 +120,29 @@ DERIVED_PINS = (
         tuple(
             name
             for name in PINS
-            if name not in ("OBJDUMP_VERSION", "ZIP_VERSION", "REQUIREMENTS_SHA256")
+            if name
+            not in (
+                "OBJDUMP_VERSION",
+                "ZIP_VERSION",
+                "REQUIREMENTS_SHA256",
+                "GIT_MIN_VERSION",
+            )
         ),
     ),
     (
         RELEASE_YML,
-        tuple(name for name in PINS if name not in ("REQUIREMENTS_SHA256", "ZIG_WINDOWS_SHA256")),
+        tuple(
+            name
+            for name in PINS
+            if name not in ("REQUIREMENTS_SHA256", "ZIG_WINDOWS_SHA256", "GIT_MIN_VERSION")
+        ),
     ),
 )  # ci.yml reads neither OBJDUMP_VERSION nor ZIP_VERSION (it never packages
 # or smoke-tests the shipped PE) nor REQUIREMENTS_SHA256 (no workflow installs
-# pefile; the parity sweep does, by hand); both read PYTHON_VERSION, and
-# release.yml reads no ZIG_WINDOWS_SHA256 (it builds on Linux only).
+# pefile; the parity sweep does, by hand) nor GIT_MIN_VERSION (no workflow
+# asserts a git floor; the runner git only has to read history, and the
+# Makefile gate refuses below the floor locally); both read PYTHON_VERSION,
+# and release.yml reads no ZIG_WINDOWS_SHA256 (it builds on Linux only).
 
 # Workflows that build the tree, so each has to take its zig from build.zig.zon
 # rather than repeating it.
@@ -525,6 +538,7 @@ def contributing_problems(floor, pins):
         "shellcheck": pins.get("SHELLCHECK_VERSION"),
         "Python": pins.get("PYTHON_VERSION"),
         "zip": pins.get("ZIP_VERSION"),
+        "git": pins.get("GIT_MIN_VERSION"),
     }
     for tool, want in expected.items():
         m = re.search(rf"^\| {re.escape(tool)} \| ([\d.]+) \|", text, re.MULTILINE)
@@ -661,6 +675,18 @@ def tool_install_problems():
     PYTHON_VERSION that no pin compares, so a minor bump in the Makefile
     leaves CI building its tools venv on the old interpreter while
     check-interpreter refuses it. The venv must take the Makefile pin.
+
+    `--require-hashes` proves the bytes against the pinned file, but it does
+    not prove which index served them: uv also reads UV_INDEX /
+    UV_EXTRA_INDEX_URL / UV_FIND_LINKS from the environment and `uv.toml` /
+    `pyproject.toml` from the working tree, and `--default-index` alone does
+    not close those -- an extra index is consulted in addition to the
+    default, so a poisoned environment or a stray config file widens the
+    resolution surface past the one index this tree names. Every install
+    the tree prescribes therefore carries `--no-config` (ignore discovered
+    config files) and the environment variables are refused instead:
+    UV_INDEX, UV_EXTRA_INDEX_URL, UV_FIND_LINKS, UV_INDEX_URL must be unset,
+    so package resolution cannot silently fall through past PyPI.
     """
     bad = []
     for path in (CI_YML, RELEASE_YML):
@@ -682,6 +708,63 @@ def tool_install_problems():
                     "literal, not PYTHON_VERSION read from the Makefile"
                 )
                 bad.append(f"{path.name} venv python")
+    bad.extend(uv_index_problems())
+    return bad
+
+
+def uv_index_problems():
+    """Report prescribed uv installs that leave index resolution open.
+
+    `--require-hashes` proves bytes against the pinned file, but uv also
+    reads UV_INDEX / UV_EXTRA_INDEX_URL / UV_FIND_LINKS from the environment
+    and uv.toml / pyproject.toml from the working tree, and a bare
+    --default-index does not close any of them. Every install the tree
+    prescribes therefore carries --no-config, and no file prescribes an
+    index environment variable. A backticked mention in prose is not an
+    invocation; a match terminated by a backtick is prose too.
+    """
+    bad = []
+    install_paths = [
+        MAKEFILE,
+        ROOT / "CONTRIBUTING.md",
+        ROOT / "scripts" / "check_exports.py",
+        ROOT / "scripts" / "requirements.txt",
+        ROOT / "scripts" / "requirements-tools.txt",
+        CI_YML,
+        RELEASE_YML,
+    ]
+    cmd_re = re.compile(
+        r"(?:^|[\s\"']|VIRTUAL_ENV=\S+[\s\"]+)"
+        r"(uv (?:pip install|venv)[^\n`]*)",
+        re.MULTILINE,
+    )
+    for path in install_paths:
+        text = read(path)
+        if text is None:
+            bad.append(f"{path.name} missing")
+            continue
+        for needle in ("UV_INDEX", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS", "UV_INDEX_URL"):
+            found = re.search(rf"(?m)^.*\b{needle}=.*$", text)
+            if found:
+                print(
+                    f"{path.relative_to(ROOT)} UNPINNED  {found.group(0).strip()!r} widens "
+                    "uv index resolution past the named --default-index"
+                )
+                bad.append(f"{path.name} index env")
+        for m in cmd_re.finditer(text):
+            cmd = m.group(1)
+            window = " ".join(text[m.start(1) :].split("\n", 2)[:2])
+            if "--no-config" not in window:
+                print(
+                    f"{path.relative_to(ROOT)} UNPINNED  {cmd.strip()!r} omits "
+                    "--no-config, so a stray uv.toml/pyproject.toml widens resolution"
+                )
+                bad.append(f"{path.name} uv config")
+            if cmd.startswith("uv pip install") and "--require-hashes" not in window:
+                print(
+                    f"{path.relative_to(ROOT)} UNVERIFIED  {cmd.strip()!r} omits --require-hashes"
+                )
+                bad.append(f"{path.name} uv hashes")
     return bad
 
 
@@ -763,7 +846,7 @@ def main():
         print(f"{len(problems)} toolchain pin(s) disagree: {', '.join(problems)}")
         print(
             "build.zig.zon pins zig; the Makefile literals pin uv, ruff, yamllint, "
-            "shellcheck with its tarball digest, objdump, and zip."
+            "shellcheck with its tarball digest, objdump, zip, and the git floor."
         )
         print(
             "ruff.toml pins the Python floor; the Makefile pins the exact minor the gates run on."
@@ -774,7 +857,8 @@ def main():
         f"toolchain pins agree: zig {zig}, uv {pins['UV_VERSION']}, "
         f"ruff {pins['RUFF_VERSION']}, yamllint {pins['YAMLLINT_VERSION']}, "
         f"shellcheck {pins['SHELLCHECK_VERSION']}, objdump {pins['OBJDUMP_VERSION']}, "
-        f"python {pins['PYTHON_VERSION']}, zip {pins['ZIP_VERSION']}"
+        f"python {pins['PYTHON_VERSION']}, zip {pins['ZIP_VERSION']}, "
+        f"git >= {pins['GIT_MIN_VERSION']}"
     )
     return 0
 

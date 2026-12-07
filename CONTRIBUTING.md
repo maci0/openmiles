@@ -2,18 +2,19 @@
 
 ## Setup
 
-Eight tools, all version-pinned in the tree:
+Nine tools, all version-pinned in the tree:
 
 | Tool | Version | Declared in | Install (any equivalent works) |
 |------|---------|-------------|---------------------------------|
 | Zig | 0.17.1 | `.minimum_zig_version` in `build.zig.zon` | <https://ziglang.org/download/> |
 | uv | 0.12.19 | `UV_VERSION` in the `Makefile` | <https://docs.astral.sh/uv/getting-started/installation/> |
-| ruff | 0.16.4 | `RUFF_VERSION` in the `Makefile` | `make setup-tools` (or `uv venv .venv-tools --clear && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt`, then no activation needed: `make` puts `.venv-tools/bin` (`.venv-tools/Scripts` on Windows) on PATH) |
+| ruff | 0.16.4 | `RUFF_VERSION` in the `Makefile` | `make setup-tools` (or `uv venv --no-config .venv-tools --clear && VIRTUAL_ENV=.venv-tools uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt`, then no activation needed: `make` puts `.venv-tools/bin` (`.venv-tools/Scripts` on Windows) on PATH) |
 | yamllint | 1.38.0 | `YAMLLINT_VERSION` in the `Makefile` | `make setup-tools` (same venv as ruff; see above) |
 | shellcheck | 0.9.0 | `SHELLCHECK_VERSION` in the `Makefile` | pinned binary download in `.github/workflows/ci.yml` (a package-manager build at any other version is refused by `make lint`) |
 | objdump | 2.42 | `OBJDUMP_VERSION` in the `Makefile` | binutils 2.42 (`release.yml` refuses any other version when it smoke-tests the shipped DLL) |
 | Python | 3.12 | `PYTHON_VERSION` in the `Makefile`, restated in `.python-version` for pyenv/uv/mise (`make check-pins` holds the two together) | any 3.12.x named `python3` or `python` on PATH (`make lint` and the `scripts/*.py` gates refuse any other minor) |
 | zip | 3.0 | `ZIP_VERSION` in the `Makefile` | Info-ZIP 3.0 (`scripts/package_release.sh` refuses any other version when it writes the release archive) |
+| git | 2.43.0 | `GIT_MIN_VERSION` in the `Makefile` (a floor, `>=`) | <https://git-scm.com/downloads> (`make lint` reads this clone's history through it and refuses any older release) |
 
 `uv` is only the installer for the two pinned linters (CI brings it in the same
 way), so nothing else in the tree needs it. `make setup-tools` creates
@@ -40,10 +41,10 @@ Windows) on PATH, which is the one `make parity` and
 `scripts/check_all_versions.sh` resolve:
 
 ```bash
-uv venv
+uv venv --no-config
 source .venv/bin/activate        # POSIX shells (Linux/macOS/MSYS2/Git Bash)
 # .venv\Scripts\activate.bat    # Windows cmd; .venv/Scripts/Activate.ps1 in PowerShell
-uv pip install --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt
+uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt
 ```
 
 Deactivate with `deactivate` when you are done. `.venv/` is gitignored.

@@ -171,18 +171,21 @@ ACTION_LICENSES = {
 }
 
 # System tools the gates invoke by name and refuse at any other version
-# (OBJDUMP_VERSION/ZIP_VERSION/PYTHON_VERSION in the Makefile): unlike
-# uv/shellcheck/zig they are not downloaded, so no digest can be verified,
-# but the version pin is part of the verification surface -- objdump parses
-# the shipped PE, zip writes the shipped archive, and python runs every
-# gate script -- so a scanner must be able to see which versions gated the
-# release. Licenses are each tool's own: binutils is GPL-3.0-or-later,
-# Info-ZIP carries its own BSD-style terms, Python is PSF-2.0.
+# (OBJDUMP_VERSION/ZIP_VERSION/PYTHON_VERSION/GIT_MIN_VERSION in the
+# Makefile): unlike uv/shellcheck/zig they are not downloaded, so no digest
+# can be verified, but the version pin is part of the verification surface
+# -- objdump parses the shipped PE, zip writes the shipped archive, python
+# runs every gate script, and git reads the history the release-version
+# gate fails closed on -- so a scanner must be able to see which versions
+# gated the release. Licenses are each tool's own: binutils is
+# GPL-3.0-or-later, Info-ZIP carries its own BSD-style terms, Python is
+# PSF-2.0, git is GPL-2.0-only.
 SYSTEM_TOOLS = (
     # name, version var, license id or name, external reference
     ("objdump", "OBJDUMP_VERSION", "GPL-3.0-or-later", "https://www.gnu.org/software/binutils/"),
     ("zip", "ZIP_VERSION", "Info-ZIP", "https://infozip.sourceforge.net/"),
     ("python", "PYTHON_VERSION", "PSF-2.0", "https://www.python.org/"),
+    ("git", "GIT_MIN_VERSION", "GPL-2.0-only", "https://git-scm.com/"),
 )
 
 # A `uses:` line naming owner/repo@<40-hex> with a trailing "# vX.Y.Z" tag
@@ -473,6 +476,7 @@ def makefile_pins():
         "OBJDUMP_VERSION",
         "ZIP_VERSION",
         "PYTHON_VERSION",
+        "GIT_MIN_VERSION",
     ):
         m = re.search(rf"^{name} := (\S+)\s*$", text, re.MULTILINE)
         if not m:

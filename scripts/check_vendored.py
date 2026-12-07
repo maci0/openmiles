@@ -94,8 +94,19 @@ FIRST_PARTY_RE = re.compile(r"first-party")
 # the digest records which bytes shipped, and nothing else in the tree records
 # which host they came from. Both entries resolve to github.com today, so a
 # vendor that moves off it is a deliberate edit to this set, not an accident.
+#
+# Host alone is not enough: an entry on the approved host but naming an
+# unrelated repository is still a swapped provenance, only one that happens
+# to live on GitHub. The approved set therefore names the repository too, so
+# a Source line pointing at e.g. github.com/attacker/miniaudio fails here
+# rather than passing as a GitHub URL. Adding a new upstream is a deliberate
+# edit to this set, argued the same way as adding a host.
 SOURCE_SCHEME = "https"
 SOURCE_HOSTS = {"github.com"}
+SOURCE_REPOS = {
+    "github.com/mackron/miniaudio",
+    "github.com/schellingb/TinySoundFont",
+}
 
 # README.md is the front page of the release archive as well as of the
 # repository, so its dependency table is a second hand-written copy of the
@@ -205,21 +216,27 @@ def readme_entries():
 
 def source_problems(name, source):
     """Why a vendored entry's recorded Source is not one of the approved upstreams."""
+    problem = ""
     if source is None:
-        return [f"{name} NOSOURCE  its section records no source URL"]
-    match = SOURCE_URL_RE.match(source)
-    if match is None:
-        return [f"{name} BADSOURCE  source {source!r} is not an absolute URL"]
-    if match.group("scheme") != SOURCE_SCHEME:
-        return [f"{name} BADSOURCE  source {source!r} is not {SOURCE_SCHEME}://"]
-    host = match.group("host").lower()
-    if host not in SOURCE_HOSTS:
-        allowed = ", ".join(sorted(SOURCE_HOSTS))
-        return [f"{name} BADSOURCE  source host {host!r} is not one of {allowed}"]
-    parts = [p for p in match.group("path").split("/") if p]
-    if len(parts) < SOURCE_PATH_PARTS:
-        return [f"{name} BADSOURCE  source {source!r} names no repository"]
-    return []
+        problem = f"{name} NOSOURCE  its section records no source URL"
+    else:
+        match = SOURCE_URL_RE.match(source)
+        parts = [p for p in match.group("path").split("/") if p] if match else []
+        host = match.group("host").lower() if match else ""
+        repo = f"{host}/{'/'.join(parts[:2]).removesuffix('.git')}" if parts else ""
+        if match is None:
+            problem = f"{name} BADSOURCE  source {source!r} is not an absolute URL"
+        elif match.group("scheme") != SOURCE_SCHEME:
+            problem = f"{name} BADSOURCE  source {source!r} is not {SOURCE_SCHEME}://"
+        elif host not in SOURCE_HOSTS:
+            allowed = ", ".join(sorted(SOURCE_HOSTS))
+            problem = f"{name} BADSOURCE  source host {host!r} is not one of {allowed}"
+        elif len(parts) < SOURCE_PATH_PARTS:
+            problem = f"{name} BADSOURCE  source {source!r} names no repository"
+        elif repo.lower() not in {r.lower() for r in SOURCE_REPOS}:
+            allowed = ", ".join(sorted(SOURCE_REPOS))
+            problem = f"{name} BADSOURCE  source repository {repo!r} is not one of {allowed}"
+    return [problem] if problem else []
 
 
 def entry_problems(name, entry):

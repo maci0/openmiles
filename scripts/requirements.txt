@@ -3,9 +3,9 @@
 # read only by scripts/check_exports.py, which scripts/check_all_versions.sh
 # (`make parity`) drives. Install with:
 #
-#   uv venv
+#   uv venv --no-config
 #   source .venv/bin/activate    (Windows: .venv\Scripts\activate.bat)
-#   uv pip install --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt
+#   uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt
 #
 # The venv is not optional: `uv pip install` refuses to install outside one, and
 # activating it is what puts its python3 on PATH for the gate that reads this.

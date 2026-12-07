@@ -424,7 +424,7 @@ Controls present:
   so a planted name cannot be opened for overwrite and a race replacement loses.
 - The file is deleted after the module is unloaded (`src/rib/provider.zig:238 deinit`).
   The removal goes through the same fault seam as the rest of the file I/O
-  (`src/utils/fs_compat.zig:310 deleteFile`), so the locked-image case, where
+  (`src/utils/fs_compat.zig:331 deleteFile`), so the locked-image case, where
   the file stays on disk for the life of the process, is a step a replay can
   reproduce rather than one that needs a real load to provoke.
 - Orphaned images from a dead process are swept on each open, before the new
@@ -450,7 +450,7 @@ Gaps:
   (`src/api/rib.zig:391 raw`); no further validation is possible, since
   the caller wants arbitrary code to run.
 - A repeated open of the same image is answered from the open-image registry
-  (`src/rib/provider.zig:424 publishImage`) with the module already loaded, and
+  (`src/rib/provider.zig:425 publishImage`) with the module already loaded, and
   the copy built for the repeat is unloaded before the open returns, so a retry
   leaves one module and one temp image rather than one of each per attempt. The
   key is the image's content, so it holds whatever the caller supplies; the
@@ -518,7 +518,7 @@ Gaps:
 | Direct provider-load path gate: anchored `.asi`/`.m3d`/`.flt`, no `..`/forbidden codepoint/NTFS stream in any component/DOS device/UNC/`.`-or-empty-or-trailing-dot-or-space component, already-loaded dedup | `src/root.zig:859 isSafeProviderLibraryPath`, `src/api/rib.zig:630 isSafeProviderLibraryPath`, `src/root.zig:1146 findLoadedProviderByPath` | A data-built path reaching `RIB_load_provider_library` as an arbitrary extension, a search-order-relative or UNC name, a traversal/codepoint/stream/device name, or a second copy of a held module |
 | Log-record forge neutralization: CR/LF/ESC/C1/bidi controls in names scrubbed, only the call-site terminator survives | `src/utils/logger.zig:412 sanitizeText`, `src/utils/logger.zig:449 neutralizeCodepoint`, `src/utils/logger.zig:608 formatRecord` | A crafted asset/VFS name forging a second log line or driving a terminal escape when the debug log is read |
 | Step-type range check, header depth limit, `wlimit`-bounded string copies | `src/engine/event.zig:492 copyString` | Crafted event bytecode |
-| Vendored-header provenance gate (40-hex commit, approved host, digest, SBOM in lint) | `scripts/check_vendored.py:65 COMMIT_RE`, `scripts/check_vendored.py:98 SOURCE_HOSTS` | Swapped header shipping silently. Digest proves bytes, not origin; commit+host bind reviewed upstream. Rewriting digests to match is a reviewed-diff gate, not prevented by code alone. |
+| Vendored-header provenance gate (40-hex commit, approved host and repository, digest, SBOM in lint) | `scripts/check_vendored.py:65 COMMIT_RE`, `scripts/check_vendored.py:105 SOURCE_HOSTS`, `scripts/check_vendored.py:106 SOURCE_REPOS` | Swapped header shipping silently. Digest proves bytes, not origin; commit+host+repo bind reviewed upstream. Rewriting digests to match is a reviewed-diff gate, not prevented by code alone. |
 | Capture ring bounded, pre-allocated, no allocation on audio thread | `src/engine/input.zig:21 max_buffer_bytes`, `src/engine/input.zig:111 captureCallback` | Unbounded mic retention, callback allocator stall. Does not mitigate consent/privacy. |
 | Handle-stream RIFF size rejection, 256 MiB | `src/api/stream.zig:152 BadRiffSize` | Handle-named stream allocating past cap from lying RIFF body. Handle itself is caller-trusted. |
 | `AIL_sprintf` output ceiling, 4096 | `src/bindings/c_impl.c:38 AIL_SPRINTF_MAX` | Unbounded formatted output length. Does not bound destination buffer; ABI passes no length. |
@@ -621,7 +621,7 @@ below (banks, mixer buses) bound individual registries, not the process.
     blocks, or one importing a DLL that blocks on load, never returns.
   - `ma_device_init` (`src/engine/input.zig:44 init`). A capture device another
     process holds exclusively can leave the open outstanding.
-  - `FindFirstFileW` (`src/utils/fs_compat.zig:149 maybeResolveCaseInsensitivePath`).
+  - `FindFirstFileW` (`src/utils/fs_compat.zig:51 maybeResolveCaseInsensitivePath`).
     A network-mounted or otherwise unresponsive directory blocks the rescan
     that calls it.
 
