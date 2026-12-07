@@ -690,7 +690,12 @@ pub fn AIL_output_filter_driver_property(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?
     _ = a2;
     _ = a3;
     _ = a4;
-    return 0;
+    // No output-filter driver is opened in this build (AIL_digital_output_filter
+    // returns null and its property enumeration is empty), so no property can
+    // be answered: RIB_NOT_FOUND, like AIL_filter_property/sample_stage_property
+    // when their target has no such property, touching no buffer. Returning
+    // RIB_NOERR (0) would report a set that never happened as success.
+    return RIB_NOT_FOUND;
 }
 pub fn AIL_platform_property(a0: ?*anyopaque, a1: i32, a2: ?*anyopaque, a3: ?*anyopaque, a4: ?*anyopaque) callconv(.winapi) i32 {
     _ = a0;
@@ -698,7 +703,9 @@ pub fn AIL_platform_property(a0: ?*anyopaque, a1: i32, a2: ?*anyopaque, a3: ?*an
     _ = a2;
     _ = a3;
     _ = a4;
-    return 0;
+    // Same contract: no platform property is registered in this build, so
+    // every name is not-found rather than a silent success.
+    return RIB_NOT_FOUND;
 }
 pub fn AIL_register_falloff_function_callback(s_opt: ?*Sample, falloff_cb: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     // SDK (m3d.cpp): return the sample's previous falloff callback, then install
