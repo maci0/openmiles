@@ -877,8 +877,18 @@ pub fn AIL_set_sample_51_volume_levels(s_opt: ?*Sample, f_left: f32, f_right: f3
         save_fb_pan = 0.5;
         save_volume = 0;
     }
-    const center_ratio: f32 = if (save_volume > openmiles.mss_epsilon and !std.math.isNan(center)) center / save_volume else 0;
-    const sub_ratio: f32 = if (save_volume > openmiles.mss_epsilon and !std.math.isNan(sub)) sub / save_volume else 0;
+    // An infinite level over an infinite save_volume is Inf/Inf = NaN even
+    // though neither operand is NaN: keep only a finite quotient.
+    const center_ratio: f32 = blk: {
+        if (!(save_volume > openmiles.mss_epsilon) or std.math.isNan(center)) break :blk 0;
+        const q = center / save_volume;
+        break :blk if (std.math.isFinite(q)) q else 0;
+    };
+    const sub_ratio: f32 = blk: {
+        if (!(save_volume > openmiles.mss_epsilon) or std.math.isNan(sub)) break :blk 0;
+        const q = sub / save_volume;
+        break :blk if (std.math.isFinite(q)) q else 0;
+    };
 
     // Engine is stereo; drive output from the front L/R pair (this sets the
     // quantized save_*; we overwrite with the exact reconstruction below).
@@ -896,8 +906,10 @@ pub fn AIL_set_sample_51_volume_levels(s_opt: ?*Sample, f_left: f32, f_right: f3
     }
 
     // Store the reconstructed save_* (the F32 getter returns volume = save_volume^(6/10)).
+    // A non-finite save_volume would store Inf and hand it back verbatim while
+    // the engine played the clamped peak above.
     s.save_pan_f = std.math.clamp(save_pan, 0.0, 1.0);
-    s.save_vol_f = std.math.pow(f32, @max(save_volume, 0.0), 6.0 / 10.0);
+    s.save_vol_f = if (std.math.isFinite(save_volume)) std.math.pow(f32, @max(save_volume, 0.0), 6.0 / 10.0) else if (std.math.isNan(peak)) 0.0 else std.math.clamp(peak, 0.0, 1.0);
     s.original_pan = @intFromFloat(std.math.clamp(s.save_pan_f, 0.0, 1.0) * 127.0);
     s.original_volume = @intFromFloat(std.math.clamp(s.save_vol_f, 0.0, 1.0) * 127.0);
     s.v51_fb_pan = std.math.clamp(save_fb_pan, 0.0, 1.0);

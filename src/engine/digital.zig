@@ -428,13 +428,22 @@ pub const CompressorNode = extern struct {
         // compiler cannot hoist across the writes to `out` (which may alias the
         // node), so every frame paid a dependent load on the audio thread.
         var env: f32 = self.env;
+        // A poisoned envelope from an earlier block would multiply every
+        // later frame by NaN for the life of the bus: restart at unity.
+        if (!std.math.isFinite(env) or env <= 0) env = 1.0;
         var f: usize = 0;
         while (f < n) : (f += 1) {
             const l = in[f * 2];
             const r = in[f * 2 + 1];
             const peak = @max(@abs(l), @abs(r));
             var target: f32 = 1.0;
-            if (peak > threshold) target = (threshold + (peak - threshold) / ratio) / peak;
+            // A non-finite peak (Inf from a crafted stream) made the target
+            // Inf/Inf = NaN, and one NaN step pinned env at NaN forever after.
+            // A NaN sample already fails `peak > threshold`, so only Inf needs
+            // the guard: treat it as the loudest finite peak instead.
+            if (peak > threshold) {
+                target = if (std.math.isInf(peak)) 1.0 / ratio else (threshold + (peak - threshold) / ratio) / peak;
+            }
             const coef: f32 = if (target < env) attack else release;
             env += (target - env) * coef;
             out[f * 2] = l * env;
@@ -2201,7 +2210,11 @@ pub const Sample = struct {
             save_pan = 1.0;
             save_volume = right;
         }
-        self.v51_levels = .{ left, right, left, right, save_volume, save_volume };
+        const center_level: f32 = if (std.math.isFinite(save_volume)) save_volume else blk: {
+            const p = @max(left, right);
+            break :blk if (std.math.isNan(p)) 0.0 else std.math.clamp(p, 0.0, 1.0);
+        };
+        self.v51_levels = .{ left, right, left, right, center_level, center_level };
         self.v51_fb_pan = 0.5;
         // NaN fails safe (silence, centre): clamp() maps NaN to the upper bound
         // (@min/@max skip NaN), i.e. garbage input -> full volume. Same guard
@@ -2219,8 +2232,11 @@ pub const Sample = struct {
             self.setPan(@intFromFloat((if (std.math.isNan(balance)) 0.5 else std.math.clamp(balance, 0.0, 1.0)) * 127.0));
         }
         // setVolume/setPan clobbered save_*; overwrite with the exact reconstruction.
+        // A non-finite save_volume (an Inf level) would store Inf here and the
+        // float getter would hand it back verbatim while the engine played the
+        // clamped peak: fall back to that clamped peak, as setVolumePanF does.
         self.save_pan_f = std.math.clamp(save_pan, 0.0, 1.0);
-        self.save_vol_f = std.math.pow(f32, @max(save_volume, 0.0), 6.0 / 10.0);
+        self.save_vol_f = if (std.math.isFinite(save_volume)) std.math.pow(f32, @max(save_volume, 0.0), 6.0 / 10.0) else vol;
         // The 0..127 getters read original_*; the float getters read save_*.
         // Both views of one setting must move together, as the 5.1 twin does.
         self.original_pan = @intFromFloat(std.math.clamp(self.save_pan_f, 0.0, 1.0) * 127.0);

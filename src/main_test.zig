@@ -7806,6 +7806,46 @@ test "v9 bus compressor installs and reduces peaks" {
     try testing.expect(out_buf[0] < 0.9); // output attenuated
 }
 
+test "compressor survives an infinite peak" {
+    // One Inf frame used to make the target Inf/Inf = NaN and pin the
+    // envelope at NaN for the life of the bus.
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const bus = api_v9.AIL_allocate_bus(drv) orelse return error.NoBus;
+    const mb: *openmiles.MixBus = @ptrCast(@alignCast(bus));
+    try testing.expectEqual(@as(i32, 1), api_v9.AIL_install_bus_compressor(drv, 0, 0, -1));
+    const node = mb.compressor.?;
+    var in_buf: [64]f32 = @splat(std.math.inf(f32));
+    var out_buf: [64]f32 = @splat(0);
+    var ip: [*c]const f32 = &in_buf;
+    var op: [*c]f32 = &out_buf;
+    var inc: u32 = 32;
+    var outc: u32 = 32;
+    openmiles.CompressorNode.process(@ptrCast(node), &ip, &inc, &op, &outc);
+    try testing.expect(std.math.isFinite(node.env));
+    // And the next clean block still comes out finite.
+    var in2: [64]f32 = @splat(0.9);
+    var out2: [64]f32 = @splat(0);
+    ip = &in2;
+    op = &out2;
+    openmiles.CompressorNode.process(@ptrCast(node), &ip, &inc, &op, &outc);
+    try testing.expect(std.math.isFinite(out2[0]));
+}
+
+test "infinite volume levels store a finite float volume" {
+    const s = try loadedSample(testing.allocator, 64, 1, 8000);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+
+    s.setVolumeLevels(1.0, std.math.inf(f32));
+    var vol: f32 = 0;
+    var pan: f32 = 0;
+    api_v7.AIL_sample_volume_pan(s, &vol, &pan);
+    try testing.expect(std.math.isFinite(vol));
+    try testing.expectEqual(@as(i32, 127), dg.AIL_sample_volume(s));
+}
+
 var mix_cb_hits: u32 = 0;
 fn testMixCb(_: ?*openmiles.DigitalDriver) callconv(.winapi) void {
     mix_cb_hits += 1;
