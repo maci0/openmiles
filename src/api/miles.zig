@@ -288,10 +288,19 @@ pub fn MilesStartSoundInstance(bank: ?*anyopaque, sound_name: ?[*:0]const u8, lo
 pub fn MilesStopSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.winapi) u64 {
     ev.stateLock();
     defer ev.stateUnlock();
+    // The query may alias memory this call frees: the documented
+    // enumerate-then-stop pattern passes the enumerated instance's
+    // UsedSound (its owned sound_name) as the label query, and destroying
+    // that instance zeroes the buffer the next matchFilter reads, so every
+    // later instance matches an empty query and is stopped too. Snapshot
+    // the query before destroying anything that could own it.
+    const owned: ?[:0]u8 = if (labels) |l| (openmiles.global_allocator.dupeSentinel(u8, std.mem.span(l), 0) catch null) else null;
+    defer if (owned) |q| openmiles.global_allocator.free(q);
+    const query: ?[*:0]const u8 = if (owned) |q| q.ptr else labels;
     var n: u64 = 0;
     var i: usize = 0;
     while (i < ev.g_instances.items.len) {
-        if (ev.matchFilter(ev.g_instances.items[i], labels, filter)) {
+        if (ev.matchFilter(ev.g_instances.items[i], query, filter)) {
             ev.destroyInstance(ev.g_instances.swapRemove(i));
             n += 1;
         } else i += 1;
@@ -544,11 +553,12 @@ pub fn MilesSetEventErrorCallback(callback: ?*anyopaque) callconv(.winapi) void 
 pub fn MilesEventSetAuditionFunctions(functions: ?*const anyopaque) callconv(.c) void {
     _ = functions;
 }
+var stored_bank_functions: ?*const anyopaque = null;
 pub fn MilesGetBankFunctions() callconv(.winapi) ?*const anyopaque {
-    return null;
+    return stored_bank_functions;
 }
 pub fn MilesSetBankFunctions(functions: ?*const anyopaque) callconv(.winapi) void {
-    _ = functions;
+    stored_bank_functions = functions;
 }
 pub fn MilesUseTelemetry(context: ?*anyopaque) callconv(.winapi) void {
     _ = context;

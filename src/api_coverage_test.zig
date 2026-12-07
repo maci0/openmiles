@@ -1025,7 +1025,13 @@ test "coverage: rib.zig exports" {
     _ = rib.RIB_find_files_provider("ASI codec", "x", "x", ".", "x");
     rib.RIB_register_interface(np, "x", 0, sc());
     rib.RIB_unregister_interface(np, "x", 0, sc());
+    // RIB_error reports the shared last-error buffer: empty reads "No error",
+    // a recorded failure reads back its text rather than masking it.
+    openmiles.clearLastError();
     try testing.expectEqualStrings("No error", std.mem.span(rib.RIB_error()));
+    openmiles.setLastError("om_rib_err_probe");
+    try testing.expectEqualStrings("om_rib_err_probe", std.mem.span(rib.RIB_error()));
+    openmiles.clearLastError();
     // find_* resolves purely by interface name (findFirstProvider): the
     // startup provider registers "ASI codec" as soon as any earlier test in
     // this binary opens a driver, so the answer is order-dependent. Pin the

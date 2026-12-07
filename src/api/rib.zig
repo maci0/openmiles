@@ -585,7 +585,13 @@ pub fn AIL_ASI_provider_attribute(provider_opt: ?*Provider, name: [*:0]const u8)
     return null;
 }
 pub fn RIB_error() callconv(.c) [*:0]const u8 {
-    return "No error";
+    // The RIB failures above record their text in the shared last-error
+    // buffer (see RIB_load_provider_library); this getter must report it,
+    // not a constant "No error" that masks a failed load. An empty buffer
+    // (no failure recorded, or cleared) reads as "No error", matching the
+    // value callers were written against before any failure was recorded.
+    if (openmiles.last_error_buf[0] == 0) return "No error";
+    return @ptrCast(&openmiles.last_error_buf);
 }
 pub fn RIB_find_file_provider(name: [*:0]const u8, property: [*:0]const u8, filename: [*:0]const u8) callconv(.c) ?*Provider {
     log("RIB_find_file_provider(name='{s}', property='{s}', filename='{s}')\n", .{ std.mem.span(name), std.mem.span(property), std.mem.span(filename) });
