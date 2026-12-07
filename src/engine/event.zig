@@ -185,7 +185,10 @@ pub const EventConstruct = struct {
     failed: bool = false,
 
     pub fn create(allocator: std.mem.Allocator) ?*EventConstruct {
-        const self = allocator.create(EventConstruct) catch return null;
+        const self = allocator.create(EventConstruct) catch |err| {
+            log("EventConstruct.create: cannot allocate the event builder ({any})\n", .{err});
+            return null;
+        };
         self.* = .{ .allocator = allocator };
         self.printType(.version);
         self.print(";{d};", .{CURRENT_EVENT_VERSION});

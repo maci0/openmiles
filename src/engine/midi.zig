@@ -305,7 +305,10 @@ pub const MidiDriver = struct {
     /// a repeated load of one file is matched on.
     pub fn soundfontFromFilename(self: *const MidiDriver, filename: []const u8) ?*tsf.tsf {
         if (self.soundfont_path == null) return null;
-        const resolved = fs_compat.dupeResolvedPathZ(self.allocator, filename) catch return null;
+        const resolved = fs_compat.dupeResolvedPathZ(self.allocator, filename) catch |err| {
+            log("MidiDriver.soundfontFromFilename: cannot copy '{s}' ({any}); the loaded bank is not matched by name\n", .{ filename, err });
+            return null;
+        };
         defer self.allocator.free(resolved);
         return self.soundfontFromPath(resolved);
     }

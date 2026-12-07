@@ -34,9 +34,10 @@ fn loadQuickSample(d: *DigitalDriver, filename: [*:0]const u8) ?*Sample {
     const s = newQuickSample(d, "Failed to allocate sample for quick load") orelse return null;
     if (openmiles.currentFileCallbacks() != null) {
         if (openmiles.fileCallbackReadAll(d.allocator, filename)) |b| {
-            s.loadFromOwnedMemory(b) catch {
+            s.loadFromOwnedMemory(b) catch |err| {
                 d.allocator.free(b);
-                openmiles.setLastError("Failed to load quick sample from memory");
+                log("AIL_quick_load: decoding '{s}' failed ({any})\n", .{ filename, err });
+                openmiles.setLastErrorFmt("AIL_quick_load: cannot decode '{s}' ({any})", .{ filename, err });
                 s.deinit();
                 return null;
             };
@@ -46,14 +47,15 @@ fn loadQuickSample(d: *DigitalDriver, filename: [*:0]const u8) ?*Sample {
             // failed load, not a hint to read a different file off disk: falling
             // through loaded an unrelated same-named file, or reported a disk
             // failure for an asset the VFS never had.
-            log("AIL_quick_load: callback read failed ({any})\n", .{err});
-            openmiles.setLastError("Failed to load quick sample file");
+            log("AIL_quick_load: callback read of '{s}' failed ({any})\n", .{ filename, err });
+            openmiles.setLastErrorFmt("AIL_quick_load: callback cannot read '{s}' ({any})", .{ filename, err });
             s.deinit();
             return null;
         }
     }
-    s.loadFromFile(std.mem.span(filename)) catch {
-        openmiles.setLastError("Failed to load quick sample file");
+    s.loadFromFile(std.mem.span(filename)) catch |err| {
+        log("AIL_quick_load: reading '{s}' failed ({any})\n", .{ filename, err });
+        openmiles.setLastErrorFmt("AIL_quick_load: cannot read '{s}' ({any})", .{ filename, err });
         s.deinit();
         return null;
     };
@@ -78,16 +80,18 @@ pub fn AIL_quick_load_mem(data: *anyopaque, size: u32) callconv(.winapi) ?*Sampl
     if (size == 0) {
         // No length given: fall back to header/bounded detection, which has
         // no image to copy from.
-        s.load(data, -1) catch {
-            openmiles.setLastError("Failed to load quick sample from memory");
+        s.load(data, -1) catch |err| {
+            log("AIL_quick_load_mem: decoding {d} bytes failed ({any})\n", .{ size, err });
+            openmiles.setLastErrorFmt("AIL_quick_load_mem: cannot decode {d} bytes ({any})", .{ size, err });
             s.deinit();
             return null;
         };
     } else {
         const raw: [*]const u8 = @ptrCast(@alignCast(data));
         const bytes = raw[0..@min(size, @as(u32, std.math.maxInt(i32)))];
-        s.loadFromMemory(bytes, true) catch {
-            openmiles.setLastError("Failed to load quick sample from memory");
+        s.loadFromMemory(bytes, true) catch |err| {
+            log("AIL_quick_load_mem: decoding {d} bytes failed ({any})\n", .{ bytes.len, err });
+            openmiles.setLastErrorFmt("AIL_quick_load_mem: cannot decode {d} bytes ({any})", .{ bytes.len, err });
             s.deinit();
             return null;
         };
@@ -121,8 +125,9 @@ pub fn AIL_quick_copy(s_opt: ?*Sample) callconv(.winapi) ?*Sample {
         new_s.deinit();
         return null;
     };
-    new_s.loadFromMemory(buf, true) catch {
-        openmiles.setLastError("Failed to copy sample data");
+    new_s.loadFromMemory(buf, true) catch |err| {
+        log("AIL_quick_copy: decoding {d} bytes failed ({any})\n", .{ buf.len, err });
+        openmiles.setLastErrorFmt("AIL_quick_copy: cannot copy {d} bytes ({any})", .{ buf.len, err });
         new_s.deinit();
         return null;
     };
@@ -223,11 +228,13 @@ pub fn AIL_quick_load_and_play(filename: [*:0]const u8, loop_count: i32, start_p
             openmiles.setLastError("Failed to allocate sample for quick load and play");
             return null;
         };
+        var load_err: ?anyerror = null;
         loaded: {
             if (openmiles.currentFileCallbacks() != null) {
                 if (openmiles.fileCallbackReadAll(d.allocator, filename)) |b| {
-                    s.loadFromOwnedMemory(b) catch {
+                    s.loadFromOwnedMemory(b) catch |err| {
                         d.allocator.free(b);
+                        load_err = err;
                         break :loaded;
                     };
                     s.setLoopCount(loop_count);
@@ -238,15 +245,24 @@ pub fn AIL_quick_load_and_play(filename: [*:0]const u8, loop_count: i32, start_p
                     // filesystem, so a read it could not serve fails the load
                     // rather than reaching for a same-named file on disk.
                     log("AIL_quick_load_and_play: callback read failed ({any})\n", .{err});
+                    load_err = err;
                     break :loaded;
                 }
             }
-            s.loadFromFile(std.mem.span(filename)) catch break :loaded;
+            s.loadFromFile(std.mem.span(filename)) catch |err| {
+                load_err = err;
+                break :loaded;
+            };
             s.setLoopCount(loop_count);
             if (start_paused == 0) s.start();
             return s;
         }
-        openmiles.setLastError("Failed to load quick sample file");
+        if (load_err) |err| {
+            log("AIL_quick_load_and_play: loading '{s}' failed ({any})\n", .{ filename, err });
+            openmiles.setLastErrorFmt("AIL_quick_load_and_play: cannot load '{s}' ({any})", .{ filename, err });
+        } else {
+            openmiles.setLastError("Failed to load quick sample file");
+        }
         s.deinit();
         return null;
     }

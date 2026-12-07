@@ -72,7 +72,10 @@ fn registryAdd(bank: *Bank) ?*Bank {
     // saw. registryReserve stays as the early failure (it keeps a doomed load
     // from building metadata at all), but the append that publishes the bank
     // has to be able to report its own failure.
-    g_registry.append(registry_alloc, bank) catch return null;
+    g_registry.append(registry_alloc, bank) catch |err| {
+        root.log("soundbank: cannot register bank '{s}' ({any}); the load fails rather than hold an untracked bank\n", .{ bank.source_path, err });
+        return null;
+    };
     return bank;
 }
 /// The live bank whose resolved source path is `source_path`, or null. The
@@ -375,7 +378,10 @@ pub const Bank = struct {
     fn indexGet(self: *const Bank, ix: *const NameIndex, target: []const u8) IndexHit {
         var buf: [128]u8 = undefined;
         if (target.len > buf.len) {
-            const heap = self.allocator.alloc(u8, target.len) catch return .unavailable;
+            const heap = self.allocator.alloc(u8, target.len) catch |err| {
+                root.log("soundbank: cannot copy lookup name '{s}' ({any}); the entry reads as unavailable\n", .{ target, err });
+                return .unavailable;
+            };
             defer self.allocator.free(heap);
             for (target, 0..) |c, i| heap[i] = std.ascii.toLower(c);
             return if (ix.map.get(heap)) |e| .{ .entry = e } else .absent;
@@ -409,7 +415,9 @@ pub const Bank = struct {
         // a header count far past the end of the file cannot ask for a table
         // sized by a number no entry will ever occupy.
         const capacity_hint: u32 = @intCast(@min(@as(usize, count), self.meta.len / asset_entry_size));
-        idx.map.ensureTotalCapacity(self.allocator, capacity_hint) catch {};
+        idx.map.ensureTotalCapacity(self.allocator, capacity_hint) catch |err| {
+            root.log("soundbank: reserving {d} index slots for '{s}' failed ({any}); the index grows on demand\n", .{ capacity_hint, self.filename, err });
+        };
         var i: u32 = 0;
         while (i < count) : (i += 1) {
             const nm = self.entryNameAt(which, i) orelse continue;

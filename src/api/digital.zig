@@ -725,7 +725,9 @@ fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm {
     _ = openmiles.ma.ma_decoder_get_length_in_pcm_frames(&decoder, &length_frames);
     if (length_frames > 0) {
         const hint: u64 = @min(length_frames *| @as(u64, channels), std.math.maxInt(usize));
-        list.ensureTotalCapacity(allocator, @intCast(hint)) catch {};
+        list.ensureTotalCapacity(allocator, @intCast(hint)) catch |err| {
+            log("decodeWavToPcm: reserving {d} samples failed ({any}); the decode grows on demand\n", .{ hint, err });
+        };
     }
 
     // Heap scratch (16-byte aligned) — avoids the stack-layout-dependent
@@ -762,7 +764,10 @@ fn decodeAdpcmSource(info: *const AILSOUNDINFO) ?MixSrc {
     const adpcm: []const u8 = @as([*]const u8, @ptrCast(@alignCast(info.data_ptr.?)))[0..info.data_len];
     const ch: u16 = @intCast(@max(1, @min(2, info.channels)));
     const block_size: u32 = if (info.block_size > 4 * @as(u32, ch)) info.block_size else 512;
-    const wav = openmiles.wrapAdpcmInWav(openmiles.global_allocator, adpcm, block_size, ch, info.rate, info.samples) catch return null;
+    const wav = openmiles.wrapAdpcmInWav(openmiles.global_allocator, adpcm, block_size, ch, info.rate, info.samples) catch |err| {
+        log("decodeAdpcmSource: wrapping {d} ADPCM bytes failed ({any}); that source is omitted from this mix\n", .{ adpcm.len, err });
+        return null;
+    };
     defer openmiles.global_allocator.free(wav);
     const pcm = decodeWavToPcm(openmiles.global_allocator, wav) catch |err| {
         log("decodeAdpcmSource: {d} byte ADPCM image failed to decode ({any})\n", .{ wav.len, err });
@@ -1088,11 +1093,18 @@ pub fn AIL_WAV_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32, r
         return 0;
     };
     defer file.close(io);
-    file.writeStreamingAll(io, wav) catch |err| {
+    // Through fs_compat.writeAll like AIL_file_write, so an injected short
+    // write is reported here too instead of a truncated WAV returning 1.
+    const written = openmiles.fs_compat.writeAll(io, file, out_path, wav) catch |err| {
         log("AIL_WAV_file_write: writing {d} bytes to '{s}' failed ({any})\n", .{ wav.len, out_path, err });
         openmiles.setFileErrorFmt("AIL_WAV_file_write: write of {d} bytes to '{s}' failed", .{ wav.len, out_path });
         return 0;
     };
+    if (written != wav.len) {
+        log("AIL_WAV_file_write: wrote {d} of {d} bytes to '{s}'\n", .{ written, wav.len, out_path });
+        openmiles.setFileErrorFmt("AIL_WAV_file_write: write of {d} bytes to '{s}' failed", .{ wav.len, out_path });
+        return 0;
+    }
     return 1;
 }
 /// Hand a freshly built WAV to the caller as a malloc'd buffer (free with

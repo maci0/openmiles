@@ -166,7 +166,12 @@ const NameKey = struct {
         }
         // Too long to probe from the stack. A failed copy leaves the key empty,
         // so the name reads as absent: the same direction a failed insert takes.
-        const dup = root.global_allocator.alloc(u8, name.len) catch return;
+        // Say so: a name that reads absent on OOM is otherwise a name that was
+        // never registered, and the probe that misses says nothing either way.
+        const dup = root.global_allocator.alloc(u8, name.len) catch |err| {
+            root.log("MilesEvents: cannot copy the probe key for a {d}-byte name ({any}); it reads as absent\n", .{ name.len, err });
+            return;
+        };
         for (name, 0..) |c, i| dup[i] = std.ascii.toLower(c);
         self.heap = dup;
         self.key = dup;
@@ -179,7 +184,10 @@ const NameKey = struct {
 
 /// An owned lowercased copy of `name`, for a registry key.
 fn lowerDupe(name: []const u8) ?[]u8 {
-    const dup = root.global_allocator.alloc(u8, name.len) catch return null;
+    const dup = root.global_allocator.alloc(u8, name.len) catch |err| {
+        root.log("MilesEvents: cannot copy registry key '{s}' ({any}); the entry is not stored\n", .{ name, err });
+        return null;
+    };
     for (name, 0..) |c, i| dup[i] = std.ascii.toLower(c);
     return dup;
 }
@@ -193,7 +201,10 @@ fn cacheAdd(name: []const u8) void {
     defer probe.deinit();
     if (g_cached.contains(probe.key)) return;
     const key = lowerDupe(name) orelse return;
-    g_cached.put(root.global_allocator, key, {}) catch root.global_allocator.free(key);
+    g_cached.put(root.global_allocator, key, {}) catch |err| {
+        root.log("MilesEvents: cannot cache name '{s}' ({any}); it is not cached\n", .{ name, err });
+        root.global_allocator.free(key);
+    };
 }
 fn cacheRemove(name: []const u8) void {
     var probe: NameKey = undefined;
@@ -224,8 +235,14 @@ fn persistAdd(name: []const u8) void {
     for (g_persists.items) |n| {
         if (std.ascii.eqlIgnoreCase(n, name)) return;
     }
-    const dup = root.global_allocator.dupeSentinel(u8, name, 0) catch return;
-    g_persists.append(root.global_allocator, dup) catch root.global_allocator.free(dup);
+    const dup = root.global_allocator.dupeSentinel(u8, name, 0) catch |err| {
+        root.log("MilesEvents: cannot copy persist name '{s}' ({any}); the persist is not recorded\n", .{ name, err });
+        return;
+    };
+    g_persists.append(root.global_allocator, dup) catch |err| {
+        root.log("MilesEvents: cannot record persist '{s}' ({any}); the persist is not recorded\n", .{ name, err });
+        root.global_allocator.free(dup);
+    };
 }
 pub fn persistClear() void {
     for (g_persists.items) |n| root.global_allocator.free(n);
@@ -334,7 +351,9 @@ fn evictOldestWithLabel(label: []const u8, lim: u32) void {
     // larger whenever any instance carries a different label.
     var matches: std.ArrayListUnmanaged(*SoundInstance) = .empty;
     defer matches.deinit(root.global_allocator);
-    matches.ensureTotalCapacity(root.global_allocator, matched) catch {};
+    matches.ensureTotalCapacity(root.global_allocator, matched) catch |err| {
+        root.log("MilesEvents: reserving {d} matches for label '{s}' failed ({any}); the gather grows on demand\n", .{ matched, label, err });
+    };
     for (g_instances.items) |inst| {
         if (!instanceHasLabel(inst, label)) continue;
         // A scan that cannot finish leaves the cap unenforced and the new sound
@@ -449,12 +468,20 @@ pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []c
     const cut = std.mem.indexOfScalar(u8, soundname_full, ':') orelse soundname_full.len;
     const sound = soundname_full[0..cut];
     const dur: u32 = root.soundbank.containerSoundDurationMs(sound) orelse 0;
-    const name = root.global_allocator.dupeSentinel(u8, sound, 0) catch return 0;
-    const labels = root.global_allocator.dupeSentinel(u8, labels_in, 0) catch {
+    const name = root.global_allocator.dupeSentinel(u8, sound, 0) catch |err| {
+        root.log("MilesEvents: cannot copy sound name '{s}' ({any}); the instance is not created\n", .{ sound, err });
+        root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
+        return 0;
+    };
+    const labels = root.global_allocator.dupeSentinel(u8, labels_in, 0) catch |err| {
+        root.log("MilesEvents: cannot copy labels for '{s}' ({any}); the instance is not created\n", .{ sound, err });
+        root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
         root.global_allocator.free(name);
         return 0;
     };
-    const inst = root.global_allocator.create(SoundInstance) catch {
+    const inst = root.global_allocator.create(SoundInstance) catch |err| {
+        root.log("MilesEvents: cannot allocate an instance for '{s}' ({any}); the instance is not created\n", .{ sound, err });
+        root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
         root.global_allocator.free(name);
         root.global_allocator.free(labels);
         return 0;
@@ -470,7 +497,9 @@ pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []c
         .user_buffer = user_buffer,
         .user_buffer_len = ubl,
     };
-    g_instances.append(root.global_allocator, inst) catch {
+    g_instances.append(root.global_allocator, inst) catch |err| {
+        root.log("MilesEvents: cannot track instance for '{s}' ({any}); the instance is not created\n", .{ sound, err });
+        root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
         destroyInstance(inst);
         return 0;
     };
@@ -588,7 +617,11 @@ pub fn setVar(sys: *EventSystem, name: [*:0]const u8, is_float: bool, ival: i32,
     // Not a name already in the table (the case-blind probe above would have
     // found it), so the key is a copy the table owns.
     const key = lowerDupe(probe.key) orelse return;
-    sys.vars.put(root.global_allocator, key, value) catch root.global_allocator.free(key);
+    sys.vars.put(root.global_allocator, key, value) catch |err| {
+        root.log("MilesEvents: cannot store variable '{s}' ({any}); the variable is not set\n", .{ name, err });
+        root.setLastErrorFmt("MilesEvents: cannot store variable '{s}' ({any})", .{ name, err });
+        root.global_allocator.free(key);
+    };
 }
 
 pub fn getVar(ctx: usize, name: [*:0]const u8, is_float: bool, out: *anyopaque) i32 {

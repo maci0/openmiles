@@ -391,7 +391,9 @@ fn evntDataToSmf(allocator: std.mem.Allocator, evnt: []const u8) ![]u8 {
     // Pre-allocate: each event contributes ~4-8 bytes (VLQ delta + data), plus
     // header/footer. A reserve that fails is not an error: the appends below
     // grow the list on demand, and this is a size hint, not a requirement.
-    track.ensureTotalCapacity(allocator, events.items.len *| 6 +| 11) catch {};
+    track.ensureTotalCapacity(allocator, events.items.len *| 6 +| 11) catch |err| {
+        std.debug.print("xmidi: reserving {d} track bytes failed ({any}); the track grows on demand\n", .{ events.items.len *| 6 +| 11, err });
+    };
 
     // XMIDI uses 120 ticks/second.  With PPQ=120, tempo must be 60 BPM = 1 000 000 µs/beat
     // so that 1 SMF tick = 1 000 000/120 µs = 8 333 µs = 1/120 second.

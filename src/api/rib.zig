@@ -735,7 +735,9 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
     _ = openmiles.ma.ma_decoder_get_length_in_pcm_frames(&decoder, &length_frames);
     if (length_frames > 0) {
         const hint: u64 = @min(length_frames *| @as(u64, pcm_bytes_per_frame), std.math.maxInt(usize));
-        all_pcm.ensureTotalCapacity(openmiles.global_allocator, @intCast(hint)) catch {};
+        all_pcm.ensureTotalCapacity(openmiles.global_allocator, @intCast(hint)) catch |err| {
+            log("AIL_decompress_ASI: reserving {d} bytes failed ({any}); the decode grows on demand\n", .{ hint, err });
+        };
     }
     // Heap scratch (16-byte aligned): a stack buffer trips a layout-dependent
     // misaligned ma_int16 write inside miniaudio's decoder under the UBSan build.

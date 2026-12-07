@@ -3646,6 +3646,25 @@ test "AIL_WAV_file_write interprets the DIG_F format code (not a bit depth)" {
     }
 }
 
+test "AIL_WAV_file_write reports a short write instead of a truncated file" {
+    const data: [64]u8 = @splat(0);
+    const path = "om_wavshort_test.wav";
+    defer std.Io.Dir.cwd().deleteFile(openmiles.io, path) catch {};
+    const Faults = struct {
+        fn truncate(p: []const u8) ?usize {
+            if (!std.mem.endsWith(u8, p, "om_wavshort_test.wav")) return null;
+            return 4;
+        }
+    };
+    const fault: openmiles.fs_compat.Fault = .{ .truncate_write = Faults.truncate };
+    defer openmiles.fs_compat.fault = null;
+    openmiles.fs_compat.fault = &fault;
+    // A partial WAV on disk must not read as success: the caller told it
+    // succeeded would read the truncated image back as a complete file.
+    try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write(path, @ptrCast(@constCast(&data)), data.len, 22050, 3));
+    try testing.expect(api_file.AIL_file_error()[0] != 0);
+}
+
 test "AIL_WAV_info handles WAVEFORMATEXTENSIBLE PCM (format->1, channel_mask, reject non-PCM)" {
     // fmt chunk = 40 bytes (WAVEFORMATEXTENSIBLE), data = 16 bytes (stereo 16-bit).
     const mk = struct {
