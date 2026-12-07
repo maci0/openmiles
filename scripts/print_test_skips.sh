@@ -1,0 +1,110 @@
+#!/bin/sh
+# Print one line per test the unfiltered `zig build test` run will skip in
+# this configuration, and nothing else. `make test`, `make sanitize` and the
+# CI Run Tests step call this before the run so a green gate states which
+# tests it did not run instead of leaving the reader to infer them from the
+# summary's "N skipped" count, which names none of them.
+#
+# A test skips itself with error.SkipZigTest when a precondition its body
+# needs does not hold. Every such test under src/ is listed here with the
+# condition that holds in this configuration:
+#
+#   * DLS unload C-ABI variants free a loaded soundfont
+#       (src/main_test.zig) - skips when the gitignored fixture
+#       test_media/test.sf2 is absent, which is every CI checkout.
+#   * Miles 6 sample volume is linear ... / Miles 6 master volume ... /
+#     Miles 6 pan ... (src/main_test.zig) - each skips when
+#     openmiles.mss_version >= 65. The default build pins mss-version 9
+#     (packed 90, see build.zig), so all three skip unless the caller
+#     passes -Dmss-version=6.0 or 6.1. Their bodies measure the 6.0/6.1
+#     curves, which 6.5 and later do not have; they run nowhere in the
+#     default gate by design, and this line is the only place the gate
+#     says so.
+#   * AIL_open_stream reads a RIFF file at an open handle's position
+#     (Windows) (src/main_test.zig) - skips unless the test target OS is
+#     Windows. On the Windows CI leg it runs; elsewhere it is named here.
+#   * In src/utils/dynlib.zig the engine test binary skips:
+#       - "a program header table whose end overflows u64 is rejected"
+#         when phoff is narrower than 64 bits (a 32-bit test target);
+#       - "a relative relocation rebases the slot against the load base",
+#         "a relocation of another type leaves the slot alone" and
+#         "a slot at a misaligned or out-of-image offset is rejected"
+#         when the test target CPU has no named RELATIVE relocation
+#         (relative_reloc_type is null: anything but x86_64, aarch64,
+#         riscv64 or powerpc64);
+#       - "fuzz: a crafted ELF image is refused or repaired inside its
+#         own bytes" and "fuzz: a second pass over a crafted image
+#         settles where the first one did" unless the test target OS is
+#         Linux.
+#     The test target is the user target, except that a glibc Linux host
+#     resolves the test binaries to musl on the host CPU (build.zig's
+#     test_target), so the host uname below is the test target except
+#     that a *-linux-gnu machine still reports x86_64/aarch64/riscv64/
+#     powerpc64 CPUs to the same RELATIVE outcome. A CPU outside the
+#     four named above, or a runner whose uname -m spells it otherwise,
+#     reads as "no named RELATIVE relocation" here, which is the
+#     conservative direction: it names a skip that may not fire rather
+#     than hiding one that does.
+#
+# The mss-version this script assumes is the build.zig default ("9").
+# `make test` and `make sanitize` never pass -Dmss-version, so the
+# assumption holds for every caller of this script today; a caller that
+# adds the flag must update the Miles 6 lines. Keep this list in step
+# with the SkipZigTest sites under src/: a new conditional skip that is
+# not named here goes back to showing only as a count.
+
+set -eu
+
+if [ ! -f test_media/test.sf2 ]; then
+  echo "note: 'DLS unload C-ABI variants free a loaded soundfont' skipped: no test_media/test.sf2 (gitignored fixture, provide your own)"
+fi
+
+# Default mss-version is 9 (packed 90 >= 65): the three Miles 6.0/6.1
+# measurements skip in every default-config gate run.
+echo "note: 'Miles 6 sample volume is linear: 64 is -6 dB, 32 is -12 dB (6.0i, measured)' skipped: mss_version >= 65 in the default build (runs only with -Dmss-version=6.0 or 6.1)"
+printf '%s\n' "note: 'Miles 6 master volume combines with a sample's in integers (6.0i, measured)' skipped: mss_version >= 65 in the default build (runs only with -Dmss-version=6.0 or 6.1)"
+echo "note: 'Miles 6 pan: the far side is its distance from the edge over 64.5 (6.0i, measured)' skipped: mss_version >= 65 in the default build (runs only with -Dmss-version=6.0 or 6.1)"
+
+host_os=$(uname -s 2>/dev/null || echo unknown)
+# Git Bash / MSYS2 / Cygwin on Windows report MINGW*, MSYS* or CYGWIN*.
+case "$host_os" in
+  MINGW*|MSYS*|CYGWIN*|Windows*)
+    is_windows=1
+    ;;
+  *)
+    is_windows=0
+    ;;
+esac
+
+if [ "$is_windows" -eq 0 ]; then
+printf '%s\n' "note: 'AIL_open_stream reads a RIFF file at an open handle's position (Windows)' skipped: test target OS is not Windows (runs on the Windows CI leg)"
+fi
+
+# Engine-binary skips (src/utils/dynlib.zig).
+case "$host_os" in
+  Linux*)
+    ;;
+  *)
+    echo "note: 'fuzz: a crafted ELF image is refused or repaired inside its own bytes' skipped: test target OS is not Linux"
+    echo "note: 'fuzz: a second pass over a crafted image settles where the first one did' skipped: test target OS is not Linux"
+    ;;
+esac
+
+machine=$(uname -m 2>/dev/null || echo unknown)
+case "$machine" in
+  x86_64|amd64|aarch64|arm64|riscv64|ppc64|powerpc64|ppc64le|powerpc64le)
+    ;;
+  *)
+    echo "note: 'a relative relocation rebases the slot against the load base' skipped: no named RELATIVE relocation for this CPU (x86_64/aarch64/riscv64/powerpc64 only)"
+    echo "note: 'a relocation of another type leaves the slot alone' skipped: no named RELATIVE relocation for this CPU (x86_64/aarch64/riscv64/powerpc64 only)"
+    echo "note: 'a slot at a misaligned or out-of-image offset is rejected' skipped: no named RELATIVE relocation for this CPU (x86_64/aarch64/riscv64/powerpc64 only)"
+    ;;
+esac
+
+case "$machine" in
+  i386|i686|x86|arm|armv7*|armv6*|aarch32|mips|mipsel|riscv32|powerpc|ppc|ppc32|sparc|loongarch32)
+    echo "note: 'a program header table whose end overflows u64 is rejected' skipped: phoff is narrower than 64 bits on a 32-bit test target"
+    ;;
+  *)
+    ;;
+esac
