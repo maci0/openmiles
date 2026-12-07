@@ -1198,15 +1198,9 @@ pub const Sequence = struct {
         var xmidi_jump_budget: u32 = max_xmidi_jumps_per_buffer;
         const buffer: [*]f32 = @ptrCast(@alignCast(pFramesOut.?));
 
-        // tempo_ratio/msPerFrameEffective are recomputed only where their
-        // inputs can change: advanceTempoFade (below) and TML_SET_TEMPO via
-        // applyTempoEvent both write tempo_ratio, and msPerFrame is fixed for
-        // this callback (driver.sample_rate). Hoisting the product and the
-        // clamped ratio out of the event loop keeps every other use verbatim:
-        // the fade reaches the next render chunk in this same callback
-        // because it is refreshed right after each advanceTempoFade call.
-        var effective_ratio = @max(self.tempo_ratio, 0.01);
-        var msPerFrameEffective = msPerFrame * effective_ratio;
+        // Refreshed wherever tempo_ratio can change (advanceTempoFade,
+        // applyTempoEvent); msPerFrame is fixed for this callback.
+        var msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
         while (framesProcessed < frameCount) {
             const framesRemaining = frameCount - framesProcessed;
             if (self.current_msg) |msg| {
@@ -1316,10 +1310,8 @@ pub const Sequence = struct {
                     }
                     if (!xmidi_jumped) self.current_msg = msg.*.next;
                     // TML_SET_TEMPO above rewrites tempo_ratio (applyTempoEvent);
-                    // refresh the hoisted pair so this chunk divides by the new
-                    // ratio, exactly as the per-iteration recompute did.
-                    effective_ratio = @max(self.tempo_ratio, 0.01);
-                    msPerFrameEffective = msPerFrame * effective_ratio;
+                    // refresh the clamped product so this chunk divides by it.
+                    msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
                     continue;
                 }
                 // Account for tempo_ratio: when playing faster, fewer frames elapse per ms of MIDI time.
@@ -1331,34 +1323,24 @@ pub const Sequence = struct {
                 const realMs = @as(f64, @floatFromInt(framesToRender)) * msPerFrame;
                 self.advanceTempoFade(realMs);
                 framesProcessed += framesToRender;
-                // msPerFrameEffective here is still the pre-fade product,
-                // verbatim as before; refresh only after it is spent.
                 self.time_ms += @as(f64, @floatFromInt(framesToRender)) * msPerFrameEffective;
-                effective_ratio = @max(self.tempo_ratio, 0.01);
-                msPerFrameEffective = msPerFrame * effective_ratio;
+                msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
                 self.fireBeatCallbacks();
             } else {
                 tsf.tsf_render_float(soundfont, buffer + (@as(usize, @intCast(framesProcessed)) * 2), @intCast(@as(usize, @intCast(framesRemaining))), 0);
                 const realMsPost = @as(f64, @floatFromInt(framesRemaining)) * msPerFrame;
-                // Verbatim as before: this chunk's time advance multiplies
-                // msPerFrame by the raw (unclamped) ratio *after* the fade
-                // step, not by the clamped effective product, so it is not
-                // folded into msPerFrameEffective. The hoisted pair is then
-                // refreshed for the loop-restart iteration below (rewindToStart
-                // recalcs the ratio), which is then discarded if the sequence
-                // ends -- the same values the next callback would compute.
+                // This chunk advances by the raw (unclamped) ratio after the
+                // fade, not the clamped product above.
                 self.advanceTempoFade(realMsPost);
                 framesProcessed += framesRemaining;
                 self.time_ms += @as(f64, @floatFromInt(framesRemaining)) * msPerFrame * self.tempo_ratio;
-                effective_ratio = @max(self.tempo_ratio, 0.01);
-                msPerFrameEffective = msPerFrame * effective_ratio;
+                msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
                 self.fireBeatCallbacks();
                 if (self.loops_remaining <= 0 or self.loops_remaining > 1) {
                     // Loop restart (infinite when <=0, decrement when >1)
                     if (self.loops_remaining > 1) self.loops_remaining -= 1;
                     self.rewindToStart();
-                    effective_ratio = @max(self.tempo_ratio, 0.01);
-                    msPerFrameEffective = msPerFrame * effective_ratio;
+                    msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
                 } else {
                     self.is_playing.store(false, .release);
                     self.is_done.store(true, .release);

@@ -7655,8 +7655,8 @@ test "v7 master reverb decay/predelay/damping all round-trip" {
     var dmp: f32 = 0;
     api_v7.AIL_digital_master_reverb(drv, 0, &t, &pd, &dmp);
     try testing.expect(@abs(t - 1.5) < 0.001);
-    try testing.expect(@abs(pd - 0.02) < 0.001); // formerly hardcoded to 0
-    try testing.expect(@abs(dmp - 0.7) < 0.001); // formerly hardcoded to 0
+    try testing.expect(@abs(pd - 0.02) < 0.001);
+    try testing.expect(@abs(dmp - 0.7) < 0.001);
 }
 
 test "6.5/6.6 stream volume/reverb/low-pass round-trip" {
