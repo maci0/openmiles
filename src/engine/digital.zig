@@ -800,9 +800,11 @@ pub const DigitalDriver = struct {
         }
         // Clamp to miniaudio's supported ranges; insane values (e.g. a 2-billion
         // channel count from a bogus AIL_quick_startup call) otherwise abort
-        // inside ma_engine_init. MA_MAX_CHANNELS is 254; max standard rate 384k.
-        config.sampleRate = if (frequency == 0) 44100 else @min(frequency, 384000);
-        config.channels = if (channels == 0) 2 else @min(channels, 254);
+        // inside ma_engine_init. The ceilings are miniaudio's own constants, so
+        // a vendored-header bump moves them with the library instead of leaving
+        // literals behind.
+        config.sampleRate = if (frequency == 0) 44100 else @min(frequency, @as(u32, @intCast(ma.ma_standard_sample_rate_max)));
+        config.channels = if (channels == 0) 2 else @min(channels, @as(u32, @intCast(ma.MA_MAX_CHANNELS)));
         // Each sound is resampled to the mix rate on its own, by the resampler
         // miniaudio also uses for pitch and Doppler. miniaudio switches that
         // one's low-pass filter off (lpfOrder 0, ma_engine_config_init), so

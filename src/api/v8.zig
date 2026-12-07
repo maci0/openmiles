@@ -965,11 +965,12 @@ pub fn AIL_set_sample_51_volume_pan(s_opt: ?*Sample, volume: f32, pan: f32, fb_p
     s.v51_levels[4] = sv * cl; // center
     s.v51_levels[5] = sv * sl; // sub
 }
-// SDK: AIL_API_set_sample_buffer_count -- rejects n_buffers outside [2,8]
-// (returns 0), otherwise sets the ring count and returns 1.
+// SDK: AIL_API_set_sample_buffer_count -- rejects n_buffers outside the
+// transport's [min_slots, max_slots] range (returns 0), otherwise sets the
+// ring count and returns 1.
 pub fn AIL_set_sample_buffer_count(s_opt: ?*Sample, n_buffers: i32) callconv(.winapi) i32 {
     const s = s_opt orelse return 0;
-    if (n_buffers < 2 or n_buffers > 8) return 0;
+    if (n_buffers < openmiles.StreamSource.min_slots or n_buffers > openmiles.StreamSource.max_slots) return 0;
     s.n_buffers = n_buffers;
     // Keep an already-streaming transport in sync so its slots and the
     // configured ring can never disagree. Through the setter: the audio thread

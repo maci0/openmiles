@@ -10,9 +10,10 @@ pub const streaming_sentinel_size: usize = 16 * 1024 * 1024;
 
 /// Largest extent these pointer-based sniffers may report from header-declared
 /// sizes. The API carries no true buffer length, so a lying RIFF/FORM body size
-/// would otherwise drive reads up to ~4 GiB past the caller's buffer. Matches
-/// readWholeFile's 256 MiB load cap: no legitimate image can be larger.
-pub const max_declared_image_size: usize = 256 * 1024 * 1024;
+/// would otherwise drive reads up to ~4 GiB past the caller's buffer. The same
+/// bound as `root.max_file_load_bytes`, taken from it so the two cannot drift:
+/// no legitimate image can be larger than what a load path will read.
+pub const max_declared_image_size: usize = @intCast(root.max_file_load_bytes);
 
 /// The flat size `detectImageClass` reports, for callers that only need a
 /// byte count (0 = unrecognized, the sentinel = streaming). One sniffing

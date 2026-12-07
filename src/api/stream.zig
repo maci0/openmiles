@@ -147,7 +147,7 @@ fn readRiffFromHandle(allocator: std.mem.Allocator, h: ?*anyopaque) ![]u8 {
     try readExactFromHandle(h, &hdr);
     if (!std.mem.eql(u8, hdr[0..4], "RIFF")) return error.NotRiff;
     const body = std.mem.readInt(u32, hdr[4..8], .little);
-    if (body < 4 or body > 256 * 1024 * 1024) return error.BadRiffSize;
+    if (body < 4 or body > openmiles.max_file_load_bytes) return error.BadRiffSize;
     const buf = try allocator.alloc(u8, @as(usize, body) + 8);
     errdefer allocator.free(buf);
     @memcpy(buf[0..8], &hdr);

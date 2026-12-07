@@ -13,10 +13,11 @@ const Filter = openmiles.Filter;
 const MidiDriver = openmiles.MidiDriver;
 const AILSOUNDINFO = openmiles.AILSOUNDINFO;
 
-/// Channel ceiling AIL_WAV_file_write will put in a WAV header. Matches
-/// miniaudio's MA_MAX_CHANNELS, the widest the engine mixes; a header claiming
-/// more is a file the decoder cannot open.
-const max_wav_channels: u16 = 254;
+/// Channel ceiling AIL_WAV_file_write will put in a WAV header. Miniaudio's
+/// MA_MAX_CHANNELS, the widest the engine mixes; a header claiming more is a
+/// file the decoder cannot open. Taken from the constant so a vendored-header
+/// bump moves it with the library.
+const max_wav_channels: u16 = @intCast(openmiles.ma.MA_MAX_CHANNELS);
 
 // Miles startup is reference-counted: AIL_startup returns the new use count (1
 // on the first call), and the public AIL_startup maps to AIL_startup_reg/_stack

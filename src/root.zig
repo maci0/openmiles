@@ -137,6 +137,11 @@ pub const callStaticRibMain = rib_mod.callStaticRibMain;
 const audio_detect = @import("engine/audio_detect.zig");
 pub const streaming_sentinel_size = audio_detect.streaming_sentinel_size;
 pub const max_declared_image_size = audio_detect.max_declared_image_size;
+comptime {
+    // The pointer-based sniffers clamp header-declared extents to the same
+    // bound every load path admits; keep them one number.
+    std.debug.assert(max_declared_image_size == @as(usize, @intCast(max_file_load_bytes)));
+}
 pub const detectAudioSize = audio_detect.detectAudioSize;
 pub const detectImageClass = audio_detect.detectImageClass;
 pub const DetectedImage = audio_detect.DetectedImage;
