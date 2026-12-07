@@ -52,6 +52,7 @@ jobs:
       # directly (check_header.py, gen_sbom.py --check, check_vendored.py),
       # so the job env is the only place they are pinned.
       PYTHONHASHSEED: "0"
+      PYTHONDONTWRITEBYTECODE: "1"
       LC_ALL: C
       TZ: UTC
       # The tag being released, on a push and on a manual re-run alike.

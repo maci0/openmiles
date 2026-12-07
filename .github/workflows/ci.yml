@@ -28,6 +28,7 @@ jobs:
       # the Makefile's exports (PYTHONHASHSEED, LC_ALL, TZ) for steps that
       # call gates or zig directly rather than through make.
       PYTHONHASHSEED: "0"
+      PYTHONDONTWRITEBYTECODE: "1"
       LC_ALL: C
       TZ: UTC
     strategy:

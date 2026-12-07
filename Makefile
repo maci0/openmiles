@@ -525,7 +525,7 @@ setup-tools:
 	@command -v uv >/dev/null 2>&1 || { echo "error: uv $(UV_VERSION) not found on PATH; see CONTRIBUTING.md Setup" >&2; exit 1; }
 	@v=`uv --version | cut -d' ' -f2`; [ "$$v" = "$(UV_VERSION)" ] || { echo "error: uv $(UV_VERSION) required, found $$v; the .venv-tools tree is pinned to it (see UV_VERSION); see CONTRIBUTING.md Setup" >&2; exit 1; }
 	uv venv .venv-tools --python $(PYTHON_VERSION) --no-python-downloads --clear
-	VIRTUAL_ENV=.venv-tools uv pip install --require-hashes --index-strategy unsafe-best-match --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
+	VIRTUAL_ENV=.venv-tools uv pip install --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
 	@echo "tools ready in .venv-tools (ruff, yamllint; .venv-tools/bin, or .venv-tools/Scripts on Windows); make lint finds them automatically"
 
 clean:

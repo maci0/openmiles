@@ -619,6 +619,12 @@ pub fn build(b: *std.Build) void {
 
     lib.root_module.addObject(c_impl);
 
+    // Full RELRO on ELF targets, stated rather than left to the linker
+    // default: Compile.link_z_relro defaults true, but Debug ELF builds
+    // ship no GNU_RELRO segment (verified: default zig build .so has
+    // BIND_NOW yet no RELRO), so the shipped mode must not depend on the
+    // optimize-mode default staying as it is. No-op on PE (see above).
+    lib.link_z_relro = true;
     b.installArtifact(lib);
     // The header is the only thing a consumer compiles against, so it ships
     // with the build rather than being copied out of the source tree by hand.

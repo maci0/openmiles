@@ -573,6 +573,7 @@ package:     openmiles $pkg_version
 compiler:    zig $pkg_zig (pinned in build.zig.zon)
 target:      x86-windows
 optimize:    ReleaseFast
+archiver:    zip $zip_version (pinned in Makefile ZIP_VERSION)
 source date: $epoch (UTC)
 
 Rebuild the DLL with zig $pkg_zig:
