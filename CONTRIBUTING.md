@@ -117,9 +117,14 @@ Windows Python; only their launcher is platform-specific.
 `make lint` is `zig fmt --check`, `ruff check`, `ruff format --check`,
 `shellcheck scripts/*.sh`, `shellcheck` over every `run:` block in `.github`,
 `yamllint .github`, plus the header-parity, example-compile, version-sweep,
-vendored-checksum, SBOM-drift, threat-model-reference, configuration-documentation,
-release-archive, and pin-agreement checks. `make format` applies the two
-formatters.
+release-version, vendored-checksum, SBOM-drift, threat-model-reference,
+configuration-documentation, release-archive, and pin-agreement checks.
+`make format` applies the two formatters.
+
+A change that goes under `## [Unreleased]` must bump `.version` in
+`build.zig.zon`, move the notes under `## [<version>] - <date>`, and
+regenerate `SBOM.cdx.json` (`python3 scripts/gen_sbom.py`) in the same
+commit; `make check-release-version` (in `make lint`) fails otherwise.
 
 ## The harnesses in `tests/`
 

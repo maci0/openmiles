@@ -45,6 +45,8 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-07
+
 ### Breaking
 
 - Zig API (`src/root.zig`): `default_allocator` and `nextEntry` are removed.
@@ -83,6 +85,15 @@ All notable changes to OpenMiles are recorded here. The format follows
 - Release verification: the shellcheck tarball digest is checked before
   unpack, `objdump` is pinned, and the shipped DLL is asserted stripped
   before packaging.
+- A plain `zig build` no longer installs the C test harnesses, the mock ASI
+  plugin, or `test_media/`; it installs the library and `mss.h` only. Compile
+  the harnesses with `zig build harnesses`, and install the one `make
+  harnesses` runs with `zig build install-harness`.
+- `scripts/check_release_version.py` (in `make lint`): this tree's `.version`,
+  the `## [<version>]` changelog section and its footer compare links, and
+  `SBOM.cdx.json` must agree, and `.version` must advance past the last `v*`
+  tag once `## [Unreleased]` carries entries. A tree that forgets the bump
+  fails here instead of tagging notes that still sit under Unreleased.
 
 ### Fixed
 
@@ -95,7 +106,14 @@ All notable changes to OpenMiles are recorded here. The format follows
   returning success for a truncated file.
 - Log records: an LF inside a filename or name is now neutralized like CR, so
   it cannot forge a log line; only the record's own terminating LF survives.
-  This hardens log parsing against game-supplied names.
+  This hardens log parsing against game-supplied names. The same scrub now
+  covers stderr diagnostics, not only the log file.
+- XMIDI beat counts floor toward negative infinity instead of truncating
+  toward zero, so a negative beat count saturates the same way in both
+  directions; in-range non-negative counts are unchanged.
+- Diagnostics that were swallowed on the load paths (soundbank registration
+  and name-index reservation, ASI decompression reserve) now log with
+  context instead of failing or continuing silently.
 
 ## [0.6.0] - 2026-12-08
 
@@ -1545,7 +1563,10 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/maci0/openmiles/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/maci0/openmiles/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/maci0/openmiles/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/maci0/openmiles/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/maci0/openmiles/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/maci0/openmiles/compare/v0.1.0...v0.2.0

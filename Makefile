@@ -1,4 +1,4 @@
-.PHONY: all build test check clean lint format check-header check-examples check-versions check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom cross parity sanitize harnesses help
+.PHONY: all build test check clean lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom cross parity sanitize harnesses help
 
 # The one toolchain this project builds with. build.zig.zon carries
 # .minimum_zig_version, but that is a floor, not the version the output was
@@ -166,6 +166,14 @@ check-examples: check-interpreter
 check-versions: check-interpreter
 	$(PYTHON) scripts/check_versions.py
 
+# build.zig.zon .version is the single source of truth; the changelog section
+# and footer links and SBOM.cdx.json restate it. Assert they agree, and that
+# .version advances past the last v* tag once Unreleased carries entries, so
+# a forgotten bump fails here rather than at tag time. See
+# scripts/check_release_version.py.
+check-release-version: check-interpreter
+	$(PYTHON) scripts/check_release_version.py
+
 # deps/ holds vendored upstream headers, not package-manager downloads, so
 # deps/SHA256SUMS is the only record of which bytes were reviewed.
 check-vendored: check-interpreter
@@ -297,6 +305,7 @@ lint: check-toolchain check-host-tools
 	$(PYTHON) scripts/check_header.py
 	$(PYTHON) scripts/check_examples.py
 	$(PYTHON) scripts/check_versions.py
+	$(PYTHON) scripts/check_release_version.py
 	$(PYTHON) scripts/check_vendored.py
 	$(PYTHON) scripts/gen_sbom.py --check
 	$(PYTHON) scripts/check_threat_model_refs.py
@@ -352,6 +361,7 @@ help:
 	@echo "  check-header        assert src/mss.h matches the export table and struct layouts per -Dmss-version"
 	@echo "  check-examples      compile every C snippet in README.md and docs/ against src/mss.h"
 	@echo "  check-versions      assert every -Dmss-version is parity-swept or declared unswept"
+	@echo "  check-release-version  assert .version, the changelog section and footer links, and SBOM.cdx.json agree"
 	@echo "  check-vendored      assert deps/ matches the digests in deps/SHA256SUMS, that each vendored entry names its upstream commit and states the version its own header carries, and that README.md's dependency table agrees with deps/README.md"
 	@echo "  check-sbom          assert SBOM.cdx.json matches the vendored deps and the declared pip pins"
 	@echo "  check-threat-model  assert every file:line anchor in docs/THREAT_MODEL.md resolves"
