@@ -161,10 +161,11 @@ int play_test_main(int argc, char** argv) {
     long sz = ftell(fwav);
     fseek(fwav, 0, SEEK_SET);
     void* wdata = malloc(sz);
-    fread(wdata, 1, sz, fwav);
+    TEST_ASSERT(wdata != NULL, "WAV buffer allocated");
+    TEST_ASSERT(sz > 0 && fread(wdata, 1, (size_t)sz, fwav) == (size_t)sz, "WAV file read in full");
     fclose(fwav);
     TEST_ASSERT(p_AIL_init_sample(S, 0) == 1, "Init Sample");
-    p_AIL_set_sample_file(S, wdata, (int)sz);
+    TEST_ASSERT(p_AIL_set_sample_file(S, wdata, (int)sz) == 1, "Set Sample File");
     p_AIL_start_sample(S);
     TEST_ASSERT(p_AIL_sample_status(S) == SMP_PLAYING, "Sample playing status");
     p_AIL_stop_sample(S);
@@ -198,11 +199,12 @@ int play_test_main(int argc, char** argv) {
         long msz = ftell(fm);
         fseek(fm, 0, SEEK_SET);
         void* mdata = malloc(msz);
-        fread(mdata, 1, msz, fm);
+        TEST_ASSERT(mdata != NULL, "MIDI buffer allocated");
+        TEST_ASSERT(msz > 0 && fread(mdata, 1, (size_t)msz, fm) == (size_t)msz, "MIDI file read in full");
         fclose(fm);
         void* seq = p_AIL_allocate_sequence_handle(midi);
         TEST_ASSERT(seq != NULL, "Allocate Sequence Handle");
-        p_AIL_init_sequence(seq, mdata, (int)msz);
+        TEST_ASSERT(p_AIL_init_sequence(seq, mdata, (int)msz) == 1, "Init Sequence");
         p_AIL_start_sequence(seq);
         p_AIL_release_sequence_handle(seq);
         free(mdata);
@@ -213,7 +215,10 @@ int play_test_main(int argc, char** argv) {
     volatile int timer_called = 0;
     void* T = p_AIL_register_timer(timer_cb);
     TEST_ASSERT(T != NULL, "Register Timer");
-    p_AIL_set_timer_user(T, (unsigned int)(uintptr_t)&timer_called);
+    /* set_timer_user returns the previous word (0 on a fresh timer); a
+     * nonzero return here means the word was already set, i.e. failed to
+     * store below. */
+    TEST_ASSERT(p_AIL_set_timer_user(T, (unsigned int)(uintptr_t)&timer_called) == 0, "Set Timer User");
     p_AIL_set_timer_frequency(T, 100);
     p_AIL_start_timer(T);
     int timeout = 500; // 5 seconds max

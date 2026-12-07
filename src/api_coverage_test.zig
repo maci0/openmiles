@@ -338,38 +338,77 @@ test "coverage: 3d.zig exports" {
 test "coverage: stream.zig exports" {
     const drv = try openmiles.DigitalDriver.init(alloc, 44100, 16, 2);
     defer drv.deinit();
-    // open_stream with null filename returns null; all others null-guard.
-    _ = st.AIL_open_stream(drv, null, 0);
+    // Null filename + null stream_mem is refused, not a silent empty stream.
+    try testing.expectEqual(@as(?*openmiles.Sample, null), st.AIL_open_stream(drv, null, 0));
+    try testing.expectEqual(@as(?*openmiles.Sample, null), st.AIL_open_stream(null, null, 0));
+    // A missing backing file must also refuse rather than hand back an
+    // uninitialized handle callers then start/pause/read position from.
+    try testing.expectEqual(@as(?*openmiles.Sample, null), st.AIL_open_stream(drv, "/nonexistent_om_stream.wav", 0));
     const n: ?*openmiles.Sample = null;
     st.AIL_close_stream(n);
     st.AIL_start_stream(n);
     st.AIL_pause_stream(n, 1);
     st.AIL_set_stream_volume(n, 64);
     st.AIL_set_stream_loop_count(n, 1);
-    _ = st.AIL_register_stream_callback(n, null);
+    // Null-handle getters have documented SDK sentinels (-1 status/loop/
+    // position/service, 0 scalars, null callbacks/processors); discarding
+    // them passed a guard that returned 0 for status or crashed on write.
+    try testing.expectEqual(@as(?*anyopaque, null), st.AIL_register_stream_callback(n, null));
     st.AIL_auto_service_stream(n, 1);
     st.AIL_set_stream_playback_rate(n, 22050);
     st.AIL_set_stream_pan(n, 64);
     st.AIL_set_stream_ms_position(n, 0);
-    _ = st.AIL_stream_status(n);
-    _ = st.AIL_stream_playback_rate(n);
-    _ = st.AIL_stream_volume(n);
-    _ = st.AIL_stream_pan(n);
-    _ = st.AIL_stream_loop_count(n);
+    try testing.expectEqual(@as(i32, -1), st.AIL_stream_status(n));
+    try testing.expectEqual(@as(i32, 0), st.AIL_stream_playback_rate(n));
+    try testing.expectEqual(@as(i32, 0), st.AIL_stream_volume(n));
+    try testing.expectEqual(@as(i32, 0), st.AIL_stream_pan(n));
+    try testing.expectEqual(@as(i32, -1), st.AIL_stream_loop_count(n));
+    i32o = -777;
     st.AIL_stream_ms_position(n, &i32o, &i32o);
-    _ = st.AIL_stream_position(n);
+    try testing.expectEqual(@as(i32, -777), i32o);
+    try testing.expectEqual(@as(i32, -1), st.AIL_stream_position(n));
     st.AIL_set_stream_position(n, 0);
-    _ = st.AIL_stream_user_data(n, 0);
+    try testing.expectEqual(@as(u32, 0), st.AIL_stream_user_data(n, 0));
     st.AIL_set_stream_user_data(n, 0, 0);
+    f32o = 2.5;
     st.AIL_stream_reverb(n, &f32o, &f32o, &f32o);
+    try testing.expectEqual(@as(f32, 2.5), f32o);
     st.AIL_set_stream_reverb(n, 1, 0.5, 0.1);
+    i32o = -777;
     st.AIL_stream_info(n, &i32o, &i32o, &i32o, &i32o);
+    try testing.expectEqual(@as(i32, -777), i32o);
     st.AIL_set_stream_loop_block(n, 0, -1);
-    _ = st.AIL_service_stream(n, 1);
-    _ = st.AIL_register_EOF_callback(n, null);
-    _ = st.AIL_set_stream_processor(n, 0, null);
+    try testing.expectEqual(@as(i32, -1), st.AIL_service_stream(n, 1));
+    try testing.expectEqual(@as(?*anyopaque, null), st.AIL_register_EOF_callback(n, null));
+    try testing.expectEqual(@as(?*anyopaque, null), st.AIL_set_stream_processor(n, 0, null));
     st.AIL_filter_stream_attribute(n, "Cutoff", sc());
     st.AIL_set_filter_stream_preference(n, "Cutoff", sc());
+    // Positive path: a real handle's setters must read back through the
+    // getters (volume/pan/loop/user-data/reverb are stored fields; a setter
+    // wired to the wrong field or a no-op passed the null-only version).
+    const real = try openmiles.Sample.init(drv);
+    defer real.deinit();
+    st.AIL_set_stream_volume(real, 64);
+    try testing.expectEqual(@as(i32, 64), st.AIL_stream_volume(real));
+    st.AIL_set_stream_pan(real, 32);
+    try testing.expectEqual(@as(i32, 32), st.AIL_stream_pan(real));
+    st.AIL_set_stream_user_data(real, 0, 0xABCD);
+    try testing.expectEqual(@as(u32, 0xABCD), st.AIL_stream_user_data(real, 0));
+    st.AIL_set_stream_reverb(real, 0.5, 0.25, 0.125);
+    var rev_lvl: f32 = 0;
+    var rev_reflect: f32 = 0;
+    var rev_decay: f32 = 0;
+    st.AIL_stream_reverb(real, &rev_lvl, &rev_reflect, &rev_decay);
+    try testing.expectApproxEqAbs(@as(f32, 0.5), rev_lvl, 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0.25), rev_reflect, 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0.125), rev_decay, 1e-6);
+    // Register handlers return the previous word: first register of a dummy
+    // pointer returns null, re-registering returns it, clearing returns it.
+    const cb_ptr: *anyopaque = sc();
+    try testing.expectEqual(@as(?*anyopaque, null), st.AIL_register_stream_callback(real, cb_ptr));
+    try testing.expectEqual(cb_ptr, st.AIL_register_stream_callback(real, null));
+    try testing.expectEqual(@as(?*anyopaque, null), st.AIL_register_EOF_callback(real, cb_ptr));
+    try testing.expectEqual(cb_ptr, st.AIL_register_EOF_callback(real, null));
 }
 
 test "coverage: quick.zig exports" {
@@ -453,17 +492,55 @@ test "coverage: redbook.zig exports" {
 test "coverage: timer.zig exports" {
     const t = tm.AIL_register_timer(dummyTimerCb) orelse return error.NoTimer;
     const tt: *openmiles.Timer = @ptrCast(@alignCast(t));
+    // Period conversions pinned exactly: frequency 60 Hz -> 1e6/60 us,
+    // period verbatim, PIT divisor 1 -> 1e6/1193180 us (truncates to 0, then
+    // the engine floor of 1 us applies). A swapped conversion (e.g. freq
+    // treated as period) passed the discard version.
     tm.AIL_set_timer_frequency(tt, 60);
+    try testing.expectEqual(@as(u32, 1_000_000 / 60), tt.getPeriodUs());
+    tm.AIL_set_timer_frequency(tt, 0);
+    try testing.expectEqual(@as(u32, 1_000_000 / 60), tt.getPeriodUs());
     tm.AIL_set_timer_period(tt, 16000);
-    tm.AIL_set_timer_user_data(tt, 0);
+    try testing.expectEqual(@as(u32, 16000), tt.getPeriodUs());
+    tm.AIL_set_timer_period(tt, 0);
+    try testing.expectEqual(@as(u32, openmiles.Timer.min_period_us), tt.getPeriodUs());
     tm.AIL_set_timer_divisor(tt, 1);
-    _ = tm.AIL_set_timer_user(tt, 0);
+    try testing.expectEqual(@as(u32, openmiles.Timer.min_period_us), tt.getPeriodUs());
+    tm.AIL_set_timer_divisor(tt, 1193180);
+    try testing.expectEqual(@as(u32, 1_000_000), tt.getPeriodUs());
+    tm.AIL_set_timer_divisor(tt, 0);
+    try testing.expectEqual(@as(u32, @intCast(65536 * 1_000_000 / 1_193_180)), tt.getPeriodUs());
+    // Null-handle paths: AIL_set_timer_user has a documented 0 sentinel and
+    // must not store through null; the void setters must be no-ops.
+    try testing.expectEqual(@as(u32, 0), tm.AIL_set_timer_user(null, 42));
+    tm.AIL_set_timer_frequency(null, 60);
+    tm.AIL_set_timer_period(null, 16000);
+    tm.AIL_set_timer_user_data(null, 1);
+    tm.AIL_set_timer_divisor(null, 1);
+    tm.AIL_start_timer(null);
+    tm.AIL_stop_timer(null);
+    tm.AIL_release_timer_handle(null);
+    // AIL_set_timer_user returns the previous word (SDK); AIL_set_timer_user_data
+    // stores the same word the getter reads back.
+    try testing.expectEqual(@as(u32, 0), tm.AIL_set_timer_user(tt, 77));
+    try testing.expectEqual(@as(u32, 77), tt.getUserData());
+    tm.AIL_set_timer_user_data(tt, 99);
+    try testing.expectEqual(@as(u32, 99), tt.getUserData());
+    try testing.expectEqual(@as(u32, 99), tm.AIL_set_timer_user(tt, 5));
+    // Start/stop state is observable on the handle; highest_delay is the
+    // documented constant 10.
     tm.AIL_start_timer(tt);
+    try testing.expect(tt.is_running);
     tm.AIL_stop_timer(tt);
-    _ = tm.AIL_get_timer_highest_delay();
+    try testing.expect(!tt.is_running);
+    try testing.expectEqual(@as(u32, 10), tm.AIL_get_timer_highest_delay());
     tm.AIL_release_timer_handle(tt); // frees tt
     // A second timer exercises the *_all_timers paths (which free it).
     _ = tm.AIL_register_timer(dummyTimerCb) orelse return error.NoTimer;
+    tm.AIL_start_all_timers();
+    tm.AIL_stop_all_timers();
+    tm.AIL_release_all_timers();
+    // Null-handle release-all / start-all with nothing registered is a no-op.
     tm.AIL_start_all_timers();
     tm.AIL_stop_all_timers();
     tm.AIL_release_all_timers();
@@ -669,51 +746,86 @@ test "coverage: dls.zig exports" {
 
 test "coverage: rib.zig exports" {
     const np: ?*openmiles.Provider = null;
-    _ = rib.RIB_provider_library_handle();
-    _ = rib.RIB_load_application_providers(".");
-    var rnext: ?*anyopaque = null;
-    var rhandle: ?*openmiles.Provider = null;
-    _ = rib.RIB_enumerate_providers("ASI codec", &rnext, &rhandle);
-    _ = rib.RIB_request_interface(np, "ASI codec", 0, sc());
+    // Null provider: every query answers its empty value and every mutator is
+    // a no-op; discarding these let a dropped null guard pass until a game
+    // dereferenced the handle.
+    try testing.expectEqual(@as(i32, 0), rib.RIB_request_interface(np, "ASI codec", 0, sc()));
     _ = rib.RIB_find_files_provider("ASI codec", "x", "x", ".", "x");
-    _ = rib.RIB_register_interface(np, "x", 0, sc());
+    rib.RIB_register_interface(np, "x", 0, sc());
     rib.RIB_unregister_interface(np, "x", 0, sc());
-    _ = rib.RIB_error();
-    _ = rib.RIB_find_file_provider("ASI codec", "x", "x");
-    _ = rib.RIB_load_provider_library("/nonexistent");
+    try testing.expectEqualStrings("No error", std.mem.span(rib.RIB_error()));
+    // find_* resolves purely by interface name (findFirstProvider): the
+    // startup provider registers "ASI codec" as soon as any earlier test in
+    // this binary opens a driver, so the answer is order-dependent. Pin the
+    // order-independent contract with an unregistered name instead.
+    try testing.expectEqual(@as(?*openmiles.Provider, null), rib.RIB_find_file_provider("no_such_interface_om", "x", "x"));
+    try testing.expectEqual(@as(?*openmiles.Provider, null), rib.RIB_load_provider_library("/nonexistent"));
     rib.RIB_free_provider_library(np);
     rib.RIB_free_provider_handle(np);
-    _ = rib.RIB_request_interface_entry(np, "x", 0, "y", null);
+    try testing.expectEqual(@as(i32, 0), rib.RIB_request_interface_entry(np, "x", 0, "y", null));
     var entry: openmiles.RIB_INTERFACE_ENTRY = undefined;
-    rnext = null;
-    _ = rib.RIB_enumerate_interface(np, "x", 0, &rnext, &entry);
+    var rnext: ?*anyopaque = @ptrFromInt(7);
+    try testing.expectEqual(@as(i32, 0), rib.RIB_enumerate_interface(np, "x", 0, &rnext, &entry));
+    try testing.expectEqual(@as(u8, 0), rib.RIB_type_string(null, 1)[0]);
     {
         var tsv: i32 = 42;
-        _ = rib.RIB_type_string(&tsv, 1);
+        try testing.expectEqualStrings("42", std.mem.span(rib.RIB_type_string(&tsv, 1)));
     }
-    _ = rib.RIB_provider_system_data(np, 0);
-    _ = rib.RIB_provider_user_data(np, 0);
+    try testing.expectEqual(@as(usize, 0), rib.RIB_provider_system_data(np, 0));
+    try testing.expectEqual(@as(usize, 0), rib.RIB_provider_user_data(np, 0));
+    try testing.expectEqual(@as(usize, 0), rib.RIB_provider_system_data(np, openmiles.user_data_slots));
     rib.RIB_set_provider_system_data(np, 0, 0);
     rib.RIB_set_provider_user_data(np, 0, 0);
     _ = rib.RIB_find_file_dec_provider("ASI codec", "x", "x", ".", "x");
-    _ = rib.RIB_find_provider("ASI codec", "x", "y");
-    const ph = rib.RIB_alloc_provider_handle(sc());
-    if (ph) |p| rib.RIB_free_provider_handle(@ptrCast(@alignCast(p)));
-    _ = rib.AIL_open_ASI_provider(sc(), 0);
+    try testing.expectEqual(@as(?*openmiles.Provider, null), rib.RIB_find_provider("no_such_interface_om", "x", "y"));
+    try testing.expectEqual(@as(?*anyopaque, null), rib.AIL_ASI_provider_attribute(np, "x"));
+    // Real provider: user/system slots are separate arrays, zero-initialised,
+    // clamped to user_data_slots; a set past the last slot must not alias slot 0.
+    const ph = rib.RIB_alloc_provider_handle(sc()) orelse return error.NoProvHandle;
+    try testing.expectEqual(@as(usize, 0), rib.RIB_provider_user_data(ph, 0));
+    rib.RIB_set_provider_user_data(ph, 0, 0x1111);
+    rib.RIB_set_provider_system_data(ph, 0, 0x2222);
+    try testing.expectEqual(@as(usize, 0x1111), rib.RIB_provider_user_data(ph, 0));
+    try testing.expectEqual(@as(usize, 0x2222), rib.RIB_provider_system_data(ph, 0));
+    rib.RIB_set_provider_user_data(ph, openmiles.user_data_slots, 0x3333);
+    try testing.expectEqual(@as(usize, 0), rib.RIB_provider_user_data(ph, openmiles.user_data_slots));
+    try testing.expectEqual(@as(usize, 0x1111), rib.RIB_provider_user_data(ph, 0));
+    // Enumerate/entry on an unregistered interface reports exhaustion and
+    // clears both out-params.
+    var rhandle: ?*openmiles.Provider = ph;
+    var enext: ?*anyopaque = null;
+    try testing.expectEqual(@as(i32, 0), rib.RIB_enumerate_providers("no_such_interface_om", &enext, &rhandle));
+    try testing.expectEqual(@as(?*anyopaque, null), enext);
+    try testing.expectEqual(@as(?*openmiles.Provider, null), rhandle);
+    try testing.expectEqual(@as(i32, 0), rib.RIB_request_interface_entry(ph, "no_such_interface_om", 0, "y", null));
+    rib.RIB_free_provider_handle(@ptrCast(@alignCast(ph)));
+    // Too-short / non-MZ in-memory images are refused before any temp file.
+    try testing.expectEqual(@as(?*openmiles.Provider, null), rib.AIL_open_ASI_provider(sc(), 0));
+    try testing.expectEqual(@as(?*openmiles.Provider, null), rib.AIL_open_ASI_provider(sc(), 16));
     // In-memory provider image: the temp-image path must create a file, attempt
     // the load (fails on a non-PE payload), and clean the image up.
     {
         const mz_img = "MZ\x90\x00not-a-pe-image";
-        _ = rib.AIL_open_ASI_provider(@ptrCast(&mz_img), mz_img.len);
+        try testing.expectEqual(@as(?*openmiles.Provider, null), rib.AIL_open_ASI_provider(@ptrCast(&mz_img), mz_img.len));
     }
     rib.AIL_close_ASI_provider(np);
-    _ = rib.AIL_ASI_provider_attribute(np, "x");
     dg_request_eob();
     var asi_info: openmiles.AILSOUNDINFO = std.mem.zeroes(openmiles.AILSOUNDINFO);
     var asi_out: ?*anyopaque = null;
-    var asi_sz: u32 = 0;
-    _ = rib.AIL_compress_ASI(&asi_info, "wav", &asi_out, &asi_sz, null);
-    _ = rib.AIL_decompress_ASI(null, 0, "wav", &asi_out, &asi_sz, null);
+    var asi_sz: u32 = 999;
+    // Zeroed info (no data pointer) must refuse, not hand back an empty WAV.
+    try testing.expectEqual(@as(i32, 0), rib.AIL_compress_ASI(&asi_info, "wav", &asi_out, &asi_sz, null));
+    try testing.expectEqual(@as(?*anyopaque, null), asi_out);
+    try testing.expectEqual(@as(i32, 0), rib.AIL_decompress_ASI(null, 0, "wav", &asi_out, &asi_sz, null));
+    try testing.expectEqual(@as(i32, 0), rib.AIL_decompress_ASI(sc(), 0, "wav", &asi_out, &asi_sz, null));
+    // Library handle forwards the startup provider; a fresh process's
+    // startup provider is created lazily by the first driver open, so before
+    // any open it may legitimately be null — pin only that it does not crash
+    // and returns the same value on a repeat call (no fresh provider per
+    // call). Scanning "." (no .asi plugins in cwd) registers 0 and never a
+    // negative; main_test pins the positive plugin-scan path.
+    try testing.expectEqual(rib.RIB_provider_library_handle(), rib.RIB_provider_library_handle());
+    try testing.expectEqual(@as(i32, 0), rib.RIB_load_application_providers("."));
 }
 
 fn dg_request_eob() void {
@@ -731,24 +843,41 @@ test "coverage: lifecycle / driver open-close exports" {
     dg.AIL_release_sample_handle(sh);
     dg.AIL_close_digital_driver(drv);
 
-    // waveOut wrappers.
+    // waveOut wrappers: MMSYSERR_NOERROR (0) and the driver out-param filled.
+    // Discarding both let a waveOutOpen that returned an error code (or never
+    // wrote the handle) pass; the close below then closed nothing.
     var wdrv: ?*openmiles.DigitalDriver = null;
-    _ = dg.AIL_waveOutOpen(&wdrv, null, 0, null);
+    try testing.expectEqual(@as(u32, 0), dg.AIL_waveOutOpen(&wdrv, null, 0, null));
+    try testing.expect(wdrv != null);
     if (wdrv) |w| dg.AIL_waveOutClose(w);
 
     // WAV file write (relative scratch path; "/tmp" is not writable on Windows).
+    // 8 zero bytes at DIG_F 1 (16-bit mono); success is the documented 1 and
+    // the bytes on disk must be a RIFF/WAVE header, not a gap.
     const wbytes = [_]u8{ 0, 0, 0, 0, 0, 0, 0, 0 };
-    _ = dg.AIL_WAV_file_write("om_cov.wav", @ptrCast(@constCast(&wbytes)), wbytes.len, 44100, 1);
+    try testing.expectEqual(@as(i32, 1), dg.AIL_WAV_file_write("om_cov.wav", @ptrCast(@constCast(&wbytes)), wbytes.len, 44100, 1));
     defer std.Io.Dir.cwd().deleteFile(openmiles.io, "om_cov.wav") catch {};
+    {
+        var hdr: [4]u8 = undefined;
+        const f = std.Io.Dir.cwd().openFile(openmiles.io, "om_cov.wav", .{}) catch return error.NoWavWritten;
+        defer f.close(openmiles.io);
+        const n = f.readPositionalAll(openmiles.io, &hdr, 0) catch return error.NoWavWritten;
+        try testing.expectEqual(@as(usize, 4), n);
+        try testing.expectEqualStrings("RIFF", &hdr);
+    }
+    // Invalid rate is refused (0) before any file is created.
+    try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write("om_cov.wav", @ptrCast(@constCast(&wbytes)), wbytes.len, 0, 1));
 
     // XMIDI driver close (open covered in midi test).
     const xm = md.AIL_open_XMIDI_driver(0);
     if (xm) |x| md.AIL_close_XMIDI_driver(x);
 
-    // Quick API lifecycle + file loads (nonexistent -> graceful null).
-    _ = qk.AIL_quick_startup(1, 0, 44100, 16, 2);
-    _ = qk.AIL_quick_load("/nonexistent_om");
-    _ = qk.AIL_quick_load_and_play("/nonexistent_om", 1, 0);
+    // Quick API lifecycle + file loads (nonexistent -> graceful null). The
+    // startup is void; a load of a missing file must answer null rather than
+    // a handle holding silence callers cannot tell apart from audio.
+    qk.AIL_quick_startup(1, 0, 44100, 16, 2);
+    try testing.expectEqual(@as(?*openmiles.Sample, null), qk.AIL_quick_load("/nonexistent_om"));
+    try testing.expectEqual(@as(?*openmiles.Sample, null), qk.AIL_quick_load_and_play("/nonexistent_om", 1, 0));
     qk.AIL_quick_shutdown();
 
     // DllMain (DLL_PROCESS_ATTACH = 1).

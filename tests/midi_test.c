@@ -75,6 +75,12 @@ int play_test_main(int argc, char** argv) {
     p_AIL_startup();
     
     void* dig = p_AIL_open_digital_driver(44100, 16, 2, 0);
+    if (!dig) {
+        fprintf(stderr, "Failed to open digital driver.\n");
+        p_AIL_shutdown();
+        FreeLibrary(mss);
+        return 1;
+    }
     void* midi = p_AIL_open_midi_driver(0);
     if (!midi) {
         fprintf(stderr, "Failed to open MIDI driver.\n");
@@ -106,8 +112,17 @@ int play_test_main(int argc, char** argv) {
     fseek(f, 0, SEEK_END);
     long size = ftell(f);
     fseek(f, 0, SEEK_SET);
-    void* data = malloc(size);
-    fread(data, 1, size, f);
+    void* data = malloc(size > 0 ? size : 1);
+    if (!data || size <= 0 || fread(data, 1, (size_t)size, f) != (size_t)size) {
+        fprintf(stderr, "Failed to read MIDI file in full: %s\n", pos[0]);
+        free(data);
+        fclose(f);
+        p_AIL_close_midi_driver(midi);
+        p_AIL_close_digital_driver(dig);
+        p_AIL_shutdown();
+        FreeLibrary(mss);
+        return 1;
+    }
     fclose(f);
 
     void* seq = p_AIL_allocate_sequence_handle(midi);
@@ -120,7 +135,16 @@ int play_test_main(int argc, char** argv) {
         FreeLibrary(mss);
         return 1;
     }
-    p_AIL_init_sequence(seq, data, (int)size);
+    if (p_AIL_init_sequence(seq, data, (int)size) != 1) {
+        fprintf(stderr, "FAILED: Init Sequence rejected the file (is it MIDI?)\n");
+        p_AIL_release_sequence_handle(seq);
+        free(data);
+        p_AIL_close_midi_driver(midi);
+        p_AIL_close_digital_driver(dig);
+        p_AIL_shutdown();
+        FreeLibrary(mss);
+        return 1;
+    }
     printf("Sequence initialized.\n");
 
     printf("Starting MIDI playback...\n");

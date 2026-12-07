@@ -7928,7 +7928,8 @@ test "Miles event variables hold a long name and many entries" {
 }
 
 test "Miles empty-state queries return documented empty values" {
-    _ = api_miles_t.MilesStartupEventSystem(null, 256, null, 0);
+    const sys = api_miles_t.MilesStartupEventSystem(null, 256, null, 0);
+    try testing.expect(sys != null);
     defer api_miles_t.MilesShutdownEventSystem();
     var state: api_miles_t.MILESEVENTSTATE = undefined;
     api_miles_t.MilesGetEventSystemState(null, &state);
@@ -7946,7 +7947,8 @@ test "Miles event system frees all systems and variables (no leaks)" {
     openmiles.global_allocator = testing.allocator;
     defer openmiles.global_allocator = saved;
 
-    _ = api_miles_t.MilesStartupEventSystem(null, 0, null, 0);
+    const root_sys = api_miles_t.MilesStartupEventSystem(null, 0, null, 0);
+    try testing.expect(root_sys != null);
     // many vars on the default system, plus several extra systems each with vars
     var n: i32 = 0;
     while (n < 32) : (n += 1) {
@@ -7956,10 +7958,16 @@ test "Miles event system frees all systems and variables (no leaks)" {
         api_miles_t.MilesSetVarF(0, name, @floatFromInt(n)); // overwrite path
     }
     var k: i32 = 0;
+    var added: usize = 0;
     while (k < 8) : (k += 1) {
-        const sys = api_miles_t.MilesAddEventSystem(null) orelse continue;
+        const sys = api_miles_t.MilesAddEventSystem(null) orelse return error.NoEventSystem;
+        added += 1;
         api_miles_t.MilesSetVarI(@intFromPtr(sys), "hp", k);
+        var hv: i32 = -1;
+        try testing.expectEqual(@as(i32, 1), api_miles_t.MilesGetVarI(@intFromPtr(sys), "hp", &hv));
+        try testing.expectEqual(k, hv);
     }
+    try testing.expectEqual(@as(usize, 8), added);
     // Sound instances live in a list that grows its own backing array, so
     // starting one is what makes the list an allocation shutdown has to free.
     // Without this the leak check below never sees the list at all.

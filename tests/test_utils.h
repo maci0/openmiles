@@ -130,7 +130,10 @@ typedef void* (__stdcall *t_AIL_open_midi_driver)(unsigned int);
 typedef void (__stdcall *t_AIL_close_midi_driver)(void*);
 typedef void* (__stdcall *t_AIL_allocate_sequence_handle)(void*);
 typedef void (__stdcall *t_AIL_release_sequence_handle)(void*);
-typedef void (__stdcall *t_AIL_init_sequence)(void*, const void*, int);
+/* Returns 1 on success, 0 on a null handle or unusable MIDI data
+ * (src/api/midi.zig AIL_init_sequence); the void spelling let callers
+ * discard a failed load and start an empty sequence. */
+typedef int (__stdcall *t_AIL_init_sequence)(void*, const void*, int);
 typedef void (__stdcall *t_AIL_start_sequence)(void*);
 typedef void (__stdcall *t_AIL_stop_sequence)(void*);
 typedef void* (__stdcall *t_AIL_DLS_load_file)(void*, const char*, unsigned int);
