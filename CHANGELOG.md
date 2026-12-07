@@ -45,6 +45,10 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
+Miles 6 compatibility fixes for LithTech games (NOLF, Aliens versus Predator 2, Primal Hunt): sample user-data retention, pre-6.5 volume/pan curves, Win32 handle streaming, resampler low-pass filtering, IMA ADPCM loop block offsets, native-rate ASI decoding, mixer full-scale clipping, and 3D provider attribute queries.
+
 ### Fixed
 
 - `AIL_init_sample` keeps a reused handle's user data, as Miles 6.0i does,
@@ -97,6 +101,13 @@ All notable changes to OpenMiles are recorded here. The format follows
   compares against 0x7FFF / -0x8000, in its `mss32.dll`). The f32 mix went
   to the device as it was: AvP2's first Marine mission peaked at 1.21, past full
   scale on a float device; a NaN now mixes as silence.
+- `AIL_open_stream` on Windows also accepts four-backslash `"\\\\<handle>"`
+  names (used by AvP2 and Primal Hunt's LithTech engines alongside the
+  two-backslash form). Three backslashes, or no digits after them, are still
+  rejected.
+- `AIL_3D_provider_attribute` now answers `"Maximum supported samples"` (64)
+  and `"EAX environment selection"` (-1, no EAX) instead of leaving the caller's
+  output buffer untouched.
 
 ## [0.4.0] - 2026-09-29
 
