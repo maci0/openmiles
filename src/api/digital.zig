@@ -760,6 +760,12 @@ fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm {
             return error.DecodeFailed;
         }
         if (fr == 0) break;
+        // Cap the decoded PCM at the same bound every file load carries: a
+        // small compressed image must not expand without limit into owned
+        // memory (decompression bomb via a crafted header/length).
+        if (@as(u64, @intCast(list.items.len)) + fr * channels > openmiles.max_file_load_bytes / 2) {
+            return error.DecodeFailed;
+        }
         list.appendSlice(allocator, chunk[0..@intCast(fr * channels)]) catch return error.OutOfMemory;
     }
     if (list.items.len == 0) return error.EmptyResult;

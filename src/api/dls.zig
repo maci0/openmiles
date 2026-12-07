@@ -136,13 +136,23 @@ pub fn AIL_DLS_load_memory(driver_opt: ?*MidiDriver, mem: *anyopaque, flags: u32
     _ = flags;
     // No size parameter provided — detect buffer size from the file header to avoid OOB reads.
     const data: [*c]const u8 = @ptrCast(@alignCast(mem));
-    const detected = openmiles.detectAudioSize(data);
-    if (detected == 0) {
+    // Only a sized RIFF extent may be handed to tsf: a streaming sentinel
+    // (Ogg/MP3/FLAC header) is a bound, not a length, and passing it as the
+    // image size makes tsf read 16 MiB past a shorter caller's buffer. A DLS
+    // bank is always a sized RIFF image, so refusing the streaming class
+    // cannot reject a valid bank (mirrors AIL_filter_DLS_with_XMI).
+    const size = switch (openmiles.detectImageClass(data) orelse {
         log("AIL_DLS_load_memory: could not determine SF2 size from header; refusing to load\n", .{});
         openmiles.setLastError("DLS/SF2 memory buffer has unrecognized header");
         return null;
-    }
-    const size = detected;
+    }) {
+        .sized => |n| n,
+        .streaming => {
+            log("AIL_DLS_load_memory: streaming-format header has no sized extent; refusing to load\n", .{});
+            openmiles.setLastError("DLS/SF2 memory buffer has unrecognized header");
+            return null;
+        },
+    };
     // `size` is taken from the file header (detectAudioSize), so an adversarial
     // header can claim ~4GB. tsf_load_memory takes a C `int`; a buffer larger
     // than that can't exist in the 32-bit target's address space, so such a

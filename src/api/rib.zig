@@ -857,6 +857,12 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
             return 0;
         }
         if (fr == 0) break;
+        // Cap decoded PCM at the file-load bound: a small compressed image
+        // must not expand without limit (decompression bomb).
+        if (@as(u64, @intCast(all_pcm.items.len)) + fr * pcm_bytes_per_frame > openmiles.max_file_load_bytes) {
+            openmiles.setLastError("AIL_decompress_ASI: decoded output exceeds the size limit");
+            return 0;
+        }
         // A partial decode must be reported as a failure, not wrapped in a WAV
         // and handed back as a complete one.
         all_pcm.appendSlice(openmiles.global_allocator, chunk_buf[0..@intCast(fr * pcm_bytes_per_frame)]) catch {

@@ -7431,6 +7431,11 @@ test "AIL_DLS_load_memory rejects an implausibly-large header size (no panic)" {
     // A valid 'RIFF' size that simply isn't a soundfont also returns null safely.
     std.mem.writeInt(u32, buf[4..8], 4, .little); // body=4 -> total 12 == buf len
     try testing.expect(api_dls.AIL_DLS_load_memory(md, &buf, 0) == null);
+    // A streaming-format header (OggS) has no sized extent: its sentinel must
+    // not be passed to tsf as a 16 MiB length past this 12-byte buffer.
+    var ogg = buf;
+    @memcpy(ogg[0..4], "OggS");
+    try testing.expect(api_dls.AIL_DLS_load_memory(md, &ogg, 0) == null);
 
     // AIL_DLS_open(mdi, dig, libname, ...) takes a file NAME; a null/missing
     // library just opens the device without a soundfont (no crash).
