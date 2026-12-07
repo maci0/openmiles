@@ -560,17 +560,27 @@ const Decoder = struct {
     // Scan a "%f"/"%d"-style field up to its ';' separator and advance past it;
     // flag overflow (so nextStep bails) at a premature NUL rather than stepping
     // past the string end, like eatSep/nibble do.
+    //
+    // A field edited on Windows may carry a trailing CR before the ';'
+    // ("4\r;" in a bank text file checked out with CRLF, where the '\r' is
+    // the first half of the line ending the step text was written through).
+    // parseInt/parseFloat reject a trailing CR, so the field would decode as
+    // 0 (or -1 for the version header, refusing the whole event). Trim one
+    // trailing CR here so numeric fields read the same whatever line endings
+    // the bank was saved with. String fields (copyField) keep their bytes:
+    // a CR there is data the caller named, not a numeric terminator.
     fn fieldText(self: *Decoder) []const u8 {
         var len: usize = 0;
         while (self.p[len] != ';' and self.p[len] != 0) len += 1;
-        const s = self.p[0..len];
+        var text = self.p[0..len];
+        if (text.len > 0 and text[text.len - 1] == '\r') text = text[0 .. text.len - 1];
         self.p += len;
         if (self.p[0] == ';') {
             self.p += 1;
         } else {
             self.overflow = true;
         }
-        return s;
+        return text;
     }
     fn copyFloat(self: *Decoder, x: *f32) void {
         // parseFloat accepts "nan", "-nan", "inf" and "-inf" as valid text, so a
@@ -837,6 +847,25 @@ test "a hex field decodes the same in upper and lower case" {
     for ("0123456789ABCDEF", 0..) |c, i| {
         try testing.expectEqual(@as(u8, @intCast(i)), Decoder.hexDigit(c));
     }
+}
+
+test "nextStep numeric fields tolerate a CRLF trailing CR" {
+    const testing = std.testing;
+    var step: EVENT_STEP_INFO = undefined;
+    var scratch: [256]u8 align(8) = undefined;
+
+    // A bank text file saved with CRLF line endings puts a CR at the end of
+    // the last field on a line ("4 CR;" in the version header, "1.5 CR;" in a
+    // ramp). parseInt/parseFloat reject the CR, so the version header read as
+    // -1 and refused the whole event, and floats read as the 0 fallback.
+    // fieldText trims the one trailing CR so the numeric value is the same
+    // whatever line endings the bank was saved with.
+    const after = nextStep("9;4\r;<;", &step, &scratch).?;
+    try testing.expectEqual(@backingInt(StepType.clear_state), step.type);
+    try testing.expect(after[0] == 0);
+
+    _ = nextStep(":n;l;1.5\r;tg;0;0;2;", &step, &scratch) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(@as(f32, 1.5), step.u.ramp.time);
 }
 
 test "nextStep stops at a premature NUL inside float/decimal fields" {

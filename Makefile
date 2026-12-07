@@ -491,7 +491,7 @@ check-setup:
 	if ! command -v shellcheck >/dev/null 2>&1; then echo "missing: shellcheck $(SHELLCHECK_VERSION) not found on PATH; install the pinned binary (versioned download in .github/workflows/ci.yml)" >&2; fail=1; \
 	elif [ "`shellcheck --version | sed -n 's/^version: //p'`" != "$(SHELLCHECK_VERSION)" ]; then echo "wrong version: shellcheck `shellcheck --version | sed -n 's/^version: //p'` found, shellcheck $(SHELLCHECK_VERSION) required; install the pinned binary (versioned download in .github/workflows/ci.yml)" >&2; fail=1; fi; \
 	if ! command -v git >/dev/null 2>&1; then echo "missing: git not found on PATH; 'make lint' reads this clone's history through it (scripts/check_release_version.py fails closed without it)" >&2; fail=1; \
-	else have=`git --version | sed -n 's/^git version //p' | cut -d' ' -f1`; if [ "$$have" != "$(GIT_MIN_VERSION)" ] && [ "`printf '%s\n%s\n' "$(GIT_MIN_VERSION)" "$$have" | sort -V | head -1`" != "$(GIT_MIN_VERSION)" ]; then echo "too old: git $$have found, $(GIT_MIN_VERSION) or newer required (see GIT_MIN_VERSION; CONTRIBUTING.md Setup)" >&2; fail=1; fi; fi; \
+	else have=`git --version | sed -n 's/^git version //p' | cut -d' ' -f1`; if ! awk -v have="$$have" -v want="$(GIT_MIN_VERSION)" 'BEGIN{split(have,h,"."); split(want,w,"."); for(i=1;i<=3;i++){hi=h[i]+0; wi=w[i]+0; if(hi<wi) exit 1; if(hi>wi) exit 0} exit 0}'; then echo "too old: git $$have found, $(GIT_MIN_VERSION) or newer required (see GIT_MIN_VERSION; CONTRIBUTING.md Setup)" >&2; fail=1; fi; fi; \
 	if [ $$fail -eq 0 ]; then echo "setup ok: zig $(ZIG_VERSION), uv $(UV_VERSION), python $(PYTHON_VERSION), ruff $(RUFF_VERSION), yamllint $(YAMLLINT_VERSION), shellcheck $(SHELLCHECK_VERSION), git $(GIT_MIN_VERSION)+"; else echo "run 'make setup-tools' for the Python linters, then re-run 'make check-setup'; zig/uv/shellcheck/Python/git installs are in CONTRIBUTING.md Setup" >&2; exit 1; fi
 
 check-host-tools:
@@ -503,7 +503,7 @@ check-host-tools:
 	@v=`yamllint --version | cut -d' ' -f2`; [ "$$v" = "$(YAMLLINT_VERSION)" ] || { echo "error: yamllint $(YAMLLINT_VERSION) required, found $$v; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin (.venv-tools/Scripts on Windows) on PATH" >&2; exit 1; }
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
 	@command -v git >/dev/null 2>&1 || { echo "error: git not found on PATH; 'make lint' reads this clone's history through it (scripts/check_release_version.py fails closed without it)" >&2; exit 1; }
-	@v=`git --version | sed -n 's/^git version //p' | cut -d' ' -f1`; [ "$$v" = "$(GIT_MIN_VERSION)" ] || [ "`printf '%s\n%s\n' "$(GIT_MIN_VERSION)" "$$v" | sort -V | head -1`" = "$(GIT_MIN_VERSION)" ] || { echo "error: git $(GIT_MIN_VERSION) or newer required, found $$v; 'make lint' reads this clone's history through it (see GIT_MIN_VERSION)" >&2; exit 1; }
+	@v=`git --version | sed -n 's/^git version //p' | cut -d' ' -f1`; awk -v have="$$v" -v want="$(GIT_MIN_VERSION)" 'BEGIN{split(have,h,"."); split(want,w,"."); for(i=1;i<=3;i++){hi=h[i]+0; wi=w[i]+0; if(hi<wi) exit 1; if(hi>wi) exit 0} exit 0}' || { echo "error: git $(GIT_MIN_VERSION) or newer required, found $$v; 'make lint' reads this clone's history through it (see GIT_MIN_VERSION)" >&2; exit 1; }
 
 # The parity sweep alone needs a third-party package. `make lint` deliberately
 # does not depend on it, so CI and a contributor without the reference DLLs
