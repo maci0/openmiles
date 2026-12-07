@@ -3007,6 +3007,14 @@ pub const Sample3D = struct {
         }
     }
 
+    /// Whether the auto-tick serve() step has work for this source.
+    /// Free function on primitive args: serve() runs it per 3D sample per
+    /// frame, so the predicate must not need the compiler to prove Sample3D
+    /// field stability mid-loop.
+    fn autoUpdateActive(auto: bool, vx: f32, vy: f32, vz: f32) bool {
+        return auto and !(vx == 0 and vy == 0 and vz == 0);
+    }
+
     /// Explicit dead-reckoning step for AIL_3D_update_position: advance the
     /// position by velocity over `dt_ms` milliseconds. Both this and the auto-tick
     /// updatePosition skip a sample at rest; only the auto-tick one also consults
@@ -3034,8 +3042,7 @@ pub const Sample3D = struct {
     }
 
     pub fn updatePosition(self: *Sample3D, dt_ms: f32) void {
-        if (!self.auto_update) return;
-        if (self.velocity_x == 0 and self.velocity_y == 0 and self.velocity_z == 0) return;
+        if (!autoUpdateActive(self.auto_update, self.velocity_x, self.velocity_y, self.velocity_z)) return;
         self.advancePosition(dt_ms);
     }
 

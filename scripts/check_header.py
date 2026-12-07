@@ -99,6 +99,22 @@ DECL_RE = re.compile(
     r"^\s*(\S+)\s+(MSS_CALLBACK|MSS_RIB_CALL|MSS_CDECL)\s+"
     r"([A-Za-z0-9_]+)\((.*)\);\s*$"
 )
+IF_RE = re.compile(r"#if\s+(.*)$")
+IF_ELIF_RE = re.compile(r"#(if|elif)\s+(.*)$")
+ELIF_RE = re.compile(r"#elif\s+")
+ELIF_STRIP_RE = re.compile(r"^#elif\s+")
+GUARD_AT_LEAST_RE = re.compile(r"MSS_AT_LEAST\((\d+)\)")
+GUARD_BEFORE_RE = re.compile(r"MSS_BEFORE\((\d+)\)")
+GUARD_RANGE_RE = re.compile(r"MSS_AT_LEAST\((\d+)\)\s*&&\s*MSS_BEFORE\((\d+)\)")
+EXPORT_NAME_RE = re.compile(r'\.name = "([A-Za-z0-9_]+)"')
+EXPORT_STACK_RE = re.compile(r"\.stack_size = (\d+)")
+EXPORT_VER_RE = re.compile(r"\.ver = (\d+)")
+EXPORT_VER_MAX_RE = re.compile(r"\.ver_max = (\d+)")
+EXPORT_SYMBOL_RE = re.compile(r'\.symbol = "([A-Za-z0-9_]+)"')
+ZIG_FN_RE = re.compile(
+    r"^pub fn ([A-Za-z0-9_]+)\(.*?callconv\(\.winapi\)\s+(.+?)\s*\{",
+    re.MULTILINE,
+)
 
 
 def parse_exports(text):
@@ -113,16 +129,16 @@ def parse_exports(text):
     for line in text.splitlines():
         if ".name =" not in line:
             continue
-        m = re.search(r'\.name = "([A-Za-z0-9_]+)"', line)
+        m = EXPORT_NAME_RE.search(line)
         if not m:
             continue
         name = m.group(1)
-        stack = re.search(r"\.stack_size = (\d+)", line)
+        stack = EXPORT_STACK_RE.search(line)
         if not stack:
             continue
-        ver = re.search(r"\.ver = (\d+)", line)
-        ver_max = re.search(r"\.ver_max = (\d+)", line)
-        symbol = re.search(r'\.symbol = "([A-Za-z0-9_]+)"', line)
+        ver = EXPORT_VER_RE.search(line)
+        ver_max = EXPORT_VER_MAX_RE.search(line)
+        symbol = EXPORT_SYMBOL_RE.search(line)
         exports.setdefault(name, []).append(
             (
                 int(stack.group(1)) // 4,
@@ -138,13 +154,13 @@ def parse_exports(text):
 def eval_guard(expr, version):
     """Evaluate one MSS_AT_LEAST/MSS_BEFORE guard for `version`."""
     expr = expr.strip()
-    m = re.fullmatch(r"MSS_AT_LEAST\((\d+)\)", expr)
+    m = GUARD_AT_LEAST_RE.fullmatch(expr)
     if m:
         return version >= int(m.group(1))
-    m = re.fullmatch(r"MSS_BEFORE\((\d+)\)", expr)
+    m = GUARD_BEFORE_RE.fullmatch(expr)
     if m:
         return version < int(m.group(1))
-    m = re.fullmatch(r"MSS_AT_LEAST\((\d+)\)\s*&&\s*MSS_BEFORE\((\d+)\)", expr)
+    m = GUARD_RANGE_RE.fullmatch(expr)
     if m:
         return int(m.group(1)) <= version < int(m.group(2))
     # Any other conditional is not one of the version guards (e.g. _WIN32);
@@ -161,14 +177,14 @@ def resolve_header(text, version):  # noqa: PLR0912
     stack = []
     for raw in text.splitlines():
         line = raw.strip()
-        m = re.match(r"#if\s+(.*)$", line)
+        m = IF_RE.match(line)
         if m:
             outer_live = all(s != DONE for s in stack)
             stack.append(TAKEN if (outer_live and eval_guard(m.group(1), version)) else PENDING)
             continue
-        if re.match(r"#elif\s+", line):
+        if ELIF_RE.match(line):
             if stack:
-                if stack[-1] == PENDING and eval_guard(re.sub(r"^#elif\s+", "", line), version):
+                if stack[-1] == PENDING and eval_guard(ELIF_STRIP_RE.sub("", line), version):
                     stack[-1] = TAKEN
                 elif stack[-1] == TAKEN:
                     stack[-1] = DONE
@@ -258,11 +274,7 @@ def zig_returns():
     """
     rets = {}
     for src in sorted((ROOT / "src" / "api").glob("*.zig")):
-        for m in re.finditer(
-            r"^pub fn ([A-Za-z0-9_]+)\(.*?callconv\(\.winapi\)\s+(.+?)\s*\{",
-            src.read_text(encoding="utf-8"),
-            re.MULTILINE,
-        ):
+        for m in ZIG_FN_RE.finditer(src.read_text(encoding="utf-8")):
             ret = m.group(2).strip()
             if ret == "void":
                 cls = "void"
@@ -333,9 +345,10 @@ def decl_problems(version, decl, exports, never_export, rets):
 
     problems = []
     arities = {v[0] for v in live}
-    if slot_count(params) not in arities:
+    header_slots = slot_count(params)
+    if header_slots not in arities:
         problems.append(
-            f"v{version} ARITY       {name} takes {slot_count(params)} stack slots in the header, "
+            f"v{version} ARITY       {name} takes {header_slots} stack slots in the header, "
             f"export expects {'/'.join(str(a) for a in sorted(arities))}"
         )
     impl = set()
@@ -409,7 +422,7 @@ def live_header_lines(text, version):
     stack = []
     for raw in text.splitlines():
         line = raw.strip()
-        directive = re.match(r"#(if|elif)\s+(.*)$", line)
+        directive = IF_ELIF_RE.match(line)
         if directive:
             outer_live = all(s != DONE for s in stack)
             live = outer_live and eval_guard(directive.group(2), version)
