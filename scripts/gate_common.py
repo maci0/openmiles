@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Shared plumbing for the scripts/*.py gates: project root and --version."""
 
+import os
 import signal
 import subprocess
 import sys
@@ -30,6 +31,41 @@ else:  # pragma: no cover - the scripts always live inside the repository
     # Every gate reserves 2 for a bad argument.
     print("error: build.zig.zon not found above scripts/", file=sys.stderr)
     sys.exit(1)
+
+
+def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment for gate compiler subprocesses, pinned like the Makefile.
+
+    A gate run directly (`python3 scripts/check_header.py`) inherits the
+    host's LC_ALL/TZ/SOURCE_DATE_EPOCH and any CFLAGS-family variable clang
+    honours, so its verdict can differ from the same gate under `make lint`
+    for no source reason. Pin collation and timezone, pin the epoch to 0
+    when the caller has not set one (the gate objects are throwaway and
+    -Wdate-time rejects __DATE__ anyway), and drop the variables a host
+    commonly exports to steer a compiler, so the direct and make paths
+    compile identically.
+    """
+    env = dict(os.environ)
+    env.update({"LC_ALL": "C", "TZ": "UTC", "PYTHONHASHSEED": "0"})
+    if not env.get("SOURCE_DATE_EPOCH"):
+        env["SOURCE_DATE_EPOCH"] = "0"
+    for var in (
+        "CFLAGS",
+        "CPPFLAGS",
+        "LDFLAGS",
+        "CC",
+        "CXX",
+        "CPATH",
+        "C_INCLUDE_PATH",
+        "OBJC_INCLUDE_PATH",
+        "LIBRARY_PATH",
+        "SOURCE_DATE_EPOCH_LOCAL",
+    ):
+        if var != "SOURCE_DATE_EPOCH":
+            env.pop(var, None)
+    if extra:
+        env.update(extra)
+    return env
 
 
 def prefix_map_flags(*paths: Path) -> list[str]:

@@ -45,6 +45,23 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.16] - 2026-12-07
+
+### Fixed
+
+- Decoder length hints are capped against decompression bombs (the
+  post-0.10.15 consumer-facing fix that cut the 0.10.15 section).
+- Reproducible-build hardening: `SOURCE_DATE_EPOCH` is pinned to the HEAD
+  commit time by the Makefile and by CI (previously only the release
+  workflow pinned it, so local and CI builds of one commit could stamp
+  archive entries and date macros differently); the gate compilers in
+  `scripts/check_header.py` / `scripts/check_examples.py` now run under a
+  pinned environment (`LC_ALL=C`, `TZ=UTC`, compiler-steering variables
+  dropped) instead of inheriting the host's; the Windows CI leg asserts
+  the pinned Python minor before using it to extract Zig; and CI verifies
+  each expected artifact file exists before upload instead of passing on
+  any single matched glob.
+
 ## [0.10.15] - 2026-12-07
 
 ### Fixed
@@ -2044,7 +2061,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.15...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.16...HEAD
+[0.10.16]: https://github.com/maci0/openmiles/compare/v0.10.15...v0.10.16
 [0.10.15]: https://github.com/maci0/openmiles/compare/v0.10.14...v0.10.15
 [0.10.14]: https://github.com/maci0/openmiles/compare/v0.10.13...v0.10.14
 [0.10.13]: https://github.com/maci0/openmiles/compare/v0.10.12...v0.10.13

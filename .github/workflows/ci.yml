@@ -64,6 +64,17 @@ jobs:
           [ -n "$v" ] || { echo "no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
+      # Pin SOURCE_DATE_EPOCH to the HEAD commit time for every later step,
+      # as release.yml does for the tag: direct `zig build` steps bypass the
+      # Makefile's export, so without this an ambient or unset value reaches
+      # the compiler and local and CI builds of one commit stamp differently.
+      - name: Pin SOURCE_DATE_EPOCH to the HEAD commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          epoch=$(git log -1 --format=%ct)
+          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
+
       # Hash-verified download, not a resolver action: the compiler that produces
       # the shipped DLL is hashed (sha256sum -c) against the Makefile's
       # ZIG_*_SHA256 before extraction, the same way uv and shellcheck
@@ -93,6 +104,13 @@ jobs:
             # Stdlib zipfile, not the runner image's unzip: python is the
             # pinned gate interpreter family and the archive was just
             # hash-checked above, so extraction runs verified bytes only.
+            # Assert the Makefile minor here: the Verify pinned Python step
+            # below is Ubuntu-only, so without this the Windows leg extracts
+            # with whatever python3 the runner image floats to.
+            python_version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
+            [ -n "$python_version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
+            have=$(python3 --version 2>&1 | sed 's/^Python //' | cut -d. -f1-2)
+            [ "$have" = "$python_version" ] || { echo "python $python_version required, found $have" >&2; exit 1; }
             python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
               "$RUNNER_TEMP/zig.zip" "$RUNNER_TEMP/zig-dist"
             echo "$RUNNER_TEMP/zig-dist/zig-x86_64-windows-${version}" >> "$GITHUB_PATH"
@@ -365,6 +383,26 @@ jobs:
         # harness surfaces on Windows, by hand, rather than here, and a
         # local `make check` failure would have no CI equivalent.
         run: zig build harnesses
+
+      # if-no-files-found below fires only when a path glob matches nothing
+      # at all, so a leg that lost one expected file (the native build's
+      # header, the cross DLL) still uploads green with the rest. Name each
+      # file this leg must have produced before the upload.
+      - name: Verify expected artifacts exist
+        shell: bash
+        env:
+          MATRIX_OS: ${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          if [ "$MATRIX_OS" = "windows-2025" ]; then
+            test -s zig-out/bin/mss32.dll || { echo "missing zig-out/bin/mss32.dll" >&2; exit 1; }
+            test -s zig-out/include/mss.h || { echo "missing zig-out/include/mss.h" >&2; exit 1; }
+          else
+            test -s zig-out/lib/libmss32.so || { echo "missing zig-out/lib/libmss32.so" >&2; exit 1; }
+            test -s zig-out/bin/mss32.dll || { echo "missing zig-out/bin/mss32.dll" >&2; exit 1; }
+            test -s zig-out/lib/mss32.lib || { echo "missing zig-out/lib/mss32.lib" >&2; exit 1; }
+            test -s zig-out/include/mss.h || { echo "missing zig-out/include/mss.h" >&2; exit 1; }
+          fi
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

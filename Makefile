@@ -61,6 +61,19 @@ export FILTER
 export LC_ALL := C
 export TZ := UTC
 
+# SOURCE_DATE_EPOCH pinned to the HEAD commit time when the caller has not
+# set it, so every `make` invocation stamps archives and any toolchain
+# honoring the variable (__DATE__/__TIME__ in clang) identically on this
+# checkout and in CI (ci.yml pins the same value). An empty result (not a
+# git checkout) leaves the variable unset rather than stamping a fabricated
+# epoch; package_release.sh then refuses to package without one.
+ifeq ($(origin SOURCE_DATE_EPOCH),undefined)
+SOURCE_DATE_EPOCH := $(shell git log -1 --format=%ct 2>/dev/null)
+endif
+ifneq ($(SOURCE_DATE_EPOCH),)
+export SOURCE_DATE_EPOCH
+endif
+
 all: build
 
 # Fail before any compile work, with a clear message, rather than letting an

@@ -650,6 +650,13 @@ pub fn build(b: *std.Build) void {
     // ship no GNU_RELRO segment (verified: default zig build .so has
     // BIND_NOW yet no RELRO), so the shipped mode must not depend on the
     // optimize-mode default staying as it is. No-op on PE (see above).
+    //
+    // Non-executable stack: Zig 0.17.1's Compile step has no noexecstack
+    // knob (no such field exists; the GNU_STACK segment comes from the
+    // assembler/linker default). Verified on the ReleaseFast ELF image:
+    // GNU_STACK is RW, not RWE, so the stack is non-executable without
+    // asking. Stated here so a Zig bump that changes the default fails
+    // review of this comment rather than silently shipping an RWE stack.
     lib.link_z_relro = true;
     b.installArtifact(lib);
     // The header is the only thing a consumer compiles against, so it ships

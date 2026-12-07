@@ -28,7 +28,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from gate_common import ROOT, main_guard, prefix_map_flags, version_scan
+from gate_common import ROOT, deterministic_env, main_guard, prefix_map_flags, version_scan
 
 PROG = "check_examples.py"
 
@@ -208,6 +208,7 @@ def main():
                     encoding="utf-8",
                     errors="replace",
                     check=False,
+                    env=deterministic_env(),
                     timeout=60,
                 )
             if proc.returncode != 0:

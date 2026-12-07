@@ -541,6 +541,17 @@ for e in "${entries[@]}"; do
   stamp_mtime "$stage/$name"
   names+=("$name")
 done
+# Directory entries are not archived (zip stores only the named files), but
+# stamp the staging directories anyway: a future `zip -r` or a staging-dir
+# listing would otherwise carry the packaging host's clock and umask. Same
+# normalization as the files, one epoch, one mode.
+stage_dirs=$(find "$stage" -type d)
+while IFS= read -r d; do
+  chmod 0755 "$d"
+  stamp_mtime "$d"
+done <<EOF_DIRS
+$stage_dirs
+EOF_DIRS
 
 # The build environment that produced the archive. SBOM.cdx.json records which
 # third-party code the DLL carries and deps/SHA256SUMS records the bytes of the
