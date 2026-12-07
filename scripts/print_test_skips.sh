@@ -40,9 +40,9 @@
 #         "a relocation of another type leaves the slot alone" and
 #         "a slot at a misaligned or out-of-image offset is rejected"
 #         when the test target CPU has no named RELATIVE relocation
-#         (relative_reloc_type is null: anything but x86, x86_64, aarch64,
-#         arm/thumb, riscv32/riscv64, powerpc/powerpc64, loongarch64 or
-#         sparc/sparc64);
+#         (relative_reloc_type is null: anything but the six 64-bit
+#         arches x86_64, aarch64, riscv64, powerpc64, loongarch64,
+#         sparc64 and the 32-bit x86, arm, riscv32, powerpc and sparc);
 #       - "fuzz: a crafted ELF image is refused or repaired inside its
 #         own bytes" and "fuzz: a second pass over a crafted image
 #         settles where the first one did" unless the test target OS is
@@ -50,18 +50,21 @@
 #     The test target is the user target, except that a glibc Linux host
 #     resolves the test binaries to musl on the host CPU (build.zig's
 #     test_target), so the host uname below is the test target except
-#     that a *-linux-gnu machine still reports x86/x86_64/aarch64/arm/
-#     thumb/riscv32/riscv64/powerpc/powerpc64/loongarch64/sparc/sparc64
-#     CPUs to the same RELATIVE outcome.
-#     A CPU outside the named RELATIVE arches, or a runner whose uname -m
+#     that a *-linux-gnu machine still reports x86_64/aarch64/riscv64/
+#     powerpc64/loongarch64/sparc64 CPUs to the same RELATIVE outcome.
+#     A CPU outside the named set above, or a runner whose uname -m
 #     spells it otherwise, reads as "no named RELATIVE relocation"
 #     here, which is the conservative direction: it names a skip that
 #     may not fire rather than hiding one that does. The phoff note
-#     below is conservative the same way: a machine uname -m does not
-#     name as a known 64-bit CPU may be a 32-bit target whose phoff is
-#     narrower than 64 bits, so there the note prints too. A 32-bit arch
-#     with a named RELATIVE (x86, arm/thumb, riscv32, powerpc, sparc)
-#     therefore prints the phoff note without the RELATIVE notes.
+#     below is conservative the same way but on a narrower list: a
+#     machine uname -m does not name as one of the six known 64-bit
+#     CPUs may be a 32-bit target whose phoff is narrower than 64
+#     bits, so there the note prints too, named-RELATIVE 32-bit
+#     arches (i686, riscv32, ppc, sparc, armv7l) included. The two
+#     probes are independent lists for that reason: the RELATIVE
+#     list covers every arch relative_reloc_type names, the phoff
+#     list only the 64-bit six, so a 32-bit arch with a named
+#     relocation correctly gets the phoff note and no RELATIVE note.
 #     scripts/check_test_skips.py holds this list to the
 #     relative_reloc_type switch in src/utils/dynlib.zig, so adding an
 #     arch there without naming it here fails the gate.
@@ -170,22 +173,23 @@ case "$host_os" in
 esac
 
 machine=$(uname -m 2>/dev/null || echo unknown)
-# The uname spellings with a named RELATIVE relocation, matching
+# Every uname -m spelling with a named RELATIVE relocation, matching
 # relative_reloc_type in src/utils/dynlib.zig: the six 64-bit arches
-# (x86_64, aarch64, riscv64, powerpc64, loongarch64, sparc64; amd64/arm64
-# and ppc64/powerpc64le are other spellings of the first four) plus the
-# 32-bit arches dynlib.zig names numerically (x86 as i386-i686, arm/thumb
-# and armeb/thumbeb, riscv32, powerpc as ppc, sparc). A 32-bit arch here
-# still prints the phoff note below: its RELATIVE tests run, its phoff
-# is narrower than 64 bits.
+# (x86_64, aarch64, riscv64, powerpc64, loongarch64, sparc64; amd64/
+# arm64 and ppc64/powerpc64le are other spellings of the first four)
+# plus the 32-bit x86 (i386..i686, x86), arm (arm, armv5*/armv6*/
+# armv7*/armv8*, armeb, thumb/thumbeb), riscv32, powerpc (ppc,
+# powerpc) and sparc. This list is wider than the phoff list below
+# on purpose: a 32-bit arch with a named relocation runs the
+# RELATIVE tests but still skips the phoff overflow test.
 # check_test_skips.py fails if the two lists drift apart.
 case "$machine" in
-  x86_64|amd64|i386|i486|i586|i686|x86|aarch64|arm64|armv6l|armv7l|arm|armhf|armeb|thumb|thumbv7l|thumbeb|riscv64|riscv32|ppc64|powerpc64|ppc64le|powerpc64le|ppc|powerpc|loongarch64|sparc64|sparc)
+  x86_64|amd64|i386|i486|i586|i686|x86|aarch64|arm64|armv5*|armv6*|armv7*|armv8*|arm|armhf|armeb|thumb|thumbv7l|thumbeb|riscv64|riscv32|ppc64|powerpc64|ppc64le|powerpc64le|ppc|powerpc|loongarch64|sparc64|sparc)
     ;;
   *)
-    echo "note: 'a relative relocation rebases the slot against the load base' skipped: no named RELATIVE relocation for this CPU (x86/x86_64/aarch64/arm/thumb/riscv32/riscv64/powerpc/powerpc64/loongarch64/sparc/sparc64 only)"
-    echo "note: 'a relocation of another type leaves the slot alone' skipped: no named RELATIVE relocation for this CPU (x86/x86_64/aarch64/arm/thumb/riscv32/riscv64/powerpc/powerpc64/loongarch64/sparc/sparc64 only)"
-    echo "note: 'a slot at a misaligned or out-of-image offset is rejected' skipped: no named RELATIVE relocation for this CPU (x86/x86_64/aarch64/arm/thumb/riscv32/riscv64/powerpc/powerpc64/loongarch64/sparc/sparc64 only)"
+    echo "note: 'a relative relocation rebases the slot against the load base' skipped: no named RELATIVE relocation for this CPU (x86_64/aarch64/riscv64/powerpc64/loongarch64/sparc64 and 32-bit x86/arm/riscv32/powerpc/sparc only)"
+    echo "note: 'a relocation of another type leaves the slot alone' skipped: no named RELATIVE relocation for this CPU (x86_64/aarch64/riscv64/powerpc64/loongarch64/sparc64 and 32-bit x86/arm/riscv32/powerpc/sparc only)"
+    echo "note: 'a slot at a misaligned or out-of-image offset is rejected' skipped: no named RELATIVE relocation for this CPU (x86_64/aarch64/riscv64/powerpc64/loongarch64/sparc64 and 32-bit x86/arm/riscv32/powerpc/sparc only)"
     ;;
 esac
 

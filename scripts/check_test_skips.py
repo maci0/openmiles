@@ -55,12 +55,14 @@ SKIP_PREFIX = "return error.SkipZigTest"
 # 32-bit arches (x86, arm/thumb, riscv32, powerpc, sparc) are named
 # too: dynlib.zig gives them numeric RELATIVE values, so their tests
 # run, while the probe's separate known-64-bit list still decides the
-# phoff note (a 32-bit phoff is narrower than 64 bits).
+# phoff note (a 32-bit phoff is narrower than 64 bits). Each spelling
+# in the map below is held by substring containment in the probe's
+# case pattern line, so a glob spelling is held by its prefix.
 ARCH_UNAME = {
     "x86_64": ("x86_64", "amd64"),
     "x86": ("i386", "i486", "i586", "i686", "x86"),
     "aarch64": ("aarch64", "arm64"),
-    "arm": ("arm", "armv6l", "armv7l", "armhf"),
+    "arm": ("arm", "armhf", "armv7", "armeb"),  # armv6l/armv7l held by probe's armv6*/armv7* globs
     "armeb": ("armeb",),
     "thumb": ("thumb", "thumbv7l"),
     "thumbeb": ("thumbeb",),
@@ -73,7 +75,8 @@ ARCH_UNAME = {
     "sparc": ("sparc", "sparc64"),  # sparc64 already names the 64-bit arch
 }
 RELOC_SWITCH_RE = re.compile(r"const\s+relative_reloc_type.*?=\s*switch.*?\{(.+?)\};", re.DOTALL)
-RELOC_ARM_RE = re.compile(r"^\s*\.([A-Za-z0-9_]+)\s*=>", re.MULTILINE)
+RELOC_ARM_RE = re.compile(r"^\s*((?:\.[A-Za-z0-9_]+\s*,\s*)*\.[A-Za-z0-9_]+)\s*=>", re.MULTILINE)
+RELOC_ARCH_RE = re.compile(r"\.([A-Za-z0-9_]+)")
 
 
 def reloc_arch_problems(notes: str) -> list[str]:
@@ -90,7 +93,30 @@ def reloc_arch_problems(notes: str) -> list[str]:
                 "scripts/print_test_skips.sh cannot be held to it"
             )
         ]
-    arches = RELOC_ARM_RE.findall(match.group(1))
+    # An arm may name several arches (".arm, .armeb, .thumb =>"), so
+    # collect every arch in each arm's head, not only the first.
+    arches = [
+        arch
+        for head in RELOC_ARM_RE.findall(match.group(1))
+        for arch in RELOC_ARCH_RE.findall(head)
+    ]
+    # Hold the probe's first `case "$machine"` pattern line, not the
+    # whole script text: a spelling that survives only in a comment
+    # or a note string is not a spelling the probe accepts, and a
+    # whole-text check passed exactly that drift.
+    pattern = ""
+    lines = notes.splitlines()
+    for i, line in enumerate(lines):
+        if 'case "$machine" in' in line:
+            pattern = next((ln for ln in lines[i + 1 :] if ln.rstrip().endswith(")")), "")
+            break
+    if not pattern:
+        return [
+            (
+                "DRIFT    no named-RELATIVE case pattern found in scripts/print_test_skips.sh; "
+                "scripts/check_test_skips.py cannot be held to it"
+            )
+        ]
     problems: list[str] = []
     problems.extend(
         f"DRIFT    src/utils/dynlib.zig names .{arch} for a RELATIVE "
@@ -98,7 +124,7 @@ def reloc_arch_problems(notes: str) -> list[str]:
         f"uname '{spelling}'; add it to the probe's RELATIVE list"
         for arch in arches
         for spelling in ARCH_UNAME.get(arch, (arch,))
-        if spelling not in notes
+        if spelling not in pattern
     )
     return problems
 
