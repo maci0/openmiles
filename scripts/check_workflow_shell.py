@@ -53,10 +53,23 @@ NAME_RE = re.compile(r"^[ \t]*(?:-[ \t]+)?name:[ \t]*(?P<name>\S.*?)[ \t]*$")
 # lines it is rather than as the single string YAML would produce; both are
 # shell the runner executes line by line.
 BLOCK_SCALARS = frozenset({"|", "|-", "|+", ">", ">-", ">+"})
-# The shell every `run:` step is executed with unless the step says otherwise,
-# which none of the workflows in this tree do. Set as a directive rather than as
-# a flag so the file handed to shellcheck carries it too.
+# The shell every `run:` step is checked as. A step that declares no
+# `shell:` executes under the runner default, which is bash on Linux and
+# pwsh on Windows, so a block on a Windows leg with no shell named is
+# checked here as bash and run there as pwsh: the gate's verdict then
+# describes a shell that never executes it. `shell_problems` below holds
+# every `run:` block to an explicit `shell: bash` (on the step, or as the
+# job/workflow `defaults.run.shell`) wherever the workflow names a Windows
+# runner, so the checked shell and the executed shell cannot drift apart.
+# Set as a directive rather than as a flag so the file handed to shellcheck
+# carries it too.
 BASH_DIRECTIVE = "# shellcheck shell=bash"
+# A runner label that names Windows, where the default shell is pwsh.
+WINDOWS_RUNNER_RE = re.compile(r"windows", re.IGNORECASE)
+# `shell:` as a mapping key, on a step or under a `defaults.run:` block.
+SHELL_RE = re.compile(r"^[ \t]*(?:-[ \t]+)?shell:[ \t]*(?P<shell>\S.*?)[ \t]*$")
+# `runs-on:` as a mapping key, including the matrix list a job runs on.
+RUNS_ON_RE = re.compile(r"^[ \t]*(?:-[ \t]+)?runs-on:[ \t]*(?P<runner>\S.*?)[ \t]*$")
 # A finding as shellcheck reports it against the concatenated script, which
 # carries no file name of its own: it is stdin, which it names as `-`.
 FINDING_RE = re.compile(
@@ -147,6 +160,184 @@ def parse(path: Path) -> tuple[str, list[Block]]:
         blocks.append(Block(where, len(parts) + 1))
         parts.extend(body)
     return "\n".join(parts) + "\n", blocks
+
+
+def _windows_runners(lines: list[str]) -> bool:
+    """True when a `runs-on:` value or a matrix `os:` list names Windows.
+
+    The word appears in comments and step text of workflows that never run
+    there, so the search is over runner values only: a `runs-on:` line, or
+    an `os:` matrix entry (`os: [ubuntu-24.04, windows-2025]` or a `- entry`
+    under it), which is what `runs-on: ${{ matrix.os }}` runs on.
+    """
+    os_re = re.compile(r"^[ \t]*(?:-[ \t]+)?os:[ \t]*(?P<vals>.*)$")
+    in_os_matrix = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        m = RUNS_ON_RE.match(line)
+        if m and WINDOWS_RUNNER_RE.search(m.group("runner")):
+            return True
+        vals = os_re.match(line)
+        if vals:
+            if WINDOWS_RUNNER_RE.search(vals.group("vals")):
+                return True
+            in_os_matrix = True
+            continue
+        if in_os_matrix:
+            if re.match(r"^[ \t]*-[ \t]+", line):
+                if WINDOWS_RUNNER_RE.search(stripped):
+                    return True
+                continue
+            if stripped:
+                in_os_matrix = False
+    return False
+
+
+def _has_bash_default(lines: list[str]) -> bool:
+    """True when a `defaults:` block names `shell: bash`.
+
+    A defaults.run.shell covers steps naming no shell. Match the key under
+    a `defaults:` block rather than any shell: line, so a single step's
+    shell cannot masquerade as the job-wide default.
+    """
+    in_defaults = False
+    for line in lines:
+        if re.match(r"^[ \t]*defaults:[ \t]*$", line):
+            in_defaults = True
+            continue
+        if in_defaults:
+            m = SHELL_RE.match(line)
+            if m and m.group("shell").strip().strip("\"'") == "bash":
+                return True
+            if line.strip() and not line[0].isspace():
+                in_defaults = False
+    return False
+
+
+# `if: matrix.os == '<name>'` on either side of the comparison. A name that
+# is not a Windows runner cannot run on the Windows leg; any other condition
+# is not read as proof the default cannot reach the step.
+_OS_EQ_RE = re.compile(
+    r"(?:matrix\.os\s*==\s*['\"][^'\"]*['\"]"
+    r"|['\"][^'\"]*['\"]\s*==\s*matrix\.os)"
+)
+
+
+def _step_exempt(cond: str) -> bool:
+    return bool(_OS_EQ_RE.search(cond)) and not WINDOWS_RUNNER_RE.search(cond)
+
+
+def _run_problem(
+    path: Path,
+    number: int,
+    step_name: str,
+    step_shell: str | None,
+    pending: int | None,
+) -> tuple[str | None, int | None]:
+    """Judge one `run:` line: the problem it raises now, and the pending
+    line a following `shell:` can still answer. A non-bash shell named
+    before the block is reported at once; no shell yet defers to close.
+    """
+    label = step_name or "unnamed step"
+    if step_shell is not None and step_shell != "bash":
+        msg = (
+            f"{path}:{number}: '{label}' declares 'shell: {step_shell}' "
+            "in a workflow with a Windows runner; this gate shellchecks "
+            "every run block as bash, so declare bash or split the step out"
+        )
+        return msg, None
+    if step_shell is None:
+        return None, number
+    return None, pending
+
+
+class _Step:
+    """One workflow step as the shell gate reads it: its name, the shell
+    it names (before or after its run block), whether an `if:` keeps it off
+    every Windows leg, and the line of a run block no shell has answered.
+    """
+
+    def __init__(self) -> None:
+        self.name = ""
+        self.shell: str | None = None
+        self.exempt = False
+        self.pending: int | None = None
+
+    def open(self, line: str) -> None:
+        self.shell = None
+        self.exempt = False
+        self.pending = None
+        m = NAME_RE.match(line)
+        self.name = m.group("name") if m else ""
+
+    def note(self, line: str) -> None:
+        cond = re.match(r"^[ \t]*if:[ \t]*(?P<cond>.*)$", line)
+        if cond and _step_exempt(cond.group("cond")):
+            self.exempt = True
+        shell = SHELL_RE.match(line)
+        if shell:
+            self.shell = shell.group("shell").strip().strip("\"'")
+
+    def run_line(self, path: Path, number: int) -> tuple[str | None, int | None]:
+        """Judge this step's `run:` line (see `_run_problem`)."""
+        return _run_problem(path, number, self.name, self.shell, self.pending)
+
+    def close_problem(self, path: Path, *, bash_default: bool) -> str | None:
+        """The problem this step closes with, or None when it named a
+        shell, inherits a bash default, or never runs on a Windows leg.
+        """
+        if self.pending is None or self.shell is not None or bash_default or self.exempt:
+            return None
+        label = self.name or "unnamed step"
+        return (
+            f"{path}:{self.pending}: '{label}' runs under the pwsh default "
+            "on a Windows runner but is checked as bash; add 'shell: bash' "
+            "(or defaults.run.shell: bash) so the checked shell is the "
+            "executed shell"
+        )
+
+
+def shell_problems(path: Path, lines: list[str]) -> list[str]:
+    """Report run blocks a Windows leg executes under pwsh, not bash.
+
+    A step opts out of the runner default with its own `shell:`; a job or the
+    workflow can set `defaults.run.shell` for every step. Either counts only
+    when it names bash. A workflow with no Windows runner has no problem:
+    its default is bash already, the shell checked. A step gated with
+    `if: matrix.os == '<non-windows>'` never runs on the Windows leg and is
+    exempt; any other step in a Windows-matrix workflow is one the default
+    can reach, whatever its condition.
+
+    A `shell:` after its step's `run:` still belongs to that step, so a step
+    is reported only when the next step (or the file) closes without one.
+    """
+    if not _windows_runners(lines):
+        return []
+    bash_default = _has_bash_default(lines)
+    problems: list[str] = []
+    # A step is a list item: `- name:` (or any `- ` item) opens it and the
+    # next item closes it. Its shell may sit before or after the run block.
+    step = _Step()
+
+    def close() -> None:
+        problem = step.close_problem(path, bash_default=bash_default)
+        if problem:
+            problems.append(problem)
+
+    for number, line in enumerate(lines, 1):
+        if re.match(r"^[ \t]*-[ \t]+", line):
+            close()
+            step.open(line)
+            continue
+        step.note(line)
+        if RUN_RE.match(line):
+            problem, step.pending = step.run_line(path, number)
+            if problem:
+                problems.append(problem)
+    close()
+    return problems
 
 
 def read_block(lines: list[str], start: int, indent: int) -> tuple[list[str], int]:
@@ -296,7 +487,8 @@ def main() -> int:
     for path in workflow_files():
         script, blocks = parse(path)
         total += len(blocks)
-        findings = check(Path(shellcheck), script, blocks)
+        findings = shell_problems(path, path.read_text(encoding="utf-8").splitlines())
+        findings += check(Path(shellcheck), script, blocks)
         if findings:
             problems.extend(findings)
             continue

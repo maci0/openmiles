@@ -255,6 +255,10 @@ jobs:
         run: make lint
 
       - name: Build
+        # bash on both legs, as on Run Tests below: the default shell on
+        # windows-2025 is pwsh, and this step must name the shell the gate
+        # shellchecks it as rather than inherit pwsh by omission.
+        shell: bash
         run: zig build
 
       - name: Run Tests
