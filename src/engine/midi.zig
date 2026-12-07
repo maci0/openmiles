@@ -422,12 +422,31 @@ pub const MidiDriver = struct {
         var ibag: Chunk = .{};
         var igen: Chunk = .{};
         var shdr: Chunk = .{};
+        // The sample count tsf converts from the first `smpl` chunk of the
+        // first `sdta` list: later `smpl` chunks are skipped by its walk, so
+        // a bank's samples are bounded by this one length, in 16-bit samples.
+        var smpl_samples: ?u32 = null;
         var pos: usize = 12;
         while (pos + 8 <= riff_end) {
             const id = image[pos..][0..4];
             const size: usize = std.mem.readInt(u32, image[pos + 4 ..][0..4], .little);
             const body = pos + 8;
             if (body +| size > riff_end) break;
+            if (std.mem.eql(u8, id, "LIST") and size >= 4 and std.mem.eql(u8, image[body..][0..4], "sdta") and smpl_samples == null) {
+                var sub = body + 4;
+                const sub_end = body + size;
+                while (sub + 8 <= sub_end) {
+                    const sub_id = image[sub..][0..4];
+                    const sub_size: usize = std.mem.readInt(u32, image[sub + 4 ..][0..4], .little);
+                    const sub_body = sub + 8;
+                    if (sub_body +| sub_size > sub_end) break;
+                    if (std.mem.eql(u8, sub_id, "smpl") and sub_size >= 2) {
+                        smpl_samples = @intCast(sub_size / 2);
+                        break;
+                    }
+                    sub += 8 + sub_size + (sub_size & 1);
+                }
+            }
             if (std.mem.eql(u8, id, "LIST") and size >= 4 and std.mem.eql(u8, image[body..][0..4], "pdta")) {
                 var sub = body + 4;
                 const sub_end = body + size;
@@ -519,6 +538,56 @@ pub const MidiDriver = struct {
         }
         for (0..n_igen) |r| {
             if (igen_t.u16at(r, 0) == 53 and igen_t.u16at(r, 2) >= n_shdr) return false;
+        }
+        // Sample extents tsf trusts at render time. Its region fixup adds a
+        // sample's start/end/loop offsets to the zone's address generators
+        // (unsigned, unchecked) and clamps only the loop end and the sample
+        // end down to the converted sample count; a start past the buffer
+        // leaves the voice position past the end (silent), but a start
+        // inside with an end at or past the count reads one float past the
+        // allocation when the interpolation step touches the last sample
+        // (the fixup's own `end++` makes even `count - 1` read past it),
+        // and a negative address offset wraps the start below zero into a
+        // wild read. Bound every non-terminal sample header to the `smpl`
+        // data leaving the two samples that step needs, and bound the
+        // signed address offsets the same way. A bank with no `smpl` chunk
+        // is one tsf refuses for missing sample data, so its headers are
+        // left alone.
+        if (smpl_samples) |n_smpl| {
+            const u32at = struct {
+                fn f(t: Table, record: usize, off: usize) u32 {
+                    return std.mem.readInt(u32, t.data[record * t.rec_size + off ..][0..4], .little);
+                }
+            }.f;
+            for (0..n_shdr - 1) |r| {
+                const start = u32at(required[6], r, 20);
+                const end = u32at(required[6], r, 24);
+                const start_loop = u32at(required[6], r, 28);
+                const end_loop = u32at(required[6], r, 32);
+                if (n_smpl < 2 or start > n_smpl - 2 or end > n_smpl - 2) return false;
+                if (end_loop != 0 and (start_loop > end or end_loop > end)) return false;
+            }
+            for (0..n_igen) |r| {
+                switch (igen_t.u16at(r, 0)) {
+                    // Start/End/StartLoop/EndLoop address offsets: signed
+                    // amounts added to the sample header in unsigned math.
+                    0, 1, 2, 3 => {
+                        const amt: i16 = @bitCast(igen_t.u16at(r, 2));
+                        // Shdr fields are at most n_smpl - 2 (checked above
+                        // for every sample this generator can name), so an
+                        // offset that still lands inside the buffer needs
+                        // its magnitude bounded by the buffer length less
+                        // that headroom: a larger negative wraps the
+                        // unsigned sum past the buffer, and a larger
+                        // positive pushes a start that was inside past the
+                        // clamped end into the interpolation read.
+                        const bound: i64 = @as(i64, @intCast(n_smpl)) - 2;
+                        const amt64: i64 = amt;
+                        if (amt64 < -bound or amt64 > bound) return false;
+                    },
+                    else => {},
+                }
+            }
         }
         return true;
     }

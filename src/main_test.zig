@@ -267,7 +267,10 @@ fn minimalSf2(image: *[4096]u8, sample_id: u16) usize {
     sf2Chunk(image, &at, "igen", &igen);
     var shdr: [92]u8 = @splat(0);
     @memcpy(shdr[0..7], "sample\x00");
-    std.mem.writeInt(u32, shdr[24..28], 4, .little);
+    // End 2 of the fixture's four samples: tsf's render interpolation
+    // reads one sample past the declared end, so an end at the buffer
+    // length is refused by validateSf2Hydra.
+    std.mem.writeInt(u32, shdr[24..28], 2, .little);
     std.mem.writeInt(u32, shdr[36..40], 44100, .little);
     std.mem.writeInt(u16, shdr[44..46], 4, .little);
     @memcpy(shdr[46..50], "EOS\x00");
@@ -297,6 +300,92 @@ test "MidiDriver refuses a soundfont naming a sample past the shdr table" {
 
     var evil: [4096]u8 = undefined;
     const evil_len = minimalSf2(&evil, 9999);
+    try testing.expectError(error.SoundFontLoadFailed, driver.loadSoundfontImage(evil[0..evil_len].ptr, @intCast(evil_len)));
+    try testing.expectEqual(good_ptr, @intFromPtr(driver.soundfont.?));
+}
+
+/// Patch the one sample header of a `minimalSf2` image: start/end and the
+/// loop points, in 16-bit sample units. The fixture's `smpl` chunk carries
+/// four samples, so an end of 2 leaves the headroom the render step needs.
+fn patchSampleExtent(image: []u8, start: u32, end: u32, start_loop: u32, end_loop: u32) void {
+    const shdr_at = std.mem.indexOf(u8, image, "shdr") orelse unreachable;
+    const rec = shdr_at + 8;
+    std.mem.writeInt(u32, image[rec + 20 ..][0..4], start, .little);
+    std.mem.writeInt(u32, image[rec + 24 ..][0..4], end, .little);
+    std.mem.writeInt(u32, image[rec + 28 ..][0..4], start_loop, .little);
+    std.mem.writeInt(u32, image[rec + 32 ..][0..4], end_loop, .little);
+}
+
+/// Patch the single zone's generators of a `minimalSf2` image to one
+/// address-offset generator (oper `oper`, signed `amount`) before the
+/// sample generator. The fixture's igen table is two records (the sample
+/// generator and its terminal), so the terminal repeats the new generator
+/// to keep the table's shape.
+fn patchZoneOffset(image: []u8, oper: u16, amount: i16) void {
+    const igen_at = std.mem.indexOf(u8, image, "igen") orelse unreachable;
+    const rec = igen_at + 8;
+    std.mem.writeInt(u16, image[rec..][0..2], oper, .little);
+    std.mem.writeInt(u16, image[rec + 2 ..][0..2], @bitCast(amount), .little);
+    std.mem.writeInt(u16, image[rec + 4 ..][0..2], 53, .little);
+    std.mem.writeInt(u16, image[rec + 6 ..][0..2], 0, .little);
+}
+
+// A sample header naming samples past the `smpl` data is an out-of-bounds
+// read inside the vendored tsf at render time: it clamps the sample end to
+// the converted count, and the interpolation step then reads one float
+// past the allocation, so the load refuses the bank up front and keeps the
+// bank in place. An end leaving that headroom loads.
+test "MidiDriver refuses a soundfont whose sample ends past the smpl data" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+
+    var image: [4096]u8 = undefined;
+    const good_len = minimalSf2(&image, 0);
+    patchSampleExtent(image[0..good_len], 0, 2, 0, 0);
+    const good = try driver.loadSoundfontImage(image[0..good_len].ptr, @intCast(good_len));
+    const good_ptr: usize = @intFromPtr(good);
+
+    var evil: [4096]u8 = undefined;
+    const evil_len = minimalSf2(&evil, 0);
+    patchSampleExtent(evil[0..evil_len], 0, 3, 0, 0);
+    try testing.expectError(error.SoundFontLoadFailed, driver.loadSoundfontImage(evil[0..evil_len].ptr, @intCast(evil_len)));
+    try testing.expectEqual(good_ptr, @intFromPtr(driver.soundfont.?));
+}
+
+// A loop point past the sample end is read the same way at render time when
+// the region loops, so it refuses the bank the same way.
+test "MidiDriver refuses a soundfont whose loop points pass the sample end" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+
+    var image: [4096]u8 = undefined;
+    const len = minimalSf2(&image, 0);
+    patchSampleExtent(image[0..len], 0, 2, 0, 5);
+    try testing.expectError(error.SoundFontLoadFailed, driver.loadSoundfontImage(image[0..len].ptr, @intCast(len)));
+}
+
+// A negative start-address offset wraps the unsigned sample start below
+// zero in tsf's region fixup, into a wild read at render time: the load
+// refuses above the buffer length and keeps the bank in place. An offset
+// that still lands inside the buffer loads.
+test "MidiDriver refuses a soundfont whose start offset wraps below zero" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+
+    var image: [4096]u8 = undefined;
+    const good_len = minimalSf2(&image, 0);
+    patchSampleExtent(image[0..good_len], 1, 2, 0, 0);
+    patchZoneOffset(image[0..good_len], 0, -1);
+    const good = try driver.loadSoundfontImage(image[0..good_len].ptr, @intCast(good_len));
+    const good_ptr: usize = @intFromPtr(good);
+
+    var evil: [4096]u8 = undefined;
+    const evil_len = minimalSf2(&evil, 0);
+    patchSampleExtent(evil[0..evil_len], 1, 2, 0, 0);
+    patchZoneOffset(evil[0..evil_len], 0, -100);
     try testing.expectError(error.SoundFontLoadFailed, driver.loadSoundfontImage(evil[0..evil_len].ptr, @intCast(evil_len)));
     try testing.expectEqual(good_ptr, @intFromPtr(driver.soundfont.?));
 }
