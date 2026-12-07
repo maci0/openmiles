@@ -3176,7 +3176,7 @@ test "output_speaker_index matches the SDK MSS_SPEAKER->channel map" {
     // distinctive (non-sequential) entries so an accidental edit to the multi-
     // channel routing table is caught. MSS_SPEAKER: FL=0 FR=1 FC=2 LFE=3 BL=4
     // BR=5 FLC=6 FRC=7 BC=8 SL=9 SR=10.
-    const T = @import("api/v8.zig").output_speaker_index;
+    const T = openmiles.speaker.output_speaker_index;
     // Stereo: only FL/FR map; FC is absent.
     try testing.expectEqual(@as(i8, 0), T[2][0]); // FL
     try testing.expectEqual(@as(i8, 1), T[2][1]); // FR
@@ -3208,7 +3208,7 @@ test "output_speaker_index matches the SDK MSS_SPEAKER->channel map" {
     // for every config m and output channel c carrying speaker s>=0, the forward
     // map sends s back to c; and unused channels are -1. This locks both tables
     // and their mutual consistency.
-    const ORD = @import("api/v7.zig").output_speaker_order;
+    const ORD = openmiles.speaker.output_speaker_order;
     for (0..10) |m| {
         for (0..18) |c| {
             const s = ORD[m][c];
@@ -7512,7 +7512,7 @@ test "v9 set_sample_3D_volume_falloff maps graph range to distance attenuation" 
     defer s.deinit();
     api_v7.AIL_set_sample_3D_position(s, 0, 0, 0);
     // Graph: near=2.0, far=50.0 (X = distance).
-    var graph = [_]api_v9.MSSGraphPoint{
+    var graph = [_]openmiles.FalloffGraphPoint{
         .{ .x = 2.0, .y = 1.0, .itx = 0, .ity = 0, .otx = 0, .oty = 0, .itype = 0, .otype = 0 },
         .{ .x = 50.0, .y = 0.0, .itx = 0, .ity = 0, .otx = 0, .oty = 0, .itype = 0, .otype = 0 },
     };
@@ -7529,7 +7529,7 @@ test "v9 falloff setters store all four graphs and honor the SDK pointcount guar
     const s = try openmiles.Sample.init(drv);
     defer s.deinit();
     const zero: openmiles.FalloffGraphPoint = .{ .x = 0, .y = 0, .itx = 0, .ity = 0, .otx = 0, .oty = 0, .itype = 0, .otype = 0 };
-    var graph: [5]api_v9.MSSGraphPoint = @splat(zero);
+    var graph: [5]openmiles.FalloffGraphPoint = @splat(zero);
     graph[0].x = 1.0;
     graph[2].x = 9.0;
     // exclusion / lowpass / spread all store the count and points.

@@ -975,12 +975,14 @@ pub fn AIL_set_sample_playback_rate_factor(s_opt: ?*Sample, factor: f32) callcon
     s.applyEffectivePitch();
 }
 const speaker_mod = openmiles.speaker;
-pub const SPK_MAX_INDEX = speaker_mod.SPK_MAX_INDEX;
-pub const SPK_X = speaker_mod.SPK_X;
-pub const output_speaker_index = speaker_mod.output_speaker_index;
+// Not re-exported: the routing table's home is engine/speaker.zig, reached
+// through openmiles.speaker. Tests read it there too, so the table has one
+// owner instead of a second public alias on this C-ABI module.
+const SPK_MAX_INDEX = speaker_mod.SPK_MAX_INDEX;
+const SPK_X = speaker_mod.SPK_X;
 fn speakerRow(s: *Sample) *const [SPK_MAX_INDEX + 1]i8 {
     const logical = @min(@as(usize, ma.ma_engine_get_channels(&s.driver.engine)), speaker_mod.max_logical_channels);
-    return &output_speaker_index[logical];
+    return &speaker_mod.output_speaker_index[logical];
 }
 pub fn AIL_set_sample_speaker_scale_factors(s_opt: ?*Sample, dest_speaker_indexes: ?[*]const i32, levels: ?[*]const f32, n_levels: i32) callconv(.winapi) void {
     // SDK (wavefile.cpp): map each MSS_SPEAKER to a driver channel and store the

@@ -622,7 +622,7 @@ pub fn AIL_3D_provider_attribute(provider: *anyopaque, name: [*:0]const u8, val:
     }
 }
 /// What "Maximum supported samples" reports (DIG_MIXER_CHANNELS' default).
-pub const max_3d_samples: i32 = 64;
+const max_3d_samples: i32 = 64;
 pub fn AIL_set_3D_provider_preference(provider: *anyopaque, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const dig = providerDriver(provider) orelse return;
     const n = std.mem.span(name);

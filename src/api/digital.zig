@@ -830,7 +830,7 @@ fn widenU8Prefix(part: []MixCursor, dest_points: usize, dest_rate: u64) void {
 
 /// SDK cap on the `operations[]` array an AILMIXINFO mixer call may name
 /// (wavefile.cpp bounds `num_srcs` to 256 before walking it).
-pub const max_mix_operations: usize = 256;
+const max_mix_operations: usize = 256;
 
 // S32 AIL_process_digital_audio(void *dest, S32 dest_size, U32 dest_rate, U32 dest_format, S32 num_srcs, AILMIXINFO *src)
 // Offline software mixer (wavefile.cpp): resample each source to dest_rate, sum,

@@ -676,19 +676,8 @@ pub fn AIL_set_speaker_configuration(dig_opt: ?*DigitalDriver, array: ?*anyopaqu
         }
     }
 }
-// output_speaker_order[m][channel] = the MSS_SPEAKER for output channel in an
-// m-channel config (wavefile.cpp). Only the first m entries are valid (-1 fill).
-fn ord(comptime prefix: []const i32) [speaker.spk_count]i32 {
-    var r: [speaker.spk_count]i32 = @splat(-1);
-    for (prefix, 0..) |v, i| r[i] = v;
-    return r;
-}
-// FL=0 FR=1 FC=2 LFE=3 BL=4 BR=5 BC=8 SL=9 SR=10
-pub const output_speaker_order = [max_logical_channels + 1][speaker.spk_count]i32{
-    ord(&.{}),                          ord(&.{0}),                            ord(&.{ 0, 1 }),             ord(&.{ 0, 1, 8 }),
-    ord(&.{ 0, 1, 4, 5 }),              ord(&.{ 0, 1, 2, 4, 5 }),              ord(&.{ 0, 1, 2, 3, 4, 5 }), ord(&.{ 0, 1, 2, 3, 4, 5, 8 }),
-    ord(&.{ 0, 1, 2, 3, 4, 5, 9, 10 }), ord(&.{ 0, 1, 2, 3, 4, 5, 8, 9, 10 }),
-};
+// The inverse routing table lives in engine/speaker.zig beside the forward
+// map it inverts (openmiles.speaker.output_speaker_order).
 var g_speaker_wet_reverb: [9]f32 = @splat(1.0); // D3D.speaker_wet_reverb_response
 var g_speaker_dry_reverb: [9]f32 = @splat(1.0); // D3D.speaker_dry_reverb_response
 pub fn AIL_speaker_reverb_levels(dig_opt: ?*DigitalDriver, wet_array: ?*?*f32, dry_array: ?*?*f32, speaker_index_array: ?*?*const anyopaque) callconv(.winapi) i32 {
@@ -697,7 +686,7 @@ pub fn AIL_speaker_reverb_levels(dig_opt: ?*DigitalDriver, wet_array: ?*?*f32, d
     const d = dig_opt orelse return 0;
     const logical = logicalChannels(&d.engine);
     if (logical == 0) return 0;
-    if (speaker_index_array) |p| p.* = @ptrCast(&output_speaker_order[logical][0]);
+    if (speaker_index_array) |p| p.* = @ptrCast(&speaker.output_speaker_order[logical][0]);
     if (wet_array) |p| p.* = &g_speaker_wet_reverb[0];
     if (dry_array) |p| p.* = &g_speaker_dry_reverb[0];
     return @intCast(logical);
@@ -991,5 +980,5 @@ pub fn AIL_set_speaker_reverb_levels_v7(dig_opt: ?*DigitalDriver, wet_array: ?*f
     const d = dig_opt orelse return;
     const logical = logicalChannels(&d.engine);
     if (logical == 0) return;
-    AIL_set_speaker_reverb_levels(dig_opt, wet_array, dry_array, @ptrCast(&output_speaker_order[logical][0]), n_levels);
+    AIL_set_speaker_reverb_levels(dig_opt, wet_array, dry_array, @ptrCast(&speaker.output_speaker_order[logical][0]), n_levels);
 }

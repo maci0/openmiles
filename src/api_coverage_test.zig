@@ -370,7 +370,7 @@ test "coverage: 3d.zig exports" {
     td.AIL_3D_provider_attribute(dp, "x", sc());
     var max_samples: i32 = 1;
     td.AIL_3D_provider_attribute(dp, "Maximum supported samples", @ptrCast(&max_samples));
-    try testing.expectEqual(td.max_3d_samples, max_samples);
+    try testing.expectEqual(@as(i32, 64), max_samples);
     var eax_env: i32 = 0;
     td.AIL_3D_provider_attribute(dp, "EAX environment selection", @ptrCast(&eax_env));
     try testing.expectEqual(@as(i32, -1), eax_env);
