@@ -206,6 +206,13 @@ pub fn AIL_MIDI_to_XMI(midi: *anyopaque, midi_size: u32, xmidi: ?*?*anyopaque, x
         xp.* = null;
         return 0;
     }
+    // Refuse past the bound every file load carries before allocating and
+    // copying midi_size bytes from the caller's pointer: a lying length
+    // would otherwise malloc (and memcpy) up to 4 GiB past a shorter image.
+    if (@as(u64, midi_size) > openmiles.max_file_load_bytes) {
+        xp.* = null;
+        return 0;
+    }
     const buf: [*]u8 = @ptrCast(std.c.malloc(midi_size) orelse {
         xp.* = null;
         return 0;

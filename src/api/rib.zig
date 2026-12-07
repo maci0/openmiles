@@ -780,6 +780,12 @@ pub fn AIL_compress_ASI(info_opt: ?*const openmiles.AILSOUNDINFO, ext: ?[*:0]con
     _ = callback;
     const info = info_opt orelse return 0;
     if (info.data_ptr == null or info.data_len == 0 or info.bits != 16) return 0;
+    // data_len bounds the source reads in buildAdpcmWav; refuse past the
+    // file-load bound like every other caller-sized image.
+    if (@as(u64, info.data_len) > openmiles.max_file_load_bytes) {
+        openmiles.setLastError("AIL_compress_ASI: source exceeds the size limit");
+        return 0;
+    }
     const channels: u16 = @intCast(@max(1, @min(2, info.channels)));
     const pcm: [*]const i16 = @ptrCast(@alignCast(info.data_ptr.?));
     const total_per_ch: usize = @as(usize, info.data_len) / (@as(usize, channels) * 2);

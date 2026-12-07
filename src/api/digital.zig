@@ -1156,6 +1156,13 @@ fn adoptWavOut(wav: []const u8, outdata: **anyopaque, outsize: *u32) i32 {
 /// Allocates a new buffer which must be freed by the caller using AIL_mem_free_lock.
 pub fn AIL_compress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, outsize: *u32) callconv(.winapi) i32 {
     if (info.data_ptr == null or info.data_len == 0) return 0;
+    // data_len bounds both the source reads below and the 16-bit promotion
+    // allocation; refuse past the file-load bound like every other
+    // caller-sized image (see AIL_set_3D_sample_info).
+    if (@as(u64, info.data_len) > openmiles.max_file_load_bytes) {
+        openmiles.setLastError("AIL_compress_ADPCM: source exceeds the size limit");
+        return 0;
+    }
     // SDK (mssadpcm.cpp): source must be PCM, 8- or 16-bit, mono or stereo.
     if (info.format != 1) return 0; // "Data is already compressed."
     if ((info.bits != 8 and info.bits != 16) or (info.channels != 1 and info.channels != 2)) return 0;
@@ -1202,6 +1209,14 @@ pub fn AIL_decompress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, out
     // need data, samples, and an IMA ADPCM 4-bit source.
     if (info.data_ptr == null or info.data_len == 0 or info.samples == 0) return 0;
     if (info.format != 0x0011 or info.bits != 4) return 0; // "Data is not IMA compressed."
+    // Both lengths are header-derived (AIL_WAV_info over an untrusted file):
+    // data_len bounds the slice below and samples bounds the zero-extended
+    // output allocation after the decode, so a lying header must not turn
+    // either into an allocation past the file-load bound.
+    if (@as(u64, info.data_len) > openmiles.max_file_load_bytes or @as(u64, info.samples) * 2 * 2 > openmiles.max_file_load_bytes) {
+        openmiles.setLastError("AIL_decompress_ADPCM: declared size exceeds the size limit");
+        return 0;
+    }
     const adpcm: []const u8 = @as([*]const u8, @ptrCast(@alignCast(info.data_ptr.?)))[0..info.data_len];
     // Reconstruct an IMA ADPCM WAV around the raw blocks so the decoder can read
     // it (block_size/channels/rate come from the AILSOUNDINFO).

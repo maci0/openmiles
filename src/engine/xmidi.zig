@@ -100,6 +100,15 @@ const max_vlq_bytes = 4;
 /// sequence may hold.
 const max_preallocated_events: usize = 64 * 1024;
 
+/// Largest converted SMF this conversion emits, matching the whole-file load
+/// cap in root.zig (256 MiB): a note-on expands to two events, so a maximal
+/// EVNT image would otherwise expand without bound into owned memory
+/// (decompression bomb via a crafted chunk) long before the track is built.
+/// The EVNT loop refuses past this event count and the track builder refuses
+/// past this byte count, the same bound the WAV/ASI decode paths carry.
+const max_converted_image_bytes: usize = 256 * 1024 * 1024;
+const max_events_in_conversion: usize = max_converted_image_bytes / @sizeOf(struct { abs_time: u32, len: u8, data: [8]u8 });
+
 fn readVlq(data: []const u8, pos: *usize) u32 {
     var result: u32 = 0;
     var bytes_read: u8 = 0;
@@ -233,6 +242,10 @@ fn evntDataToSmf(allocator: std.mem.Allocator, evnt: []const u8) ![]u8 {
     var abs_time: u32 = 0;
 
     while (pos < evnt.len) {
+        // Expansion bound: the event list is the memory a crafted EVNT grows
+        // first (16 bytes a note-on pair), so refuse once it passes the
+        // converted-image cap rather than only when the track is built.
+        if (events.items.len >= max_events_in_conversion) return error.OutOfMemory;
         const delta = readVlq(evnt, &pos);
         abs_time +|= delta;
         if (pos >= evnt.len) break;
@@ -357,6 +370,9 @@ fn evntDataToSmf(allocator: std.mem.Allocator, evnt: []const u8) ![]u8 {
 
     var prev: u32 = 0;
     for (events.items) |ev| {
+        // Same expansion bound on the emitted bytes: a track past the cap is
+        // refused rather than handed to the SMF parser as a complete image.
+        if (track.items.len > max_converted_image_bytes) return error.OutOfMemory;
         const delta: u32 = if (ev.abs_time >= prev) ev.abs_time - prev else 0;
         prev = ev.abs_time;
         try writeVlq(&track, allocator, delta);

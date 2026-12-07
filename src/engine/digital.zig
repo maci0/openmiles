@@ -1713,6 +1713,10 @@ pub const Sample = struct {
     pub fn load(self: *Sample, data: *anyopaque, size: i32) !void {
         const raw: [*]const u8 = @ptrCast(data);
         if (size > 0) {
+            // The same bound every file load carries: a caller-supplied length
+            // past it slices (and hands the decoder) far more than any image
+            // this loader accepts from disk, so refuse it as such a load fails.
+            if (@as(u64, @intCast(size)) > root.max_file_load_bytes) return error.BadSize;
             try self.loadFromMemory(raw[0..@intCast(size)], false);
         } else {
             // Size unknown — detect from header or use bounded pointer for safety
@@ -1721,6 +1725,10 @@ pub const Sample = struct {
     }
 
     pub fn setAddress(self: *Sample, data: *anyopaque, size: u32) !void {
+        // Refuse past the file-load bound before slicing: a lying length
+        // would otherwise wrap a PCM image (or hand the decoder a slice) of
+        // arbitrary size over a pointer of unknown extent.
+        if (@as(u64, size) > root.max_file_load_bytes) return error.BadSize;
         const raw: []const u8 = @as([*]const u8, @ptrCast(data))[0..@intCast(size)];
         if (self.pcm_format) |fmt| {
             // Without an app-set rate the PCM is wrapped at the same seed rate
@@ -1755,6 +1763,10 @@ pub const Sample = struct {
     /// `ma_sound` on first call, using the format from `AIL_set_sample_type`.
     /// A zero `len` submits an end-of-stream marker.
     pub fn loadStreamBuffer(self: *Sample, index: usize, data: ?*anyopaque, len: u32) !void {
+        // The slot stores (pointer, length) for the audio thread to drain, so
+        // a length past the file-load bound would be read back on that thread
+        // far past the caller's buffer. Refuse before anything is submitted.
+        if (@as(u64, len) > root.max_file_load_bytes) return error.BadSize;
         if (!self.stream_active) {
             // Tear down any prior decoder-based playback before switching modes.
             self.cleanupPlaybackState();

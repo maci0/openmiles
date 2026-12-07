@@ -86,9 +86,17 @@ pub fn AIL_quick_load_mem(data: *anyopaque, size: u32) callconv(.winapi) ?*Sampl
             s.deinit();
             return null;
         };
+    } else if (@as(u64, size) > openmiles.max_file_load_bytes) {
+        // Past the bound every file load carries: duplicating `size` bytes
+        // from the caller's pointer would copy (and own) up to 4 GiB over an
+        // image of unknown extent. Refuse as an over-cap file load fails.
+        log("AIL_quick_load_mem: refusing {d} bytes, past the {d}-byte image cap\n", .{ size, openmiles.max_file_load_bytes });
+        openmiles.setLastErrorFmt("AIL_quick_load_mem: {d} bytes exceeds the size limit", .{size});
+        s.deinit();
+        return null;
     } else {
         const raw: [*]const u8 = @ptrCast(@alignCast(data));
-        const bytes = raw[0..@min(size, @as(u32, std.math.maxInt(i32)))];
+        const bytes = raw[0..size];
         s.loadFromMemory(bytes, true) catch |err| {
             log("AIL_quick_load_mem: decoding {d} bytes failed ({any})\n", .{ bytes.len, err });
             openmiles.setLastErrorFmt("AIL_quick_load_mem: cannot decode {d} bytes ({any})", .{ bytes.len, err });

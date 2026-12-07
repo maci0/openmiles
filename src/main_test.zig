@@ -747,6 +747,31 @@ test "xmidiBareToSmf returns error on invalid data" {
     try testing.expectError(error.NotForm, openmiles.xmidiBareToSmf(allocator, &bad_magic));
 }
 
+test "xmidiBareToSmf refuses an EVNT that expands past the converted-image cap" {
+    const allocator = testing.allocator;
+    // A maximal packed EVNT: least-input note-on (delta, status, note,
+    // velocity, one-byte duration) repeated. Each 5 input bytes become two
+    // 16-byte events, so a cap-sized EVNT expands far past the whole-file
+    // load bound. Refusal is the point: an OutOfMemory-shaped failure, never
+    // a complete SMF of unbounded size.
+    const target: usize = 48 * 1024 * 1024;
+    var evnt = try std.ArrayList(u8).initCapacity(allocator, target + 5);
+    defer evnt.deinit(allocator);
+    while (evnt.items.len < target) try evnt.appendSlice(allocator, &[_]u8{ 0, 0x90, 0x40, 0x40, 1 });
+    var file = try std.ArrayList(u8).initCapacity(allocator, evnt.items.len + 24);
+    defer file.deinit(allocator);
+    try file.appendSlice(allocator, "FORM");
+    var b4: [4]u8 = undefined;
+    std.mem.writeInt(u32, &b4, @intCast(4 + 8 + evnt.items.len), .big);
+    try file.appendSlice(allocator, &b4);
+    try file.appendSlice(allocator, "XMID");
+    try file.appendSlice(allocator, "EVNT");
+    std.mem.writeInt(u32, &b4, @intCast(evnt.items.len), .big);
+    try file.appendSlice(allocator, &b4);
+    try file.appendSlice(allocator, evnt.items);
+    try testing.expectError(error.OutOfMemory, openmiles.xmidiBareToSmf(allocator, file.items));
+}
+
 test "parseSmfBeatsPerMeasure extracts time signature" {
     // SMF with time sig 3/4: FF 58 04 03 02 18 08
     const smf = [_]u8{
@@ -3578,6 +3603,11 @@ test "AIL_compress_ADPCM/decompress_ADPCM round-trip through raw-block AILSOUNDI
     try testing.expectEqual(@as(i32, 0), dg.AIL_decompress_ADPCM(&mid, &out_ptr, &out_size));
     mid.format = 0x11;
     mid.samples = 0;
+    try testing.expectEqual(@as(i32, 0), dg.AIL_decompress_ADPCM(&mid, &out_ptr, &out_size));
+    // A header declaring samples past the output bound is refused before the
+    // zero-extension allocation it would otherwise size: the real block data
+    // above decodes to 2000 samples, so only the lying count can fail this.
+    mid.samples = std.math.maxInt(u32);
     try testing.expectEqual(@as(i32, 0), dg.AIL_decompress_ADPCM(&mid, &out_ptr, &out_size));
 }
 
@@ -6869,6 +6899,11 @@ test "AIL_MIDI_to_XMI allocates the output and returns it via XMIDI** (SDK)" {
     // Empty input -> 0, output pointer set null.
     out_ptr = @ptrFromInt(0x1234);
     try testing.expectEqual(@as(i32, 0), api_midi.AIL_MIDI_to_XMI(@ptrCast(@constCast(&smf)), 0, &out_ptr, &size, 0));
+    try testing.expectEqual(@as(?*anyopaque, null), out_ptr);
+    // A length past the file-load bound is refused before any allocation or
+    // copy: the 8-byte image above must not be read at a 1 GiB length.
+    out_ptr = @ptrFromInt(0x1234);
+    try testing.expectEqual(@as(i32, 0), api_midi.AIL_MIDI_to_XMI(@ptrCast(@constCast(&smf)), 1 << 30, &out_ptr, &size, 0));
     try testing.expectEqual(@as(?*anyopaque, null), out_ptr);
 }
 
