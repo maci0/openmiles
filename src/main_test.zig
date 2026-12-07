@@ -2036,6 +2036,15 @@ test "isSafeProviderLibraryPath gates a direct load the way a scan does" {
         "C:decoder.asi", // drive-relative
         "\\decoder.asi", // root-relative: drive by working directory
         "plugins/decoder.asi ", // trailing space stripped by the filesystem
+        "plugins/decoder.asi:evil/m.m3d", // NTFS stream in a directory component
+        "C:\\Games\\sub:stream\\decoder.asi",
+        "plugins/./decoder.asi", // dot component past the anchored head
+        "plugins//decoder.asi", // doubled separator
+        "plugins /decoder.asi", // trailing space on a directory component
+        "plugins./decoder.asi", // trailing dot on a directory component
+        "\\\\server\\share\\decoder.asi", // UNC: anchored to an unnamed host
+        "//server/share/decoder.asi", // UNC spelling with forward slashes
+        "plugins\u{202e}/decoder.asi", // bidi control in a directory component
         "",
     }) |p| {
         testing.expect(!openmiles.isSafeProviderLibraryPath(p)) catch |err| {
@@ -4153,6 +4162,53 @@ test "write exports refuse a lying length and a '..' name before touching the fi
     // Nothing was created outside the working directory.
     std.Io.Dir.cwd().access(openmiles.io, trav_wav, .{}) catch |err| try testing.expectEqual(error.FileNotFound, err);
     std.Io.Dir.cwd().access(openmiles.io, trav_file, .{}) catch |err| try testing.expectEqual(error.FileNotFound, err);
+}
+
+test "isSafeWritePath refuses device, stream, and stripped spellings the '..' check misses" {
+    // A level/save-built name that is a DOS device, an NTFS stream, or a
+    // trailing-dot/space spelling creates/truncates something other than the
+    // file the name appears to name (or nothing at all), so the truncating
+    // write refuses it before any create. Ordinary relative and absolute
+    // names keep working: the game naming its own output is the SDK contract.
+    for ([_][]const u8{
+        "NUL",
+        "con.wav",
+        "aux.bin",
+        "raw.wav:stream",
+        "out.wav ",
+        "out.wav.",
+        "sub\u{202e}dir/out.wav",
+        "../out.wav",
+        "",
+    }) |p| {
+        try testing.expect(!openmiles.isSafeWritePath(p));
+    }
+    for ([_][]const u8{
+        "out.wav",
+        "sub/dir/out.wav",
+        "C:\\Games\\out.wav",
+        "/tmp/out.wav",
+    }) |p| {
+        try testing.expect(openmiles.isSafeWritePath(p));
+    }
+    // Both write exports refuse before touching the file.
+    var data: [64]u8 = @splat(0);
+    try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write("NUL", @ptrCast(&data), data.len, 22050, 3));
+    try testing.expectEqual(@as(i32, 0), api_file.AIL_file_write("raw.bin:stream", @ptrCast(&data), data.len));
+}
+
+test "Sequence.load refuses a length past the whole-file bound" {
+    // (pointer, size) with no extent proof, like Sample.load: a size past the
+    // bound is a lying length over a shorter buffer, and slicing it hands the
+    // MIDI parser memory past the caller's allocation.
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+    const seq = try openmiles.Sequence.init(driver);
+    defer seq.deinit();
+    var data: [64]u8 = @splat(0);
+    const lying: i32 = @intCast(openmiles.max_file_load_bytes + 1);
+    try testing.expectError(error.InvalidParam, seq.load(@ptrCast(&data), lying));
 }
 
 test "AIL_open_ASI_provider refuses an image past the load bound" {

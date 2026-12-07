@@ -1030,8 +1030,8 @@ pub fn AIL_WAV_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32, r
     // name built from level/save strings must not walk out of the caller's
     // directory tree into an arbitrary .wav overwrite.
     if (@as(u64, len) > openmiles.max_file_load_bytes) return 0;
-    if (std.mem.indexOf(u8, out_path, "..") != null) {
-        openmiles.setFileErrorFmt("AIL_WAV_file_write: '{s}' contains '..'", .{out_path});
+    if (!openmiles.isSafeWritePath(out_path)) {
+        openmiles.setFileErrorFmt("AIL_WAV_file_write: '{s}' contains '..' or names a device/stream", .{out_path});
         return 0;
     }
     // A write that fails partway leaves a short file behind; the caller is told

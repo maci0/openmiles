@@ -1739,8 +1739,13 @@ pub const Sequence = struct {
     pub fn load(self: *Sequence, data: *anyopaque, size: i32) !void {
         // Guard the narrowing like Sample.load does: a negative size panics on
         // the i32 -> usize cast in safe modes and becomes a ~4 GB slice in
-        // ReleaseFast.
+        // ReleaseFast. The shared whole-file bound applies for the same reason
+        // Sample.load carries it: a caller-supplied length is a claim about a
+        // buffer this module cannot measure, so anything past the bound every
+        // file load carries is a lying length that would slice (and hand the
+        // MIDI parser) far past the allocation.
         if (size <= 0) return error.InvalidParam;
+        if (@as(u64, @intCast(size)) > root.max_file_load_bytes) return error.InvalidParam;
         try self.loadMidi(@as([*]const u8, @ptrCast(data))[0..@intCast(size)], 0);
     }
 

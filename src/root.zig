@@ -814,8 +814,85 @@ pub fn isPluginExtension(name: []const u8) bool {
 /// root-relative path is refused for the same reason a bare name is: it makes
 /// the loaded file a function of the process working directory or drive
 /// rather than of the path the caller wrote.
+///
+/// Whether `path` carries a codepoint that makes its components render or
+/// resolve as something other than the bytes written (C0/C1 controls, bidi
+/// and zero-width format characters, invalid UTF-8) is the shared check below.
+fn hasForbiddenCodepoint(name: []const u8) bool {
+    var view = std.unicode.Utf8View.init(name) catch return true;
+    var dec_it = view.iterator();
+    while (dec_it.nextCodepoint()) |cp| {
+        if (cp < 0x20 or cp == 0x7f or (cp >= 0x80 and cp <= 0x9f)) return true;
+        if (cp >= 0x202a and cp <= 0x202e) return true;
+        if (cp >= 0x2066 and cp <= 0x2069) return true;
+        if (cp == 0x200e or cp == 0x200f) return true;
+        if (cp == 0x200b or cp == 0x200c or cp == 0x200d or cp == 0x2060 or cp == 0xfeff) return true;
+    }
+    return false;
+}
+
+/// Whether a truncating whole-file write may use `path`. `AIL_file_write` and
+/// `AIL_WAV_file_write` create/truncate a caller-named path built from
+/// level/save strings, so a name that resolves to something other than the
+/// file it appears to name is the same confused-deputy write the `..`
+/// refusal already guards: a `..` anywhere, a forbidden codepoint anywhere,
+/// or a final component that is a DOS device, an NTFS stream (`name:stream`),
+/// or carries a trailing dot or space the filesystem strips before storing.
+/// An absolute path is accepted: the SDK contract is that the game names
+/// where its output goes, and the threat model records the truncating create
+/// itself as accepted risk; what is refused is only a spelling whose on-disk
+/// target differs from the name a reviewer reads.
+pub fn isSafeWritePath(path: []const u8) bool {
+    if (path.len == 0) return false;
+    if (std.mem.indexOf(u8, path, "..") != null) return false;
+    if (hasForbiddenCodepoint(path)) return false;
+    const last_sep = std.mem.lastIndexOfAny(u8, path, "/\\") orelse path.len;
+    const base = if (last_sep < path.len) path[last_sep + 1 ..] else path;
+    if (base.len == 0) return false;
+    if (base[base.len - 1] == '.' or base[base.len - 1] == ' ') return false;
+    if (std.mem.indexOfScalar(u8, base, ':') != null) return false;
+    const stem_end = std.mem.indexOfScalar(u8, base, '.') orelse base.len;
+    if (isDosDeviceName(base[0..stem_end])) return false;
+    return true;
+}
+
 pub fn isSafeProviderLibraryPath(path: []const u8) bool {
     if (path.len == 0) return false;
+    // Forbidden codepoints anywhere (directory components included, not just
+    // the basename `isSafePluginFilename` checks): a U+202E in a directory
+    // component reverses the rendered path exactly as one in the basename does.
+    if (hasForbiddenCodepoint(path)) return false;
+    // A colon in any component but the drive prefix opens an NTFS named
+    // stream on that component ("plugins/decoder.asi:evil/m.m3d",
+    // "sub:stream/decoder.asi"), so the loader's file is not the file the
+    // directory entry names. The basename check alone leaves directory
+    // streams open.
+    {
+        var rest = path;
+        if (rest.len >= 2 and rest[1] == ':' and std.ascii.isAlphabetic(rest[0])) rest = rest[2..];
+        if (std.mem.indexOfScalar(u8, rest, ':') != null) return false;
+    }
+    // A UNC path ("\\server\share\decoder.asi", "//server/share/...") is
+    // anchored to a remote host the caller did not name in the path's first
+    // component; refuse it as the drive-relative and root-relative forms are.
+    if (path.len >= 2 and ((path[0] == '\\' and path[1] == '\\') or (path[0] == '/' and path[1] == '/'))) return false;
+    // Every directory component: no "." component ("./plugins/..." was refused
+    // at the head for the working-directory reason; a later "." is the same
+    // spelling with the anchor one component thinner), no empty component
+    // except the leading one of a POSIX-absolute path, and no component
+    // ending in a dot or space, which the filesystem strips before resolving
+    // the next one.
+    {
+        var it = std.mem.splitAny(u8, path, "/\\");
+        var component_index: usize = 0;
+        while (it.next()) |component| {
+            defer component_index += 1;
+            if (component_index == 0 and component.len == 0) continue;
+            if (component.len == 0) return false;
+            if (std.mem.eql(u8, component, ".")) return false;
+            if (component[component.len - 1] == '.' or component[component.len - 1] == ' ') return false;
+        }
+    }
     // A bare name ("decoder.asi", ".\decoder.asi") is resolved by the OS
     // loader through the DLL search order, so the file loaded need not be the
     // one in the directory the caller meant. Require an anchored path:
@@ -855,17 +932,7 @@ pub fn isSafePluginFilename(name: []const u8) bool {
     // in logs and file dialogs (ext-spoofing), and controls are never valid in
     // a plugin basename. Reject rather than sanitize: the scan loads by
     // joining this exact name.
-    {
-        var view = std.unicode.Utf8View.init(name) catch return false;
-        var dec_it = view.iterator();
-        while (dec_it.nextCodepoint()) |cp| {
-            if (cp < 0x20 or cp == 0x7f or (cp >= 0x80 and cp <= 0x9f)) return false;
-            if (cp >= 0x202a and cp <= 0x202e) return false;
-            if (cp >= 0x2066 and cp <= 0x2069) return false;
-            if (cp == 0x200e or cp == 0x200f) return false;
-            if (cp == 0x200b or cp == 0x200c or cp == 0x200d or cp == 0x2060 or cp == 0xfeff) return false;
-        }
-    }
+    if (hasForbiddenCodepoint(name)) return false;
     // A trailing dot or space is stripped by the Windows filesystem before the
     // name is stored, so the entry a scan reads back is not the name the scan
     // listed, and "decoder.asi " names a different file from "decoder.asi".

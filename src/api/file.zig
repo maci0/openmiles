@@ -38,8 +38,8 @@ pub fn AIL_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32) callc
         openmiles.setFileError("Oversized file");
         return 0;
     }
-    if (std.mem.indexOf(u8, path, "..") != null) {
-        openmiles.setFileError("Path contains '..'");
+    if (!openmiles.isSafeWritePath(path)) {
+        openmiles.setFileError("Path contains '..' or names a device/stream");
         return 0;
     }
     const file = fs_compat.createFile(io, path, .{}) catch |err| {
