@@ -261,8 +261,14 @@ jobs:
         # Makefile: zig 0.17.1 prints a "failed command: ... --listen=-" line after
         # a test artifact writes to stderr and still exits 0, so an unannotated
         # run ends on a line that reads as a failure and the "N/N tests passed"
-        # line that settles it never appears.
-        run: zig build test --summary all
+        # line that settles it never appears. The skip notes are ci.yml's for
+        # the same reason: the summary's skipped count names none of them, so
+        # a release run states which tests it did not run (the absent
+        # soundfont fixture, the Miles 6.0/6.1 measurements the default build
+        # skips, the Windows-only stream test) instead of shipping a count.
+        run: |
+          sh scripts/print_test_skips.sh
+          zig build test --summary all
 
       # deps/ is vendored upstream source, not a package-manager download, so
       # nothing else in the tree records which bytes went into the DLL. A header
@@ -285,8 +291,11 @@ jobs:
       - name: Run Tests (shipped mode)
         # The tag publishes from this job with no merge gate in between, so
         # the suite runs in the mode that ships here too: Debug keeps the
-        # safety checks whose absence is the shipped DLL's behaviour.
-        run: zig build test -Doptimize=ReleaseFast --summary all
+        # safety checks whose absence is the shipped DLL's behaviour. Skip
+        # notes as in the test step above, so this run states its own gaps.
+        run: |
+          sh scripts/print_test_skips.sh
+          zig build test -Doptimize=ReleaseFast --summary all
 
       - name: Cross-compile Windows DLL
         run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast

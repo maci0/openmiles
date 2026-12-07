@@ -1,4 +1,4 @@
-.PHONY: all build test check clean setup-tools lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom cross parity sanitize harnesses help
+.PHONY: all build test check clean setup-tools lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected check-test-skips test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom cross parity sanitize harnesses help
 
 # The one toolchain this project builds with. build.zig.zon carries
 # .minimum_zig_version, but that is a floor, not the version the output was
@@ -64,7 +64,11 @@ build: check-toolchain
 # command: ... --listen=-" line after a test artifact writes to stderr and
 # exits 0, so a green full run otherwise ends on a line that reads as a
 # failure; the summary's "N/N tests passed" is what settles it. A filtered run
-# is the edit-test loop and stays quiet.
+# asks for it too, through the same flag on each filtered command below: a
+# quiet filtered pass names no count, so a filter the build accepted but the
+# runner matched nothing in would read as a green edit-test loop. The summary
+# is per binary for the two test roots, and a filter that matches in one
+# binary only still ends on a count that settles what ran.
 #
 # The summary's skipped count names none of the tests behind it, so the
 # unfiltered run names every conditional skip that fires in this
@@ -72,11 +76,12 @@ build: check-toolchain
 # SkipZigTest sites under src/ (the soundfont fixture, the three Miles
 # 6.0/6.1 measurements the default mss-version 9 build skips, the
 # Windows-only stream test, and the dynlib engine tests) and prints one
-# only where its condition holds here. A filtered run stays quiet: the
-# caller named the subset they meant to run.
+# only where its condition holds here. A filtered run stays quiet about
+# skips: the caller named the subset they meant to run, and the conditions
+# above are stated for the whole suite. Its summary still prints, above.
 test: check-toolchain
 	@if [ -n "$$FILTER" ]; then \
-	  zig build test -Dtest-filter="$$FILTER"; \
+	  zig build test -Dtest-filter="$$FILTER" --summary all; \
 	else \
 	  sh scripts/print_test_skips.sh; \
 	  zig build test --summary all; \
@@ -91,7 +96,7 @@ test: check-toolchain
 # -Doptimize=ReleaseFast on the same test binaries, FILTER works here too.
 test-shipped: check-toolchain
 	@if [ -n "$$FILTER" ]; then \
-	  zig build test -Doptimize=ReleaseFast -Dtest-filter="$$FILTER"; \
+	  zig build test -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all; \
 	else \
 	  sh scripts/print_test_skips.sh; \
 	  zig build test -Doptimize=ReleaseFast --summary all; \
@@ -106,7 +111,7 @@ test-shipped: check-toolchain
 # interpreter code in src/ actually lives.
 sanitize: check-toolchain
 	@if [ -n "$$FILTER" ]; then \
-	  zig build test -Dsanitize -Dtest-filter="$$FILTER"; \
+	  zig build test -Dsanitize -Dtest-filter="$$FILTER" --summary all; \
 	else \
 	  sh scripts/print_test_skips.sh; \
 	  zig build test -Dsanitize --summary all; \
@@ -330,6 +335,15 @@ check-release-archive: check-interpreter
 check-workflow-shell: check-interpreter
 	$(PYTHON) scripts/check_workflow_shell.py
 
+# The unfiltered runs name their conditional skips through
+# scripts/print_test_skips.sh, and that list is hand-kept: a new
+# SkipZigTest site nobody lists goes back to showing only as a count in
+# the summary, which names none of them. Assert every site under src/ is
+# named there, and every note still names a declared test. See
+# scripts/check_test_skips.py.
+check-test-skips: check-interpreter
+	$(PYTHON) scripts/check_test_skips.py
+
 check-python:
 	@command -v ruff >/dev/null 2>&1 || { echo "error: ruff $(RUFF_VERSION) not found on PATH; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin on PATH" >&2; exit 1; }
 	@v=`ruff --version | cut -d' ' -f2`; [ "$$v" = "$(RUFF_VERSION)" ] || { echo "error: ruff $(RUFF_VERSION) required, found $$v; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin on PATH" >&2; exit 1; }
@@ -374,6 +388,7 @@ lint: check-toolchain check-host-tools check-interpreter
 	$(PYTHON) scripts/check_config_docs.py
 	$(PYTHON) scripts/check_release_archive.py
 	$(PYTHON) scripts/check_workflow_shell.py
+	$(PYTHON) scripts/check_test_skips.py
 	@$(MAKE) --no-print-directory check-python
 	@$(MAKE) --no-print-directory check-yaml
 	@$(MAKE) --no-print-directory check-pins
