@@ -47,10 +47,28 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [0.10.16] - 2026-12-07
 
+### Breaking
+
+- Zig API (source consumers only; the C ABI export tables are unchanged):
+  `src/engine/speaker.zig` moved to `src/utils/speaker.zig`. A caller that
+  imported the engine path by file path must import
+  `openmiles.speaker` (the name is kept) or the new path; the
+  `openmiles.speaker` surface and values are unchanged. `root.max_file_load_bytes`
+  likewise now re-exports `utils/limits.zig`; the value (256 MiB) and name are
+  unchanged.
+
 ### Fixed
 
-- Decoder length hints are capped against decompression bombs (the
-  post-0.10.15 consumer-facing fix that cut the 0.10.15 section).
+- `Sequence.loadMidi` resets the reused handle's position state (loops
+  remaining reseeded from `loop_count`, beat clock resynced to zero, XMIDI
+  loop depth and tempo fade cleared), so a handle reloaded with a new file
+  no longer reports the predecessor's beat/measure or remaining loops
+  until started again.
+- Decoder length hints in `AIL_decompress_ASI` and the WAV-to-PCM decode
+  are capped at the decoded-output bound, so a crafted header claiming
+  hours of audio in a small image no longer commits that extent up front
+  via `ensureTotalCapacity`. Output beyond the bound is still refused by
+  the existing decode caps; no valid stream changes.
 - Reproducible-build hardening: `SOURCE_DATE_EPOCH` is pinned to the HEAD
   commit time by the Makefile and by CI (previously only the release
   workflow pinned it, so local and CI builds of one commit could stamp
@@ -61,6 +79,13 @@ All notable changes to OpenMiles are recorded here. The format follows
   the pinned Python minor before using it to extract Zig; and CI verifies
   each expected artifact file exists before upload instead of passing on
   any single matched glob.
+- Post-cut refactors and CI cache isolation since 0.10.15 carry no
+  exported behaviour change beyond the above: leaf limits and speaker
+  tables moved to `utils/`, the Zig unescape helper deduped into
+  `scripts/gate_common.py`, vacuous channel/redbook test asserts
+  tightened, threat-model file:line anchors re-pointed at the shifted
+  code (including `max_file_load_bytes` in `src/utils/limits.zig`), and
+  the release workflow's caches isolated from CI cache entries.
 
 ## [0.10.15] - 2026-12-07
 

@@ -39,7 +39,7 @@ to set both.
 | 6 | Malformed soundbank / event bytecode (`.BANK`) | file to process | Crash, in-process memory corruption, audio DoS | Partial: bounds chokepoint in `src/engine/soundbank.zig:293 rdU32`, step decode bounded in `src/engine/event.zig:492 copyString`) |
 | 7 | Malformed XMIDI / MIDI sequence | file to process | Crash, memory exhaustion | Partial: saturating cursor arithmetic, fixed loop stack (`src/engine/xmidi.zig:401 xmidiToSmf`, `src/engine/midi.zig:929 xmidi_loop_stack`), and a per-buffer jump budget (`src/engine/midi.zig:839 max_xmidi_jumps_per_buffer`) |
 | 8 | Malformed or oversized audio file (MP3/OGG/WAV/FLAC) | file to process | Crash, memory exhaustion | Partial: declared-size caps in `src/engine/audio_detect.zig:19 max_declared_image_size`, whole-file cap in `src/engine/digital.zig:1780 root.max_file_load_bytes`; the decode itself is delegated to miniaudio and TinySoundFont (`src/engine/digital.zig:1765 loadFromFile`) |
-| 9 | App VFS callback reports an arbitrary file size | game to DLL | Heap exhaustion in the game process | Mitigated: same 256 MiB cap as the direct path (`src/root.zig:48 max_file_load_bytes`) |
+| 9 | App VFS callback reports an arbitrary file size | game to DLL | Heap exhaustion in the game process | Mitigated: same 256 MiB cap as the direct path (`src/utils/limits.zig:15 max_file_load_bytes`) |
 | 10 | Caller-supplied pointer/length pairs trusted as extent within cap | game to DLL | Read/write of game memory on a bad call within 256 MiB | Partial: oversized lengths refused on most sample/file paths (section 1); extent still unprovable in ABI within cap |
 | 11 | Debug logging enabled by environment variable | environment to process | Verbose internal logging to disk, paths and asset names disclosed | Mitigated: opt-in, 64 MiB cap (`src/utils/logger.zig:16 max_log_bytes`) |
 | 12 | `TMPDIR` redirects the ASI image write | environment to process | PE image written into an attacker-chosen directory | Unmitigated (`src/api/rib.zig:247 TMPDIR`) |
@@ -226,7 +226,7 @@ count-capped per driver: 64 buses
 only `freeAllBusses` (`src/engine/digital.zig:962 freeAllBusses`), so the
 cap is what bounds the node graph against an allocate loop. The 256 MiB
 bounds are single-sourced from `root.max_file_load_bytes`
-(`src/root.zig:48 max_file_load_bytes`): declared-image
+(`src/utils/limits.zig:15 max_file_load_bytes`): declared-image
 (`src/engine/audio_detect.zig:19 max_declared_image_size`), pointer-image
 (`src/engine/dls_container.zig:85 max_ptr_image_size`), and converted-SMF
 (`src/engine/xmidi.zig:108 max_converted_image_bytes`) caps are taken from
@@ -488,7 +488,7 @@ Gaps:
 
 | Control | Where | Covers |
 |---------|-------|--------|
-| Whole-file read cap, 256 MiB | `src/root.zig:48 max_file_load_bytes` | Oversized file allocation on every whole-file read path: the VFS branch checks it at `src/root.zig:529 max_file_load_bytes`, the direct branch at `src/root.zig:621 max_file_load_bytes`, and `AIL_file_read` before its `malloc` at `src/root.zig:682 max_file_load_bytes` |
+| Whole-file read cap, 256 MiB | `src/utils/limits.zig:15 max_file_load_bytes` | Oversized file allocation on every whole-file read path: the VFS branch checks it at `src/root.zig:529 max_file_load_bytes`, the direct branch at `src/root.zig:621 max_file_load_bytes`, and `AIL_file_read` before its `malloc` at `src/root.zig:682 max_file_load_bytes` |
 | Whole-file read cap on the sample loader | `src/engine/digital.zig:1780 root.max_file_load_bytes` | Oversized audio file through `AIL_open_stream` / `AIL_quick_load` on the direct-filesystem branch; the VFS branch is covered by the shared cap above |
 | Caller-length cap before slicing, 256 MiB | `src/engine/digital.zig:1807 root.max_file_load_bytes`, `src/engine/digital.zig:1819 root.max_file_load_bytes`, `src/engine/digital.zig:1857 root.max_file_load_bytes`, `src/engine/midi.zig:1770 root.max_file_load_bytes` | Lying `Sample.load`/`setAddress`/`loadStreamBuffer`/`Sequence.load` length past cap driving slice/decoder/audio-thread reads past caller buffer |
 | Write-export length + `isSafeWritePath` refusal | `src/api/digital.zig:1034 max_file_load_bytes`, `src/api/file.zig:41 max_file_load_bytes`, `src/root.zig:860 isSafeWritePath` | Oversized write length reading past caller buffer; `..`, forbidden codepoints, DOS-device/NTFS-stream/trailing-dot-or-space basenames refused. Absolute path passing the gate still truncates |
@@ -513,7 +513,7 @@ Gaps:
 | Bank registry returns the loaded bank for a repeated path | `src/engine/soundbank.zig:112 registryAcquireBySource` | Duplicate copies of one bank accumulating on reload |
 | Stream ring depth clamped to the SDK range | `src/engine/stream_buffer.zig:129 clamped` | Caller-supplied buffer count turning into an oversized ring |
 | Mixer bus count capped per driver, 64 | `src/engine/digital.zig:661 max_mixer_buses`, `src/engine/digital.zig:930 max_mixer_buses` | `AIL_allocate_bus` loop holding one node-graph sound group per call for the driver's life (no per-bus release, only `freeAllBusses` at `src/engine/digital.zig:962 freeAllBusses`) |
-| 256 MiB bounds single-sourced, comptime equality assert | `src/root.zig:48 max_file_load_bytes`, `src/root.zig:150 max_declared_image_size` | Declared/pointer/converted caps drifting apart as independent literals |
+| 256 MiB bounds single-sourced, comptime equality assert | `src/utils/limits.zig:15 max_file_load_bytes`, `src/root.zig:154 max_declared_image_size` | Declared/pointer/converted caps drifting apart as independent literals |
 | Plugin extension allowlist and separator rejection | `src/root.zig:815 isPluginExtension` | Directory traversal in the CWD plugin scan |
 | Direct provider-load path gate: anchored `.asi`/`.m3d`/`.flt`, no `..`/forbidden codepoint/NTFS stream in any component/DOS device/UNC/`.`-or-empty-or-trailing-dot-or-space component, already-loaded dedup | `src/root.zig:874 isSafeProviderLibraryPath`, `src/api/rib.zig:630 isSafeProviderLibraryPath`, `src/root.zig:1161 findLoadedProviderByPath` | A data-built path reaching `RIB_load_provider_library` as an arbitrary extension, a search-order-relative or UNC name, a traversal/codepoint/stream/device name, or a second copy of a held module |
 | Log-record forge neutralization: CR/LF/ESC/C1/bidi controls in names scrubbed, only the call-site terminator survives | `src/utils/logger.zig:412 sanitizeText`, `src/utils/logger.zig:449 neutralizeCodepoint`, `src/utils/logger.zig:608 formatRecord` | A crafted asset/VFS name forging a second log line or driving a terminal escape when the debug log is read |
