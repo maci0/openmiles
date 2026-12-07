@@ -24,8 +24,11 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # Pinned runner images, not -latest: the runner's OS/toolchain drifts
+      # under a floating label, and a green run would stop meaning the tree
+      # built on the image it was verified against. Bump deliberately.
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-24.04, windows-2025]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -79,7 +82,7 @@ jobs:
       # `uv` resolves in both install steps whether or not the runner image
       # happens to ship that path.
       - name: Install uv
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         run: |
           set -euo pipefail
           version=$(sed -n 's/^UV_VERSION := //p' Makefile)
@@ -88,7 +91,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install ruff
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         # The RUFF_VERSION in the Makefile, so the local gate and CI run the
         # same analyzer; `make lint` refuses any other version.
         run: |
@@ -99,7 +102,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install yamllint
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         # The YAMLLINT_VERSION in the Makefile, same reason as the ruff above.
         run: |
           set -euo pipefail
@@ -109,7 +112,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Lint (zig fmt + ruff + shellcheck + yamllint + C header parity, same rules as `make lint`)
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         run: make lint
 
       - name: Build
@@ -124,7 +127,7 @@ jobs:
         run: zig build test --summary all
 
       - name: Run Tests (C undefined-behaviour sanitizer)
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         # -Dsanitize instruments every C translation unit, so it rebuilds the
         # tree and runs minutes slower than the step above; a separate step on
         # the Linux leg keeps it off the Windows matrix and off the critical
@@ -133,7 +136,7 @@ jobs:
         run: make sanitize
 
       - name: Run native plugin harness
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         # native_rib_test reaches the dlopen path the test bundle cannot (it
         # links musl statically, where dlopen is a stub). It is a `make check`
         # step, so CI runs it here too. Ubuntu only, the leg where it has been
@@ -143,7 +146,7 @@ jobs:
         run: make harnesses
 
       - name: Cross-compile Windows DLL
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
 
       - name: Upload Artifacts

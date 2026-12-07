@@ -76,6 +76,7 @@ CFLAGS = [
     "-Wnested-externs",
     "-Wpointer-arith",
     "-Wstrict-overflow=2",
+    "-Wno-gcc-install-dir-libstdcxx",
 ]
 
 

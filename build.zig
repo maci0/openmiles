@@ -104,18 +104,26 @@ const OpenmilesModule = struct {
 // rather than the source: a signed overflow that is only undefined once the
 // optimizer assumes it cannot happen. At -O0 it is a plain overflow.
 //
-// Three of them need a counter-flag, each for vendored code, never ours:
+// Four of them need a counter-flag, each for vendored code, never ours:
 // -Wno-c11-extensions because tml.h declares an anonymous union, and
 // -Wno-format-nonliteral because miniaudio.h passes a format string through a
 // parameter. c_impl.c additionally silences -Wnull-pointer-subtraction because
 // vendored tsf.h computes struct member offsets via
 // ((struct tsf_region*)0)->FIELD pointer math.
+//
+// -Wno-gcc-install-dir-libstdcxx is about the host, not the source: the
+// bundled clang warns when two GCC installations share a prefix, because a
+// future clang would pick the libstdc++-bearing one over the one it picked
+// today. Nothing here includes a C++ header, so which GCC clang would pick
+// cannot change a compile; on a host with two GCCs the warning plus -Werror
+// fails every C translation unit before it is read. Drop it when the pinned
+// clang stops warning, or when a C++ translation unit joins the build.
 const c_flags = [_][]const u8{
     "-std=c99",               "-Wall",               "-Wextra",             "-Werror",
     "-Wpedantic",             "-Wno-c11-extensions", "-Wshadow",            "-Wstrict-prototypes",
     "-Wold-style-definition", "-Wvla",               "-Wformat=2",          "-Wno-format-nonliteral",
     "-Wwrite-strings",        "-Wenum-conversion",   "-Winit-self",         "-Wredundant-decls",
-    "-Wnested-externs",       "-Wpointer-arith",     "-Wstrict-overflow=2",
+    "-Wnested-externs",       "-Wpointer-arith",     "-Wstrict-overflow=2", "-Wno-gcc-install-dir-libstdcxx",
 };
 const c_flags_tsf = c_flags ++ [_][]const u8{"-Wno-null-pointer-subtraction"};
 

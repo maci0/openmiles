@@ -25,7 +25,9 @@ permissions:
 jobs:
   build:
     name: Build Windows DLL
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: a floating runner label drifts the OS and
+    # tools under the release build. Bump deliberately, as in ci.yml.
+    runs-on: ubuntu-24.04
     # The job compiles the tree four times over: the test bundle, the shipped
     # cross-compile, the reproducibility rebuild under a second path, and the
     # C header parity compile. 15 minutes turned that budget into the first

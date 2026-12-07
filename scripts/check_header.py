@@ -626,6 +626,7 @@ def compile_header(zig, tu, out_dir):
             "-Wnested-externs",
             "-Wpointer-arith",
             "-Wstrict-overflow=2",
+            "-Wno-gcc-install-dir-libstdcxx",
             str(tu),
             "-o",
             str(Path(out_dir) / "header_check.o"),

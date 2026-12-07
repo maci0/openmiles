@@ -295,7 +295,7 @@ done
 # hex by hand rather than read with a native-width od conversion, so a big-endian
 # host reads the same values off disk.
 require_i386_pe() {
-  local f=$1 size sig lfanew_hex off pe machine
+  local f=$1 size sig lfanew_hex off pe machine opt_magic chars_hex chars bit
   size=$(wc -c < "$f")
   # DOS stub, then the little-endian 4-byte offset of the PE header at 0x3c.
   sig=$(od -An -tx1 -N2 "$f" 2>/dev/null | tr -d ' \n')
@@ -325,6 +325,30 @@ require_i386_pe() {
     echo "error: $f is a PE image but not 32-bit x86 (machine 0x$machine)" >&2
     return 1
   fi
+  # The optional header is PE32 (magic 0x010b, little-endian 0b01) for a
+  # 32-bit image; DllCharacteristics sits 70 bytes into it. LLD sets
+  # DYNAMIC_BASE (0x0040, ASLR) and NX_COMPAT (0x0100, DEP) without being
+  # asked, and the release workflow asserts both with objdump. Assert them
+  # here too, from the bytes, so the documented local packaging path cannot
+  # publish a DLL that loads at a fixed address with an executable stack
+  # because a linker bump stopped setting them.
+  opt_magic=$(od -An -tx1 -j $((off + 24)) -N2 "$f" 2>/dev/null | tr -d ' \n')
+  if [ "$opt_magic" != "0b01" ]; then
+    echo "error: $f is not a PE32 image (optional-header magic 0x$opt_magic)" >&2
+    return 1
+  fi
+  chars_hex=$(od -An -tx1 -j $((off + 24 + 70)) -N2 "$f" 2>/dev/null | tr -d ' \n')
+  if [ "${#chars_hex}" -ne 4 ]; then
+    echo "error: $f is $size bytes, too short to hold DllCharacteristics" >&2
+    return 1
+  fi
+  chars=$((16#${chars_hex:2:2} * 256 + 16#${chars_hex:0:2}))
+  for bit in 64 256; do   # DYNAMIC_BASE, NX_COMPAT
+    if [ $((chars & bit)) -eq 0 ]; then
+      printf 'error: %s DllCharacteristics %#06x is missing bit %#x (DYNAMIC_BASE/NX_COMPAT)\n' "$f" "$chars" "$bit" >&2
+      return 1
+    fi
+  done
 }
 if ! require_i386_pe zig-out/bin/mss32.dll; then
   echo "  run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast" >&2
