@@ -6111,6 +6111,35 @@ test "AIL_sample_3D_distances round-trips via the S3D struct (uninitialized too)
     api_v7.AIL_sample_3D_distances(s, &maxd, &mind, &atten);
     try testing.expectApproxEqAbs(@as(f32, 50.0), maxd, 0.001);
     try testing.expectApproxEqAbs(@as(f32, 10.0), mind, 0.001);
+
+    // A non-finite bound has no order: it must not store verbatim for the
+    // getter (NaN fails the swap comparison both ways). Each axis keeps its
+    // current bound; the finite axis still applies.
+    api_v7.AIL_set_sample_3D_distances(s, std.math.nan(f32), 3.0, 0);
+    api_v7.AIL_sample_3D_distances(s, &maxd, &mind, &atten);
+    try testing.expect(std.math.isFinite(maxd) and std.math.isFinite(mind));
+    try testing.expectApproxEqAbs(@as(f32, 50.0), maxd, 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 3.0), mind, 0.001);
+    api_v7.AIL_set_sample_3D_distances(s, 80.0, std.math.inf(f32), 0);
+    api_v7.AIL_sample_3D_distances(s, &maxd, &mind, &atten);
+    try testing.expect(std.math.isFinite(maxd) and std.math.isFinite(mind));
+    try testing.expectApproxEqAbs(@as(f32, 80.0), maxd, 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 3.0), mind, 0.001);
+}
+
+test "AIL_ftoa never emits non-finite text" {
+    // "{d}" of Inf/NaN is "inf"/"nan": text a downstream numeric parse reads
+    // back as a non-finite float. A non-finite input formats as 0 instead.
+    var buf: [32]u8 = undefined;
+    const inf_p = api_v8.AIL_ftoa(std.math.inf(f32), &buf) orelse return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("0", std.mem.span(@as([*:0]u8, @ptrCast(inf_p))));
+    const nan_p = api_v8.AIL_ftoa(std.math.nan(f32), &buf) orelse return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("0", std.mem.span(@as([*:0]u8, @ptrCast(nan_p))));
+    const neg_p = api_v8.AIL_ftoa(-std.math.inf(f32), &buf) orelse return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("0", std.mem.span(@as([*:0]u8, @ptrCast(neg_p))));
+    // Finite values are untouched.
+    const fin_p = api_v8.AIL_ftoa(1.5, &buf) orelse return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("1.5", std.mem.span(@as([*:0]u8, @ptrCast(fin_p))));
 }
 
 test "AIL_3D_sample_distances round-trips max/min in header param order" {

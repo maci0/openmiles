@@ -597,6 +597,11 @@ const min_tempo_bpm: i32 = 1;
 /// error scaled playback speed. Half values round up (`@round`), matching
 /// the volume getter's nearest-int convention elsewhere.
 fn bpmFromUsPerBeat(us_per_beat: anytype) i32 {
+    // Zero (and any non-positive) us/beat has no finite quotient: 60000/0 is
+    // +Inf, which satI32 saturates to maxInt(i32) -- a tempo ratio of 2^31
+    // that the caller's `> 0` guard normally keeps out, but the helper must
+    // not manufacture it. Read it as the slowest tempo instead.
+    if (us_per_beat <= 0) return min_tempo_bpm;
     const ms_per_beat = @as(f64, @floatFromInt(us_per_beat)) / 1000.0;
     return @max(min_tempo_bpm, root.satI32(@round(60_000.0 / ms_per_beat)));
 }
@@ -1526,6 +1531,10 @@ test "bpmFromUsPerBeat never truncates a slow tempo to zero" {
     // reports and no tempo-ratio consumer can divide by.
     try testing.expectEqual(@as(i32, 1), bpmFromUsPerBeat(60_000_001));
     try testing.expectEqual(@as(i32, 1), bpmFromUsPerBeat(std.math.maxInt(u32)));
+    // Zero us/beat divides by zero: the quotient is +Inf, which saturated to
+    // maxInt(i32) BPM. A non-positive value reads as the slowest tempo.
+    try testing.expectEqual(@as(i32, 1), bpmFromUsPerBeat(0));
+    try testing.expectEqual(@as(i32, 1), bpmFromUsPerBeat(-500_000));
 }
 
 test "bpmFromUsPerBeat rounds to nearest instead of understating by one" {

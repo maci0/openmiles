@@ -447,7 +447,13 @@ pub fn AIL_find_marker_in_list(a0: i32, a1: ?*anyopaque, a2: ?*anyopaque) callco
 pub fn AIL_ftoa(v: f32, buf: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     const b = buf orelse return null;
     const out = @as([*]u8, @ptrCast(b));
-    _ = std.fmt.bufPrint(out[0..32], "{d}\x00", .{v}) catch |err| {
+    // A non-finite value formats to "inf"/"nan" text, which every downstream
+    // numeric parse in this codebase (event fields, INI-style values) reads
+    // back as a real Inf/NaN or, worse, as 0 with no trace. g_fmtD in the SDK
+    // is C's %g-family formatting of a float the caller produced from finite
+    // engine state; a caller handing us Inf/NaN gets the parseable "0".
+    const fv: f32 = if (std.math.isFinite(v)) v else 0.0;
+    _ = std.fmt.bufPrint(out[0..32], "{d}\x00", .{fv}) catch |err| {
         // Not a silent empty string: the caller handed back an empty buffer
         // would read it as the value 0 with no reason anywhere. Say which
         // value did not fit and set the last error the API already exposes.

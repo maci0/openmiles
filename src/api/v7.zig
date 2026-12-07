@@ -130,8 +130,11 @@ pub fn AIL_set_sample_3D_distances(obj: ?*Sample, max_dist: f32, min_dist: f32, 
     s.s3d_auto_atten = auto_3D_wet_atten; // SDK stores S3D.auto_3D_atten verbatim
     // SDK (m3d.cpp) swaps the pair when min > max so min_dist <= max_dist always
     // holds; miniaudio's attenuation is undefined for min > max, so this matters.
-    var lo = min_dist;
-    var hi = max_dist;
+    // A non-finite bound fails that comparison both ways and would store
+    // verbatim for the getter; keep the current bound per axis (as the cone
+    // setter above does), then order the finite pair.
+    var lo = if (std.math.isFinite(min_dist)) min_dist else s.s3d_min_dist;
+    var hi = if (std.math.isFinite(max_dist)) max_dist else s.s3d_max_dist;
     if (lo > hi) std.mem.swap(f32, &lo, &hi);
     // S3D struct is the source of truth (round-trips even before init).
     s.s3d_min_dist = lo;

@@ -2921,8 +2921,11 @@ pub const Sample3D = struct {
     pub fn setMinMaxDistance(self: *Sample3D, min_dist: f32, max_dist: f32) void {
         // Match the SDK (m3d.cpp): swap so min <= max. miniaudio's distance
         // attenuation is undefined when min_distance > max_distance.
-        var lo = min_dist;
-        var hi = max_dist;
+        // A non-finite axis has no such order: NaN fails `lo > hi` both ways,
+        // so it stored verbatim, reached ma_sound_set_{min,max}_distance, and
+        // the getters handed it back forever. Keep the current bound per axis.
+        var lo = if (std.math.isFinite(min_dist)) min_dist else self.min_distance;
+        var hi = if (std.math.isFinite(max_dist)) max_dist else self.max_distance;
         if (lo > hi) std.mem.swap(f32, &lo, &hi);
         self.min_distance = lo;
         self.max_distance = hi;
