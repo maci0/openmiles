@@ -193,6 +193,7 @@ def main():
                     encoding="utf-8",
                     errors="replace",
                     check=False,
+                    timeout=60,
                 )
             if proc.returncode != 0:
                 problems.append(

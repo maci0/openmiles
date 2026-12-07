@@ -197,6 +197,7 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
         encoding="utf-8",
         errors="replace",
         check=False,
+        timeout=60,
     )
     findings = []
     for line in proc.stdout.splitlines():

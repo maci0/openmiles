@@ -340,7 +340,14 @@ fn writeConfigLine(buf: []u8) []const u8 {
         build_options.mss_version,
         logPath(),
         max_log_bytes,
-    }) catch return "";
+    }) catch |err| {
+        // The config line is the operator's proof of which log path and cap
+        // are in force. Dropping it silently on overflow leaves a log whose
+        // provenance is a guess. Say so on stderr (not log(): the log may be
+        // the thing misconfigured) and drop only this line.
+        std.debug.print("openmiles: cannot render the log configuration line ({t}); it is omitted from this session's log\n", .{err});
+        return "";
+    };
     return line[0..sanitizeTerminated(line)];
 }
 
@@ -519,7 +526,17 @@ fn secondPrefix(epoch_secs: u64, out: *[stamp_second_bytes]u8) void {
             day_secs.getMinutesIntoHour(),
             day_secs.getSecondsIntoMinute(),
         },
-    ) catch unreachable;
+    ) catch {
+        // A year past 9999 (a clock set far in the future) formats wider than
+        // the fixed 19-byte prefix and overflows. `unreachable` here would
+        // abort the host process from inside the logger -- the one component
+        // that must never crash the caller. Fall back to the epoch prefix,
+        // leave the cache unset so the next record retries, and let the
+        // caller copy the fallback out.
+        @memcpy(&stamp_cache_buf, "1970-01-01T00:00:00");
+        @memcpy(out, &stamp_cache_buf);
+        return;
+    };
     std.debug.assert(rendered.len == stamp_second_bytes);
     stamp_cache_secs = epoch_secs;
     stamp_cache_set = true;
@@ -546,7 +563,14 @@ fn writeStamp(rec: []u8) []const u8 {
         rec[0..stamp_bytes],
         "{s}.{d:0>3}Z ",
         .{ &prefix, millis },
-    ) catch unreachable;
+    ) catch {
+        // Same reasoning as secondPrefix: the stamp is diagnostic, never
+        // worth aborting the host. A truncated epoch stamp keeps the record
+        // readable and tells the operator the clock left the supported range.
+        const fallback = "1970-01-01T00:00:00.000Z ";
+        @memcpy(rec[0..fallback.len], fallback);
+        return rec[0..fallback.len];
+    };
 }
 
 test "the cached second prefix renders the same text as a direct conversion" {

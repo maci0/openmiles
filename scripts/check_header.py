@@ -692,6 +692,7 @@ def compile_header(zig, tu, out_dir):
         encoding="utf-8",
         errors="replace",
         check=False,
+        timeout=60,
     )
 
 

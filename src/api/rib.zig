@@ -669,12 +669,24 @@ pub fn RIB_type_string(data: ?*const anyopaque, subtype: u32) callconv(.c) [*:0]
     const d = data orelse return "";
     const st = subtype & ~@as(u32, 0x80000000);
     const slice: []const u8 = switch (st) {
-        2 => std.fmt.bufPrint(&type_string_buf, "0x{X}", .{@as(*align(1) const i32, @ptrCast(d)).*}) catch return "",
-        3 => std.fmt.bufPrint(&type_string_buf, "{d:.1}", .{@as(*align(1) const f32, @ptrCast(d)).*}) catch return "",
-        4 => std.fmt.bufPrint(&type_string_buf, "{d:.1}%", .{@as(*align(1) const f32, @ptrCast(d)).*}) catch return "",
+        2 => std.fmt.bufPrint(&type_string_buf, "0x{X}", .{@as(*align(1) const i32, @ptrCast(d)).*}) catch {
+            log("RIB_type_string: cannot format subtype {d}; returning an empty string\n", .{st});
+            return "";
+        },
+        3 => std.fmt.bufPrint(&type_string_buf, "{d:.1}", .{@as(*align(1) const f32, @ptrCast(d)).*}) catch {
+            log("RIB_type_string: cannot format subtype {d}; returning an empty string\n", .{st});
+            return "";
+        },
+        4 => std.fmt.bufPrint(&type_string_buf, "{d:.1}%", .{@as(*align(1) const f32, @ptrCast(d)).*}) catch {
+            log("RIB_type_string: cannot format subtype {d}; returning an empty string\n", .{st});
+            return "";
+        },
         5 => if (@as(*align(1) const i32, @ptrCast(d)).* != 0) "True" else "False",
         6 => return @as(*align(1) const [*:0]const u8, @ptrCast(d)).*,
-        else => std.fmt.bufPrint(&type_string_buf, "{d}", .{@as(*align(1) const i32, @ptrCast(d)).*}) catch return "",
+        else => std.fmt.bufPrint(&type_string_buf, "{d}", .{@as(*align(1) const i32, @ptrCast(d)).*}) catch {
+            log("RIB_type_string: cannot format subtype {d}; returning an empty string\n", .{st});
+            return "";
+        },
     };
     const n = @min(slice.len, type_string_buf.len - 1);
     if (slice.ptr != @as([*]const u8, &type_string_buf)) std.mem.copyForwards(u8, type_string_buf[0..n], slice[0..n]);

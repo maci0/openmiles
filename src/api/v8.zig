@@ -447,7 +447,12 @@ pub fn AIL_find_marker_in_list(a0: i32, a1: ?*anyopaque, a2: ?*anyopaque) callco
 pub fn AIL_ftoa(v: f32, buf: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     const b = buf orelse return null;
     const out = @as([*]u8, @ptrCast(b));
-    _ = std.fmt.bufPrint(out[0..32], "{d}\x00", .{v}) catch {
+    _ = std.fmt.bufPrint(out[0..32], "{d}\x00", .{v}) catch |err| {
+        // Not a silent empty string: the caller handed back an empty buffer
+        // would read it as the value 0 with no reason anywhere. Say which
+        // value did not fit and set the last error the API already exposes.
+        openmiles.log("AIL_ftoa: cannot format {d} ({any}); output buffer is too small\n", .{ v, err });
+        openmiles.setLastError("AIL_ftoa: value does not fit in the output buffer");
         out[0] = 0;
         return b;
     };
