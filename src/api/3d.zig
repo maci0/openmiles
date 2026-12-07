@@ -489,6 +489,10 @@ pub fn AIL_set_3D_velocity_vector(s: ?*anyopaque, x: f32, y: f32, z: f32) callco
 }
 pub fn AIL_set_3D_distance_factor(dig_opt: ?*DigitalDriver, factor: f32) callconv(.winapi) void {
     const dig = dig_opt orelse return;
+    // A non-finite factor would poison every sample's doppler factor for the
+    // driver's life (the product stays NaN/Inf); keep the current one, as the
+    // rate-factor setter does.
+    if (!std.math.isFinite(factor)) return;
     dig.distance_factor = factor;
     // MSS folds distance_factor into the Doppler velocity scale; push the
     // combined factor to every live sample's miniaudio doppler factor.
@@ -500,6 +504,7 @@ pub fn AIL_3D_distance_factor(dig_opt: ?*DigitalDriver) callconv(.winapi) f32 {
 }
 pub fn AIL_set_3D_doppler_factor(dig_opt: ?*DigitalDriver, factor: f32) callconv(.winapi) void {
     const dig = dig_opt orelse return;
+    if (!std.math.isFinite(factor)) return; // see distance_factor
     dig.doppler_factor = factor;
     // ma's doppler factor multiplies velocity, matching MSS's combined
     // distance_factor * doppler_factor scaling.
@@ -519,6 +524,7 @@ pub fn AIL_3D_doppler_factor(dig_opt: ?*DigitalDriver) callconv(.winapi) f32 {
 }
 pub fn AIL_set_3D_rolloff_factor(dig_opt: ?*DigitalDriver, factor: f32) callconv(.winapi) void {
     const dig = dig_opt orelse return;
+    if (!std.math.isFinite(factor)) return; // see distance_factor
     dig.rolloff_factor = factor;
     for (dig.samples_3d.items) |s| {
         if (s.is_initialized) openmiles.ma.ma_sound_set_rolloff(&s.sound, factor);

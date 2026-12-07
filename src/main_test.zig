@@ -7783,6 +7783,14 @@ test "3D distance/doppler/rolloff factors: 1.0 default, 0.0 on null handle (SDK)
     try testing.expectEqual(@as(f32, 0.0), api_3d.AIL_3D_distance_factor(null));
     try testing.expectEqual(@as(f32, 0.0), api_3d.AIL_3D_doppler_factor(null));
     try testing.expectEqual(@as(f32, 0.0), api_3d.AIL_3D_rolloff_factor(null));
+    // Non-finite factors keep the current value instead of poisoning every
+    // sample's doppler/rolloff computation for the driver's life.
+    api_3d.AIL_set_3D_distance_factor(drv, std.math.nan(f32));
+    api_3d.AIL_set_3D_doppler_factor(drv, std.math.inf(f32));
+    api_3d.AIL_set_3D_rolloff_factor(drv, std.math.nan(f32));
+    try testing.expectEqual(@as(f32, 1.0), api_3d.AIL_3D_distance_factor(drv));
+    try testing.expectEqual(@as(f32, 1.0), api_3d.AIL_3D_doppler_factor(drv));
+    try testing.expectEqual(@as(f32, 1.0), api_3d.AIL_3D_rolloff_factor(drv));
 }
 
 test "occlusion drives the low-pass cutoff (m3d.cpp model), obstruction does not" {
