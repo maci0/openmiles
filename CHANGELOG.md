@@ -45,6 +45,15 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.11] - 2026-12-07
+
+### Fixed
+
+- The ASI provider temp-image fallback now rebuilds the process-relative
+  path before creating the image in the current directory, so an exhausted
+  temp directory is not reused by mistake; WAV cue-marker chunk walks stop
+  at a chunk claiming past the image instead of stepping into its payload.
+
 ## [0.10.10] - 2026-12-07
 
 ### Fixed
@@ -1919,7 +1928,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.10...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.11...HEAD
+[0.10.11]: https://github.com/maci0/openmiles/compare/v0.10.10...v0.10.11
 [0.10.10]: https://github.com/maci0/openmiles/compare/v0.10.9...v0.10.10
 [0.10.9]: https://github.com/maci0/openmiles/compare/v0.10.8...v0.10.9
 [0.10.8]: https://github.com/maci0/openmiles/compare/v0.10.7...v0.10.8

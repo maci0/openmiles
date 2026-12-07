@@ -64,6 +64,7 @@ BASH_DIRECTIVE = "# shellcheck shell=bash"
 RUNNER_ENV = (
     "export GITHUB_ENV GITHUB_OUTPUT GITHUB_PATH GITHUB_WORKSPACE"
     " RUNNER_TEMP ZIG_VERSION MATRIX_OS TAG"
+    " ZIG_CACHE_HIT UV_WHEEL_CACHE_HIT"
 )
 # A runner label that names Windows, where the default shell is pwsh.
 WINDOWS_RUNNER_RE = re.compile(r"windows", re.IGNORECASE)
