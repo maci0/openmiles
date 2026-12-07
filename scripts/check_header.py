@@ -563,8 +563,10 @@ def compile_problems():
     the list it names, so a version added to one and not the other fails here.
     """
     problems = []
-    # `make check-toolchain` owns the version; this only needs the binary, and
-    # naming it when it is missing beats a FileNotFoundError once per version.
+    # The compile verdict depends on the bundled clang, so the gate asserts
+    # the pin itself rather than trusting `make check-toolchain` ran first:
+    # run standalone (as release.yml runs it), a stray zig would gate the
+    # header with a warning set no other step compared against.
     zig = shutil.which("zig")
     if zig is None:
         print(
@@ -573,6 +575,21 @@ def compile_problems():
         )
         # 1, not 2: the invocation was fine, the check could not run. Every
         # gate reserves 2 for a bad argument.
+        sys.exit(1)
+    zon_text = (ROOT / "build.zig.zon").read_text(encoding="utf-8")
+    want_zig = re.search(r'\.minimum_zig_version\s*=\s*"([^"]+)"', zon_text)
+    if want_zig is None:
+        print("error: no .minimum_zig_version in build.zig.zon", file=sys.stderr)
+        sys.exit(1)
+    have_zig = subprocess.run(  # noqa: S603
+        [zig, "version"], capture_output=True, text=True, timeout=60, check=False
+    ).stdout.strip()
+    if have_zig != want_zig.group(1):
+        print(
+            f"error: zig {want_zig.group(1)} required, found {have_zig or 'unreadable'} "
+            "(see .minimum_zig_version in build.zig.zon)",
+            file=sys.stderr,
+        )
         sys.exit(1)
     for version in SUPPORTED_VERSIONS:
         proc = compile_version(zig, version)

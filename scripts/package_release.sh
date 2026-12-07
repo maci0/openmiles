@@ -182,6 +182,22 @@ have_zip=$(zip -v 2>/dev/null | sed -n 's/^This is Zip \([^ ]*\).*/\1/p' | head 
   exit 1
 }
 
+# BUILDINFO.txt below records the pinned zig as the compiler that produced
+# the DLL, so the packager asserts that pin the way it asserts zip's: without
+# the check a DLL built by any other zig (or packaged on a host with none)
+# ships a buildinfo naming a toolchain that never touched it.
+command -v zig >/dev/null 2>&1 || {
+  echo "error: zig not found on PATH (needed to record the compiler in BUILDINFO.txt)" >&2
+  exit 1
+}
+want_zig=$(sed -n 's/^[[:space:]]*\.minimum_zig_version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
+[ -n "$want_zig" ] || { echo "error: no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
+have_zig=$(zig version)
+[ "$have_zig" = "$want_zig" ] || {
+  echo "error: zig $want_zig required, found $have_zig (see .minimum_zig_version in build.zig.zon)" >&2
+  exit 1
+}
+
 # Digests. `sha256sum` is GNU coreutils; the BSD/macOS spelling is
 # `shasum -a 256`, and both write the same "<digest>  <name>" line `sha256sum -c`
 # reads. Probe the capability rather than the OS name, and name the tool that is

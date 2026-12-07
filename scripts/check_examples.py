@@ -134,6 +134,25 @@ def main():
         # gate reserves 2 for a bad argument.
         sys.exit(1)
 
+    # Same standalone pin as check_header.py: the snippet verdict depends on
+    # the bundled clang, so a stray zig gates it with a warning set nobody
+    # audited when this runs outside `make lint`.
+    zon_text = (ROOT / "build.zig.zon").read_text(encoding="utf-8")
+    want_zig = re.search(r'\.minimum_zig_version\s*=\s*"([^"]+)"', zon_text)
+    if want_zig is None:
+        print("error: no .minimum_zig_version in build.zig.zon", file=sys.stderr)
+        sys.exit(1)
+    have_zig = subprocess.run(  # noqa: S603
+        [zig, "version"], capture_output=True, text=True, timeout=60, check=False
+    ).stdout.strip()
+    if have_zig != want_zig.group(1):
+        print(
+            f"error: zig {want_zig.group(1)} required, found {have_zig or 'unreadable'} "
+            "(see .minimum_zig_version in build.zig.zon)",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     problems = []
     checked = 0
     for doc in DOCS:

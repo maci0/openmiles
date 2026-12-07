@@ -244,6 +244,29 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+    # The findings depend on the analyzer version, so assert the Makefile
+    # pin here too: run standalone, any shellcheck on PATH would otherwise
+    # be the gate `make check-host-tools` refuses.
+    want_sc = re.search(
+        r"^SHELLCHECK_VERSION := (\S+)$",
+        (ROOT / "Makefile").read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    if want_sc is None:
+        print("error: no SHELLCHECK_VERSION in the Makefile", file=sys.stderr)
+        return 1
+    have_sc = subprocess.run(  # noqa: S603
+        [shellcheck, "--version"], capture_output=True, text=True, timeout=60, check=False
+    ).stdout
+    have_m = re.search(r"^version: (\S+)$", have_sc, re.MULTILINE)
+    have_ver = have_m.group(1) if have_m else ""
+    if have_ver != want_sc.group(1):
+        print(
+            f"error: shellcheck {want_sc.group(1)} required, found {have_ver or 'unreadable'} "
+            "(see SHELLCHECK_VERSION in the Makefile)",
+            file=sys.stderr,
+        )
+        return 1
 
     total = 0
     problems: list[str] = []

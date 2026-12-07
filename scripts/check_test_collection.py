@@ -122,6 +122,25 @@ def built_test_binaries():
     if zig is None:
         print("error: zig not found on PATH", file=sys.stderr)
         sys.exit(1)
+    # The collection is read from binaries this zig builds, so a stray zig
+    # would collect with a runner nobody audited; assert the zon pin here
+    # rather than trusting a `make` preflight ran first. The --no-run and
+    # explicit-binary modes invoke no zig and stay exempt.
+    zon = (ROOT / "build.zig.zon").read_text(encoding="utf-8")
+    want_m = re.search(r'\.minimum_zig_version\s*=\s*"([^"]+)"', zon)
+    if want_m is None:
+        print("error: no .minimum_zig_version in build.zig.zon", file=sys.stderr)
+        sys.exit(1)
+    have_zig = subprocess.run(  # noqa: S603
+        [zig, "version"], capture_output=True, text=True, timeout=60, check=False
+    ).stdout.strip()
+    if have_zig != want_m.group(1):
+        print(
+            f"error: zig {want_m.group(1)} required, found {have_zig or 'unreadable'} "
+            "(see .minimum_zig_version in build.zig.zon)",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     built_at = time.time()
     # S603 - fixed argv list, no shell, running the zig resolved above.
     proc = subprocess.run(  # noqa: S603
