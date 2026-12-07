@@ -213,6 +213,7 @@ jobs:
           echo "$RUNNER_TEMP/zig-dist" >> "$GITHUB_PATH"
 
       - name: Cache Zig global cache
+        id: cache-zig
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
@@ -234,12 +235,36 @@ jobs:
       # requirements file still hits wheels the new pins verify by hash on
       # install anyway.
       - name: Cache uv wheels
+        id: cache-uv
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ runner.temp }}/uv-cache
           key: ${{ runner.os }}-uv-${{ hashFiles('scripts/requirements-tools.txt') }}
           restore-keys: |
             ${{ runner.os }}-uv-
+
+      # Name the reuse in the log, as ci.yml does: a cache that silently
+      # never hits reads exactly like a warm one until the job time is
+      # noticed. `cache-hit` is the exact key; a restore-keys prefix hit
+      # reports it too, so name that shape instead of implying the exact
+      # key matched.
+      - name: Report cache reuse
+        shell: bash
+        env:
+          ZIG_CACHE_HIT: ${{ steps.cache-zig.outputs.cache-hit }}
+          UV_WHEEL_CACHE_HIT: ${{ steps.cache-uv.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          if [ "$ZIG_CACHE_HIT" = "true" ]; then
+            echo "cache reuse: Zig global cache exact-key hit"
+          else
+            echo "cache reuse: Zig global cache miss (exact key); restore-keys prefix may still have restored"
+          fi
+          if [ "$UV_WHEEL_CACHE_HIT" = "true" ]; then
+            echo "cache reuse: uv wheel cache exact-key hit"
+          else
+            echo "cache reuse: uv wheel cache miss (exact key); restore-keys prefix may still have restored"
+          fi
 
       # A tag is published from this job with no merge gate in between, so the
       # analyzer set `make lint` runs has to run here too: a release cut from a

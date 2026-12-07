@@ -382,3 +382,16 @@ jobs:
           # this the v4+ immutable artifact fails the re-run with a 409 even
           # though the retry produced the artifact it was asked for.
           overwrite: true
+
+      # State the Ubuntu-only steps this leg did not run, in the log itself:
+      # on Windows they are skipped by their `if:` (no make/uv/shellcheck
+      # there), and a green Windows leg otherwise reads as if the full gate
+      # had run on it. The Ubuntu leg runs all of them above.
+      - name: Report skipped steps
+        if: matrix.os == 'windows-2025'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "skipped on windows-2025: lint, shipped-mode tests, collected-test check,"
+          echo "skipped on windows-2025: sanitizer, native harness, Windows cross-compile,"
+          echo "skipped on windows-2025: harness compile (Ubuntu leg only; no make/uv/shellcheck here)"

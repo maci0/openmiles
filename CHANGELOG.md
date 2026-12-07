@@ -67,6 +67,14 @@ All notable changes to OpenMiles are recorded here. The format follows
   derived speaker inverse in place of hand-rolled readers, and
   corrected redist-limit/test-count documentation. No exported
   behaviour changes.
+- The release-version gate fails closed on unread git history in every
+  check it runs: the tagged-version probe now distinguishes "history read,
+  no tag" from "history unread" (no git, a failed or timed-out call), so a
+  stale `.version` cannot pass on a shallow or broken checkout. The gate,
+  the Windows CI leg, and the release workflow also state in their logs
+  which steps and caches each leg skipped or missed, and `make check`
+  prints each step's elapsed seconds, so a green run names its gaps and
+  its costs instead of leaving them to the summary counts.
 
 ## [0.10.12] - 2026-12-07
 

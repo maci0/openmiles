@@ -175,17 +175,21 @@ sanitize: check-toolchain check-interpreter
 # cross DLL all write there), so prerequisites of one target under `make -j`
 # would run concurrently and race on those paths. As a recipe the steps run
 # in order however make was invoked, while zig's own job pool still
-# parallelizes each step's compiles.
+# parallelizes each step's compiles. Each step prints its elapsed seconds
+# (start kept per step, end-start on the line after it): hosted CI keeps
+# step times itself, but a local `make check` kept none, so which step grew
+# stayed a guess. A failed step still fails the recipe at once; its timing
+# line is printed first.
 check:
-	@$(MAKE) --no-print-directory lint
-	@$(MAKE) --no-print-directory build
-	@$(MAKE) --no-print-directory test
-	@$(MAKE) --no-print-directory test-shipped
-	@$(MAKE) --no-print-directory check-tests-collected
-	@$(MAKE) --no-print-directory sanitize
-	@$(MAKE) --no-print-directory harnesses
-	@$(MAKE) --no-print-directory cross
-	zig build harnesses
+	@start=$$(date +%s); $(MAKE) --no-print-directory lint; rc=$$?; echo "timing: lint $$(( $$(date +%s) - start ))s"; exit $$rc
+	@start=$$(date +%s); $(MAKE) --no-print-directory build; rc=$$?; echo "timing: build $$(( $$(date +%s) - start ))s"; exit $$rc
+	@start=$$(date +%s); $(MAKE) --no-print-directory test; rc=$$?; echo "timing: test $$(( $$(date +%s) - start ))s"; exit $$rc
+	@start=$$(date +%s); $(MAKE) --no-print-directory test-shipped; rc=$$?; echo "timing: test-shipped $$(( $$(date +%s) - start ))s"; exit $$rc
+	@start=$$(date +%s); $(MAKE) --no-print-directory check-tests-collected; rc=$$?; echo "timing: check-tests-collected $$(( $$(date +%s) - start ))s"; exit $$rc
+	@start=$$(date +%s); $(MAKE) --no-print-directory sanitize; rc=$$?; echo "timing: sanitize $$(( $$(date +%s) - start ))s"; exit $$rc
+	@start=$$(date +%s); $(MAKE) --no-print-directory harnesses; rc=$$?; echo "timing: harnesses $$(( $$(date +%s) - start ))s"; exit $$rc
+	@start=$$(date +%s); $(MAKE) --no-print-directory cross; rc=$$?; echo "timing: cross $$(( $$(date +%s) - start ))s"; exit $$rc
+	@start=$$(date +%s); zig build harnesses; rc=$$?; echo "timing: zig build harnesses $$(( $$(date +%s) - start ))s"; exit $$rc
 
 # The shipped artifact. A build that only passes natively can still fail to
 # link as a 32-bit stdcall DLL, so check what ships. Gated on the toolchain for

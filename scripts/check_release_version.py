@@ -35,8 +35,12 @@ Reported per problem:
              belongs under `## [Unreleased]` of the next version
 
 The Unreleased-vs-tagged check needs `git`: the last `v*` tag reachable from
-HEAD names the shipped version. Where git has no such tag (a tree with no
-history), only the static checks run, and the script says so. The post-cut
+HEAD names the shipped version. Where git reads history and finds no such
+tag, only the static checks run, and the script says so. Where git itself
+cannot be read (no git, a failed or timed-out `describe`), the check fails
+closed like the post-cut check below: unread history is not "no tag", and
+passing on it would let a stale `.version` merge green on a shallow or
+broken checkout. The post-cut
 check is also git-based: it finds the commit that introduced
 `## [<version>]` and requires a CHANGELOG.md commit at or after the newest
 consumer-facing (driver API/header/bindings) commit past that cut, so a
@@ -116,10 +120,17 @@ def body_has_entries(body: str) -> bool:
     return any(line.strip() and not line.strip().startswith("<!--") for line in body.splitlines())
 
 
-def last_tagged_version() -> str | None:
+def last_tagged_version() -> tuple[str | None, bool]:
+    """(tagged version, history_read).
+
+    ``history_read`` is False when git itself could not be read (absent,
+    exec failure, timeout). A successful `describe` that finds no tag
+    returns ``(None, True)``: readable history with no tag is a state the
+    static checks may pass on, unreadable history is not.
+    """
     git = shutil.which("git")
     if git is None:
-        return None
+        return None, False
     try:
         # S603: a fixed argv list with no shell; `git` is resolved on PATH
         # above, and nothing from file content reaches argv.
@@ -133,17 +144,17 @@ def last_tagged_version() -> str | None:
         )
     except (OSError, subprocess.SubprocessError) as exc:
         # A timeout or exec failure is not "no tag": skipping the tagged
-        # check would pass a stale .version on an unreadable tree. Caller
-        # reports None through its note; record why in the message.
+        # check would pass a stale .version on an unreadable tree. Report
+        # unread history so the caller fails closed on it.
         print(
-            f"note: git describe failed ({exc}); skipped the tagged-version check",
+            f"note: git describe failed ({exc}); tagged-version history unread",
             file=sys.stderr,
         )
-        return None
+        return None, False
     if out.returncode != 0:
-        return None
+        return None, True
     tag = out.stdout.strip()
-    return tag[1:] if tag.startswith("v") else None
+    return (tag[1:] if tag.startswith("v") else None), True
 
 
 def section_problems(secs, version: str) -> list[str]:
@@ -345,7 +356,15 @@ def post_cut_problems(version: str) -> list[str]:
 def tagged_problems(version: str, secs) -> list[str]:
     bodies = {name: body for name, _, body in secs}
     unreleased_filled = "Unreleased" in bodies and body_has_entries(bodies["Unreleased"])
-    tagged = last_tagged_version()
+    tagged, history_read = last_tagged_version()
+    if not history_read:
+        return [
+            (
+                "MISSING    cannot read git history for the tagged-version check "
+                "(git describe unread: no git, a failed or timed-out call); "
+                "refusing to pass a stale .version on unread history"
+            ),
+        ]
     if tagged is None:
         print("note: no v* tag reachable from HEAD; skipped the tagged-version check")
         return []
