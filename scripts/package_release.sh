@@ -33,6 +33,11 @@
 # not say the bytes in it are the ones the archive is defined to carry.
 #
 # Exit status: 0 archive written, 1 packaging failed, 2 bad invocation.
+# Bash, not sh: `set -o pipefail` and the arrays below are bashisms, and a
+# dash/sh invocation (the shape print_test_skips.sh is called by) died on
+# the `set` line with no hint which shell was wanted. Guard first, in
+# syntax every sh parses, so the wrong shell gets the instruction instead.
+[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/package_release.sh (bash), not via sh" >&2; exit 1; }
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
 

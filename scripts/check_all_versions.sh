@@ -29,6 +29,11 @@
 # not swept, then the RESULT line. Diagnostics about the run (a missing
 # reference, a failed build, whatever the checker wrote to stderr) go to
 # stderr, so piping stdout into a reader still yields a well-formed table.
+# Bash, not sh: the associative arrays below are bashisms, and a dash/sh
+# invocation died on the first one with no hint which shell was wanted.
+# Guard first, in syntax every sh parses, so the wrong shell gets the
+# instruction instead.
+[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/check_all_versions.sh (bash), not via sh" >&2; exit 1; }
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
 

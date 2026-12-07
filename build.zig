@@ -495,7 +495,13 @@ pub fn build(b: *std.Build) void {
     // Directory entry itself remains, pointing at an all-zero .buildid
     // record), and both release.yml and package_release.sh now assert no
     // CodeView/debug section survives in the shipped bytes rather than
-    // trusting the flag.
+    // trusting the flag. Scope: this holds for the stripped release modes
+    // (ReleaseFast, and ReleaseSafe verified the same way). A Debug image
+    // is not byte-reproducible: zig 0.17.1 numbers anonymous comptime
+    // declarations in parallel-codegen order, so two Debug builds differ
+    // in __anon_N symbol names even from the same path, and the PE
+    // CodeView record's GUID is derived from the compile directory. No
+    // build option controls either; nothing shipped or compared is Debug.
     //
     // Stack canaries: .stack_protector is set on this library's root module
     // and on c_impl. The imported openmiles/ma/tsf modules carry no
