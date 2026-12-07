@@ -27,9 +27,9 @@ to set both.
 
 | # | Threat | Boundary | Impact | Status |
 |---|--------|----------|--------|--------|
-| 1 | Untrusted plugin image written to the temp directory and `LoadLibrary`'d | file/env to process | Code execution as the game user | Mitigated: unpredictable name, exclusive create (`src/api/rib.zig:349 randomNameBytes`, `src/api/rib.zig:373 exclusive`) |
+| 1 | Untrusted plugin image written to the temp directory and `LoadLibrary`'d | file/env to process | Code execution as the game user | Mitigated: unpredictable name, exclusive create (`src/api/rib.zig:400 randomNameBytes`, `src/api/rib.zig:424 exclusive`) |
 | 2 | `.asi`/`.m3d`/`.flt` files in the game directory, or in a game-named redist directory, loaded and executed at startup | file to process | Code execution as the game user | Unmitigated by design: the host game's own directory is trusted. Listed in [Deployment](#4-deployment-artifact-boundary) |
-| 3 | `RIB_load_provider_library` loads a game-named path as code | game to DLL | Code execution as the game user, from an anchored plugin path a data-controlled string can name | Partial: path gate and already-loaded dedup (`src/root.zig:801 isSafeProviderLibraryPath`, `src/api/rib.zig:514 isSafeProviderLibraryPath`, `src/root.zig:1048 findLoadedProviderByPath`); loaded plugin still unsigned, and a fresh load is not adopted into the scan lists |
+| 3 | `RIB_load_provider_library` loads a game-named path as code | game to DLL | Code execution as the game user, from an anchored plugin path a data-controlled string can name | Partial: path gate and already-loaded dedup (`src/root.zig:801 isSafeProviderLibraryPath`, `src/api/rib.zig:565 isSafeProviderLibraryPath`, `src/root.zig:1048 findLoadedProviderByPath`); loaded plugin still unsigned, and a fresh load is not adopted into the scan lists |
 | 4 | A plugin image parsed by the ELF fixup on a Linux build with no libc, or with static musl (`src/utils/dynlib.zig:28 needs_elf_fixup`, `src/utils/dynlib.zig:116 applyElfFixups`) | file to process | Crash, in-process memory corruption | Partial: program header table, dynamic-section walk, and `DT_RELA` slots bounded in `u64`/image space (`src/utils/dynlib.zig:75 programHeaderTableFits`, `src/utils/dynlib.zig:158 dyn_entries`) |
 | 5 | `AIL_WAV_file_write` creates or truncates a game-named path | game to DLL, DLL to disk | Overwrite of any file the game user can write | Unmitigated by ABI necessity (`src/api/digital.zig:1056 AIL_WAV_file_write`) |
 | 6 | Malformed soundbank / event bytecode (`.BANK`) | file to process | Crash, in-process memory corruption, audio DoS | Partial: bounds chokepoint in `src/engine/soundbank.zig:281 rdU32`, step decode bounded in `src/engine/event.zig:521 copyString`) |
@@ -118,14 +118,14 @@ hostile file, download, or mod pack reaches.
 | Audio in memory | `Sample.load` (`src/engine/digital.zig:1641 load`) | A positive caller length is used as a slice length with no cap; a zero or negative length falls to `loadFromUnownedMemoryUnknownSize`, which derives a bounded image from the header. The uncapped case is the in-process ABI, not a file input. |
 | Audio in memory, via the ABI | `AIL_set_sample_file` (`src/api/digital.zig:277 AIL_set_sample_file`), `AIL_allocate_file_sample` (`src/api/digital.zig:412 AIL_allocate_file_sample`) | Both are the in-process `Sample.load` row above reached from a bare pointer. `AIL_allocate_file_sample` derives its length from `detectAudioSize` rather than from the call, so a lying header sets the slice end; `AIL_set_sample_file` passes a negative length and lands on the unknown-size path. Neither takes a file name, so neither is reachable from a data file. |
 | XMIDI / MIDI | `AIL_init_sequence` -> `xmidiToSmf` (`src/engine/xmidi.zig:432 xmidiToSmf`) | Declared extents clamped to the buffer with saturating arithmetic; VLQ continuation capped at 4 bytes (`src/engine/xmidi.zig:118 bytes_read`); FOR/NEXT loop stack fixed at 8 with a depth check (`src/engine/midi.zig:699 xmidi_loop_depth`). |
-| BANK soundbank | `AIL_open_soundbank` (`src/api/v8.zig:534 AIL_open_soundbank`), `AIL_open_soundbank_v8` (`src/api/v8.zig:972 AIL_open_soundbank_v8`), `MilesAddSoundBank` (`src/api/miles.zig:434 MilesAddSoundBank`) -> `loadFromMemory` (`src/engine/soundbank.zig:634 loadFromMemory`) | Tag and version are validated before any allocation; every offset read passes through the bounds-checked `rdU32` (`src/engine/soundbank.zig:281 rdU32`); metadata is NUL-terminated by an allocated sentinel. `meta_size` is checked after a path dupe and a registry reserve (`src/engine/soundbank.zig:644 dupeResolvedPathZ`, `src/engine/soundbank.zig:47 registryReserve`), so it is not validated before the first allocation; both of those are sized by the caller's path, not by file content. |
+| BANK soundbank | `AIL_open_soundbank` (`src/api/v8.zig:534 AIL_open_soundbank`), `AIL_open_soundbank_v8` (`src/api/v8.zig:972 AIL_open_soundbank_v8`), `MilesAddSoundBank` (`src/api/miles.zig:446 MilesAddSoundBank`) -> `loadFromMemory` (`src/engine/soundbank.zig:634 loadFromMemory`) | Tag and version are validated before any allocation; every offset read passes through the bounds-checked `rdU32` (`src/engine/soundbank.zig:281 rdU32`); metadata is NUL-terminated by an allocated sentinel. `meta_size` is checked after a path dupe and a registry reserve (`src/engine/soundbank.zig:644 dupeResolvedPathZ`, `src/engine/soundbank.zig:47 registryReserve`), so it is not validated before the first allocation; both of those are sized by the caller's path, not by file content. |
 | Bank asset path | `AIL_sound_asset_info` (`src/api/v9.zig:209 AIL_sound_asset_info`) -> `soundAssetInfo` (`src/engine/soundbank.zig:574 soundAssetInfo`) | Writes `*<bank file name><sound file name>` into a caller buffer that the ABI passes no size for, from two names that come out of the bank file. Bounded by the module instead: a pair over `max_asset_path_bytes` is reported unresolved and nothing is written (`src/engine/soundbank.zig:215 max_asset_path_bytes`). `AIL_sound_asset_filename` (`src/api/v8.zig:890 AIL_sound_asset_filename`) is a no-op stub. |
 | Event bytecode | `AIL_next_event_step` (`src/api/v8.zig:518 AIL_next_event_step`) -> `nextStep` (`src/engine/event.zig:682 nextStep`) | Step type is range-checked before the enum conversion, the header chain is depth-limited, and string copies refuse to pass `wlimit` (`src/engine/event.zig:521 copyString`). |
 | DLS container | `AIL_extract_DLS` / `AIL_find_DLS` / `AIL_list_DLS` / `AIL_merge_DLS_with_XMI` / `AIL_filter_DLS_with_XMI` (`src/api/dls.zig:107 AIL_filter_DLS_with_XMI`) | Pointer images capped at 256 MiB (`src/engine/dls_container.zig:83 max_ptr_image_size`); merged image size checked with `std.math.add`. `AIL_list_DLS` takes a pointer with no length and derives one from the header, so a lying RIFF size would otherwise drive a scan past the caller's buffer; only a 64 KiB prefix of the declared image is dereferenced (`src/api/dls.zig:395 list_dls_scan_limit`, `src/api/dls.zig:400 AIL_list_DLS`). The `cmemdup` paths read up to the declared 256 MiB from a bare pointer. |
 | DLS / SF2 soundfont load | `AIL_DLS_load_file` (`src/api/dls.zig:21 AIL_DLS_load_file`), `AIL_DLS_load_memory` (`src/api/dls.zig:127 AIL_DLS_load_memory`) | The VFS read is capped by the shared 256 MiB cap; the memory form takes a declared size and rejects only what exceeds `maxInt(c_int)`. The SF2 parse itself is delegated to TinySoundFont, so the container bounds here are the only ones the module applies. |
 | WAV cue markers | `AIL_WAV_marker_count` (`src/api/v8.zig:143 AIL_WAV_marker_count`), `AIL_WAV_marker_by_index` (`src/api/v8.zig:150 AIL_WAV_marker_by_index`), `AIL_WAV_marker_by_name` (`src/api/v8.zig:161 AIL_WAV_marker_by_name`) | A full RIFF chunk walk over a length-less image, bounded by the same 256 MiB declared-size cap rather than by the caller's buffer. |
 | WAV header | `AIL_WAV_info` (`src/api/digital.zig:1042 AIL_WAV_info`) -> `wavInfoBounded` (`src/engine/audio_detect.zig:179 wavInfoBounded`) | Also a length-less pointer. This one passes the declared-image ceiling explicitly rather than inheriting it, so a lying RIFF size stops at 256 MiB (`src/api/digital.zig:1051 max_declared_image_size`). |
-| Event string enqueue | `MilesEnqueueEvent` (`src/api/miles.zig:198 MilesEnqueueEvent`), `MilesEnqueueEventByName` (`src/api/miles.zig:207 MilesEnqueueEventByName`), `MilesStartSoundInstance` (`src/api/miles.zig:258 MilesStartSoundInstance`) | The Miles event path is separate from `AIL_next_event_step` and reaches the same event decoder. The Miles fuzz harness covers it (`src/fuzz_native_test.zig:1723 test`). |
+| Event string enqueue | `MilesEnqueueEvent` (`src/api/miles.zig:210 MilesEnqueueEvent`), `MilesEnqueueEventByName` (`src/api/miles.zig:219 MilesEnqueueEventByName`), `MilesStartSoundInstance` (`src/api/miles.zig:270 MilesStartSoundInstance`) | The Miles event path is separate from `AIL_next_event_step` and reaches the same event decoder. The Miles fuzz harness covers it (`src/fuzz_native_test.zig:1723 test`). |
 | SMF conversion and listing | `AIL_MIDI_to_XMI` (`src/api/midi.zig:196 AIL_MIDI_to_XMI`), `AIL_list_MIDI` (`src/api/midi.zig:219 AIL_list_MIDI`) | `AIL_list_MIDI` has a 14-byte header floor and no upper bound; `AIL_MIDI_to_XMI` sizes its output from the caller-supplied input length. |
 | File type sniffing | `AIL_file_type` (`src/api/file.zig:17 AIL_file_type`), `AIL_file_type_named` (`src/api/v8.zig:324 AIL_file_type_named`) -> `detectFileType` (`src/engine/audio_detect.zig:109 detectFileType`) | Walks WAV/AIFF/MIDI/MP3/OGG/FLAC headers of a caller buffer. The SMF sniffer `AIL_init_sequence` reaches is bounded by the 16 MiB streaming sentinel (`src/engine/audio_detect.zig:9 streaming_sentinel_size`), not by the 256 MiB declared-image cap the DLS pointer path uses. |
 | MP3 frame walk | `AIL_inspect_MP3` (`src/api/v7.zig:848 AIL_inspect_MP3`), `AIL_enumerate_MP3_frames` (`src/api/v7.zig:863 AIL_enumerate_MP3_frames`) | Frame walk is bounded by the image, not by a frame count (`src/engine/mp3.zig:199 enumerateFrames`). |
@@ -166,7 +166,7 @@ rejected one is reported on stderr with the reason.
   A `TMPDIR` that is empty, too long, or relative is refused
   (`src/api/rib.zig:274 reportTempDir`), and a set one that does not exist falls
   through to the cwd-relative `./om_asi_*.dll` form
-  (`src/api/rib.zig:363 om_asi_`), which lands in the game directory instead.
+  (`src/api/rib.zig:414 om_asi_`), which lands in the game directory instead.
   Unmitigated.
 - `GetTempPathW` (`src/api/rib.zig:199 GetTempPathW`): on Windows, `TEMP` is
   per-user, so the write is confined to the user's own profile. A directory that
@@ -199,18 +199,18 @@ Three entry points load plugin code, and all three end at the same
 2. `AIL_set_redist_directory` (`src/api/digital.zig:76 AIL_set_redist_directory`)
    records a game-supplied directory, and `loadAllAsi` scans it
    (`src/engine/digital.zig:917 loadAllAsi`), called on a directory change
-   (`src/root.zig:1479 loadAllAsi`) and again when a digital driver opens
-   (`src/root.zig:2028 loadAllAsi`). The directory is not restricted to the game
+   (`src/root.zig:1486 loadAllAsi`) and again when a digital driver opens
+   (`src/root.zig:2035 loadAllAsi`). The directory is not restricted to the game
    directory: the game names any path, so a redist directory pointing at a
    download or per-user shared folder extends plugin execution to every plugin
    extension found there.
-3. `RIB_load_provider_library` (`src/api/rib.zig:505 RIB_load_provider_library`,
-   and its stdcall alias `src/api/rib.zig:838 RIB_load_provider_library_std`)
+3. `RIB_load_provider_library` (`src/api/rib.zig:556 RIB_load_provider_library`,
+   and its stdcall alias `src/api/rib.zig:889 RIB_load_provider_library_std`)
    gates a game-supplied path, answers a repeat load of an already-held module
    with that module, and otherwise calls `Provider.load` directly
-   (`src/api/rib.zig:514 isSafeProviderLibraryPath`,
-   `src/api/rib.zig:519 findLoadedProviderByPath`,
-   `src/api/rib.zig:523 Provider.load`). This path is exported from v4 through
+   (`src/api/rib.zig:565 isSafeProviderLibraryPath`,
+   `src/api/rib.zig:570 findLoadedProviderByPath`,
+   `src/api/rib.zig:574 Provider.load`). This path is exported from v4 through
    v9 and is reachable from a stock game with no scan, no `AIL_startup`, and no
    redist directory configured. See [Plugin load without a scan](#4a-plugin-load-without-a-scan).
 
@@ -263,9 +263,9 @@ a whole game-supplied path:
 | Extension allowlist `.asi`/`.m3d`/`.flt` | `src/root.zig:784 isPluginExtension`, applied in `sortedPluginNames` (`src/root.zig:905 isPluginExtension`) | Yes: `isPluginExtension` on the basename under either separator (`src/root.zig:829 isPluginExtension`); other extensions are refused before `Provider.load` |
 | Filename safety: `..`, NTFS streams, DOS device names, trailing dot/space | `src/root.zig:834 isSafePluginFilename`, applied in `sortedPluginNames` (`src/root.zig:906 isSafePluginFilename`) | Yes, on the basename (`src/root.zig:830 isSafePluginFilename`), plus a whole-path `..` refusal (`src/root.zig:822 indexOf`) that a scan does not need because it joins a vetted basename onto its directory |
 | Anchored path (no OS search-order resolution) | Yes by construction: the scan joins the basename onto its directory | Yes: bare names, `.`/`..`-first, root-relative, and drive-relative forms are refused (`src/root.zig:808 first_sep`); a relative path with a real first directory component is accepted |
-| Already-loaded dedup, one module per process | `src/root.zig:1026 isPluginAlreadyLoaded`, `src/root.zig:1039 isPluginLoadedAnywhere` | Yes for a repeat: `findLoadedProviderByPath` returns the held module (`src/root.zig:1048 findLoadedProviderByPath`, called at `src/api/rib.zig:519 findLoadedProviderByPath`) instead of loading a second copy |
-| Random exclusive temp file | `src/api/rib.zig:373 exclusive` | No: it never takes the in-memory image path at all |
-| Adoption into a provider list | Scans adopt via `adoptPlugin` (`src/root.zig:988 adoptPlugin`) | No: a fresh load is returned to the caller without adoption, so it is not in the application or driver list `findLoadedProviderByPath` searches, and a second call for the same path loads again; `RIB_free_provider_library` still unpublishes before freeing (`src/api/rib.zig:536 unpublishProvider`) so a repeat-answered scan module cannot be handed out after free |
+| Already-loaded dedup, one module per process | `src/root.zig:1026 isPluginAlreadyLoaded`, `src/root.zig:1039 isPluginLoadedAnywhere` | Yes for a repeat: `findLoadedProviderByPath` returns the held module (`src/root.zig:1048 findLoadedProviderByPath`, called at `src/api/rib.zig:570 findLoadedProviderByPath`) instead of loading a second copy |
+| Random exclusive temp file | `src/api/rib.zig:424 exclusive` | No: it never takes the in-memory image path at all |
+| Adoption into a provider list | Scans adopt via `adoptPlugin` (`src/root.zig:988 adoptPlugin`) | No: a fresh load is returned to the caller without adoption, so it is not in the application or driver list `findLoadedProviderByPath` searches, and a second call for the same path loads again; `RIB_free_provider_library` still unpublishes before freeing (`src/api/rib.zig:587 unpublishProvider`) so a repeat-answered scan module cannot be handed out after free |
 
 `Provider.load` itself still performs no path validation. It takes the basename
 as the display name, resolves the path case-insensitively, and opens it
@@ -288,7 +288,7 @@ list and the startup slot (`src/root.zig:1081 unpublishProvider`).
 
 ## 5. In-memory ASI image boundary
 
-`AIL_open_ASI_provider` (`src/api/rib.zig:297 AIL_open_ASI_provider`) takes a PE
+`AIL_open_ASI_provider` (`src/api/rib.zig:342 AIL_open_ASI_provider`) takes a PE
 image in memory, writes it to a temporary file, and loads it.
 
 Controls present:
@@ -297,9 +297,9 @@ Controls present:
   `openmiles.randomNameBytes`, which draws from the run's seeded PRNG under a
   simulation and otherwise from `io.randomSecure`; failure to obtain entropy
   fails closed rather than falling back to a guessable name
-  (`src/root.zig:1837 randomNameBytes`, called from
-  `src/api/rib.zig:349 randomNameBytes`).
-- The file is created with `.exclusive = true` (`src/api/rib.zig:373 exclusive`),
+  (`src/root.zig:1844 randomNameBytes`, called from
+  `src/api/rib.zig:400 randomNameBytes`).
+- The file is created with `.exclusive = true` (`src/api/rib.zig:424 exclusive`),
   so a planted name cannot be opened for overwrite and a race replacement loses.
 - The file is deleted after the module is unloaded (`src/rib/provider.zig:232 deinit`).
   The removal goes through the same fault seam as the rest of the file I/O
@@ -314,10 +314,10 @@ Gaps:
   `LOCKFILE_EXCLUSIVE` handle kept open across the load to close this.
 - The `TMPDIR` environment input above chooses the directory.
 - The non-Windows fallback writes `./om_asi_*.dll` into the current directory
-  (`src/api/rib.zig:363 om_asi_`), which is the game directory and therefore a
+  (`src/api/rib.zig:414 om_asi_`), which is the game directory and therefore a
   more visible location than a temp directory.
 - The image is only checked for an `MZ` signature before being written and loaded
-  (`src/api/rib.zig:304 raw`); no further validation is possible, since
+  (`src/api/rib.zig:349 raw`); no further validation is possible, since
   the caller wants arbitrary code to run.
 - A repeated open of the same image is answered from the open-image registry
   (`src/rib/provider.zig:419 publishImage`) with the module already loaded, and
@@ -361,12 +361,12 @@ Gaps:
 | XMIDI event pre-allocation ceiling, 64K events | `src/engine/xmidi.zig:107 max_preallocated_events` | A file-controlled EVNT chunk sizing a multi-gigabyte reservation |
 | Fixed loop stack with depth check | `src/engine/midi.zig:700 xmidi_loop_stack` | XMIDI FOR/NEXT recursion |
 | Per-buffer XMIDI jump budget, 256 | `src/engine/midi.zig:610 max_xmidi_jumps_per_buffer` | A zero-frame FOR/NEXT body spinning the audio thread; a full loop stack degrades to a log line rather than an out-of-bounds write |
-| Unpredictable exclusive temp file | `src/api/rib.zig:373 exclusive` | Temp-file pre-planting and name race |
-| Redist rescan only on an actual path change | `src/root.zig:1465 unchanged` | Repeated directory walks and double plugin loads from a game that re-sets the same redist path |
+| Unpredictable exclusive temp file | `src/api/rib.zig:424 exclusive` | Temp-file pre-planting and name race |
+| Redist rescan only on an actual path change | `src/root.zig:1472 unchanged` | Repeated directory walks and double plugin loads from a game that re-sets the same redist path |
 | Bank registry returns the loaded bank for a repeated path | `src/engine/soundbank.zig:100 registryAcquireBySource` | Duplicate copies of one bank accumulating on reload |
 | Stream ring depth clamped to the SDK range | `src/engine/stream_buffer.zig:129 clamped` | Caller-supplied buffer count turning into an oversized ring |
 | Plugin extension allowlist and separator rejection | `src/root.zig:784 isPluginExtension` | Directory traversal in the CWD plugin scan |
-| Direct provider-load path gate: anchored `.asi`/`.m3d`/`.flt`, no `..`/NTFS stream/DOS device, already-loaded dedup | `src/root.zig:801 isSafeProviderLibraryPath`, `src/api/rib.zig:514 isSafeProviderLibraryPath`, `src/root.zig:1048 findLoadedProviderByPath` | A data-built path reaching `RIB_load_provider_library` as an arbitrary extension, a search-order-relative name, a traversal/stream/device name, or a second copy of a held module |
+| Direct provider-load path gate: anchored `.asi`/`.m3d`/`.flt`, no `..`/NTFS stream/DOS device, already-loaded dedup | `src/root.zig:801 isSafeProviderLibraryPath`, `src/api/rib.zig:565 isSafeProviderLibraryPath`, `src/root.zig:1048 findLoadedProviderByPath` | A data-built path reaching `RIB_load_provider_library` as an arbitrary extension, a search-order-relative name, a traversal/stream/device name, or a second copy of a held module |
 | Log-record forge neutralization: CR/LF/ESC/C1/bidi controls in names scrubbed, only the call-site terminator survives | `src/utils/logger.zig:393 sanitizeText`, `src/utils/logger.zig:430 neutralizeCodepoint`, `src/utils/logger.zig:572 formatRecord` | A crafted asset/VFS name forging a second log line or driving a terminal escape when the debug log is read |
 | Step-type range check, header depth limit, `wlimit`-bounded string copies | `src/engine/event.zig:521 copyString` | Crafted event bytecode |
 | Log cap, 64 MiB | `src/utils/logger.zig:14 max_log_bytes` | Unbounded debug log growth |
@@ -415,7 +415,7 @@ something other than a control in this tree.
   extension it finds there. The game is not restricted to its own directory, so
   a game that honours a per-user or downloaded content path is a plugin
   execution path the user did not install. The rescan-on-change check
-  (`src/root.zig:1465 unchanged`) bounds the work to a directory that actually
+  (`src/root.zig:1472 unchanged`) bounds the work to a directory that actually
   changed, so a game that re-sets the same path each time does not re-walk it,
   but a game that alternates between two paths re-walks both.
 - **Write-path abuse through `AIL_WAV_file_write`.** The export creates or
@@ -483,7 +483,7 @@ something other than a control in this tree.
    (`src/engine/digital.zig:917 loadAllAsi`). Inherent to the compatibility
    target; a documented deployment note is the available mitigation.
 2. `RIB_load_provider_library` loads a game-named anchored plugin path as code
-   (`src/api/rib.zig:505 RIB_load_provider_library`). The path gate and
+   (`src/api/rib.zig:556 RIB_load_provider_library`). The path gate and
    already-loaded dedup now match a scan
    (`src/root.zig:801 isSafeProviderLibraryPath`,
    `src/root.zig:1048 findLoadedProviderByPath`); what remains is unsigned code
@@ -519,7 +519,7 @@ something other than a control in this tree.
 10. `RIB_free_provider_library` on a driver-list provider freed through the
     direct-load handle: `unpublishProvider` removes the application list and
     startup slot only (`src/root.zig:1081 unpublishProvider`,
-    `src/api/rib.zig:536 unpublishProvider`), so the driver's
+    `src/api/rib.zig:587 unpublishProvider`), so the driver's
     `providers` list (`src/engine/digital.zig:628 providers`) keeps a freed
     entry that a later dedup search or driver teardown can dereference.
     Recorded for sec-review; not demonstrated here.

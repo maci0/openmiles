@@ -186,7 +186,12 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
     # below. The only thing reaching stdin is the script built from the
     # workflows in this repository; nothing untrusted reaches argv.
     proc = subprocess.run(  # noqa: S603
-        [str(shellcheck), "--format=gcc", "-"],
+        [
+            str(shellcheck),
+            "--enable=avoid-nullary-conditions,deprecate-which,quote-safe-variables",
+            "--format=gcc",
+            "-",
+        ],
         input=script,
         capture_output=True,
         encoding="utf-8",

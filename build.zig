@@ -103,8 +103,21 @@ const OpenmilesModule = struct {
 // -Wtautological-compare for a comparison that is always true or false,
 // -Wnull-dereference for a load through a known-null pointer,
 // -Wmisleading-indentation for a statement indented as if guarded when it
-// is not (the goto-fail shape), and -Wstrict-aliasing=2 for an access
-// through an incompatible type.
+// is not (the goto-fail shape), -Wstrict-aliasing=2 for an access through an
+// incompatible type, -Wshadow-all for a local hiding any outer name
+// (stricter than -Wshadow, which clang only applies above), -Wunused and
+// its but-set-variable/parameter siblings for dead stores, -Wmissing-declarations
+// for a definition with no header declaration, -Wdate-time for __DATE__/
+// __TIME__ expanding into an image, -Wtautological-bitwise-compare and
+// -Wself-assign for a comparison or assignment that cannot change anything,
+// -Wassign-enum for an enum value assigned through the wrong type,
+// -Wconstant-conversion and -Widiomatic-parentheses and -Wbool-conversion
+// for a value folded or grouped in a way that changes it silently,
+// -Wconditional-uninitialized for maybe-uninitialized reads, -Wnarrowing and
+// -Wint-conversion and -Wfloat-overflow-conversion (not -Wconversion/-
+// Wsign-conversion: vendored miniaudio.h trips those wholesale, so enabling
+// them here would silence the signal in the vendored headers too),
+// -Wenum-compare-switch, -Winfinite-recursion, and -Wover-aligned.
 //
 // -Wstrict-overflow=2 is the last group, and the one that is about the build
 // rather than the source: a signed overflow that is only undefined once the
@@ -136,13 +149,19 @@ const OpenmilesModule = struct {
 // fails every C translation unit before it is read. Drop it when the pinned
 // clang stops warning, or when a C++ translation unit joins the build.
 const c_flags = [_][]const u8{
-    "-std=c99",               "-Wall",                  "-Wextra",             "-Werror",
-    "-Wpedantic",             "-Wno-c11-extensions",    "-Wshadow",            "-Wstrict-prototypes",
-    "-Wold-style-definition", "-Wvla",                  "-Wformat=2",          "-Wno-format-nonliteral",
-    "-Wwrite-strings",        "-Wenum-conversion",      "-Winit-self",         "-Wredundant-decls",
-    "-Wnested-externs",       "-Wpointer-arith",        "-Wstrict-overflow=2", "-Wno-gcc-install-dir-libstdcxx",
-    "-Wjump-misses-init",     "-Wtautological-compare", "-Wnull-dereference",  "-Wmisleading-indentation",
-    "-Wstrict-aliasing=2",    "-D_FORTIFY_SOURCE=2",
+    "-std=c99",                    "-Wall",                       "-Wextra",               "-Werror",
+    "-Wpedantic",                  "-Wno-c11-extensions",         "-Wshadow",              "-Wstrict-prototypes",
+    "-Wold-style-definition",      "-Wvla",                       "-Wformat=2",            "-Wno-format-nonliteral",
+    "-Wwrite-strings",             "-Wenum-conversion",           "-Winit-self",           "-Wredundant-decls",
+    "-Wnested-externs",            "-Wpointer-arith",             "-Wstrict-overflow=2",   "-Wno-gcc-install-dir-libstdcxx",
+    "-Wjump-misses-init",          "-Wtautological-compare",      "-Wnull-dereference",    "-Wmisleading-indentation",
+    "-Wstrict-aliasing=2",         "-Wshadow-all",                "-Wunused",              "-Wunused-but-set-variable",
+    "-Wunused-but-set-parameter",  "-Wmissing-declarations",      "-Wdate-time",           "-Wtautological-bitwise-compare",
+    "-Wself-assign",               "-Wassign-enum",               "-Wconstant-conversion", "-Widiomatic-parentheses",
+    "-Wbool-conversion",           "-Wdocumentation",             "-Wparentheses",         "-Wsign-compare",
+    "-Wunreachable-code",          "-Wthread-safety",             "-Wnarrowing",           "-Wint-conversion",
+    "-Wfloat-overflow-conversion", "-Wconditional-uninitialized", "-Wenum-compare-switch", "-Winfinite-recursion",
+    "-Wover-aligned",              "-D_FORTIFY_SOURCE=2",
 };
 const c_flags_tsf = c_flags ++ [_][]const u8{"-Wno-null-pointer-subtraction"};
 
