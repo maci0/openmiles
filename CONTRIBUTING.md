@@ -110,8 +110,8 @@ tests on Windows; nothing in the library is Linux-only, but a change that only
 builds on one host shows up there rather than locally.
 
 The library builds on every Zig host, aarch64 included, through `zig build`;
-it tests on every Zig host except the aarch64 ones, through
-`zig build test`. Zig maps `callconv(.winapi)` to
+it tests on x86 and x86_64 hosts (32-bit x86 included), but not on aarch64,
+riscv64, or 32-bit ARM, through `zig build test`. Zig maps `callconv(.winapi)` to
 `aapcs_win` by architecture, not by target OS, and stage2 does not implement
 it, so an aarch64 host compiles the library (no stdcall export is emitted
 off x86-Windows) but fails to compile the test binaries, whatever its

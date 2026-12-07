@@ -30,17 +30,25 @@ const needs_elf_fixup = native_os == .linux and
 
 /// The relocation an architecture uses to rebase a pointer against the load
 /// base, or null where the pass below does not apply: an architecture whose
-/// RELATIVE value this build has no name for, because std.elf defines
-/// relocation enums only for the six 64-bit ELF architectures below. The
+/// RELATIVE value this build has no name for. std.elf defines relocation
+/// enums only for the six 64-bit ELF architectures below; the 32-bit values
+/// are the ABI constants (R_386_RELATIVE = 8, R_ARM_RELATIVE = 23), given
+/// numerically because there is no enum to read them from. The values are
+/// identical on every i386/arm ABI variant this targets. The
 /// writable-segment recopy that precedes this pass needs no architecture
 /// at all, so it runs on every Linux target either way.
 const relative_reloc_type: ?u32 = switch (builtin.cpu.arch) {
     .x86_64 => @backingInt(std.elf.R_X86_64.RELATIVE),
+    .x86 => 8, // R_386_RELATIVE
     .aarch64 => @backingInt(std.elf.R_AARCH64.RELATIVE),
+    .arm, .armeb, .thumb, .thumbeb => 23, // R_ARM_RELATIVE
     .riscv64 => @backingInt(std.elf.R_RISCV.RELATIVE),
+    .riscv32 => 3, // R_RISCV_RELATIVE (same value as the 64-bit enum)
     .powerpc64 => @backingInt(std.elf.R_PPC64.RELATIVE),
+    .powerpc => 22, // R_PPC_RELATIVE
     .loongarch64 => @backingInt(std.elf.R_LARCH.RELATIVE),
     .sparc64 => @backingInt(std.elf.R_SPARC.RELATIVE),
+    .sparc => 22, // R_SPARC_RELATIVE
     else => null,
 };
 
@@ -163,19 +171,32 @@ fn fixupImage(img: []align(@alignOf(std.elf.ElfN.Ehdr)) u8, seg: SegmentSource) 
     if (dyn_entries < 2) return error.ImageFixupFailed;
     var rela_off: usize = 0;
     var rela_sz: usize = 0;
+    var rel_off: usize = 0;
+    var rel_sz: usize = 0;
     var i: usize = 0;
     while (i + 1 < dyn_entries and dynv[i] != 0) : (i += 2) {
         switch (dynv[i]) {
             std.elf.DT_RELA => rela_off = dynv[i + 1],
             std.elf.DT_RELASZ => rela_sz = dynv[i + 1],
+            std.elf.DT_REL => rel_off = dynv[i + 1],
+            std.elf.DT_RELSZ => rel_sz = dynv[i + 1],
             else => {},
         }
     }
-    if (rela_off == 0 or rela_sz == 0) return;
-    if (rela_off >= img.len or rela_sz > img.len - rela_off) return error.ImageFixupFailed;
-
-    const relas: [*]align(1) const std.elf.Rela = @ptrFromInt(base + rela_off);
-    try applyRelativeRelocations(base, img.len, rel_type, relas[0 .. rela_sz / @sizeOf(std.elf.Rela)]);
+    // 64-bit targets spell the table DT_RELA/DT_RELASZ with an explicit
+    // addend per entry; 32-bit targets (i386, ARM) spell it DT_REL/DT_RELSZ
+    // and keep the addend in the slot itself. Both must be applied, or a
+    // 32-bit image loads with link-time addresses still in its data.
+    if (rela_off != 0 and rela_sz != 0) {
+        if (rela_off >= img.len or rela_sz > img.len - rela_off) return error.ImageFixupFailed;
+        const relas: [*]align(1) const std.elf.Rela = @ptrFromInt(base + rela_off);
+        try applyRelativeRelocations(base, img.len, rel_type, relas[0 .. rela_sz / @sizeOf(std.elf.Rela)]);
+    }
+    if (rel_off != 0 and rel_sz != 0) {
+        if (rel_off >= img.len or rel_sz > img.len - rel_off) return error.ImageFixupFailed;
+        const rels: [*]align(1) const std.elf.Rel = @ptrFromInt(base + rel_off);
+        try applyRelativeRelocationsRel(base, img.len, rel_type, rels[0 .. rel_sz / @sizeOf(std.elf.Rel)]);
+    }
 }
 
 /// Rebase every relocation of type `rel_type` in `relas` against `base`.
@@ -196,6 +217,21 @@ fn applyRelativeRelocations(base: usize, img_len: usize, rel_type: u32, relas: [
         // rather than traps, and the load base added to it wraps the same way.
         const addend: @Int(.unsigned, @bitSizeOf(@TypeOf(r.r_addend))) = @bitCast(r.r_addend);
         slot.* = base +% @as(usize, @truncate(addend));
+    }
+}
+
+/// The DT_REL form of the pass above: there is no addend, so the slot's own
+/// current contents are the addend. A RELATIVE slot holds a link-time
+/// address (near zero for a shared object), and rebasing is load base plus
+/// that value; the slot is read through an unaligned view because a crafted
+/// table may name a slot the writer then mis-handles, and only an aligned,
+/// in-image slot is written.
+fn applyRelativeRelocationsRel(base: usize, img_len: usize, rel_type: u32, rels: []align(1) const std.elf.Rel) !void {
+    for (rels) |r| {
+        if (@as(u32, @truncate(r.r_info)) != rel_type) continue;
+        if (r.r_offset % @alignOf(usize) != 0 or r.r_offset > img_len -| @sizeOf(usize)) return error.ImageFixupFailed;
+        const slot: *usize = @ptrFromInt(base + r.r_offset);
+        slot.* = base +% slot.*;
     }
 }
 
@@ -476,13 +512,16 @@ test "fuzz: a crafted ELF image is refused or repaired inside its own bytes" {
         for (phdrs[0..phnum]) |*ph| ph.* = std.mem.zeroes(std.elf.ElfN.Phdr);
         phdrs[0].type = .LOAD;
         phdrs[0].flags = .{ .W = true, .R = true };
-        phdrs[0].vaddr = rand.intRangeAtMost(u64, 0, img_len);
-        phdrs[0].filesz = rand.intRangeAtMost(u64, 0, img_len);
-        phdrs[0].offset = rand.int(u64);
+        // The field types are the ELF class's (u32 on a 32-bit target, u64 on
+        // a 64-bit one); range over the field type so this test compiles on
+        // both. The values stay in-image either way.
+        phdrs[0].vaddr = rand.intRangeAtMost(@TypeOf(phdrs[0].vaddr), 0, img_len);
+        phdrs[0].filesz = rand.intRangeAtMost(@TypeOf(phdrs[0].filesz), 0, img_len);
+        phdrs[0].offset = rand.int(@TypeOf(phdrs[0].offset));
         phdrs[2].type = .LOAD;
         phdrs[2].flags = .{ .W = true };
-        phdrs[2].vaddr = rand.intRangeAtMost(u64, 0, img_len);
-        phdrs[2].filesz = rand.intRangeAtMost(u64, 0, img_len);
+        phdrs[2].vaddr = rand.intRangeAtMost(@TypeOf(phdrs[2].vaddr), 0, img_len);
+        phdrs[2].filesz = rand.intRangeAtMost(@TypeOf(phdrs[2].filesz), 0, img_len);
         phdrs[1].type = .DYNAMIC;
         phdrs[1].vaddr = dyn_vaddr;
         phdrs[3].type = .NOTE;
@@ -494,9 +533,12 @@ test "fuzz: a crafted ELF image is refused or repaired inside its own bytes" {
         const n_relas = rand.intRangeAtMost(usize, 0, rela_cap);
         for (relas[0..n_relas]) |*r| {
             r.* = .{
-                .r_offset = rand.int(u64),
-                .r_info = if (rand.boolean()) rel_type else rand.int(u64),
-                .r_addend = rand.int(i64),
+                .r_offset = rand.int(@TypeOf(r.r_offset)),
+                .r_info = if (rand.boolean())
+                    @intCast(rel_type)
+                else
+                    rand.int(@TypeOf(r.r_info)),
+                .r_addend = rand.int(@TypeOf(r.r_addend)),
             };
         }
         // DT_RELASZ is a byte count and a lying one need not agree with the
@@ -566,8 +608,8 @@ test "fuzz: a second pass over a crafted image settles where the first one did" 
         for (phdrs[0..2]) |*ph| ph.* = std.mem.zeroes(std.elf.ElfN.Phdr);
         phdrs[0].type = .LOAD;
         phdrs[0].flags = .{ .W = true };
-        phdrs[0].vaddr = rand.intRangeAtMost(u64, 0, img_len);
-        phdrs[0].filesz = rand.intRangeAtMost(u64, 0, img_len);
+        phdrs[0].vaddr = rand.intRangeAtMost(@TypeOf(phdrs[0].vaddr), 0, img_len);
+        phdrs[0].filesz = rand.intRangeAtMost(@TypeOf(phdrs[0].filesz), 0, img_len);
         phdrs[1].type = .DYNAMIC;
         phdrs[1].vaddr = 512;
         writeDynamic(img, 512, 4, 0, rela_off, 2, rand.intRangeAtMost(usize, 0, 512));

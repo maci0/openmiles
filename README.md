@@ -356,7 +356,12 @@ loads into any v4+ build; the loader is absent only from a v3 build.
 > is gated to x86-Windows, so no stdcall export is emitted there); only the
 > test build is blocked. The constraint is the architecture, not the
 > platform, so a Linux or Windows host builds the tree and cross-compiles the
-> shipped DLL normally, and only an ARM test host is blocked.
+> shipped DLL normally, and only an ARM test host is blocked. The same
+> `.winapi` mapping also has no case for riscv64 or 32-bit ARM, so `zig build
+> test` fails to compile there too (`reached unreachable code` in
+> `std.lang.callconv`); `zig build` of the library succeeds on both. Test
+> hosts are x86 and x86_64; 32-bit x86 (`-Dtarget=x86-linux`) does run the
+> full suite.
 
 The output DLL is at `zig-out/bin/mss32.dll`.
 

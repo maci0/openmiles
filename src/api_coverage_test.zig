@@ -796,13 +796,17 @@ test "coverage: file/input.zig exports" {
 test "coverage: midi.zig exports" {
     const mdi = md.AIL_open_midi_driver(0) orelse return error.NoMidiDriver;
     defer md.AIL_close_midi_driver(mdi);
-    const mp: *anyopaque = @ptrCast(mdi);
-    // XMIDI open is the same open under the legacy name: a non-null new
-    // driver (closed again at once; the main handle stays the subject).
+    // XMIDI open is the same open under the legacy name: it hands back the
+    // driver already open, not a second one. Closing it here would close
+    // `mdi` too (both names alias one driver), so the subject below would
+    // be a freed handle; reopen after the close-check and use the fresh one.
     const mx = md.AIL_open_XMIDI_driver(0);
     try testing.expect(mx != null);
     if (mx) |x| md.AIL_close_XMIDI_driver(x);
-    const seq = md.AIL_allocate_sequence_handle(mdi) orelse return error.NoSequence;
+    const mdi2 = md.AIL_open_midi_driver(0) orelse return error.NoMidiDriver;
+    defer md.AIL_close_midi_driver(mdi2);
+    const mp: *anyopaque = @ptrCast(mdi2);
+    const seq = md.AIL_allocate_sequence_handle(mdi2) orelse return error.NoSequence;
     defer md.AIL_release_sequence_handle(seq);
 
     // A loadable SMF: format 0, one track, 96 ticks per quarter, holding a
@@ -871,8 +875,8 @@ test "coverage: midi.zig exports" {
     try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_sequence_callback(seq, sc()));
     try testing.expectEqual(@as(*anyopaque, sc()), md.AIL_register_sequence_callback(seq, null).?);
     try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_sequence_callback(null, null));
-    md.AIL_set_XMIDI_master_volume(mdi, 100);
-    try testing.expectEqual(@as(i32, 100), md.AIL_XMIDI_master_volume(mdi));
+    md.AIL_set_XMIDI_master_volume(mdi2, 100);
+    try testing.expectEqual(@as(i32, 100), md.AIL_XMIDI_master_volume(mdi2));
     try testing.expectEqual(@as(i32, 0), md.AIL_XMIDI_master_volume(null));
     // No soundfont bank is loaded on this driver, so both queries answer 0
     // (the channel-notes guard runs before any tsf call).
@@ -880,29 +884,29 @@ test "coverage: midi.zig exports" {
     try testing.expectEqual(@as(i32, 0), md.AIL_channel_notes(null, 0));
     try testing.expectEqual(@as(i32, 0), md.AIL_controller_value(seq, 0, 7));
     try testing.expectEqual(@as(i32, 0), md.AIL_controller_value(null, 0, 7));
-    md.AIL_send_channel_voice_message(mdi, seq, 0x90, 60, 64);
-    md.AIL_send_sysex_message(mdi, sc());
+    md.AIL_send_channel_voice_message(mdi2, seq, 0x90, 60, 64);
+    md.AIL_send_sysex_message(mdi2, sc());
     md.AIL_send_sysex_message(null, sc());
     // Locking hands out the first free non-drum channel and release frees
     // exactly it: lock again and the same channel must come back.
-    const locked = md.AIL_lock_channel(mdi);
+    const locked = md.AIL_lock_channel(mdi2);
     try testing.expect(locked >= 0 and locked < 16 and locked != 9);
-    md.AIL_release_channel(mdi, locked);
-    try testing.expectEqual(locked, md.AIL_lock_channel(mdi));
-    md.AIL_release_channel(mdi, locked);
+    md.AIL_release_channel(mdi2, locked);
+    try testing.expectEqual(locked, md.AIL_lock_channel(mdi2));
+    md.AIL_release_channel(mdi2, locked);
     try testing.expectEqual(@as(i32, -1), md.AIL_lock_channel(null));
     // Each register_* returns the previous callback for its slot: install a
     // dummy, then clearing it must hand the dummy back.
     try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_beat_callback(seq, sc()));
     try testing.expectEqual(@as(*anyopaque, sc()), md.AIL_register_beat_callback(seq, null).?);
-    try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_event_callback(mdi, sc()));
-    try testing.expectEqual(@as(*anyopaque, sc()), md.AIL_register_event_callback(mdi, null).?);
+    try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_event_callback(mdi2, sc()));
+    try testing.expectEqual(@as(*anyopaque, sc()), md.AIL_register_event_callback(mdi2, null).?);
     try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_prefix_callback(seq, sc()));
     try testing.expectEqual(@as(*anyopaque, sc()), md.AIL_register_prefix_callback(seq, null).?);
     try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_trigger_callback(seq, sc()));
     try testing.expectEqual(@as(*anyopaque, sc()), md.AIL_register_trigger_callback(seq, null).?);
-    try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_timbre_callback(mdi, sc()));
-    try testing.expectEqual(@as(*anyopaque, sc()), md.AIL_register_timbre_callback(mdi, null).?);
+    try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_timbre_callback(mdi2, sc()));
+    try testing.expectEqual(@as(*anyopaque, sc()), md.AIL_register_timbre_callback(mdi2, null).?);
     try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_beat_callback(null, null));
     try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_event_callback(null, null));
     md.AIL_branch_index(seq, 0);

@@ -1098,7 +1098,12 @@ pub const Sequence = struct {
     }
 
     fn onRead(pDataSource: ?*ma.ma_data_source, pFramesOut: ?*anyopaque, frameCount: ma.ma_uint64, pFramesRead: ?*ma.ma_uint64) callconv(.c) ma.ma_result {
-        const self: *Sequence = @fieldParentPtr("data_source", @as(*ma.ma_data_source_base, @ptrCast(@alignCast(pDataSource.?))));
+        // Pointer arithmetic, not @fieldParentPtr: on a 32-bit target
+        // `data_source` sits at a 2-aligned offset, so recovering the parent
+        // through the field pointer's type (alignment 2) to the parent type
+        // (alignment @alignOf(Sequence)) is a compile error there even though
+        // the allocation really is Sequence-aligned (`create(Sequence)`).
+        const self: *Sequence = @ptrFromInt(@intFromPtr(pDataSource.?) - @offsetOf(Sequence, "data_source"));
         if (!self.is_playing.load(.acquire)) {
             if (pFramesRead) |pr| pr.* = 0;
             return ma.MA_SUCCESS;
@@ -1310,7 +1315,8 @@ pub const Sequence = struct {
     fn onGetDataFormat(pDataSource: ?*ma.ma_data_source, pFormat: [*c]ma.ma_format, pChannels: [*c]ma.ma_uint32, pSampleRate: [*c]ma.ma_uint32, pChannelMap: [*c]ma.ma_channel, channelMapCap: usize) callconv(.c) ma.ma_result {
         _ = pChannelMap;
         _ = channelMapCap;
-        const self: *Sequence = @fieldParentPtr("data_source", @as(*ma.ma_data_source_base, @ptrCast(@alignCast(pDataSource.?))));
+        // Pointer arithmetic, not @fieldParentPtr: see onRead.
+        const self: *Sequence = @ptrFromInt(@intFromPtr(pDataSource.?) - @offsetOf(Sequence, "data_source"));
         if (pFormat != null) pFormat.* = ma.ma_format_f32;
         if (pChannels != null) pChannels.* = 2;
         if (pSampleRate != null) pSampleRate.* = self.driver.sample_rate;
