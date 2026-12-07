@@ -2,7 +2,7 @@
 
 ## Setup
 
-Five tools, all version-pinned in the tree:
+Six tools, all version-pinned in the tree:
 
 | Tool | Version | Declared in | Install (any equivalent works) |
 |------|---------|-------------|---------------------------------|
@@ -11,6 +11,7 @@ Five tools, all version-pinned in the tree:
 | ruff | 0.16.4 | `RUFF_VERSION` in the `Makefile` | `uv tool install ruff==0.16.4` |
 | yamllint | 1.38.0 | `YAMLLINT_VERSION` in the `Makefile` | `uv tool install yamllint==1.38.0` |
 | shellcheck | 0.9.0 | `SHELLCHECK_VERSION` in the `Makefile` | pinned binary download in `.github/workflows/ci.yml` (a package-manager build at any other version is refused by `make lint`) |
+| objdump | 2.42 | `OBJDUMP_VERSION` in the `Makefile` | binutils 2.42 (`release.yml` refuses any other version when it smoke-tests the shipped DLL) |
 
 `uv` is only the installer for the two pinned linters (CI brings it in the same
 way), so nothing else in the tree needs it.
@@ -22,7 +23,7 @@ Makefile and `build.zig.zon` disagree, and when the C warning set in
 `scripts/check_header.py` drifts from `c_flags` in `build.zig`. Nothing else is
 fetched: every dependency is a vendored header under `deps/`, verified by
 `make check-vendored` against `deps/SHA256SUMS`, and listed for consumers in
-`SBOM.cdx.json`, which `make check-sbom` regenerates and compares.
+`SBOM.cdx.json`, which `make check-sbom` compares without writing (regenerate it with `python3 scripts/gen_sbom.py`).
 
 `make parity` is the one exception. It diffs each `-Dmss-version` build against
 a reference DLL under `references/`, which is copyrighted and not distributed,
@@ -93,7 +94,7 @@ noticeably longer than a plain run, so it is its own CI step rather than part of
 ## Before you push
 
 `make check` runs `make lint`, `make build`, `make test`,
-`make check-tests-collected`, `make test-shipped`, `make sanitize`,
+`make test-shipped`, `make check-tests-collected`, `make sanitize`,
 `make harnesses`, and the x86-windows cross-compile, which is what
 `.github/workflows/ci.yml` runs on Ubuntu. CI additionally runs the build and
 tests on Windows; nothing in the library is Linux-only, but a change that only
@@ -134,7 +135,7 @@ one. Of the five, `native_rib_test` is the only one the host runs, and it has a
 target:
 
 ```bash
-make harnesses            # rebuilds, then runs it from zig-out/bin
+make harnesses            # installs native_rib_test, then runs it from zig-out/bin
 ```
 
 It is in `make check` and in CI, and it is the only coverage of the plugin
@@ -151,24 +152,23 @@ The other four, `play_test`, `midi_test`, `full_suite`, and `rib_test`, are
 Windows harnesses that `LoadLibrary` the built `mss32.dll` and call its
 exports. Nothing runs them, here or in CI, so a change to them is verified by
 hand on Windows, from `zig-out/bin` so each finds `mss32.dll` next to itself.
-They are compiled by `zig build harnesses` (which `make check` runs through
-`make harnesses`' install step for `native_rib_test`; the four C harnesses
-compile-check there), so a broken one fails to compile here rather than on
-Windows. Running one on Windows needs its exe next to the DLL, which a plain
-build no longer installs; build it the old way by installing the harness
-target for the Windows target and copying the exe beside `mss32.dll`:
+They are compiled by `zig build harnesses`, which installs nothing, so a
+broken one fails to compile here rather than on Windows. Note `make check`
+does not compile-check them either: its `make harnesses` step runs only
+`zig build install-harness`, which installs `native_rib_test` plus
+`mock.asi` and never builds the four C harnesses. Running one on Windows
+needs its exe next to the DLL, which no step installs; copy it from the
+cache beside `mss32.dll`:
 
 ```
 zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
 zig build harnesses -Dtarget=x86-windows -Doptimize=ReleaseFast
-zig build install-harness -Dtarget=x86-windows -Doptimize=ReleaseFast
+cp "$(find .zig-cache -name full_suite.exe | head -n 1)" zig-out/bin/
 cd zig-out/bin && full_suite.exe
 ```
 
-`install-harness` installs `native_rib_test.exe` and `plugins/mock.asi` for
-that target; the four C harnesses are compile-checked by `zig build
-harnesses` and, to run one, copied from the build output beside `mss32.dll`
-the same way `native_rib_test.exe` is installed.
+`install-harness` installs only `native_rib_test.exe` and `plugins/mock.asi`
+for that target, never the four C harnesses.
 
 `play_test` and `midi_test` take the fixture paths as required positional
 arguments (`test_media/test.wav`, `test_media/test.mid`,

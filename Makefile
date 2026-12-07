@@ -100,7 +100,7 @@ sanitize: check-toolchain
 
 # Everything .github/workflows/ci.yml runs, in the same order, so a failure
 # here is the same failure CI would give.
-check: lint build test check-tests-collected test-shipped sanitize harnesses cross
+check: lint build test test-shipped check-tests-collected sanitize harnesses cross
 
 # The shipped artifact. A build that only passes natively can still fail to
 # link as a 32-bit stdcall DLL, so check what ships. Gated on the toolchain for
@@ -361,7 +361,7 @@ help:
 	@echo "  sanitize   run the test suite with the C undefined-behaviour sanitizer (-Dsanitize)"
 	@echo "  test-shipped  run the test suite in the shipped mode (-Doptimize=ReleaseFast)"
 	@echo "  harnesses  run the native plugin harness in tests/, the one that reaches the dlopen path"
-	@echo "  check      run every CI check in order: lint, build, test, check-tests-collected, test-shipped, sanitize, harnesses, cross"
+	@echo "  check      run every CI check in order: lint, build, test, test-shipped, check-tests-collected, sanitize, harnesses, cross"
 	@echo "  lint       pinned zig fmt, ruff, shellcheck, yamllint, header/vendored/archive parity, workflow shell, pin agreement"
 	@echo "  format     apply zig fmt and ruff format"
 	@echo "  cross      cross-compile the shipped x86-windows DLL"
@@ -369,8 +369,9 @@ help:
 	@echo "  clean      remove zig-out and .zig-cache"
 	@echo "  help       show this message"
 	@echo ""
-	@echo "Individual checks (make lint runs all of them but check-interpreter"
-	@echo "and check-parity-tools, which only the targets that need them run):"
+	@echo "Individual checks (make lint runs all of them but check-interpreter,"
+	@echo "check-parity-tools, and check-tests-collected, which only the targets"
+	@echo "that need them run):"
 	@echo "  check-toolchain     assert zig on PATH is the pinned build.zig.zon version"
 	@echo "  check-host-tools    assert pinned shellcheck, yamllint, and a Python 3 interpreter are installed"
 	@echo "  check-header        assert src/mss.h matches the export table and struct layouts per -Dmss-version"

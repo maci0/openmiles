@@ -21,7 +21,7 @@ pub fn DllMain(hinstDLL: *anyopaque, fdwReason: u32, lpvReserved: ?*anyopaque) c
     _ = hinstDLL;
     _ = fdwReason;
     _ = lpvReserved;
-    // BOOL is a non-exclusive enum in Zig 0.16, not an integer; .TRUE is its
+    // BOOL is a non-exclusive enum in Zig 0.17.1, not an integer; .TRUE is its
     // canonical truthy value.
     return .TRUE;
 }

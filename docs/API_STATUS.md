@@ -9,9 +9,10 @@ their reference `mss32.dll`'s decorated export table with zero missing exports
 (`scripts/check_all_versions.sh`); `6`, `6.0`, and `6.6` are unswept (no
 committed reference DLL) and are checked against the export table by
 `scripts/check_header.py`. Every exported function is reached by the Zig unit
-and fuzz suites. (The C
+and fuzz suites. (The four Windows C
 harnesses in `tests/` load the built DLL through `GetProcAddress` and are the
-outer layer, but nothing runs them in CI; see `CONTRIBUTING.md`.) The status
+outer layer, but nothing runs them in CI — only `native_rib_test` runs
+there, via `make harnesses`; see `CONTRIBUTING.md`.) The status
 below describes *behaviour* — whether a function does real work, has known
 limitations, or is a compatibility stub.
 
@@ -504,7 +505,7 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
   `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` loader on Windows, delegating to
   `std.DynLib` on other targets. Plugin/addon loading is functional again.
 - Windows (`x86-windows` ReleaseFast) and native `libmss32.so` both build clean.
-  The native test suite runs 500+ unit tests plus a multi-seed fuzz harness that
+  The native test suite runs 559 unit tests (5 skipped) plus a multi-seed fuzz harness that
   invokes every exported function with adversarial inputs; all pass. On a glibc
   host, plain `zig build test` is enough: build.zig automatically retargets the
   native test executables to musl (same architecture, host CPU) to avoid a

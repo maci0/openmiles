@@ -47,8 +47,10 @@ commands below do not.
 
 ```bash
 # Native build (Linux/Windows -- for tests); installs the library and mss.h
-# only. The C harnesses and native_rib_test are compiled by `zig build
-# harnesses` and installed on demand by `zig build install-harness`.
+# only. `zig build harnesses` compiles the four C harnesses and
+# native_rib_test (into the cache, installing nothing); only `zig build
+# install-harness` installs anything, and it installs just native_rib_test
+# plus plugins/mock.asi.
 zig build
 zig build test
 
@@ -69,11 +71,12 @@ sanitizer on, which is the only gate that sees UB in the bindings and in the
 vendored headers `translate-C` pulls in.
 
 `make check` runs every check CI runs, in CI's order: `make lint`, `make build`,
-`make test`, `make check-tests-collected`, `make test-shipped`,
+`make test`, `make test-shipped`, `make check-tests-collected`,
 `make sanitize`, `make harnesses`, and the Windows cross-compile.
 Run it before pushing. A plain `zig build` ships `mss32` and `include/mss.h`
 only; the test harnesses under `tests/` are compiled by `zig build harnesses`
-(and installed by `zig build install-harness`, which `make harnesses` runs),
+(which installs nothing; `zig build install-harness`, run by
+`make harnesses`, installs only native_rib_test plus plugins/mock.asi),
 so they still cannot break unnoticed without costing every build a link
 nobody runs from that install. `make check-tests-collected` asserts every
 `test "name"` a source declares ran in one of the two test binaries, so a
@@ -669,8 +672,9 @@ The default (v9) DLL exports **393** functions spanning the v3–v9 API surface.
 The legacy `waveOut` calls stop at 6.6 and the `midiOut` calls at 7.0, matching
 the reference DLLs, so neither is in this table, and the `DIG_`/`MDI_` prefix
 aliases are not exported. Every exported function is reached by the Zig unit
-and fuzz suites; the C harnesses in `tests/` are the extra layer, and nothing
-runs them in CI (see [CONTRIBUTING.md](CONTRIBUTING.md)). See
+and fuzz suites; the four Windows C harnesses in `tests/` are the extra layer
+and nothing runs them in CI (only `native_rib_test` runs there, via
+`make harnesses`; see [CONTRIBUTING.md](CONTRIBUTING.md)). See
 [docs/API_STATUS.md](docs/API_STATUS.md) for the per-function implementation matrix.
 
 Beyond export-table parity, behaviour is cross-checked against the MSS SDK

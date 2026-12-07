@@ -1,6 +1,6 @@
 //! Cross-platform dynamic library loader.
 //!
-//! Zig 0.16 removed the Windows backend from `std.DynLib` (the `else` branch of
+//! Zig 0.17.1 removed the Windows backend from `std.DynLib` (the `else` branch of
 //! its inner-type switch is `@compileError("unsupported platform")`). Windows is
 //! OpenMiles' primary target — mss32.dll is loaded into games which in turn load
 //! real `.asi`/`.m3d`/`.flt` MSS plugin DLLs at runtime via the RIB system. So we
