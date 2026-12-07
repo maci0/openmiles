@@ -71,6 +71,9 @@ All notable changes to OpenMiles are recorded here. The format follows
   cannot drift apart as independent literals.
 - Miles instance scans walk instances in id order instead of a
   per-call minimum search.
+- ELF executables (test binaries, C harnesses, and `native_rib_test`)
+  now link as PIE with full RELRO instead of fixed-address EXEC images
+  with a writable GOT.
 - CLI `--` separator honored and error exits cleaned up across the
   gate scripts and harnesses; aarch64 test block named, Python
   pinned in `.python-version`, and `make check-setup` added.

@@ -572,6 +572,13 @@ pub fn build(b: *std.Build) void {
             },
         }),
     });
+    // PIE + full RELRO on every ELF executable this build installs or runs:
+    // a non-PIE EXEC loads at a fixed address and a partial-RELRO GOT stays
+    // writable, so neither gets ASLR or a read-only GOT. The shipped PE
+    // library is unaffected (Compile.pie/link_z_relro are ELF linker
+    // options; the PE gets DYNAMIC_BASE/NX_COMPAT from LLD as above).
+    mod_tests.pie = true;
+    mod_tests.link_z_relro = true;
     mod_tests.root_module.addIncludePath(b.path("deps"));
     mod_tests.root_module.addIncludePath(b.path("src"));
     mod_tests.root_module.addObject(tb.c_impl);
@@ -622,6 +629,8 @@ pub fn build(b: *std.Build) void {
             },
         }),
     });
+    engine_tests.pie = true;
+    engine_tests.link_z_relro = true;
     engine_tests.root_module.addIncludePath(b.path("deps"));
     engine_tests.root_module.addIncludePath(b.path("src"));
     engine_tests.root_module.addObject(engine_c_impl);
@@ -698,6 +707,8 @@ pub fn build(b: *std.Build) void {
                 .strip = strip_installed,
             }),
         });
+        exe.pie = true;
+        exe.link_z_relro = true;
         exe.root_module.addObject(obj);
         if (!test_arch_blocked) harness_step.dependOn(&exe.step);
     }
@@ -770,6 +781,8 @@ pub fn build(b: *std.Build) void {
             },
         }),
     });
+    native_rib_test.pie = true;
+    native_rib_test.link_z_relro = true;
     native_rib_test.root_module.addIncludePath(b.path("deps"));
     native_rib_test.root_module.addIncludePath(b.path("src"));
     native_rib_test.root_module.addObject(tb.c_impl);
