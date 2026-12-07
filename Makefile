@@ -1,4 +1,4 @@
-.PHONY: all build test check clean setup-tools check-setup lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected check-test-skips check-install-set test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom update-sbom cross parity sanitize harnesses check-repro help
+.PHONY: all build test check clean setup-tools check-setup lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model update-threat-model check-config check-release-archive check-workflow-shell check-tests-collected check-test-skips check-install-set test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom update-sbom cross parity sanitize harnesses check-repro help
 
 # The one toolchain this project builds with. build.zig.zon carries
 # .minimum_zig_version, but that is a floor, not the version the output was
@@ -481,6 +481,13 @@ check-pins: check-interpreter
 check-threat-model: check-interpreter
 	$(PYTHON) scripts/check_threat_model_refs.py
 
+# Regenerate the threat-model anchors (the write side of check-threat-model):
+# re-aims each stale `path:line anchor` at the line its anchor moved to and
+# prints every rewrite; a reference the majority shift does not account for
+# is left alone and reported, so read that list before committing.
+update-threat-model: check-interpreter
+	$(PYTHON) scripts/check_threat_model_refs.py --update
+
 # The configuration the library reads is constants in the sources, and every
 # value of it is a number or a default written down in the README and the
 # threat model. Widening a limit in a Zig source leaves both documents quoting
@@ -670,6 +677,7 @@ help:
 	@echo "  check-sbom          assert SBOM.cdx.json matches the vendored deps and the declared pip pins"
 	@echo "  update-sbom         regenerate SBOM.cdx.json (the write side of check-sbom)"
 	@echo "  check-threat-model  assert every file:line anchor in docs/THREAT_MODEL.md resolves"
+	@echo "  update-threat-model re-anchor stale threat-model references (the write side of check-threat-model)"
 	@echo "  check-config        assert the documented configuration values are the ones the code reads"
 	@echo "  check-release-archive  assert the release archive carries every file deps/SHA256SUMS records and every file the shipped docs link"
 	@echo "  check-workflow-shell  shellcheck every \`run:\` block in .github as bash"

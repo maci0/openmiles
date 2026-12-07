@@ -45,6 +45,38 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.18] - 2026-12-07
+
+### Fixed
+
+- Displaced soundfonts are never stranded when closing them fails: a bank
+  held for a later close is closed outside the soundfont lock instead of
+  being left pending with an empty queue, and a failed requeue reserves
+  room for every displaced bank before moving any instead of collecting
+  failures into a second list that could itself fail.
+- The silent bank leak and the masked event/log failures are stopped:
+  `AIL_mem_close` and `AIL_mem_write` failures are logged with the byte
+  counts instead of reading as an unexplained short write, a non-finite
+  or unparsable event float/decimal field refuses the step instead of
+  decoding as 0, and a wide-char log conversion failure emits the
+  truncated prefix and notes the spill once on stderr.
+- The parity sweep report no longer masks a failing `entry_for` return,
+  the SBOM records its constraints and gates index transport, and the
+  threat-model anchors are re-pointed at the lines the post-0.10.17
+  edits moved them to.
+
+### Changed
+
+- Enumerating sound instances and looking one up by id resume by binary
+  search over the id-ordered instance list instead of rescanning and
+  glob-matching every earlier entry per call, and the RIB entry-type
+  and Miles status-filter conversions are shared instead of duplicated.
+  No exported behaviour change.
+- Plugin scratch directories in tests are per-test temporary directories
+  instead of fixed working-directory names, so a leftover from a killed
+  run cannot be silently reused, and the short-write pin for `writeAll`
+  is registered before the asserts that follow it.
+
 ## [0.10.17] - 2026-12-07
 
 ### Fixed
@@ -2119,7 +2151,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.17...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.18...HEAD
+[0.10.18]: https://github.com/maci0/openmiles/compare/v0.10.17...v0.10.18
 [0.10.17]: https://github.com/maci0/openmiles/compare/v0.10.16...v0.10.17
 [0.10.16]: https://github.com/maci0/openmiles/compare/v0.10.15...v0.10.16
 [0.10.15]: https://github.com/maci0/openmiles/compare/v0.10.14...v0.10.15
