@@ -1086,7 +1086,10 @@ pub const DigitalDriver = struct {
         }
         const dt: f32 = @floatCast(@as(f64, @floatFromInt(@max(0, now - self.last_serve_ns))) / std.time.ns_per_ms);
         self.last_serve_ns = now;
-        for (self.samples_3d.items) |s| s.updatePosition(dt);
+        // Elapsed is non-negative and bounded by the i64 cast to f32, so dt
+        // is finite for the whole frame; the auto step needs no per-sample
+        // finite check (the public updatePosition still guards its callers).
+        for (self.samples_3d.items) |s| s.updatePositionAuto(dt);
     }
 
     /// Count playing samples, stopping once `cap` have been seen. Pass
@@ -3088,6 +3091,13 @@ pub const Sample3D = struct {
         self.advancePosition(dt_ms);
     }
 
+    /// serve() auto-tick: dt is frame-finite by construction (see serve), so
+    /// it skips advancePosition's per-sample finite guard.
+    fn updatePositionAuto(self: *Sample3D, dt_ms: f32) void {
+        if (!autoUpdateActive(self.auto_update, self.velocity_x, self.velocity_y, self.velocity_z)) return;
+        self.advancePositionUnchecked(dt_ms);
+    }
+
     /// One dead-reckoning step shared by the explicit and auto-tick updates.
     /// SDK m3d.cpp: velocity is per-millisecond, so position advances by
     /// velocity * dt_ms directly (NOT dt/1000). This is a geometric op on the
@@ -3095,6 +3105,10 @@ pub const Sample3D = struct {
     /// only the ma_sound push waits for initialization.
     fn advancePosition(self: *Sample3D, dt_ms: f32) void {
         if (!std.math.isFinite(dt_ms)) return; // NaN/Inf guard
+        self.advancePositionUnchecked(dt_ms);
+    }
+
+    fn advancePositionUnchecked(self: *Sample3D, dt_ms: f32) void {
         // Saturate each axis: finite velocity times finite dt can overflow
         // f32, and an infinite stored position poisons every later step.
         self.pos_x = finiteSaturated(self.pos_x + self.velocity_x * dt_ms);

@@ -134,7 +134,10 @@ pub const ima_step_table = [89]i32{
 pub const ima_index_table = [16]i32{ -1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8 };
 
 fn imaEncode(sample: i16, predictor: *i32, step_idx: *i32) u8 {
-    const step = ima_step_table[@intCast(@max(0, @min(88, step_idx.*)))];
+    // step_idx is 0..88 on entry by invariant: every caller seeds 0 and the
+    // update at the foot of this fn clamps it back to 0..88, so the table
+    // read needs no per-sample clamp. The foot clamp is what keeps it.
+    const step = ima_step_table[@intCast(step_idx.*)];
     var diff: i32 = @as(i32, sample) - predictor.*;
     var nibble: u8 = 0;
     if (diff < 0) {
@@ -158,6 +161,8 @@ fn imaEncode(sample: i16, predictor: *i32, step_idx: *i32) u8 {
     if (nibble & 1 != 0) delta += step >> 2;
     if (nibble & 8 != 0) predictor.* -= delta else predictor.* += delta;
     predictor.* = std.math.clamp(predictor.*, -32768, 32767);
+    // Clamp keeps step_idx in 0..88 for the next call (the table deltas
+    // include +8 at the top and -1 at the bottom).
     step_idx.* = std.math.clamp(step_idx.* + ima_index_table[nibble], 0, 88);
     return nibble;
 }
