@@ -214,7 +214,13 @@ pub const MidiDriver = struct {
         to_close = self.pending_closes;
         self.pending_closes = .empty;
         self.soundfont_mutex.unlock(io);
-        if (to_close.items.len == 0) return;
+        if (to_close.items.len == 0) {
+            // stranded holds a bank whose queue append failed, so the
+            // queue is empty by construction: no drain runs, and leaving
+            // it strands the whole bank. Close it here, outside the lock.
+            if (stranded) |sf| tsf.tsf_close(sf);
+            return;
+        }
 
         if (!self.waitForIdleReaders()) {
             self.soundfont_mutex.lockUncancelable(io);
