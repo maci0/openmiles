@@ -13,6 +13,13 @@ ZIG_VERSION := $(shell sed -n 's/^[[:space:]]*\.minimum_zig_version[[:space:]]*=
 # invoked as `$(PYTHON) scripts/...` so one resolution covers every call site.
 PYTHON := $(shell command -v python3 2>/dev/null || command -v python 2>/dev/null)
 
+# Deterministic gate runs: PYTHONHASHSEED=0 makes hash iteration order stable
+# across runs (scripts/gen_sbom.py imports check_vendored; set/dict order leaks
+# into messages and any generated output otherwise), and DONTWRITEBYTECODE
+# keeps the tree clean of __pycache__ written next to the checked-in gates.
+export PYTHONHASHSEED = 0
+export PYTHONDONTWRITEBYTECODE = 1
+
 # The pinned linters live in .venv-tools (see `make setup-tools`); put that
 # venv's bin on PATH for recipe shells only when it exists, so a contributor
 # who ran setup-tools needs no activation step and no global install. An
@@ -407,6 +414,7 @@ format: check-toolchain
 # is idempotent: uv pip re-installs the same pins.
 setup-tools:
 	@command -v uv >/dev/null 2>&1 || { echo "error: uv $(UV_VERSION) not found on PATH; see CONTRIBUTING.md Setup" >&2; exit 1; }
+	@v=`uv --version | cut -d' ' -f2`; [ "$$v" = "$(UV_VERSION)" ] || { echo "error: uv $(UV_VERSION) required, found $$v; see CONTRIBUTING.md Setup" >&2; exit 1; }
 	uv venv .venv-tools --python $(PYTHON_VERSION)
 	VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt
 	@echo "tools ready in .venv-tools/bin (ruff, yamllint); make lint finds them automatically"

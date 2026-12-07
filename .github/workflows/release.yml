@@ -70,6 +70,17 @@ jobs:
           # step in the job a credential none of them need.
           persist-credentials: false
 
+      # Pin SOURCE_DATE_EPOCH to the tagged commit time for every later step.
+      # package_release.sh defaults to `git log -1 --format=%ct`; on this tag
+      # checkout that is already the tagged commit, but stating it makes the
+      # archive stamp explicit and identical across the two packaging runs
+      # below (and to a local repackage of the same tag) even if HEAD moves.
+      - name: Pin SOURCE_DATE_EPOCH to the tagged commit
+        run: |
+          set -euo pipefail
+          epoch=$(git log -1 --format=%ct)
+          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
+
       # A release is only correct if the tag, the declared package version, and
       # the changelog agree. build.zig.zon is the single source of truth: the tag
       # must carry exactly the version declared there, so a release can never be
