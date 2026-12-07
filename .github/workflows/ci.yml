@@ -150,10 +150,10 @@ jobs:
       # gate ran. The tarball is hash-checked against UV_SHA256 in the Makefile
       # before extraction, like shellcheck below, so the installer of every
       # hash-pinned tool is itself verified. The binary lands in ~/.local/bin, the same
-      # directory the two install steps below put their tools in, and that
+      # directory the install step below puts its tools in, and that
       # directory is put on PATH here rather than relied on from the image: an
       # entry appended to GITHUB_PATH applies to the steps after this one, so
-      # `uv` resolves in both install steps whether or not the runner image
+      # `uv` resolves in the install step whether or not the runner image
       # happens to ship that path.
       - name: Install uv
         if: matrix.os == 'ubuntu-24.04'
@@ -173,17 +173,22 @@ jobs:
           install -m 0755 "$RUNNER_TEMP/uv-bin/uv" "$HOME/.local/bin/uv"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Install ruff
+      - name: Install pinned linters
         if: matrix.os == 'ubuntu-24.04'
-        # Hash-pinned through scripts/requirements-tools.txt, whose digest the
-        # Makefile records: the file pins the version and every artifact hash,
-        # transitives included, so CI resolves the bytes the pin names.
+        # Hash-pinned ruff and yamllint through
+        # scripts/requirements-tools.txt, whose digest the Makefile records:
+        # the file pins both versions and every artifact hash, transitives
+        # (pyyaml, pathspec) included, so CI resolves the bytes the pins name.
         run: |
           set -euo pipefail
-          version=$(sed -n 's/^RUFF_VERSION := //p' Makefile)
-          [ -n "$version" ] || { echo "no RUFF_VERSION in the Makefile" >&2; exit 1; }
-          grep -q "^ruff==${version} " scripts/requirements-tools.txt \
-            || { echo "requirements-tools.txt does not pin ruff $version" >&2; exit 1; }
+          ruff_version=$(sed -n 's/^RUFF_VERSION := //p' Makefile)
+          yamllint_version=$(sed -n 's/^YAMLLINT_VERSION := //p' Makefile)
+          [ -n "$ruff_version" ] || { echo "no RUFF_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "$yamllint_version" ] || { echo "no YAMLLINT_VERSION in the Makefile" >&2; exit 1; }
+          grep -q "^ruff==${ruff_version} " scripts/requirements-tools.txt \
+            || { echo "requirements-tools.txt does not pin ruff $ruff_version" >&2; exit 1; }
+          grep -q "^yamllint==${yamllint_version} " scripts/requirements-tools.txt \
+            || { echo "requirements-tools.txt does not pin yamllint $yamllint_version" >&2; exit 1; }
           tools_sha256=$(sed -n 's/^TOOLS_REQUIREMENTS_SHA256 := //p' Makefile)
           [ -n "$tools_sha256" ] || { echo "no TOOLS_REQUIREMENTS_SHA256 in the Makefile" >&2; exit 1; }
           printf '%s  %s\n' "$tools_sha256" scripts/requirements-tools.txt | sha256sum -c -
@@ -194,7 +199,7 @@ jobs:
           python_version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
           [ -n "$python_version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
           # uv's wheel cache under RUNNER_TEMP (wiped with the runner):
-          # restored by the Cache uv step below, so a warm run reinstalls
+          # restored by the Cache uv step above, so a warm run reinstalls
           # the same hash-pinned wheels without re-downloading them.
           # UV_CACHE_DIR only: a plain export of VIRTUAL_ENV would leak
           # into later steps' python3 choice.
@@ -205,22 +210,6 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           ln -sf "$RUNNER_TEMP/tools-venv/bin/ruff" "$HOME/.local/bin/ruff"
           ln -sf "$RUNNER_TEMP/tools-venv/bin/yamllint" "$HOME/.local/bin/yamllint"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install yamllint
-        if: matrix.os == 'ubuntu-24.04'
-        # Same hash-pinned file as the ruff step above: yamllint's transitives
-        # (pyyaml, pathspec) are pinned there too, not resolved afresh.
-        run: |
-          set -euo pipefail
-          version=$(sed -n 's/^YAMLLINT_VERSION := //p' Makefile)
-          [ -n "$version" ] || { echo "no YAMLLINT_VERSION in the Makefile" >&2; exit 1; }
-          grep -q "^yamllint==${version} " scripts/requirements-tools.txt \
-            || { echo "requirements-tools.txt does not pin yamllint $version" >&2; exit 1; }
-          # Installed by the ruff step above, from the same hash-pinned file;
-          # this step only re-checks the pin so a yamllint-only drift fails
-          # here even if the ruff step was skipped.
-          [ -x "$HOME/.local/bin/yamllint" ] || { echo "yamllint not installed by the ruff step" >&2; exit 1; }
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install shellcheck

@@ -54,6 +54,14 @@ All notable changes to OpenMiles are recorded here. The format follows
   and the post-cut commits carry an entry here instead of sitting under
   the cut `[0.10.11]` section, so the release-version gate no longer
   reports the section stale.
+- Error paths surface the swallowed cause instead of returning a generic
+  failure (`src/root.zig`, `src/engine/digital.zig`, `src/api/miles.zig`,
+  `src/api/rib.zig`).
+- Path-gate bypasses are closed and MIDI loading is bounded
+  (`src/root.zig`, `src/api/file.zig`, `src/api/digital.zig`,
+  `src/engine/midi.zig`).
+- ADPCM and PCM file-type counts are guarded by bit width
+  (`src/api/digital.zig`, `src/engine/audio_detect.zig`).
 
 ### Changed
 

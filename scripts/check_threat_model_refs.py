@@ -102,6 +102,11 @@ def file_shift(stale: list[Stale]) -> int:
     for ref in stale:
         for hit in ref.hits:
             counts[hit - ref.line] += 1
+    if not counts:
+        # Every stale anchor is gone from its file (a rename): no shift
+        # explains any of them, so the caller reports each as NOMATCH rather
+        # than crashing on an empty majority vote.
+        return 0
     return min(counts, key=lambda d: (-counts[d], abs(d), d))
 
 

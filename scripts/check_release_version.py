@@ -136,7 +136,8 @@ def last_tagged_version() -> str | None:
         # check would pass a stale .version on an unreadable tree. Caller
         # reports None through its note; record why in the message.
         print(
-            f"note: git describe failed ({exc}); skipped the tagged-version check", file=sys.stderr
+            f"note: git describe failed ({exc}); skipped the tagged-version check",
+            file=sys.stderr,
         )
         return None
     if out.returncode != 0:
