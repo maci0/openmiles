@@ -1351,7 +1351,16 @@ pub const Sequence = struct {
         self.state_mutex.lockUncancelable(io);
         defer self.state_mutex.unlock(io);
         if (self.is_playing.load(.acquire) and !self.is_paused) {
-            if (self.is_initialized) _ = ma.ma_sound_stop(&self.sound);
+            if (self.is_initialized) {
+                // Setting is_paused on a failed stop would report a
+                // still-playing sequence as paused; only record it when the
+                // stop landed.
+                const stop_result = ma.ma_sound_stop(&self.sound);
+                if (stop_result != ma.MA_SUCCESS) {
+                    log("Sequence.pause: ma_sound_stop failed ({d}: {s}); the sequence keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
+                    return;
+                }
+            }
             self.is_paused = true;
         }
     }
@@ -1360,7 +1369,15 @@ pub const Sequence = struct {
         self.state_mutex.lockUncancelable(io);
         defer self.state_mutex.unlock(io);
         if (self.is_playing.load(.acquire) and self.is_paused) {
-            if (self.is_initialized) _ = ma.ma_sound_start(&self.sound);
+            if (self.is_initialized) {
+                // Clearing is_paused on a failed start would report a stopped
+                // sequence as playing; only clear it when the voice starts.
+                const start_result = ma.ma_sound_start(&self.sound);
+                if (start_result != ma.MA_SUCCESS) {
+                    log("Sequence.resumePlayback: ma_sound_start failed ({d}: {s}); the sequence stays paused\n", .{ start_result, root.maResultDescription(start_result) });
+                    return;
+                }
+            }
             self.is_paused = false;
         }
     }

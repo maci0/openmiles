@@ -496,7 +496,17 @@ pub const MixBus = struct {
     /// Route the bus straight back to the endpoint, then free the node.
     fn removeEffect(self: *MixBus, comptime Node: type, slot: *?*Node) void {
         const node = slot.* orelse return;
-        _ = ma.ma_node_attach_output_bus(@ptrCast(&self.group.engineNode), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
+        // This attach decides whether the bus is heard at all once the effect
+        // is freed. Leaving it unchecked freed a node the group still pointed
+        // at: every lookups path then reported "effect off" while the audio
+        // thread walked a freed node, and the bus went silent if it survived.
+        // Keep the effect installed instead: the bus stays heard through it,
+        // and a later removal retries the reattach.
+        const reattach = ma.ma_node_attach_output_bus(@ptrCast(&self.group.engineNode), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
+        if (reattach != ma.MA_SUCCESS) {
+            log("MixBus: {s} node removal failed to reattach the bus to the endpoint ({d}: {s}); the effect stays installed so the bus is not left wired to a freed node\n", .{ @typeName(Node), reattach, root.maResultDescription(reattach) });
+            return;
+        }
         ma.ma_node_uninit(@ptrCast(node), null);
         self.driver.allocator.destroy(node);
         slot.* = null;
@@ -1981,7 +1991,13 @@ pub const Sample = struct {
     pub fn pause(self: *Sample) void {
         log("Sample.pause: s={*}\n", .{self});
         if (self.is_initialized and !self.is_paused and ma.ma_sound_is_playing(&self.sound) != 0) {
-            _ = ma.ma_sound_stop(&self.sound);
+            // Setting is_paused on a failed stop would report a still-playing
+            // voice as paused; only record the pause when the stop landed.
+            const stop_result = ma.ma_sound_stop(&self.sound);
+            if (stop_result != ma.MA_SUCCESS) {
+                log("Sample.pause: ma_sound_stop failed ({d}: {s}); the sample keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
+                return;
+            }
             self.is_paused = true;
         }
     }
@@ -1991,7 +2007,13 @@ pub const Sample = struct {
         if (self.is_initialized) {
             // In legacy MSS, AIL_resume_sample can be used to start a newly loaded
             // sample as well as unpause, though it does not reset loop state.
-            _ = ma.ma_sound_start(&self.sound);
+            // A failed start must not clear the paused/done flags below: that
+            // would report a silent voice as playing.
+            const start_result = ma.ma_sound_start(&self.sound);
+            if (start_result != ma.MA_SUCCESS) {
+                log("Sample.resumePlayback: ma_sound_start failed ({d}: {s}); the sample state is unchanged\n", .{ start_result, root.maResultDescription(start_result) });
+                return;
+            }
             self.is_paused = false;
             // Resuming a sample that had finished restarts the voice, so the
             // SMP_DONE left by AIL_end_sample (or by reaching the end) no longer
@@ -2278,12 +2300,23 @@ pub const Sample = struct {
             const was_playing = self.is_initialized and (ma.ma_sound_is_playing(&self.sound) != 0);
             if (was_playing) _ = ma.ma_sound_stop(&self.sound);
             if (self.is_initialized) {
-                _ = ma.ma_node_attach_output_bus(
+                // Rewiring the sound back to the endpoint is what lets the
+                // node be freed at all. Unchecked, a failure here freed a
+                // node the sound still pointed at, and every later query
+                // reported "no reverb" on a sample wired through freed
+                // memory. Bail with the effect still installed (and playing
+                // again if it was) so a later removal retries the reattach.
+                const reattach = ma.ma_node_attach_output_bus(
                     @ptrCast(&self.sound),
                     0,
                     ma.ma_engine_get_endpoint(&self.driver.engine),
                     0,
                 );
+                if (reattach != ma.MA_SUCCESS) {
+                    log("Sample.removeReverb: reattaching the sound to the endpoint failed ({d}: {s}); the reverb stays installed so the sound is not left wired to a freed node\n", .{ reattach, root.maResultDescription(reattach) });
+                    if (was_playing) _ = ma.ma_sound_start(&self.sound);
+                    return;
+                }
             }
             _ = ma.ma_node_detach_output_bus(@ptrCast(node), 0);
             ma.ma_delay_node_uninit(node, null);
@@ -2659,8 +2692,18 @@ pub const Sample3D = struct {
             applyLoopCount(&self.sound, self.loop_count);
             // SDK AIL_API_start_3D_sample rewinds to the beginning before playing
             // (AIL_resume_3D_sample is what continues from the current position).
-            _ = ma.ma_sound_seek_to_pcm_frame(&self.sound, 0);
-            _ = ma.ma_sound_start(&self.sound);
+            // A failed rewind or start leaves the voice silent while status()
+            // reads the flags above as a started sample, so each says so: the
+            // seek failure still tries the start (the 2D path does the same),
+            // and the start failure is the one that explains the silence.
+            const seek_result = ma.ma_sound_seek_to_pcm_frame(&self.sound, 0);
+            if (seek_result != ma.MA_SUCCESS) {
+                log("Sample3D.start: rewinding to frame 0 failed ({d}: {s}); the sample starts from its current position\n", .{ seek_result, root.maResultDescription(seek_result) });
+            }
+            const start_result = ma.ma_sound_start(&self.sound);
+            if (start_result != ma.MA_SUCCESS) {
+                log("Sample3D.start: ma_sound_start failed ({d}: {s}); the sample stays silent\n", .{ start_result, root.maResultDescription(start_result) });
+            }
         }
     }
 
@@ -2693,14 +2736,26 @@ pub const Sample3D = struct {
 
     pub fn pause(self: *Sample3D) void {
         if (self.is_initialized and !self.is_paused and ma.ma_sound_is_playing(&self.sound) != 0) {
-            _ = ma.ma_sound_stop(&self.sound);
+            // Setting is_paused on a failed stop would report a still-playing
+            // voice as paused (SMP_STOPPED); only record it when the stop landed.
+            const stop_result = ma.ma_sound_stop(&self.sound);
+            if (stop_result != ma.MA_SUCCESS) {
+                log("Sample3D.pause: ma_sound_stop failed ({d}: {s}); the sample keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
+                return;
+            }
             self.is_paused = true;
         }
     }
 
     pub fn resumePlayback(self: *Sample3D) void {
         if (self.is_initialized and self.is_paused) {
-            _ = ma.ma_sound_start(&self.sound);
+            // Clearing is_paused on a failed start would report a stopped
+            // voice as playing; only clear it when the voice actually starts.
+            const start_result = ma.ma_sound_start(&self.sound);
+            if (start_result != ma.MA_SUCCESS) {
+                log("Sample3D.resumePlayback: ma_sound_start failed ({d}: {s}); the sample stays paused\n", .{ start_result, root.maResultDescription(start_result) });
+                return;
+            }
             self.is_paused = false;
         }
     }
