@@ -7167,6 +7167,15 @@ test "a non-finite volume level fails safe to silence" {
 
     s.setVolumeLevels(std.math.nan(f32), std.math.nan(f32));
     try testing.expectEqual(@as(i32, 0), dg.AIL_sample_volume(s));
+
+    // The float and 0..127 views of one setting must agree: a finite pair
+    // moves both getters, not only the float one.
+    s.setVolumeLevels(1.0, 0.25);
+    var vol: f32 = 0;
+    var pan: f32 = 0;
+    api_v7.AIL_sample_volume_pan(s, &vol, &pan);
+    try testing.expectEqual(@as(i32, @intFromFloat(vol * 127.0)), dg.AIL_sample_volume(s));
+    try testing.expectEqual(@as(i32, @intFromFloat(pan * 127.0)), dg.AIL_sample_pan(s));
 }
 
 test "infinite volume levels fail safe to centre, not hard right" {

@@ -108,7 +108,10 @@ pub fn AIL_set_sequence_ms_position(seq_opt: ?*Sequence, ms: i32) callconv(.wina
 }
 pub fn AIL_sequence_loop_count(seq_opt: ?*Sequence) callconv(.winapi) i32 {
     const seq = seq_opt orelse return 0;
-    return seq.loop_count;
+    // The SDK field decrements during playback (remaining plays), exactly as
+    // the sample/stream/3D getters read it; loop_count is the original set
+    // alongside, and reading it froze the answer at the value first set.
+    return seq.loops_remaining;
 }
 pub fn AIL_sequence_volume(seq_opt: ?*Sequence) callconv(.winapi) i32 {
     const seq = seq_opt orelse return 0;

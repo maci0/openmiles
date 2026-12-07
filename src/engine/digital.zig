@@ -2205,6 +2205,10 @@ pub const Sample = struct {
         // setVolume/setPan clobbered save_*; overwrite with the exact reconstruction.
         self.save_pan_f = std.math.clamp(save_pan, 0.0, 1.0);
         self.save_vol_f = std.math.pow(f32, @max(save_volume, 0.0), 6.0 / 10.0);
+        // The 0..127 getters read original_*; the float getters read save_*.
+        // Both views of one setting must move together, as the 5.1 twin does.
+        self.original_pan = @intFromFloat(std.math.clamp(self.save_pan_f, 0.0, 1.0) * 127.0);
+        self.original_volume = @intFromFloat(std.math.clamp(self.save_vol_f, 0.0, 1.0) * 127.0);
     }
 
     /// The 6.5/6.6 dry/wet reverb pair (AIL_set_sample_reverb_levels and its
