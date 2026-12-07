@@ -354,7 +354,11 @@ pub fn AIL_set_3D_sample_preference(s: ?*anyopaque, name: [*:0]const u8, val: *a
         sample.setPosition(v.*[0], v.*[1], v.*[2]);
     } else if (std.mem.eql(u8, n, "Velocity")) {
         const v: *const [4]f32 = @ptrCast(@alignCast(val));
-        sample.setVelocity(v.*[0], v.*[1], v.*[2]);
+        // The 4th component is the magnitude, as the getter writes it (1.0
+        // there, since the getter has no magnitude out-param): scale by it,
+        // like AIL_set_3D_velocity scales by its factor. Dropping it made a
+        // [dir, 2] write land at unit speed.
+        sample.setVelocity(v.*[0] * v.*[3], v.*[1] * v.*[3], v.*[2] * v.*[3]);
     } else if (std.mem.eql(u8, n, "Orientation")) {
         const v: *const [6]f32 = @ptrCast(@alignCast(val));
         sample.setOrientation(v.*[0], v.*[1], v.*[2], v.*[3], v.*[4], v.*[5]);

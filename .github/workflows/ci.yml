@@ -247,7 +247,7 @@ jobs:
           set -euo pipefail
           version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
           [ -n "$version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
-          have=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+          have=$(python3 --version 2>&1 | sed 's/^Python //' | cut -d. -f1-2)
           [ "$have" = "$version" ] || { echo "python $version required, found $have" >&2; exit 1; }
 
       - name: Lint (zig fmt + ruff + shellcheck + yamllint + C header parity, same rules as `make lint`)

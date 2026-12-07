@@ -3,21 +3,32 @@ const std = @import("std");
 /// Bytes an IMA ADPCM WAV header occupies before its payload.
 pub const adpcm_header_size: usize = 8 + 4 + 8 + 20 + 8 + 4 + 8;
 
+/// Samples one IMA ADPCM block holds per channel: the 4-byte-per-channel block
+/// header contributes one sample per channel, and each remaining nibble one
+/// more. `block_size` must exceed the header (`4 * channels`), or the
+/// subtraction underflows; both callers check that first. One formula for the
+/// writers here and the reader in audio_detect.zig, so the block walk and the
+/// sample count cannot drift apart.
+pub fn imaSamplesPerBlock(block_size: u32, channels: u32) u32 {
+    return (block_size - 4 * channels) * 8 / (4 * channels) + 1;
+}
+
 /// Write the RIFF/WAVE + fmt (IMA ADPCM) + fact + data header for a `data_size`
 /// byte payload into the front of `buf`, which must be at least
 /// `adpcm_header_size` long. Returns the offset the payload starts at.
-/// `block_size` must be a valid u16 block alignment (both callers check), `spb`
-/// is samples per block and `total_per_ch` the fact-chunk sample count.
+/// `block_size` must be a valid u16 block alignment (both callers check),
+/// `samples_per_block` is samples per block and `total_per_ch` the fact-chunk
+/// sample count.
 fn writeAdpcmWavHeader(
     buf: []u8,
     channels: u16,
     rate: u32,
     block_size: u32,
-    spb: u32,
+    samples_per_block: u32,
     total_per_ch: u32,
     data_size: u32,
 ) usize {
-    const avg_bps: u32 = @intCast(@min(@as(u64, rate) * block_size / spb, std.math.maxInt(u32)));
+    const avg_bps: u32 = @intCast(@min(@as(u64, rate) * block_size / samples_per_block, std.math.maxInt(u32)));
     var o: usize = 0;
     const wr16 = struct {
         fn f(b: []u8, p: *usize, v: u16) void {
@@ -46,7 +57,7 @@ fn writeAdpcmWavHeader(
     wr16(buf, &o, @intCast(block_size));
     wr16(buf, &o, 4); // bits per sample
     wr16(buf, &o, 2); // cbSize
-    wr16(buf, &o, @intCast(spb)); // wSamplesPerBlock
+    wr16(buf, &o, @intCast(samples_per_block)); // wSamplesPerBlock
     @memcpy(buf[o .. o + 4], "fact");
     o += 4;
     wr32(buf, &o, 4);
@@ -68,16 +79,16 @@ pub fn wrapAdpcmInWav(alloc: std.mem.Allocator, adpcm: []const u8, block_size: u
     // block_size is a u16 WAV field; reject out-of-range values so neither the
     // u16 store nor the (block_size-4*ch)*8 math can overflow/panic.
     if (block_size <= 4 * ch or block_size > 0xFFFF) return error.InvalidParam;
-    const spb: u32 = (block_size - 4 * ch) * 8 / (4 * ch) + 1;
+    const samples_per_block: u32 = imaSamplesPerBlock(block_size, ch);
     // wSamplesPerBlock is a u16 field; a block alignment inside the u16 range
     // can still imply more samples than that (mono block_size 65535 -> 131063),
     // which the header store below would truncate.
-    if (spb > 0xFFFF) return error.InvalidParam;
+    if (samples_per_block > 0xFFFF) return error.InvalidParam;
     if (adpcm.len > std.math.maxInt(u32)) return error.InvalidParam;
     const data_size: u32 = @intCast(adpcm.len);
     var buf = try alloc.alloc(u8, adpcm_header_size + adpcm.len);
     errdefer alloc.free(buf);
-    const o = writeAdpcmWavHeader(buf, channels, rate, block_size, spb, total_per_ch, data_size);
+    const o = writeAdpcmWavHeader(buf, channels, rate, block_size, samples_per_block, total_per_ch, data_size);
     @memcpy(buf[o..], adpcm);
     return buf;
 }
@@ -159,22 +170,23 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
     if (rate > 11025) bs *= (@as(u64, rate) + 5000) / 11025;
     if (bs <= 4 * ch or bs > 0xFFFF) return error.InvalidParam;
     const block_size: u32 = @intCast(bs);
-    const spb: u32 = (block_size - 4 * ch) * 8 / (4 * ch) + 1;
+    const samples_per_block: u32 = imaSamplesPerBlock(block_size, ch);
     // wSamplesPerBlock is a u16 field: a block alignment inside the u16 range
     // can still imply more samples per block than that stores.
-    if (spb > 0xFFFF) return error.InvalidParam;
+    if (samples_per_block > 0xFFFF) return error.InvalidParam;
     // Bound the sample count before the round-up and the product below: on the
-    // 32-bit target `total_per_ch + spb - 1` and `num_blocks * block_size` both
-    // wrap before any of these checks could see it.
+    // 32-bit target `total_per_ch + samples_per_block - 1` and
+    // `num_blocks * block_size` both wrap before any of these checks could see
+    // it.
     if (total_per_ch > std.math.maxInt(u32)) return error.InvalidParam;
-    const num_blocks: usize = total_per_ch / spb + @intFromBool(total_per_ch % spb != 0);
+    const num_blocks: usize = total_per_ch / samples_per_block + @intFromBool(total_per_ch % samples_per_block != 0);
     // Reject inputs whose encoded size would not fit the 32-bit WAV size fields.
     const data_bytes: usize = num_blocks *| block_size;
     if (data_bytes > std.math.maxInt(u32)) return error.InvalidParam;
     const data_size: u32 = @intCast(data_bytes);
     var buf = try alloc.alloc(u8, adpcm_header_size + data_size);
     errdefer alloc.free(buf);
-    var o = writeAdpcmWavHeader(buf, channels, rate, block_size, spb, @intCast(total_per_ch), data_size);
+    var o = writeAdpcmWavHeader(buf, channels, rate, block_size, samples_per_block, @intCast(total_per_ch), data_size);
     // MSS (mssadpcm.cpp) initializes the IMA step index to 0 once and CARRIES it
     // across every block (convert_to_adpcm reads/writes *plstepi/*prstepi), while
     // the predictor is reset to each block's first sample. Each block header thus
@@ -185,7 +197,7 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
     var sl: i32 = 0;
     var sr: i32 = 0;
     for (0..num_blocks) |blk| {
-        const blk_start = blk * spb;
+        const blk_start = blk * samples_per_block;
         const blk_out = buf[o .. o + block_size];
         o += block_size;
         if (channels == 1) {

@@ -7256,6 +7256,19 @@ test "AIL_3D_sample_attribute Position returns MSS-space Z (not negated) when li
     try testing.expectApproxEqAbs(@as(f32, 3.0), gz, 0.001);
 }
 
+test "AIL_3D_sample_attribute Velocity scales by the 4th component" {
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const s = try openmiles.Sample3D.init(drv);
+    defer s.deinit();
+
+    var vel: [4]f32 = .{ 1.0, 2.0, 3.0, 2.0 };
+    api_3d.AIL_set_3D_sample_preference(@as(*anyopaque, @ptrCast(s)), "Velocity", @ptrCast(&vel));
+    try testing.expectEqual(@as(f32, 2.0), s.velocity_x);
+    try testing.expectEqual(@as(f32, 4.0), s.velocity_y);
+    try testing.expectEqual(@as(f32, 6.0), s.velocity_z);
+}
+
 test "AIL_sample_3D_cone round-trips inner/outer degrees + verbatim outer_volume" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();

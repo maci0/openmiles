@@ -1743,7 +1743,7 @@ pub const Sample = struct {
             // Without an app-set rate the PCM is wrapped at the same seed rate
             // AIL_sample_playback_rate reports, so the WAV's header rate and
             // the getter's answer cannot disagree.
-            const rate: u32 = if (self.target_rate) |r| root.satU32(r) else @intCast(init_sample_default_rate);
+            const rate: u32 = if (self.target_rate) |r| root.satU32(@floatCast(r)) else @intCast(init_sample_default_rate);
             const wav = try buildWavFromPcm(self.driver.allocator, raw, fmt.channels, rate, fmt.bits);
             errdefer self.driver.allocator.free(wav);
             try self.loadFromOwnedMemory(wav);
@@ -1782,7 +1782,7 @@ pub const Sample = struct {
             const fmt = self.pcm_format orelse SamplePcmFormat{ .channels = 2, .bits = 16 };
             // Same seed rate as setAddress, so the transport's rate and the
             // playback-rate getter agree when the app set none.
-            const rate: u32 = if (self.target_rate) |r| root.satU32(r) else @intCast(init_sample_default_rate);
+            const rate: u32 = if (self.target_rate) |r| root.satU32(@floatCast(r)) else @intCast(init_sample_default_rate);
             try self.stream_src.init(fmt.bits, fmt.channels, rate, streamEobBridge, self);
             // Size the transport's ring to the configured buffer count so every
             // slot AIL_load_sample_buffer accepts is actually storable.
@@ -2281,7 +2281,7 @@ pub const Sample = struct {
         // Clamp the reflection delay to a sane span (<=1s) so huge/Inf inputs
         // can't overflow the @intFromFloat conversion or exceed the delay node.
         const max_delay: u64 = @as(u64, sample_rate);
-        const delay_frames: u32 = @intCast(@max(@as(u64, 1), @min(satU64(reflect_time * @as(f32, @floatFromInt(sample_rate))), max_delay)));
+        const delay_frames: u32 = @intCast(@max(@as(u64, 1), @min(satU64(@floatCast(reflect_time * @as(f32, @floatFromInt(sample_rate)))), max_delay)));
         // Map room_type to decay: higher room_type = longer decay tail.
         // Clamp below too: a negative decay inverts the feedback phase
         // (clamp() also bounds NaN to 0.95 instead of passing it through).

@@ -337,9 +337,9 @@ pub fn wavInfoBounded(raw: [*]const u8, max_len: usize, info: *anyopaque) i32 {
             // samples-per-block divisor is 4 * channels. A shift by
             // channels/2 only matches that for powers of two: 3 channels gave
             // 8 instead of 12 and over-reported the sample count by half.
-            const spb0: u32 = 4 * @as(u32, num_channels);
-            if (block_align > spb0) {
-                const samples_per_block: u32 = 1 + (@as(u32, block_align) - spb0) * 8 / spb0;
+            const header_bytes: u32 = 4 * @as(u32, num_channels);
+            if (block_align > header_bytes) {
+                const samples_per_block: u32 = root.imaSamplesPerBlock(block_align, num_channels);
                 const blocks: u32 = (data_len +| (block_align - 1)) / block_align;
                 out.samples = blocks *| samples_per_block;
             } else out.samples = 0;

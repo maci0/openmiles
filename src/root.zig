@@ -97,6 +97,7 @@ pub const buildAdpcmWav = audio_encoding.buildAdpcmWav;
 pub const wrapAdpcmInWav = audio_encoding.wrapAdpcmInWav;
 pub const ima_step_table = audio_encoding.ima_step_table;
 pub const ima_index_table = audio_encoding.ima_index_table;
+pub const imaSamplesPerBlock = audio_encoding.imaSamplesPerBlock;
 
 const midi_mod = @import("engine/midi.zig");
 pub const MidiDriver = midi_mod.MidiDriver;

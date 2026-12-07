@@ -195,7 +195,7 @@ check-tests-collected: check-interpreter
 # than running a gate variant nobody else ran.
 check-interpreter:
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
-	@v=`$(PYTHON) -c 'import sys; print("%d.%d" % sys.version_info[:2])'`; [ "$$v" = "$(PYTHON_VERSION)" ] || { echo "error: python $(PYTHON_VERSION) required, found $$v; the scripts/*.py gates are pinned to it (see PYTHON_VERSION)" >&2; exit 1; }
+	@v=`$(PYTHON) --version 2>&1`; v=`printf %s "$$v" | sed 's/^Python //' | cut -d. -f1-2`; [ "$$v" = "$(PYTHON_VERSION)" ] || { echo "error: python $(PYTHON_VERSION) required, found $$v; the scripts/*.py gates are pinned to it (see PYTHON_VERSION)" >&2; exit 1; }
 
 # src/mss.h declares the C surface; src/main.zig is the export table it must
 # agree with, and src/root.zig the struct layouts, for every -Dmss-version.
