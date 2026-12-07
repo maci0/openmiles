@@ -1797,15 +1797,15 @@ test "loadApplicationProviders skips corrupt plugins and missing directories" {
         else => return err,
     };
     defer cwd.deleteTree(io, dirname) catch {};
-    try cwd.writeFile(io, .{ .sub_path = dirname ++ "/readme.txt", .data = "not a plugin" });
-    try cwd.writeFile(io, .{ .sub_path = dirname ++ "/broken.asi", .data = "\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF" });
+    try cwd.writeFile(io, .{ .sub_path = dirname ++ [_]u8{std.fs.path.sep} ++ "readme.txt", .data = "not a plugin" });
+    try cwd.writeFile(io, .{ .sub_path = dirname ++ [_]u8{std.fs.path.sep} ++ "broken.asi", .data = "\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF" });
 
     const before = openmiles.getProviderCount();
     try testing.expectEqual(@as(i32, 0), openmiles.loadApplicationProviders(dirname));
     try testing.expectEqual(before, openmiles.getProviderCount());
 
     // A nonexistent directory is reported and returns 0 rather than crashing.
-    try testing.expectEqual(@as(i32, 0), openmiles.loadApplicationProviders(dirname ++ "/missing"));
+    try testing.expectEqual(@as(i32, 0), openmiles.loadApplicationProviders(dirname ++ [_]u8{std.fs.path.sep} ++ "missing"));
 }
 
 test "sortedPluginNames returns the directory's plugins in name order" {
@@ -1823,7 +1823,7 @@ test "sortedPluginNames returns the directory's plugins in name order" {
     defer cwd.deleteTree(io, dirname) catch {};
     for ([_][]const u8{ "zulu.asi", "mike.m3d", "alpha.flt", "readme.txt", "nested" }) |name| {
         var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-        const path = try std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ dirname, name });
+        const path = try std.fmt.bufPrint(&path_buf, "{s}{c}{s}", .{ dirname, std.fs.path.sep, name });
         try cwd.writeFile(io, .{ .sub_path = path, .data = "x" });
     }
 
@@ -2180,7 +2180,7 @@ test "an application scan of a directory the driver already scanned loads no sec
         else => return err,
     };
     defer cwd.deleteTree(openmiles.io, dir_name) catch {};
-    try cwd.copyFile(img_path, cwd, dir_name ++ "/mock.asi", openmiles.io, .{});
+    try cwd.copyFile(img_path, cwd, dir_name ++ [_]u8{std.fs.path.sep} ++ "mock.asi", openmiles.io, .{});
 
     defer {
         if (openmiles.lastDigitalDriver()) |d| openmiles.closeDigitalDriver(d);
@@ -2224,7 +2224,7 @@ test "adopting a module already in the plugin list unloads the second copy" {
         else => return err,
     };
     defer cwd.deleteTree(openmiles.io, dir_name) catch {};
-    const copy_path = dir_name ++ "/mock.asi";
+    const copy_path = dir_name ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
     try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
 
     var owned: std.ArrayList(*openmiles.Provider) = .empty;
@@ -2283,7 +2283,7 @@ test "a freed provider handle is not handed out again" {
         else => return err,
     };
     defer cwd.deleteTree(openmiles.io, dir_name) catch {};
-    const copy_path = dir_name ++ "/mock.asi";
+    const copy_path = dir_name ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
     try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
 
     const p = try openmiles.Provider.load(testing.allocator, copy_path);
@@ -2315,7 +2315,7 @@ test "a freed driver-listed provider handle is not handed out again" {
         else => return err,
     };
     defer cwd.deleteTree(openmiles.io, dir_name) catch {};
-    const copy_path = dir_name ++ "/mock.asi";
+    const copy_path = dir_name ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
     try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
 
     const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
@@ -5162,7 +5162,7 @@ test "injected file faults reach the whole-file read path" {
 
     // Relative to the cwd, which is where the test binary runs from.
     var path_buf: [256]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache/tmp/{s}/bank.mbnk", .{&tmp.sub_path});
+    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}bank.mbnk", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
 
     const whole = try openmiles.readWholeFile(path);
     defer openmiles.global_allocator.free(whole);
@@ -5224,7 +5224,7 @@ test "injected short reads reach AIL_file_read and the sample load" {
     file.close(io);
 
     var path_buf: [256]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache/tmp/{s}/clip.wav", .{&tmp.sub_path});
+    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}clip.wav", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
     var path_z_buf: [256]u8 = undefined;
     const path_z = try std.fmt.bufPrintSentinel(&path_z_buf, "{s}", .{path}, 0);
 
@@ -5272,7 +5272,7 @@ test "a denied open is not reported as a missing file" {
     // AIL_file_error, and the whole-file reader's callers log the error it
     // returns. An open denied for any reason other than absence used to arrive
     // as "File not found", pointing an operator at a file that was there.
-    const missing = ".zig-cache/tmp/no_such_bank_here.mbnk";
+    const missing = ".zig-cache" ++ [_]u8{std.fs.path.sep} ++ "tmp" ++ [_]u8{std.fs.path.sep} ++ "no_such_bank_here.mbnk";
     var path_z_buf: [256:0]u8 = undefined;
     const path_z = try std.fmt.bufPrintSentinel(&path_z_buf, "{s}", .{missing}, 0);
 
@@ -5312,7 +5312,7 @@ test "injected short writes store only the named prefix" {
 
     // Relative to the cwd, which is where the test binary runs from.
     var path_buf: [256]u8 = undefined;
-    const abs = try std.fmt.bufPrint(&path_buf, ".zig-cache/tmp/{s}/image.asi", .{&tmp.sub_path});
+    const abs = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}image.asi", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
 
     const Faults = struct {
         var keep: usize = 4;
@@ -5356,7 +5356,7 @@ test "injected delete failures and the absolute temp-image create reach the seam
     const body = "MZ\x90\x00image";
 
     var path_buf: [256]u8 = undefined;
-    const rel = try std.fmt.bufPrint(&path_buf, ".zig-cache/tmp/{s}/om_asi_image.dll", .{&tmp.sub_path});
+    const rel = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}om_asi_image.dll", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
 
     const Faults = struct {
         var fail: bool = false;
@@ -5378,7 +5378,7 @@ test "injected delete failures and the absolute temp-image create reach the seam
     const cwd_z = try std.process.currentPathAlloc(io, openmiles.global_allocator);
     defer openmiles.global_allocator.free(cwd_z);
     var abs_buf: [512]u8 = undefined;
-    const abs = try std.fmt.bufPrint(&abs_buf, "{s}/{s}", .{ cwd_z, rel });
+    const abs = try std.fmt.bufPrint(&abs_buf, "{s}{c}{s}", .{ cwd_z, std.fs.path.sep, rel });
     const f = try openmiles.fs_compat.createFileAbsolute(io, abs, .{ .exclusive = true });
     openmiles.fs_compat.fault = &fault;
     try testing.expectEqual(body.len, try openmiles.fs_compat.writeAll(io, f, abs, body));
@@ -5393,7 +5393,7 @@ test "injected delete failures and the absolute temp-image create reach the seam
     // A removal the schedule fails leaves the file in place, and reports why.
     try testing.expectError(error.PermissionDenied, openmiles.fs_compat.deleteFile(io, abs));
     // Another path is untouched by a schedule that names this one.
-    try testing.expectError(error.FileNotFound, openmiles.fs_compat.deleteFile(io, ".zig-cache/tmp/absent-image.dll"));
+    try testing.expectError(error.FileNotFound, openmiles.fs_compat.deleteFile(io, ".zig-cache" ++ [_]u8{std.fs.path.sep} ++ "tmp" ++ [_]u8{std.fs.path.sep} ++ "absent-image.dll"));
 
     openmiles.fs_compat.fault = null;
     Faults.fail = false;
@@ -8489,7 +8489,7 @@ test "the bank name check compares over the field, not the caller's length" {
             try f.writeStreamingAll(openmiles.io, bytes);
             f.close(openmiles.io);
             var path_buf: [256]u8 = undefined;
-            const path = try std.fmt.bufPrint(&path_buf, ".zig-cache/tmp/{s}/n.mbnk", .{&tmp.sub_path});
+            const path = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}n.mbnk", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
             const path_z: [:0]u8 = try openmiles.global_allocator.dupeSentinel(u8, path, 0);
             defer openmiles.global_allocator.free(path_z);
 
@@ -8527,7 +8527,7 @@ test "opening the same soundbank file twice loads one bank" {
         file.close(io);
     }
     var path_buf: [256]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache/tmp/{s}/once.mbnk", .{&tmp.sub_path});
+    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}once.mbnk", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
     const path_z: [:0]u8 = try openmiles.global_allocator.dupeSentinel(u8, path, 0);
     defer openmiles.global_allocator.free(path_z);
 

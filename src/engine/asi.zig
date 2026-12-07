@@ -134,7 +134,7 @@ test "ASI stream read and seek move the decode position" {
         else => return err,
     };
     defer cwd.deleteTree(root.io, dir_name) catch {};
-    const path = dir_name ++ "/ramp.wav";
+    const path = dir_name ++ [_]u8{std.fs.path.sep} ++ "ramp.wav";
     try cwd.writeFile(root.io, .{ .sub_path = path, .data = wav });
 
     const stream = openmiles_ASI_stream_open(0, @ptrCast(path), 0) orelse return error.StreamOpenFailed;
