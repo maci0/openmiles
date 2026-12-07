@@ -11,6 +11,72 @@ const ma = openmiles.ma;
 
 const MSS_FIRST: usize = std.math.maxInt(usize);
 
+/// RIB property result codes (mss.h RIBRESULT): the property entry points
+/// return RIB_NOERR (0) on success and RIB_NOT_FOUND (2) when the named
+/// property does not exist on the target.
+const RIB_NOERR: i32 = 0;
+const RIB_NOT_FOUND: i32 = 2;
+
+/// RIB_FLOAT subtype for the built-in filter's Cutoff/Order properties.
+const RIB_FLOAT: u32 = 3;
+
+/// SAMPLESTAGE values (mss.h): SP_ASI_DECODER = 0, SP_FILTER_0..7 = 1..8,
+/// SP_MERGE = 9, N_SAMPLE_STAGES/SP_OUTPUT = 10. Only the filter stages
+/// route to a sample's attached filter; every other stage has no
+/// provider on a sample in this build.
+const sp_filter_first: i32 = 1;
+const sp_filter_last: i32 = 8;
+
+/// The v7+ property triplet over one built-in filter property: `before`
+/// receives the value before any set, `new_value` (when non-null) is
+/// applied through the same clamped setAttribute the 6.x preference
+/// spelling uses, and `after` receives the value the set left behind
+/// (so a clamped request reports the bound, not the request). Null
+/// before/after simply skip their copy. Returns RIB_NOT_FOUND without
+/// touching any buffer when the property name is unknown.
+fn filterPropertyOn(filter: *openmiles.Filter, name: []const u8, before_value: ?*anyopaque, new_value: ?*anyopaque, after_value: ?*anyopaque) i32 {
+    if (!filter.hasAttribute(name)) return RIB_NOT_FOUND;
+    if (before_value) |b| {
+        const out: *f32 = @ptrCast(@alignCast(b));
+        out.* = filter.getAttribute(name);
+    }
+    if (new_value) |v| {
+        const vin: *const f32 = @ptrCast(@alignCast(v));
+        filter.setAttribute(name, vin.*);
+    }
+    if (after_value) |a| {
+        const out: *f32 = @ptrCast(@alignCast(a));
+        out.* = filter.getAttribute(name);
+    }
+    return RIB_NOERR;
+}
+
+/// One walk step of the built-in filter's property table (Cutoff, Order)
+/// into a caller-supplied RIB entry. `next` is the HMSSENUM cursor in
+/// the SDK spelling: MSS_FIRST (-1) or null starts the walk, each hit
+/// stores the following index, and exhaustion stores null and returns
+/// 0 -- the same terminal-clear contract the 6.x name walk has.
+/// `token` carries the property index (0 = Cutoff, 1 = Order), which is
+/// what a PROVIDER_property-style dispatch keys on. The entry type is
+/// written raw: wire value 1 is RIB_ATTRIBUTE in this build's enum and
+/// RIB_PROPERTY in the Miles 9.x header, the same word either way.
+fn enumerateFilterProperties(next: *?*anyopaque, entry: *openmiles.RIB_INTERFACE_ENTRY) i32 {
+    const names = [_][*:0]const u8{ "Cutoff", "Order" };
+    const idx: usize = if (next.* == null or next.* == @as(?*anyopaque, @ptrFromInt(MSS_FIRST))) 0 else @intFromPtr(next.*);
+    if (idx >= names.len) {
+        next.* = null;
+        return 0;
+    }
+    entry.* = .{
+        .entry_type = .RIB_ATTRIBUTE,
+        .name = names[idx],
+        .token = idx,
+        .subtype = RIB_FLOAT,
+    };
+    next.* = @ptrFromInt(idx + 1);
+    return 1;
+}
+
 /// Shared enumerator over a bank asset table (sounds/events/presets/envs).
 fn enumerateAssets(bank: ?*anyopaque, next: ?*anyopaque, name: ?*anyopaque, kind: openmiles.soundbank.AssetKind) i32 {
     const b: *openmiles.Bank = @ptrCast(@alignCast(bank orelse return 0));
@@ -278,22 +344,21 @@ pub fn AIL_enumerate_events(bank: ?*anyopaque, next: ?*anyopaque, list: ?*anyopa
     _ = list;
     return enumerateAssets(bank, next, name, .events);
 }
-pub fn AIL_enumerate_filter_properties(filter: ?*anyopaque, next: ?*anyopaque, name: ?*anyopaque) callconv(.winapi) i32 {
-    // v7+ spelling of AIL_enumerate_filter_attributes (6.x): same Cutoff/Order
-    // walk over the opened filter, same MSSENUM terminal-clear contract.
-    const api_filter = @import("filter.zig");
-    const f = filter orelse return 0;
-    const n = next orelse return 0;
-    const nm = name orelse return 0;
-    return api_filter.AIL_enumerate_filter_attributes(f, @ptrCast(@alignCast(n)), @ptrCast(@alignCast(nm)));
+pub fn AIL_enumerate_filter_properties(lib: ?*anyopaque, next_var: *?*anyopaque, dest: *openmiles.RIB_INTERFACE_ENTRY) callconv(.winapi) i32 {
+    // SDK (mss.h): (HPROVIDER lib, HMSSENUM *next, RIB_INTERFACE_ENTRY
+    // *dest). `lib` is the provider AIL_open_filter took (or the one
+    // AIL_enumerate_filters hands back); the built-in filter's table is
+    // the same whatever handle names it, so it is not consulted beyond
+    // the null check. The walk fills the RIB entry, not a name pointer.
+    _ = lib orelse return 0;
+    return enumerateFilterProperties(next_var, dest);
 }
-pub fn AIL_enumerate_filter_sample_properties(sample: ?*anyopaque, next: ?*anyopaque, name: ?*anyopaque) callconv(.winapi) i32 {
-    // v7+ spelling of AIL_enumerate_filter_sample_attributes (6.x).
-    const api_filter = @import("filter.zig");
-    const s = sample orelse return 0;
-    const n = next orelse return 0;
-    const nm = name orelse return 0;
-    return api_filter.AIL_enumerate_filter_sample_attributes(@ptrCast(s), @ptrCast(@alignCast(n)), @ptrCast(@alignCast(nm)));
+pub fn AIL_enumerate_filter_sample_properties(lib: ?*anyopaque, next_var: *?*anyopaque, dest: *openmiles.RIB_INTERFACE_ENTRY) callconv(.winapi) i32 {
+    // SDK (mss.h): same (HPROVIDER, HMSSENUM*, RIB_INTERFACE_ENTRY*)
+    // shape over the filter provider's per-sample properties, which for
+    // the built-in filter are the same Cutoff/Order pair.
+    _ = lib orelse return 0;
+    return enumerateFilterProperties(next_var, dest);
 }
 pub fn AIL_enumerate_output_filter_driver_properties(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque) callconv(.winapi) i32 {
     _ = a0;
@@ -307,12 +372,16 @@ pub fn AIL_enumerate_output_filter_sample_properties(a0: ?*anyopaque, a1: ?*anyo
     _ = a2;
     return 0;
 }
-pub fn AIL_enumerate_sample_stage_properties(a0: ?*anyopaque, a1: i32, a2: ?*anyopaque, a3: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
-    _ = a2;
-    _ = a3;
-    return 0;
+pub fn AIL_enumerate_sample_stage_properties(sample: ?*anyopaque, stage: i32, next_var: *?*anyopaque, dest: *openmiles.RIB_INTERFACE_ENTRY) callconv(.winapi) i32 {
+    // SDK (mss.h): (HSAMPLE S, SAMPLESTAGE stage, HMSSENUM *next,
+    // RIB_INTERFACE_ENTRY *dest). A filter stage on a sample with an
+    // attached filter enumerates that filter's Cutoff/Order; any other
+    // stage (or a sample with no filter attached) has no properties.
+    const smp = sample orelse return 0;
+    if (stage < sp_filter_first or stage > sp_filter_last) return 0;
+    const sm: *Sample = @ptrCast(@alignCast(smp));
+    if (sm.attached_filter == null) return 0;
+    return enumerateFilterProperties(next_var, dest);
 }
 pub fn AIL_enumerate_sound_assets(bank: ?*anyopaque, next: ?*anyopaque, name: ?*anyopaque) callconv(.winapi) i32 {
     return enumerateAssets(bank, next, name, .sounds);
@@ -339,13 +408,21 @@ pub fn AIL_file_type_named(data: ?*anyopaque, filename: ?[*:0]const u8, size: u3
     const d = data orelse return @backingInt(openmiles.FileType.unknown);
     return openmiles.detectFileType(d, size);
 }
-pub fn AIL_filter_property(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a3: ?*anyopaque, a4: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
-    _ = a2;
-    _ = a3;
-    _ = a4;
-    return 0;
+pub fn AIL_filter_property(lib: ?*anyopaque, name_p: ?*anyopaque, before_value: ?*anyopaque, new_value: ?*anyopaque, after_value: ?*anyopaque) callconv(.winapi) i32 {
+    // SDK (mss.h): AIL_filter_property(HPROVIDER lib, C8 const *name,
+    // void *before_value, void const *new_value, void *after_value).
+    // The 6.x AIL_filter_attribute / AIL_set_filter_attribute pair took
+    // an opened HFILTER; the v7+ spelling keys on the provider handle
+    // AIL_open_filter was given, so `lib` here is matched against the
+    // opened filter's provider: only the filter opened on that provider
+    // answers, and an unknown name (or a provider with no opened
+    // filter) reports RIB_NOT_FOUND without touching the buffers.
+    const lib_p = lib orelse return RIB_NOT_FOUND;
+    const nm = name_p orelse return RIB_NOT_FOUND;
+    const name = std.mem.span(@as([*:0]const u8, @ptrCast(nm)));
+    const prov: *openmiles.Provider = @ptrCast(@alignCast(lib_p));
+    const f = openmiles.filterForProvider(prov) orelse return RIB_NOT_FOUND;
+    return filterPropertyOn(f, name, before_value, new_value, after_value);
 }
 pub fn AIL_find_marker_in_list(a0: i32, a1: ?*anyopaque, a2: ?*anyopaque) callconv(.winapi) i32 {
     _ = a0;
@@ -687,26 +764,36 @@ pub fn AIL_sample_speaker_scale_factors(s_opt: ?*Sample, dest_speaker_indexes: ?
         if (chan != SPK_X) lv[i] = s.speaker_levels[@intCast(chan)];
     }
 }
-pub fn AIL_sample_stage_property(a0: ?*anyopaque, a1: i32, a2: ?*anyopaque, a3: i32, a4: ?*anyopaque, a5: ?*anyopaque, a6: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
-    _ = a2;
-    _ = a3;
-    _ = a4;
-    _ = a5;
-    _ = a6;
-    return 0;
+pub fn AIL_sample_stage_property(sample: ?*anyopaque, stage: i32, name_p: ?*anyopaque, channel: i32, before_value: ?*anyopaque, new_value: ?*anyopaque, after_value: ?*anyopaque) callconv(.winapi) i32 {
+    // SDK (mss.h): AIL_sample_stage_property(HSAMPLE S, SAMPLESTAGE
+    // stage, C8 const *name, S32 channel, void *before_value,
+    // void const *new_value, void *after_value). The macro
+    // AIL_filter_sample_property(S, name, ...) is this call at
+    // SP_FILTER_0 with channel -1, so a filter stage routes to the
+    // sample's attached filter and every other stage reports
+    // RIB_NOT_FOUND (no provider owns Cutoff/Order there).
+    _ = channel;
+    return sampleStageProperty(sample, stage, name_p, before_value, new_value, after_value);
+}
+
+/// Shared body of the 7-arg (v8+) and 6-arg (v7) stage-property spells.
+fn sampleStageProperty(sample: ?*anyopaque, stage: i32, name_p: ?*anyopaque, before_value: ?*anyopaque, new_value: ?*anyopaque, after_value: ?*anyopaque) i32 {
+    const smp = sample orelse return RIB_NOT_FOUND;
+    const nm = name_p orelse return RIB_NOT_FOUND;
+    if (stage < sp_filter_first or stage > sp_filter_last) return RIB_NOT_FOUND;
+    const sm: *Sample = @ptrCast(@alignCast(smp));
+    const f = sm.attached_filter orelse return RIB_NOT_FOUND;
+    const name = std.mem.span(@as([*:0]const u8, @ptrCast(nm)));
+    return filterPropertyOn(f, name, before_value, new_value, after_value);
 }
 // v7 uses a 6-argument @24 form; 8.x and later take the 7-arg @28 form. 6.x
 // does not export this name at all.
-pub fn AIL_sample_stage_property_v7(a0: ?*anyopaque, a1: i32, a2: ?*anyopaque, a3: i32, a4: ?*anyopaque, a5: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
-    _ = a2;
-    _ = a3;
-    _ = a4;
-    _ = a5;
-    return 0;
+pub fn AIL_sample_stage_property_v7(sample: ?*anyopaque, stage: i32, name_p: ?*anyopaque, channel: i32, before_value: ?*anyopaque, new_value: ?*anyopaque) callconv(.winapi) i32 {
+    // v7 @24 form: the 7-arg (sample, stage, name, channel, before,
+    // new, after) minus the trailing after_value slot, so there is no
+    // after copy to make.
+    _ = channel;
+    return sampleStageProperty(sample, stage, name_p, before_value, new_value, null);
 }
 // The save_volume reconstruction shared by the f_left>0 and b_left>0 branches
 // of AIL_API_set_sample_51_volume_levels (wavefile.cpp).

@@ -10295,3 +10295,182 @@ test "a repeat direct load answers with the loaded module and one free keeps it"
     api_rib.RIB_free_provider_library(second);
     try testing.expect(openmiles.findLoadedProviderByPath(copy_path) == null);
 }
+
+test "AIL_filter_property sets, reads before/after, and clamps like the 6.x attribute spelling" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const filter = try OwnedFilter.open(allocator, driver);
+    defer filter.close();
+    const prov: *anyopaque = @ptrCast(filter.provider);
+
+    // Set Cutoff through the v7+ triplet: before reports the value the
+    // set replaces, new applies, after reports what the set left behind,
+    // and the 6.x reader sees the same state.
+    var newv: f32 = 1000.0;
+    var before: f32 = -1;
+    var after: f32 = -1;
+    const rc = api_v8b.AIL_filter_property(prov, @ptrCast(@constCast("Cutoff")), @ptrCast(&before), @ptrCast(&newv), @ptrCast(&after));
+    try testing.expectEqual(@as(i32, 0), rc);
+    try testing.expectEqual(@as(f32, 22050.0), before);
+    try testing.expectEqual(@as(f32, 1000.0), after);
+    try testing.expectEqual(@as(f32, 1000.0), filterAttr(filter.handle, "Cutoff"));
+
+    // A null new_value is a pure read: before and after both report the
+    // current value and nothing changes.
+    before = -1;
+    after = -1;
+    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_filter_property(prov, @ptrCast(@constCast("Cutoff")), @ptrCast(&before), null, @ptrCast(&after)));
+    try testing.expectEqual(@as(f32, 1000.0), before);
+    try testing.expectEqual(@as(f32, 1000.0), after);
+
+    // An out-of-range request is clamped to the bound the 6.x setter
+    // enforces (Nyquist), and after reports the bound, not the request.
+    newv = 1.0e9;
+    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_filter_property(prov, @ptrCast(@constCast("Cutoff")), null, @ptrCast(&newv), @ptrCast(&after)));
+    try testing.expectEqual(@as(f32, 22050.0), after);
+    try testing.expectEqual(@as(f32, 22050.0), filterAttr(filter.handle, "Cutoff"));
+
+    // An unknown property reports RIB_NOT_FOUND and touches no buffer.
+    newv = 500.0;
+    before = -1;
+    after = -1;
+    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_filter_property(prov, @ptrCast(@constCast("Resonance")), @ptrCast(&before), @ptrCast(&newv), @ptrCast(&after)));
+    try testing.expectEqual(@as(f32, -1.0), before);
+    try testing.expectEqual(@as(f32, -1.0), after);
+    try testing.expectEqual(@as(f32, 22050.0), filterAttr(filter.handle, "Cutoff"));
+
+    // A provider with no opened filter (and a null handle) likewise miss.
+    const other = try openmiles.Provider.init(allocator);
+    defer other.deinit();
+    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_filter_property(@ptrCast(other), @ptrCast(@constCast("Cutoff")), null, null, null));
+    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_filter_property(null, @ptrCast(@constCast("Cutoff")), null, null, null));
+    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_filter_property(prov, null, null, null, null));
+}
+
+test "AIL_sample_stage_property routes filter stages to the sample's attached filter only" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const filter = try OwnedFilter.open(allocator, driver);
+    defer filter.close();
+    const s = try openmiles.Sample.init(driver);
+    defer s.deinit();
+    {
+        const pcm: [8]u8 = @splat(0);
+        const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 16);
+        defer allocator.free(wav);
+        try s.loadFromMemory(wav, true);
+    }
+    // Attach requires an initialized sample on the filter's driver; assert
+    // the back-reference landed so a silent refuse fails here, not below.
+    api_filter.AIL_set_sample_filter(s, filter.handle, 0);
+    try testing.expect(s.attached_filter != null);
+
+    // SP_FILTER_0 (=1) with channel -1 is the AIL_filter_sample_property
+    // macro: set Order through it, then read it back through the 6.x
+    // sample reader and both triplet slots.
+    var newv: f32 = 3.0;
+    var before: f32 = -1;
+    var after: f32 = -1;
+    const rc = api_v8b.AIL_sample_stage_property(s, 1, @ptrCast(@constCast("Order")), -1, @ptrCast(&before), @ptrCast(&newv), @ptrCast(&after));
+    try testing.expectEqual(@as(i32, 0), rc);
+    try testing.expectEqual(@as(f32, 2.0), before);
+    try testing.expectEqual(@as(f32, 3.0), after);
+    var readback: f32 = 0;
+    api_filter.AIL_filter_sample_attribute(s, "Order", @ptrCast(&readback));
+    try testing.expectEqual(@as(f32, 3.0), readback);
+
+    // The v7 6-arg spelling (no after slot) sets the same state.
+    newv = 2.0;
+    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_sample_stage_property_v7(s, 8, @ptrCast(@constCast("Order")), -1, null, @ptrCast(&newv)));
+    api_filter.AIL_filter_sample_attribute(s, "Order", @ptrCast(&readback));
+    try testing.expectEqual(@as(f32, 2.0), readback);
+
+    // Non-filter stages (decoder/SP_MERGE/output) and stages past the
+    // table miss with RIB_NOT_FOUND and leave the filter alone.
+    newv = 4.0;
+    before = -1;
+    after = -1;
+    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_sample_stage_property(s, 0, @ptrCast(@constCast("Order")), -1, @ptrCast(&before), @ptrCast(&newv), @ptrCast(&after)));
+    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_sample_stage_property(s, 9, @ptrCast(@constCast("Order")), -1, null, @ptrCast(&newv), null));
+    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_sample_stage_property(s, 10, @ptrCast(@constCast("Order")), -1, null, @ptrCast(&newv), null));
+    try testing.expectEqual(@as(f32, -1.0), before);
+    try testing.expectEqual(@as(f32, -1.0), after);
+    api_filter.AIL_filter_sample_attribute(s, "Order", @ptrCast(&readback));
+    try testing.expectEqual(@as(f32, 2.0), readback);
+
+    // A sample with no filter attached misses on every stage.
+    const bare = try openmiles.Sample.init(driver);
+    defer bare.deinit();
+    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_sample_stage_property(bare, 1, @ptrCast(@constCast("Cutoff")), -1, null, null, @ptrCast(&after)));
+    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_sample_stage_property(null, 1, @ptrCast(@constCast("Cutoff")), -1, null, null, null));
+}
+
+test "filter property enumeration fills RIB entries with name, token, and FLOAT subtype" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const filter = try OwnedFilter.open(allocator, driver);
+    defer filter.close();
+    const prov: *anyopaque = @ptrCast(filter.provider);
+
+    var next: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize)); // MSS_FIRST
+    var entry: openmiles.RIB_INTERFACE_ENTRY = undefined;
+    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_enumerate_filter_properties(prov, &next, &entry));
+    try testing.expectEqualStrings("Cutoff", std.mem.span(entry.name));
+    try testing.expectEqual(@as(usize, 0), entry.token);
+    try testing.expectEqual(@as(u32, 3), entry.subtype); // RIB_FLOAT
+    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_enumerate_filter_properties(prov, &next, &entry));
+    try testing.expectEqualStrings("Order", std.mem.span(entry.name));
+    try testing.expectEqual(@as(usize, 1), entry.token);
+    try testing.expectEqual(@as(u32, 3), entry.subtype);
+    // Exhaustion clears the cursor, like the 6.x walk.
+    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_enumerate_filter_properties(prov, &next, &entry));
+    try testing.expectEqual(@as(?*anyopaque, null), next);
+
+    // The sample enumerator walks the same built-in table.
+    next = null; // null also starts the walk
+    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_enumerate_filter_sample_properties(prov, &next, &entry));
+    try testing.expectEqualStrings("Cutoff", std.mem.span(entry.name));
+
+    // A null provider or dest exhausts without touching the cursor slot
+    // the other argument would need.
+    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_enumerate_filter_properties(null, &next, &entry));
+}
+
+test "sample stage property enumeration walks the attached filter table on filter stages only" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const filter = try OwnedFilter.open(allocator, driver);
+    defer filter.close();
+    const s = try openmiles.Sample.init(driver);
+    defer s.deinit();
+    {
+        const pcm: [8]u8 = @splat(0);
+        const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 16);
+        defer allocator.free(wav);
+        try s.loadFromMemory(wav, true);
+    }
+    // Attach requires an initialized sample on the filter's driver; assert
+    // the back-reference landed so a silent refuse fails here, not below.
+    api_filter.AIL_set_sample_filter(s, filter.handle, 0);
+    try testing.expect(s.attached_filter != null);
+
+    var next: ?*anyopaque = null;
+    var entry: openmiles.RIB_INTERFACE_ENTRY = undefined;
+    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_enumerate_sample_stage_properties(s, 1, &next, &entry));
+    try testing.expectEqualStrings("Cutoff", std.mem.span(entry.name));
+    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_enumerate_sample_stage_properties(s, 1, &next, &entry));
+    try testing.expectEqualStrings("Order", std.mem.span(entry.name));
+    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_enumerate_sample_stage_properties(s, 1, &next, &entry));
+    try testing.expectEqual(@as(?*anyopaque, null), next);
+
+    // Decoder/merge/output stages and a filterless sample walk nothing.
+    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_enumerate_sample_stage_properties(s, 0, &next, &entry));
+    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_enumerate_sample_stage_properties(s, 9, &next, &entry));
+    const bare = try openmiles.Sample.init(driver);
+    defer bare.deinit();
+    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_enumerate_sample_stage_properties(bare, 1, &next, &entry));
+}

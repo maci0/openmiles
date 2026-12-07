@@ -352,8 +352,11 @@ behaviour, not linkability.
 |----------|--------|-------|
 | `AIL_enumerate_filter_attributes` | 🟢 Implemented | Enumerates Cutoff and Order attributes |
 | `AIL_enumerate_filter_sample_attributes` | 🟢 Implemented | Enumerates Cutoff and Order attributes |
-| `AIL_enumerate_filter_properties` | 🟢 Implemented | v7+ spelling of `AIL_enumerate_filter_attributes`; same Cutoff/Order walk |
-| `AIL_enumerate_filter_sample_properties` | 🟢 Implemented | v7+ spelling of `AIL_enumerate_filter_sample_attributes`; same shared Cutoff/Order walk (does not consult the sample's attached filter) |
+| `AIL_enumerate_filter_properties` | 🟢 Implemented | v7+ spelling of `AIL_enumerate_filter_attributes`; fills `RIB_INTERFACE_ENTRY` (name/token/`RIB_FLOAT` subtype) for Cutoff/Order |
+| `AIL_enumerate_filter_sample_properties` | 🟢 Implemented | v7+ spelling of `AIL_enumerate_filter_sample_attributes`; same RIB-entry Cutoff/Order walk (does not consult the sample's attached filter) |
+| `AIL_filter_property` | 🟢 Implemented | v7+ before/new/after triplet over the opened filter, keyed on its provider; `RIB_NOERR`/`RIB_NOT_FOUND` |
+| `AIL_sample_stage_property` | 🟢 Implemented | Filter stages (`SP_FILTER_0..7`) read/set the sample's attached filter; other stages report `RIB_NOT_FOUND` |
+| `AIL_enumerate_sample_stage_properties` | 🟢 Implemented | Walks the attached filter's Cutoff/Order RIB entries on filter stages only |
 | `AIL_filter_sample_attribute` | 🟢 Implemented | Reads Cutoff/Order from the sample's attached filter; no exported call attaches one (`AIL_set_sample_filter` is `never_export`), so an external caller reads 0 |
 | `AIL_filter_stream_attribute` | 🟢 Implemented | Reads Cutoff/Order from the stream's attached filter; same unreachable-attach caveat as the sample spelling |
 | `AIL_set_filter_preference` | 🟢 Implemented | Sets Cutoff/Order on filter handle |

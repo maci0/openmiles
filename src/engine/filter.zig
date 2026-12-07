@@ -259,6 +259,15 @@ pub const Filter = struct {
         }
     }
 
+    /// True when `name` names a property this filter actually carries
+    /// ("Cutoff" / "Order", case-insensitively, as get/set match them).
+    /// The v7+ *_property entry points need this to tell a miss from a
+    /// value that reads as 0: getAttribute alone answers 0 for both.
+    pub fn hasAttribute(self: *const Filter, name: []const u8) bool {
+        _ = self;
+        return std.ascii.eqlIgnoreCase(name, "cutoff") or std.ascii.eqlIgnoreCase(name, "order");
+    }
+
     /// Get a named attribute value. Returns 0 for unknown attributes.
     pub fn getAttribute(self: *const Filter, name: []const u8) f32 {
         if (std.ascii.eqlIgnoreCase(name, "cutoff")) {

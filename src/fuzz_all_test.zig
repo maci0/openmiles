@@ -87,6 +87,7 @@ test "fuzz: invoke every export with adversarial inputs" {
             var uo: u32 = 0;
             var zo: usize = 0;
             var pp: ?*anyopaque = null;
+            var rib_entry2: openmiles.RIB_INTERFACE_ENTRY = undefined;
             var ppnn: *anyopaque = scp;
             var prov: ?*openmiles.Provider = null;
             var pd: ?*openmiles.DigitalDriver = null;
@@ -239,15 +240,15 @@ test "fuzz: invoke every export with adversarial inputs" {
             _ = api_v7.AIL_enumerate_MP3_frames(null);
             _ = api_v8.AIL_enumerate_environment_presets(null, null, null, null);
             _ = api_v8.AIL_enumerate_events(null, null, null, null);
-            _ = api_v8.AIL_enumerate_filter_properties(null, null, null);
-            _ = api_v8.AIL_enumerate_filter_sample_properties(null, null, null);
+            _ = api_v8.AIL_enumerate_filter_properties(null, &pp, &rib_entry2);
+            _ = api_v8.AIL_enumerate_filter_sample_properties(null, &pp, &rib_entry2);
             _ = api_filter.AIL_enumerate_filters(&pp, &prov, &namep);
             _ = api_v7.AIL_enumerate_output_filter_driver_attributes(null, &pp, scp);
             _ = api_v8.AIL_enumerate_output_filter_driver_properties(null, null, null);
             _ = api_v7.AIL_enumerate_output_filter_sample_attributes(null, &pp, scp);
             _ = api_v8.AIL_enumerate_output_filter_sample_properties(null, null, null);
             _ = api_v7.AIL_enumerate_sample_stage_attributes(hs, &pp, scp);
-            _ = api_v8.AIL_enumerate_sample_stage_properties(null, ri, null, null);
+            _ = api_v8.AIL_enumerate_sample_stage_properties(null, ri, &pp, &rib_entry2);
             _ = api_v8.AIL_enumerate_sound_assets(null, null, null);
             _ = api_v8.AIL_enumerate_sound_presets(null, null, null, null);
             _ = api_dls.AIL_extract_DLS(null, rsz, &pp, &uo, &pp, &uo, null);

@@ -1364,6 +1364,23 @@ pub fn serveAllDrivers() void {
     for (known_drivers.items) |d| d.serve();
 }
 
+/// The opened filter registered against `prov`, if any driver still
+/// holds one. AIL_filter_property keys on the provider handle
+/// AIL_open_filter was given (the SDK's HPROVIDER first argument), so it
+/// resolves through here rather than casting the handle to a Filter:
+/// nothing records an opened filter behind its provider except the
+/// driver's filter list, which is where Filter.init appended it.
+pub fn filterForProvider(prov: *Provider) ?*Filter {
+    driver_table_mutex.lockUncancelable(io);
+    defer driver_table_mutex.unlock(io);
+    for (known_drivers.items) |d| {
+        for (d.filters.items) |f| {
+            if (f.provider == prov) return f;
+        }
+    }
+    return null;
+}
+
 pub fn isKnownDriver(ptr: *anyopaque) bool {
     // Fast path: the current driver is always in the table (it is registered
     // before it is published, and unregisterDriver runs after
