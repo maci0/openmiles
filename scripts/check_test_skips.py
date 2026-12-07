@@ -17,7 +17,11 @@ fails here, so the fix is the note, never a weaker gate. A name the
 script prints that no site declares anymore is reported too: a stale
 note claims a test was skipped that ran, which is the same silent-gap
 problem in the other direction. Comments are not code, so a mention of
-SkipZigTest in a comment does not count as a site.
+SkipZigTest in a comment does not count as a site. The arch list in
+the probe is held to the relative_reloc_type switch in
+src/utils/dynlib.zig the same way, so an arch added there without a
+probe spelling fails here instead of printing a skip note for a test
+that ran.
 
 Usage: scripts/check_test_skips.py [src-file ...]
   With arguments, audit those files instead of every .zig under src/.
@@ -45,8 +49,54 @@ else:  # pragma: no cover - the script always lives inside the repository
     sys.exit(1)
 
 NOTES = ROOT / "scripts" / "print_test_skips.sh"
+DYNLIB = ROOT / "src" / "utils" / "dynlib.zig"
 TEST_DECL_RE = re.compile(r'^\s*test\s+"([^"]*)"', re.MULTILINE)
 SKIP_PREFIX = "return error.SkipZigTest"
+
+# zig arch -> the uname -m spellings that may name it. The probe in
+# print_test_skips.sh keys on uname -m, so an arch whose spelling is
+# absent there reads as "no named RELATIVE relocation" and the gate
+# prints a skip note for a test that ran: a green run stating a gap
+# that is not there, which trains the reader to discount the notes
+# that are real. Hold the two lists to each other: every arch the
+# relative_reloc_type switch names must be named in the probe.
+ARCH_UNAME = {
+    "x86_64": ("x86_64", "amd64"),
+    "aarch64": ("aarch64", "arm64"),
+    "riscv64": ("riscv64",),
+    "powerpc64": ("ppc64", "powerpc64", "ppc64le", "powerpc64le"),
+    "loongarch64": ("loongarch64",),
+    "sparc64": ("sparc64",),
+}
+RELOC_SWITCH_RE = re.compile(r"const\s+relative_reloc_type.*?=\s*switch.*?\{(.+?)\};", re.DOTALL)
+RELOC_ARM_RE = re.compile(r"^\s*\.([A-Za-z0-9_]+)\s*=>", re.MULTILINE)
+
+
+def reloc_arch_problems(notes: str) -> list[str]:
+    """DRIFT problems when the probe omits an arch dynlib.zig names."""
+    try:
+        dynlib = DYNLIB.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return [f"DRIFT    cannot read src/utils/dynlib.zig: {exc}"]
+    match = RELOC_SWITCH_RE.search(dynlib)
+    if match is None:
+        return [
+            (
+                "DRIFT    relative_reloc_type switch not found in src/utils/dynlib.zig; "
+                "scripts/print_test_skips.sh cannot be held to it"
+            )
+        ]
+    arches = RELOC_ARM_RE.findall(match.group(1))
+    problems: list[str] = []
+    problems.extend(
+        f"DRIFT    src/utils/dynlib.zig names .{arch} for a RELATIVE "
+        f"relocation but scripts/print_test_skips.sh never names "
+        f"uname '{spelling}'; add it to the probe's known-64-bit list"
+        for arch in arches
+        for spelling in ARCH_UNAME.get(arch, (arch,))
+        if spelling not in notes
+    )
+    return problems
 
 
 def problems_for(sites: list[tuple[str, int, str]], notes: str) -> tuple[list[str], set[str]]:
@@ -163,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     # file would call every other test's note stale.
     if not args.files:
         problems += stale_problems(notes, declared)
+        problems += reloc_arch_problems(notes)
 
     for problem in problems:
         print(problem)

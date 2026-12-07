@@ -138,7 +138,7 @@ def checked_zig():
     return zig
 
 
-def built_test_binaries():
+def built_test_binaries(declared=None):
     """Build via `zig build test`, then find the two test executables.
 
     The build directory's cache names its artifacts by content hash, so
@@ -180,7 +180,7 @@ def built_test_binaries():
     if len(roots) < EXPECTED_TEST_BINARIES:
         print("error: verbose trace named fewer than two test roots", file=sys.stderr)
         sys.exit(1)
-    candidates = pick_test_binaries(declared_tests())
+    candidates = pick_test_binaries(declared if declared is not None else declared_tests())
     if len(candidates) < EXPECTED_TEST_BINARIES:
         print("error: fewer than two test binaries in .zig-cache/o", file=sys.stderr)
         sys.exit(1)
@@ -193,6 +193,9 @@ def pick_test_binaries(declared=None):
     Zig names the test binary "test" on POSIX and "test.exe" on Windows;
     the extension check plus os.X_OK (a no-op verdict on Windows) keeps
     both in the pool instead of reporting every test missing there.
+    Within a root the candidate carrying the most declared test names
+    wins (see the stale-build note below); embedded ".test." count,
+    then size, break ties.
     """
     candidates = [
         p
@@ -216,39 +219,27 @@ def pick_test_binaries(declared=None):
     # gate slower the longer the cache lived. Size must not decide alone:
     # a stale sanitize build (85 MiB, 512 tests) outranked the current
     # debug build (54 MiB, 513 tests) and reported the newest test
-    # MISSING on a warm cache, while a filtered subset embeds few names.
-    # Rank by embedded ".test." count first (one pass per candidate), then
-    # break near-ties by exact declared-name membership among the top
-    # three per marker. The picked pair is still executed by
+    # MISSING on a warm cache, while a filtered subset embeds few names;
+    # within a root the candidate carrying the most declared names wins.
+    # Rank in one pass per candidate by exact declared-name membership,
+    # then embedded ".test." count, then size (newest first above wins
+    # any remaining tie). The picked pair is still executed by
     # collected_names, so a binary whose embedded names print nothing
     # fails there, not here.
+    needles = [n.encode() for n in sorted(declared or {})]
     markers = (b"main_test.test.", b"engine.digital.test.")
-    ranked: dict[bytes, list[tuple[int, int, Path]]] = {m: [] for m in markers}
-    for path in candidates:
-        data = path.read_bytes()
+    best: dict[bytes, tuple[int, int, int, Path]] = {}
+    for p in candidates:
+        data = p.read_bytes()
         hits = data.count(b".test.")
         if not hits:
             continue
-        size = path.stat().st_size
+        score = sum(1 for n in needles if n in data) if needles else 0
+        rank = (score, hits, p.stat().st_size)
         for marker in markers:
-            if marker in data:
-                ranked[marker].append((hits, size, path))
-    declared_bytes = [name.encode() for name in declared] if declared else []
-    picked: list[Path] = []
-    for marker in markers:
-        pool = sorted(ranked[marker], reverse=True)[:3]
-        if not pool:
-            continue
-        if declared_bytes and len(ranked[marker]) > 1:
-
-            def exact(counts_path) -> int:
-                return sum(1 for name in declared_bytes if name in counts_path[2].read_bytes())
-
-            best = max(pool, key=lambda e: (exact(e), e[0], e[1]))
-        else:
-            best = pool[0]
-        picked.append(best[2])
-    return picked
+            if marker in data and (marker not in best or rank > best[marker][:3]):
+                best[marker] = (*rank, p)
+    return [best[m][3] for m in markers if m in best]
 
 
 def main(argv=None):
@@ -286,7 +277,7 @@ def main(argv=None):
     if args.no_run:
         collected = {line.strip() for line in sys.stdin if line.strip()}
     else:
-        binaries = [Path(a) for a in args.binaries] or built_test_binaries()
+        binaries = [Path(a) for a in args.binaries] or built_test_binaries(declared)
         collected = collected_names(binaries)
 
     # Collected names are fully qualified; a declared name matches as the

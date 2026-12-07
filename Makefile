@@ -91,11 +91,14 @@ build: check-toolchain
 # SkipZigTest sites under src/ (the soundfont fixture, the three Miles
 # 6.0/6.1 measurements the default mss-version 9 build skips, the
 # Windows-only stream test, and the dynlib engine tests) and prints one
-# only where its condition holds here. A filtered run stays quiet about
-# skips: the caller named the subset they meant to run, and the conditions
-# above are stated for the whole suite. Its summary still prints, above.
+# only where its condition holds here. A filtered run prints the notes
+# whose test name contains the filter: a filter can name a test whose
+# body then skips (the Miles 6 measurements at the default mss-version),
+# and a cached run's summary prints no count at all, so without the note
+# that pass reads as the test having run. Its summary still prints.
 test: check-toolchain
 	@if [ -n "$$FILTER" ]; then \
+	  sh scripts/print_test_skips.sh | grep -F -- "$$FILTER" || true; \
 	  zig build test -Dtest-filter="$$FILTER" --summary all; \
 	else \
 	  sh scripts/print_test_skips.sh; \
@@ -111,6 +114,7 @@ test: check-toolchain
 # -Doptimize=ReleaseFast on the same test binaries, FILTER works here too.
 test-shipped: check-toolchain
 	@if [ -n "$$FILTER" ]; then \
+	  sh scripts/print_test_skips.sh | grep -F -- "$$FILTER" || true; \
 	  zig build test -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all; \
 	else \
 	  sh scripts/print_test_skips.sh; \
@@ -126,6 +130,7 @@ test-shipped: check-toolchain
 # interpreter code in src/ actually lives.
 sanitize: check-toolchain
 	@if [ -n "$$FILTER" ]; then \
+	  sh scripts/print_test_skips.sh | grep -F -- "$$FILTER" || true; \
 	  zig build test -Dsanitize -Dtest-filter="$$FILTER" --summary all; \
 	else \
 	  sh scripts/print_test_skips.sh; \

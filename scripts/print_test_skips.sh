@@ -50,11 +50,19 @@
 #     resolves the test binaries to musl on the host CPU (build.zig's
 #     test_target), so the host uname below is the test target except
 #     that a *-linux-gnu machine still reports x86_64/aarch64/riscv64/
-#     powerpc64, loongarch64 or sparc64 CPUs to the same RELATIVE outcome. A CPU outside the
-#     six named above, or a runner whose uname -m spells it otherwise,
-#     reads as "no named RELATIVE relocation" here, which is the
-#     conservative direction: it names a skip that may not fire rather
-#     than hiding one that does.
+#     powerpc64/loongarch64/sparc64 CPUs to the same RELATIVE outcome.
+#     A CPU outside the six named above, or a runner whose uname -m
+#     spells it otherwise, reads as "no named RELATIVE relocation"
+#     here, which is the conservative direction: it names a skip that
+#     may not fire rather than hiding one that does. The phoff note
+#     below is conservative the same way: a machine uname -m does not
+#     name as a known 64-bit CPU may be a 32-bit target whose phoff is
+#     narrower than 64 bits, so there the note prints too. An
+#     arch with a named RELATIVE relocation is never 32-bit, so the
+#     two notes cannot both claim the same known CPU.
+#     scripts/check_test_skips.py holds this list to the
+#     relative_reloc_type switch in src/utils/dynlib.zig, so adding an
+#     arch there without naming it here fails the gate.
 #
 # The mss-version this script assumes is the build.zig default ("9").
 # `make test` and `make sanitize` never pass -Dmss-version, so the
@@ -141,6 +149,11 @@ case "$host_os" in
 esac
 
 machine=$(uname -m 2>/dev/null || echo unknown)
+# The six uname spellings with a named RELATIVE relocation, matching
+# relative_reloc_type in src/utils/dynlib.zig (zig arch: x86_64,
+# aarch64, riscv64, powerpc64, loongarch64, sparc64; amd64/arm64 and
+# ppc64/powerpc64le are the other spellings of the first four).
+# check_test_skips.py fails if the two lists drift apart.
 case "$machine" in
   x86_64|amd64|aarch64|arm64|riscv64|ppc64|powerpc64|ppc64le|powerpc64le|loongarch64|sparc64)
     ;;
@@ -152,9 +165,10 @@ case "$machine" in
 esac
 
 case "$machine" in
-  i386|i686|x86|arm|armv7*|armv6*|aarch32|mips|mipsel|riscv32|powerpc|ppc|ppc32|sparc|loongarch32)
-    echo "note: 'a program header table whose end overflows u64 is rejected' skipped: phoff is narrower than 64 bits on a 32-bit test target"
+  x86_64|amd64|aarch64|arm64|riscv64|ppc64|powerpc64|ppc64le|powerpc64le|loongarch64|sparc64)
+    # Known 64-bit CPU: phoff is 64 bits, the overflow test runs.
     ;;
   *)
+    echo "note: 'a program header table whose end overflows u64 is rejected' skipped: phoff is narrower than 64 bits on a 32-bit test target (or this CPU is not a known 64-bit one)"
     ;;
 esac
