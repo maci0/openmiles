@@ -120,7 +120,11 @@ skipped=()
 # A fresh directory per sweep, so the installed set below is exactly what
 # this sweep's build graph installed and nothing a previous sweep left
 # behind: comparing a reused prefix would pass on leftovers.
-out_prefix=$(mktemp -d "${TMPDIR:-/tmp}/om-parity.XXXXXX")
+# No template argument to mktemp: `${TMPDIR:-/tmp}/om-parity.XXXXXX` breaks
+# when TMPDIR carries backslashes (a Windows Python/launcher-exported
+# `C:\...` value reaching a Git Bash shell), and bare `mktemp -d` already
+# honours TMPDIR inside the tool. Same for the errfile below.
+out_prefix=$(mktemp -d)
 dll="$out_prefix/bin/mss32.dll"
 # One scratch file for the checker's stderr, cleared per version so a message
 # is never attributed to the version after it.

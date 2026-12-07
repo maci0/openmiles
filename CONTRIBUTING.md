@@ -106,10 +106,12 @@ noticeably longer than a plain run, so it is its own CI step rather than part of
 tests on Windows; nothing in the library is Linux-only, but a change that only
 builds on one host shows up there rather than locally.
 
-The library builds and tests on every Zig host except the aarch64 ones, through
-`zig build` and `zig build test`. Zig maps `callconv(.winapi)` to
+The library builds on every Zig host, aarch64 included, through `zig build`;
+it tests on every Zig host except the aarch64 ones, through
+`zig build test`. Zig maps `callconv(.winapi)` to
 `aapcs_win` by architecture, not by target OS, and stage2 does not implement
-it, so an aarch64 host fails to compile the stdcall exports whatever its
+it, so an aarch64 host compiles the library (no stdcall export is emitted
+off x86-Windows) but fails to compile the test binaries, whatever its
 operating system; the README's note on that is the one to read before filing a
 bug against an ARM machine. The `make` targets and the two `scripts/*.sh` gates
 need more: a POSIX shell (`sh`, GNU make, `sed`, `command -v`), plus `bash`,

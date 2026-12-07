@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env sh
 # Print one line per test the unfiltered `zig build test` run will skip in
 # this configuration, and nothing else. `make test`, `make sanitize` and the
 # CI Run Tests step call this before the run so a green gate states which
