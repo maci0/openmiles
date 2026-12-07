@@ -307,6 +307,8 @@ pub const provider_3d_attr_names = [_][*:0]const u8{
     "Rolloff factor",
     "Doppler factor",
     "Distance factor",
+    "Maximum supported samples",
+    "EAX environment selection",
 };
 
 // Every name AIL_3D_sample_attribute accepts, so a caller that walks the

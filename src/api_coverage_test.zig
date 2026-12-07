@@ -375,8 +375,21 @@ test "coverage: 3d.zig exports" {
     td.AIL_3D_provider_attribute(dp, "EAX environment selection", @ptrCast(&eax_env));
     try testing.expectEqual(@as(i32, -1), eax_env);
     _ = td.AIL_set_3D_provider_preference(dp, "x", sc());
+    // The enumeration must yield every name provider_attribute answers,
+    // including the read-only pair above: a walk that sizes its UI from this
+    // list never discovers them, so they were settable only by readers who
+    // already knew the literal.
     next = null;
-    _ = td.AIL_enumerate_3D_provider_attributes(dp, &next, &namep);
+    var saw_max_samples = false;
+    var saw_eax_env = false;
+    while (td.AIL_enumerate_3D_provider_attributes(dp, &next, &namep) == 1) {
+        const nm = std.mem.span(namep);
+        if (std.mem.eql(u8, nm, "Maximum supported samples")) saw_max_samples = true;
+        if (std.mem.eql(u8, nm, "EAX environment selection")) saw_eax_env = true;
+    }
+    try testing.expect(saw_max_samples);
+    try testing.expect(saw_eax_env);
+    try testing.expectEqual(@as(?*anyopaque, null), next);
 
     // Sample3D object (real handle `s3`).
     const s3 = td.AIL_allocate_3D_sample_handle(drv) orelse return error.No3D;
