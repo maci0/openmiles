@@ -323,14 +323,24 @@ pub fn MilesStopSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.wi
     }) else null;
     defer if (owned) |q| openmiles.global_allocator.free(q);
     const query: ?[*:0]const u8 = if (owned) |q| q.ptr else labels;
+    // One forward compaction: survivors shift down in place (staying
+    // id-ordered, like updateInstancesAt) and the tail shrinks once.
+    // orderedRemove-in-a-loop memmoved the suffix on every match --
+    // O(removed * live) when a stop-by-label clears most of a long-lived
+    // list. Destroys run in the same forward order; the query is read
+    // only from the snapshot above, never a destroyed instance's buffer.
     var n: u64 = 0;
-    var i: usize = 0;
-    while (i < ev.g_instances.items.len) {
-        if (ev.matchFilter(ev.g_instances.items[i], query, filter)) {
-            ev.destroyInstance(ev.g_instances.orderedRemove(i));
+    var w: usize = 0;
+    for (ev.g_instances.items) |inst| {
+        if (ev.matchFilter(inst, query, filter)) {
+            ev.destroyInstance(inst);
             n += 1;
-        } else i += 1;
+        } else {
+            ev.g_instances.items[w] = inst;
+            w += 1;
+        }
     }
+    ev.g_instances.shrinkRetainingCapacity(w);
     return n;
 }
 pub fn MilesPauseSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.winapi) u64 {
