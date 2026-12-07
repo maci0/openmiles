@@ -352,6 +352,9 @@ pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque,
     // One clock reading serves the scan below: each instance is expired
     // inline as it is visited, so a game draining the walk pays one pass
     // per call in total, not one expiry sweep plus one candidate scan.
+    // Expiry here only stamps the visited instance COMPLETE; reaping stays
+    // with the poll sweeps (MilesGetEventSystemState and siblings), so the
+    // list enumeration iterates is not compacted under it.
     const now = openmiles.getMsCount64();
     // matchFilter reads filter 0 as "every status", the SDK's spelling here.
     const filter: u64 = @intCast(@as(u32, @bitCast(status)));
@@ -376,10 +379,29 @@ pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque,
     const cursor_raw = @intFromPtr(np.*);
     const after_id: u64 = if (cursor_raw == std.math.maxInt(usize) or cursor_raw == 0) 0 else cursor_raw;
     var found: ?*ev.SoundInstance = null;
-    for (ev.g_instances.items) |inst| {
+    // Resume position first: g_instances is id-ordered, so entries at or
+    // before the cursor can never match again on this walk. matchFilter
+    // (tokenize + glob per label) ran on every one of them before the skip
+    // below, so draining N instances cost N rescans of glob work -- O(N^2)
+    // on a per-frame poll. Skipping by id first makes each call scan only
+    // the unvisited suffix, one glob attempt per entry per walk.
+    var start: usize = 0;
+    if (after_id != 0) {
+        var lo: usize = 0;
+        var hi: usize = ev.g_instances.items.len;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            if (ev.g_instances.items[mid].instance_id <= after_id) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        start = lo;
+    }
+    for (ev.g_instances.items[start..]) |inst| {
         ev.expireInstanceAt(inst, now);
         if (!ev.matchFilter(inst, labels, filter)) continue;
-        if (inst.instance_id <= after_id) continue;
         found = inst;
         break;
     }
@@ -430,9 +452,19 @@ pub fn MilesEnumeratePresetPersists(system: ?*anyopaque, io_next: ?*?*anyopaque,
 pub fn MilesSetSoundStartOffset(instance: usize, offset: i32, is_ms: i32) callconv(.winapi) void {
     ev.stateLock();
     defer ev.stateUnlock();
-    for (ev.g_instances.items) |inst| {
-        if (inst.instance_id == instance) {
-            ev.setInstanceStartOffsetAt(inst, openmiles.getMsCount64(), offset, is_ms);
+    // g_instances is id-ordered, so an exact-id lookup is a binary search,
+    // not a linear scan past every older instance per call.
+    var lo: usize = 0;
+    var hi: usize = ev.g_instances.items.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        const id = ev.g_instances.items[mid].instance_id;
+        if (id < instance) {
+            lo = mid + 1;
+        } else if (id > instance) {
+            hi = mid;
+        } else {
+            ev.setInstanceStartOffsetAt(ev.g_instances.items[mid], openmiles.getMsCount64(), offset, is_ms);
             return;
         }
     }

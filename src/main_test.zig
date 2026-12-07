@@ -9639,6 +9639,37 @@ test "persist events populate PersistCount and MilesEnumeratePresetPersists" {
     api_miles_t.MilesShutdownEventSystem();
 }
 
+test "Miles enumerate resumes past the cursor after the handed-out instance is stopped" {
+    // The documented walk is enumerate-then-act: a game handles one entry,
+    // stops it through a separate call, then resumes from the cursor. The
+    // resume must name the next match past the cursor id -- not repeat the
+    // stopped entry, not skip the following one -- however the list
+    // compacted in between, and a cursor past every live id ends the walk.
+    api_miles_t.MilesShutdownEventSystem();
+    defer api_miles_t.MilesShutdownEventSystem();
+
+    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("e_a"), 0, 0, cstr2("walkA"), null, 0, 0);
+    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("e_b"), 0, 0, cstr2("walkB"), null, 0, 0);
+    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("e_c"), 0, 0, cstr2("walkB"), null, 0, 0);
+
+    var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize)); // MSS_FIRST
+    var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
+    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
+    try testing.expectEqualStrings("e_a", std.mem.span(info.UsedSound.?));
+
+    // Stop the entry just handed out, then resume from its cursor.
+    try testing.expectEqual(@as(u64, 1), api_miles_t.MilesStopSoundInstances(cstr2("walkA"), 0));
+    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
+    try testing.expectEqualStrings("e_b", std.mem.span(info.UsedSound.?));
+    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
+    try testing.expectEqualStrings("e_c", std.mem.span(info.UsedSound.?));
+    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
+
+    // A cursor past every live id ends the walk.
+    nx = @ptrFromInt(std.math.maxInt(usize) - 1);
+    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
+}
+
 test "Miles sound instances filter by label query" {
     api_miles_t.MilesShutdownEventSystem();
     // Two start-sound instances with different labels.
