@@ -603,7 +603,7 @@ pub fn AIL_digital_latency(driver_opt: ?*DigitalDriver) callconv(.winapi) u32 {
 pub fn AIL_digital_configuration(driver_opt: ?*DigitalDriver, rate: ?*i32, format: ?*i32, string: ?[*]u8) callconv(.winapi) void {
     const driver = driver_opt orelse return;
     if (rate) |p| p.* = @intCast(driver.getSampleRate());
-    if (format) |p| p.* = if (driver.getChannels() >= 2) 3 else 1; // 16-bit: 1=mono,3=stereo
+    if (format) |p| p.* = @intCast(@as(u32, @backingInt(if (driver.getChannels() >= 2) openmiles.DigFormat.stereo_16 else openmiles.DigFormat.mono_16)));
     if (string) |buf| {
         // The SDK call carries no buffer size, so the write is unbounded.
         const name = "OpenMiles (miniaudio)";
@@ -893,8 +893,8 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
         if (pts > max_points) max_points = pts;
     }
 
-    const dest_chan: usize = if ((dest_format & 2) != 0) 2 else 1; // DIG_F_STEREO_MASK
-    const dest_bps: usize = if ((dest_format & 1) != 0) 2 else 1; // DIG_F_16BITS_MASK
+    const dest_chan: usize = if ((dest_format & openmiles.dig_f_stereo_mask) != 0) 2 else 1;
+    const dest_bps: usize = if ((dest_format & openmiles.dig_f_16bits_mask) != 0) 2 else 1;
     const dps = dest_chan * dest_bps;
     var dest_points: usize = @as(usize, @intCast(dest_size)) / dps;
     if (max_points < dest_points) dest_points = @intCast(max_points);
@@ -1000,8 +1000,8 @@ pub fn AIL_size_processed_digital_audio(dest_rate: u32, dest_format: u32, num_sr
         points = points *| dest_rate / src_rate;
         if (points > max_points) max_points = points;
     }
-    // dest point size = (stereo?2:1) * (16-bit?2:1); DIG_F bit0=16BITS, bit1=STEREO.
-    const dest_point_size: u64 = (if ((dest_format & 2) != 0) @as(u64, 2) else 1) * (if ((dest_format & 1) != 0) @as(u64, 2) else 1);
+    // dest point size = (stereo?2:1) * (16-bit?2:1) -- DIG_F_16BITS_MASK / DIG_F_STEREO_MASK.
+    const dest_point_size: u64 = (if ((dest_format & openmiles.dig_f_stereo_mask) != 0) @as(u64, 2) else 1) * (if ((dest_format & openmiles.dig_f_16bits_mask) != 0) @as(u64, 2) else 1);
     return @intCast(@min(dest_point_size *| max_points +| 256, std.math.maxInt(i32))); // +256 slop (SDK)
 }
 pub fn AIL_ms_count() callconv(.winapi) u32 {
@@ -1073,12 +1073,12 @@ pub fn AIL_WAV_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32, r
         // channel cap saturates both fields into a header no decoder agrees with.
         // Hold the count to the range the writer can actually represent, with the
         // same one-channel floor the stereo arm uses.
-        const raw: u16 = if (openmiles.mss_version >= 80 and (format & 16) != 0)
+        const raw: u16 = if (openmiles.mss_version >= 80 and (format & @as(i32, @bitCast(openmiles.dig_f_multichannel_mask))) != 0)
             @intCast(@as(u32, @bitCast(format)) >> 16)
-        else if (format & 2 != 0) 2 else 1;
+        else if (format & @as(i32, @bitCast(openmiles.dig_f_stereo_mask)) != 0) 2 else 1;
         break :blk std.math.clamp(raw, 1, max_wav_channels);
     };
-    const bits: u16 = if (format & 1 != 0) 16 else 8;
+    const bits: u16 = if (format & @as(i32, @bitCast(openmiles.dig_f_16bits_mask)) != 0) 16 else 8;
     const pcm_data: []const u8 = @as([*]const u8, @ptrCast(@alignCast(data)))[0..len];
     const wav = openmiles.buildWavFromPcm(openmiles.global_allocator, pcm_data, channels, @intCast(rate), bits) catch |err| {
         log("Error: {any}\n", .{err});

@@ -106,16 +106,35 @@ typedef void* HREDBOOK;
 #define SMP_DONE                 2
 #define SMP_PLAYING              4
 #define SMP_STOPPED              8
+#define SMP_PLAYINGBUTRELEASED   16
 
 #define SEQ_FREE                 1
 #define SEQ_DONE                 2
 #define SEQ_PLAYING              4
 #define SEQ_STOPPED              8
+#define SEQ_PLAYINGBUTRELEASED   16
 
 #define DIG_F_MONO_8             0
 #define DIG_F_MONO_16            1
 #define DIG_F_STEREO_8           2
 #define DIG_F_STEREO_16          3
+/* The bits of a DIG_F_* format word: bit 0 is 16-bit, bit 1 is stereo, so
+ * DIG_F_MONO_16 == DIG_F_16BITS_MASK and DIG_F_STEREO_16 == both masks.
+ * Bit 16 changed meaning at 8.0: before it marked DIG_F_USING_ASI, from 8.0
+ * it is DIG_F_MULTICHANNEL_MASK with the channel count in the high 16 bits. */
+#define DIG_F_16BITS_MASK        1
+#define DIG_F_STEREO_MASK        2
+#if MSS_AT_LEAST(80)
+#define DIG_F_MULTICHANNEL_MASK  16
+#else
+#define DIG_F_USING_ASI          16
+#endif
+
+/* AIL_quick_status's own QSTAT_* codes, not the SMP_* bitmask above: a
+ * loaded-never-played sample is QSTAT_LOADED here and SMP_DONE there. */
+#define QSTAT_DONE               1
+#define QSTAT_LOADED             2
+#define QSTAT_PLAYING            3
 
 /* AIL_file_type / AIL_file_type_named return one of these, the numbering MSS
  * 3.x-9.x gives its AILFILETYPE_* constants. Naming the result beats comparing
@@ -963,7 +982,7 @@ void        MSS_CALLBACK AIL_stop_all_timers(void);
 /* The one-call entry point: AIL_quick_startup opens the drivers the two flags
  * ask for, AIL_quick_load takes a path or an image, and AIL_quick_play starts
  * it. A load that fails answers NULL with the reason in AIL_last_error.
- * AIL_quick_unload frees the handle; AIL_quick_status reports the SMP_*
+ * AIL_quick_unload frees the handle; AIL_quick_status reports the QSTAT_*
  * constants. Every call takes NULL as a no-op. */
 #if MSS_BEFORE(71)
 void        MSS_CALLBACK AIL_quick_startup(S32 use_digital, S32 use_MIDI, U32 output_rate, S32 output_bits, S32 output_channels);

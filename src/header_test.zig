@@ -201,3 +201,34 @@ test "MSS_BUFFER_HEAD is the -1 AIL_load_sample_buffer resolves a ring head from
     // literal -1 out of the argument, so a sign change in either shows up here.
     try testing.expectEqual(@as(i32, -1), headerDefine("MSS_BUFFER_HEAD").?);
 }
+
+test "mss.h status/format constants match the engine enums" {
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.SampleStatus.free)))), headerDefine("SMP_FREE").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.SampleStatus.done)))), headerDefine("SMP_DONE").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.SampleStatus.playing)))), headerDefine("SMP_PLAYING").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.SampleStatus.stopped)))), headerDefine("SMP_STOPPED").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.SampleStatus.playing_but_released)))), headerDefine("SMP_PLAYINGBUTRELEASED").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.MidiStatus.free)))), headerDefine("SEQ_FREE").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.MidiStatus.done)))), headerDefine("SEQ_DONE").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.MidiStatus.playing)))), headerDefine("SEQ_PLAYING").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.MidiStatus.stopped)))), headerDefine("SEQ_STOPPED").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.MidiStatus.playing_but_released)))), headerDefine("SEQ_PLAYINGBUTRELEASED").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.RedbookStatus.stopped)))), headerDefine("REDBOOK_STOPPED").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.RedbookStatus.playing)))), headerDefine("REDBOOK_PLAYING").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.RedbookStatus.paused)))), headerDefine("REDBOOK_PAUSED").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, openmiles.redbook_status_error))), headerDefine("REDBOOK_ERROR").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.DigFormat.mono_8)))), headerDefine("DIG_F_MONO_8").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.DigFormat.mono_16)))), headerDefine("DIG_F_MONO_16").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.DigFormat.stereo_8)))), headerDefine("DIG_F_STEREO_8").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.DigFormat.stereo_16)))), headerDefine("DIG_F_STEREO_16").?);
+    try testing.expectEqual(@as(i32, @intCast(openmiles.dig_f_16bits_mask)), headerDefine("DIG_F_16BITS_MASK").?);
+    try testing.expectEqual(@as(i32, @intCast(openmiles.dig_f_stereo_mask)), headerDefine("DIG_F_STEREO_MASK").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.QuickStatus.done)))), headerDefine("QSTAT_DONE").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.QuickStatus.loaded)))), headerDefine("QSTAT_LOADED").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.QuickStatus.playing)))), headerDefine("QSTAT_PLAYING").?);
+    if (openmiles.mss_version >= 80) {
+        try testing.expectEqual(@as(i32, @intCast(openmiles.dig_f_multichannel_mask)), headerDefine("DIG_F_MULTICHANNEL_MASK").?);
+    } else {
+        try testing.expectEqual(@as(i32, @intCast(openmiles.dig_f_using_asi_mask)), headerDefine("DIG_F_USING_ASI").?);
+    }
+}

@@ -530,6 +530,32 @@ pub const SampleStatus = enum(u32) {
     playing_but_released = 16, // SMP_PLAYINGBUTRELEASED
 };
 
+/// DIG_F_* format codes (mss.h): the low bits of a format word name the raw
+/// PCM layout, the masks above 3 are the flags a caller ORs into the same
+/// word. One place names them all, so a second spelling of a bit cannot drift
+/// from the first: `multi_channel` (16) packs the channel count in the high
+/// 16 bits (8.0+ only; pre-8.0 bit 16 meant `using_asi`).
+pub const DigFormat = enum(u32) {
+    mono_8 = 0, // DIG_F_MONO_8
+    mono_16 = 1, // DIG_F_MONO_16
+    stereo_8 = 2, // DIG_F_STEREO_8
+    stereo_16 = 3, // DIG_F_STEREO_16
+    _,
+};
+
+pub const dig_f_16bits_mask: u32 = 1; // DIG_F_16BITS_MASK
+pub const dig_f_stereo_mask: u32 = 2; // DIG_F_STEREO_MASK
+pub const dig_f_using_asi_mask: u32 = 16; // DIG_F_USING_ASI (pre-8.0)
+pub const dig_f_multichannel_mask: u32 = 16; // DIG_F_MULTICHANNEL_MASK (8.0+)
+
+/// QSTAT_* codes AIL_quick_status reports (its own enum, not SMP_*).
+pub const QuickStatus = enum(u32) {
+    done = 1, // QSTAT_DONE
+    loaded = 2, // QSTAT_LOADED
+    playing = 3, // QSTAT_PLAYING
+    _,
+};
+
 /// Deepest system-state stack AIL_system_state_level can report: the depth
 /// crosses into the API's u8 at the 256th level. The stack is capped here and
 /// its capacity reserved at init so a push inside the cap cannot fail to grow.
@@ -1639,8 +1665,8 @@ pub const Sample = struct {
     /// DIG_F_MONO_8=0, DIG_F_MONO_16=1, DIG_F_STEREO_8=2, DIG_F_STEREO_16=3
     pub fn setType(self: *Sample, format: u32, flags: u32) void {
         _ = flags;
-        const channels: u16 = if (format == 0 or format == 1) 1 else 2;
-        const bits: u16 = if (format == 0 or format == 2) 8 else 16;
+        const channels: u16 = if ((format & dig_f_stereo_mask) == 0) 1 else 2;
+        const bits: u16 = if ((format & dig_f_16bits_mask) == 0) 8 else 16;
         self.pcm_format = .{ .channels = channels, .bits = bits };
     }
 

@@ -159,11 +159,12 @@ pub fn AIL_quick_status(s_opt: ?*Sample) callconv(.winapi) i32 {
     // A loaded-but-never-played sample is SMP_DONE at the sample level, but the
     // Quick API reports it as QSTAT_LOADED; only after it has actually played and
     // finished is it QSTAT_DONE.
-    return switch (s.status()) {
-        .playing, .playing_but_released => 3, // QSTAT_PLAYING
-        .done => if (s.has_played) 1 else 2, // QSTAT_DONE (finished) vs QSTAT_LOADED (never played)
-        .free, .stopped => 2, // QSTAT_LOADED (loaded, ready to (re)play)
+    const st: i32 = switch (s.status()) {
+        .playing, .playing_but_released => @backingInt(openmiles.QuickStatus.playing),
+        .done => if (s.has_played) @backingInt(openmiles.QuickStatus.done) else @backingInt(openmiles.QuickStatus.loaded),
+        .free, .stopped => @backingInt(openmiles.QuickStatus.loaded),
     };
+    return st;
 }
 // v3 through 6.1: S32 volume/extravol on the legacy 0..127 scale.
 pub fn AIL_quick_set_volume(s_opt: ?*Sample, volume: i32, extravol: i32) callconv(.winapi) void {
