@@ -34,6 +34,14 @@ pub const STATUS_COMPLETE: i32 = 0x4;
 /// game legitimately enumerates.
 pub const max_tracked_instances: usize = 4096;
 
+/// Hard bound on distinct variable names one event system holds. A variable
+/// name is game-supplied and never removed except at shutdown, so an
+/// unbounded table grows one owned key (plus a hash entry) per distinct
+/// name for the life of the process. Real event scripts declare tens of
+/// variables; past the cap a new name is refused and logged, while updates
+/// to names already stored keep working.
+pub const max_vars_per_system: usize = 4096;
+
 // One tracked sound instance. The miniaudio mixer is not wired to the event VM
 // yet, so instances are tracked and progressed by the sound's bank duration
 // rather than by actual playback — enough for game logic that gates on whether a
@@ -696,6 +704,11 @@ pub fn setVar(sys: *EventSystem, name: [*:0]const u8, is_float: bool, ival: i32,
         slot.* = value;
         return;
     }
+    if (sys.vars.count() >= max_vars_per_system) {
+        root.log("MilesEvents: variable table holds {d} names (the ceiling); refusing new variable '{s}'\n", .{ sys.vars.count(), name });
+        root.setLastErrorFmt("MilesEvents: variable table holds {d} names (the ceiling); variable '{s}' is not set", .{ sys.vars.count(), name });
+        return;
+    }
     // Not a name already in the table (the case-blind probe above would have
     // found it), so the key is a copy the table owns. A new name past the
     // cap is refused the same way an allocation failure is; updating a
@@ -785,16 +798,50 @@ test "event variables stay bounded past their cap" {
     defer freeSystem(sys);
     var buf: [25:0]u8 = @splat(0);
     var i: usize = 0;
-    while (i < max_event_variables + 4) : (i += 1) {
+    // setVar refuses new names past max_vars_per_system first, so that
+    // bound is the effective cap of the table.
+    while (i < max_vars_per_system + 4) : (i += 1) {
         _ = try std.fmt.bufPrint(&buf, "capvar{d}", .{i});
         setVar(sys, &buf, false, 1, 0);
     }
-    try testing.expectEqual(max_event_variables, sys.vars.count());
+    try testing.expectEqual(max_vars_per_system, sys.vars.count());
     setVar(sys, "capvar0", false, 7, 0);
     var probe: NameKey = undefined;
     probe.init("capvar0");
     defer probe.deinit();
     try testing.expectEqual(@as(i32, 7), sys.vars.get(probe.key).?.i);
+}
+
+test "setVar refuses new names past max_vars_per_system but updates stored ones" {
+    const saved = root.global_allocator;
+    root.global_allocator = testing.allocator;
+    defer root.global_allocator = saved;
+    const sys = try testing.allocator.create(EventSystem);
+    sys.* = .{};
+    defer freeSystem(sys);
+    // getVar resolves contexts through the g_root chain.
+    const saved_root = g_root;
+    defer g_root = saved_root;
+    g_root = sys;
+
+    var name_buf: [32]u8 = undefined;
+    var i: usize = 0;
+    while (i < max_vars_per_system) : (i += 1) {
+        const name = try std.fmt.bufPrintSentinel(&name_buf, "v{d}", .{i}, 0);
+        setVar(sys, name, false, @intCast(i), 0);
+    }
+    try testing.expectEqual(@as(usize, max_vars_per_system), sys.vars.count());
+
+    // A new name past the cap is refused, not stored.
+    setVar(sys, "overflow", false, 1, 0);
+    try testing.expectEqual(@as(usize, max_vars_per_system), sys.vars.count());
+    var out: i32 = 0;
+    try testing.expectEqual(@as(i32, 0), getVar(@intFromPtr(sys), "overflow", false, &out));
+
+    // An update to a stored name still lands at the cap.
+    setVar(sys, "V0", false, 99, 0);
+    try testing.expectEqual(@as(i32, 1), getVar(@intFromPtr(sys), "v0", false, &out));
+    try testing.expectEqual(@as(i32, 99), out);
 }
 
 test "glob: a retry after '*' restarts on a character boundary" {

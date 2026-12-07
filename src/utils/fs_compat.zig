@@ -239,6 +239,11 @@ pub fn writeLength(path: []const u8, len: usize) usize {
 pub fn writeAll(io: std.Io, file: std.Io.File, path: []const u8, bytes: []const u8) !usize {
     const len = writeLength(path, bytes.len);
     try file.writeStreamingAll(io, bytes[0..len]);
+    // Sync before reporting the bytes stored: `close` is void in Zig 0.17, so a
+    // failed flush at close would otherwise read as a successful write. The
+    // whole-file writers (AIL_file_write, WAV, temp ASI image) report through
+    // this return, so a sync failure here is the durability signal they need.
+    try file.sync(io);
     return len;
 }
 
@@ -350,6 +355,20 @@ pub fn dupeResolvedPathZ(allocator: std.mem.Allocator, path: []const u8) ![:0]u8
 }
 
 const testing = std.testing;
+
+test "writeAll stores the bytes and syncs before reporting" {
+    defer fault = null;
+    fault = null;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const f = try tmp.dir.createFile(io, "synced.bin", .{});
+    defer f.close(io);
+    try testing.expectEqual(@as(usize, 5), try writeAll(io, f, "synced.bin", "hello"));
+    const back = try tmp.dir.readFileAlloc(io, "synced.bin", testing.allocator, .unlimited);
+    defer testing.allocator.free(back);
+    try testing.expectEqualSlices(u8, "hello", back);
+}
 
 test "readLength and writeLength without a fault return the length unchanged" {
     defer fault = null;

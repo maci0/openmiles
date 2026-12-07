@@ -192,12 +192,16 @@ pub const MidiDriver = struct {
     /// thread spinning. The bank is then closed by whichever swap or teardown
     /// next finds the render threads idle.
     fn closeWhenIdle(self: *MidiDriver, candidate: ?*tsf.tsf) void {
+        // A bank whose queue append fails stays in this call's hands instead
+        // of being dropped: the drain below closes it when the readers go
+        // idle, so one allocation failure does not strand it forever.
+        var stranded: ?*tsf.tsf = null;
         if (candidate) |sf| {
             self.soundfont_mutex.lockUncancelable(io);
             defer self.soundfont_mutex.unlock(io);
             self.pending_closes.append(self.allocator, sf) catch |err| {
-                log("MidiDriver: cannot queue a displaced bank for a later close ({any}); it is never closed\n", .{err});
-                return;
+                log("MidiDriver: cannot queue a displaced bank for a later close ({any}); it is closed by this call once readers go idle\n", .{err});
+                stranded = sf;
             };
         }
 
@@ -214,16 +218,36 @@ pub const MidiDriver = struct {
 
         if (!self.waitForIdleReaders()) {
             self.soundfont_mutex.lockUncancelable(io);
+            // A bank whose requeue append fails has no later swap owed a
+            // close, and `to_close`'s backing is freed on return, so leaving
+            // it only there strands it. Collect those banks and close them
+            // after the unlock, outside the lock like the success path:
+            // still a close under a possibly-live render, the same trade
+            // deinit makes for banks still pending at teardown, but never
+            // with soundfont_mutex held.
+            var orphaned: std.ArrayListUnmanaged(*tsf.tsf) = .empty;
+            defer orphaned.deinit(self.allocator);
             for (to_close.items) |sf| {
                 self.pending_closes.append(self.allocator, sf) catch |err| {
-                    log("MidiDriver: cannot requeue a displaced bank for a later close ({any}); it is never closed\n", .{err});
+                    log("MidiDriver: cannot requeue a displaced bank for a later close ({any}); it is closed now rather than stranded\n", .{err});
+                    orphaned.append(self.allocator, sf) catch {};
+                };
+            }
+            var stranded_to_close: ?*tsf.tsf = null;
+            if (stranded) |sf| {
+                self.pending_closes.append(self.allocator, sf) catch {
+                    log("MidiDriver: cannot requeue a displaced bank for a later close; it is closed now rather than stranded\n", .{});
+                    stranded_to_close = sf;
                 };
             }
             const kept = self.pending_closes.items.len;
             self.soundfont_mutex.unlock(io);
+            if (stranded_to_close) |sf| tsf.tsf_close(sf);
+            for (orphaned.items) |sf| tsf.tsf_close(sf);
             log("MidiDriver: a render still holds a displaced bank after {d} ms; {d} bank(s) stay pending until the next swap\n", .{ swap_wait_budget_ms, kept });
             return;
         }
+        if (stranded) |sf| tsf.tsf_close(sf);
         for (to_close.items) |sf| tsf.tsf_close(sf);
     }
 
