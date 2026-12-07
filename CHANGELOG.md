@@ -45,6 +45,19 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.14] - 2026-12-07
+
+### Fixed
+
+- Post-cut performance work since 0.10.13: the quadratic
+  sound-instance reap on event creation and the per-load soundfont
+  image rehash are removed (one-pass excess eviction in
+  `src/engine/miles_events.zig`; pointer+length soundfont identity
+  with `forgetSoundfontImage` covering the freed-buffer alias in
+  `src/engine/midi.zig`). The gate main-guard dedupe
+  (`scripts/gate_common.py`) and the threat-model re-anchor that
+  follow it carry no exported behaviour change.
+
 ## [0.10.13] - 2026-12-07
 
 ### Fixed
@@ -1998,7 +2011,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.13...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.14...HEAD
+[0.10.14]: https://github.com/maci0/openmiles/compare/v0.10.13...v0.10.14
 [0.10.13]: https://github.com/maci0/openmiles/compare/v0.10.12...v0.10.13
 [0.10.12]: https://github.com/maci0/openmiles/compare/v0.10.11...v0.10.12
 [0.10.11]: https://github.com/maci0/openmiles/compare/v0.10.10...v0.10.11

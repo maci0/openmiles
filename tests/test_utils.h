@@ -21,7 +21,7 @@
  * that did not go through build.zig, and `make check-release-version`
  * holds the release version itself against the copy build.zig injects. */
 #ifndef TEST_VERSION
-#define TEST_VERSION "0.10.13"
+#define TEST_VERSION "0.10.14"
 #endif
 
 /* Every harness in this directory answers its command line the same way, so

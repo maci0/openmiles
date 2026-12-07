@@ -24,7 +24,6 @@ extern fn openmiles_tml_get_pitch_bend(m: *tsf.tml_message) u16;
 /// every load and repeat-load cost O(image) SHA-256 for an identity the
 /// pointer+length pair already claims, and forgetSoundfontImage covers the
 /// freed-buffer alias case.)
-
 /// Wall-clock nanoseconds, for a deadline that has to expire on its own.
 fn platformNowNs() i64 {
     return @intCast(std.Io.Timestamp.now(io, .awake).nanoseconds);
