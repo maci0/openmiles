@@ -23,6 +23,16 @@
 #   * AIL_open_stream reads a RIFF file at an open handle's position
 #     (Windows) (src/main_test.zig) - skips unless the test target OS is
 #     Windows. On the Windows CI leg it runs; elsewhere it is named here.
+#   * preference defaults cover the 3.x..8.x Pref values
+#     (src/main_test.zig) - skips when mss_version >= 90. The default
+#     build pins mss-version 9 (packed 90), so it skips in every
+#     default-config gate run; the version-aware sweep above it covers
+#     the 9.x table.
+#   * AIL_set_sample_info channel_mask round-trips via channel_count
+#     (src/main_test.zig) - skips when AILSOUNDINFO has no channel_mask
+#     field (mss_version < 80). The default build (9) has the field, so
+#     this note is not printed for it; named here so the gate in
+#     scripts/check_test_skips.py accounts for the site.
 #   * In src/utils/dynlib.zig the engine test binary skips:
 #       - "a program header table whose end overflows u64 is rejected"
 #         when phoff is narrower than 64 bits (a 32-bit test target);
@@ -103,6 +113,7 @@ fi
 echo "note: 'Miles 6 sample volume is linear: 64 is -6 dB, 32 is -12 dB (6.0i, measured)' skipped: mss_version >= 65 in the default build (runs only with -Dmss-version=6.0 or 6.1)"
 printf '%s\n' "note: 'Miles 6 master volume combines with a sample's in integers (6.0i, measured)' skipped: mss_version >= 65 in the default build (runs only with -Dmss-version=6.0 or 6.1)"
 echo "note: 'Miles 6 pan: the far side is its distance from the edge over 64.5 (6.0i, measured)' skipped: mss_version >= 65 in the default build (runs only with -Dmss-version=6.0 or 6.1)"
+printf '%s\n' "note: 'preference defaults cover the 3.x..8.x Pref values' skipped: mss_version >= 90 in the default build (runs only with -Dmss-version below 9)"
 
 host_os=$(uname -s 2>/dev/null || echo unknown)
 # Git Bash / MSYS2 / Cygwin on Windows report MINGW*, MSYS* or CYGWIN*.

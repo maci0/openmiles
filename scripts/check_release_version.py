@@ -261,9 +261,7 @@ def _git(*args: str) -> str | None:
 
 
 def post_cut_problems(version: str) -> list[str]:
-    cut = _git(
-        "log", "--reverse", "--format=%H", "-S", f"## [{version}]", "--", "CHANGELOG.md"
-    )
+    cut = _git("log", "--reverse", "--format=%H", "-S", f"## [{version}]", "--", "CHANGELOG.md")
     if not cut:
         return []  # section uncommitted or no history: nothing past a cut yet
     cut = cut.splitlines()[0]

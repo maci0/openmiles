@@ -244,6 +244,15 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
 
+      - name: Compile every harness
+        if: matrix.os == 'ubuntu-24.04'
+        # `make check` ends with this: `zig build harnesses` compile-checks
+        # the four C harnesses the `harnesses` step above never builds (it
+        # installs and runs native_rib_test only). Without it a broken C
+        # harness surfaces on Windows, by hand, rather than here, and a
+        # local `make check` failure would have no CI equivalent.
+        run: zig build harnesses
+
       - name: Upload Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:

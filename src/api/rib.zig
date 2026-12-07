@@ -268,8 +268,7 @@ fn configuredTempDir(dir: []const u8, buf: []u8) ?[]const u8 {
     const anchored = if (builtin.os.tag == .windows) blk: {
         const kind = std.fs.path.getWin32PathType(u8, dir);
         break :blk kind == .drive_absolute or kind == .unc_absolute;
-    } else
-        std.fs.path.isAbsolute(dir);
+    } else std.fs.path.isAbsolute(dir);
     if (!anchored) {
         reportTempDir("TMPDIR", "is not an absolute path");
         return null;
