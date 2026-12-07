@@ -1011,7 +1011,7 @@ const speaker_mod = openmiles.speaker;
 const SPK_MAX_INDEX = speaker_mod.SPK_MAX_INDEX;
 const SPK_X = speaker_mod.SPK_X;
 fn speakerRow(s: *Sample) *const [SPK_MAX_INDEX + 1]i8 {
-    const logical = @min(@as(usize, ma.ma_engine_get_channels(&s.driver.engine)), speaker_mod.max_logical_channels);
+    const logical = @min(@as(usize, s.driver.getChannels()), speaker_mod.max_logical_channels);
     return &speaker_mod.output_speaker_index[logical];
 }
 pub fn AIL_set_sample_speaker_scale_factors(s_opt: ?*Sample, dest_speaker_indexes: ?[*]const i32, levels: ?[*]const f32, n_levels: i32) callconv(.winapi) void {

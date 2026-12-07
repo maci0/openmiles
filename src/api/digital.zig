@@ -582,8 +582,10 @@ pub fn AIL_digital_CPU_percent(driver_opt: ?*DigitalDriver) callconv(.winapi) i3
     // sufficient for games that throttle sound spawning based on this value.
     // SDK returns S32 (integer percent in EAX), not F32.
     // The nominal budget is the cap: past 32 the percent is 100 either way, so
-    // the count need not resolve the tail of two long handle lists.
-    const active: f32 = @floatFromInt(driver.getActiveSampleCount(32) + driver.get3DActiveSampleCount(32));
+    // the count need not resolve the tail of two long handle lists. One
+    // combined cap: 32 playing 2D samples already saturate the budget, and
+    // walking the 3D list after that could only repeat the capped answer.
+    const active: f32 = @floatFromInt(driver.getActiveSampleCountCombined(32));
     const nominal_budget: f32 = 32.0;
     const pct = (active / nominal_budget) * 100.0;
     return @intFromFloat(@min(pct, 100.0));

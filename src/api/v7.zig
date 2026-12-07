@@ -480,7 +480,7 @@ pub fn AIL_find_filter(name: [*:0]const u8, ret: ?*?*openmiles.Provider) callcon
 // AIL_digital_CPU_percent scales. With no driver opened there is no load.
 pub fn AIL_background_CPU_percent() callconv(.winapi) i32 {
     const driver = openmiles.lastDigitalDriver() orelse return 0;
-    const active: f32 = @floatFromInt(driver.getActiveSampleCount(32) + driver.get3DActiveSampleCount(32));
+    const active: f32 = @floatFromInt(driver.getActiveSampleCountCombined(32));
     const pct = (active / 32.0) * 100.0;
     return @intFromFloat(@min(pct, 100.0));
 }
@@ -548,9 +548,12 @@ fn defaultChannelLevel(s: *Sample, dest: usize, src: usize) f32 {
     return if (src == 0 and dest < 2) 1.0 else 0.0;
 }
 // Logical output channels of an engine, capped at the width of the routing
-// tables. A sample routes through its own driver's engine.
-fn logicalChannels(engine: *ma.ma_engine) usize {
-    return @min(@as(usize, ma.ma_engine_get_channels(engine)), max_logical_channels);
+// tables. A sample routes through its own driver's engine. The driver's
+// channel count is captured once at init (see DigitalDriver.engine_channels):
+// the engine's count cannot change for its life, and re-reading it through
+// miniaudio per call only repeated the same pointer chase.
+fn logicalChannels(driver: *DigitalDriver) usize {
+    return @min(@as(usize, driver.getChannels()), max_logical_channels);
 }
 pub fn AIL_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, dst: ?*const anyopaque, levels: ?*f32, n_levels: i32) callconv(.winapi) void {
     const s = s_opt orelse return;
@@ -558,7 +561,7 @@ pub fn AIL_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, dst: ?
     const dst_idx: [*]const i32 = @ptrCast(@alignCast(dst orelse return));
     const lv: [*]f32 = @ptrCast(@alignCast(levels orelse return));
     if (n_levels <= 0) return;
-    const row = speaker.output_speaker_index[logicalChannels(&s.driver.engine)];
+    const row = speaker.output_speaker_index[logicalChannels(s.driver)];
     var i: usize = 0;
     while (i < @as(usize, @intCast(n_levels))) : (i += 1) {
         const sc = srcChanOf(s, src_idx[i]);
@@ -590,7 +593,7 @@ pub fn AIL_set_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, ds
         };
         s.user_channel_levels_set = true;
     }
-    const row = speaker.output_speaker_index[logicalChannels(&s.driver.engine)];
+    const row = speaker.output_speaker_index[logicalChannels(s.driver)];
     var i: usize = 0;
     while (i < @as(usize, @intCast(n_levels))) : (i += 1) {
         const sc = srcChanOf(s, src_idx[i]);
@@ -687,7 +690,7 @@ pub fn AIL_speaker_reverb_levels(dig_opt: ?*DigitalDriver, wet_array: ?*?*f32, d
     // SDK (wavefile.cpp): hand back pointers to the driver's per-speaker wet/dry
     // reverb response arrays and the speaker order, returning the channel count.
     const d = dig_opt orelse return 0;
-    const logical = logicalChannels(&d.engine);
+    const logical = logicalChannels(d);
     if (logical == 0) return 0;
     if (speaker_index_array) |p| p.* = @ptrCast(&speaker.output_speaker_order[logical][0]);
     if (wet_array) |p| p.* = &g_speaker_wet_reverb[0];
@@ -699,7 +702,7 @@ pub fn AIL_set_speaker_reverb_levels(dig_opt: ?*DigitalDriver, wet_array: ?*cons
     // that response to 1.0; a null speaker array returns after resetting; else
     // store per-speaker levels at the mapped driver channel.
     const d = dig_opt orelse return;
-    const logical = logicalChannels(&d.engine);
+    const logical = logicalChannels(d);
     if (logical == 0) return;
     if (wet_array == null or speaker_index_array == null) {
         for (0..logical) |i| g_speaker_wet_reverb[i] = 1.0;
@@ -963,7 +966,7 @@ fn v7ChannelMatrix(buf: *[max_logical_channels]i32, n: usize) [*]const i32 {
 pub fn AIL_sample_channel_levels_v7(s_opt: ?*Sample, levels: ?*f32) callconv(.winapi) void {
     const s = s_opt orelse return;
     const lv = levels orelse return;
-    const n = logicalChannels(&s.driver.engine);
+    const n = logicalChannels(s.driver);
     var ids: [max_logical_channels]i32 = undefined;
     const idx = v7ChannelMatrix(&ids, n);
     AIL_sample_channel_levels(s, idx, idx, lv, @intCast(n));
@@ -971,7 +974,7 @@ pub fn AIL_sample_channel_levels_v7(s_opt: ?*Sample, levels: ?*f32) callconv(.wi
 pub fn AIL_set_sample_channel_levels_v7(s_opt: ?*Sample, levels: ?*const f32, n_levels: i32) callconv(.winapi) void {
     const s = s_opt orelse return;
     const lv = levels orelse return AIL_set_sample_channel_levels(s, null, null, null, n_levels);
-    const n: usize = @min(@as(usize, @intCast(@max(n_levels, 0))), logicalChannels(&s.driver.engine));
+    const n: usize = @min(@as(usize, @intCast(@max(n_levels, 0))), logicalChannels(s.driver));
     if (n == 0) return;
     var ids: [max_logical_channels]i32 = undefined;
     const idx = v7ChannelMatrix(&ids, n);
@@ -981,7 +984,7 @@ pub fn AIL_set_sample_channel_levels_v7(s_opt: ?*Sample, levels: ?*const f32, n_
 // its arrays are already in driver-channel order; forward the driver row.
 pub fn AIL_set_speaker_reverb_levels_v7(dig_opt: ?*DigitalDriver, wet_array: ?*f32, dry_array: ?*f32, n_levels: i32) callconv(.winapi) void {
     const d = dig_opt orelse return;
-    const logical = logicalChannels(&d.engine);
+    const logical = logicalChannels(d);
     if (logical == 0) return;
     AIL_set_speaker_reverb_levels(dig_opt, wet_array, dry_array, @ptrCast(&speaker.output_speaker_order[logical][0]), n_levels);
 }

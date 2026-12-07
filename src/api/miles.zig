@@ -260,15 +260,22 @@ pub fn MilesCompleteEventQueueProcessing() callconv(.winapi) i32 {
     // replaced walked the whole list first and the removal walk walked it again,
     // so a game that completes its event queue every frame paid two passes over
     // every live instance and two reads of the clock to reap them.
+    // Survivors compact in place behind the write cursor (which never passes
+    // the read cursor) instead of orderedRemove memmoving the tail on every
+    // reap when a whole queue completes at once; the relative order of the
+    // survivors, which the id-ordered enumerate walk reads, is unchanged.
     const now = openmiles.getMsCount64();
-    var i: usize = 0;
-    while (i < ev.g_instances.items.len) {
-        const inst = ev.g_instances.items[i];
+    var w: usize = 0;
+    for (ev.g_instances.items) |inst| {
         ev.expireInstanceAt(inst, now);
         if (inst.status == ev.STATUS_COMPLETE) {
-            ev.destroyInstance(ev.g_instances.orderedRemove(i));
-        } else i += 1;
+            ev.destroyInstance(inst);
+            continue;
+        }
+        ev.g_instances.items[w] = inst;
+        w += 1;
     }
+    ev.g_instances.shrinkRetainingCapacity(w);
     return 0;
 }
 pub fn MilesClearEventQueue() callconv(.winapi) void {

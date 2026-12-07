@@ -704,7 +704,10 @@ pub const MidiDriver = struct {
     /// keep the last rate that can actually time anything.
     fn adoptOutputRate(self: *MidiDriver) void {
         if (root.lastDigitalDriver()) |dig| {
-            const rate = ma.ma_engine_get_sample_rate(&dig.engine);
+            // The digital driver caches its engine rate at init (see
+            // DigitalDriver.engine_sample_rate); reading it back here is
+            // the same value miniaudio would recompute through the device.
+            const rate = dig.getSampleRate();
             if (rate > 0) self.sample_rate = rate;
         }
     }

@@ -2680,6 +2680,31 @@ test "DigitalDriver get3DActiveSampleCount" {
     try testing.expectEqual(@as(u32, 0), driver.get3DActiveSampleCount(std.math.maxInt(u32)));
 }
 
+test "combined active count saturates once across both lists" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const wav = try zeroWav(allocator);
+    defer allocator.free(wav);
+    const s2d = try openmiles.Sample.init(driver);
+    defer s2d.deinit();
+    const s3d = try openmiles.Sample3D.init(driver);
+    defer s3d.deinit();
+    try s2d.loadFromMemory(wav, true);
+    try s3d.loadFromMemory(wav, true);
+    s2d.start();
+    s3d.start();
+    // Below the cap the combined count is the sum of the two lists; at the
+    // cap it saturates without resolving either tail -- the CPU-percent
+    // polls scale this sum by 32 and clamp at 100, so a saturated 32 must
+    // read exactly 100 there and never more.
+    try testing.expectEqual(@as(u32, 2), driver.getActiveSampleCountCombined(std.math.maxInt(u32)));
+    try testing.expectEqual(@as(u32, 1), driver.getActiveSampleCountCombined(1));
+    try testing.expectEqual(@as(u32, 0), driver.getActiveSampleCountCombined(0));
+    s3d.stop();
+    try testing.expectEqual(@as(u32, 1), driver.getActiveSampleCountCombined(std.math.maxInt(u32)));
+}
+
 test "Sample setVolume and setPan land on the engine fields" {
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
@@ -9634,6 +9659,27 @@ test "zero-duration instances complete on processing instead of accumulating" {
     var state: api_miles_t.MILESEVENTSTATE = undefined;
     api_miles_t.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(@as(i32, 0), state.PlayingSoundCount);
+}
+
+test "completing the queue keeps survivors in id order" {
+    api_miles_t.MilesShutdownEventSystem();
+    defer api_miles_t.MilesShutdownEventSystem();
+    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("keep_a"), 0, 0, cstr2(""), null, 0, 0);
+    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("drop_b"), 0, 0, cstr2(""), null, 0, 0);
+    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("keep_c"), 0, 0, cstr2(""), null, 0, 0);
+    _ = api_miles_t.MilesBeginEventQueueProcessing();
+    // Expire only the middle instance (zero duration: elapsed 0 >= 0 completes
+    // it on the next expiry visit); survivors keep long durations. The
+    // in-place compaction must leave them in creation (id) order.
+    const ev = openmiles.miles_events;
+    ev.g_instances.items[0].duration_ms = std.math.maxInt(u32);
+    ev.g_instances.items[1].duration_ms = 0;
+    ev.g_instances.items[2].duration_ms = std.math.maxInt(u32);
+    _ = api_miles_t.MilesCompleteEventQueueProcessing();
+    try testing.expectEqual(@as(usize, 2), ev.g_instances.items.len);
+    try testing.expectEqualStrings("keep_a", ev.g_instances.items[0].sound_name);
+    try testing.expectEqualStrings("keep_c", ev.g_instances.items[1].sound_name);
+    try testing.expect(ev.g_instances.items[0].instance_id < ev.g_instances.items[1].instance_id);
 }
 
 test "pending instances are bounded and finished ones are reaped on poll" {

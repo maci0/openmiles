@@ -1119,6 +1119,32 @@ pub const DigitalDriver = struct {
         return count;
     }
 
+    /// Combined playing count across both handle lists, capped once:
+    /// saturates at `cap` and stops walking as soon as the budget is spent.
+    /// Callers that scale the sum by one budget (the CPU-percent polls) gain
+    /// nothing from counting each list up to the budget separately --
+    /// 32 playing 2D samples already saturate a 32-voice budget, so the
+    /// 3D list the old pair of calls walked next could only repeat the
+    /// answer. The walk order (2D then 3D, each as stored) and the
+    /// saturated result match the pair of capped counts added together.
+    pub fn getActiveSampleCountCombined(self: *DigitalDriver, cap: u32) u32 {
+        if (cap == 0) return 0;
+        var count: u32 = 0;
+        for (self.samples.items) |s| {
+            if (s.status() == .playing) {
+                count += 1;
+                if (count >= cap) return cap;
+            }
+        }
+        for (self.samples_3d.items) |s| {
+            if (s.status() == .playing) {
+                count += 1;
+                if (count >= cap) return cap;
+            }
+        }
+        return count;
+    }
+
     // Z is negated on the miniaudio boundary; see Sample3D.setPosition.
     pub fn setListenerPosition(self: *DigitalDriver, x: f32, y: f32, z: f32) void {
         ma.ma_engine_listener_set_position(&self.engine, 0, finiteOrZero(x), finiteOrZero(y), -finiteOrZero(z));
