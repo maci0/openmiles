@@ -1,5 +1,5 @@
-//! Filter API (MSS v6+). Split into its own module so `-Dmss-version` can gate
-//! it cleanly out of older-version builds.
+//! Filter API (MSS v6+). Version gating is per-export in `src/main.zig`;
+//! this module is compiled into every build.
 
 const std = @import("std");
 const openmiles = @import("openmiles");

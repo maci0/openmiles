@@ -1,5 +1,5 @@
 //! Memory API. `AIL_mem_alloc_lock` / `AIL_mem_free_lock` ship from v3; the
-//! callback hooks start at v4. Split out so `-Dmss-version` can gate the rest.
+//! exported callback hooks (`AIL_mem_use_malloc`, `AIL_mem_use_free`) start at v6.1, and `AIL_set_mem_callbacks` is not exported by any build (`never_export`). Version gating is per-export in `src/main.zig`; this module is compiled into every build.
 
 const std = @import("std");
 const openmiles = @import("openmiles");

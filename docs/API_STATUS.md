@@ -111,9 +111,9 @@ behaviour, not linkability.
 | `RIB_enumerate_providers` | 🟢 Implemented | Iterates all registered providers matching requested interface |
 | `RIB_request_interface` | 🟢 Implemented | Copies built-in ASI interface entries |
 | `RIB_find_files_provider` | 🟢 Implemented | Delegates to RIB_enumerate_providers |
-| `AIL_open_ASI_provider` | 🟢 Implemented | Writes buffer to a temp file (%TEMP% via GetTempPathW, $TMPDIR elsewhere, cwd as last resort) and loads it via Provider.load. An image already open is not loaded again: the same bytes (matched by content) return the module already loaded, and each open of it owes a close |
-| `AIL_close_ASI_provider` | 🟢 Implemented | Unloads the module and deletes its temp image when the close answers the last open of that image |
-| `AIL_ASI_provider_attribute` | 🟢 Implemented | Searches registered interfaces |
+| `AIL_open_ASI_provider` | 🟢 Implemented | Writes buffer to a temp file (%TEMP% via GetTempPathW, $TMPDIR elsewhere, cwd as last resort) and loads it via Provider.load. An image already open is not loaded again: the same bytes (matched by content) return the module already loaded, and each open of it owes a close. Not exported by any build (`never_export`) |
+| `AIL_close_ASI_provider` | 🟢 Implemented | Unloads the module and deletes its temp image when the close answers the last open of that image. Not exported by any build (`never_export`) |
+| `AIL_ASI_provider_attribute` | 🟢 Implemented | Searches registered interfaces. Not exported by any build (`never_export`) |
 
 ## Digital Audio Driver
 *(v3-v6.0 via `AIL_waveOutOpen`, v6.1+ via `AIL_open_digital_driver`)*
@@ -160,7 +160,7 @@ behaviour, not linkability.
 | `AIL_set_sample_type` | 🟢 Implemented | Configures raw PCM format before playback |
 | `AIL_start_sample` | 🟢 Implemented | Rewinds to the beginning before playing (SDK `buf[tail].pos = 0`), not a resume-in-place |
 | `AIL_stop_sample` | 🟢 Implemented | No-op unless currently SMP_PLAYING; stops in place (no rewind) → SMP_STOPPED, so `AIL_resume_sample` continues from the stop point |
-| `AIL_pause_sample` | 🟢 Implemented | |
+| `AIL_pause_sample` | 🟢 Implemented | Not exported by any build (`never_export`); `AIL_resume_sample` is the exported counterpart |
 | `AIL_resume_sample` | 🟢 Implemented | Continues from the current position (works from SMP_STOPPED/SMP_DONE) |
 | `AIL_end_sample` | 🟢 Implemented | Transitions to SMP_DONE (vs SMP_STOPPED for stop) and fires the EOB+EOS callbacks once, only on the live→DONE transition |
 | `AIL_sample_status` | 🟢 Implemented | Returns SMP_DONE/SMP_STOPPED/SMP_PLAYING |
@@ -218,7 +218,7 @@ behaviour, not linkability.
 | Function | Status | Notes |
 |----------|--------|-------|
 | `AIL_MIDI_handle_reacquire` | ⚪ Stub | Returns 1; device sharing not applicable |
-| `AIL_MIDI_handle_release` | ⚪ Stub | No-op; device sharing not applicable |
+| `AIL_MIDI_handle_release` | ⚪ Stub | Returns 1; device sharing not applicable |
 | `AIL_create_wave_synthesizer` | 🟢 Implemented | |
 | `AIL_destroy_wave_synthesizer` | 🟢 Implemented | |
 | `AIL_map_sequence_channel` | 🟢 Implemented | Per-sequence 16-channel mapping applied in MIDI event dispatch |
@@ -230,12 +230,12 @@ behaviour, not linkability.
 | `AIL_set_filter_DLS_preference` | 🟢 Implemented | Stores Cutoff/Compression DLS prefs on MidiDriver |
 | `DLSMSSGetCPU` | 🟡 Partial | Delegates to digital driver CPU estimate |
 | `DLSSetAttribute` | 🟢 Implemented | Stores Cutoff/Compression attributes on MidiDriver |
-| `AIL_open_midi_driver` | 🟢 Implemented | Uses TinySoundFont |
-| `AIL_close_midi_driver` | 🟢 Implemented | |
+| `AIL_open_midi_driver` | 🟢 Implemented | Uses TinySoundFont. Not exported by any build (`never_export`); the exported spelling is `AIL_open_XMIDI_driver` |
+| `AIL_close_midi_driver` | 🟢 Implemented | Not exported by any build (`never_export`); the exported spelling is `AIL_close_XMIDI_driver` |
 | `AIL_open_XMIDI_driver` | 🟢 Implemented | Alias for `AIL_open_midi_driver` |
 | `AIL_close_XMIDI_driver` | 🟢 Implemented | Alias for `AIL_close_midi_driver` |
 | `AIL_DLS_load_file` | 🟢 Implemented | Loads SF2 soundfont banks; a repeat of a load already in place keeps that bank and returns the same handle |
-| `AIL_DLS_unload_file` | 🟢 Implemented | Closes and clears the loaded soundfont |
+| `AIL_DLS_unload_file` | 🟢 Implemented | Closes and clears the loaded soundfont. Not exported by any build (`never_export`); the exported spelling is `AIL_DLS_unload` |
 | `AIL_DLS_load_memory` | 🟢 Implemented | Loads SF2 soundfont from memory; an image already loaded keeps that bank and returns the same handle |
 | `AIL_DLS_unload` | 🟢 Implemented | Alias for unload_file |
 | `AIL_DLS_compact` | ⚪ Stub | No-op (miniaudio handles memory management) |
@@ -248,7 +248,7 @@ behaviour, not linkability.
 | `AIL_init_sequence` | 🟢 Implemented | Loads MIDI data from memory |
 | `AIL_start_sequence` | 🟢 Implemented | Real-time rendering via miniaudio data source |
 | `AIL_stop_sequence` | 🟢 Implemented | |
-| `AIL_pause_sequence` | 🟢 Implemented | |
+| `AIL_pause_sequence` | 🟢 Implemented | Not exported by any build (`never_export`) |
 | `AIL_resume_sequence` | 🟢 Implemented | |
 | `AIL_end_sequence` | 🟢 Implemented | Alias for stop |
 | `AIL_sequence_status` | 🟢 Implemented | Returns SEQ_DONE/SEQ_PLAYING/SEQ_STOPPED |
@@ -325,8 +325,8 @@ behaviour, not linkability.
 | `AIL_3D_sample_offset` | 🟢 Implemented | Returns PCM byte offset |
 | `AIL_set_3D_sample_offset` | 🟢 Implemented | Seeks to PCM byte offset |
 | `AIL_3D_sample_length` | 🟢 Implemented | Returns total PCM length |
-| `AIL_3D_sample_ms_position` | 🟢 Implemented | |
-| `AIL_set_3D_sample_ms_position` | 🟢 Implemented | |
+| `AIL_3D_sample_ms_position` | 🟢 Implemented | Not exported by any build (`never_export`) |
+| `AIL_set_3D_sample_ms_position` | 🟢 Implemented | Not exported by any build (`never_export`) |
 | `AIL_register_3D_EOS_callback` | 🟢 Implemented | |
 | `AIL_active_3D_sample_count` | 🟢 Implemented | |
 | `AIL_3D_user_data` / `AIL_set_3D_user_data` | 🟢 Implemented | |
@@ -353,17 +353,17 @@ behaviour, not linkability.
 | `AIL_enumerate_filter_attributes` | 🟢 Implemented | Enumerates Cutoff and Order attributes |
 | `AIL_enumerate_filter_sample_attributes` | 🟢 Implemented | Enumerates Cutoff and Order attributes |
 | `AIL_enumerate_filter_properties` | 🟢 Implemented | v7+ spelling of `AIL_enumerate_filter_attributes`; same Cutoff/Order walk |
-| `AIL_enumerate_filter_sample_properties` | 🟢 Implemented | v7+ spelling of `AIL_enumerate_filter_sample_attributes` via the sample's attached filter |
-| `AIL_filter_sample_attribute` | 🟢 Implemented | Reads Cutoff/Order from sample's attached filter |
-| `AIL_filter_stream_attribute` | 🟢 Implemented | Reads Cutoff/Order from stream's attached filter |
+| `AIL_enumerate_filter_sample_properties` | 🟢 Implemented | v7+ spelling of `AIL_enumerate_filter_sample_attributes`; same shared Cutoff/Order walk (does not consult the sample's attached filter) |
+| `AIL_filter_sample_attribute` | 🟢 Implemented | Reads Cutoff/Order from the sample's attached filter; no exported call attaches one (`AIL_set_sample_filter` is `never_export`), so an external caller reads 0 |
+| `AIL_filter_stream_attribute` | 🟢 Implemented | Reads Cutoff/Order from the stream's attached filter; same unreachable-attach caveat as the sample spelling |
 | `AIL_set_filter_preference` | 🟢 Implemented | Sets Cutoff/Order on filter handle |
-| `AIL_set_filter_sample_preference` | 🟢 Implemented | Sets Cutoff/Order via sample's attached filter |
-| `AIL_set_filter_stream_preference` | 🟢 Implemented | Sets Cutoff/Order via stream's attached filter |
+| `AIL_set_filter_sample_preference` | 🟢 Implemented | Sets Cutoff/Order via the sample's attached filter; no exported call attaches one, so an external caller changes nothing |
+| `AIL_set_filter_stream_preference` | 🟢 Implemented | Sets Cutoff/Order via the stream's attached filter; same unreachable-attach caveat as the sample spelling |
 | `AIL_open_filter` | 🟢 Implemented | Creates Filter with miniaudio ma_lpf_node for low-pass filtering |
 | `AIL_close_filter` | 🟢 Implemented | Detaches all samples and frees filter node |
-| `AIL_set_sample_filter` | 🟢 Implemented | Routes sample audio through filter's LPF node |
+| `AIL_set_sample_filter` | 🟢 Implemented | Routes sample audio through filter's LPF node. Not exported by any build (`never_export`) |
 | `AIL_filter_attribute` | 🟢 Implemented | Reads Cutoff (Hz) and Order attributes |
-| `AIL_set_filter_attribute` | 🟢 Implemented | Sets Cutoff (Hz) and Order; reinitializes LPF in real-time |
+| `AIL_set_filter_attribute` | 🟢 Implemented | Sets Cutoff (Hz) and Order; reinitializes LPF in real-time. Not exported by any build (`never_export`); the exported 6.x setter is `AIL_set_filter_preference` |
 | `AIL_enumerate_filters` | 🟢 Implemented | Returns built-in OpenMiles Low-Pass Filter |
 
 ## Timer API
@@ -377,7 +377,7 @@ behaviour, not linkability.
 | `AIL_register_timer` | 🟢 Implemented | Creates timer with callback thread |
 | `AIL_set_timer_frequency` | 🟢 Implemented | Sets timer period from frequency |
 | `AIL_set_timer_period` | 🟢 Implemented | Sets timer period in microseconds |
-| `AIL_set_timer_user_data` | 🟢 Implemented | Sets user data passed to callback |
+| `AIL_set_timer_user_data` | 🟢 Implemented | Sets user data passed to callback. Not exported by any build (`never_export`); the exported spelling is `AIL_set_timer_user`, which instead returns the previous value |
 | `AIL_start_timer` | 🟢 Implemented | Starts timer thread |
 | `AIL_stop_timer` | 🟢 Implemented | Stops timer thread |
 | `AIL_release_timer_handle` | 🟢 Implemented | Stops and frees timer |
@@ -400,7 +400,7 @@ behaviour, not linkability.
 | `AIL_quick_copy` | 🟢 Implemented | Duplicates the sample's own image; returns null (with `AIL_last_error` set) for a sample that holds none, such as a bounded streaming mount |
 | `AIL_quick_unload` | 🟢 Implemented | |
 | `AIL_quick_play` | 🟢 Implemented | |
-| `AIL_quick_stop` | 🟢 Implemented | |
+| `AIL_quick_stop` | 🟢 Implemented | Not exported by any build (`never_export`); `AIL_quick_halt` is the exported near-equivalent (ends the sample rather than stopping it in place) |
 | `AIL_quick_status` | 🟢 Implemented | |
 | `AIL_quick_set_volume` | 🟢 Implemented | |
 | `AIL_quick_set_speed` | 🟢 Implemented | Delegates to playback rate (pitch-based) |
@@ -435,7 +435,7 @@ behaviour, not linkability.
 |----------|--------|-------|
 | `AIL_mem_use_free` | 🟡 Partial | Stores callback pointer for round-tripping; OpenMiles uses its own allocator internally |
 | `AIL_mem_use_malloc` | 🟡 Partial | Stores callback pointer for round-tripping; OpenMiles uses its own allocator internally |
-| `AIL_set_mem_callbacks` | 🟡 Partial | Stores callback pointers for round-tripping; OpenMiles uses its own allocator internally |
+| `AIL_set_mem_callbacks` | 🟡 Partial | Stores callback pointers for round-tripping; OpenMiles uses its own allocator internally. Not exported by any build (`never_export`) |
 | `AIL_mem_alloc_lock` | 🟢 Implemented | Uses C allocator |
 | `AIL_mem_free_lock` | 🟢 Implemented | |
 
@@ -462,7 +462,7 @@ behaviour, not linkability.
 | `AIL_midiOutClose` | ⚪ Stub | No-op; legacy midiOut not applicable |
 | `AIL_midiOutOpen` | 🟢 Implemented | Returns driver as handle so games that null-check succeed |
 | `AIL_waveOutOpen` | 🟢 Implemented | Counted open of the same digital driver `AIL_open_digital_driver` returns; returns dummy waveOut handle |
-| `AIL_digital_handle_release` | ⚪ Stub | No-op |
+| `AIL_digital_handle_release` | ⚪ Stub | Returns 1 for a live driver, 0 for null; holds no OS handle to release |
 | `AIL_digital_handle_reacquire` | ⚪ Stub | Returns 1, or 0 for a null driver handle |
 
 ## Event System & SoundBanks (v8/v9)
@@ -486,7 +486,7 @@ behaviour, not linkability.
 | `MilesSetSoundStartOffset` | 🟢 Implemented | Seeks the tracked instance's clock to the offset (ms, or samples at 44.1 kHz); unknown ids change nothing |
 | `MilesSetSoundLabelLimits` / `MilesEnumeratePresetPersists` / `MilesTextDumpEventSystem` | 🟢 Implemented | Per-label caps; persisted-preset list; diagnostic dump |
 | Audio output for event-driven sounds | ⚪ Not wired | Instances are duration-tracked, **not** routed through the miniaudio mixer (blocked on the bank's embedded-audio data format); ramp/blend/LFO are not yet applied to live volume/pitch |
-| Async file I/O (`MilesAsync*`) | ⚪ Stub | Returns success/empty defaults |
+| Async file I/O (`MilesAsync*`) | ⚪ Stub | Startup/shutdown return 1; read/cancel/status return 0, so no file is served asynchronously |
 
 ## Legend
 - 🟢 Implemented — Functional
@@ -512,7 +512,7 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
   `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` loader on Windows, delegating to
   `std.DynLib` on other targets. Plugin/addon loading is functional again.
 - Windows (`x86-windows` ReleaseFast) and native `libmss32.so` both build clean.
-  The native test suite runs 559 unit tests (5 skipped) plus a multi-seed fuzz harness that
+  The native test suite runs 589 declared unit tests (5 skipped in the default native build; `make check-tests-collected` asserts every declared test ran) plus a multi-seed fuzz harness that
   invokes every exported function with adversarial inputs; all pass. On a glibc
   host, plain `zig build test` is enough: build.zig automatically retargets the
   native test executables to musl (same architecture, host CPU) to avoid a

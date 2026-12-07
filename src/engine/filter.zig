@@ -14,8 +14,9 @@ pub const builtin_filter_name: [*:0]const u8 = "OpenMiles Low-Pass Filter";
 
 /// MSS Filter handle backed by miniaudio's ma_lpf_node for low-pass filtering.
 /// Filters are created via AIL_open_filter and attached to samples via
-/// AIL_set_sample_filter. When attached, the sample's audio routes through
-/// the filter node before reaching the engine endpoint.
+/// AIL_set_sample_filter (not exported by any build; see never_export in
+/// main.zig). When attached, the sample's audio routes through the filter
+/// node before reaching the engine endpoint.
 pub const Filter = struct {
     provider: *root.Provider,
     driver: *root.DigitalDriver,
