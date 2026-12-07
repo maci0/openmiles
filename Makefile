@@ -99,8 +99,13 @@ sanitize: check-toolchain
 	fi
 
 # Everything .github/workflows/ci.yml runs, in the same order, so a failure
-# here is the same failure CI would give.
+# here is the same failure CI would give. `zig build harnesses` compiles the
+# four C harnesses the `harnesses` target below never builds (it installs and
+# runs native_rib_test only): off the default target since the harnesses left
+# it, nothing else compiles them, so a broken one would surface on Windows,
+# by hand, rather than here. It installs nothing.
 check: lint build test test-shipped check-tests-collected sanitize harnesses cross
+	zig build harnesses
 
 # The shipped artifact. A build that only passes natively can still fail to
 # link as a 32-bit stdcall DLL, so check what ships. Gated on the toolchain for

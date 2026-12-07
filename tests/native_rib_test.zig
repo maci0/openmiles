@@ -4,7 +4,10 @@
 //! after scanning ./plugins at least one provider must load and register an
 //! interface -- specifically the mock plugin's "ASI digital audio engine" with
 //! its "Input data type" token (tests/mock_asi.c) -- otherwise this
-//! exits non-zero. Run from zig-out/bin after `zig build`.
+//! exits non-zero. Run from zig-out/bin after `zig build install-harness`
+//! (a plain `zig build` installs only the library, header and import
+//! library, so the plugin next to a stale executable is stale too until
+//! that step re-runs).
 //!
 //! Invoked as a program (see tests/test_utils.h for the C harnesses): -h/--help
 //! prints the usage on stdout and exits 0, an unknown option or surplus
@@ -70,7 +73,7 @@ pub fn main(init: std.process.Init) !u8 {
     var candidates: usize = 0;
     plugins: {
         var d = std.Io.Dir.cwd().openDir(openmiles.io, "plugins", .{ .iterate = true }) catch |err| {
-            printTo(std.Io.File.stderr(), "FAIL: cannot open ./plugins ({t}); run `zig build` so bin/plugins/mock.asi is installed next to this executable\n", .{err});
+            printTo(std.Io.File.stderr(), "FAIL: cannot open ./plugins ({t}); run `zig build install-harness` (or `make harnesses`) so bin/plugins/mock.asi is installed next to this executable\n", .{err});
             break :plugins;
         };
         defer d.close(openmiles.io);
@@ -115,7 +118,7 @@ pub fn main(init: std.process.Init) !u8 {
         }
     }
     if (driver.providers.items.len == 0) {
-        _ = fail("FAIL: no provider loaded from {d} candidate(s). If the error above is 'Function not implemented', this executable is statically linked against musl, which cannot dlopen; run the Windows harness instead.\n", .{candidates});
+        _ = fail("FAIL: no provider loaded from {d} candidate(s). If the error above is 'Function not implemented', this executable is statically linked against musl, which cannot dlopen; run the Windows harness instead. If the candidates include a PE image (a `make cross` run left one at bin/plugins/mock.asi), `zig build install-harness` re-places the native copy.\n", .{candidates});
     } else {
         _ = fail("FAIL: providers loaded but none registered 'ASI digital audio engine'\n", .{});
     }

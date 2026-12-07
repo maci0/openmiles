@@ -156,10 +156,11 @@ Windows harnesses that `LoadLibrary` the built `mss32.dll` and call its
 exports. Nothing runs them, here or in CI, so a change to them is verified by
 hand on Windows, from `zig-out/bin` so each finds `mss32.dll` next to itself.
 They are compiled by `zig build harnesses`, which installs nothing, so a
-broken one fails to compile here rather than on Windows. Note `make check`
-does not compile-check them either: its `make harnesses` step runs only
+broken one fails to compile here rather than on Windows. `make check` runs
+that step after `make cross`: its `make harnesses` step runs only
 `zig build install-harness`, which installs `native_rib_test` plus
-`mock.asi` and never builds the four C harnesses. Running one on Windows
+`mock.asi` and never builds the four C harnesses, so the `zig build
+harnesses` line in the `check` target is what compile-checks them. Running one on Windows
 needs its exe next to the DLL, which no step installs; copy it from the
 cache beside `mss32.dll`:
 

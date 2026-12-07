@@ -108,14 +108,17 @@ declare -A UNSWEPT=(
 fail=0
 skipped=()
 # Each version is installed under its own prefix: the sweep's builds are
-# Debug DLLs for other releases, and overwriting zig-out/bin/mss32.dll with
+# DLLs for other releases, and overwriting zig-out/bin/mss32.dll with
 # one leaves a stale artifact exactly where the shipped DLL is picked up from.
-out_prefix=zig-out/parity
+# A fresh directory per sweep, so the installed set below is exactly what
+# this sweep's build graph installed and nothing a previous sweep left
+# behind: comparing a reused prefix would pass on leftovers.
+out_prefix=$(mktemp -d "${TMPDIR:-/tmp}/om-parity.XXXXXX")
 dll="$out_prefix/bin/mss32.dll"
 # One scratch file for the checker's stderr, cleared per version so a message
 # is never attributed to the version after it.
 errfile=$(mktemp)
-trap 'rm -f "$errfile"' EXIT
+trap 'rm -f "$errfile"; rm -rf "$out_prefix"' EXIT
 for ver in "${VERSIONS[@]}"; do
   ref="${REF[$ver]}"
   if [ ! -f "$ref" ]; then
@@ -128,9 +131,30 @@ for ver in "${VERSIONS[@]}"; do
   # The build's own chatter goes to stderr whatever stream its runner chooses:
   # stdout carries one table row per version and a "Build Summary:" block in the
   # middle of it breaks anything reading that table.
-  if ! zig build --prefix "$out_prefix" -Dmss-version="$ver" -Dtarget=x86-windows >&2; then
+  # ReleaseFast is the shipped mode (Makefile cross, README, release.yml): a
+  # Debug build can emit a different export set than the shipped image —
+  # safety checks and comptime folding differ by mode — so a parity verdict
+  # taken from Debug does not describe the DLL that ships.
+  if ! zig build --prefix "$out_prefix" -Dmss-version="$ver" -Dtarget=x86-windows -Doptimize=ReleaseFast >&2; then
     echo "v$ver: BUILD FAILED" >&2
     fail=1
+    continue
+  fi
+  # The default install is exactly mss32.dll (build.zig's installArtifact),
+  # mss.h (its installFile), and the import library Zig's linker emits
+  # beside the DLL for a consumer to link against (README: "link against
+  # the import library `zig build` emits next to the DLL"). Assert the
+  # whole installed file set, not a name pattern: a new installArtifact
+  # or installFile on the default step would otherwise ride along into
+  # every consumer prefix unnoticed, in every mode.
+  installed=$(find "$out_prefix" -type f | sed "s|^$out_prefix/||" | LC_ALL=C sort)
+  want_installed=$(printf 'bin/mss32.dll\ninclude/mss.h\nlib/mss32.lib\n')
+  if [ "$installed" != "$want_installed" ]; then
+    echo "v$ver: INSTALL SET MISMATCH (expected: bin/mss32.dll, include/mss.h, lib/mss32.lib)" >&2
+    printf '  installed: %s\n' "$(printf '%s' "$installed" | tr '\n' ' ')" >&2
+    fail=1
+    status="FAIL"
+    printf "v%-4s MISSING=--- DECORATION=--- EXTRA=---  %s\n" "$ver" "$status"
     continue
   fi
   # check_exports.py exits 0 or 1 for a verdict and 2 for a bad invocation, so
