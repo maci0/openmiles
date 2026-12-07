@@ -161,6 +161,21 @@ const OpenmilesModule = struct {
 // Wsign-conversion: vendored miniaudio.h trips those wholesale, so enabling
 // them here would silence the signal in the vendored headers too),
 // -Wenum-compare-switch, -Winfinite-recursion, and -Wover-aligned.
+// -Wextra-semi and -Wshift-sign-overflow join them: an empty declaration
+// after a qualifier macro, and a shift of a signed value into its sign bit,
+// both pass silently today and fail a reader who trusts the set.
+//
+// The tests/*.c harnesses compile under a wider set (c_flags_harness):
+// they include no vendored implementation header, so the groups vendored
+// miniaudio.h trips wholesale — float equality, alignment-raising casts,
+// implicit narrowing conversions, double promotion, const-dropping casts,
+// unannotated fall-through, and a missing format attribute — are errors
+// there rather than noise from code this tree does not maintain. The
+// public header gate (check_header.py) and the documentation snippets
+// (check_examples.py) compile mss.h alone and carry the same wider set,
+// so a construct a consumer copying the header would hit fails here.
+// c_impl.c stays on the narrower set: it defines the vendored headers,
+// and widening it would fail on their lines, not ours.
 //
 // -Wstrict-overflow=2 is the last group, and the one that is about the build
 // rather than the source: a signed overflow that is only undefined once the
@@ -208,8 +223,20 @@ const c_flags = [_][]const u8{
     "-Wbool-conversion",           "-Wdocumentation",             "-Wparentheses",         "-Wsign-compare",
     "-Wunreachable-code",          "-Wthread-safety",             "-Wnarrowing",           "-Wint-conversion",
     "-Wfloat-overflow-conversion", "-Wconditional-uninitialized", "-Wenum-compare-switch", "-Winfinite-recursion",
-    "-Wover-aligned",
+    "-Wover-aligned",              "-Wextra-semi",                "-Wshift-sign-overflow",
 };
+// The wider set for translation units with no vendored implementation
+// header: every tests/*.c harness, and (by copy, held to this list by
+// check_toolchain_pins.py) the mss.h and documentation-snippet gates.
+// Each group below trips vendored miniaudio.h when c_impl.c defines it,
+// which is why c_impl.c does not carry them; see c_flags above.
+const c_flags_harness = c_flags ++ [_][]const u8{
+    "-Wcast-align",                         "-Wcast-qual",                "-Wdouble-promotion",
+    "-Wfloat-equal",                        "-Wimplicit-fallthrough",     "-Wimplicit-int-conversion",
+    "-Wint-in-bool-context",                "-Wmissing-format-attribute", "-Wshorten-64-to-32",
+    "-Wtautological-unsigned-zero-compare", "-Wuninitialized",
+};
+const c_flags_harness_fortify = c_flags_harness ++ [_][]const u8{"-D_FORTIFY_SOURCE=2"};
 const c_flags_tsf = c_flags ++ [_][]const u8{"-Wno-null-pointer-subtraction"};
 const c_flags_fortify = c_flags ++ [_][]const u8{"-D_FORTIFY_SOURCE=2"};
 const c_flags_tsf_fortify = c_flags_fortify ++ [_][]const u8{"-Wno-null-pointer-subtraction"};
@@ -221,13 +248,22 @@ fn cFlagsFor(optimize: std.lang.Optimize, tsf: bool) []const []const u8 {
     return if (tsf) &c_flags_tsf_fortify else &c_flags_fortify;
 }
 
-/// The flag set for a tests/*.c harness compile: the plain set above plus
+/// The harness flag set for one compile: c_flags_harness, fortified
+/// outside Debug exactly as cFlagsFor fortifies the plain set. The
+/// fortified form is a separate const because the `++` result cannot
+/// outlive this frame as a slice of a temporary.
+fn harnessCFlagsFor(optimize: std.lang.Optimize) []const []const u8 {
+    if (optimize == .debug) return &c_flags_harness;
+    return &c_flags_harness_fortify;
+}
+
+/// The flag set for a tests/*.c harness compile: the harness set above plus
 /// the project version from build.zig.zon, so --version on a harness names
 /// the project (tests/test_utils.h) without a second literal to drift. The
 /// version is quoted for the C preprocessor; the shell-free argv keeps the
 /// quotes, so no further escaping is needed.
 fn harnessFlagsFor(b: *std.Build, optimize: std.lang.Optimize) []const []const u8 {
-    const base = cFlagsFor(optimize, false);
+    const base = harnessCFlagsFor(optimize);
     const ver = b.fmt("-DTEST_VERSION=\"{s}\"", .{projectVersion(b)});
     const out = b.allocator.alloc([]const u8, base.len + 1) catch @panic("oom");
     for (base, 0..) |f, i| out[i] = f;
@@ -756,7 +792,7 @@ pub fn build(b: *std.Build) void {
     });
     mock_asi.root_module.addCSourceFile(.{
         .file = b.path("tests/mock_asi.c"),
-        .flags = cFlagsFor(build_optimize, false),
+        .flags = harnessCFlagsFor(build_optimize),
     });
     // Install as mock.asi (renamed via dest_sub_path): plugin discovery only
     // considers *.asi/*.m3d/*.flt names (isPluginExtension), so the platform

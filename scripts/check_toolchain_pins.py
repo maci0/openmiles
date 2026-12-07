@@ -135,16 +135,22 @@ DERIVED_PINS = (
 # rather than repeating it.
 ZIG_WORKFLOWS = (CI_YML, RELEASE_YML)
 
-# The C warning set is declared once, as c_flags in build.zig, and repeated by
-# the two gates that compile C on their own: check_header.py for mss.h, and
-# check_examples.py for the snippets in the documentation. All three are the
-# same list, so a warning added to the build and to only one gate compiles in
-# one place and not the others, which is the drift this reports. Leaving the
-# examples gate out of the comparison is the same defect one step further
-# down: a documentation snippet would then pass under a laxer set than the
-# build compiles the library with, and the copy a consumer starts from is the
-# one least worth trusting.
+# The C warning sets are declared in build.zig and repeated by the two
+# gates that compile C on their own: check_header.py for mss.h, and
+# check_examples.py for the snippets in the documentation. Both gates
+# compile mss.h alone — no vendored implementation header — so they carry
+# c_flags_harness (c_flags plus the wider groups in build.zig), and all
+# three copies are compared here: a warning added to one place and not
+# the others compiles in one place and not the others, which is the
+# drift this reports. Leaving the examples gate out of the comparison is
+# the same defect one step further down: a documentation snippet would
+# then pass under a laxer set than the build compiles the library with,
+# and the copy a consumer starts from is the one least worth trusting.
+# c_impl.c, which defines the vendored headers, stays on c_flags alone.
 C_FLAGS_BUILD_ZIG_RE = re.compile(r"const c_flags = \[_\]\[\]const u8\{(?P<body>.*?)\};", re.DOTALL)
+C_FLAGS_HARNESS_RE = re.compile(
+    r"const c_flags_harness = c_flags \+\+ \[_\]\[\]const u8\{(?P<body>.*?)\};", re.DOTALL
+)
 C_FLAGS_HEADER_RE = re.compile(r'"cc",(?P<body>.*?)str\(tu\)', re.DOTALL)
 C_FLAGS_EXAMPLES_RE = re.compile(r"^CFLAGS = \[(?P<body>.*?)^\]", re.DOTALL | re.MULTILINE)
 QUOTED_RE = re.compile(r'"(-W[A-Za-z0-9=-]+|-std=[A-Za-z0-9]+|-D_FORTIFY_SOURCE=[0-9]+)"')
@@ -374,10 +380,21 @@ def c_flag_problems():
     """Report any disagreement between the copies of the C warning set."""
     bad = []
     sources = (
-        (BUILD_ZIG, C_FLAGS_BUILD_ZIG_RE, "c_flags"),
         (CHECK_HEADER, C_FLAGS_HEADER_RE, "the zig cc argv list"),
         (CHECK_EXAMPLES, C_FLAGS_EXAMPLES_RE, "the zig cc CFLAGS list"),
     )
+    build_text = read(BUILD_ZIG)
+    if build_text is None:
+        return ["build.zig missing"]
+    base_m = C_FLAGS_BUILD_ZIG_RE.search(build_text)
+    extra_m = C_FLAGS_HARNESS_RE.search(build_text)
+    if base_m is None or extra_m is None:
+        print(f"{BUILD_ZIG.relative_to(ROOT)} UNPINNED  no c_flags/c_flags_harness")
+        return ["build.zig C flags"]
+    build_flags = QUOTED_RE.findall(base_m.group("body")) + QUOTED_RE.findall(extra_m.group("body"))
+    if "-Werror" not in QUOTED_RE.findall(base_m.group("body")):
+        print("build.zig DRIFT     c_flags does not promote warnings to errors")
+        bad.append("build.zig C flags")
     found = {}
     for path, pattern, label in sources:
         text = read(path)
@@ -392,10 +409,6 @@ def c_flag_problems():
         found[path] = QUOTED_RE.findall(m.group("body"))
     if len(found) != len(sources):
         return bad
-    build_flags = found[BUILD_ZIG]
-    if "-Werror" not in build_flags:
-        print("build.zig DRIFT     c_flags does not promote warnings to errors")
-        bad.append("build.zig C flags")
     # -D_FORTIFY_SOURCE=2 is compile-mode dependent in build.zig: c_flags_for
     # adds it only outside Debug (see build.zig), while the standalone gates
     # compile at the default (optimized) mode and carry it so a snippet the
@@ -405,13 +418,14 @@ def c_flag_problems():
     build_flags = [f for f in build_flags if not f.startswith("-D_FORTIFY_SOURCE=")]
     for path, raw_flags in found.items():
         flags = [f for f in raw_flags if not f.startswith("-D_FORTIFY_SOURCE=")]
-        if path == BUILD_ZIG or flags == build_flags:
+        if flags == build_flags:
             continue
         only_build = sorted(set(build_flags) - set(flags))
         only_other = sorted(set(flags) - set(build_flags))
         print(
             f"{path.relative_to(ROOT)} DRIFT     the C warning set differs from "
-            f"c_flags in build.zig (build only: {', '.join(only_build) or 'none'}; "
+            f"c_flags + c_flags_harness in build.zig "
+            f"(build only: {', '.join(only_build) or 'none'}; "
             f"gate only: {', '.join(only_other) or 'none'})"
         )
         bad.append(f"{path.name} C flags")

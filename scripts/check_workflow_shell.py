@@ -55,6 +55,16 @@ BLOCK_SCALARS = frozenset({"|", "|-", "|+", ">", ">-", ">+"})
 # Set as a directive rather than as a flag so the file handed to shellcheck
 # carries it too.
 BASH_DIRECTIVE = "# shellcheck shell=bash"
+# Names the runner and the step's own `env:` put in the environment before
+# the script runs, declared so check-unassigned-uppercase (enabled here as
+# in the Makefile's scripts/*.sh gate) can tell an environment-provided
+# name from a typo. `export` declares without assigning a value worth
+# reading: the concatenated script is parsed, never executed. A name the
+# runner adds later belongs here too, or its first use fails the gate.
+RUNNER_ENV = (
+    "export GITHUB_ENV GITHUB_OUTPUT GITHUB_PATH GITHUB_WORKSPACE"
+    " RUNNER_TEMP ZIG_VERSION MATRIX_OS TAG"
+)
 # A runner label that names Windows, where the default shell is pwsh.
 WINDOWS_RUNNER_RE = re.compile(r"windows", re.IGNORECASE)
 # `shell:` as a mapping key, on a step or under a `defaults.run:` block.
@@ -107,7 +117,7 @@ def parse(path: Path) -> tuple[str, list[Block]]:
     is a step nothing checks.
     """
     lines = path.read_text(encoding="utf-8").splitlines()
-    parts: list[str] = [BASH_DIRECTIVE]
+    parts: list[str] = [BASH_DIRECTIVE, RUNNER_ENV]
     blocks: list[Block] = []
     name = ""
     index = 0
@@ -227,9 +237,11 @@ def _run_problem(
     step_shell: str | None,
     pending: int | None,
 ) -> tuple[str | None, int | None]:
-    """Judge one `run:` line: the problem it raises now, and the pending
-    line a following `shell:` can still answer. A non-bash shell named
-    before the block is reported at once; no shell yet defers to close.
+    """Judge one `run:` line.
+
+    Returns the problem it raises now, and the pending line a following
+    `shell:` can still answer. A non-bash shell named before the block is
+    reported at once; no shell yet defers to close.
     """
     label = step_name or "unnamed step"
     if step_shell is not None and step_shell != "bash":
@@ -245,9 +257,11 @@ def _run_problem(
 
 
 class _Step:
-    """One workflow step as the shell gate reads it: its name, the shell
-    it names (before or after its run block), whether an `if:` keeps it off
-    every Windows leg, and the line of a run block no shell has answered.
+    """One workflow step as the shell gate reads it.
+
+    Its name, the shell it names (before or after its run block), whether
+    an `if:` keeps it off every Windows leg, and the line of a run block
+    no shell has answered.
     """
 
     def __init__(self) -> None:
@@ -276,8 +290,10 @@ class _Step:
         return _run_problem(path, number, self.name, self.shell, self.pending)
 
     def close_problem(self, path: Path, *, bash_default: bool) -> str | None:
-        """The problem this step closes with, or None when it named a
-        shell, inherits a bash default, or never runs on a Windows leg.
+        """The problem this step closes with, or None.
+
+        None when it named a shell, inherits a bash default, or never
+        runs on a Windows leg.
         """
         if self.pending is None or self.shell is not None or bash_default or self.exempt:
             return None
@@ -370,7 +386,7 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
     proc = subprocess.run(  # noqa: S603
         [
             str(shellcheck),
-            "--enable=avoid-nullary-conditions,deprecate-which,quote-safe-variables,add-default-case,check-set-e-suppressed,check-extra-masked-returns",
+            "--enable=avoid-nullary-conditions,check-unassigned-uppercase,deprecate-which,quote-safe-variables,add-default-case,check-set-e-suppressed,check-extra-masked-returns",
             "--format=gcc",
             "-",
         ],

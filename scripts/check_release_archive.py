@@ -63,7 +63,7 @@ def read_sums(text: str) -> list[str]:
 
 
 def link_target(raw: str) -> str | None:
-    """Return the relative path a Markdown link points at, or None.
+    r"""Return the relative path a Markdown link points at, or None.
 
     None means the target does not name a file in the archive at all: an empty
     target, a URL, or a bare anchor. A target is "<path>", "<path>#anchor",

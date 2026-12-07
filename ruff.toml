@@ -10,8 +10,10 @@
 # and D in full (annotating 60-line scripts and documenting every three-line
 # accessor is a separate pass). ANN202/ANN205/ANN206 run: the tree's only
 # private function now carries its `-> set[str]`, and no static or class
-# method lacks a return type. The D400 family runs beside them (first-line
-# punctuated, section headers and blank lines around sections already
+# method lacks a return type. The D400 family, D205/D209/D301 run beside
+# them (first-line punctuated, summary separated from its description,
+# closing quotes on their own line, a raw prefix where a docstring holds a
+# backslash, section headers and blank lines around sections already
 # conform; D420/D421 stay out as preview rules). COM812/COM819
 # are ignored below (they fight the formatter over trailing commas, and the
 # formatter wins); every other COM rule is selected. ANN002/ANN003/ANN204/
@@ -127,6 +129,9 @@ select = [
     "ANN401", # Any annotation
     "D400", # missing-trailing-period (first line)
     "D402", # signature-in-docstring
+    "D205", # blank line between summary and description
+    "D209", # closing quotes on their own line
+    "D301", # raw docstring when backslashes present
     "D403", # first-word-uncapitalized
     "D404", # docstring-starts-with-this
     "D405", # non-capitalized-section-name

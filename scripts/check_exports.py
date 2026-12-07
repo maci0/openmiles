@@ -106,8 +106,10 @@ def exports(path):
 
 
 def norm(n):
-    """Strip leading underscore and trailing @N so the same function compares
-    equal regardless of stdcall decoration."""
+    """Strip leading underscore and trailing @N.
+
+    The same function then compares equal regardless of stdcall decoration.
+    """
     return re.sub(r"@\d+$", "", n.lstrip("_"))
 
 
