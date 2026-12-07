@@ -34,8 +34,8 @@ fn loadQuickSample(d: *DigitalDriver, filename: [*:0]const u8) ?*Sample {
     const s = newQuickSample(d, "Failed to allocate sample for quick load") orelse return null;
     if (openmiles.currentFileCallbacks() != null) {
         if (openmiles.fileCallbackReadAll(d.allocator, filename)) |b| {
+            // loadFromOwnedMemory frees `b` on failure; success owns it.
             s.loadFromOwnedMemory(b) catch |err| {
-                d.allocator.free(b);
                 log("AIL_quick_load: decoding '{s}' failed ({any})\n", .{ filename, err });
                 openmiles.setLastErrorFmt("AIL_quick_load: cannot decode '{s}' ({any})", .{ filename, err });
                 s.deinit();

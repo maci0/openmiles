@@ -68,9 +68,9 @@ pub fn AIL_open_stream(driver_opt: ?*DigitalDriver, filename_opt: ?[*:0]const u8
             s.deinit();
             return null;
         };
+        // loadFromOwnedMemory frees `buf` on failure; success owns it.
         s.loadFromOwnedMemory(buf) catch |err| {
             log("AIL_open_stream: loadFromOwnedMemory failed ({any})\n", .{err});
-            driver.allocator.free(buf);
             openmiles.setLastError("Failed to load stream from callback buffer");
             s.deinit();
             return null;
@@ -87,9 +87,9 @@ pub fn AIL_open_stream(driver_opt: ?*DigitalDriver, filename_opt: ?[*:0]const u8
                 s.deinit();
                 return null;
             };
+            // loadFromOwnedMemory frees `buf` on failure; success owns it.
             s.loadFromOwnedMemory(buf) catch |err| {
                 log("AIL_open_stream: loadFromOwnedMemory failed ({any})\n", .{err});
-                driver.allocator.free(buf);
                 openmiles.setLastError("Failed to load stream from file handle");
                 s.deinit();
                 return null;

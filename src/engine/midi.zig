@@ -149,7 +149,12 @@ pub const MidiDriver = struct {
         root.clearLastMidiDriver(self);
         root.unregisterMidiDriver(self);
         releaseAllChannels(@ptrCast(self));
+        // swapSoundfont queues the displaced bank for closeWhenIdle; at
+        // teardown no later swap can drain it, so close every pending bank
+        // here. A driver close stops its sequences first (destroyMidiDriver),
+        // so no render claim remains by this point.
         self.swapSoundfont(null, true);
+        for (self.pending_closes.items) |sf| tsf.tsf_close(sf);
         self.pending_closes.deinit(self.allocator);
         self.clearSoundfontSource();
         self.allocator.destroy(self);

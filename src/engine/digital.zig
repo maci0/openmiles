@@ -1526,6 +1526,11 @@ pub const Sample = struct {
 
     pub fn loadFromOwnedMemory(self: *Sample, data: []u8) !void {
         self.cleanupPlaybackState();
+        // Ownership transfers only on success: a failed init leaves no sound
+        // owning `data`, so free it here. Every caller (loadFromFile, the
+        // PCM wrap, the quick/stream loads) then has one owner on both paths
+        // instead of each repeating the free on its own error arm.
+        errdefer self.driver.allocator.free(data);
 
         const decoder = try self.driver.allocator.create(ma.ma_decoder);
         errdefer self.driver.allocator.destroy(decoder);
@@ -1537,9 +1542,8 @@ pub const Sample = struct {
             _ = ma.ma_decoder_uninit(decoder);
             return error.SoundInitFailed;
         }
-        // Take ownership only after all fallible steps succeed, so callers' catch
-        // paths can safely free the buffer on failure without causing a double-free
-        // through a later Sample.deinit.
+        // Take ownership only after all fallible steps succeed; the errdefer
+        // above owns `data` on every failure before this line.
         self.owned_buffer = data;
         // Every load path has to refresh this: AIL_set_sample_file and
         // AIL_set_sample_address land here, so leaving the previous load's
@@ -1745,7 +1749,7 @@ pub const Sample = struct {
             // the getter's answer cannot disagree.
             const rate: u32 = if (self.target_rate) |r| root.satU32(@floatCast(r)) else @intCast(init_sample_default_rate);
             const wav = try buildWavFromPcm(self.driver.allocator, raw, fmt.channels, rate, fmt.bits);
-            errdefer self.driver.allocator.free(wav);
+            // No errdefer free: loadFromOwnedMemory owns the image on failure too.
             try self.loadFromOwnedMemory(wav);
         } else {
             try self.loadFromMemory(raw, false);
@@ -2653,6 +2657,9 @@ pub const Sample3D = struct {
 
     pub fn loadFromOwnedMemory(self: *Sample3D, data: []u8) !void {
         self.cleanupPlaybackState();
+        // Ownership transfers only on success (see Sample.loadFromOwnedMemory):
+        // a failed init frees the image here so no caller can strand it.
+        errdefer self.driver.allocator.free(data);
 
         const decoder = try self.driver.allocator.create(ma.ma_decoder);
         errdefer self.driver.allocator.destroy(decoder);
@@ -2734,7 +2741,7 @@ pub const Sample3D = struct {
     pub fn loadFromPcm(self: *Sample3D, pcm_data: []const u8, channels: u16, rate: u32, bits: u16) !void {
         // Build a temp WAV; loadFromOwnedMemory will take ownership of the buffer
         const wav = try buildWavFromPcm(self.driver.allocator, pcm_data, channels, rate, bits);
-        errdefer self.driver.allocator.free(wav);
+        // No errdefer free: loadFromOwnedMemory owns the image on failure too.
         try self.loadFromOwnedMemory(wav);
     }
 

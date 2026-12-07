@@ -2799,7 +2799,7 @@ test "reloading a reverbed sample frees its delay node (no leaks)" {
     // leak-checked allocator sees a steady state rather than one node per pass.
     for (0..4) |_| {
         const copy = try allocator.dupe(u8, wav);
-        errdefer allocator.free(copy);
+        // loadFromOwnedMemory owns the copy on success and failure alike.
         try sample.loadFromOwnedMemory(copy);
         try testing.expect(sample.reverb_node == null);
         sample.setReverb(2.5, 0.7, 0.3);
