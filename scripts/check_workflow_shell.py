@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-from gate_common import ROOT, main_guard, version_scan
+from gate_common import ROOT, deterministic_env, main_guard, version_scan
 
 WORKFLOWS = ROOT / ".github"
 
@@ -414,6 +414,7 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
         errors="replace",
         check=False,
         timeout=60,
+        env=deterministic_env(),
     )
     findings = []
     for line in proc.stdout.splitlines():

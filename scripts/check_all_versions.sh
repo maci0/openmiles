@@ -39,6 +39,13 @@
 [ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/check_all_versions.sh (bash), not via sh" >&2; exit 1; }
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
+# Pin collation and timezone for this process and every child, as
+# package_release.sh and the Makefile do: `make parity` already exports
+# them, but a direct run inherits the host's, so the report's sort and any
+# formatted diagnostics could differ from the make/CI verdict for no source
+# reason.
+export LC_ALL=C
+export TZ=UTC
 
 usage() {
   cat <<EOF

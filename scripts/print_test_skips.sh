@@ -86,6 +86,12 @@
 # whose left-hand failure a pipefail would be needed to catch.
 
 set -eu
+# Pin collation and timezone for this process and every child, as
+# package_release.sh and the Makefile do: the notes are grepped by callers
+# (Makefile FILTER=..., CI), so a host locale changing `uname`/`grep`
+# behaviour must not change which notes print.
+export LC_ALL=C
+export TZ=UTC
 
 usage() {
   cat <<EOF

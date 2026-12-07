@@ -67,7 +67,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from gate_common import ROOT, main_guard, version_scan, zig_unescape
+from gate_common import ROOT, deterministic_env, main_guard, version_scan, zig_unescape
 
 PROG = "check_test_collection.py"
 EXPECTED_TEST_BINARIES = 2  # test_root.zig + engine_test_root.zig
@@ -151,6 +151,7 @@ def build_test_binaries():
         text=True,
         timeout=1800,
         check=False,
+        env=deterministic_env(),
     )
     if proc.returncode != 0:
         print(proc.stdout[-4000:], file=sys.stderr)
