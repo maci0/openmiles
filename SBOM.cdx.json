@@ -668,6 +668,66 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:generic/uv@0.12.19",
+      "name": "uv",
+      "version": "0.12.19",
+      "purl": "pkg:generic/uv@0.12.19",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "23bf5552d220e0842b65c862097b2ebaeba0064b74eda5e565e77fd25969d8c8"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/astral-sh/uv/releases/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/shellcheck@0.9.0",
+      "name": "shellcheck",
+      "version": "0.9.0",
+      "purl": "pkg:generic/shellcheck@0.9.0",
+      "licenses": [
+        {
+          "expression": "GPL-3.0-or-later"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "700324c6dd0ebea0117591c6cc9d7350d9c7c5c287acbad7630fa17b1d4d9e2f"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/koalaman/shellcheck/releases/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:github/actions/attest-build-provenance@2.4.0",
       "name": "attest-build-provenance",
       "version": "2.4.0",

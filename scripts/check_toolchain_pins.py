@@ -81,6 +81,7 @@ PINS = (
     "YAMLLINT_VERSION",
     "SHELLCHECK_VERSION",
     "SHELLCHECK_SHA256",
+    "UV_SHA256",
     "TOOLS_REQUIREMENTS_SHA256",
     "OBJDUMP_VERSION",
     "PYTHON_VERSION",
@@ -244,6 +245,27 @@ def shellcheck_verify_problems(path, text):
         bad.append("SHELLCHECK_SHA256 source")
     verify_at = text.find("sha256sum -c")
     extract_at = text.find("tar -xJ")
+    # uv arrives the same way shellcheck does: a bare tarball whose bytes the
+    # version pin alone does not name. Both workflows hash it against
+    # UV_SHA256 before extracting, in that order.
+    if "UV_VERSION" in text:
+        if "UV_SHA256" not in text:
+            print(
+                f"{path.relative_to(ROOT)} UNVERIFIED  installs uv without reading "
+                "UV_SHA256 from the Makefile"
+            )
+            bad.append("UV_SHA256 source")
+        # Require a sha256sum -c between the uv download and its extraction:
+        # the shellcheck verify earlier in the file does not cover uv.tar.gz.
+        dl_at = text.find("uv.tar.gz")
+        ex_at = text.find("tar -xzf")
+        vfy_at = text.find("sha256sum -c", dl_at) if dl_at >= 0 else -1
+        if dl_at < 0 or ex_at < 0 or vfy_at < 0 or not (dl_at < vfy_at < ex_at):
+            print(
+                f"{path.relative_to(ROOT)} UNVERIFIED  unpacks the uv tarball "
+                "without a sha256sum -c check before it"
+            )
+            bad.append("UV_SHA256 verify order")
     if verify_at < 0 or extract_at < 0 or verify_at > extract_at:
         print(
             f"{path.relative_to(ROOT)} UNVERIFIED  unpacks the shellcheck tarball "

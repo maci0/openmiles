@@ -272,6 +272,15 @@ ZIP_VERSION := 3.0
 # Bump it with SHELLCHECK_VERSION, from the new release's artifact.
 SHELLCHECK_SHA256 := 700324c6dd0ebea0117591c6cc9d7350d9c7c5c287acbad7630fa17b1d4d9e2f
 
+# The SHA-256 of the uv release tarball named by UV_VERSION above
+# (uv-x86_64-unknown-linux-gnu.tar.gz from astral-sh/uv v0.12.19, as listed
+# in astral-sh/versions). uv bootstraps itself in both workflows, so its
+# bytes are hash-checked (sha256sum -c) before extraction, the same way
+# shellcheck's are: a version pin alone does not say which bytes ran, and
+# pipx-resolving uv unverified left the installer of every hash-pinned tool
+# itself unverified. Bump it with UV_VERSION, from the new release's asset.
+UV_SHA256 := 23bf5552d220e0842b65c862097b2ebaeba0064b74eda5e565e77fd25969d8c8
+
 # The SHA-256 of scripts/requirements-tools.txt, which pins ruff and yamllint
 # with every artifact hash, transitives included. The pins gate holds it to
 # the file, and both workflows hash the file against it before installing

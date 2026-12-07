@@ -161,24 +161,33 @@ jobs:
       # would otherwise publish a tree the merge gate says is not shippable.
       # shellcheck is installed pinned from the Makefile, below, as in ci.yml,
       # and arrives verified the same way, in this job and in ci.yml.
-      # The runner image ships pipx, not uv, and ~/.local/bin is not on its
-      # PATH. Installing uv and running it has to be two steps, exactly as in
-      # ci.yml: GITHUB_PATH only reaches the steps after the one that writes
-      # it, so a single step that pipx-installs uv and then calls `uv tool
-      # install` in the same shell fails with exit 127 on a runner image that
-      # does not already list ~/.local/bin. This job is the one that publishes,
-      # so it cannot be the one that discovers the difference on a release day.
+      # The runner image ships no uv, and ~/.local/bin is not on its PATH.
+      # Installing uv and running it has to be two steps, exactly as in ci.yml:
+      # GITHUB_PATH only reaches the steps after the one that writes it, so a
+      # single step that installs uv and then calls it in the same shell fails
+      # with exit 127 on a runner image that does not already list
+      # ~/.local/bin. The tarball is hash-checked against UV_SHA256 in the
+      # Makefile before extraction, like shellcheck below. This job is the one
+      # that publishes, so it cannot be the one that discovers the difference
+      # on a release day.
       - name: Install uv
         run: |
           set -euo pipefail
           # The empty-check ci.yml has, and for the same reason: a sed that
-          # matched nothing leaves `uv==` for pipx to reject with a version
-          # parse error, which names neither the Makefile nor the field that
-          # has to change. This is the job that publishes, so it is the one
-          # that must not discover it on a release day.
+          # matched nothing leaves an empty version for the download URL,
+          # which names neither the Makefile nor the field that has to change.
+          # This is the job that publishes, so it is the one that must not
+          # discover it on a release day.
           version=$(sed -n 's/^UV_VERSION := //p' Makefile)
           [ -n "$version" ] || { echo "no UV_VERSION in the Makefile" >&2; exit 1; }
-          pipx install "uv==${version}"
+          sha256=$(sed -n 's/^UV_SHA256 := //p' Makefile)
+          [ -n "$sha256" ] || { echo "no UV_SHA256 in the Makefile" >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/uv-bin" "$HOME/.local/bin"
+          url="https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/uv.tar.gz" "$url"
+          printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/uv.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/uv.tar.gz" -C "$RUNNER_TEMP/uv-bin" --strip-components=1
+          install -m 0755 "$RUNNER_TEMP/uv-bin/uv" "$HOME/.local/bin/uv"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install the pinned linters

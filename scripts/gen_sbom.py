@@ -11,7 +11,8 @@ Every field is derived from the tree rather than typed in: the vendored
 components, their upstream commits and their licenses come from deps/README.md
 through check_vendored.readme_entries(), their digests from deps/SHA256SUMS,
 the pip components from scripts/requirements.txt and
-scripts/requirements-tools.txt, the GitHub Actions from
+scripts/requirements-tools.txt, the bare-tarball tools (uv, shellcheck) from
+the Makefile pins, the GitHub Actions from
 .github/workflows/, and the project version from build.zig.zon. A vendored file
 that stops recording its provenance fails here the same way it fails
 check_vendored.py.
@@ -47,6 +48,7 @@ ZON = ROOT / "build.zig.zon"
 REQUIREMENTS = ROOT / "scripts" / "requirements.txt"
 TOOLS_REQUIREMENTS = ROOT / "scripts" / "requirements-tools.txt"
 LICENSE = ROOT / "LICENSE"
+MAKEFILE = ROOT / "Makefile"
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 # CycloneDX spec version and the project's own license id. The license is
@@ -387,6 +389,71 @@ def action_components():
     return components
 
 
+# The bare-tarball tools: uv bootstraps the pip installs and shellcheck is
+# the fourth analyzer, both fetched as a single release tarball and checked
+# against a Makefile SHA-256 before extraction (check_toolchain_pins.py
+# holds the order). They are dependencies like the pip pins -- not vendored,
+# not compiled into the DLL -- so they belong in the inventory with the same
+# digests the workflows verify, or a scanner sees every tool except the two
+# that arrive outside a package manager. Licenses are each release's own:
+# uv is MIT OR Apache-2.0 (its PyPI metadata license_expression), shellcheck
+# is GPL-3.0-or-later. Neither is gated on GPL_COMPATIBLE: neither is
+# redistributed in the DLL.
+TARBALL_TOOLS = (
+    # name, version var, digest var, license id, download base
+    (
+        "uv",
+        "UV_VERSION",
+        "UV_SHA256",
+        "MIT OR Apache-2.0",
+        "https://github.com/astral-sh/uv/releases",
+    ),
+    (
+        "shellcheck",
+        "SHELLCHECK_VERSION",
+        "SHELLCHECK_SHA256",
+        "GPL-3.0-or-later",
+        "https://github.com/koalaman/shellcheck/releases",
+    ),
+)
+
+
+def makefile_pins():
+    text = MAKEFILE.read_text(encoding="utf-8")
+    pins = {}
+    for name in ("UV_VERSION", "UV_SHA256", "SHELLCHECK_VERSION", "SHELLCHECK_SHA256"):
+        m = re.search(rf"^{name} := (\S+)\s*$", text, re.MULTILINE)
+        if not m:
+            sys.exit(f"error: Makefile pins no {name}; cannot inventory the tarball tools")
+        pins[name] = m.group(1)
+    return pins
+
+
+def tarball_components():
+    """One component per bare-tarball tool, with the digest CI verifies."""
+    pins = makefile_pins()
+    components = []
+    for name, version_var, digest_var, license_id, base in TARBALL_TOOLS:
+        version = pins[version_var]
+        digest = pins[digest_var]
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            sys.exit(f"error: Makefile {digest_var} is not a SHA-256 digest")
+        components.append(
+            {
+                "type": "library",
+                "bom-ref": f"pkg:generic/{name}@{version}",
+                "name": name,
+                "version": version,
+                "purl": f"pkg:generic/{name}@{version}",
+                "licenses": [{"expression": license_id}],
+                "hashes": [{"alg": "SHA-256", "content": digest}],
+                "externalReferences": [{"type": "distribution", "url": f"{base}/"}],
+                "properties": [{"name": "openmiles:shipped-in-release", "value": "false"}],
+            }
+        )
+    return components
+
+
 def project_version():
     match = ZON_VERSION_RE.search(ZON.read_text(encoding="utf-8"))
     if not match:
@@ -417,7 +484,10 @@ def document():
                 "licenses": [{"license": {"id": PROJECT_LICENSE}}],
             }
         },
-        "components": vendored_components(recorded) + pip_components() + action_components(),
+        "components": vendored_components(recorded)
+        + pip_components()
+        + tarball_components()
+        + action_components(),
     }
 
 

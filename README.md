@@ -95,9 +95,10 @@ project-local `.venv-tools/` (needs `uv`; the Makefile puts that venv on
 PATH for its recipes, no activation needed). CI brings in the same tools at the same pins: Zig through `setup-zig`
 at the version in `build.zig.zon`, ruff and yamllint through `uv pip install --require-hashes`
 from `scripts/requirements-tools.txt` (every artifact hash-pinned, the file
-digest recorded as `TOOLS_REQUIREMENTS_SHA256`), and shellcheck as the pinned binary whose
+digest recorded as `TOOLS_REQUIREMENTS_SHA256`), shellcheck as the pinned binary whose
 release tarball both workflows verify against `SHELLCHECK_SHA256` in the
-`Makefile` before unpacking. It
+`Makefile` before unpacking, and uv itself the same way against `UV_SHA256`, so the
+installer of the hash-pinned tools is verified before it resolves anything. It
 checks `zig fmt`, shellchecks `scripts/*.sh` and every `run:` block in
 `.github`, lints `.github`, and asserts that
 every declaration in `src/mss.h` agrees with the export table for each
