@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Check that the declared release version, changelog, and SBOM agree.
 
-`build.zig.zon`'s `.version` is the single source of truth, but three other
+`build.zig.zon`'s `.version` is the single source of truth, but four other
 places restate it, and each restatement has drifted in the past:
 
   CHANGELOG.md   a `## [<version>] - <date>` section for a released version,
                  an empty `## [Unreleased]` above it, and one compare link
                  per released version (plus Unreleased) at the foot
   SBOM.cdx.json  `metadata.component.version` and its `bom-ref`
+  tests/test_utils.h  the fallback `TEST_VERSION` for a compile that did not
+                 go through build.zig (build.zig injects the real one)
 
 A release tagged from a tree where those disagree publishes notes for the
 wrong version, or an SBOM naming a version the package does not claim. The
@@ -58,11 +60,13 @@ PROG = "check_release_version.py"
 ZON = ROOT / "build.zig.zon"
 CHANGELOG = ROOT / "CHANGELOG.md"
 SBOM = ROOT / "SBOM.cdx.json"
+TEST_UTILS = ROOT / "tests" / "test_utils.h"
 
 ZON_VERSION_RE = re.compile(r'^\s*\.version\s*=\s*"([^"]*)"', re.MULTILINE)
 SECTION_RE = re.compile(r"^## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$", re.MULTILINE)
 LINK_RE = re.compile(r"^\[([^\]]+)\]:\s*(\S+)\s*$", re.MULTILINE)
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+TEST_VERSION_FALLBACK_RE = re.compile(r'^#define TEST_VERSION "([^"]*)"', re.MULTILINE)
 
 # Paths a consumer of a release can observe: the exported driver surface, the
 # header games compile against, the C bindings, and the build script that
@@ -232,6 +236,25 @@ def sbom_problems(version: str) -> list[str]:
     return problems
 
 
+def test_version_problems(version: str) -> list[str]:
+    try:
+        text = TEST_UTILS.read_text(encoding="utf-8")
+    except OSError as exc:
+        return [f"MISSING    {TEST_UTILS.relative_to(ROOT)} unreadable: {exc}"]
+    match = TEST_VERSION_FALLBACK_RE.search(text)
+    if match is None:
+        return [f"MISSING    {TEST_UTILS.relative_to(ROOT)} fallback TEST_VERSION is absent"]
+    fallback = match.group(1)
+    if fallback != version:
+        return [
+            (
+                f"CONFLICT   {TEST_UTILS.relative_to(ROOT)} fallback TEST_VERSION names "
+                f"{fallback}, build.zig.zon names {version}; bump the fallback with .version"
+            )
+        ]
+    return []
+
+
 def _git(*args: str) -> str | None:
     git = shutil.which("git")
     if git is None:
@@ -344,6 +367,7 @@ def main() -> int:
     problems += section_problems(secs, version)
     problems += link_problems(text, secs)
     problems += sbom_problems(version)
+    problems += test_version_problems(version)
     problems += tagged_problems(version, secs)
     problems += post_cut_problems(version)
 
