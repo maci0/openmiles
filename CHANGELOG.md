@@ -45,6 +45,25 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.17] - 2026-12-07
+
+### Fixed
+
+- XMIDI conversion past a capped VLQ: continuation bytes past the fourth
+  are consumed without shifting them in, so the cursor stays aligned and
+  events after an overlong VLQ are no longer dropped when the fifth byte
+  decoded as a status byte.
+- Threat model re-anchored to shifted code; VLQ, `AIL_list_MIDI`,
+  decoder length-hint, and Miles event-variable mitigations corrected
+  against current code.
+
+### Changed
+
+- Miles instance expire/reap sweep deduped into the engine
+  (`expireAndReapInstances`); no exported behaviour change.
+- Analyzer strictness tightened and suppressions scoped; wall-clock
+  swap test gated to shipped mode. No exported behaviour change.
+
 ## [0.10.16] - 2026-12-07
 
 ### Breaking
@@ -2086,7 +2105,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.16...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.17...HEAD
+[0.10.17]: https://github.com/maci0/openmiles/compare/v0.10.16...v0.10.17
 [0.10.16]: https://github.com/maci0/openmiles/compare/v0.10.15...v0.10.16
 [0.10.15]: https://github.com/maci0/openmiles/compare/v0.10.14...v0.10.15
 [0.10.14]: https://github.com/maci0/openmiles/compare/v0.10.13...v0.10.14
