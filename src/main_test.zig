@@ -9617,7 +9617,7 @@ test "filter enumeration yields the built-in provider once" {
     var dest: ?*openmiles.Provider = null;
     var name: [*:0]const u8 = undefined;
     try testing.expectEqual(@as(i32, 1), api_filter.AIL_enumerate_filters(&next, &dest, &name));
-    try testing.expectEqualStrings(std.mem.span(api_filter.builtin_filter_name), std.mem.span(name));
+    try testing.expectEqualStrings(std.mem.span(openmiles.builtin_filter_name), std.mem.span(name));
     // The built-in entry is backed by the process startup provider, which only
     // exists while a startup is outstanding; the identity is the contract, not
     // any particular run's use count.

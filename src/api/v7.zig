@@ -18,7 +18,6 @@ const log = openmiles.log;
 const Sample = openmiles.Sample;
 const DigitalDriver = openmiles.DigitalDriver;
 const Redbook = openmiles.Redbook;
-const api_filter = @import("filter.zig");
 const MidiDriver = openmiles.MidiDriver;
 const AILSOUNDINFO = openmiles.AILSOUNDINFO;
 const speaker = openmiles.speaker;
@@ -458,7 +457,7 @@ pub fn AIL_find_filter(name: [*:0]const u8, ret: ?*?*openmiles.Provider) callcon
         if (ret) |rp| rp.* = null;
         return 0;
     }
-    if (!std.mem.eql(u8, std.mem.span(name), std.mem.span(api_filter.builtin_filter_name))) {
+    if (!std.mem.eql(u8, std.mem.span(name), std.mem.span(openmiles.builtin_filter_name))) {
         if (ret) |rp| rp.* = null;
         return 0;
     }

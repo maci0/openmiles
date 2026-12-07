@@ -1,4 +1,4 @@
-#include "../../deps/windows_stub.h"
+#include "../deps/windows_stub.h"
 
 typedef int S32;
 typedef unsigned int U32;

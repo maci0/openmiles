@@ -7,11 +7,11 @@ const io = root.io;
 
 const deg2rad = root.deg2rad;
 const buildWavFromPcm = root.buildWavFromPcm;
+const StreamSource = root.StreamSource;
 
 /// MSS SPEED_OF_SOUND from wavefile.cpp (0.355 m/ms) — used so miniaudio's
 /// Doppler scale matches Miles for the same raw game velocities.
 const mss_speed_of_sound: f32 = 0.355;
-const StreamSource = @import("stream_buffer.zig").StreamSource;
 
 /// MSS S3D falloff graph point (MSSGRAPHPOINT in the SDK's mss.h): a
 /// distance/value point plus in/out tangents. Layout must stay identical to the

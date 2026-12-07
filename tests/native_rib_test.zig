@@ -3,7 +3,7 @@
 //! dlopen is a stub that always fails). Mirrors tests/rib_test.c's contract:
 //! after scanning ./plugins at least one provider must load and register an
 //! interface -- specifically the mock plugin's "ASI digital audio engine" with
-//! its "Input data type" token (src/bindings/mock_asi.c) -- otherwise this
+//! its "Input data type" token (tests/mock_asi.c) -- otherwise this
 //! exits non-zero. Run from zig-out/bin after `zig build`.
 //!
 //! Invoked as a program (see tests/test_utils.h for the C harnesses): -h/--help

@@ -6,6 +6,12 @@ const log = root.log;
 /// Fallback ceiling for the low-pass cutoff when the engine rate is unusable.
 const DEFAULT_CUTOFF_HZ: f64 = 22050.0;
 
+/// Name the built-in low-pass filter enumerates itself under. Owned here,
+/// beside the Filter it names, so the v6 enumeration (api/filter.zig) and
+/// the v7 by-name lookup (api/v7.zig) both read it through root instead of
+/// one api module reaching into a sibling.
+pub const builtin_filter_name: [*:0]const u8 = "OpenMiles Low-Pass Filter";
+
 /// MSS Filter handle backed by miniaudio's ma_lpf_node for low-pass filtering.
 /// Filters are created via AIL_open_filter and attached to samples via
 /// AIL_set_sample_filter. When attached, the sample's audio routes through

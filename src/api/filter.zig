@@ -9,7 +9,6 @@ const Sample = openmiles.Sample;
 const Provider = openmiles.Provider;
 const Filter = openmiles.Filter;
 
-pub const builtin_filter_name: [*:0]const u8 = "OpenMiles Low-Pass Filter";
 const filter_attr_names = [_][*:0]const u8{ "Cutoff", "Order" };
 
 pub fn AIL_open_filter(provider_opt: ?*Provider, driver_opt: ?*DigitalDriver) callconv(.winapi) ?*anyopaque {
@@ -55,7 +54,7 @@ pub fn AIL_enumerate_filters(next: *?*anyopaque, dest: *?*Provider, name: *[*:0]
     const idx: usize = if (next.*) |v| @intFromPtr(v) else 0;
     if (idx == 0) {
         dest.* = openmiles.startupProvider();
-        name.* = builtin_filter_name;
+        name.* = openmiles.builtin_filter_name;
         next.* = @ptrFromInt(@as(usize, 1));
         return 1;
     }

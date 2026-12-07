@@ -548,7 +548,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     mock_asi.root_module.addCSourceFile(.{
-        .file = b.path("src/bindings/mock_asi.c"),
+        .file = b.path("tests/mock_asi.c"),
         .flags = &c_flags,
     });
     // Install as mock.asi (renamed via dest_sub_path): plugin discovery only

@@ -41,6 +41,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -119,7 +120,8 @@ def built_test_binaries():
     if zig is None:
         print("error: zig not found on PATH", file=sys.stderr)
         sys.exit(1)
-    # S603: a fixed argv list with no shell, running the zig resolved above.
+    built_at = time.time()
+    # S603 - fixed argv list, no shell, running the zig resolved above.
     proc = subprocess.run(  # noqa: S603
         [zig, "build", "test", "--summary", "all"],
         cwd=ROOT,
@@ -143,7 +145,25 @@ def built_test_binaries():
     # pair. The full pair is the two largest: every test in the suite
     # against a filter subset. mtime picked a filtered binary here and
     # read a 0-test collection as a broken gate.
-    candidates.sort(key=lambda p: p.stat().st_size, reverse=True)
+    # A cache-hit build rewrites nothing, and a second build of the
+    # same sources lands in a distinct hash dir, so the two largest
+    # can be duplicate copies of one binary (the smaller engine pair
+    # then goes unread). Prefer binaries this build touched, then
+    # newest; take the newest two distinct sizes. Deleting cached
+    # binaries is not an option: Zig's cache check fails on the
+    # missing artifact instead of recompiling it.
+    fresh = [p for p in candidates if p.stat().st_mtime >= built_at]
+    pool = fresh if len(fresh) >= EXPECTED_TEST_BINARIES else candidates
+    pool.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    picked: list[Path] = []
+    seen_sizes: set[int] = set()
+    for p in pool:
+        if p.stat().st_size not in seen_sizes:
+            picked.append(p)
+            seen_sizes.add(p.stat().st_size)
+        if len(picked) == EXPECTED_TEST_BINARIES:
+            break
+    candidates = picked
     if len(candidates) < EXPECTED_TEST_BINARIES:
         print("error: fewer than two test binaries in .zig-cache/o", file=sys.stderr)
         sys.exit(1)

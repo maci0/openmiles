@@ -109,6 +109,7 @@ pub const releaseAllChannels = midi_mod.releaseAllChannels;
 
 pub const Timer = @import("engine/timer.zig").Timer;
 pub const Filter = @import("engine/filter.zig").Filter;
+pub const builtin_filter_name = @import("engine/filter.zig").builtin_filter_name;
 pub const Input = @import("engine/input.zig").Input;
 
 const redbook_mod = @import("engine/redbook.zig");
