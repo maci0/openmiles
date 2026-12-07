@@ -160,6 +160,12 @@ fi
 # child it spawns.
 export TZ=UTC
 export LC_ALL=C
+# Info-ZIP reads $ZIPOPT on every invocation (and $ZIP for the archive path):
+# a host exporting e.g. ZIPOPT=-0 changes compression, and a conflicting -9
+# makes zip exit 16, so the same staged entries package to different bytes
+# (or fail) on the packaging host's ambient env. Neutralize both, like TZ above.
+unset ZIPOPT
+unset ZIP
 
 command -v zip >/dev/null 2>&1 || {
   echo "error: zip not found on PATH (needed to build the release archive)" >&2

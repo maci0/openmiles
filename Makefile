@@ -45,6 +45,14 @@ EXE_SUFFIX := $(if $(filter MINGW% MSYS% CYGWIN% Windows%,$(HOST_OS)),.exe,)
 # environment rather than splicing a caller's argument into the recipe text.
 export FILTER
 
+# Pin locale and timezone for every recipe shell, as package_release.sh
+# already does for the archive: an ambient LC_ALL/TZ reaching zig or the
+# gates would make a local build differ from CI's for no source reason
+# (collation in sort-backed gates, local dates in diagnostics). Exported,
+# not per-recipe, so a new target cannot forget it.
+export LC_ALL := C
+export TZ := UTC
+
 all: build
 
 # Fail before any compile work, with a clear message, rather than letting an
@@ -414,8 +422,8 @@ format: check-toolchain
 # is idempotent: uv pip re-installs the same pins.
 setup-tools:
 	@command -v uv >/dev/null 2>&1 || { echo "error: uv $(UV_VERSION) not found on PATH; see CONTRIBUTING.md Setup" >&2; exit 1; }
-	@v=`uv --version | cut -d' ' -f2`; [ "$$v" = "$(UV_VERSION)" ] || { echo "error: uv $(UV_VERSION) required, found $$v; see CONTRIBUTING.md Setup" >&2; exit 1; }
-	uv venv .venv-tools --python $(PYTHON_VERSION)
+	@v=`uv --version | cut -d' ' -f2`; [ "$$v" = "$(UV_VERSION)" ] || { echo "error: uv $(UV_VERSION) required, found $$v; the .venv-tools tree is pinned to it (see UV_VERSION); see CONTRIBUTING.md Setup" >&2; exit 1; }
+	uv venv .venv-tools --python $(PYTHON_VERSION) --no-python-downloads
 	VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt
 	@echo "tools ready in .venv-tools/bin (ruff, yamllint); make lint finds them automatically"
 
