@@ -612,6 +612,19 @@ out_dir=$(dirname -- "$OUT")
 out_abs_dir=$(cd "$out_dir" && pwd)
 out_base=$(basename -- "$OUT")
 out_abs="$out_abs_dir/$out_base"
+# Info-ZIP appends ".zip" to a target that lacks it (and the append is
+# case-sensitive: out.ZIP gains a second suffix), so the archive would land
+# at a path the caller never named and the digest below would hash a file
+# that does not exist. Refuse a name without the suffix here, where the
+# message can say what to change, rather than after zip has written it.
+case "$out_base" in
+  *.zip) ;;
+  *)
+    echo "error: output archive must end in .zip: $OUT" >&2
+    echo "  zip appends .zip to a name without it; rename the output, e.g. ${OUT}.zip" >&2
+    exit 2
+    ;;
+esac
 (cd "$stage" && zip -X -9 -q "$out_abs" "${names[@]}")
 
 # The digest of the archive, beside the archive, after it is written: the

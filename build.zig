@@ -913,6 +913,12 @@ pub fn build(b: *std.Build) void {
     // reads as a passing one. Track the package root contents so a cached
     // configuration cannot keep the fixture-less shape after test_media/
     // appears (or keep installing it after it is removed).
+    //
+    // The absent-fixtures note is a step, not a configure-time print: zig
+    // runs build.zig to collect the --help option list, so printing here
+    // put the note on stderr of `zig build --help` (and of every fresh
+    // plain build) whenever the configuration was not cached. As a step on
+    // install-harness it prints only when that step runs.
     b.dependOnDirectoryContents(b.path("."));
     if (b.root.access(b.graph.io, "test_media", .{})) |_| {
         const install_media = b.addInstallDirectory(.{
@@ -922,6 +928,10 @@ pub fn build(b: *std.Build) void {
         });
         if (!test_arch_blocked) install_harness_step.dependOn(&install_media.step);
     } else |_| {
-        std.debug.print("note: test_media/ not found, test fixtures are not installed\n", .{});
+        if (!test_arch_blocked) {
+            const note = b.addSystemCommand(&.{ "sh", "-c", "echo 'note: test_media/ not found, test fixtures are not installed' >&2" });
+            note.stdio = .inherit;
+            install_harness_step.dependOn(&note.step);
+        }
     }
 }
