@@ -112,11 +112,18 @@ pub fn AIL_filter_DLS_with_XMI(xmi: ?*const anyopaque, dls: ?*const anyopaque, d
     if (dlssize) |p| p.* = 0;
     const dp = dls orelse return 0;
     const raw: [*]const u8 = @ptrCast(dp);
-    const sz = openmiles.detectAudioSize(raw);
-    if (sz == 0) {
+    // Only a sized RIFF extent may be copied: a streaming sentinel is a
+    // bound, not a length, and slicing it copies past the caller's buffer.
+    const sz = switch (openmiles.detectImageClass(raw) orelse {
         openmiles.setLastError("AIL_filter_DLS_with_XMI: unrecognized DLS image");
         return 0;
-    }
+    }) {
+        .sized => |n| n,
+        .streaming => {
+            openmiles.setLastError("AIL_filter_DLS_with_XMI: unrecognized DLS image");
+            return 0;
+        },
+    };
     // The copy exists only to be handed back through dlsout. A caller that
     // passed no out-pointer had nowhere to put it and no way to free it, so the
     // C-heap image was unreachable from the moment it was made.
@@ -447,7 +454,12 @@ pub fn AIL_merge_DLS_with_XMI(xmi: ?*const anyopaque, dls: ?*const anyopaque, ou
     const draw: [*]const u8 = @ptrCast(dp);
 
     const xsz = dls_container.xmiImageSizePtr(xraw);
-    const dsz = openmiles.detectAudioSize(draw);
+    // Only a sized extent may be copied out of a bare pointer (see
+    // AIL_filter_DLS_with_XMI); a streaming sentinel is not a length.
+    const dsz: usize = switch (openmiles.detectImageClass(draw) orelse openmiles.DetectedImage.streaming) {
+        .sized => |n| n,
+        .streaming => 0,
+    };
     if (xsz == 0 or dsz == 0) {
         openmiles.setLastError("AIL_merge_DLS_with_XMI: unrecognized XMI or DLS image");
         return 0;

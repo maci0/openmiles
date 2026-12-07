@@ -814,6 +814,46 @@ test "detectAudioSize for MThd MIDI format" {
     try testing.expectEqual(@as(usize, 26), openmiles.detectAudioSize(&midi));
 }
 
+test "detectImageClass separates sized extents from the streaming sentinel" {
+    // A streaming header reports only the bound; a sized header its extent.
+    // Call sites that copy/slice a bare pointer must take the sized arm only:
+    // the sentinel arm sliced to 16 MiB reads past a short caller's buffer.
+    const ogg = [_]u8{ 'O', 'g', 'g', 'S', 0, 0, 0, 0 } ++ @as([8]u8, @splat(0));
+    try testing.expectEqual(openmiles.DetectedImage.streaming, openmiles.detectImageClass(&ogg).?);
+
+    const riff = [_]u8{ 'R', 'I', 'F', 'F', 0x10, 0, 0, 0 } ++ @as([8]u8, @splat(0));
+    try testing.expectEqual(openmiles.DetectedImage{ .sized = 0x10 + 8 }, openmiles.detectImageClass(&riff).?);
+
+    // A RIFF body claiming exactly the sentinel total is still a sized extent,
+    // not a streaming image: value equality must not reroute it.
+    const at_sentinel = [_]u8{ 'R', 'I', 'F', 'F' } ++ std.mem.toBytes(@as(u32, @intCast(openmiles.streaming_sentinel_size - 8))) ++ @as([8]u8, @splat(0));
+    try testing.expectEqual(openmiles.DetectedImage{ .sized = openmiles.streaming_sentinel_size }, openmiles.detectImageClass(&at_sentinel).?);
+
+    const unknown = [_]u8{ 0xDE, 0xAD, 0xBE, 0xEF, 0, 0, 0, 0 } ++ @as([8]u8, @splat(0));
+    try testing.expect(openmiles.detectImageClass(&unknown) == null);
+}
+
+test "AIL_filter_DLS_with_XMI and merge refuse a streaming-format source" {
+    // `api_dls` (file-scope, line ~6754) is this module; use it directly.
+    const dls = api_dls;
+    // An OggS header is a streaming format: its "size" is the sentinel bound,
+    // not a length, so copying it would read 16 MiB past this short buffer.
+    // Both copy-out entry points must refuse it rather than cmemdup/merge it.
+    var ogg: [16]u8 = undefined;
+    @memset(&ogg, 0);
+    @memcpy(ogg[0..4], "OggS");
+
+    var out: ?*anyopaque = null;
+    var out_len: u32 = 0xFFFF;
+    try testing.expectEqual(@as(i32, 0), dls.AIL_filter_DLS_with_XMI(null, &ogg, &out, &out_len, 0, null));
+    try testing.expect(out == null);
+
+    var merged: ?*anyopaque = null;
+    var merged_len: u32 = 0xFFFF;
+    try testing.expectEqual(@as(i32, 0), dls.AIL_merge_DLS_with_XMI(&test_xmi, &ogg, &merged, &merged_len));
+    try testing.expect(merged == null);
+}
+
 test "Sample initial status is done (SMP_DONE), not stopped" {
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
@@ -8158,7 +8198,6 @@ test "Miles event system frees all systems and variables (no leaks)" {
     // list's storage; if it leaks, the test allocator flags it at teardown.
     api_miles_t.MilesShutdownEventSystem();
 }
-
 
 test "a restarted event system starts with empty registries" {
     // MilesShutdownEventSystem clears the cache, persists and limits, so a

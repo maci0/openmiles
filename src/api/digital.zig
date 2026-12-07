@@ -419,14 +419,24 @@ pub fn AIL_allocate_file_sample(driver_opt: ?*DigitalDriver, data: *anyopaque, f
         return null;
     };
     const raw: [*]const u8 = @ptrCast(@alignCast(data));
-    const size = openmiles.detectAudioSize(raw);
-    if (size == 0) return s; // unknown format, return empty sample
-    s.loadFromMemory(raw[0..size], true) catch |err| {
-        log("AIL_allocate_file_sample: loadFromMemory failed ({any})\n", .{err});
-        openmiles.setLastError("Failed to load sample from memory");
-        s.deinit();
-        return null;
-    };
+    // A streaming format's sentinel is a bound, not a length: slicing it
+    // would copy 16 MiB past a shorter caller's buffer. Route it through
+    // the bounded-callback loader, which needs no real length.
+    const cls = openmiles.detectImageClass(raw) orelse return s; // unknown format, return empty sample
+    switch (cls) {
+        .sized => |size| s.loadFromMemory(raw[0..size], true) catch |err| {
+            log("AIL_allocate_file_sample: loadFromMemory failed ({any})\n", .{err});
+            openmiles.setLastError("Failed to load sample from memory");
+            s.deinit();
+            return null;
+        },
+        .streaming => s.loadFromUnownedMemoryUnknownSize(raw) catch |err| {
+            log("AIL_allocate_file_sample: load failed ({any})\n", .{err});
+            openmiles.setLastError("Failed to load sample from memory");
+            s.deinit();
+            return null;
+        },
+    }
     return s;
 }
 /// The SDK's MSS_BUFFER_HEAD (-1): pass as buff_num for the ring's head slot.

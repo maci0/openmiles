@@ -1556,24 +1556,27 @@ pub const Sample = struct {
     }
 
     pub fn loadFromUnownedMemoryUnknownSize(self: *Sample, data_ptr: [*]const u8) !void {
-        const detected = root.detectAudioSize(data_ptr);
-        if (detected == 0) {
+        // The sentinel is a bound for the callback reader, never a length:
+        // a sized extent that happens to equal it (a header claiming exactly
+        // that many bytes) must not take the streaming path, and a streaming
+        // format must never be sliced to the sentinel.
+        switch (root.detectImageClass(data_ptr) orelse {
             // Format unrecognized. With only a bare pointer there is no size to
             // bound reads by, and miniaudio's format probing would over-read any
             // buffer smaller than its detection window. Refuse — matching MSS,
             // which fails set_sample_file on data it can't identify.
             log("Sample.loadFromUnownedMemoryUnknownSize: unrecognized format, refusing\n", .{});
             return error.UnsupportedAudioFormat;
-        }
-        if (detected != root.streaming_sentinel_size) {
-            log("Sample.loadFromUnownedMemoryUnknownSize detected size: {d}\n", .{detected});
-            try self.loadFromMemory(data_ptr[0..detected], false);
-        } else {
+        }) {
+            .sized => |detected| {
+                log("Sample.loadFromUnownedMemoryUnknownSize detected size: {d}\n", .{detected});
+                try self.loadFromMemory(data_ptr[0..detected], false);
+            },
             // Streaming formats (OGG/MP3/FLAC): the sentinel is not a real
             // length, so a fake slice that large could run past the caller's
             // allocation. Read through bounded callbacks instead (mirrors
             // Sample3D.loadFromUnownedPointer).
-            try self.loadFromBoundedPointer(data_ptr, root.streaming_sentinel_size);
+            .streaming => try self.loadFromBoundedPointer(data_ptr, root.streaming_sentinel_size),
         }
     }
 
@@ -2618,16 +2621,13 @@ pub const Sample3D = struct {
     }
 
     pub fn loadFromUnownedPointer(self: *Sample3D, data_ptr: [*]const u8) !void {
-        const detected = root.detectAudioSize(data_ptr);
-        if (detected == 0) {
+        switch (root.detectImageClass(data_ptr) orelse {
             // Unrecognized format: cannot bound reads from a bare pointer
             // (see Sample.loadFromUnownedMemoryUnknownSize). Refuse.
             return error.UnsupportedAudioFormat;
-        }
-        if (detected != root.streaming_sentinel_size) {
-            try self.loadFromMemory(data_ptr[0..detected], true);
-        } else {
-            try self.loadFromBoundedPointer(data_ptr, root.streaming_sentinel_size);
+        }) {
+            .sized => |detected| try self.loadFromMemory(data_ptr[0..detected], true),
+            .streaming => try self.loadFromBoundedPointer(data_ptr, root.streaming_sentinel_size),
         }
     }
 

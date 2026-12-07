@@ -40,6 +40,42 @@ pub fn detectAudioSize(raw: [*]const u8) usize {
     return 0;
 }
 
+/// Unknown-size class of a header-detected image: `sized` images carry a
+/// trustworthy header extent, `streaming` ones only the sentinel bound.
+/// Returns null for an unrecognized header. The two classes need different
+/// treatment at every bare-pointer call site — a slice/copy only for `sized`,
+/// bounded callbacks neither copying past the allocation nor needing it.
+pub const DetectedImage = union(enum) {
+    sized: usize,
+    streaming,
+};
+
+pub fn detectImageClass(raw: [*]const u8) ?DetectedImage {
+    if (raw[0] == 'R' and raw[1] == 'I' and raw[2] == 'F' and raw[3] == 'F') {
+        const body = std.mem.readInt(u32, raw[4..8], .little);
+        return .{ .sized = @min(@as(usize, body) +| 8, max_declared_image_size) };
+    }
+    if (raw[0] == 'F' and raw[1] == 'O' and raw[2] == 'R' and raw[3] == 'M') {
+        const body = std.mem.readInt(u32, raw[4..8], .big);
+        return .{ .sized = @min(@as(usize, body) +| 8, max_declared_image_size) };
+    }
+    if (raw[0] == 'M' and raw[1] == 'T' and raw[2] == 'h' and raw[3] == 'd') {
+        const n = detectMidiSize(raw);
+        // A walk that cannot finish reports the sentinel; that is the
+        // streaming class, never a sized extent of exactly that many bytes.
+        if (n == streaming_sentinel_size) return .streaming;
+        return .{ .sized = n };
+    }
+    if (raw[0] == 'O' and raw[1] == 'g' and raw[2] == 'g' and raw[3] == 'S') return .streaming;
+    if ((raw[0] == 0xFF and (raw[1] & 0xE0) == 0xE0) or
+        (raw[0] == 'I' and raw[1] == 'D' and raw[2] == '3'))
+    {
+        return .streaming;
+    }
+    if (raw[0] == 'f' and raw[1] == 'L' and raw[2] == 'a' and raw[3] == 'C') return .streaming;
+    return null;
+}
+
 pub fn detectMidiSize(raw: [*]const u8) usize {
     if (raw[0] == 'F' and raw[1] == 'O' and raw[2] == 'R' and raw[3] == 'M') {
         const body = std.mem.readInt(u32, raw[4..8], .big);
