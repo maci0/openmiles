@@ -179,14 +179,14 @@ jobs:
           [ -n "$v" ] || { echo "no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
-      # Hash-verified download, not setup-zig: the compiler that produces
+      # Hash-verified download, not a resolver action: the compiler that produces
       # the shipped DLL is hashed (sha256sum -c) against the Makefile's
       # ZIG_LINUX_SHA256 before extraction, the same way uv and shellcheck
       # are, so a substituted or truncated compiler tarball fails the
       # install instead of running unverified. The digest pin moves with
       # the build.zig.zon version (check-pins holds this workflow to
       # reading it from the Makefile).
-      - name: Setup Zig
+      - name: Install Zig
         env:
           ZIG_VERSION: ${{ steps.zig.outputs.version }}
         run: |
@@ -574,19 +574,23 @@ jobs:
           fi
           head -1 release/NOTES.md
 
-      # Publisher attestation over the archive, signed by this workflow OIDC
-      # identity, before anything is visible. The SHA256SUMS file beside the
-      # archive is written by the same job that built it, so it proves
-      # consistency, not origin; the attestation binds the archive digest to
-      # the tag and the build that produced it, verifiable with
-      # `gh attestation verify`. Attesting after the publish step left a
-      # window where the live release carried no attestation a consumer could
-      # verify, and a failed attestation then stranded that same live
+      # Publisher attestation over every release asset, signed by this
+      # workflow OIDC identity, before anything is visible. The SHA256SUMS
+      # files beside the archive are written by the same job that built it,
+      # so they prove consistency, not origin; the attestation binds each
+      # asset digest to the tag and the build that produced it, verifiable
+      # with `gh attestation verify`. Attesting only the zip left the two
+      # checksum files unverifiable, attesting after the publish step left
+      # a window where the live release carried no attestation a consumer
+      # could verify, and a failed attestation then stranded that same live
       # release behind the immutability check above.
-      - name: Attest release archive
+      - name: Attest release assets
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2.4.0
         with:
-          subject-path: openmiles-${{ env.TAG }}-win32.zip
+          subject-path: |
+            openmiles-${{ env.TAG }}-win32.zip
+            openmiles-${{ env.TAG }}-win32.zip.sha256
+            release/SHA256SUMS
 
       # Created as a draft, then published. A direct publish made the
       # release live before this step could run; as a draft the assets are

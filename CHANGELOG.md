@@ -45,6 +45,29 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-07
+
+### Fixed
+
+- Caller- and header-declared image sizes are bounded at the shared
+  file-load cap before they slice or allocate: `AIL_compress_ADPCM`,
+  `AIL_decompress_ADPCM`, `AIL_MIDI_to_XMI`, `AIL_quick_load_mem`,
+  `AIL_compress_ASI`, and the sample load/address paths refuse a length
+  past that cap instead of reading or copying up to 4 GiB from a pointer
+  of unknown extent (or sizing a header-derived output allocation from a
+  lying count), so a crafted size cannot drive an out-of-bounds read.
+
+### Changed
+
+- The Zig toolchain download is hash-pinned like uv and shellcheck:
+  both workflows fetch the release archive from ziglang.org and check it
+  against `ZIG_LINUX_SHA256`/`ZIG_WINDOWS_SHA256` in the `Makefile`
+  (`sha256sum -c`) before unpacking, replacing the unverified
+  `setup-zig` fetch, and the Zig digests are inventoried in
+  `SBOM.cdx.json`. No runtime behaviour change.
+- Release publisher attestation now covers every release asset (the
+  archive and both checksum files), not only the zip.
+
 ## [0.10.1] - 2026-12-07
 
 ### Fixed
@@ -1718,7 +1741,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.2...HEAD
+[0.10.2]: https://github.com/maci0/openmiles/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/maci0/openmiles/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/maci0/openmiles/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/maci0/openmiles/compare/v0.9.1...v0.9.2

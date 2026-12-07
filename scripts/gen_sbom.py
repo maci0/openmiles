@@ -11,8 +11,8 @@ Every field is derived from the tree rather than typed in: the vendored
 components, their upstream commits and their licenses come from deps/README.md
 through check_vendored.readme_entries(), their digests from deps/SHA256SUMS,
 the pip components from scripts/requirements.txt and
-scripts/requirements-tools.txt, the bare-tarball tools (uv, shellcheck) from
-the Makefile pins, the GitHub Actions from
+scripts/requirements-tools.txt, the bare-tarball tools (uv, shellcheck, Zig)
+from the Makefile pins, the GitHub Actions from
 .github/workflows/, and the project version from build.zig.zon. A vendored file
 that stops recording its provenance fails here the same way it fails
 check_vendored.py.
@@ -427,6 +427,7 @@ def makefile_pins():
         "SHELLCHECK_VERSION",
         "SHELLCHECK_SHA256",
         "ZIG_LINUX_SHA256",
+        "ZIG_WINDOWS_SHA256",
     ):
         m = re.search(rf"^{name} := (\S+)\s*$", text, re.MULTILINE)
         if not m:
@@ -471,34 +472,35 @@ ZON_ZIG_VERSION_RE = re.compile(r'^\s*\.minimum_zig_version\s*=\s*"([^"]*)"', re
 
 
 def zig_component():
-    """One component for the pinned Zig toolchain, with the digest CI verifies.
+    """One component for the pinned Zig toolchain, with the CI digests.
 
-    Both workflows download the Zig release archive for the build.zig.zon
-    version and hash it (sha256sum -c) against the Makefile's
-    ZIG_LINUX_SHA256 before extraction, the same way uv's and shellcheck's
-    are checked. The linux digest is recorded here because the release job
-    builds on Linux; the windows digest gates the CI windows leg the same
-    way and stays a Makefile pin check-pins holds to the workflows.
+    The version is the build.zig.zon pin every workflow reads; the digests
+    are the Makefile pins both workflows hash the download against before
+    extraction (Linux tarball and Windows zip), recorded so a scanner sees
+    the compiler surface and the bytes CI verified.
     """
     match = ZON_ZIG_VERSION_RE.search(ZON.read_text(encoding="utf-8"))
     if not match:
         sys.exit(f"error: no .minimum_zig_version in {ZON.relative_to(ROOT)}")
     version = match.group(1)
     pins = makefile_pins()
-    digest = pins.get("ZIG_LINUX_SHA256", "")
-    component = {
+    hashes = []
+    for name in ("ZIG_LINUX_SHA256", "ZIG_WINDOWS_SHA256"):
+        digest = pins[name]
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            sys.exit(f"error: Makefile {name} is not a SHA-256 digest")
+        hashes.append({"alg": "SHA-256", "content": digest})
+    return {
         "type": "application",
         "bom-ref": f"pkg:generic/zig@{version}",
         "name": "zig",
         "version": version,
         "purl": f"pkg:generic/zig@{version}",
         "licenses": [{"license": {"id": "MIT"}}],
+        "hashes": hashes,
         "externalReferences": [{"type": "distribution", "url": "https://ziglang.org/download/"}],
         "properties": [{"name": "openmiles:shipped-in-release", "value": "false"}],
     }
-    if re.fullmatch(r"[0-9a-f]{64}", digest):
-        component["hashes"] = [{"alg": "SHA-256", "content": digest}]
-    return component
 
 
 def document():

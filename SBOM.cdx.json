@@ -5,9 +5,9 @@
   "metadata": {
     "component": {
       "type": "library",
-      "bom-ref": "pkg:generic/openmiles@0.10.1",
+      "bom-ref": "pkg:generic/openmiles@0.10.2",
       "name": "openmiles",
-      "version": "0.10.1",
+      "version": "0.10.2",
       "description": "OpenMiles: a reimplementation of the Miles Sound System audio API",
       "licenses": [
         {
@@ -739,6 +739,16 @@
           }
         }
       ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
+        },
+        {
+          "alg": "SHA-256",
+          "content": "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"
+        }
+      ],
       "externalReferences": [
         {
           "type": "distribution",
@@ -749,12 +759,6 @@
         {
           "name": "openmiles:shipped-in-release",
           "value": "false"
-        }
-      ],
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
         }
       ]
     },

@@ -331,6 +331,19 @@ TOOLS_REQUIREMENTS_SHA256 := 2bffa084949f512881f886eeb807f219ed179ffc08b72f3d5a6
 # pefile pin, from the regenerated file.
 REQUIREMENTS_SHA256 := 00e8c3b07e954e2f3084f4151d4420074d5493ddf725b0e29728ba42bfd3cea7
 
+# The SHA-256 of the Zig release archives named by ZIG_VERSION above
+# (zig-x86_64-linux-<version>.tar.xz and zig-x86_64-windows-<version>.zip,
+# from ziglang.org/download/<version>/, as listed in its index.json).
+# Zig is the compiler every build runs, and until now it arrived through
+# goto-bus-stop/setup-zig with no hash check at all: a version pin alone
+# does not say which bytes ran, and the tarballs uv/shellcheck are checked
+# against were the only downloads the workflows verified. Both workflows now
+# fetch the archive directly and hash it (sha256sum -c) before extracting,
+# the same way uv/shellcheck are, and the pins gate holds them to it.
+# Bump with ZIG_VERSION (build.zig.zon), from the new release's index.json.
+ZIG_LINUX_SHA256 := 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+ZIG_WINDOWS_SHA256 := b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e
+
 # The Zig pin lives in build.zig.zon and the ruff, yamllint, uv, shellcheck,
 # objdump, and zip pins here; ci.yml and release.yml read them from here
 # rather than repeating them, and check-pins fails a workflow that types one

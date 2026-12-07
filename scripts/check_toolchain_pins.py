@@ -39,7 +39,8 @@ So this reads the pins back out of each file and compares them, reporting:
   UNPINNED  a file that must name a version does not
   TOO OLD   the interpreter is below the floor ruff.toml declares
   UNVERIFIED  a workflow installs a downloaded tarball without hashing it
-              against the Makefile's SHELLCHECK_SHA256 first
+              against the Makefile's SHELLCHECK_SHA256 first, or fetches
+              Zig without hashing it against the Makefile's ZIG_*_SHA256
 """
 
 import argparse
@@ -82,6 +83,8 @@ PINS = (
     "SHELLCHECK_VERSION",
     "SHELLCHECK_SHA256",
     "UV_SHA256",
+    "ZIG_LINUX_SHA256",
+    "ZIG_WINDOWS_SHA256",
     "TOOLS_REQUIREMENTS_SHA256",
     "REQUIREMENTS_SHA256",
     "OBJDUMP_VERSION",
@@ -197,6 +200,30 @@ def makefile_zig(makefile, floor):
     return floor, True
 
 
+def zig_archive_problems(label, text, bad):
+    """Append a finding for each Zig digest not read or not verified in order."""
+    for name in ("ZIG_LINUX_SHA256", "ZIG_WINDOWS_SHA256"):
+        if name in text and f"s/^{name} := " not in text:
+            print(f"{label} DRIFT     {name} is not read from the Makefile")
+            bad.append(f"{name} source")
+    streams = (
+        ("ZIG_LINUX_SHA256", "zig.tar.xz", "tar -xJf"),
+        ("ZIG_WINDOWS_SHA256", "zig.zip", "unzip"),
+    )
+    for name, marker, unpack in streams:
+        if name not in text:
+            continue
+        dl_at = text.find(marker)
+        ex_at = text.find(unpack, dl_at) if dl_at >= 0 else -1
+        vfy_at = text.find("sha256sum -c", dl_at) if dl_at >= 0 else -1
+        if dl_at < 0 or ex_at < 0 or vfy_at < 0 or not (dl_at < vfy_at < ex_at):
+            print(
+                f"{label} UNVERIFIED  unpacks the Zig archive "
+                "without a sha256sum -c check before it"
+            )
+            bad.append(f"{name} verify order")
+
+
 def zig_workflow_problems(path, text):
     """Report every way a workflow that builds the tree drifts off build.zig.zon.
 
@@ -215,9 +242,13 @@ def zig_workflow_problems(path, text):
         bad.append("ZIG_VERSION source")
     for m in re.finditer(r"^\s*version:\s*(.+)$", text, re.MULTILINE):
         if "steps.zig.outputs.version" not in m.group(1):
-            print(f"{label} DRIFT     setup-zig version is a literal, not the pinned one")
+            print(f"{label} DRIFT     a literal version is not the pinned one")
             bad.append("ZIG_VERSION setup step")
+    if "setup-zig" in text:
+        print(f"{label} UNVERIFIED  installs Zig through setup-zig without a hash check")
+        bad.append("ZIG_VERSION setup-zig")
     bad.extend(zig_download_problems(path, text))
+    zig_archive_problems(label, text, bad)
     # Only the Zig global-cache step's key is held to the pin: a second
     # cache (uv wheels, keyed on its requirements file) is a different
     # cache with a different key, and demanding the zig version in it
@@ -627,6 +658,17 @@ def tool_install_problems():
     return bad
 
 
+def zig_digest_shape_problems(pins):
+    """Report a Zig digest pin that is not a SHA-256 hex digest."""
+    bad = []
+    for name in ("ZIG_LINUX_SHA256", "ZIG_WINDOWS_SHA256"):
+        value = pins.get(name)
+        if value and not re.fullmatch(r"[0-9a-f]{64}", value):
+            print(f"Makefile DRIFT     {name} is not a SHA-256 digest")
+            bad.append(name)
+    return bad
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog=PROG,
@@ -680,6 +722,7 @@ def main():
     problems.extend(tool_install_problems())
     problems.extend(c_flag_problems())
     problems.extend(readme_zig_problems(floor))
+    problems.extend(zig_digest_shape_problems(pins))
     problems.extend(readme_lint_problems(pins))
     problems.extend(contributing_problems(floor, pins))
     problems.extend(interpreter_problems())

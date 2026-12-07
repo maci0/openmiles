@@ -56,14 +56,14 @@ jobs:
           [ -n "$v" ] || { echo "no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
-      # Hash-verified download, not setup-zig: the compiler that produces
+      # Hash-verified download, not a resolver action: the compiler that produces
       # the shipped DLL is hashed (sha256sum -c) against the Makefile's
       # ZIG_*_SHA256 before extraction, the same way uv and shellcheck
       # are, so a substituted or truncated compiler tarball fails the
       # install instead of running unverified. The digest pins move with
       # the build.zig.zon version (check-pins holds every workflow to
       # reading them from the Makefile).
-      - name: Setup Zig
+      - name: Install Zig
         shell: bash
         env:
           ZIG_VERSION: ${{ steps.zig.outputs.version }}
