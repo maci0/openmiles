@@ -9530,6 +9530,30 @@ test "zero-duration instances complete on processing instead of accumulating" {
     try testing.expectEqual(@as(i32, 0), state.PlayingSoundCount);
 }
 
+test "pending instances are bounded and finished ones are reaped on poll" {
+    api_miles_t.MilesShutdownEventSystem();
+    defer api_miles_t.MilesShutdownEventSystem();
+
+    // PENDING instances never expire on their own, so starting sounds in a
+    // loop without queue processing must stay at the tracked-instances cap
+    // (oldest evicted), not grow g_instances for the life of the process.
+    const cap = openmiles.miles_events.max_tracked_instances;
+    var buf: [32]u8 = undefined;
+    var i: usize = 0;
+    while (i < cap + 16) : (i += 1) {
+        _ = api_miles_t.MilesStartSoundInstance(null, zprint(&buf, "bound{d}", .{i}), 0, 0, cstr2(""), null, 0, 0);
+    }
+    try testing.expectEqual(cap, openmiles.miles_events.g_instances.items.len);
+
+    // A poll that expires a PLAYING instance to COMPLETE reaps it in the same
+    // pass, so a game that only reads system state still releases it.
+    _ = api_miles_t.MilesBeginEventQueueProcessing();
+    var state: api_miles_t.MILESEVENTSTATE = undefined;
+    api_miles_t.MilesGetEventSystemState(null, &state);
+    try testing.expectEqual(@as(i32, 0), state.PlayingSoundCount);
+    try testing.expectEqual(@as(usize, 0), openmiles.miles_events.g_instances.items.len);
+}
+
 test "an instance enumeration walk survives stopping instances mid-walk" {
     api_miles_t.MilesShutdownEventSystem();
     defer api_miles_t.MilesShutdownEventSystem();

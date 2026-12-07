@@ -21,6 +21,17 @@ pub const STATUS_PENDING: i32 = 0x1;
 pub const STATUS_PLAYING: i32 = 0x2;
 pub const STATUS_COMPLETE: i32 = 0x4;
 
+/// Hard bound on tracked sound instances. COMPLETE entries are reaped on
+/// creation and on the poll paths, but PENDING entries have no expiry of
+/// their own: a game that enqueues without ever beginning/completing its
+/// queue (or starts sounds directly) would otherwise grow g_instances, with
+/// its two owned strings per entry, without bound for the life of the
+/// process. At the cap the oldest tracked instance is evicted to make room,
+/// matching the per-label limit eviction, so the newest sound is never the
+/// one refused. The figure sits well above any concurrent-sound count a
+/// game legitimately enumerates.
+pub const max_tracked_instances: usize = 4096;
+
 // One tracked sound instance. The miniaudio mixer is not wired to the event VM
 // yet, so instances are tracked and progressed by the sound's bank duration
 // rather than by actual playback — enough for game logic that gates on whether a
@@ -483,6 +494,11 @@ pub fn destroyInstance(inst: *SoundInstance) void {
 pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []const u8, user_buffer: ?*anyopaque, ubl: i32) u64 {
     reapCompletedInstances();
     enforceLimits(labels_in); // evict to make room under each labelled cap
+    // Bound the list itself (see max_tracked_instances): evict oldest first.
+    // g_instances is id-ordered, so the head is the oldest tracked instance.
+    while (g_instances.items.len >= max_tracked_instances) {
+        destroyInstance(g_instances.orderedRemove(0));
+    }
     const cut = std.mem.indexOfScalar(u8, soundname_full, ':') orelse soundname_full.len;
     const sound = soundname_full[0..cut];
     const dur: u32 = root.soundbank.containerSoundDurationMs(sound) orelse 0;

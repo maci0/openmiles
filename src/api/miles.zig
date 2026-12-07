@@ -73,12 +73,23 @@ pub const MILESEVENTSOUNDINFO = extern struct {
 // discard it. `now` is passed in so a caller that is already walking the list
 // can expire entries inline instead of running a separate pass.
 fn updateInstancesAt(now: u64) u32 {
+    // Expire and reap in the same pass: a game that only polls system state
+    // (never completing a queue) still releases finished instances and their
+    // owned name/label copies instead of holding COMPLETE entries until its
+    // next creation. The read cursor compaction keeps survivors id-ordered.
     var playing: u32 = 0;
+    var w: usize = 0;
     for (ev.g_instances.items) |inst| {
-        const was_playing = inst.status == ev.STATUS_PLAYING;
         ev.expireInstanceAt(inst, now);
-        if (was_playing and inst.status == ev.STATUS_PLAYING) playing += 1;
+        if (inst.status == ev.STATUS_COMPLETE) {
+            ev.destroyInstance(inst);
+            continue;
+        }
+        if (inst.status == ev.STATUS_PLAYING) playing += 1;
+        ev.g_instances.items[w] = inst;
+        w += 1;
     }
+    ev.g_instances.shrinkRetainingCapacity(w);
     return playing;
 }
 
