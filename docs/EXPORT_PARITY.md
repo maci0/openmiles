@@ -42,10 +42,18 @@ provider-management calls, and `DLSMSSGetCPU` stay **__stdcall/decorated**.
 Reproduced via callconv(.c) on those 21 functions plus a `.cdecl` flag on their
 export targets. (No .DEF file needed — Zig emits the bare name for cdecl.)
 
-## Result: v5 / v6 / v7 / v8 / v9 are byte-for-byte exact
+## Result: v5 / v6 / v7 / v8 / v9 are byte-for-byte exact (historical runs)
+
+These rows record past sweeps against the mainline DLLs named below. They
+are not the shipped sweep: `scripts/check_all_versions.sh` diffs the swept
+builds (`3`, `4`, `5`, `6.1`, `6.5`, `7`, `8`, `9`) against its own `REF`
+map (5.0b, 6.1d, 6.5h, 7.0k, 8.0e, 9.1d, …; see Tooling above) and reports
+0 missing / 0 decoration mismatch for each. The live verdict is that
+script's output, not this table — in particular the v6 row (a 6.0 mainline
+binary) and the 5.0m/5.0r row name references the shipped sweep does not use.
 
 Against a representative mainline DLL for each major version the export tables
-match exactly (0 missing, 0 decoration mismatch):
+matched exactly (0 missing, 0 decoration mismatch) in those runs:
 
 - v5 vs `MSS-5.x/5.0m-mss32.dll` (also 5.0r): 0 / 0
 - v6 vs `MSS-6.0/6.0m-mss32.dll` (also 6.0k): 0 / 0
@@ -101,10 +109,12 @@ documented here.
 > `scripts/check_all_versions.sh` names, so that row cannot be reproduced by the
 > shipped sweep.
 
-`MISSING` and `DECORATION MISMATCH` are both 0 for v5-v9, so every function a
-game *calls* resolves with the correct name and stdcall byte-count. The
-remaining axis is EXTRA exports — symbols we export that a given version's DLL
-did not have:
+In those historical runs `MISSING` and `DECORATION MISMATCH` were both 0 for
+v5-v9, so every function a game *calls* resolved with the correct name and
+stdcall byte-count. The remaining axis was EXTRA exports — symbols we exported
+that the diffed version's DLL did not have. The table below is that past run,
+kept as a record; its "ours" column is not the current count (see the note
+above):
 
 | ver | ours | reference | EXTRA |
 |-----|------|-----------|-------|
@@ -117,10 +127,12 @@ did not have:
 
 EXTRA breaks down into two very different groups:
 
-1. **Sub-version variance (the large majority).** Of v9's ~280 extras, only 17
-   are absent from *every* Miles DLL; the other ~263 are genuine Miles functions
-   that simply aren't in the one sub-version we diff against (they exist in other
-   9.x point releases, or are earlier functions a later release dropped).
+1. **Sub-version variance (the large majority).** In that past run, of v9's
+   ~280 extras only 17 were absent from *every* Miles DLL; the other ~263
+   were genuine Miles functions that simply weren't in the one sub-version
+   diffed against (they exist in other 9.x point releases, or are earlier
+   functions a later release dropped). Those figures describe that table,
+   not the current export set.
    Exporting these is a benign superset — the build serves more titles, not
    fewer — and forcing EXTRA to 0 against one sub-version would *reduce* fidelity
    to the others.
@@ -156,9 +168,11 @@ was bounded to `[first_appearance, last_appearance]`:
 - `AIL_debug_printf` (a `/EXPORT:`-directive variadic) gated to ≤v8.
 
 Each change was applied only where provably safe (no reference outside the new
-range exports the symbol) and re-verified: **all of v4-v9 stay byte-exact (0
-missing, 0 mismatch)**. This dropped EXTRA sharply (v7 148→46, v8 243→128,
-v9 280→159).
+range exports the symbol) and re-verified in that run: **all of v4-v9 stayed
+byte-exact (0 missing, 0 mismatch)**. That run dropped EXTRA sharply (v7
+148→46, v8 243→128, v9 280→159); those figures describe the run, not the
+current table — the live EXTRA count comes from `scripts/check_all_versions.sh`
+against its `REF` references.
 
 **Remaining EXTRA is sub-version variance:**
 
@@ -168,13 +182,14 @@ v9 280→159).
    on the built DLL). The convenience wrappers counted above *were*
    eliminated, by `never_export`.
 
-The byte-exact MISSING/MISMATCH result remains the load-bearing fidelity
-guarantee; EXTRA is now at its safe floor.
+The byte-exact MISSING/MISMATCH result in those runs was the load-bearing
+fidelity guarantee; EXTRA was at its safe floor for that table. The current
+guarantee is the shipped sweep's 0-missing verdict per swept version.
 
 ## 6.5/6.6 sub-line audit
 
-The byte-exact claim above was originally re-verified against one mainline DLL
-per major. A later sweep that diffed the `-Dmss-version=6.5` build against the
+The historical byte-exact rows above were originally verified against one
+mainline DLL per major. A later sweep that diffed the `-Dmss-version=6.5` build against the
 **6.5/6.6** references (rather than a 6.0 mainline) surfaced a real sub-line
 gap that the single-DLL check had masked:
 

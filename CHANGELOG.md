@@ -74,6 +74,15 @@ All notable changes to OpenMiles are recorded here. The format follows
   `ZIPOPT`, release epoch, fortify-required header gates) are unchanged
   in effect.
 
+## [0.9.2] - 2026-12-07
+
+### Fixed
+
+- Completed Miles sound instances are reaped at creation
+  (`MilesStartSoundInstance` path), so a game that starts sounds without
+  completing an event queue per frame no longer accumulates completed
+  instances — and their name/label copies — without bound.
+
 ## [0.9.1] - 2026-12-07
 
 ### Fixed
@@ -1662,7 +1671,8 @@ contract.
   See `docs/API_STATUS.md` for the per-function matrix.
 
 [Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.0...HEAD
-[0.10.0]: https://github.com/maci0/openmiles/compare/v0.9.1...v0.10.0
+[0.10.0]: https://github.com/maci0/openmiles/compare/v0.9.2...v0.10.0
+[0.9.2]: https://github.com/maci0/openmiles/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/maci0/openmiles/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/maci0/openmiles/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/maci0/openmiles/compare/v0.7.0...v0.8.0

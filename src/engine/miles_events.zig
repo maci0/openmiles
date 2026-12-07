@@ -458,20 +458,23 @@ pub fn expireInstanceAt(inst: *SoundInstance, now: u64) void {
 
 // Progress every PLAYING instance to COMPLETE. A zero duration (sound
 // unresolvable in any loaded bank) completes as soon as processing starts:
-// without this the instance would sit PLAYING forever and
-// MilesCompleteEventQueueProcessing would never reap it, growing g_instances by
-// one entry per enqueued event on games that loop event queues.
+// without this the instance would sit PLAYING forever, and the paths that
+// free instances (MilesCompleteEventQueueProcessing, MilesClearEventQueue)
+// would never reap it, growing g_instances by one entry per enqueued event
+// on games that loop event queues.
 pub fn updateInstances() void {
     const now = root.getMsCount64();
     for (g_instances.items) |inst| expireInstanceAt(inst, now);
 }
 
 /// Expire PLAYING instances and free the ones already COMPLETE, in one pass.
-/// Caller holds state_mutex. COMPLETE is terminal: MilesCompleteEventQueueProcessing
-/// is the only other reaper, so a game that starts sounds via
-/// MilesStartSoundInstance without completing a queue per frame would
-/// otherwise grow g_instances (and its name/label copies) without bound.
-/// Reaping at creation keeps the list to live instances on that path too.
+/// Caller holds state_mutex. COMPLETE is terminal. Other paths that free
+/// instances exist (MilesClearEventQueue, MilesStopSoundInstances, the
+/// shutdown walk, per-label cap eviction), but none of them expires PLAYING
+/// instances first, so a game that starts sounds via MilesStartSoundInstance
+/// without completing a queue per frame would otherwise grow g_instances
+/// (and its name/label copies) without bound with completed-but-unreaped
+/// entries. Reaping at creation keeps the list to live instances there too.
 pub fn reapCompletedInstances() void {
     const now = root.getMsCount64();
     var w: usize = 0;
