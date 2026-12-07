@@ -48,6 +48,7 @@ pub fn main(init: std.process.Init) !u8 {
     // after it before this runs. `--version` answers only as the sole
     // argument, so a stray beside it is a bad invocation, not a version line.
     for (args[1..]) |arg| {
+        if (std.mem.eql(u8, arg, "--")) break;
         if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
             usage(std.Io.File.stdout(), args[0]);
             return 0;
@@ -61,7 +62,12 @@ pub fn main(init: std.process.Init) !u8 {
         return 0;
     }
     for (args[1..]) |arg| {
-        printTo(std.Io.File.stderr(), "error: unexpected argument: {s}\n", .{arg});
+        if (std.mem.eql(u8, arg, "--")) continue;
+        if (std.mem.eql(u8, arg, "--version")) {
+            printTo(std.Io.File.stderr(), "error: --version takes no other arguments\n", .{});
+        } else {
+            printTo(std.Io.File.stderr(), "error: unexpected argument: {s}\n", .{arg});
+        }
         usage(std.Io.File.stderr(), args[0]);
         return 2;
     }

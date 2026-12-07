@@ -85,11 +85,13 @@ EOF
 # This script takes positionals only. A leading dash is a mistyped flag, not a
 # file name, and passing it through would create a file named after it (or
 # fail deep inside dirname), so it is rejected as a usage error here where the
-# message can name the mistake. -h and --help are answered from any position,
+# message can name the mistake -- unless it follows "--", which ends option
+# parsing. -h and --help are answered from any position,
 # not just the first, so `package_release.sh out.zip --help` prints help
 # instead of packaging with --help as the checksum path.
 for arg in "$@"; do
   case "$arg" in
+    --) break ;;
     -h | --help)
       usage
       exit 0
@@ -103,8 +105,19 @@ if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
   printf '%s %s\n' "${0##*/}" "$v"
   exit 0
 fi
+# "--" ends option parsing: what follows is a file name even when it starts
+# with '-', so `package_release.sh -- -weird.zip` archives to -weird.zip
+# instead of rejecting it as a mistyped flag. Rebuild "$@" from the
+# positionals so the count checks and OUT/SUMS below see only those.
+positional=()
+seen_dashdash=""
 for arg in "$@"; do
+  if [ -n "$seen_dashdash" ]; then
+    positional+=("$arg")
+    continue
+  fi
   case "$arg" in
+    --) seen_dashdash=1 ;;
     --version)
       printf '%s: --version takes no other arguments\n' "${0##*/}" >&2
       usage >&2
@@ -115,9 +128,14 @@ for arg in "$@"; do
       usage >&2
       exit 2
       ;;
-    *) ;;
+    *) positional+=("$arg") ;;
   esac
 done
+if [ "${#positional[@]}" -gt 0 ]; then
+  set -- "${positional[@]}"
+else
+  set --
+fi
 
 if [ "$#" -eq 0 ]; then
   printf '%s: missing <output.zip>\n' "${0##*/}" >&2
@@ -266,8 +284,8 @@ SUMS=${2:-}
 # (below), so `release/SHA256SUMS` is usable in a tree that has no release/
 # yet, which is what the release workflow does on a fresh checkout.
 # 1, not 2: the invocation was well formed, the packaging could not run.
-if [ ! -d "$(dirname "$OUT")" ]; then
-  echo "error: output archive directory does not exist: $(dirname "$OUT")" >&2
+if [ ! -d "$(dirname -- "$OUT")" ]; then
+  echo "error: output archive directory does not exist: $(dirname -- "$OUT")" >&2
   echo "  create it, or pass a path under an existing directory" >&2
   exit 1
 fi
@@ -569,11 +587,11 @@ stamp_mtime "$stage/BUILDINFO.txt"
 names+=("BUILDINFO.txt")
 
 if [ -n "$SUMS" ]; then
-  mkdir -p "$(dirname "$SUMS")"
+  mkdir -p "$(dirname -- "$SUMS")"
   # Absolute before the cd below, which is relative to the staging directory.
-  sums_dir=$(dirname "$SUMS")
+  sums_dir=$(dirname -- "$SUMS")
   sums_abs_dir=$(cd "$sums_dir" && pwd)
-  sums_base=$(basename "$SUMS")
+  sums_base=$(basename -- "$SUMS")
   sums_abs="$sums_abs_dir/$sums_base"
   # Digests of the staged copies, which are byte-for-byte the archive entries.
   (cd "$stage" && sha256 "${names[@]}" > "$sums_abs")
@@ -584,9 +602,9 @@ fi
 rm -f "$OUT"
 # -X: no extra file attributes. -9: max compression, deterministic for a given
 # zlib. Entry order comes from ${names[@]}, not from a directory read.
-out_dir=$(dirname "$OUT")
+out_dir=$(dirname -- "$OUT")
 out_abs_dir=$(cd "$out_dir" && pwd)
-out_base=$(basename "$OUT")
+out_base=$(basename -- "$OUT")
 out_abs="$out_abs_dir/$out_base"
 (cd "$stage" && zip -X -9 -q "$out_abs" "${names[@]}")
 
@@ -597,7 +615,7 @@ out_abs="$out_abs_dir/$out_base"
 # `sha256sum -c` runs in the directory the download landed in. Written for
 # every run, not only when SUMS is given: the archive is the artifact, and
 # this file is the only record of its bytes.
-(cd "$(dirname "$out_abs")" && sha256 "$(basename "$out_abs")" > "$(basename "$out_abs").sha256")
+(cd "$(dirname -- "$out_abs")" && sha256 -- "$(basename -- "$out_abs")" > "$(basename -- "$out_abs").sha256")
 echo "wrote $out_abs.sha256"
 
 out_bytes=$(wc -c < "$out_abs")

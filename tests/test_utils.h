@@ -56,7 +56,8 @@ static void test_usage(FILE* out, const char* prog, const char* synopsis,
  * and 2 for a bad invocation.
  *
  * A lone "-" is a positional, not a flag, so a file named "-" still reaches the
- * harness. */
+ * harness. "--" ends option parsing: tokens after it are positionals even when
+ * they start with '-', so a file named "--help" still reaches the harness. */
 static int test_parse_args(int argc, char** argv, char** pos, int cap,
                            const char* synopsis, const char* notes,
                            int* exit_code) {
@@ -66,6 +67,7 @@ static int test_parse_args(int argc, char** argv, char** pos, int cap,
      * answers only as the sole argument, mirroring native_rib_test: a stray
      * token beside it is a bad invocation, not a version line. */
     for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--") == 0) break;
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             test_usage(stdout, argv[0], synopsis, notes);
             *exit_code = 0;
@@ -78,9 +80,14 @@ static int test_parse_args(int argc, char** argv, char** pos, int cap,
         return -1;
     }
     int count = 0;
+    int seen_dashdash = 0;
     for (int i = 1; i < argc; i++) {
         char* arg = argv[i];
-        if (arg[0] != '-' || arg[1] == '\0') {
+        if (!seen_dashdash && strcmp(arg, "--") == 0) {
+            seen_dashdash = 1;
+            continue;
+        }
+        if (seen_dashdash || arg[0] != '-' || arg[1] == '\0') {
             if (count == cap) {
                 fprintf(stderr, "error: unexpected argument: %s\n", arg);
                 test_usage(stderr, argv[0], synopsis, notes);
@@ -90,7 +97,11 @@ static int test_parse_args(int argc, char** argv, char** pos, int cap,
             pos[count++] = arg;
             continue;
         }
-        fprintf(stderr, "error: unknown option: %s\n", arg);
+        if (strcmp(arg, "--version") == 0) {
+            fprintf(stderr, "error: --version takes no other arguments\n");
+        } else {
+            fprintf(stderr, "error: unknown option: %s\n", arg);
+        }
         test_usage(stderr, argv[0], synopsis, notes);
         *exit_code = 2;
         return -1;

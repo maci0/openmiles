@@ -202,7 +202,12 @@ def collected_names(binaries):
     """Declared-name suffixes embedded in the given test binaries."""
     names = set()
     for binary in binaries:
-        found = embedded_names(Path(binary).read_bytes())
+        try:
+            data = Path(binary).read_bytes()
+        except OSError as exc:
+            print(f"{PROG}: cannot read test binary {binary}: {exc}", file=sys.stderr)
+            sys.exit(1)
+        found = embedded_names(data)
         if not found:
             print(
                 f"error: {binary} embeds no test names; collection cannot be read from it",
@@ -247,6 +252,8 @@ def main(argv=None):
         "for diffing a captured pair without rebuilding",
     )
     args = parser.parse_args(argv)
+    if args.no_run and args.binaries:
+        parser.error("--no-run reads names from stdin; test-binary arguments are not used with it")
 
     declared = declared_tests()
     if args.no_run:
@@ -294,3 +301,9 @@ if __name__ == "__main__":
         # exit flush does not raise it again.
         sys.stdout = None  # type: ignore[assignment]
         sys.exit(141)
+    except (OSError, ValueError) as exc:
+        # A source or binary this gate reads is missing or unparsable: the
+        # invocation was fine, the check could not run. 1, the code the
+        # sibling gates use for the same condition, not a traceback.
+        print(f"{PROG}: {exc}", file=sys.stderr)
+        sys.exit(1)
