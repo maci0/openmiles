@@ -34,6 +34,8 @@ So this reads the pins back out of each file and compares them, reporting:
   DRIFT     a file that must derive its pin, or names a different version
   UNPINNED  a file that must name a version does not
   TOO OLD   the interpreter is below the floor ruff.toml declares
+  UNVERIFIED  a workflow installs a downloaded tarball without hashing it
+              against the Makefile's SHELLCHECK_SHA256 first
 """
 
 import argparse
@@ -67,7 +69,22 @@ RUFF_TOML = ROOT / "ruff.toml"
 # Makefile variables that name a tool version. Each is a literal here and
 # nowhere else: both workflows that install these tools read them out of the
 # Makefile, and this script is what holds them to that.
-PINS = ("UV_VERSION", "RUFF_VERSION", "YAMLLINT_VERSION", "SHELLCHECK_VERSION", "OBJDUMP_VERSION")
+PINS = (
+    "UV_VERSION",
+    "RUFF_VERSION",
+    "YAMLLINT_VERSION",
+    "SHELLCHECK_VERSION",
+    "SHELLCHECK_SHA256",
+    "OBJDUMP_VERSION",
+)
+
+# shellcheck is the one analyzer installed from a bare tarball rather than
+# through a package manager, so its version pin alone does not say which bytes
+# ran: a substituted asset at the same version installs and gates as the real
+# one. Each workflow that fetches it therefore has to read the digest out of
+# the Makefile and check the download against it (sha256sum -c) before
+# extraction, in that order -- hashing after unpack proves nothing.
+# (The markers themselves are matched inline in shellcheck_verify_problems.)
 
 # The workflows that install the pinned linters, each of which has to take every
 # pin out of the Makefile rather than repeating it. A literal in either is a
@@ -75,7 +92,10 @@ PINS = ("UV_VERSION", "RUFF_VERSION", "YAMLLINT_VERSION", "SHELLCHECK_VERSION", 
 # that cuts a release from a tag with no merge gate in front of it, can then
 # differ from the tree's, and the drift is invisible in the way that matters
 # (CI installs the old tool, the old tool is happy with the old tree).
-DERIVED_PINS = ((CI_YML, PINS[:-1]), (RELEASE_YML, PINS))
+DERIVED_PINS = (
+    (CI_YML, PINS[:-1]),
+    (RELEASE_YML, PINS),
+)  # ci.yml does not read OBJDUMP_VERSION; release.yml reads every pin
 
 # Workflows that build the tree, so each has to take its zig from build.zig.zon
 # rather than repeating it.
@@ -187,6 +207,33 @@ def derived_pin_problems(path, text, names):
     if re.search(r"(?:uv tool install|pipx install) [\"']?[a-z-]+==\d", text):
         print(f"{path.relative_to(ROOT)} DRIFT     a tool version is a literal, not the pinned one")
         bad.append("tool literals")
+    return bad
+
+
+def shellcheck_verify_problems(path, text):
+    """Report a workflow that unpacks the shellcheck tarball unverified.
+
+    The digest is a Makefile pin like the versions, so a workflow repeating
+    it as a literal drifts the same way; and a check that runs after tar has
+    already executed whatever the download carried.
+    """
+    if "SHELLCHECK_VERSION" not in text:
+        return []
+    bad = []
+    if "SHELLCHECK_SHA256" not in text:
+        print(
+            f"{path.relative_to(ROOT)} UNVERIFIED  installs shellcheck without reading "
+            "SHELLCHECK_SHA256 from the Makefile"
+        )
+        bad.append("SHELLCHECK_SHA256 source")
+    verify_at = text.find("sha256sum -c")
+    extract_at = text.find("tar -xJ")
+    if verify_at < 0 or extract_at < 0 or verify_at > extract_at:
+        print(
+            f"{path.relative_to(ROOT)} UNVERIFIED  unpacks the shellcheck tarball "
+            "without a sha256sum -c check before it"
+        )
+        bad.append("SHELLCHECK_SHA256 verify order")
     return bad
 
 
@@ -327,6 +374,7 @@ def main():
             problems.append(f"{path.name} missing")
             continue
         problems.extend(derived_pin_problems(path, text, names))
+        problems.extend(shellcheck_verify_problems(path, text))
 
     problems.extend(c_flag_problems())
     problems.extend(readme_zig_problems(floor))
@@ -335,8 +383,8 @@ def main():
     if problems:
         print(f"{len(problems)} toolchain pin(s) disagree: {', '.join(problems)}")
         print(
-            "build.zig.zon pins zig; the Makefile literals pin uv, ruff, "
-            "yamllint, shellcheck, and objdump."
+            "build.zig.zon pins zig; the Makefile literals pin uv, ruff, yamllint, "
+            "shellcheck with its tarball digest, and objdump."
         )
         print("ruff.toml pins the Python floor; run the gates on an interpreter that meets it.")
         return 1

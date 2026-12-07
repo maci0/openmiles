@@ -182,6 +182,15 @@ SHELLCHECK_VERSION := 0.9.0
 # here; release.yml asserts it before it reads the DLL.
 OBJDUMP_VERSION := 2.42
 
+# The SHA-256 of the release tarball named by SHELLCHECK_VERSION above
+# (shellcheck-v0.9.0.linux.x86_64.tar.xz, byte-identical across machines and
+# listed independently by Spack and Hermit). Upstream publishes no digest
+# beside the asset, so this pin is the integrity record: both workflows hash
+# the download against it (sha256sum -c) before extracting, so a substituted
+# or truncated tarball fails the install instead of running unverified.
+# Bump it with SHELLCHECK_VERSION, from the new release's artifact.
+SHELLCHECK_SHA256 := 700324c6dd0ebea0117591c6cc9d7350d9c7c5c287acbad7630fa17b1d4d9e2f
+
 # The Zig pin lives in build.zig.zon and the ruff, yamllint, and uv pins here;
 # ci.yml and release.yml read all five from here rather than repeating them,
 # and check-pins fails a workflow that types one of its own.

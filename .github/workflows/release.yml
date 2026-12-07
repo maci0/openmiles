@@ -138,7 +138,8 @@ jobs:
       # analyzer set `make lint` runs has to run here too: a release cut from a
       # commit the CI gate refused, or re-run after one of the linters moved,
       # would otherwise publish a tree the merge gate says is not shippable.
-      # shellcheck is installed pinned from the Makefile, below, as in ci.yml.
+      # shellcheck is installed pinned from the Makefile, below, as in ci.yml,
+      # and arrives verified the same way, in this job and in ci.yml.
       # The runner image ships pipx, not uv, and ~/.local/bin is not on its
       # PATH. Installing uv and running it has to be two steps, exactly as in
       # ci.yml: GITHUB_PATH only reaches the steps after the one that writes
@@ -184,9 +185,13 @@ jobs:
           set -euo pipefail
           version=$(sed -n 's/^SHELLCHECK_VERSION := //p' Makefile)
           [ -n "$version" ] || { echo "no SHELLCHECK_VERSION in the Makefile" >&2; exit 1; }
+          sha256=$(sed -n 's/^SHELLCHECK_SHA256 := //p' Makefile)
+          [ -n "$sha256" ] || { echo "no SHELLCHECK_SHA256 in the Makefile" >&2; exit 1; }
           mkdir -p "$RUNNER_TEMP/shellcheck"
           url="https://github.com/koalaman/shellcheck/releases/download/v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
-          curl -fsSL "$url" | tar -xJ -C "$RUNNER_TEMP/shellcheck" --strip-components=1
+          curl -fsSL -o "$RUNNER_TEMP/shellcheck.tar.xz" "$url"
+          printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP/shellcheck" --strip-components=1
           install -m 0755 "$RUNNER_TEMP/shellcheck/shellcheck" "$HOME/.local/bin/shellcheck"
 
       - name: Lint (zig fmt, ruff, shellcheck, yamllint, gate parity, pins)

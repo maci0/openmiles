@@ -120,9 +120,13 @@ jobs:
           set -euo pipefail
           version=$(sed -n 's/^SHELLCHECK_VERSION := //p' Makefile)
           [ -n "$version" ] || { echo "no SHELLCHECK_VERSION in the Makefile" >&2; exit 1; }
+          sha256=$(sed -n 's/^SHELLCHECK_SHA256 := //p' Makefile)
+          [ -n "$sha256" ] || { echo "no SHELLCHECK_SHA256 in the Makefile" >&2; exit 1; }
           mkdir -p "$RUNNER_TEMP/shellcheck"
           url="https://github.com/koalaman/shellcheck/releases/download/v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
-          curl -fsSL "$url" | tar -xJ -C "$RUNNER_TEMP/shellcheck" --strip-components=1
+          curl -fsSL -o "$RUNNER_TEMP/shellcheck.tar.xz" "$url"
+          printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP/shellcheck" --strip-components=1
           install -m 0755 "$RUNNER_TEMP/shellcheck/shellcheck" "$HOME/.local/bin/shellcheck"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 

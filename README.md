@@ -78,8 +78,9 @@ versions, checked before they run) besides Zig, since the `scripts/` gate and
 the workflows are linted too; `make lint` names any of them that is
 missing. CI brings in the same four at the same pins: Zig through `setup-zig`
 at the version in `build.zig.zon`, ruff and yamllint through `uv tool install`
-at the versions in the `Makefile`, and shellcheck as the pinned binary from
-the `Makefile` version. It
+at the versions in the `Makefile`, and shellcheck as the pinned binary whose
+release tarball both workflows verify against `SHELLCHECK_SHA256` in the
+`Makefile` before unpacking. It
 checks `zig fmt`, shellchecks `scripts/*.sh` and every `run:` block in
 `.github`, lints `.github`, and asserts that
 every declaration in `src/mss.h` agrees with the export table for each
