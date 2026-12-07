@@ -279,7 +279,15 @@ def c_flag_problems():
     if "-Werror" not in build_flags:
         print("build.zig DRIFT     c_flags does not promote warnings to errors")
         bad.append("build.zig C flags")
-    for path, flags in found.items():
+    # -D_FORTIFY_SOURCE=2 is compile-mode dependent in build.zig: c_flags_for
+    # adds it only outside Debug (see build.zig), while the standalone gates
+    # compile at the default (optimized) mode and carry it so a snippet the
+    # shipped build would reject fails here too. Strip it from both sides
+    # before comparing: the warning set is what must agree, and fortify is
+    # the one flag whose presence is a mode choice, not a warning choice.
+    build_flags = [f for f in build_flags if not f.startswith("-D_FORTIFY_SOURCE=")]
+    for path, raw_flags in found.items():
+        flags = [f for f in raw_flags if not f.startswith("-D_FORTIFY_SOURCE=")]
         if path == BUILD_ZIG or flags == build_flags:
             continue
         only_build = sorted(set(build_flags) - set(flags))

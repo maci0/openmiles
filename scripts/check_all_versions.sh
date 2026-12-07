@@ -158,7 +158,8 @@ for ver in "${VERSIONS[@]}"; do
   want_installed=$(printf 'bin/mss32.dll\ninclude/mss.h\nlib/mss32.lib\n')
   if [ "$installed" != "$want_installed" ]; then
     echo "v$ver: INSTALL SET MISMATCH (expected: bin/mss32.dll, include/mss.h, lib/mss32.lib)" >&2
-    printf '  installed: %s\n' "$(printf '%s' "$installed" | tr '\n' ' ')" >&2
+    installed_flat=$(printf '%s' "$installed" | tr '\n' ' ')
+    printf '  installed: %s\n' "$installed_flat" >&2
     fail=1
     status="FAIL"
     printf "v%-4s MISSING=--- DECORATION=--- EXTRA=---  %s\n" "$ver" "$status"

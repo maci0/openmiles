@@ -1,4 +1,4 @@
-.PHONY: all build test check clean lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom cross parity sanitize harnesses help
+.PHONY: all build test check clean setup-tools lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom cross parity sanitize harnesses help
 
 # The one toolchain this project builds with. build.zig.zon carries
 # .minimum_zig_version, but that is a floor, not the version the output was
@@ -12,6 +12,18 @@ ZIG_VERSION := $(shell sed -n 's/^[[:space:]]*\.minimum_zig_version[[:space:]]*=
 # shebang line is not honoured by every shell that can run make. The gates are
 # invoked as `$(PYTHON) scripts/...` so one resolution covers every call site.
 PYTHON := $(shell command -v python3 2>/dev/null || command -v python 2>/dev/null)
+
+# The pinned linters live in .venv-tools (see `make setup-tools`); put that
+# venv's bin on PATH for recipe shells only when it exists, so a contributor
+# who ran setup-tools needs no activation step and no global install. An
+# activated venv or a ~/.local/bin symlink (the CI shape) still wins: this
+# is appended, not prepended. On Windows the venv is .venv-tools/Scripts.
+ifneq ($(wildcard .venv-tools/bin/ruff),)
+export PATH := $(PATH):$(CURDIR)/.venv-tools/bin
+endif
+ifneq ($(wildcard .venv-tools/Scripts/ruff.exe),)
+export PATH := $(PATH):$(CURDIR)/.venv-tools/Scripts
+endif
 
 # The harness binary carries a .exe suffix on a Windows host, where the file
 # name the build installs is native_rib_test.exe. Resolved rather than assumed
@@ -310,8 +322,8 @@ check-workflow-shell: check-interpreter
 	$(PYTHON) scripts/check_workflow_shell.py
 
 check-python:
-	@command -v ruff >/dev/null 2>&1 || { echo "error: ruff $(RUFF_VERSION) not found on PATH; uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt" >&2; exit 1; }
-	@v=`ruff --version | cut -d' ' -f2`; [ "$$v" = "$(RUFF_VERSION)" ] || { echo "error: ruff $(RUFF_VERSION) required, found $$v; uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt" >&2; exit 1; }
+	@command -v ruff >/dev/null 2>&1 || { echo "error: ruff $(RUFF_VERSION) not found on PATH; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin on PATH" >&2; exit 1; }
+	@v=`ruff --version | cut -d' ' -f2`; [ "$$v" = "$(RUFF_VERSION)" ] || { echo "error: ruff $(RUFF_VERSION) required, found $$v; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin on PATH" >&2; exit 1; }
 	ruff check .
 	ruff format --check .
 
@@ -320,7 +332,7 @@ check-python:
 # today, and a warning nobody reads is a finding that merges unseen.
 check-yaml:
 	@command -v yamllint >/dev/null 2>&1 || { echo "error: yamllint $(YAMLLINT_VERSION) not found on PATH; 'make lint' checks .github with it, uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt" >&2; exit 1; }
-	@v=`yamllint --version | cut -d' ' -f2`; [ "$$v" = "$(YAMLLINT_VERSION)" ] || { echo "error: yamllint $(YAMLLINT_VERSION) required, found $$v; uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt" >&2; exit 1; }
+	@v=`yamllint --version | cut -d' ' -f2`; [ "$$v" = "$(YAMLLINT_VERSION)" ] || { echo "error: yamllint $(YAMLLINT_VERSION) required, found $$v; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin on PATH" >&2; exit 1; }
 	yamllint --strict .github
 
 check-host-tools:
@@ -358,13 +370,25 @@ lint: check-toolchain check-host-tools check-interpreter
 	@$(MAKE) --no-print-directory check-pins
 
 format: check-toolchain
-	@command -v ruff >/dev/null 2>&1 || { echo "error: ruff $(RUFF_VERSION) not found on PATH; uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt" >&2; exit 1; }
-	@v=`ruff --version | cut -d' ' -f2`; [ "$$v" = "$(RUFF_VERSION)" ] || { echo "error: ruff $(RUFF_VERSION) required, found $$v; uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt" >&2; exit 1; }
+	@command -v ruff >/dev/null 2>&1 || { echo "error: ruff $(RUFF_VERSION) not found on PATH; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin on PATH" >&2; exit 1; }
+	@v=`ruff --version | cut -d' ' -f2`; [ "$$v" = "$(RUFF_VERSION)" ] || { echo "error: ruff $(RUFF_VERSION) required, found $$v; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin on PATH" >&2; exit 1; }
 	zig fmt .
 	ruff format .
 
+# One-command tools bootstrap: hash-pinned ruff+yamllint into .venv-tools,
+# the project-local venv the error messages above name. The venv is created
+# at the pinned Python minor, so `make lint`'s interpreter check and the
+# linters agree. Needs uv on PATH at UV_VERSION; zig/shellcheck stay
+# host-installed (check-toolchain/check-host-tools name them). Re-running
+# is idempotent: uv pip re-installs the same pins.
+setup-tools:
+	@command -v uv >/dev/null 2>&1 || { echo "error: uv $(UV_VERSION) not found on PATH; see CONTRIBUTING.md Setup" >&2; exit 1; }
+	uv venv .venv-tools --python $(PYTHON_VERSION)
+	VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt
+	@echo "tools ready in .venv-tools/bin (ruff, yamllint); make lint finds them automatically"
+
 clean:
-	rm -rf zig-out .zig-cache
+	rm -rf zig-out .zig-cache .venv .venv-tools
 
 # Per-version export-parity sweep; needs the reference DLLs under references/.
 parity: check-parity-tools
@@ -394,7 +418,8 @@ help:
 	@echo "  format     apply zig fmt and ruff format"
 	@echo "  cross      cross-compile the shipped x86-windows DLL"
 	@echo "  parity     diff every -Dmss-version export table against its reference DLL (needs scripts/requirements.txt)"
-	@echo "  clean      remove zig-out and .zig-cache"
+	@echo "  setup-tools  create .venv-tools with the pinned ruff/yamllint (needs uv)"
+	@echo "  clean      remove zig-out, .zig-cache, .venv and .venv-tools"
 	@echo "  help       show this message"
 	@echo ""
 	@echo "Individual checks (make lint runs all of them but check-interpreter,"

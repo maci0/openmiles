@@ -8,15 +8,18 @@ Eight tools, all version-pinned in the tree:
 |------|---------|-------------|---------------------------------|
 | Zig | 0.17.1 | `.minimum_zig_version` in `build.zig.zon` | <https://ziglang.org/download/> |
 | uv | 0.12.19 | `UV_VERSION` in the `Makefile` | <https://docs.astral.sh/uv/getting-started/installation/> |
-| ruff | 0.16.4 | `RUFF_VERSION` in the `Makefile` | `uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt` |
-| yamllint | 1.38.0 | `YAMLLINT_VERSION` in the `Makefile` | `uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt` |
+| ruff | 0.16.4 | `RUFF_VERSION` in the `Makefile` | `make setup-tools` (or `uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt`, then no activation needed: `make` puts `.venv-tools/bin` on PATH) |
+| yamllint | 1.38.0 | `YAMLLINT_VERSION` in the `Makefile` | `make setup-tools` (same venv as ruff; see above) |
 | shellcheck | 0.9.0 | `SHELLCHECK_VERSION` in the `Makefile` | pinned binary download in `.github/workflows/ci.yml` (a package-manager build at any other version is refused by `make lint`) |
 | objdump | 2.42 | `OBJDUMP_VERSION` in the `Makefile` | binutils 2.42 (`release.yml` refuses any other version when it smoke-tests the shipped DLL) |
 | Python | 3.12 | `PYTHON_VERSION` in the `Makefile` | any 3.12.x named `python3` or `python` on PATH (`make lint` and the `scripts/*.py` gates refuse any other minor) |
 | zip | 3.0 | `ZIP_VERSION` in the `Makefile` | Info-ZIP 3.0 (`scripts/package_release.sh` refuses any other version when it writes the release archive) |
 
 `uv` is only the installer for the two pinned linters (CI brings it in the same
-way), so nothing else in the tree needs it.
+way), so nothing else in the tree needs it. `make setup-tools` creates
+`.venv-tools/` (gitignored) at the pinned Python minor with both linters
+hash-pinned; the Makefile puts `.venv-tools/bin` on PATH for its recipes
+when it exists, so no activation or global install is needed afterwards.
 
 `make` reads the Zig version out of `build.zig.zon` and refuses to build on
 any other one; `make check-pins` (part of `make lint`) fails when a workflow
@@ -51,6 +54,7 @@ builds and tests green.
 ## The loop
 
 ```bash
+make setup-tools        # .venv-tools with pinned ruff/yamllint (once, needs uv)
 make build                # zig build (library + mss.h only)
 make test FILTER=redbook  # one test, by substring of its name
 make test                 # the whole suite (minutes)

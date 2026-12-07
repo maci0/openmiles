@@ -90,7 +90,9 @@ on PATH),
 [shellcheck](https://www.shellcheck.net/) 0.9.0 (the pinned
 versions, checked before they run) besides Zig, since the `scripts/` gate and
 the workflows are linted too; `make lint` names any of them that is
-missing. CI brings in the same tools at the same pins: Zig through `setup-zig`
+missing; `make setup-tools` installs the two Python linters into the
+project-local `.venv-tools/` (needs `uv`; the Makefile puts that venv on
+PATH for its recipes, no activation needed). CI brings in the same tools at the same pins: Zig through `setup-zig`
 at the version in `build.zig.zon`, ruff and yamllint through `uv pip install --require-hashes`
 from `scripts/requirements-tools.txt` (every artifact hash-pinned, the file
 digest recorded as `TOOLS_REQUIREMENTS_SHA256`), and shellcheck as the pinned binary whose
