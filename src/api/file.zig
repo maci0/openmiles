@@ -22,6 +22,10 @@ pub fn AIL_file_type(data: ?*anyopaque, len: u32) callconv(.winapi) i32 {
     // (AIL_file_type_named) already null-checks; this one reaches it from the
     // ABI with a raw null.
     const d = data orelse return 0;
+    // Same bound as every other caller-length slice: a len past it is a
+    // lying length over a shorter buffer, and detectFileType walks the
+    // whole extent (WAV walk, MPEG scan, MThd scan) before returning.
+    if (@as(u64, len) > openmiles.max_file_load_bytes) return 0;
     return openmiles.detectFileType(d, len);
 }
 pub fn AIL_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32) callconv(.winapi) i32 {

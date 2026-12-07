@@ -324,6 +324,10 @@ fn sweepOrphanTempImages(dir: []const u8) void {
         log("AIL_open_ASI_provider: temp image sweep of '{s}' stopped ({any})\n", .{ dir, err });
         return;
     }) |entry| {
+        // Only regular files the sweep itself wrote: a symlink with this
+        // name shape in a shared temp dir is another user's link, and
+        // unlinking through the path below deletes its target. `.file`
+        // only matches a regular file; a link reports `.sym_link`.
         if (entry.kind != .file) continue;
         if (!isTempImageName(entry.name)) continue;
         var path_buf: [max_temp_path_units * 3 + 32:0]u8 = undefined;
@@ -868,6 +872,13 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
     _ = callback;
     const data = indata orelse return 0;
     if (insize == 0) return 0;
+    // Same bound as every other caller-length decode: a size past it is a
+    // lying length over a shorter buffer, and ma_decoder_init_memory reads
+    // the extent before any header check can stop it.
+    if (@as(u64, insize) > openmiles.max_file_load_bytes) {
+        openmiles.setLastError("AIL_decompress_ASI: input exceeds the size limit");
+        return 0;
+    }
     var decoder: openmiles.ma.ma_decoder = undefined;
     // Channels and rate 0: the decoder's own. Asking for stereo at 44100 Hz
     // made miniaudio upmix and resample every source to it, so a mono 22050

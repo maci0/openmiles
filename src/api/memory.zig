@@ -12,7 +12,9 @@ var stored_free_fn: ?*anyopaque = null;
 
 pub fn AIL_mem_alloc_lock(size: u32) callconv(.winapi) ?*anyopaque {
     log("AIL_mem_alloc_lock(size={d})\n", .{size});
-    return std.c.malloc(size);
+    // malloc(0) is implementation-defined (may return null, aliasing OOM):
+    // hand back a 1-byte allocation so every success is freeable storage.
+    return std.c.malloc(size +| 1);
 }
 // MSS_alloc_info/MSS_free_info are the file/line-tracked allocation hooks the SDK
 // routes debug builds through. We ignore the tracking metadata (user/filename/
@@ -21,7 +23,7 @@ pub fn MSS_alloc_info(size: usize, user: usize, filename: ?[*:0]const u8, line: 
     _ = user;
     _ = filename;
     _ = line;
-    return std.c.malloc(size);
+    return std.c.malloc(size +| 1);
 }
 pub fn MSS_free_info(ptr: ?*anyopaque, user: usize, filename: ?[*:0]const u8, line: u32) callconv(.winapi) void {
     _ = user;

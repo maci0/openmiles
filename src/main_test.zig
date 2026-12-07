@@ -10289,6 +10289,31 @@ test "AIL_mem_alloc_lock_info actually allocates (the real exported allocator)" 
     mem.AIL_mem_free_lock(p.?);
 }
 
+test "caller lengths past the load bound are refused, not walked" {
+    const api_file_local = @import("api/file.zig");
+    const api_v8_local = @import("api/v8.zig");
+    const api_rib_local = @import("api/rib.zig");
+    const mem_local = @import("api/memory.zig");
+    const api_v9_local = @import("api/v9.zig");
+    // A lying length over a small buffer: both file_type spellings slice
+    // the extent verbatim, so past the bound must read as UNKNOWN without
+    // touching the buffer at the claimed extent.
+    var junk = [_]u8{ 'J', 'U', 'N', 'K', 0, 0, 0, 0 };
+    const huge: u32 = @intCast(openmiles.max_file_load_bytes + 1);
+    try testing.expectEqual(@as(i32, 0), api_file_local.AIL_file_type(&junk, huge));
+    try testing.expectEqual(@as(i32, 0), api_v8_local.AIL_file_type_named(&junk, "x.bin", huge));
+    // decompress_ASI hands insize to the decoder before any header check.
+    var out_ptr: ?*anyopaque = null;
+    var out_size: u32 = 0;
+    try testing.expectEqual(@as(i32, 0), api_rib_local.AIL_decompress_ASI(&junk, huge, null, &out_ptr, &out_size, null));
+    try testing.expect(out_ptr == null);
+    // Zero-size allocation requests must not alias OOM: a returned pointer
+    // is freeable storage on every allocator spelling.
+    if (mem_local.AIL_mem_alloc_lock(0)) |p| mem_local.AIL_mem_free_lock(p) else return error.TestUnexpectedResult;
+    if (api_v9_local.AIL_mem_alloc_lock_info(0, null, 0)) |p| mem_local.AIL_mem_free_lock(p) else return error.TestUnexpectedResult;
+    if (mem_local.MSS_alloc_info(0, 0, null, 0)) |p| mem_local.MSS_free_info(p, 0, null, 0) else return error.TestUnexpectedResult;
+}
+
 // The accessors and guards the section above leaves untouched: the init-time
 // parameter check, the ring-depth clamp, the read-back of play position, the
 // underrun flag, and the index bound on submit.

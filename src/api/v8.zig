@@ -419,6 +419,7 @@ pub fn AIL_file_type_named(data: ?*anyopaque, filename: ?[*:0]const u8, size: u3
         if (std.ascii.endsWithIgnoreCase(name, ".speex32")) return @backingInt(openmiles.FileType.s32_voice);
     }
     const d = data orelse return @backingInt(openmiles.FileType.unknown);
+    if (@as(u64, size) > openmiles.max_file_load_bytes) return @backingInt(openmiles.FileType.unknown);
     return openmiles.detectFileType(d, size);
 }
 pub fn AIL_filter_property(lib: ?*anyopaque, name_p: ?*anyopaque, before_value: ?*anyopaque, new_value: ?*anyopaque, after_value: ?*anyopaque) callconv(.winapi) i32 {
