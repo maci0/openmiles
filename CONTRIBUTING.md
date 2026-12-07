@@ -35,12 +35,14 @@ a reference DLL under `references/`, which is copyrighted and not distributed,
 so it never runs in CI and is not part of `make check`. It also needs one
 third-party Python package, declared in `scripts/requirements.txt`. `uv pip
 install` refuses to run outside a virtual environment, so the environment comes
-first; the `source` line is what puts the venv's `python3` on PATH, which is the
-one `make parity` and `scripts/check_all_versions.sh` resolve:
+first; activating the venv is what puts its `python3` (named `python.exe` on
+Windows) on PATH, which is the one `make parity` and
+`scripts/check_all_versions.sh` resolve:
 
 ```bash
 uv venv
-source .venv/bin/activate
+source .venv/bin/activate        # POSIX shells (Linux/macOS/MSYS2/Git Bash)
+# .venv\Scripts\activate.bat    # Windows cmd; .venv/Scripts/Activate.ps1 in PowerShell
 uv pip install --require-hashes -r scripts/requirements.txt
 ```
 

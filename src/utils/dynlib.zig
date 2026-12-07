@@ -30,16 +30,17 @@ const needs_elf_fixup = native_os == .linux and
 
 /// The relocation an architecture uses to rebase a pointer against the load
 /// base, or null where the pass below does not apply: an architecture whose
-/// RELATIVE value this build has no name for, because std.elf defines the
-/// enum for only the four below. Those are the whole of the 64-bit ELF
-/// architectures std ships a relocation table for, and the writable-segment
-/// recopy that precedes this pass needs no architecture at all, so it runs on
-/// every Linux target either way.
+/// RELATIVE value this build has no name for, because std.elf defines
+/// relocation enums only for the six 64-bit ELF architectures below. The
+/// writable-segment recopy that precedes this pass needs no architecture
+/// at all, so it runs on every Linux target either way.
 const relative_reloc_type: ?u32 = switch (builtin.cpu.arch) {
     .x86_64 => @backingInt(std.elf.R_X86_64.RELATIVE),
     .aarch64 => @backingInt(std.elf.R_AARCH64.RELATIVE),
     .riscv64 => @backingInt(std.elf.R_RISCV.RELATIVE),
     .powerpc64 => @backingInt(std.elf.R_PPC64.RELATIVE),
+    .loongarch64 => @backingInt(std.elf.R_LARCH.RELATIVE),
+    .sparc64 => @backingInt(std.elf.R_SPARC.RELATIVE),
     else => null,
 };
 
