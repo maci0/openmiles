@@ -539,6 +539,11 @@ pub fn AIL_mem_create() callconv(.winapi) ?*anyopaque {
 pub fn AIL_mem_create_from_existing(data: ?*anyopaque, size: i32) callconv(.winapi) ?*anyopaque {
     const d = data orelse return null;
     if (size <= 0) return null;
+    // The ABI carries (pointer, size) with no extent proof, so a size past
+    // the whole-file load bound is a lying length over a shorter buffer:
+    // slicing it would hand AIL_mem_read/close a view reaching far past the
+    // caller's allocation. Refuse it, as Sample.load does.
+    if (@as(u64, @intCast(size)) > openmiles.max_file_load_bytes) return null;
     const view = @as([*]u8, @ptrCast(d))[0..@intCast(size)];
     const m = MemStream.create(view, @intCast(size), false, true) orelse return null;
     return @ptrCast(m);
@@ -550,6 +555,9 @@ pub fn AIL_mem_error(mem: ?*anyopaque) callconv(.winapi) i32 {
 pub fn AIL_mem_open(data: ?*anyopaque, size: i32) callconv(.winapi) ?*anyopaque {
     const d = data orelse return null;
     if (size < 0) return null;
+    // Same lying-length refusal as AIL_mem_create_from_existing: past the
+    // bound the view reaches past the caller's allocation.
+    if (@as(u64, @intCast(size)) > openmiles.max_file_load_bytes) return null;
     const view = @as([*]u8, @ptrCast(@constCast(d)))[0..@intCast(size)];
     const m = MemStream.create(view, @intCast(size), false, false) orelse return null;
     return @ptrCast(m);
@@ -577,7 +585,11 @@ pub fn AIL_mem_read(mem: ?*anyopaque, dst: ?*anyopaque, n: i32) callconv(.winapi
     const m: *MemStream = @ptrCast(@alignCast(mem orelse return 0));
     const d = dst orelse return 0;
     if (n <= 0) return 0;
-    const want: usize = @intCast(n);
+    // The count sizes the destination write: clamp it to the load bound as
+    // AIL_mem_write does, so a lying count cannot drive a write past the
+    // caller's destination allocation any farther than the stream's own
+    // valid length already would.
+    const want: usize = @min(@as(usize, @intCast(n)), @as(usize, @intCast(openmiles.max_file_load_bytes)));
     const avail = if (m.pos < m.len) m.len - m.pos else 0;
     const take = @min(want, avail);
     @memcpy(@as([*]u8, @ptrCast(d))[0..take], m.buf[m.pos .. m.pos + take]);
@@ -599,19 +611,29 @@ pub fn AIL_mem_write(mem: ?*anyopaque, src: ?*anyopaque, n: i32) callconv(.winap
     const sp = src orelse return 0;
     if (n <= 0 or !m.writable) return 0;
     const want: usize = @intCast(n);
+    // A count past the whole-file load bound is a lying length over a
+    // shorter source: refuse it (transferring nothing, flagging the error
+    // a truncated write already flags) instead of growing toward it and
+    // copying from it. Counts within the bound keep the grow/truncate
+    // contract below.
+    if (@as(u64, want) > openmiles.max_file_load_bytes) {
+        m.err = true;
+        return 0;
+    }
+    const want_capped: usize = want;
     // Owned write streams grow to fit (AIL_mem_create semantics); views over
     // caller memory stay fixed and truncate at the end of the buffer. Grow the
     // capacity geometrically so a stream filled by many small AIL_mem_write
     // calls stays amortized O(n) rather than reallocating-and-copying on every
     // call (O(n^2)). The valid byte count is tracked separately in `m.len`, so
     // the slack capacity past `m.len` is never read back.
-    if (m.owns and m.pos +| want > m.buf.len) {
+    if (m.owns and m.pos +| want_capped > m.buf.len) {
         // Cap owned growth at the same bound readWholeFile applies to a file
         // image: the count is game-supplied, and an unbounded doubling realloc
         // turns one write call into an arbitrary allocation (input.zig caps
         // its ring the same way). Past the cap the write truncates below and
         // flags the error, exactly as a failed realloc already did.
-        const capped_want = @min(m.pos +| want, @as(usize, @intCast(openmiles.max_file_load_bytes)));
+        const capped_want = @min(m.pos +| want_capped, @as(usize, @intCast(openmiles.max_file_load_bytes)));
         const new_cap = @max(capped_want, m.buf.len *| 2);
         const new_cap_capped = @min(new_cap, @as(usize, @intCast(openmiles.max_file_load_bytes)));
         if (new_cap_capped > m.buf.len) {
@@ -621,8 +643,8 @@ pub fn AIL_mem_write(mem: ?*anyopaque, src: ?*anyopaque, n: i32) callconv(.winap
         }
     }
     const room = if (m.pos < m.buf.len) m.buf.len - m.pos else 0;
-    const take = @min(want, room);
-    if (take < want) m.err = true; // truncated write
+    const take = @min(want_capped, room);
+    if (take < want_capped) m.err = true; // truncated write
     @memcpy(m.buf[m.pos .. m.pos + take], @as([*]const u8, @ptrCast(sp))[0..take]);
     m.pos += take;
     if (m.pos > m.len) m.len = m.pos;

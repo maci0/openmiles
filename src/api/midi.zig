@@ -238,6 +238,10 @@ pub fn AIL_list_MIDI(midi: ?*const anyopaque, midi_size: u32, lst: ?*?*anyopaque
     // The MThd reads below span bytes 0..14, so a 12- or 13-byte image would
     // read past the caller's buffer.
     if (midi_size < 14) return 0;
+    // Same lying-length refusal as AIL_MIDI_to_XMI: past the bound the slice
+    // below reaches past the caller's allocation even though only its header
+    // bytes are read.
+    if (@as(u64, midi_size) > openmiles.max_file_load_bytes) return 0;
     const data = raw[0..@as(usize, midi_size)];
 
     var text: [:0]u8 = undefined;

@@ -7158,6 +7158,78 @@ test "v8 AIL_mem_open read-only view" {
     try testing.expectEqualSlices(u8, "abc", dst[0..3]);
 }
 
+test "v8 AIL_mem views and writes refuse counts past the load bound" {
+    // (pointer, size/count) with no extent proof, like Sample.load: a size
+    // past the bound is a lying length over a shorter buffer, and slicing,
+    // copying, or growing to it reads/writes past the caller's allocation.
+    const lying: i32 = @intCast(openmiles.max_file_load_bytes + 1);
+    var data = "abcdef".*;
+    try testing.expect(api_v8.AIL_mem_open(&data, lying) == null);
+    try testing.expect(api_v8.AIL_mem_create_from_existing(&data, lying) == null);
+    // An oversized write count transfers nothing and flags the error rather
+    // than copying maxInt(i32) bytes out of the caller's 6-byte source.
+    const m = api_v8.AIL_mem_create() orelse return error.NoMem;
+    defer _ = api_v8.AIL_mem_close(m, null, null);
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_mem_write(m, &data, lying));
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_mem_error(m));
+    // An in-bound count still works after the refusal.
+    try testing.expectEqual(@as(i32, 6), api_v8.AIL_mem_write(m, &data, 6));
+}
+
+test "AIL_find_DLS and AIL_extract_DLS refuse a length past the load bound" {
+    // Same lying-length refusal: the split would walk and hand back
+    // sub-images reaching past the caller's short buffer.
+    const lying: u32 = @intCast(openmiles.max_file_load_bytes + 1);
+    var x_out: ?*anyopaque = null;
+    var x_len: u32 = 0xFFFF;
+    var d_out: ?*anyopaque = null;
+    var d_len: u32 = 0xFFFF;
+    try testing.expectEqual(@as(i32, 0), api_dls.AIL_find_DLS(&test_dls, lying, &x_out, &x_len, &d_out, &d_len));
+    try testing.expect(x_out == null and d_out == null);
+    try testing.expectEqual(@as(i32, 0), api_dls.AIL_extract_DLS(&test_dls, lying, &x_out, &x_len, &d_out, &d_len, null));
+    try testing.expect(x_out == null and d_out == null);
+}
+
+test "AIL_list_MIDI refuses a length past the load bound" {
+    var smf: [14]u8 = undefined;
+    @memset(&smf, 0);
+    @memcpy(smf[0..4], "MThd");
+    const lying: u32 = @intCast(openmiles.max_file_load_bytes + 1);
+    var lst: ?*anyopaque = @ptrFromInt(0x1234);
+    var lsz: u32 = 0xFFFF;
+    try testing.expectEqual(@as(i32, 0), api_midi.AIL_list_MIDI(&smf, lying, &lst, &lsz, 0));
+    try testing.expectEqual(@as(?*anyopaque, null), lst);
+    try testing.expectEqual(@as(u32, 0), lsz);
+}
+
+test "AIL_process_digital_audio ignores a source claiming past the load bound" {
+    // info.data_len is header-derived with no extent proof: a 16-bit source
+    // claiming past the bound would slice that far past the caller's array;
+    // the source is omitted and the mix is silent, not a crash.
+    var a = [_]i16{ 100, 200 };
+    var srcs = [_]openmiles.AILMIXINFO{.{}};
+    srcs[0].Info = .{ .format = 1, .bits = 16, .channels = 1, .rate = 8000, .data_len = @intCast(openmiles.max_file_load_bytes + 1), .data_ptr = @ptrCast(&a) };
+    var dest: [4]i16 = .{ 0, 0, 0, 0 };
+    try testing.expectEqual(@as(i32, 0), dg.AIL_process_digital_audio(@ptrCast(&dest), @intCast(dest.len * 2), 8000, 1, 1, @ptrCast(&srcs)));
+}
+
+test "AIL_merge_DLS_with_XMI refuses a merged size past the load bound" {
+    // Each header alone can claim nearly the bound; together they would
+    // allocate and copy twice it out of bare pointers. The refusal fires
+    // before either copy, so two short buffers carrying lying headers
+    // are enough to prove it.
+    var fake_xmi: [38]u8 = undefined;
+    @memcpy(&fake_xmi, &test_xmi);
+    std.mem.writeInt(u32, fake_xmi[4..8], 0x0FFFFFF0, .big); // FORM body near 256 MiB
+    var fake_dls: [24]u8 = undefined;
+    @memcpy(&fake_dls, &test_dls);
+    std.mem.writeInt(u32, fake_dls[4..8], 0x0FFFFFF0, .little); // RIFF body near 256 MiB
+    var merged: ?*anyopaque = @ptrFromInt(0x1234);
+    var merged_len: u32 = 0xFFFF;
+    try testing.expectEqual(@as(i32, 0), api_dls.AIL_merge_DLS_with_XMI(&fake_xmi, &fake_dls, &merged, &merged_len));
+    try testing.expectEqual(@as(?*anyopaque, null), merged);
+}
+
 test "v8 case-insensitive string compares" {
     var a = "Hello".*;
     var b = "hELLo".*;

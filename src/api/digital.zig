@@ -805,7 +805,10 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
     while (i < n) : (i += 1) {
         const info = &srcs[i].Info;
         var ms: MixSrc = .{ .channels = @intCast(@max(1, @min(2, info.channels))), .rate = if (info.rate == 0) dest_rate else info.rate };
-        if (info.data_ptr != null and info.data_len > 0) {
+        // data_len is a header field with no extent proof: past the load
+        // bound the slices below would read past the caller's buffer, as
+        // decodeAdpcmSource already refuses for its ADPCM arm.
+        if (info.data_ptr != null and info.data_len > 0 and @as(u64, info.data_len) <= openmiles.max_file_load_bytes) {
             if (info.format == 0x0011 and info.bits == 4) {
                 if (decodeAdpcmSource(info)) |dec| ms = dec;
             } else if (info.bits == 16) {

@@ -343,6 +343,10 @@ pub fn AIL_extract_DLS(src: ?*const anyopaque, src_len: u32, xmi_out: ?*?*anyopa
     if (dls_out) |pp| pp.* = null;
     if (dls_len) |p| p.* = 0;
     const sp = src orelse return 0;
+    // A length past the whole-file load bound is a lying length over a
+    // shorter buffer: the split would walk and copy past the caller's
+    // allocation. Refuse it, as Sample.load does.
+    if (@as(u64, src_len) > openmiles.max_file_load_bytes) return 0;
     const raw: [*]const u8 = @ptrCast(sp);
     const parts = splitDlsImage(raw[0..@as(usize, src_len)]);
     var found: i32 = 0;
@@ -390,6 +394,9 @@ pub fn AIL_find_DLS(data_ptr: ?*const anyopaque, size: u32, xmi_out: ?*?*anyopaq
     if (dls_out) |pp| pp.* = null;
     if (dls_len) |p| p.* = 0;
     const dp = data_ptr orelse return 0;
+    // Same lying-length refusal as AIL_extract_DLS: past the bound the split
+    // hands back sub-image slices reaching past the caller's allocation.
+    if (@as(u64, size) > openmiles.max_file_load_bytes) return 0;
     const raw: [*]const u8 = @ptrCast(dp);
     const parts = splitDlsImage(raw[0..@as(usize, size)]);
     var ok: i32 = 0;
@@ -485,6 +492,14 @@ pub fn AIL_merge_DLS_with_XMI(xmi: ?*const anyopaque, dls: ?*const anyopaque, ou
         openmiles.setLastError("AIL_merge_DLS_with_XMI: image sizes overflow");
         return 0;
     };
+    // Each extent alone can claim nearly the whole load bound, so the merge
+    // of two lying headers would allocate and copy up to twice it out of
+    // bare pointers. Refuse a merged size past the bound every file load
+    // carries, as the single-image entry points do.
+    if (@as(u64, @intCast(total)) > openmiles.max_file_load_bytes) {
+        openmiles.setLastError("AIL_merge_DLS_with_XMI: merged image exceeds the size limit");
+        return 0;
+    }
     // The merged image is built only when there is an out-pointer to take it: a
     // copy made for a caller that passed none was unreachable and unfreeable.
     if (out) |pp| {
