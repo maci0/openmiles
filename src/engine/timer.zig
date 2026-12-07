@@ -32,15 +32,15 @@ pub const Timer = struct {
     state_mutex: std.Io.Mutex = .init,
     allocator: std.mem.Allocator,
 
-    pub fn getPeriodUs(self: *Timer) u32 {
-        return @atomicLoad(u32, &self.period_us, .acquire);
-    }
-
     /// Shortest period the run loop can honor. A zero period leaves the sleep
     /// slice empty, so the loop fires the callback back-to-back with no delay
     /// and pins a core; callers that convert a rate to a period (hertz, PIT
     /// divisor) truncate to 0 below this floor.
     pub const min_period_us: u32 = 1;
+
+    pub fn getPeriodUs(self: *Timer) u32 {
+        return @atomicLoad(u32, &self.period_us, .acquire);
+    }
 
     pub fn setPeriodUs(self: *Timer, us: u64) void {
         const clamped: u64 = @max(@min(us, std.math.maxInt(u32)), min_period_us);

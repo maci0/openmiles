@@ -1656,7 +1656,11 @@ pub const Sequence = struct {
         return root.gainToMssVolume(self.volume);
     }
 
-    pub const MsPosition = struct { total: i32, current: i32 };
+    // One MsPosition for every getMsPosition() surface: Sample defines it
+    // (engine/digital.zig) and Sample3D already aliases that definition, so
+    // Sequence aliases it too rather than restating an identical struct that
+    // can drift from the sample one.
+    pub const MsPosition = root.Sample.MsPosition;
 
     pub fn getMsPosition(self: *Sequence) MsPosition {
         return .{

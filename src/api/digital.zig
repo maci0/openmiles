@@ -467,7 +467,7 @@ pub fn AIL_load_sample_buffer(s_opt: ?*Sample, buff_num: i32, data: ?*anyopaque,
         // A null buffer is the end-of-stream marker the transport speaks, which
         // is how the slot is taken out of the ring without dropping what it holds.
         s.loadStreamBuffer(@intCast(bn), data, if (data == null) 0 else len) catch |err| {
-            openmiles.log("AIL_load_sample_buffer: stream feed failed: {any}\n", .{err});
+            log("AIL_load_sample_buffer: stream feed failed: {any}\n", .{err});
             openmiles.setLastErrorFmt("AIL_load_sample_buffer: buffer {d} rejected ({any})", .{ bn, err });
             return -1;
         };
@@ -480,7 +480,7 @@ pub fn AIL_load_sample_buffer(s_opt: ?*Sample, buff_num: i32, data: ?*anyopaque,
         }
         // No format hint: treat as a complete encoded file image (whole-buffer).
         s.load(data.?, @intCast(@min(len, @as(u32, std.math.maxInt(i32))))) catch |err| {
-            openmiles.log("AIL_load_sample_buffer: load failed: {any}\n", .{err});
+            log("AIL_load_sample_buffer: load failed: {any}\n", .{err});
             openmiles.setLastErrorFmt("AIL_load_sample_buffer: buffer {d} rejected ({any})", .{ bn, err });
             return -1;
         };

@@ -6,6 +6,7 @@
 //! Signatures from the MSS 9.x SDK mss.h.
 const std = @import("std");
 const openmiles = @import("openmiles");
+const log = openmiles.log;
 const Sample = openmiles.Sample;
 const ma = openmiles.ma;
 
@@ -457,7 +458,7 @@ pub fn AIL_ftoa(v: f32, buf: ?*anyopaque) callconv(.winapi) ?*anyopaque {
         // Not a silent empty string: the caller handed back an empty buffer
         // would read it as the value 0 with no reason anywhere. Say which
         // value did not fit and set the last error the API already exposes.
-        openmiles.log("AIL_ftoa: cannot format {d} ({any}); output buffer is too small\n", .{ v, err });
+        log("AIL_ftoa: cannot format {d} ({any}); output buffer is too small\n", .{ v, err });
         openmiles.setLastError("AIL_ftoa: value does not fit in the output buffer");
         out[0] = 0;
         return b;
@@ -653,13 +654,13 @@ pub fn AIL_open_soundbank(filename: ?*anyopaque, name: ?*anyopaque) callconv(.wi
     const fname_slice = std.mem.span(fname);
     // Read the file via the configured callbacks / filesystem.
     const image = openmiles.readWholeFile(fname_slice) catch |err| {
-        openmiles.log("AIL_open_soundbank: read '{s}' failed ({any})\n", .{ fname_slice, err });
+        log("AIL_open_soundbank: read '{s}' failed ({any})\n", .{ fname_slice, err });
         openmiles.setLastError("Failed to read sound bank file");
         return null;
     };
     defer openmiles.global_allocator.free(image);
     const bank = openmiles.soundbank.loadFromMemory(openmiles.global_allocator, fname_slice, image) catch |err| {
-        openmiles.log("AIL_open_soundbank: parse '{s}' failed ({any})\n", .{ fname_slice, err });
+        log("AIL_open_soundbank: parse '{s}' failed ({any})\n", .{ fname_slice, err });
         openmiles.setLastError("Failed to open sound bank");
         return null;
     };

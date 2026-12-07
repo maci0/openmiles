@@ -8,6 +8,7 @@
 //! 8.x-era and live in api/v8.zig.
 const std = @import("std");
 const openmiles = @import("openmiles");
+const log = openmiles.log;
 
 pub fn AIL_IO_thread_handle(a0: ?*anyopaque) callconv(.winapi) i32 {
     _ = a0;
@@ -368,7 +369,7 @@ pub fn AIL_push_system_state(dig: ?*DigitalDriver, flags: u32, crossfade_ms: i32
     // count itself running past what AIL_system_state_level can report; the
     // matching pop is refused for the same reason, which keeps the two paired.
     if (d.system_state_stack.items.len >= openmiles.max_system_state_level) {
-        openmiles.log("AIL_push_system_state: level cap ({d}) reached; this level will not be pushed\n", .{openmiles.max_system_state_level});
+        log("AIL_push_system_state: level cap ({d}) reached; this level will not be pushed\n", .{openmiles.max_system_state_level});
         return;
     }
     d.system_state_stack.appendAssumeCapacity(d.getMasterVolume());
