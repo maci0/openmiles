@@ -321,6 +321,13 @@ pub fn build(b: *std.Build) void {
     }
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    // Pin locale/timezone/hash seed for this process and children on the
+    // raw `zig build` path, matching the Makefile and CI exports: an
+    // ambient host value must not reach a gate subprocess or a codegen
+    // sort and make a local artifact differ from CI's.
+    for ([_][2][]const u8{ .{ "LC_ALL", "C" }, .{ "TZ", "UTC" }, .{ "PYTHONHASHSEED", "0" } }) |kv| {
+        b.graph.environ_map.put(kv[0], kv[1]) catch {};
+    }
 
     // -Dsanitize builds every C translation unit with the undefined-behaviour
     // sanitizer, which is the only gate that sees the UB Zig's own safety
@@ -561,6 +568,7 @@ pub fn build(b: *std.Build) void {
             .target = test_target,
             .optimize = build_optimize,
             .link_libc = true,
+            .pic = true,
             .stack_protector = stackCanariesFor(build_optimize),
             .imports = &.{
                 .{ .name = "ma_c", .module = tb.ma },
@@ -584,6 +592,9 @@ pub fn build(b: *std.Build) void {
     mod_tests.root_module.addObject(tb.c_impl);
 
     const run_mod_tests = b.addRunArtifact(mod_tests);
+    // PIE: Compile.pie is not forwarded by addTest/addExecutable in
+    // 0.17.1, and Module.pic alone leaves a fixed-address EXEC.
+    mod_tests.pie = true;
     const test_step = b.step("test", "Run tests");
     if (test_arch_blocked) {
         test_step.dependOn(&b.addFail(
@@ -621,6 +632,7 @@ pub fn build(b: *std.Build) void {
             .target = test_target,
             .optimize = build_optimize,
             .link_libc = true,
+            .pic = true,
             .stack_protector = stackCanariesFor(build_optimize),
             .imports = &.{
                 .{ .name = "ma_c", .module = tb.ma },
@@ -635,6 +647,7 @@ pub fn build(b: *std.Build) void {
     engine_tests.root_module.addIncludePath(b.path("src"));
     engine_tests.root_module.addObject(engine_c_impl);
     const run_engine_tests = b.addRunArtifact(engine_tests);
+    engine_tests.pie = true;
     if (!test_arch_blocked) test_step.dependOn(&run_engine_tests.step);
 
     // Build-only step: installs the two test binaries under
@@ -703,6 +716,7 @@ pub fn build(b: *std.Build) void {
                 .target = test_target,
                 .optimize = build_optimize,
                 .link_libc = true,
+                .pic = true,
                 .stack_protector = stackCanariesFor(build_optimize),
                 .strip = strip_installed,
             }),
@@ -710,6 +724,7 @@ pub fn build(b: *std.Build) void {
         exe.pie = true;
         exe.link_z_relro = true;
         exe.root_module.addObject(obj);
+        exe.pie = true;
         if (!test_arch_blocked) harness_step.dependOn(&exe.step);
     }
 
@@ -773,6 +788,7 @@ pub fn build(b: *std.Build) void {
             .target = test_target,
             .optimize = build_optimize,
             .link_libc = true,
+            .pic = true,
             .stack_protector = stackCanariesFor(build_optimize),
             .strip = strip_installed,
             .imports = &.{
@@ -786,6 +802,7 @@ pub fn build(b: *std.Build) void {
     native_rib_test.root_module.addIncludePath(b.path("deps"));
     native_rib_test.root_module.addIncludePath(b.path("src"));
     native_rib_test.root_module.addObject(tb.c_impl);
+    native_rib_test.pie = true;
     if (!test_arch_blocked) harness_step.dependOn(&native_rib_test.step);
     const install_harness_step = b.step("install-harness", "Install native_rib_test and plugins/mock.asi (what `make harnesses` runs)");
     if (test_arch_blocked) {

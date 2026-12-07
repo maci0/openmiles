@@ -51,6 +51,10 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 - Closed-pipe exits report 141 instead of the previous 120/false-success,
   so a truncated pipe cannot read as success.
+- Test and harness executables link as position-independent executables
+  on ELF (`Compile.pie`), not fixed-address `EXEC`: `Module.pic` alone
+  left them non-PIE. The shipped DLL is unchanged (PE hardening was
+  already asserted in `release.yml`).
 
 ### Changed
 
@@ -62,6 +66,11 @@ All notable changes to OpenMiles are recorded here. The format follows
   redirects, the CycloneDX inventory records the dependency graph, and
   the pip installs name PyPI explicitly instead of inheriting whatever
   index the host configures.
+- Raw `zig build` pins `LC_ALL=C`, `TZ=UTC` and `PYTHONHASHSEED=0` in
+  the build graph's environment, matching the Makefile and CI exports,
+  so a direct invocation cannot take its locale from the host.
+- `scripts/print_test_skips.sh` documents why it stays `set -eu`
+  without `pipefail` (dash on POSIX `sh` hosts rejects it).
 
 ## [0.10.7] - 2026-12-07
 

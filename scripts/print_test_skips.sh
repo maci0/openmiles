@@ -70,6 +70,9 @@
 # adds the flag must update the Miles 6 lines. Keep this list in step
 # with the SkipZigTest sites under src/: a new conditional skip that is
 # not named here goes back to showing only as a count.
+# No pipefail: invoked as `sh scripts/print_test_skips.sh` by make/CI on
+# hosts whose sh is dash, which rejects it; the script has no pipelines
+# whose left-hand failure a pipefail would be needed to catch.
 
 set -eu
 

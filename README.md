@@ -266,7 +266,12 @@ workflow checks with `cmp` after repackaging under a different `TZ` and
 It refuses to stage a `zig-out/bin/mss32.dll` that is not the 32-bit PE the
 x86-windows ReleaseFast cross-compile produces: a Debug build, a build for
 another target, or a leftover from an earlier run can all leave a file at that
-path, and the path does not say which of them the bytes in it are.
+path, and the path does not say which of them the bytes in it are. A raw
+`zig build` pins `LC_ALL=C`, `TZ=UTC` and `PYTHONHASHSEED=0` for its
+subprocesses (as the Makefile and CI do), so the compile step does not take
+its locale or timezone from the host; the release workflow additionally
+rebuilds the DLL from a second path under a different timezone and locale
+and requires byte-identical output.
 
 The archive is checkable rather than merely described. `deps/SHA256SUMS` and
 `SBOM.cdx.json` name the vendored headers, so the headers ship beside those
