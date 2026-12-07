@@ -89,11 +89,10 @@ documented here.
 
 > The per-version "ours" counts in the tables below are from the sweep runs
 > recorded here, which predate the current export table: the default v9 build
-> now emits 394 distinct exports (`objdump -p` on
-> `zig build -Dtarget=x86-windows`), not the 635 those tables carry. Those 394
-> are the 392 names the `src/main.zig` table emits plus the two the build adds
-> outside it: `AIL_sprintf` (a `/EXPORT:` directive) and `_DllMainCRTStartup@12`
-> (a linker artifact, see below). Treat
+> now emits 393 distinct exports (`objdump -p` on
+> `zig build -Dtarget=x86-windows`), not the 635 those tables carry. Those 393
+> are the 392 names the `src/main.zig` table emits plus the one the build adds
+> outside it: `AIL_sprintf` (a `/EXPORT:` directive). Treat
 > them as the record of a past run, not the current count. The live count comes
 > from the built DLL or from `scripts/check_all_versions.sh`; the load-bearing
 > claim is the MISSING/DECORATION diff, not the export total. The v6 row's
@@ -160,16 +159,13 @@ range exports the symbol) and re-verified: **all of v4-v9 stay byte-exact (0
 missing, 0 mismatch)**. This dropped EXTRA sharply (v7 148→46, v8 243→128,
 v9 280→159).
 
-**Remaining EXTRA is sub-version variance, plus one linker artifact:**
+**Remaining EXTRA is sub-version variance:**
 
 1. *Artifacts:* `DllMainCRTStartup` is a Zig/lld entry-point artifact, never a
-   real Miles export. It is still in the shipped table as
-   `_DllMainCRTStartup@12`: `never_export` only filters the `src/main.zig`
-   targets loop, so it cannot suppress a symbol the linker adds on its own.
-   It is benign for the load-bearing guarantee, since parity here is
-   MISSING/DECORATION, and an absent name would be the failure mode that
-   matters. The convenience wrappers counted above *were* eliminated, by
-   `never_export`.
+   real Miles export. An older build emitted it as `_DllMainCRTStartup@12`;
+   the current build does not export it (verified with `zig objdump --exports`
+   on the built DLL). The convenience wrappers counted above *were*
+   eliminated, by `never_export`.
 
 The byte-exact MISSING/MISMATCH result remains the load-bearing fidelity
 guarantee; EXTRA is now at its safe floor.

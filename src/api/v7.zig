@@ -1,10 +1,10 @@
 //! MSS v7+ unified API.
 //!
 //! Miles 7 merged the separate 2D/3D sample models: 3D, low-pass, and reverb now
-//! live directly on the normal `HSAMPLE`. These exports are additive — they sit
-//! alongside the legacy 3.x–6.x surface (one DLL serves any era) and reuse the
-//! same engine methods the v6 wrappers call. Signatures follow the unified
-//! `mss.h` shipped with the MSS 9.x SDK (the v7–v9 unified API is identical).
+//! live directly on the normal `HSAMPLE`. These exports are gated by the
+//! `src/main.zig` export table (`.ver = 70`); a build selects one
+//! `-Dmss-version` surface. They reuse the same engine methods the v6 wrappers
+//! call. Signatures follow the unified `mss.h` shipped with the MSS 9.x SDK.
 //!
 //! Functions that map onto existing engine features are implemented by reusing
 //! them; the two subsystems with no engine equivalent (output-filter providers

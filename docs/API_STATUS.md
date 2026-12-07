@@ -3,9 +3,13 @@
 This document tracks the behavioural implementation status of the Miles Sound
 System (MSS) API across versions v3–v9.
 
-**Export-ABI parity is complete:** every `-Dmss-version` build (v3–v9) reproduces
-its reference `mss32.dll`'s decorated export table with zero missing exports, and
-every exported function is reached by the Zig unit and fuzz suites. (The C
+**Export-ABI parity is complete for the swept versions:** the swept
+`-Dmss-version` builds (v3, v4, v5, v6.1, v6.5, v7, v8, v9) reproduce
+their reference `mss32.dll`'s decorated export table with zero missing exports
+(`scripts/check_all_versions.sh`); `6`, `6.0`, and `6.6` are unswept (no
+committed reference DLL) and are checked against the export table by
+`scripts/check_header.py`. Every exported function is reached by the Zig unit
+and fuzz suites. (The C
 harnesses in `tests/` load the built DLL through `GetProcAddress` and are the
 outer layer, but nothing runs them in CI; see `CONTRIBUTING.md`.) The status
 below describes *behaviour* — whether a function does real work, has known
@@ -22,9 +26,7 @@ from every emitted export table (`AIL_open_midi_driver`, `AIL_close_midi_driver`
 more; the list in `src/main.zig` is the authoritative one). They are
 implemented and reachable from the Zig tests, which link the module directly,
 but the DLL does not export them, and a call from your own code will not link.
-Three of the 36 (`AIL_3D_sample_float_distances`,
-`AIL_set_3D_sample_float_distances`, `AIL_input_close`) have no Zig test that
-names them. A C
+A C
 harness that resolves one by name through `GetProcAddress` does not find it
 either; `tests/midi_test.c`, `tests/full_suite.c`, and `tests/rib_test.c` still
 name a few of these (`AIL_open_midi_driver`, `AIL_close_midi_driver`,
@@ -493,15 +495,16 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
 - Volume, pan, loop count, position seek, pause/resume all exercised
 - Build: `zig build -Dtarget=x86-windows -Doptimize=ReleaseFast`
 
-## Toolchain Notes (2026-05-29, Zig 0.16)
-- Ported to Zig 0.16. `std.DynLib` dropped its Windows backend (the inner-type
+## Toolchain Notes (2026-05-29, Zig 0.16; current toolchain Zig 0.17.1)
+- Ported to Zig 0.16 (the tree is now on Zig 0.17.1; see `build.zig.zon`).
+  `std.DynLib` dropped its Windows backend (the inner-type
   switch now `@compileError`s on the `else`/Windows branch), which had broken the
   RIB/ASI addon loader — the mechanism that loads real `.asi`/`.m3d`/`.flt` MSS
   plugin DLLs into games. Replaced with `src/utils/dynlib.zig`: a Win32
   `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` loader on Windows, delegating to
   `std.DynLib` on other targets. Plugin/addon loading is functional again.
 - Windows (`x86-windows` ReleaseFast) and native `libmss32.so` both build clean.
-  The native test suite runs 300+ unit tests plus a multi-seed fuzz harness that
+  The native test suite runs 500+ unit tests plus a multi-seed fuzz harness that
   invokes every exported function with adversarial inputs; all pass. On a glibc
   host, plain `zig build test` is enough: build.zig automatically retargets the
   native test executables to musl (same architecture, host CPU) to avoid a
@@ -510,7 +513,7 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
   library or any source code.
 
 ## Export-ABI parity (2026-05-31)
-Every `-Dmss-version` build diffs to **zero missing exports** against its
+Every swept `-Dmss-version` build diffs to **zero missing exports** against its
 reference `mss32.dll` (decorated stdcall names, via `scripts/check_exports.py`):
 
 | Build | Reference | Missing |

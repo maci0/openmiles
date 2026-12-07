@@ -1,5 +1,7 @@
 //! MSS v9 additive API. Soundbank/event/preset system, in-memory I/O, util
-//! helpers — gated at v9+ and additive over v3-v7. Signatures from the MSS 9.x
+//! helpers — gated at v9+ by the `src/main.zig` export table (`.ver = 90`);
+//! builds select one `-Dmss-version` surface, so this file is reachable only
+//! through the v9 exports it backs. Signatures from the MSS 9.x
 //! SDK mss.h. The event-step builders, the bank loader, and the 3D/level state
 //! are real; the raw environment and sound preset application calls have no
 //! engine equivalent and return 0. 5.1 surround and the WAV marker calls are

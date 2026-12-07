@@ -2,9 +2,12 @@
 
 This matrix tracks the availability of major API groups across different historical versions of MSS and the current implementation status in **OpenMiles**.
 
-> **Export ABI:** every `-Dmss-version` build (v3–v9) reproduces its reference
-> `mss32.dll`'s decorated export table with **zero missing exports**. The "OpenMiles"
-> column below tracks *behaviour*, not symbol presence — every symbol is present.
+> **Export ABI:** every swept `-Dmss-version` build (v3, v4, v5, v6.1, v6.5, v7,
+> v8, v9) reproduces its reference `mss32.dll`'s decorated export table with
+> **zero missing exports**; `6`, `6.0`, and `6.6` are unswept (no committed
+> reference DLL) and are checked against the export table by
+> `scripts/check_header.py`. The "OpenMiles" column below tracks *behaviour*,
+> not symbol presence — every swept symbol is present.
 
 ## Support Legend
 - 🟢 **Full:** Functionally implemented and verified.
@@ -75,8 +78,9 @@ This matrix tracks the availability of major API groups across different histori
 | Event execution VM (enqueue → instance bookkeeping) | v8 | 🔴 | 🟢 | 🟢 | 🟡 Partial | Events parse into tracked sound instances (lifecycle, durations, label filtering/caps, event-length, cache/persist counts); **audio output** of those instances is not yet routed through the mixer |
 
 ## Technical Summary
-OpenMiles reproduces the export ABI of every MSS release from **v3 through v9**
-(zero missing decorated exports per version, including per-version arity quirks).
+OpenMiles reproduces the export ABI of every swept MSS release from **v3
+through v9** (zero missing decorated exports per swept version, including
+per-version arity quirks; `6`, `6.0`, and `6.6` are unswept).
 Behaviourally, the digital/MIDI/3D/RIB/filter/timer/quick subsystems, the v8/v9
 event-text and soundbank layers, and the event execution VM's *bookkeeping*
 (enqueue → tracked sound instances with durations, label filtering, per-label

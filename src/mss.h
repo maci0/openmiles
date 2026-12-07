@@ -600,9 +600,10 @@ HPROVIDER   MSS_CALLBACK RIB_find_files_provider(char const* name, char const* p
 #endif
 
 // Filter API
-/* Filtering is driven through the DSP-property names (AIL_*_property), not the
- * AIL_set_sample_filter / AIL_set_filter_attribute spellings, which no Miles
- * release exported. */
+/* Filtering is driven through the DSP-property names (AIL_*_property) in
+ * v7+, and through AIL_filter_attribute below in 6.x; the
+ * AIL_set_sample_filter / AIL_set_filter_attribute spellings were never
+ * exported by any Miles release. */
 #if MSS_AT_LEAST(60)
 HFILTER     MSS_CALLBACK AIL_open_filter(HPROVIDER lib, HDIGDRIVER dig);
 void        MSS_CALLBACK AIL_close_filter(HFILTER filter);

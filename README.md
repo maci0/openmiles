@@ -16,7 +16,7 @@
 
 OpenMiles is a clean-room reimplementation of the **Miles Sound System (MSS)** in [Zig](https://ziglang.org/), designed as a drop-in `mss32.dll` replacement for legacy Windows games running on modern systems and under [Wine](https://www.winehq.org/).
 
-One `-Dmss-version` flag selects which historical MSS release the export table mimics. Every selectable version (**v3 through v9**) reproduces its reference `mss32.dll`'s decorated stdcall export table with **zero missing exports** — verified by `scripts/check_all_versions.sh`, which parses each PE export table and diffs the decorated names.
+One `-Dmss-version` flag selects which historical MSS release the export table mimics. Every swept version (**v3, v4, v5, v6.1, v6.5, v7, v8, v9**) reproduces its reference `mss32.dll`'s decorated stdcall export table with **zero missing exports** — verified by `scripts/check_all_versions.sh`, which parses each PE export table and diffs the decorated names. The unswept values `6`, `6.0`, and `6.6` have no committed reference DLL; `scripts/check_versions.py` lists them as unswept and `scripts/check_header.py` checks them against the export table.
 
 It replaces the proprietary MSS audio stack with [miniaudio](https://miniaud.io/) for audio output, [TinySoundFont](https://github.com/schellingb/TinySoundFont) for MIDI synthesis, and native decoders for MP3, OGG, and WAV (replacing MSS's proprietary ASI plugins), plus FLAC as a bonus format not in the original MSS.
 
@@ -651,7 +651,7 @@ graph TD
 
 ## API Coverage
 
-The default (v9) DLL exports **394** functions spanning the v3–v9 API surface.
+The default (v9) DLL exports **393** functions spanning the v3–v9 API surface.
 The legacy `waveOut` calls stop at 6.6 and the `midiOut` calls at 7.0, matching
 the reference DLLs, so neither is in this table, and the `DIG_`/`MDI_` prefix
 aliases are not exported. Every exported function is reached by the Zig unit
