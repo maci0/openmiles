@@ -52,6 +52,14 @@ fn zeroWav(allocator: std.mem.Allocator) ![]u8 {
     return openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 8);
 }
 
+/// Path to `name` inside a `testing.tmpDir` result, built with the host
+/// separator instead of a literal `/` (a separator on POSIX only in the
+/// `isAbsolute` routing the reopen below depends on).
+fn tmpFilePath(buf: []u8, sub_path: []const u8, name: []const u8) ![]const u8 {
+    const sep = [_]u8{std.fs.path.sep};
+    return std.fmt.bufPrint(buf, ".zig-cache/tmp{s}{s}{s}{s}", .{ &sep, sub_path, &sep, name });
+}
+
 // Poll-step sleep: a swallowed refusal must not fail a poll, only a stalled
 // clock may (see the header conventions).
 fn pollSleep() void {
@@ -7977,7 +7985,9 @@ test "DLS unload C-ABI variants free a loaded soundfont" {
     // without it cannot run the body, and returning plainly would report this
     // test as passed; error.SkipZigTest makes the run report it as skipped, so
     // a green suite states that these four unload variants went untested.
-    std.Io.Dir.cwd().access(openmiles.io, "test_media/test.sf2", .{}) catch return error.SkipZigTest;
+    const sf2_path_buf: [:0]const u8 = "test_media" ++ [_]u8{std.fs.path.sep} ++ "test.sf2";
+    const sf2_slice: []const u8 = sf2_path_buf[0..];
+    std.Io.Dir.cwd().access(openmiles.io, sf2_slice, .{}) catch return error.SkipZigTest;
     const hm = try openmiles.MidiDriver.init(testing.allocator);
     defer hm.deinit();
     // Each unload variant frees the bank, so reload a fresh one before the next.
@@ -7987,7 +7997,7 @@ test "DLS unload C-ABI variants free a loaded soundfont" {
         api_dls_t.DLSClose,
         api_dls_t.DLSUnloadFile,
     }) |unloadFn| {
-        const bank = api_dls_t.AIL_DLS_load_file(hm, "test_media/test.sf2", 0) orelse return error.SoundfontFixtureMissing;
+        const bank = api_dls_t.AIL_DLS_load_file(hm, sf2_path_buf.ptr, 0) orelse return error.SoundfontFixtureMissing;
         try testing.expect(hm.soundfont != null);
         unloadFn(hm, bank);
         try testing.expect(hm.soundfont == null);
