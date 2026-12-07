@@ -51,6 +51,5 @@ pub fn AIL_set_input_state(input_ptr: ?*openmiles.Input, state: i32) callconv(.w
 }
 pub fn AIL_input_info(input_ptr: ?*openmiles.Input) callconv(.winapi) u32 {
     const input = input_ptr orelse return 0;
-    const info = input.getInfo();
-    return info.samples;
+    return input.getInfo();
 }

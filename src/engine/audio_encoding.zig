@@ -142,11 +142,8 @@ fn imaEncode(sample: i16, predictor: *i32, step_idx: *i32) u8 {
     if (nibble & 2 != 0) delta += step >> 1;
     if (nibble & 1 != 0) delta += step >> 2;
     if (nibble & 8 != 0) predictor.* -= delta else predictor.* += delta;
-    if (predictor.* > 32767) predictor.* = 32767;
-    if (predictor.* < -32768) predictor.* = -32768;
-    step_idx.* += ima_index_table[nibble];
-    if (step_idx.* < 0) step_idx.* = 0;
-    if (step_idx.* > 88) step_idx.* = 88;
+    predictor.* = std.math.clamp(predictor.*, -32768, 32767);
+    step_idx.* = std.math.clamp(step_idx.* + ima_index_table[nibble], 0, 88);
     return nibble;
 }
 

@@ -80,17 +80,14 @@ pub const MP3_INFO = extern struct {
     check_original: i32 = 0,
 
     /// Copy the just-parsed frame header into the continuity-check fields, so
-    /// the next frame can be compared against it.
+    /// the next frame can be compared against it. The check_* tail mirrors the
+    /// SDK inspector state; only the fields the continuity test reads are latched.
     fn latchHeader(self: *MP3_INFO) void {
         self.check_valid = 1;
         self.check_MPEG25 = self.MPEG25;
         self.check_MPEG1 = self.MPEG1;
         self.check_layer = self.layer;
-        self.check_protection_bit = self.protection_bit;
         self.check_sampling_frequency = self.sampling_frequency;
-        self.check_mode = self.mode;
-        self.check_copyright = self.copyright;
-        self.check_original = self.original;
     }
 };
 

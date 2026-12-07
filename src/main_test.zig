@@ -52,14 +52,6 @@ fn zeroWav(allocator: std.mem.Allocator) ![]u8 {
     return openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 8);
 }
 
-/// Path to `name` inside a `testing.tmpDir` result, built with the host
-/// separator instead of a literal `/` (a separator on POSIX only in the
-/// `isAbsolute` routing the reopen below depends on).
-fn tmpFilePath(buf: []u8, sub_path: []const u8, name: []const u8) ![]const u8 {
-    const sep = [_]u8{std.fs.path.sep};
-    return std.fmt.bufPrint(buf, ".zig-cache/tmp{s}{s}{s}{s}", .{ &sep, sub_path, &sep, name });
-}
-
 // Poll-step sleep: a swallowed refusal must not fail a poll, only a stalled
 // clock may (see the header conventions).
 fn pollSleep() void {

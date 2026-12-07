@@ -17,8 +17,6 @@ pub const Input = struct {
     // Ring buffer of captured PCM (bounded to ~1 second)
     buffer: std.ArrayListUnmanaged(u8) = .empty,
     max_buffer_bytes: usize = 44100 * 2, // 1s of 16-bit mono
-    /// Capture chunks lost on the audio thread; see captureCallback.
-    dropped_chunks: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
     mutex: std.Io.Mutex = .init,
     is_initialized: bool = false,
     // Snapshot of the buffer handed to getInfo(). Lives until the next getInfo()
@@ -120,15 +118,9 @@ pub const Input = struct {
         else
             in_ptr[0..byte_count];
 
-        // A contended lock drops a whole chunk of captured audio, and the app
-        // reads a shorter buffer with no way to tell a device that went quiet
-        // from one whose consumer kept it busy. Counted rather than logged:
-        // this is the audio thread, where a log line per dropped chunk is its
-        // own outage, and AIL_input_info can report the count on demand.
-        if (!self.mutex.tryLock()) {
-            _ = self.dropped_chunks.fetchAdd(1, .monotonic);
-            return;
-        }
+        // A contended lock drops the chunk: this is the audio thread, where
+        // blocking or logging per drop is its own outage.
+        if (!self.mutex.tryLock()) return;
         defer self.mutex.unlock(io);
 
         // Keep the newest max_buffer_bytes: drop from the front, or clear
@@ -142,37 +134,14 @@ pub const Input = struct {
                 self.buffer.items.len -= overflow;
             }
         }
+        // Never allocate on the audio thread: a chunk arriving after the
+        // consumer drained the ring past its pre-allocation is dropped.
         if (self.buffer.capacity >= self.buffer.items.len + incoming.len) {
             self.buffer.appendSliceAssumeCapacity(incoming);
-        } else {
-            // Never allocate on the audio thread, so a chunk arriving after the
-            // consumer drained the ring past its pre-allocation is dropped. The
-            // sibling drop above counts, so this does too.
-            _ = self.dropped_chunks.fetchAdd(1, .monotonic);
         }
     }
 
-    /// Capture chunks lost to a contended lock or to a ring with no room.
-    /// Not an SDK surface: without it a device that has been dropping audio
-    /// reports the same buffer as one that is simply quiet.
-    pub fn droppedChunkCount(self: *const Input) usize {
-        return self.dropped_chunks.load(.monotonic);
-    }
-
-    /// Capture state for basic query (rate, channels, bits, data buffer).
-    pub const InputInfo = extern struct {
-        format: u32 = 0,
-        data_ptr: ?*const anyopaque = null,
-        data_len: u32 = 0,
-        rate: u32 = 0,
-        bits: u32 = 0,
-        channels: u32 = 0,
-        samples: u32 = 0,
-        block_size: u32 = 0,
-        initial_ptr: ?*const anyopaque = null,
-    };
-
-    pub fn getInfo(self: *Input) InputInfo {
+    pub fn getInfo(self: *Input) u32 {
         self.mutex.lockUncancelable(io);
         // Swap buffer and snapshot under the lock — O(1) instead of copying.
         const tmp = self.snapshot;
@@ -181,17 +150,6 @@ pub const Input = struct {
         self.buffer.clearRetainingCapacity();
         self.mutex.unlock(io);
         const bytes_per_frame = self.channels * (self.bits / 8);
-        const samples: u32 = if (bytes_per_frame == 0) 0 else @as(u32, @intCast(self.snapshot.items.len)) / bytes_per_frame;
-        return .{
-            .format = 0,
-            .data_ptr = if (self.snapshot.items.len > 0) @ptrCast(self.snapshot.items.ptr) else null,
-            .data_len = @intCast(self.snapshot.items.len),
-            .rate = self.sample_rate,
-            .bits = self.bits,
-            .channels = self.channels,
-            .samples = samples,
-            .block_size = bytes_per_frame,
-            .initial_ptr = null,
-        };
+        return if (bytes_per_frame == 0) 0 else @as(u32, @intCast(self.snapshot.items.len)) / bytes_per_frame;
     }
 };

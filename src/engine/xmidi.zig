@@ -131,15 +131,7 @@ fn writeVlq(list: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, val
         v >>= 7;
         i += 1;
     }
-    var lo: usize = 0;
-    var hi: usize = i - 1;
-    while (lo < hi) {
-        const tmp = buf[lo];
-        buf[lo] = buf[hi];
-        buf[hi] = tmp;
-        lo += 1;
-        hi -= 1;
-    }
+    std.mem.reverse(u8, buf[0..i]);
     try list.appendSlice(allocator, buf[0..i]);
 }
 
@@ -416,11 +408,9 @@ fn evntDataToSmf(allocator: std.mem.Allocator, evnt: []const u8) ![]u8 {
     try smf.appendSlice(allocator, &[_]u8{ 0x00, 0x78 }); // PPQ = 120
 
     try smf.appendSlice(allocator, "MTrk");
-    const tlen: u32 = @intCast(track.items.len);
-    try smf.append(allocator, @truncate(tlen >> 24));
-    try smf.append(allocator, @truncate(tlen >> 16));
-    try smf.append(allocator, @truncate(tlen >> 8));
-    try smf.append(allocator, @truncate(tlen));
+    var tlen_buf: [4]u8 = undefined;
+    std.mem.writeInt(u32, &tlen_buf, @intCast(track.items.len), .big);
+    try smf.appendSlice(allocator, &tlen_buf);
     try smf.appendSlice(allocator, track.items);
 
     return smf.toOwnedSlice(allocator);
