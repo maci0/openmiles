@@ -680,7 +680,7 @@ pub fn AIL_set_speaker_configuration(dig_opt: ?*DigitalDriver, array: ?*anyopaqu
         }
     }
 }
-// The inverse routing table lives in engine/speaker.zig beside the forward
+// The inverse routing table lives in utils/speaker.zig beside the forward
 // map it inverts (openmiles.speaker.output_speaker_order).
 var g_speaker_wet_reverb: [9]f32 = @splat(1.0); // D3D.speaker_wet_reverb_response
 var g_speaker_dry_reverb: [9]f32 = @splat(1.0); // D3D.speaker_dry_reverb_response

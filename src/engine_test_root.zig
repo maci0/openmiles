@@ -27,15 +27,16 @@ comptime {
     _ = @import("engine/mp3.zig");
     _ = @import("engine/redbook.zig");
     _ = @import("engine/soundbank.zig");
-    _ = @import("engine/speaker.zig");
     _ = @import("engine/stream_buffer.zig");
     _ = @import("engine/timer.zig");
     _ = @import("engine/xmidi.zig");
     _ = @import("rib/provider.zig");
     _ = @import("utils/dynlib.zig");
     _ = @import("utils/fs_compat.zig");
+    _ = @import("utils/limits.zig");
     _ = @import("utils/list.zig");
     _ = @import("utils/logger.zig");
     _ = @import("utils/saturate.zig");
+    _ = @import("utils/speaker.zig");
     _ = @import("utils/wide.zig");
 }

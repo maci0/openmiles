@@ -12,7 +12,10 @@
 //! Dependencies point inward from there. `api/` reaches the engine only
 //! through the symbols re-exported here, never by importing an `engine/`
 //! file directly. `utils/` is a leaf: it imports std and its own siblings,
-//! nothing else.
+//! nothing else — so pure engine files that need only a shared limit or a
+//! static table (limits.zig, speaker.zig) take it from utils/ by relative
+//! import instead of pulling this hub (and its mutable global allocator)
+//! into themselves.
 //!
 //! This file is both the public surface and the home of the process-wide
 //! state every layer shares: the allocator, the two error buffers, the custom
@@ -37,6 +40,13 @@ pub const removeAt = @import("utils/list.zig").removeAt;
 pub const satI32 = @import("utils/saturate.zig").satI32;
 pub const satU32 = @import("utils/saturate.zig").satU32;
 pub const satU64 = @import("utils/saturate.zig").satU64;
+/// The load-size ceiling, defined in utils/limits.zig so pure engine files
+/// can name it without importing this hub; re-exported here (see the old
+/// definition site further down, now removed). The speaker tables likewise
+/// live as a utils leaf and are re-exported so `openmiles.speaker` keeps
+/// its name for api/ and the tests.
+pub const max_file_load_bytes: u64 = @import("utils/limits.zig").max_file_load_bytes;
+pub const speaker = @import("utils/speaker.zig");
 
 /// Target MSS version (major*10+minor, e.g. 66 = 6.6), selected via -Dmss-version.
 pub const mss_version: u16 = @import("build_options").mss_version;
@@ -158,7 +168,6 @@ pub const Bank = soundbank.Bank;
 pub const event = @import("engine/event.zig");
 pub const miles_events = @import("engine/miles_events.zig");
 pub const mp3 = @import("engine/mp3.zig");
-pub const speaker = @import("engine/speaker.zig");
 
 pub const get_ASI_INTERFACE = @import("engine/asi.zig").get_ASI_INTERFACE;
 
@@ -570,11 +579,9 @@ pub fn fileCallbackReadAllInto(filename: [*:0]const u8, dest: [*]u8) !usize {
     return opened.size;
 }
 
-/// Largest file any load path will read into memory. A game's asset bundle is
-/// far below this; a larger length is a corrupt or hostile stat result, and
-/// honouring it means allocating whatever the caller claims.
-pub const max_file_load_bytes: u64 = 256 * 1024 * 1024;
-
+/// `max_file_load_bytes` is defined in utils/limits.zig (re-exported at the
+/// top of this file) so pure engine files can name the same ceiling without
+/// importing this hub; see that file.
 /// Resolve the length `open` reported for the file it just opened on `handle`.
 ///
 /// Some VFS open fine but report length 0 until a seek-to-end names the size,

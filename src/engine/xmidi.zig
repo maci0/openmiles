@@ -1,7 +1,7 @@
 //! XMIDI (IFF) to Standard MIDI File conversion.
 
 const std = @import("std");
-const root = @import("../root.zig");
+const limits = @import("../utils/limits.zig");
 
 // XMIDI → Standard MIDI (SMF) converter. XMIDI is an IFF-based format:
 // FORM/XDIR → CAT /XMID → repeated FORM/XMID blocks, each containing an EVNT
@@ -99,13 +99,13 @@ const max_vlq_bytes = 4;
 const max_preallocated_events: usize = 64 * 1024;
 
 /// Largest converted SMF this conversion emits, the same bound as
-/// `root.max_file_load_bytes`, taken from it so the two cannot drift: a
+/// `limits.max_file_load_bytes`, taken from it so the two cannot drift: a
 /// note-on expands to two events, so a maximal EVNT image would otherwise
 /// expand without bound into owned memory (decompression bomb via a crafted
 /// chunk) long before the track is built. The EVNT loop refuses past this
 /// event count and the track builder refuses past this byte count, the same
 /// bound the WAV/ASI decode paths carry.
-const max_converted_image_bytes: usize = @intCast(root.max_file_load_bytes);
+const max_converted_image_bytes: usize = @intCast(limits.max_file_load_bytes);
 const max_events_in_conversion: usize = max_converted_image_bytes / @sizeOf(struct { abs_time: u32, len: u8, data: [8]u8 });
 
 fn readVlq(data: []const u8, pos: *usize) u32 {

@@ -1029,7 +1029,7 @@ pub fn AIL_set_sample_playback_rate_factor(s_opt: ?*Sample, factor: f32) callcon
     s.applyEffectivePitch();
 }
 const speaker_mod = openmiles.speaker;
-// Not re-exported: the routing table's home is engine/speaker.zig, reached
+// Not re-exported: the routing table's home is utils/speaker.zig, reached
 // through openmiles.speaker. Tests read it there too, so the table has one
 // owner instead of a second public alias on this C-ABI module.
 const SPK_MAX_INDEX = speaker_mod.SPK_MAX_INDEX;

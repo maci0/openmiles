@@ -8,7 +8,7 @@
 const std = @import("std");
 const testing = std.testing;
 const openmiles = @import("openmiles");
-const rib = @import("api/rib.zig");
+const rib = @import("../api/rib.zig");
 
 const Entry = openmiles.RIB_INTERFACE_ENTRY;
 

@@ -1,8 +1,12 @@
 //! Shared speaker routing tables for v7/v8.
-//! Both API versions map MSS_SPEAKER indices to driver channels via the same
+//!
+//! A leaf module: pure constant tables, no imports, no engine state. Both
+//! API versions map MSS_SPEAKER indices to driver channels via the same
 //! forward table, and v7's inverse order table lives beside it so the pair
 //! cannot drift apart; extracting them here breaks the v7 -> v8
-//! wrong-direction import.
+//! wrong-direction import. It sits in utils/ (with saturate/list) rather
+//! than engine/ because it is exactly that: a stateless table any layer may
+//! read, not a driver/codec/loader.
 
 /// MSS_SPEAKER enum max index (MSS_SPEAKER enum: FL=0 .. TBR=17)
 pub const SPK_MAX_INDEX: usize = 17;

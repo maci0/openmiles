@@ -12,7 +12,7 @@ const audio_detect = @import("audio_detect.zig");
 const audio_encoding = @import("audio_encoding.zig");
 const buildWavFromPcm = audio_encoding.buildWavFromPcm;
 const StreamSource = @import("stream_buffer.zig").StreamSource;
-const speaker = @import("speaker.zig");
+const speaker = @import("../utils/speaker.zig");
 
 /// MSS SPEED_OF_SOUND from wavefile.cpp (0.355 m/ms) — used so miniaudio's
 /// Doppler scale matches Miles for the same raw game velocities.

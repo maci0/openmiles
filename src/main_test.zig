@@ -22,7 +22,7 @@
 //!
 //! Related files: fuzz_test.zig and fuzz_native_test.zig (random/adversarial
 //! input, crash-only), api_coverage_test.zig (every export reached once),
-//! rib_test.zig (registry ordering), engine_test_root.zig (test blocks inside
+//! tests/rib_test.zig (registry ordering), engine_test_root.zig (test blocks inside
 //! the engine modules themselves).
 
 const std = @import("std");

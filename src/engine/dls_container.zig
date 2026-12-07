@@ -8,7 +8,7 @@
 //! pure container manipulation, matching the original MSS behavior.
 
 const std = @import("std");
-const root = @import("../root.zig");
+const limits = @import("../utils/limits.zig");
 
 /// Round an IFF chunk size up to the 2-byte boundary IFF uses for padding.
 fn align2(n: usize) usize {
@@ -79,10 +79,10 @@ fn smfImageSize(data: []const u8) usize {
 /// This pointer-based API carries no length, so a lying IFF/MThd size field
 /// would otherwise drive reads at offsets up to ~4 GiB past the caller's
 /// buffer (guaranteed SIGSEGV on 64-bit targets; on 32-bit the wrap happens
-/// to stay near the image). The same bound as `root.max_file_load_bytes`,
+/// to stay near the image). The same bound as `limits.max_file_load_bytes`,
 /// taken from it so the two cannot drift: no legitimate caller passes a
 /// larger image, so a larger claim is corruption.
-const max_ptr_image_size: usize = @intCast(root.max_file_load_bytes);
+const max_ptr_image_size: usize = @intCast(limits.max_file_load_bytes);
 
 /// Pointer-based XMI/SMF image sizing for callers that lack an explicit length
 /// (e.g. `AIL_merge_DLS_with_XMI`). Every offset is bounded by

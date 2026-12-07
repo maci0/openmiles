@@ -15,7 +15,7 @@ comptime {
     _ = @import("api_coverage_test.zig");
     _ = @import("header_test.zig");
     _ = @import("fuzz_all_test.zig");
-    _ = @import("rib_test.zig");
+    _ = @import("tests/rib_test.zig");
 
     // C-ABI surface — the same module list src/main.zig exports
     // (api_modules.zig), so every export is part of the test binary and
