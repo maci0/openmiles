@@ -106,6 +106,7 @@ jobs:
           fi
 
       - name: Cache Zig global cache
+        id: cache-zig
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
@@ -130,6 +131,7 @@ jobs:
       # Ubuntu only, like every step that runs uv: the Windows leg never
       # sets UV_CACHE_DIR, so caching an empty path there is pure cost.
       - name: Cache uv wheels
+        id: cache-uv
         if: matrix.os == 'ubuntu-24.04'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -254,6 +256,36 @@ jobs:
           [ -n "$version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
           have=$(python3 --version 2>&1 | sed 's/^Python //' | cut -d. -f1-2)
           [ "$have" = "$version" ] || { echo "python $version required, found $have" >&2; exit 1; }
+
+      # Name the reuse in the log: a cache that silently never hits (key
+      # drift, an evicted entry) reads exactly like a warm one until the
+      # job time is noticed, and the hit/miss verdict lives only in this
+      # step's own annotation. `cache-hit` is the exact key; a restore-keys
+      # prefix hit reports it too, so name that shape instead of implying
+      # the exact key matched.
+      - name: Report cache reuse
+        shell: bash
+        # Through env:, as Install Zig reads its version: the gate that
+        # shellchecks run: blocks reads ${{ }} as shell, so the expressions
+        # live here and the shell reads plain variables.
+        env:
+          ZIG_CACHE_HIT: ${{ steps.cache-zig.outputs.cache-hit }}
+          UV_WHEEL_CACHE_HIT: ${{ steps.cache-uv.outputs.cache-hit }}
+          MATRIX_OS: ${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          if [ "$ZIG_CACHE_HIT" = "true" ]; then
+            echo "cache reuse: Zig global cache exact-key hit"
+          else
+            echo "cache reuse: Zig global cache miss (exact key); restore-keys prefix may still have restored"
+          fi
+          if [ "$MATRIX_OS" = "ubuntu-24.04" ]; then
+            if [ "$UV_WHEEL_CACHE_HIT" = "true" ]; then
+              echo "cache reuse: uv wheel cache exact-key hit"
+            else
+              echo "cache reuse: uv wheel cache miss (exact key); restore-keys prefix may still have restored"
+            fi
+          fi
 
       - name: Lint (zig fmt + ruff + shellcheck + yamllint + C header parity, same rules as `make lint`)
         if: matrix.os == 'ubuntu-24.04'

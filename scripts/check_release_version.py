@@ -276,6 +276,18 @@ def _git(*args: str) -> str | None:
 
 def post_cut_problems(version: str) -> list[str]:
     cut = _git("log", "--reverse", "--format=%H", "-S", f"## [{version}]", "--", "CHANGELOG.md")
+    if cut is None:
+        # Unreadable history (no git, a failed or timed-out call) is not
+        # "no cut yet": returning [] here passes a STALE changelog on a
+        # checkout whose history simply could not be read, which is the
+        # shallow-checkout class ci.yml documents for this gate.
+        return [
+            (
+                "MISSING    cannot read git history for the post-cut check "
+                f"(no cut commit found for section [{version}]); "
+                "refusing to pass on unread history"
+            )
+        ]
     if not cut:
         return []  # section uncommitted or no history: nothing past a cut yet
     cut = cut.splitlines()[0]

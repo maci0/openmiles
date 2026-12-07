@@ -45,6 +45,21 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.10] - 2026-12-07
+
+### Fixed
+
+- The release-version gate (`scripts/check_release_version.py`) fails when
+  git history cannot be read (no git, a failed or timed-out call) instead
+  of reporting agreement on unread history, so a shallow or broken
+  checkout cannot pass a stale changelog.
+- Reproducibility comments in `build.zig` now scope the byte-identical
+  claim to the stripped release modes; a Debug image is not
+  byte-reproducible under zig 0.17.1. Threat-model `file:line` anchors
+  re-anchored, and the bash harnesses (`scripts/check_all_versions.sh`,
+  `scripts/package_release.sh`) refuse a non-bash shell by name. No
+  runtime behaviour change.
+
 ## [0.10.9] - 2026-12-07
 
 ### Fixed
@@ -1904,7 +1919,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.9...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.10...HEAD
+[0.10.10]: https://github.com/maci0/openmiles/compare/v0.10.9...v0.10.10
 [0.10.9]: https://github.com/maci0/openmiles/compare/v0.10.8...v0.10.9
 [0.10.8]: https://github.com/maci0/openmiles/compare/v0.10.7...v0.10.8
 [0.10.7]: https://github.com/maci0/openmiles/compare/v0.10.6...v0.10.7
