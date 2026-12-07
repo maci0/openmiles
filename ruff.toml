@@ -91,6 +91,7 @@ select = [
     "Q",    # quotes
     "RET",  # return statements
     "RUF",  # ruff-specific
+    "RUF100",  # unused-noqa: stale suppressions fail (named explicitly; prefix-only selects miss it)
     "S",    # flake8-bandit
     "SIM",  # simplify
     "SLF",  # private member access

@@ -317,7 +317,8 @@ jobs:
           # in the Makefile's OBJDUMP_VERSION together (check-pins enforces).
           objdump_version=$(sed -n 's/^OBJDUMP_VERSION := //p' Makefile)
           [ -n "$objdump_version" ] || { echo "no OBJDUMP_VERSION in the Makefile" >&2; exit 1; }
-          have=$(objdump --version | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)
+          objdump_version_line=$(objdump --version | head -1)
+          have=$(printf '%s\n' "$objdump_version_line" | grep -oE '[0-9]+\.[0-9]+' | head -1)
           [ "$have" = "$objdump_version" ] || { echo "objdump $objdump_version required, found $have" >&2; exit 1; }
           hdr=$(objdump -f "$dll")
           grep -q 'pei-i386' <<<"$hdr" || { echo "not a 32-bit PE:"; echo "$hdr"; exit 1; }
@@ -454,8 +455,9 @@ jobs:
           # proved to describe the archive rather than a different one. Only
           # the digest field is compared, the file name in it being the name
           # the two runs happened to write.
-          test "$(cut -d' ' -f1 "openmiles-${TAG}-win32.zip.sha256")" = \
-            "$(cut -d' ' -f1 "$RUNNER_TEMP/repeat.zip.sha256")"
+          digest1=$(cut -d' ' -f1 "openmiles-${TAG}-win32.zip.sha256")
+          digest2=$(cut -d' ' -f1 "$RUNNER_TEMP/repeat.zip.sha256")
+          test "$digest1" = "$digest2"
           rm "$RUNNER_TEMP/repeat.zip" "$RUNNER_TEMP/repeat.zip.sha256"
 
       # The release body a consumer reads is the curated `## [<version>]`

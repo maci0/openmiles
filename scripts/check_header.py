@@ -209,7 +209,7 @@ def slot_count(params):
     splits each U64 into a `lo, hi` pair the DLL never asked for.
     """
     params = params.strip()
-    if params in ("", "void"):
+    if params in {"", "void"}:
         return 0
     return sum(slot_width(arg) // 4 for arg in split_args(params))
 
@@ -581,6 +581,7 @@ def compile_problems():
     if want_zig is None:
         print("error: no .minimum_zig_version in build.zig.zon", file=sys.stderr)
         sys.exit(1)
+    # S603: a fixed argv list with no shell, running the zig resolved above.
     have_zig = subprocess.run(  # noqa: S603
         [zig, "version"], capture_output=True, text=True, timeout=60, check=False
     ).stdout.strip()

@@ -188,7 +188,7 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
     proc = subprocess.run(  # noqa: S603
         [
             str(shellcheck),
-            "--enable=avoid-nullary-conditions,deprecate-which,quote-safe-variables,add-default-case,check-set-e-suppressed",
+            "--enable=avoid-nullary-conditions,deprecate-which,quote-safe-variables,add-default-case,check-set-e-suppressed,check-extra-masked-returns",
             "--format=gcc",
             "-",
         ],
@@ -255,6 +255,7 @@ def main() -> int:
     if want_sc is None:
         print("error: no SHELLCHECK_VERSION in the Makefile", file=sys.stderr)
         return 1
+    # S603: a fixed argv list with no shell, running the shellcheck resolved above.
     have_sc = subprocess.run(  # noqa: S603
         [shellcheck, "--version"], capture_output=True, text=True, timeout=60, check=False
     ).stdout
