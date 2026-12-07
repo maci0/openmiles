@@ -77,6 +77,11 @@ CFLAGS = [
     "-Wpointer-arith",
     "-Wstrict-overflow=2",
     "-Wno-gcc-install-dir-libstdcxx",
+    "-Wjump-misses-init",
+    "-Wtautological-compare",
+    "-Wnull-dereference",
+    "-Wmisleading-indentation",
+    "-Wstrict-aliasing=2",
 ]
 
 

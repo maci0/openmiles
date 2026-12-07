@@ -97,8 +97,14 @@ const OpenmilesModule = struct {
 // mutable pointer, -Wenum-conversion for an enum that changed width under a
 // value, -Winit-self for an initializer that reads its own storage,
 // -Wredundant-decls for a declaration repeated in the same scope,
-// -Wnested-externs for a function defined inside an extern block, and
-// -Wpointer-arith for arithmetic on void* or a function pointer.
+// -Wnested-externs for a function defined inside an extern block,
+// -Wpointer-arith for arithmetic on void* or a function pointer,
+// -Wjump-misses-init for a jump over an initialization,
+// -Wtautological-compare for a comparison that is always true or false,
+// -Wnull-dereference for a load through a known-null pointer,
+// -Wmisleading-indentation for a statement indented as if guarded when it
+// is not (the goto-fail shape), and -Wstrict-aliasing=2 for an access
+// through an incompatible type.
 //
 // -Wstrict-overflow=2 is the last group, and the one that is about the build
 // rather than the source: a signed overflow that is only undefined once the
@@ -122,11 +128,13 @@ const OpenmilesModule = struct {
 // fails every C translation unit before it is read. Drop it when the pinned
 // clang stops warning, or when a C++ translation unit joins the build.
 const c_flags = [_][]const u8{
-    "-std=c99",               "-Wall",               "-Wextra",             "-Werror",
-    "-Wpedantic",             "-Wno-c11-extensions", "-Wshadow",            "-Wstrict-prototypes",
-    "-Wold-style-definition", "-Wvla",               "-Wformat=2",          "-Wno-format-nonliteral",
-    "-Wwrite-strings",        "-Wenum-conversion",   "-Winit-self",         "-Wredundant-decls",
-    "-Wnested-externs",       "-Wpointer-arith",     "-Wstrict-overflow=2", "-Wno-gcc-install-dir-libstdcxx",
+    "-std=c99",               "-Wall",                  "-Wextra",             "-Werror",
+    "-Wpedantic",             "-Wno-c11-extensions",    "-Wshadow",            "-Wstrict-prototypes",
+    "-Wold-style-definition", "-Wvla",                  "-Wformat=2",          "-Wno-format-nonliteral",
+    "-Wwrite-strings",        "-Wenum-conversion",      "-Winit-self",         "-Wredundant-decls",
+    "-Wnested-externs",       "-Wpointer-arith",        "-Wstrict-overflow=2", "-Wno-gcc-install-dir-libstdcxx",
+    "-Wjump-misses-init",     "-Wtautological-compare", "-Wnull-dereference",  "-Wmisleading-indentation",
+    "-Wstrict-aliasing=2",
 };
 const c_flags_tsf = c_flags ++ [_][]const u8{"-Wno-null-pointer-subtraction"};
 

@@ -22,6 +22,12 @@
 # good: the next script that blocks an import inside a function, or opens a
 # socket without a timeout, is the first thing they would have caught, and by
 # then nothing does. The tree passes all eight today, so they run.
+#
+# AIR, DJ, FIX, INT, INP, NPY, RSE and TC run for the same reason: the tree
+# passes every one today (no Airflow, Django, gettext, NumPy, pandas-raise or
+# implicit-namespace code, no leftover FIXME, no typing-only import left at
+# runtime), and leaving a category off until it bites is leaving the gate
+# blind to the first script that needs it.
 
 line-length = 100
 # The floor the scripts/ gates need, not a guess. Entry, a typing.NamedTuple in
@@ -81,6 +87,14 @@ select = [
     "TID",  # tidy imports
     "TRY",  # tryceratops
     "YTT",  # sys.version / sys.version_info misuse
+    "AIR",  # Airflow (armed; no DAG code today)
+    "DJ",   # Django (armed; no Django code today)
+    "FIX",  # leftover FIXME/XXX markers
+    "INT",  # gettext without placeholders
+    "INP",  # implicit namespace packages
+    "NPY",  # NumPy (armed; no NumPy code today)
+    "RSE",  # useless raise/return in except handlers
+    "TC",   # typing-only imports left at runtime
 ]
 # TRY003: every message here names the offending symbol and version, which is
 # the point of the tool; moving them into exception classes would hide it.

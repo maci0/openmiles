@@ -267,10 +267,12 @@ check-python:
 	ruff format --check .
 
 # .yamllint carries the rule set, so the gate reads the same file CI does.
+# --strict promotes warning-level rules to failures: the tree passes clean
+# today, and a warning nobody reads is a finding that merges unseen.
 check-yaml:
 	@command -v yamllint >/dev/null 2>&1 || { echo "error: yamllint $(YAMLLINT_VERSION) not found on PATH; 'make lint' checks .github with it, uv tool install yamllint==$(YAMLLINT_VERSION)" >&2; exit 1; }
 	@v=`yamllint --version | cut -d' ' -f2`; [ "$$v" = "$(YAMLLINT_VERSION)" ] || { echo "error: yamllint $(YAMLLINT_VERSION) required, found $$v; uv tool install yamllint==$(YAMLLINT_VERSION)" >&2; exit 1; }
-	yamllint .github
+	yamllint --strict .github
 
 check-host-tools:
 	@command -v shellcheck >/dev/null 2>&1 || { echo "error: shellcheck $(SHELLCHECK_VERSION) not found on PATH; 'make lint' shellchecks scripts/*.sh and the workflow run blocks" >&2; exit 1; }
