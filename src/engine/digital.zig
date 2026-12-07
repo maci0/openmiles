@@ -2102,8 +2102,12 @@ pub const Sample = struct {
         // pow(save_volume,6/10) == volume (for volume>=0) and save_pan as-is.
         // Store the raw inputs so the F32 getter round-trips exactly -- only the
         // gain/i32 math below uses the clamped v/p (real pow domain + valid mix).
-        self.save_vol_f = volume; // verbatim for the F32 getter (no clamp, no quantization)
-        self.save_pan_f = pan;
+        // Non-finite inputs store the same fallback the clamped math used:
+        // storing NaN/Inf verbatim made the getter return a value no
+        // comparison can use while the engine played the clamped one, so the
+        // two representations of one setting disagreed for the sample's life.
+        self.save_vol_f = if (std.math.isFinite(volume)) volume else v;
+        self.save_pan_f = if (std.math.isFinite(pan)) pan else p;
         // Exact MSS law (AIL_API_set_sample_volume_pan, wavefile.cpp):
         //   gain  = volume^(10/6)            (0.5 -> -10 dB)
         //   left  = gain * (1-pan)^0.3       right = gain * pan^0.3

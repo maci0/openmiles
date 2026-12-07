@@ -820,19 +820,25 @@ pub fn AIL_set_sample_51_volume_pan(s_opt: ?*Sample, volume: f32, pan: f32, fb_p
     // Drive the stereo engine first (setVolumePanF also writes v51_levels[0..1]
     // as the 2D pair) -- then store the full 5.1 channel set so it isn't
     // clobbered.
+    // Non-finite center/sub keep the previous level: the getter returns these
+    // verbatim, and the channel levels below would carry NaN/Inf into every
+    // later levels query. Same selection the cone setter makes per axis.
+    // Captured before setVolumePanF, which resets both to 1.0.
+    const cl = if (std.math.isFinite(center_level)) center_level else s.v51_center_level;
+    const sl = if (std.math.isFinite(sub_level)) sub_level else s.v51_sub_level;
     s.setVolumePanF(volume, pan);
     s.original_volume = @intFromFloat(v * 127.0);
     s.original_pan = @intFromFloat(p * 127.0);
     s.v51_fb_pan = fb;
-    s.v51_center_level = center_level;
-    s.v51_sub_level = sub_level;
+    s.v51_center_level = cl;
+    s.v51_sub_level = sl;
     // SDK channel order (f_left, f_right, b_left, b_right, center, sub).
     s.v51_levels[0] = left * front; // f_left
     s.v51_levels[1] = right * front; // f_right
     s.v51_levels[2] = left * back; // b_left
     s.v51_levels[3] = right * back; // b_right
-    s.v51_levels[4] = sv * center_level; // center
-    s.v51_levels[5] = sv * sub_level; // sub
+    s.v51_levels[4] = sv * cl; // center
+    s.v51_levels[5] = sv * sl; // sub
 }
 // SDK: AIL_API_set_sample_buffer_count -- rejects n_buffers outside [2,8]
 // (returns 0), otherwise sets the ring count and returns 1.

@@ -9206,6 +9206,47 @@ test "volume/pan match the exact MSS curve (gain = volume^(10/6))" {
     try testing.expectEqual(@as(f32, 8.0), gp);
 }
 
+test "non-finite volume/pan store the fallback the engine used, not NaN/Inf" {
+    // The clamped v/p drove the gain while raw NaN/Inf went into save_*:
+    // the F32 getter then returned a value no comparison can use, for a
+    // setting the engine had already sanitized. Finite out-of-range values
+    // still round-trip verbatim (previous test); only non-finite falls back.
+    const hd = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer hd.deinit();
+    const s = try openmiles.Sample.init(hd);
+    defer s.deinit();
+    s.setVolumePanF(std.math.nan(f32), std.math.nan(f32));
+    try testing.expectEqual(@as(f32, 0.0), s.save_vol_f);
+    try testing.expectEqual(@as(f32, 0.5), s.save_pan_f);
+    s.setVolumePanF(std.math.inf(f32), -std.math.inf(f32));
+    try testing.expectEqual(@as(f32, 1.0), s.save_vol_f);
+    try testing.expectEqual(@as(f32, 0.0), s.save_pan_f);
+    var gv: f32 = 0;
+    var gp: f32 = 0;
+    api_v7.AIL_sample_volume_pan(s, &gv, &gp);
+    try testing.expect(std.math.isFinite(gv));
+    try testing.expect(std.math.isFinite(gp));
+}
+
+test "5.1 non-finite center/sub levels keep the previous level" {
+    const hd = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer hd.deinit();
+    const s = try openmiles.Sample.init(hd);
+    defer s.deinit();
+    api_v8.AIL_set_sample_51_volume_pan(s, 0.8, 0.3, 0.7, 0.5, 0.9);
+    api_v8.AIL_set_sample_51_volume_pan(s, 0.8, 0.3, 0.7, std.math.nan(f32), std.math.inf(f32));
+    var v: f32 = 0;
+    var p: f32 = 0;
+    var fb: f32 = 0;
+    var c: f32 = 0;
+    var sub: f32 = 0;
+    api_v8.AIL_sample_51_volume_pan(s, &v, &p, &fb, &c, &sub);
+    try testing.expectEqual(@as(f32, 0.5), c);
+    try testing.expectEqual(@as(f32, 0.9), sub);
+    try testing.expect(std.math.isFinite(s.v51_levels[4]));
+    try testing.expect(std.math.isFinite(s.v51_levels[5]));
+}
+
 test "5.1 set_levels reconstructs save_pan/fb_pan/volume (inverts volume_pan)" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
