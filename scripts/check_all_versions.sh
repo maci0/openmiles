@@ -267,7 +267,8 @@ unswept_sorted=$(printf '%s\n' "$unswept_keys" |
   cut -d' ' -f2-)
 while IFS= read -r ver; do
   [ -n "$ver" ] || continue
-  printf 'v%-4s not swept: %s\n' "$ver" "$(entry_for "$ver" "${UNSWEPT_ENTRIES[@]}")"
+  reason=$(entry_for "$ver" "${UNSWEPT_ENTRIES[@]}")
+  printf 'v%-4s not swept: %s\n' "$ver" "$reason"
 done <<<"$unswept_sorted"
 
 if [ "${#skipped[@]}" -ne 0 ]; then
