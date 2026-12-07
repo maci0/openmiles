@@ -1092,6 +1092,18 @@ pub fn AIL_WAV_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32, r
     if (rate <= 0) return 0;
     openmiles.clearFileError();
     const out_path = std.mem.span(filename);
+    // The ABI carries (pointer, len) with no extent proof, so a len past the
+    // whole-file load bound is a lying length over a shorter buffer: refuse
+    // it before the slice/copy reads past the caller's allocation, exactly
+    // as Sample.load and AIL_compress_ADPCM refuse theirs. The `..` refusal
+    // below is the same confused-deputy guard AIL_file_write carries: a
+    // name built from level/save strings must not walk out of the caller's
+    // directory tree into an arbitrary .wav overwrite.
+    if (@as(u64, len) > openmiles.max_file_load_bytes) return 0;
+    if (std.mem.indexOf(u8, out_path, "..") != null) {
+        openmiles.setFileErrorFmt("AIL_WAV_file_write: '{s}' contains '..'", .{out_path});
+        return 0;
+    }
     // A write that fails partway leaves a short file behind; the caller is told
     // which file, so a later AIL_file_size does not read it as complete.
     errdefer openmiles.setFileErrorFmt("AIL_WAV_file_write: '{s}' is incomplete", .{out_path});

@@ -335,6 +335,16 @@ fn sweepOrphanTempImages(dir: []const u8) void {
     }
 }
 
+/// One fresh unpredictable temp-image id: a retry draws anew rather than
+/// stepping from the name a local process just saw collide, because `id + 1`
+/// names the next candidate as surely as the occupied one and the exclusive
+/// create would hand the following name to the same attacker.
+fn freshTempImageId() !u64 {
+    var id_bytes: [8]u8 = undefined;
+    try openmiles.randomNameBytes(&id_bytes);
+    return std.mem.readInt(u64, &id_bytes, .little);
+}
+
 /// Whether `name` is one this module writes: "om_asi_" plus sixteen hex
 /// digits plus ".dll". The random id is the only variable part, so the sweep
 /// cannot mistake a game's own file for an orphan.
@@ -354,6 +364,16 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
     if (size < 2) {
         log("AIL_open_ASI_provider: image is {d} bytes, too short for an MZ header\n", .{size});
         openmiles.setLastError("ASI provider image is too small");
+        return null;
+    }
+    // The ABI carries (buffer, size) with no extent proof, so a size past the
+    // whole-file load bound is a lying length over a shorter buffer: the
+    // MZ check and the temp write below would read/copy past the caller's
+    // allocation, and the disk would fill with an image that is mostly
+    // whatever followed it in memory. Refuse before either touches it.
+    if (@as(u64, size) > openmiles.max_file_load_bytes) {
+        log("AIL_open_ASI_provider: image is {d} bytes, past the {d}-byte load bound\n", .{ size, openmiles.max_file_load_bytes });
+        openmiles.setLastError("ASI provider image exceeds the size limit");
         return null;
     }
     const raw: []const u8 = @as([*]const u8, @ptrCast(@alignCast(buffer)))[0..size];
@@ -447,7 +467,11 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
                         in_tmp_dir = false;
                         break;
                     }
-                    id +%= 1;
+                    id = freshTempImageId() catch |err| {
+                        log("AIL_open_ASI_provider: no entropy for temp file name: {any}\n", .{err});
+                        openmiles.setLastError("No entropy available for ASI temp file name");
+                        return null;
+                    };
                     continue;
                 },
                 else => {
@@ -468,7 +492,11 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
             break;
         } else |cwd_err| switch (cwd_err) {
             error.PathAlreadyExists => {
-                id +%= 1;
+                id = freshTempImageId() catch |err| {
+                    log("AIL_open_ASI_provider: no entropy for temp file name: {any}\n", .{err});
+                    openmiles.setLastError("No entropy available for ASI temp file name");
+                    return null;
+                };
                 continue;
             },
             else => {

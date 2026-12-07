@@ -2439,6 +2439,42 @@ test "a freed driver-listed provider handle is not handed out again" {
     try testing.expectEqual(@as(usize, 0), driver.providers.items.len);
 }
 
+test "a freed provider handle is unlinked from a non-last driver's list" {
+    // DigitalDriver.init publishes each new driver as the last one, so a
+    // second init leaves the first unpublished yet tracked with its provider
+    // list intact. The unlink walked only the published driver, so a free of
+    // a first-driver module left the freed pointer in that driver's list:
+    // its deinit freed the module a second time, and a rescan was answered
+    // with freed memory. The free must unlink from every live driver's list.
+    const api_rib = @import("api/rib.zig");
+    const img_path = "zig-out/bin/plugins/mock.asi";
+    std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    const dir_name = "om_free_nonlast_driver_test";
+    const cwd = std.Io.Dir.cwd();
+    cwd.createDir(openmiles.io, dir_name, .default_dir) catch |err| switch (err) {
+        error.PathAlreadyExists => {},
+        else => return err,
+    };
+    defer cwd.deleteTree(openmiles.io, dir_name) catch {};
+    const copy_path = dir_name ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
+    try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
+
+    const first_driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer first_driver.deinit();
+    const second_driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer second_driver.deinit();
+    // The second init took the published slot; the first driver is the
+    // non-last one the narrowed unlink missed.
+    try testing.expect(openmiles.lastDigitalDriver() == second_driver);
+
+    const p = try openmiles.Provider.load(testing.allocator, copy_path);
+    try testing.expect(openmiles.adoptPlugin(p, &first_driver.providers));
+    try testing.expectEqual(@as(usize, 1), first_driver.providers.items.len);
+
+    api_rib.RIB_free_provider_handle(p);
+    try testing.expectEqual(@as(usize, 0), first_driver.providers.items.len);
+}
+
 test "DigitalDriver setMasterVolume and getMasterVolume" {
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
@@ -3937,6 +3973,40 @@ test "AIL_WAV_file_write reports a short write instead of a truncated file" {
     // succeeded would read the truncated image back as a complete file.
     try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write(path, @ptrCast(@constCast(&data)), data.len, 22050, 3));
     try testing.expect(api_file.AIL_file_error()[0] != 0);
+}
+
+test "write exports refuse a lying length and a '..' name before touching the file" {
+    // Both write exports slice (pointer, len) with no extent proof: a len
+    // past the load bound reads past a shorter caller's buffer, and a `..`
+    // name built from level/save strings walks the truncating create out of
+    // the caller's tree. Refusal must precede any create, so no file appears.
+    var data: [64]u8 = @splat(0);
+    const lying: u32 = @intCast(openmiles.max_file_load_bytes + 1);
+    try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write("om_wav_lying_test.wav", @ptrCast(&data), lying, 22050, 3));
+    try testing.expectEqual(@as(i32, 0), api_file.AIL_file_write("om_file_lying_test.bin", @ptrCast(&data), lying));
+
+    const trav_wav = "../om_wav_trav_test.wav";
+    try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write(trav_wav, @ptrCast(&data), data.len, 22050, 3));
+    try testing.expect(std.mem.indexOf(u8, std.mem.span(api_file.AIL_file_error()), "'..'") != null);
+    const trav_file = "../om_file_trav_test.bin";
+    try testing.expectEqual(@as(i32, 0), api_file.AIL_file_write(trav_file, @ptrCast(&data), data.len));
+    try testing.expect(std.mem.indexOf(u8, std.mem.span(api_file.AIL_file_error()), "'..'") != null);
+    // Nothing was created outside the working directory.
+    std.Io.Dir.cwd().access(openmiles.io, trav_wav, .{}) catch |err| try testing.expectEqual(error.FileNotFound, err);
+    std.Io.Dir.cwd().access(openmiles.io, trav_file, .{}) catch |err| try testing.expectEqual(error.FileNotFound, err);
+}
+
+test "AIL_open_ASI_provider refuses an image past the load bound" {
+    // (buffer, size) with no extent proof: a size past the bound is a lying
+    // length over a shorter buffer, and the MZ check plus the temp write
+    // would read past the caller's allocation into the file the loader maps.
+    const api_rib = @import("api/rib.zig");
+    var image: [64]u8 = @splat(0);
+    image[0] = 'M';
+    image[1] = 'Z';
+    const lying: u32 = @intCast(openmiles.max_file_load_bytes + 1);
+    try testing.expect(api_rib.AIL_open_ASI_provider(&image, lying) == null);
+    try testing.expect(std.mem.indexOf(u8, std.mem.sliceTo(&openmiles.last_error_buf, 0), "size limit") != null);
 }
 
 test "AIL_WAV_info handles WAVEFORMATEXTENSIBLE PCM (format->1, channel_mask, reject non-PCM)" {

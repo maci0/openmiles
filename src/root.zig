@@ -1132,10 +1132,32 @@ pub fn unpublishProvider(p: *Provider) void {
     // freed while still listed, the driver's deinit frees it a second time
     // and a rescan is answered with the freed copy instead of loading afresh.
     // The driver's list is an ownership list, not an enumeration order, so
-    // the swapRemove removeFirst uses is safe there.
-    if (lastDigitalDriver()) |driver| removeFirst(&driver.providers, p);
+    // the swapRemove removeFirst uses is safe there. Every live driver is
+    // walked, not only the published one: DigitalDriver.init publishes each
+    // new driver as the last, so a second direct init leaves the first
+    // unpublished yet still tracked with its provider list intact, and a
+    // free narrowed to the last driver left that first driver holding the
+    // freed pointer for its own deinit to free again. The walk snapshots
+    // under driver_table_mutex -- the table closeAllDrivers drains -- then
+    // unlinks under provider_mutex, the lock both lists are guarded by, so a
+    // driver closing concurrently cannot be mutating its list underneath.
+    // driver_table_mutex is released before provider_mutex is taken: the
+    // table lock guards only the driver pointers (which deinit unregisters
+    // under it), and a driver unregistered after the snapshot is closing,
+    // its providers freed by its own deinit, never by this free.
+    driver_table_mutex.lockUncancelable(io);
+    const drivers = global_allocator.dupe(*DigitalDriver, known_drivers.items) catch null;
+    driver_table_mutex.unlock(io);
     provider_mutex.lockUncancelable(io);
     defer provider_mutex.unlock(io);
+    if (drivers) |snapshot| {
+        defer global_allocator.free(snapshot);
+        for (snapshot) |driver| removeFirst(&driver.providers, p);
+    } else if (lastDigitalDriver()) |driver| {
+        // The snapshot failed: fall back to the published driver, the one
+        // every shipped path closes through, rather than skipping the unlink.
+        removeFirst(&driver.providers, p);
+    }
     for (global_providers.items, 0..) |q, i| {
         if (q == p) {
             _ = global_providers.orderedRemove(i);

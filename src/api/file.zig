@@ -25,6 +25,21 @@ pub fn AIL_file_type(data: ?*anyopaque, len: u32) callconv(.winapi) i32 {
 pub fn AIL_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32) callconv(.winapi) i32 {
     const path = std.mem.span(filename);
     openmiles.clearFileError();
+    // The ABI carries (pointer, len) with no extent proof, so a len past the
+    // whole-file load bound is a lying length over a shorter buffer: refuse
+    // it before the slice below reads past the caller's allocation, exactly
+    // as the read side and Sample.load refuse theirs. And a name built from
+    // level/save strings must not walk out of the caller's directory tree:
+    // `..` is the traversal spelling every other path gate here refuses, and
+    // this truncating create is the write that reaches arbitrary bytes.
+    if (@as(u64, len) > openmiles.max_file_load_bytes) {
+        openmiles.setFileError("Oversized file");
+        return 0;
+    }
+    if (std.mem.indexOf(u8, path, "..") != null) {
+        openmiles.setFileError("Path contains '..'");
+        return 0;
+    }
     const file = fs_compat.createFile(io, path, .{}) catch |err| {
         // AIL_file_error() is the only channel this call has: a bare 0 with
         // "No error" behind it leaves the application with no way to tell a
