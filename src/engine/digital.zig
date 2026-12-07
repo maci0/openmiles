@@ -1,3 +1,5 @@
+//! Digital engine: DigitalDriver, Sample/Sample3D, mix buses and effects.
+
 const std = @import("std");
 const root = @import("../root.zig");
 const ma = root.ma;
@@ -8,6 +10,7 @@ const io = root.io;
 const deg2rad = root.deg2rad;
 const buildWavFromPcm = root.buildWavFromPcm;
 const StreamSource = root.StreamSource;
+const speaker = @import("speaker.zig");
 
 /// MSS SPEED_OF_SOUND from wavefile.cpp (0.355 m/ms) — used so miniaudio's
 /// Doppler scale matches Miles for the same raw game velocities.
@@ -1395,12 +1398,12 @@ pub const Sample = struct {
     // Per-driver-channel speaker scale factors (HSAMPLE.speaker_levels), indexed
     // by output channel 0..max_logical_channels-1. Set/read by
     // AIL_*_sample_speaker_scale_factors.
-    speaker_levels: [root.speaker.max_logical_channels]f32 = @splat(1.0),
+    speaker_levels: [speaker.max_logical_channels]f32 = @splat(1.0),
     // user_channel_levels[dest_chan][src_chan] mixing matrix (wavefile.cpp). Set
     // via AIL_set_sample_channel_levels; read via AIL_sample_channel_levels. When
     // not explicitly set, the getter synthesizes the default mono/stereo routing.
     // Width is speaker.max_logical_channels, the cap the v7 routing applies.
-    user_channel_levels: [root.speaker.max_logical_channels][root.speaker.max_logical_channels]f32 = @splat(@splat(0)),
+    user_channel_levels: [speaker.max_logical_channels][speaker.max_logical_channels]f32 = @splat(@splat(0)),
     user_channel_levels_set: bool = false,
 
     /// Fire the app's EOB then EOS callback (AILSAMPLECB: void callback(HSAMPLE S),

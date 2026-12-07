@@ -1,3 +1,5 @@
+//! Redbook (CD-DA) C ABI: drive open/close and transport over engine/redbook.zig.
+
 const openmiles = @import("openmiles");
 const log = openmiles.log;
 

@@ -1,3 +1,5 @@
+//! ASI plugin stream decoder: decoded plugin output presented as a miniaudio source.
+
 const std = @import("std");
 const root = @import("../root.zig");
 const ma = root.ma;

@@ -1,3 +1,6 @@
+//! Redbook (CD-DA) emulation: a silent software drive tracking play/pause
+//! state and position, with no physical disc and no audio output.
+
 const std = @import("std");
 const root = @import("../root.zig");
 

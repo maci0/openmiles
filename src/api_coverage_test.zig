@@ -314,11 +314,11 @@ test "coverage: digital.zig exports" {
     // MIDI-driver count. A null here silently dropped both exports.
     {
         const before_synth = openmiles.liveMidiDriverCount();
-        const synth = dg.AIL_create_wave_synthesizer(drv, null, null, 0) orelse return error.NoSynth;
+        const synth = md.AIL_create_wave_synthesizer(drv, null, null, 0) orelse return error.NoSynth;
         try testing.expectEqual(before_synth + 1, openmiles.liveMidiDriverCount());
-        dg.AIL_destroy_wave_synthesizer(synth);
+        md.AIL_destroy_wave_synthesizer(synth);
         try testing.expectEqual(before_synth, openmiles.liveMidiDriverCount());
-        try testing.expectEqual(@as(?*openmiles.MidiDriver, null), dg.AIL_create_wave_synthesizer(null, null, null, 0));
+        try testing.expectEqual(@as(?*openmiles.MidiDriver, null), md.AIL_create_wave_synthesizer(null, null, null, 0));
     }
 
     try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_set_sample_processor(s, 1, null));
@@ -1449,7 +1449,7 @@ test "AIL_destroy_wave_synthesizer releases the device it takes" {
     const before = openmiles.liveMidiDriverCount();
     const synth = openmiles.MidiDriver.init(openmiles.global_allocator) catch return error.NoDriver;
     try testing.expectEqual(before + 1, openmiles.liveMidiDriverCount());
-    dg.AIL_destroy_wave_synthesizer(synth);
+    md.AIL_destroy_wave_synthesizer(synth);
     try testing.expectEqual(before, openmiles.liveMidiDriverCount());
     try testing.expect(openmiles.lastMidiDriver() == null);
 }

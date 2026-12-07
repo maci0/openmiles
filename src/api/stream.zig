@@ -1,3 +1,5 @@
+//! Stream C ABI: buffered streaming samples, app-fed buffers, and stream transport.
+
 const std = @import("std");
 const builtin = @import("builtin");
 const openmiles = @import("openmiles");

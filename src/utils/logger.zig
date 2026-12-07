@@ -1,3 +1,5 @@
+//! Debug log: capped on-disk file plus console, driven by OPENMILES_DEBUG/LOG_PATH.
+
 const std = @import("std");
 const builtin = @import("builtin");
 const build_options = @import("build_options");

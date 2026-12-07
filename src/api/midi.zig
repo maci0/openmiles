@@ -1,6 +1,9 @@
+//! MIDI C ABI: drivers, sequences, and the wave-synthesizer device pair.
+
 const std = @import("std");
 const openmiles = @import("openmiles");
 const log = openmiles.log;
+const DigitalDriver = openmiles.DigitalDriver;
 const MidiDriver = openmiles.MidiDriver;
 const Sequence = openmiles.Sequence;
 
@@ -467,4 +470,34 @@ pub fn AIL_register_ICA_array(seq_opt: ?*Sequence, arr: *anyopaque) callconv(.wi
             }
         }
     }
+}
+// SDK: AIL_create_wave_synthesizer(HDIGDRIVER dig, HMDIDRIVER mdi,
+// void const* wave_lib, S32 polyphony) -- param 2 is the MIDI driver (not a
+// sequence) and param 4 is the polyphony count.
+pub fn AIL_create_wave_synthesizer(dig_opt: ?*DigitalDriver, mdi: ?*MidiDriver, dls: ?*anyopaque, polyphony: i32) callconv(.winapi) ?*MidiDriver {
+    const dig = dig_opt orelse return null;
+    _ = dig;
+    _ = mdi;
+    _ = polyphony;
+    const driver = MidiDriver.init(openmiles.global_allocator) catch |err| {
+        log("AIL_create_wave_synthesizer: MidiDriver.init failed ({any})\n", .{err});
+        openmiles.setLastError("Failed to create wave synthesizer");
+        return null;
+    };
+    if (dls) |bank| {
+        // Borrow the soundfont: do not free it when this wave synthesizer is
+        // destroyed, since the original MidiDriver that loaded it still owns it.
+        driver.swapSoundfont(@ptrCast(@alignCast(bank)), false);
+    }
+    return driver;
+}
+pub fn AIL_destroy_wave_synthesizer(synth: *MidiDriver) callconv(.winapi) void {
+    // The shared close, as AIL_DLS_close uses: the sequences allocated on this
+    // device are stopped before the driver they read through goes away. A bare
+    // deinit left each of them with an initialized ma_sound and a data source
+    // reading through a freed driver. The handles are not freed here; the
+    // driver close marks them orphaned and keeps their table entries, so the
+    // game's own AIL_release_sequence_handle still owns them (see
+    // root.destroyMidiDriver).
+    openmiles.closeMidiDriver(synth);
 }

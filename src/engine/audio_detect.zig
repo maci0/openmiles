@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const root = @import("../root.zig");
+const mp3 = @import("mp3.zig");
 
 pub const streaming_sentinel_size: usize = 16 * 1024 * 1024;
 
@@ -128,7 +129,7 @@ fn eqi(buf: []const u8, off: usize, lit: []const u8) bool {
 // MPEG audio detection: ID3v2 skip then a frame-sync scan (miscutil.cpp).
 fn detectMpeg(in: []const u8) ?FileType {
     var s = in;
-    if (s.len >= 10 and root.mp3.isId3v2(s.ptr)) {
+    if (s.len >= 10 and mp3.isId3v2(s.ptr)) {
         const skip: u32 = 10 + (@as(u32, s[9]) | (@as(u32, s[8]) << 7) | (@as(u32, s[7]) << 14) | (@as(u32, s[6]) << 21));
         if (skip < s.len) s = s[skip..] else return null;
     }

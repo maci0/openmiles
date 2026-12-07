@@ -1,3 +1,5 @@
+//! 3D-sample C ABI (pre-v7 MSS): provider enumeration, sample handles, listener state.
+
 const std = @import("std");
 const openmiles = @import("openmiles");
 const log = openmiles.log;

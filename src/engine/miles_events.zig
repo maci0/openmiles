@@ -12,6 +12,8 @@
 
 const std = @import("std");
 const root = @import("../root.zig");
+const event_mod = @import("event.zig");
+const soundbank = @import("soundbank.zig");
 
 // MILESEVENT_ENQUEUE_* flags (mss.h).
 pub const ENQUEUE_FREE_EVENT: i32 = 0x2;
@@ -501,7 +503,7 @@ pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []c
     }
     const cut = std.mem.indexOfScalar(u8, soundname_full, ':') orelse soundname_full.len;
     const sound = soundname_full[0..cut];
-    const dur: u32 = root.soundbank.containerSoundDurationMs(sound) orelse 0;
+    const dur: u32 = soundbank.containerSoundDurationMs(sound) orelse 0;
     const name = root.global_allocator.dupeSentinel(u8, sound, 0) catch |err| {
         root.log("MilesEvents: cannot copy sound name '{s}' ({any}); the instance is not created\n", .{ sound, err });
         root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
@@ -545,7 +547,7 @@ pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []c
 // Steps whose decode fails end the walk (the partial step is not reported),
 // matching both call sites.
 pub const StepWalker = struct {
-    step: root.event.EVENT_STEP_INFO = undefined,
+    step: event_mod.EVENT_STEP_INFO = undefined,
     scratch: [512]u8 align(8) = undefined,
     cur: ?[*:0]const u8,
     guard: u32 = 0,
@@ -557,11 +559,11 @@ pub const StepWalker = struct {
         self.* = .{ .cur = @ptrCast(event) };
     }
 
-    pub fn next(self: *StepWalker) ?*const root.event.EVENT_STEP_INFO {
+    pub fn next(self: *StepWalker) ?*const event_mod.EVENT_STEP_INFO {
         const c = self.cur orelse return null;
         if (self.guard >= 256) return null;
         self.guard += 1;
-        self.cur = root.event.nextStep(c, &self.step, &self.scratch) orelse return null;
+        self.cur = event_mod.nextStep(c, &self.step, &self.scratch) orelse return null;
         return &self.step;
     }
 };
@@ -578,19 +580,19 @@ pub fn enqueueParse(event: ?[*]const u8, user_buffer: ?*anyopaque, ubl: i32, fla
     walker.init(event);
     const qid = nextId();
     while (walker.next()) |st| {
-        if (st.type == @backingInt(root.event.StepType.start_sound)) {
+        if (st.type == @backingInt(event_mod.StepType.start_sound)) {
             const sn = st.u.start.soundname;
             const lb = st.u.start.labels;
             const lbl: []const u8 = if (lb.str) |lp| lp[0..@intCast(@max(lb.len, 0))] else "";
             if (sn.str) |sp| _ = createInstance(qid, sp[0..@intCast(@max(sn.len, 0))], lbl, user_buffer, ubl);
-        } else if (st.type == @backingInt(root.event.StepType.cache_sounds)) {
+        } else if (st.type == @backingInt(event_mod.StepType.cache_sounds)) {
             applyCacheStep(st.u.load, true);
-        } else if (st.type == @backingInt(root.event.StepType.purge_sounds)) {
+        } else if (st.type == @backingInt(event_mod.StepType.purge_sounds)) {
             applyCacheStep(st.u.load, false);
-        } else if (st.type == @backingInt(root.event.StepType.persist)) {
+        } else if (st.type == @backingInt(event_mod.StepType.persist)) {
             const pn = st.u.persist.name;
             if (pn.str) |sp| persistAdd(sp[0..@intCast(@max(pn.len, 0))]);
-        } else if (st.type == @backingInt(root.event.StepType.set_limits)) {
+        } else if (st.type == @backingInt(event_mod.StepType.set_limits)) {
             // Caps the event declares in its own text, not only the ones a game
             // installs out of band with MilesSetSoundLabelLimits. The walk is in
             // event order, so a limits step gates the start-sound steps after it.

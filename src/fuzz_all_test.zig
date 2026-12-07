@@ -908,7 +908,7 @@ test "fuzz: invoke every export with adversarial inputs" {
             api_rib.RIB_free_provider_handle(null);
             api_rib.RIB_free_provider_library(null);
             // wave synthesizer + DLS open with garbage SF2 image (exercises parse path)
-            if (api_digital.AIL_create_wave_synthesizer(hd, hm, scp, ri)) |ws| api_digital.AIL_destroy_wave_synthesizer(ws); // (dig, mdi, wave_lib, polyphony)
+            if (api_midi.AIL_create_wave_synthesizer(hd, hm, scp, ri)) |ws| api_midi.AIL_destroy_wave_synthesizer(ws); // (dig, mdi, wave_lib, polyphony)
             if (api_dls.AIL_DLS_open(hm, hd, null, ru, ru, ri, ri)) |dh| api_dls.AIL_DLS_close(dh, ru); // (mdi, dig, libname, ...)
             // event constructor + steps + decode
             if (api_v8.AIL_create_event()) |evh| {

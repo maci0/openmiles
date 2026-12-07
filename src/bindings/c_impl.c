@@ -2,13 +2,13 @@
 #define MA_NO_GENERATION
 #define MA_NO_RESOURCE_MANAGER
 #define MINIAUDIO_IMPLEMENTATION
-#include "../deps/miniaudio.h"
+#include "miniaudio.h"
 
 #define TSF_IMPLEMENTATION
-#include "../deps/tsf.h"
+#include "tsf.h"
 
 #define TML_IMPLEMENTATION
-#include "../deps/tml.h"
+#include "tml.h"
 
 // Count active voices on a specific MIDI channel.
 // TSF's internal voice array isn't cleanly exposed to Zig, so we iterate here.

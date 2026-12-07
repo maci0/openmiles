@@ -1,3 +1,5 @@
+//! Audio capture device over a miniaudio capture-mode ma_device.
+
 const std = @import("std");
 const root = @import("../root.zig");
 const ma = root.ma;

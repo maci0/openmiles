@@ -1,3 +1,5 @@
+//! Low-pass filter node attached to digital samples and drivers.
+
 const std = @import("std");
 const root = @import("../root.zig");
 const ma = root.ma;

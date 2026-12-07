@@ -1,3 +1,5 @@
+//! WAV/IMA-ADPCM encoding helpers shared by the digital engine and audio detection.
+
 const std = @import("std");
 const root = @import("../root.zig");
 const log = root.log;

@@ -1,3 +1,5 @@
+//! File C ABI: AIL_file_* whole-file reads/writes and type sniffing.
+
 const std = @import("std");
 const openmiles = @import("openmiles");
 const log = openmiles.log;

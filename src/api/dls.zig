@@ -1,3 +1,5 @@
+//! DLS/SoundFont C ABI: bank load/unload and the MIDI devices that consume them.
+
 const std = @import("std");
 const openmiles = @import("openmiles");
 const log = openmiles.log;

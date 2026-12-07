@@ -1,3 +1,5 @@
+//! XMIDI (IFF) to Standard MIDI File conversion.
+
 const std = @import("std");
 const root = @import("../root.zig");
 

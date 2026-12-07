@@ -1,3 +1,5 @@
+//! RIB C ABI: provider handles, interface registration, and plugin discovery.
+
 const std = @import("std");
 const builtin = @import("builtin");
 const openmiles = @import("openmiles");

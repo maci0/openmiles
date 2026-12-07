@@ -1,3 +1,5 @@
+//! Periodic timer callbacks on a background thread (inline under a virtual clock).
+
 const std = @import("std");
 const root = @import("../root.zig");
 const io = root.io;

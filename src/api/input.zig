@@ -1,3 +1,5 @@
+//! Input-device C ABI: open/close and state for the capture device in engine/input.zig.
+
 const openmiles = @import("openmiles");
 const log = openmiles.log;
 

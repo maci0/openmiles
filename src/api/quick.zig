@@ -1,3 +1,5 @@
+//! Quick C ABI: the one-call startup/load/play shorthand over the digital and MIDI drivers.
+
 const std = @import("std");
 const openmiles = @import("openmiles");
 const log = openmiles.log;

@@ -1,3 +1,5 @@
+//! Timer C ABI: periodic callbacks over engine/timer.zig.
+
 const openmiles = @import("openmiles");
 const log = openmiles.log;
 
