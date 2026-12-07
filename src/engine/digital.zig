@@ -331,8 +331,11 @@ pub const LimiterNode = extern struct {
     /// reaches the output as non-finite instead of becoming full scale.
     fn tanhClip(over: f32) f32 {
         if (!(over <= clip_max)) return if (over > clip_max) 1.0 else std.math.nan(f32);
-        const pos = over * @as(f32, @floatFromInt(clip_table_len)) / clip_max;
-        const idx: usize = @intFromFloat(@min(pos, @as(f32, @floatFromInt(clip_table_len - 1))));
+        // clip_table_len/clip_max == 128 exactly (1024/8, both powers of two),
+        // so this multiply is bit-identical to the divide form and drops the
+        // per-sample divide from the limiter's audio-thread loop.
+        const pos = over * 128.0;
+        const idx: usize = @intFromFloat(@min(pos, 1023.0));
         const frac = pos - @as(f32, @floatFromInt(idx));
         const lo = clip_table[idx];
         return lo + (clip_table[idx + 1] - lo) * frac;
@@ -1992,7 +1995,14 @@ pub const Sample = struct {
         if (self.is_paused) return .playing; // MSS: paused samples report SMP_PLAYING
         if (self.is_initialized) {
             if (ma.ma_sound_is_playing(&self.sound) != 0) return .playing;
-            if (ma.ma_sound_at_end(&self.sound) != 0) return .done;
+            // Not playing and not explicitly stopped: at_end reads .done, which
+            // is also the fallthrough below, so the at-end call only changed
+            // the answer for a stopped voice that had reached the end — and
+            // there .stopped is the correct report (stop() sets was_stopped
+            // after clearing is_done). Gating on !was_stopped keeps every
+            // status and drops the at-end load from the per-frame
+            // active-sample walk (CPU-percent polls walk every handle).
+            if (!self.was_stopped and ma.ma_sound_at_end(&self.sound) != 0) return .done;
         }
         // Never played, or finished playing -> SMP_DONE; only after an explicit
         // AIL_stop_sample -> SMP_STOPPED (the SDK inits samples to SMP_DONE).
@@ -2689,7 +2699,9 @@ pub const Sample3D = struct {
         if (self.is_paused) return .stopped;
         if (self.is_initialized) {
             if (ma.ma_sound_is_playing(&self.sound) != 0) return .playing;
-            if (ma.ma_sound_at_end(&self.sound) != 0) return .done;
+            // Same gate as Sample.status: not playing + not stopped reads
+            // .done either way, and a stopped voice keeps .stopped.
+            if (!self.was_stopped and ma.ma_sound_at_end(&self.sound) != 0) return .done;
         }
         // Never played / finished -> SMP_DONE; only explicit stop -> SMP_STOPPED.
         return if (self.was_stopped) .stopped else .done;
