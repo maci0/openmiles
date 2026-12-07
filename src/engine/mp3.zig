@@ -81,12 +81,14 @@ pub const MP3_INFO = extern struct {
 
     /// Copy the just-parsed frame header into the continuity-check fields, so
     /// the next frame can be compared against it. The check_* tail mirrors the
-    /// SDK inspector state; only the fields the continuity test reads are latched.
+    /// SDK inspector state; only the fields the continuity test reads are
+    /// latched (protection_bit sizes the CRC word, so a change re-latches too).
     fn latchHeader(self: *MP3_INFO) void {
         self.check_valid = 1;
         self.check_MPEG25 = self.MPEG25;
         self.check_MPEG1 = self.MPEG1;
         self.check_layer = self.layer;
+        self.check_protection_bit = self.protection_bit;
         self.check_sampling_frequency = self.sampling_frequency;
     }
 };
@@ -272,7 +274,8 @@ pub fn enumerateFrames(es: *MP3_INFO) i32 {
         if (es.check_valid == 0) {
             es.latchHeader();
         } else if (es.MPEG1 != es.check_MPEG1 or es.MPEG25 != es.check_MPEG25 or
-            es.layer != es.check_layer or es.sampling_frequency != es.check_sampling_frequency)
+            es.layer != es.check_layer or es.protection_bit != es.check_protection_bit or
+            es.sampling_frequency != es.check_sampling_frequency)
         {
             es.latchHeader();
             continue :read_frame_header;

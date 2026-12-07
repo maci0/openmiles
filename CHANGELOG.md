@@ -52,14 +52,20 @@ All notable changes to OpenMiles are recorded here. The format follows
 - Bare-pointer DLS and ASI loads are bounded again: `AIL_DLS_load_memory`
   refuses a streaming-format header (whose sentinel is a bound, not a
   length) instead of handing it to TinySoundFont as a 16 MiB image size
-  past a shorter caller's buffer, and WAV/ASI decode expansion is capped
-  at the shared file-load bound instead of growing owned memory without
-  limit from a small compressed image.
+  past a shorter caller's buffer, bare-pointer DLS/SF2 image lengths are
+  bounded before the soundfont loader reads them, and WAV/ASI/PCM decode
+  expansion is capped at the shared file-load bound instead of growing
+  owned memory without limit from a small compressed image, so a crafted
+  size header cannot drive an out-of-bounds read.
+- The MP3 frame inspector latches `protection_bit` with the other
+  continuity fields, so a frame that flips the CRC-word presence is
+  skipped as discontinuous instead of mis-sizing the next frame.
 - The aarch64 support claim is corrected: a plain `zig build` of the
   library succeeds on aarch64 hosts (no stdcall export is emitted off
   x86-Windows); only `zig build test` is blocked there. The parity sweep
-  and test-skip printer no longer interpolate `$TMPDIR` into `mktemp`
-  templates, so a Windows-style `TMPDIR` cannot break them.
+  and test-skip printer / version-sweep scripts are corrected for hosts
+  without a `sh` on PATH and no longer interpolate `$TMPDIR` into
+  `mktemp` templates, so a Windows-style `TMPDIR` cannot break them.
 - Stale reaping, test-count, and export-parity claims in the docs are
   corrected to name the paths that actually free completed Miles
   instances (`MilesClearEventQueue`, `MilesStopSoundInstances`, the
