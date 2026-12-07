@@ -68,28 +68,41 @@ fn freeLock(p: ?*anyopaque) void {
 
 test "coverage: digital.zig exports" {
     resetEnumerators();
-    // Lifecycle / globals.
-    _ = dg.AIL_startup();
-    _ = dg.AIL_last_error();
+    // Lifecycle / globals. Each startup bumps the process use count by one
+    // (main_test pins the incrementing contract); the count's leak is this
+    // test's to balance with one shutdown at the end, which the lifecycle
+    // test below also relies on.
+    const uses_before = dg.startupUseCount();
+    try testing.expectEqual(uses_before + 1, dg.AIL_startup());
+    // last_error is a stable buffer pointer: the same address every call,
+    // and set_error's text is visible through it.
+    try testing.expectEqual(@intFromPtr(dg.AIL_last_error()), @intFromPtr(dg.AIL_last_error()));
+    dg.AIL_set_error("om_cov_err");
+    try testing.expectEqualStrings("om_cov_err", std.mem.span(dg.AIL_last_error()));
+    dg.AIL_set_error(null); // null clears, per the SDK
+    try testing.expectEqualStrings("", std.mem.span(dg.AIL_last_error()));
     _ = dg.AIL_get_preference(0);
     // The preference table is a process global that outlives this test, and
     // main_test asserts shipped defaults against it, so put back what was
     // there before writing a value the exporter would not be called with.
     const old_pref = dg.AIL_set_preference(0, 0);
     defer _ = dg.AIL_set_preference(0, old_pref);
-    _ = dg.AIL_ms_count();
-    _ = dg.AIL_us_count();
+    // Monotonic counters never go backwards across consecutive reads.
+    const ms1 = dg.AIL_ms_count();
+    try testing.expect(dg.AIL_ms_count() >= ms1);
+    const us1 = dg.AIL_us_count();
+    try testing.expect(dg.AIL_us_count() >= us1);
     dg.AIL_delay(0);
     dg.AIL_lock();
     dg.AIL_unlock();
     dg.AIL_lock_mutex();
     dg.AIL_unlock_mutex();
-    _ = dg.AIL_background();
-    _ = dg.AIL_MMX_available();
-    _ = dg.AIL_HWND();
-    dg.AIL_set_error("x");
+    try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_background());
+    try testing.expectEqual(@as(i32, 1), dg.AIL_MMX_available());
+    try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_HWND());
     dg.AIL_serve();
-    _ = dg.AIL_set_redist_directory("x");
+    // Redist directory round-trips through the returned stored pointer.
+    try testing.expectEqualStrings("x", std.mem.span(dg.AIL_set_redist_directory("x")));
     // Reset: this global outlives the test binary's other files, and main_test
     // asserts a cleared directory reads back empty ("getRedistDirectory is
     // empty when none is set").
@@ -115,53 +128,114 @@ test "coverage: digital.zig exports" {
     const filt = flt.AIL_open_filter(myprov, drv) orelse return error.NoFilter;
 
     // Driver-level.
-    _ = dg.AIL_primary_digital_driver(drv);
-    _ = dg.AIL_digital_CPU_percent(drv);
-    _ = dg.AIL_digital_latency(drv);
+    // Setting a primary driver reports that driver back as the primary.
+    try testing.expectEqual(drv, dg.AIL_primary_digital_driver(drv).?);
+    try testing.expectEqual(drv, dg.AIL_primary_digital_driver(null).?);
+    // No sample is playing yet (s is loaded but not started): CPU percent is
+    // 0, and a no-device driver's latency is the documented 10 ms fallback.
+    try testing.expectEqual(@as(i32, 0), dg.AIL_digital_CPU_percent(drv));
+    try testing.expectEqual(@as(u32, 10), dg.AIL_digital_latency(drv));
+    try testing.expectEqual(@as(u32, 0), dg.AIL_digital_latency(null));
     var cfgbuf: [64]u8 = undefined;
-    dg.AIL_digital_configuration(drv, &i32o, &i32o, &cfgbuf);
-    _ = dg.AIL_digital_master_volume(drv);
+    var cfg_rate: i32 = 0;
+    var cfg_format: i32 = 0;
+    dg.AIL_digital_configuration(drv, &cfg_rate, &cfg_format, &cfgbuf);
+    try testing.expectEqual(@as(i32, 44100), cfg_rate);
+    // drv was init'd stereo 16-bit: the DIG_F stereo code (exact values
+    // pinned in main_test's AIL_digital_configuration test).
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.DigFormat.stereo_16)))), cfg_format);
+    try testing.expectEqualStrings("OpenMiles (miniaudio)", std.mem.span(@as([*:0]const u8, @ptrCast(&cfgbuf))));
+    try testing.expectEqual(@as(i32, 0), dg.AIL_digital_master_volume(null));
     dg.AIL_set_digital_master_volume(drv, 64);
-    _ = dg.AIL_active_sample_count(drv);
-    _ = dg.AIL_sample_granularity(s);
-    _ = dg.AIL_minimum_sample_buffer_size(drv, 44100, 0);
-    dg.AIL_get_DirectSound_info(null, null, null);
-    _ = dg.AIL_set_DirectSound_HWND(drv, sc());
-    _ = dg.AIL_set_digital_driver_processor(drv, 0, null);
+    try testing.expectEqual(@as(i32, 64), dg.AIL_digital_master_volume(drv));
+    try testing.expectEqual(@as(u32, 0), dg.AIL_active_sample_count(drv));
+    try testing.expectEqual(@as(u32, 0), dg.AIL_active_sample_count(null));
+    // s holds the mono 16-bit wav above: 2 bytes per frame.
+    try testing.expectEqual(@as(u32, 2), dg.AIL_sample_granularity(s));
+    try testing.expectEqual(@as(u32, 2048), dg.AIL_minimum_sample_buffer_size(drv, 44100, 0));
+    try testing.expectEqual(@as(u32, 0), dg.AIL_minimum_sample_buffer_size(null, 44100, 0));
+    {
+        // DirectSound is not the backend: both out-pointers must be nulled,
+        // not left holding the caller's stale values.
+        var ds: ?*anyopaque = @ptrFromInt(1);
+        var dsb: ?*anyopaque = @ptrFromInt(1);
+        dg.AIL_get_DirectSound_info(s, &ds, &dsb);
+        try testing.expectEqual(@as(?*anyopaque, null), ds);
+        try testing.expectEqual(@as(?*anyopaque, null), dsb);
+    }
+    try testing.expectEqual(@as(i32, 1), dg.AIL_set_DirectSound_HWND(drv, sc()));
+    try testing.expectEqual(@as(i32, 0), dg.AIL_set_DirectSound_HWND(null, sc()));
+    // First driver-processor install returns the previous (null) processor;
+    // clearing it returns the installed pointer.
+    try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_set_digital_driver_processor(drv, 0, sc()));
+    try testing.expectEqual(@as(*anyopaque, sc()), dg.AIL_set_digital_driver_processor(drv, 0, null).?);
     _ = dg.AIL_process_digital_audio(sc(), 0, 0, 0, 0, null);
     _ = dg.AIL_size_processed_digital_audio(44100, 1, 1, sc());
-    _ = dg.AIL_digital_handle_release(drv);
-    _ = dg.AIL_digital_handle_reacquire(drv);
+    try testing.expectEqual(@as(i32, 1), dg.AIL_digital_handle_release(drv));
+    try testing.expectEqual(@as(i32, 1), dg.AIL_digital_handle_reacquire(drv));
+    try testing.expectEqual(@as(i32, 0), dg.AIL_digital_handle_release(null));
+    try testing.expectEqual(@as(i32, 0), dg.AIL_digital_handle_reacquire(null));
 
-    // Sample-level (real handle).
-    dg.AIL_init_sample(s);
+    // Sample-level (real handle). NOTE: AIL_init_sample resets the sample,
+    // so the read-backs below run after the setters, not before them.
     dg.AIL_set_sample_type(s, 1, 0);
-    _ = dg.AIL_sample_status(s);
-    _ = dg.AIL_sample_volume(s);
-    _ = dg.AIL_sample_pan(s);
-    _ = dg.AIL_sample_playback_rate(s);
-    _ = dg.AIL_sample_loop_count(s);
-    _ = dg.AIL_sample_position(s);
     dg.AIL_set_sample_volume(s, 64);
-    dg.AIL_set_sample_pan(s, 64);
-    dg.AIL_set_sample_volume_pan(s, 64, 64);
+    dg.AIL_set_sample_pan(s, 100);
     dg.AIL_set_sample_playback_rate(s, 22050);
     dg.AIL_set_sample_loop_count(s, 1);
     dg.AIL_set_sample_position(s, 0);
     dg.AIL_set_sample_ms_position(s, 0);
+    // Every getter must read back exactly what its setter stored: a getter
+    // wired to a neighbouring field (volume for pan, rate for length) or a
+    // setter that drops its value passed the old discard version. Volume
+    // 64/pan 100 are distinct so a swap shows up. Position 0 is the seek
+    // target just set; status is SMP_DONE (2) for a loaded, never-started
+    // sample (pinned in main_test).
+    try testing.expectEqual(@as(i32, 64), dg.AIL_sample_volume(s));
+    try testing.expectEqual(@as(i32, 100), dg.AIL_sample_pan(s));
+    try testing.expectEqual(@as(i32, 22050), dg.AIL_sample_playback_rate(s));
+    try testing.expectEqual(@as(i32, 1), dg.AIL_sample_loop_count(s));
+    try testing.expectEqual(@as(u32, 0), dg.AIL_sample_position(s));
+    try testing.expectEqual(@as(u32, 2), dg.AIL_sample_status(s)); // SMP_DONE
+    // Null-handle sentinels for the same getters.
+    try testing.expectEqual(@as(u32, 0), dg.AIL_sample_status(null));
+    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_volume(null));
+    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_pan(null));
+    try testing.expectEqual(@as(i32, -1), dg.AIL_sample_loop_count(null));
+    try testing.expectEqual(@as(u32, 0), dg.AIL_sample_position(null));
+    try testing.expectEqual(@as(u32, 0), dg.AIL_sample_user_data(null, 0));
+    // F32 volume/pan form: 0.5/0.25 land on the i32 getters as 63/31
+    // (truncation of 0.5*127 / 0.25*127), proving the float setter reaches
+    // the same stored fields instead of a side table.
+    dg.AIL_set_sample_volume_pan(s, 0.5, 0.0);
+    try testing.expectEqual(@as(i32, 63), dg.AIL_sample_volume(s));
+    dg.AIL_set_sample_volume_pan(s, 0.0, 0.25);
+    try testing.expectEqual(@as(i32, 31), dg.AIL_sample_pan(s));
     dg.AIL_sample_ms_position(s, &i32o, &i32o);
-    _ = dg.AIL_sample_user_data(s, 0);
-    dg.AIL_set_sample_user_data(s, 0, 0);
+    dg.AIL_set_sample_user_data(s, 0, 0xABCD);
+    try testing.expectEqual(@as(u32, 0xABCD), dg.AIL_sample_user_data(s, 0));
+    try testing.expectEqual(@as(u32, 0), dg.AIL_sample_user_data(s, 1));
     dg.AIL_sample_reverb(s, &f32o, &f32o, &f32o);
     dg.AIL_set_sample_reverb(s, 1, 0.5, 0.1);
     dg.AIL_set_sample_loop_block(s, 0, -1);
     dg.AIL_set_sample_adpcm_block_size(s, 512);
-    _ = dg.AIL_sample_buffer_ready(s);
-    _ = dg.AIL_sample_buffer_info(s, 0, &u32o, &u32o, &i32o, &i32o);
-    _ = dg.AIL_register_EOB_callback(s, null);
-    _ = dg.AIL_register_SOB_callback(s, null);
-    _ = dg.AIL_register_EOS_callback(s, null);
-    _ = dg.AIL_set_sample_processor(s, 0, null);
+    // This sample was started/stopped/ended above (not at end of stream and
+    // not done), so no buffer slot is ready: -1. Info still reports the
+    // loaded length without starving.
+    try testing.expectEqual(@as(i32, -1), dg.AIL_sample_buffer_ready(s));
+    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_buffer_ready(null));
+    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_buffer_info(s, 0, &u32o, &u32o, &i32o, &i32o));
+    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_buffer_info(null, 0, &u32o, &u32o, &i32o, &i32o));
+    try testing.expectEqual(@as(i32, -1), i32o); // null sample: head/tail = -1
+    // EOB/SOB/EOS registration swaps and returns the previous word.
+    try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_register_EOB_callback(s, sc()));
+    try testing.expectEqual(@as(*anyopaque, sc()), dg.AIL_register_EOB_callback(s, null).?);
+    try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_register_SOB_callback(s, sc()));
+    try testing.expectEqual(@as(*anyopaque, sc()), dg.AIL_register_SOB_callback(s, null).?);
+    try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_register_EOS_callback(s, sc()));
+    try testing.expectEqual(@as(*anyopaque, sc()), dg.AIL_register_EOS_callback(s, null).?);
+    try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_register_EOB_callback(null, null));
+    try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_set_sample_processor(s, 0, null));
     dg.AIL_start_sample(s);
     dg.AIL_pause_sample(s);
     dg.AIL_resume_sample(s);
@@ -172,7 +246,8 @@ test "coverage: digital.zig exports" {
     // failed and the calls that follow would run against an empty sample.
     try testing.expectEqual(@as(i32, 1), dg.AIL_set_sample_file(s, @ptrCast(wav.ptr), -1));
     try testing.expectEqual(@as(i32, 1), dg.AIL_set_named_sample_file(s, "wav", @ptrCast(wav.ptr), @intCast(wav.len), 0));
-    _ = dg.AIL_load_sample_buffer(s, 0, sc(), 0);
+    // Null sample refuses a buffer load with the SDK's -1.
+    try testing.expectEqual(@as(i32, -1), dg.AIL_load_sample_buffer(null, 0, sc(), 0));
     flt.AIL_filter_sample_attribute(s, "Cutoff", sc());
     flt.AIL_set_filter_sample_preference(s, "Cutoff", sc());
 
@@ -216,11 +291,20 @@ test "coverage: digital.zig exports" {
     if (dg.AIL_compress_ADPCM(&info, &outp, &u32o) != 0) mem.AIL_mem_free_lock(outp);
     if (dg.AIL_decompress_ADPCM(&info, &outp, &u32o) != 0) mem.AIL_mem_free_lock(outp);
 
-    // Wave synth.
-    const synth = dg.AIL_create_wave_synthesizer(drv, null, null, 0);
-    if (synth) |sy| dg.AIL_destroy_wave_synthesizer(sy);
+    // Wave synth: creation on a live driver must succeed (only allocation
+    // failure refuses), and creating then destroying must balance the live
+    // MIDI-driver count. A null here silently dropped both exports.
+    {
+        const before_synth = openmiles.liveMidiDriverCount();
+        const synth = dg.AIL_create_wave_synthesizer(drv, null, null, 0) orelse return error.NoSynth;
+        try testing.expectEqual(before_synth + 1, openmiles.liveMidiDriverCount());
+        dg.AIL_destroy_wave_synthesizer(synth);
+        try testing.expectEqual(before_synth, openmiles.liveMidiDriverCount());
+        try testing.expectEqual(@as(?*openmiles.MidiDriver, null), dg.AIL_create_wave_synthesizer(null, null, null, 0));
+    }
 
-    _ = dg.AIL_set_sample_processor(s, 1, null);
+    try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_set_sample_processor(s, 1, null));
+    try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_set_sample_processor(null, 1, null));
 }
 
 test "coverage: 3d.zig exports" {
@@ -234,10 +318,29 @@ test "coverage: 3d.zig exports" {
     const wav3 = try openmiles.buildWavFromPcm(alloc, &pcm3, 1, 8000, 16);
     defer alloc.free(wav3);
 
-    _ = td.AIL_enumerate_3D_providers(&next, &prov, &namep);
-    _ = td.AIL_open_3D_provider(dp);
+    // Enumeration yields the startup provider first when startup() has run
+    // (the full suite leaves it up; a filtered run of this test alone has
+    // not started it) and reports exhaustion with 0 + a cleared cursor and
+    // handle either way. Discarding the result let an always-1 walk pass.
+    next = null;
+    const enum1 = td.AIL_enumerate_3D_providers(&next, &prov, &namep);
+    if (openmiles.startupProvider() != null) {
+        try testing.expectEqual(@as(i32, 1), enum1);
+        try testing.expectEqual(openmiles.startupProvider(), prov);
+        try testing.expectStringEndsWith(std.mem.span(namep), "3D");
+    } else {
+        try testing.expectEqual(@as(i32, 0), enum1);
+        try testing.expectEqual(@as(?*openmiles.Provider, null), prov);
+    }
+    try testing.expectEqual(@as(i32, 0), td.AIL_enumerate_3D_providers(&next, &prov, &namep));
+    try testing.expectEqual(@as(?*anyopaque, null), next);
+    // open reports M3D_NOERR (0) for any handle, including null.
+    try testing.expectEqual(@as(i32, 0), td.AIL_open_3D_provider(dp));
+    try testing.expectEqual(@as(i32, 0), td.AIL_open_3D_provider(null));
     td.AIL_close_3D_provider(dp);
     const lis = td.AIL_open_3D_listener(dp);
+    // The listener handle IS the provider handle in this engine.
+    try testing.expectEqual(@as(?*anyopaque, dp), lis);
     if (lis) |l| td.AIL_close_3D_listener(l);
     const obj = td.AIL_open_3D_object(dp) orelse return error.NoObj;
     td.AIL_close_3D_object(obj);
@@ -261,7 +364,9 @@ test "coverage: 3d.zig exports" {
     try testing.expectEqual(@as(f32, 0.0), td.AIL_3D_distance_factor(null));
     try testing.expectEqual(@as(f32, 0.0), td.AIL_3D_doppler_factor(null));
     try testing.expectEqual(@as(f32, 0.0), td.AIL_3D_rolloff_factor(null));
-    _ = td.AIL_active_3D_sample_count(drv);
+    // No 3D sample is playing yet; s3 below is not started either.
+    try testing.expectEqual(@as(u32, 0), td.AIL_active_3D_sample_count(drv));
+    try testing.expectEqual(@as(u32, 0), td.AIL_active_3D_sample_count(null));
     td.AIL_3D_provider_attribute(dp, "x", sc());
     var max_samples: i32 = 1;
     td.AIL_3D_provider_attribute(dp, "Maximum supported samples", @ptrCast(&max_samples));
@@ -276,31 +381,77 @@ test "coverage: 3d.zig exports" {
     // Sample3D object (real handle `s3`).
     const s3 = td.AIL_allocate_3D_sample_handle(drv) orelse return error.No3D;
     defer td.AIL_release_3D_sample_handle(s3);
-    _ = td.AIL_set_3D_sample_file(s3, @ptrCast(wav3.ptr));
-    td.AIL_set_3D_position(s3, 0, 0, 0);
-    td.AIL_set_3D_velocity(s3, 0, 0, 0, 1);
+    // wav3 is a well-formed mono 16-bit 8000 Hz file with 64 PCM bytes: a 0
+    // here means the load failed and every getter below would read an empty
+    // sample. Length must then be the PCM byte count and rate the file's.
+    try testing.expectEqual(@as(i32, 1), td.AIL_set_3D_sample_file(s3, @ptrCast(wav3.ptr)));
+    try testing.expectEqual(@as(u32, pcm3.len), td.AIL_3D_sample_length(s3));
+    // Distinct, non-zero spatial values (the old zeros round-tripped through
+    // a no-op setter too). Velocity setter scales by its factor argument.
+    td.AIL_set_3D_position(s3, 1, 2, 3);
+    td.AIL_set_3D_velocity(s3, 0.5, 1, -1, 2);
     td.AIL_set_3D_orientation(s3, 0, 0, 1, 0, 1, 0);
-    td.AIL_set_3D_velocity_vector(s3, 0, 0, 0);
     td.AIL_set_3D_sample_distances(s3, 100, 1);
+    {
+        var px: f32 = 0;
+        var py: f32 = 0;
+        var pz: f32 = 0;
+        td.AIL_3D_position(s3, &px, &py, &pz);
+        try testing.expectEqual(@as(f32, 1), px);
+        try testing.expectEqual(@as(f32, 2), py);
+        try testing.expectEqual(@as(f32, 3), pz);
+        var vx: f32 = 0;
+        var vy: f32 = 0;
+        var vz: f32 = 0;
+        td.AIL_3D_velocity(s3, &vx, &vy, &vz);
+        try testing.expectEqual(@as(f32, 1), vx); // 0.5 * factor 2
+        try testing.expectEqual(@as(f32, 2), vy); // 1 * factor 2
+        try testing.expectEqual(@as(f32, -2), vz); // -1 * factor 2
+        var dmax: f32 = 0;
+        var dmin: f32 = 0;
+        td.AIL_3D_sample_distances(@ptrCast(@alignCast(s3)), &dmax, &dmin);
+        try testing.expectEqual(@as(f32, 100), dmax);
+        try testing.expectEqual(@as(f32, 1), dmin);
+    }
+    // The vector form has no factor: values land verbatim.
+    td.AIL_set_3D_velocity_vector(s3, 4, 5, 6);
+    {
+        var vx: f32 = 0;
+        var vy: f32 = 0;
+        var vz: f32 = 0;
+        td.AIL_3D_velocity(s3, &vx, &vy, &vz);
+        try testing.expectEqual(@as(f32, 4), vx);
+        try testing.expectEqual(@as(f32, 5), vy);
+        try testing.expectEqual(@as(f32, 6), vz);
+    }
     td.AIL_start_3D_sample(s3);
     td.AIL_stop_3D_sample(s3);
     td.AIL_resume_3D_sample(s3);
     td.AIL_end_3D_sample(s3);
-    _ = td.AIL_3D_sample_status(s3);
-    _ = td.AIL_3D_sample_volume(s3);
+    // After end: status is SMP_DONE (2), the same convention as the 2D sample.
+    try testing.expectEqual(@as(u32, 2), td.AIL_3D_sample_status(s3));
     td.AIL_set_3D_sample_volume(s3, 64);
-    _ = td.AIL_3D_sample_loop_count(s3);
+    try testing.expectEqual(@as(i32, 64), td.AIL_3D_sample_volume(s3));
     td.AIL_set_3D_sample_loop_count(s3, 1);
-    _ = td.AIL_3D_sample_playback_rate(s3);
+    try testing.expectEqual(@as(i32, 1), td.AIL_3D_sample_loop_count(s3));
     td.AIL_set_3D_sample_playback_rate(s3, 22050);
-    _ = td.AIL_3D_sample_offset(s3);
+    try testing.expectEqual(@as(i32, 22050), td.AIL_3D_sample_playback_rate(s3));
     td.AIL_set_3D_sample_offset(s3, 0);
-    _ = td.AIL_3D_sample_length(s3);
-    td.AIL_3D_sample_ms_position(s3, &i32o, &i32o);
+    try testing.expectEqual(@as(u32, 0), td.AIL_3D_sample_offset(s3));
     td.AIL_set_3D_sample_ms_position(s3, 0);
-    _ = td.AIL_register_3D_EOS_callback(s3, null);
-    _ = td.AIL_3D_user_data(s3, 0);
-    td.AIL_set_3D_user_data(s3, 0, 0);
+    td.AIL_3D_sample_ms_position(s3, &i32o, &i32o);
+    // Null-handle sentinels for the whole 3D getter family.
+    try testing.expectEqual(@as(u32, 0), td.AIL_3D_sample_status(null));
+    try testing.expectEqual(@as(i32, 0), td.AIL_3D_sample_volume(null));
+    try testing.expectEqual(@as(i32, 0), td.AIL_3D_sample_loop_count(null));
+    try testing.expectEqual(@as(i32, 0), td.AIL_3D_sample_playback_rate(null));
+    try testing.expectEqual(@as(u32, 0), td.AIL_3D_sample_offset(null));
+    try testing.expectEqual(@as(u32, 0), td.AIL_3D_sample_length(null));
+    try testing.expectEqual(@as(?*anyopaque, null), td.AIL_register_3D_EOS_callback(s3, null));
+    try testing.expectEqual(@as(?*anyopaque, null), td.AIL_register_3D_EOS_callback(null, null));
+    td.AIL_set_3D_user_data(s3, 0, 0xABCD);
+    try testing.expectEqual(@as(u32, 0xABCD), td.AIL_3D_user_data(s3, 0));
+    try testing.expectEqual(@as(u32, 0), td.AIL_3D_user_data(null, 0));
     td.AIL_set_3D_sample_loop_block(s3, 0, -1);
     td.AIL_set_3D_sample_cone(s3, 0, 360, 64);
     // The cone is stored in radians and handed back in degrees, so the round
@@ -325,12 +476,24 @@ test "coverage: 3d.zig exports" {
     td.AIL_3D_sample_attribute(s3, "x", sc());
     td.AIL_auto_update_3D_position(s3, 1);
     td.AIL_update_3D_position(s3, 0.016);
-    td.AIL_3D_orientation(s3, &f32o, &f32o, &f32o, &f32o, &f32o, &f32o);
-    td.AIL_3D_position(s3, &f32o, &f32o, &f32o);
-    td.AIL_3D_velocity(s3, &f32o, &f32o, &f32o);
-    td.AIL_3D_sample_distances(@ptrCast(@alignCast(s3)), &f32o, &f32o);
+    // Orientation was set to forward (0,0,1) / up (0,1,0) above and must read
+    // back in that order; a swapped fx/ux write would read (0,1,0)/(0,0,1).
+    var ofx: f32 = 0;
+    var ofy: f32 = 0;
+    var ofz: f32 = 0;
+    var oux: f32 = 0;
+    var ouy: f32 = 0;
+    var ouz: f32 = 0;
+    td.AIL_3D_orientation(s3, &ofx, &ofy, &ofz, &oux, &ouy, &ouz);
+    try testing.expectEqual(@as(f32, 0), ofx);
+    try testing.expectEqual(@as(f32, 0), ofy);
+    try testing.expectEqual(@as(f32, 1), ofz);
+    try testing.expectEqual(@as(f32, 0), oux);
+    try testing.expectEqual(@as(f32, 1), ouy);
+    try testing.expectEqual(@as(f32, 0), ouz);
     next = null;
-    _ = td.AIL_enumerate_3D_sample_attributes(s3, &next, &namep);
+    try testing.expectEqual(@as(i32, 1), td.AIL_enumerate_3D_sample_attributes(s3, &next, &namep));
+    try testing.expect(namep[0] != 0);
     var sinfo: openmiles.AILSOUNDINFO = .{ .format = 0, .data_ptr = sc(), .data_len = 16, .rate = 8000, .bits = 16, .channels = 1, .samples = 0, .block_size = 0, .initial_ptr = null };
     _ = td.AIL_set_3D_sample_info(s3, &sinfo);
 }
@@ -450,19 +613,43 @@ test "coverage: redbook.zig exports" {
     // Redbook.init only fails on allocation failure, so a null here means the
     // allocator is broken; a bare `return` would report a green run with every
     // redbook export below untested.
-    const h = rb.AIL_redbook_open_drive(0) orelse return error.NoRedbook;
+    const h = rb.AIL_redbook_open(0) orelse return error.NoRedbook;
     defer rb.AIL_redbook_close(h);
-    _ = rb.AIL_redbook_play(h, 1, 2);
-    _ = rb.AIL_redbook_stop(h);
-    _ = rb.AIL_redbook_pause(h);
-    _ = rb.AIL_redbook_resume(h);
-    _ = rb.AIL_redbook_status(h);
-    _ = rb.AIL_redbook_tracks(h);
+    // State machine, asserted at each transition (REDBOOK_* codes from
+    // mss.h: STOPPED=0, PLAYING=1, PAUSED=2). The discarded version passed
+    // a pause that never paused and a resume that never resumed.
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_status(h));
+    try testing.expectEqual(@as(u32, 1), rb.AIL_redbook_play(h, 1, 2));
+    try testing.expectEqual(@as(u32, 1), rb.AIL_redbook_status(h));
+    try testing.expectEqual(@as(u32, 1), rb.AIL_redbook_pause(h));
+    try testing.expectEqual(@as(u32, 2), rb.AIL_redbook_status(h));
+    // A second pause is a no-op transition and must report 0.
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_pause(h));
+    try testing.expectEqual(@as(u32, 1), rb.AIL_redbook_resume(h));
+    try testing.expectEqual(@as(u32, 1), rb.AIL_redbook_status(h));
+    // Resume while playing is likewise a no-op reporting 0.
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_resume(h));
+    try testing.expectEqual(@as(u32, 1), rb.AIL_redbook_stop(h));
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_status(h));
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_tracks(h)); // no disc
     rb.AIL_redbook_eject(h);
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_status(h));
     rb.AIL_redbook_retract(h);
-    _ = rb.AIL_redbook_id(h);
-    _ = rb.AIL_redbook_position(h);
-    _ = rb.AIL_redbook_track(h);
+    try testing.expectEqualStrings("", std.mem.span(rb.AIL_redbook_id(h)));
+    // Position counts from the play offset (1 ms here, plus elapsed ms the
+    // clock may add between calls, so a range not an exact value).
+    try testing.expectEqual(@as(u32, 1), rb.AIL_redbook_play(h, 1, 2));
+    const pos = rb.AIL_redbook_position(h);
+    try testing.expect(pos >= 1 and pos <= 2);
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_track(h)); // no disc: always 0
+    // Null-handle transitions report 0 rather than dereferencing.
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_play(null, 1, 2));
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_stop(null));
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_pause(null));
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_resume(null));
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_position(null));
+    try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_track(null));
+    try testing.expectEqual(@as(i32, 0), rb.AIL_redbook_volume(null));
     // Track info has no drive to read, so both out-params must be zeroed
     // rather than left holding whatever the caller had in them.
     u32o = 0xDEAD_BEEF;
@@ -578,21 +765,30 @@ test "coverage: file/input.zig exports" {
     fl.AIL_set_file_callbacks(null, null, null, null);
     fl.AIL_set_file_async_callbacks(null, null, null, null, null);
 
-    // input: device-less; open may fail gracefully.
-    const ip = inp.AIL_open_input(sc());
-    if (ip) |p| {
-        const ipt: *openmiles.Input = @ptrCast(@alignCast(p));
-        _ = inp.AIL_set_input_state(ipt, 0);
+    // input: opening needs a real capture device, which a headless CI host
+    // may not have — so the handle path is exercised when one exists (state
+    // 0 starts disabled; setting it reports the current state 0), and the
+    // null-handle sentinels are asserted unconditionally either way.
+    if (inp.AIL_open_input(sc())) |ip| {
+        const ipt: *openmiles.Input = @ptrCast(@alignCast(ip));
+        try testing.expectEqual(@as(i32, 0), inp.AIL_set_input_state(ipt, 0));
         _ = inp.AIL_input_info(ipt);
         inp.AIL_close_input(ipt);
     }
+    try testing.expectEqual(@as(i32, 0), inp.AIL_set_input_state(null, 1));
+    try testing.expectEqual(@as(u32, 0), inp.AIL_input_info(null));
+    inp.AIL_close_input(null);
 }
 
 test "coverage: midi.zig exports" {
     const mdi = md.AIL_open_midi_driver(0) orelse return error.NoMidiDriver;
     defer md.AIL_close_midi_driver(mdi);
     const mp: *anyopaque = @ptrCast(mdi);
-    _ = md.AIL_open_XMIDI_driver(0);
+    // XMIDI open is the same open under the legacy name: a non-null new
+    // driver (closed again at once; the main handle stays the subject).
+    const mx = md.AIL_open_XMIDI_driver(0);
+    try testing.expect(mx != null);
+    if (mx) |x| md.AIL_close_XMIDI_driver(x);
     const seq = md.AIL_allocate_sequence_handle(mdi) orelse return error.NoSequence;
     defer md.AIL_release_sequence_handle(seq);
 
@@ -621,43 +817,91 @@ test "coverage: midi.zig exports" {
     md.AIL_resume_sequence(seq);
     md.AIL_stop_sequence(seq);
     md.AIL_end_sequence(seq);
-    _ = md.AIL_sequence_status(seq);
-    md.AIL_set_sequence_volume(seq, 64, 0);
-    md.AIL_set_sequence_loop_count(seq, 1);
+    // stop() then end() (both mark stopped): SEQ_STOPPED (8), not SEQ_DONE (2),
+    // which a loaded-never-played sequence reports instead.
+    try testing.expectEqual(@as(u32, 8), md.AIL_sequence_status(seq));
+    try testing.expectEqual(@as(u32, 0), md.AIL_sequence_status(null));
+    md.AIL_set_sequence_volume(seq, 100, 0);
+    try testing.expectEqual(@as(i32, 100), md.AIL_sequence_volume(seq));
+    try testing.expectEqual(@as(i32, 0), md.AIL_sequence_volume(null));
+    md.AIL_set_sequence_loop_count(seq, 3);
+    try testing.expectEqual(@as(i32, 3), md.AIL_sequence_loop_count(seq));
+    try testing.expectEqual(@as(i32, 0), md.AIL_sequence_loop_count(null));
     md.AIL_sequence_ms_position(seq, &i32o, &i32o);
     md.AIL_set_sequence_ms_position(seq, 0);
-    _ = md.AIL_sequence_loop_count(seq);
-    _ = md.AIL_sequence_volume(seq);
-    _ = md.AIL_sequence_tempo(seq);
-    md.AIL_set_sequence_tempo(seq, 120, 0);
+    // The SMF's tempo event is 500000 us/quarter = 120 bpm (read back before
+    // the explicit override below).
+    try testing.expectEqual(@as(i32, 120), md.AIL_sequence_tempo(seq));
+    try testing.expectEqual(@as(i32, 0), md.AIL_sequence_tempo(null));
+    md.AIL_set_sequence_tempo(seq, 90, 0);
+    try testing.expectEqual(@as(i32, 90), md.AIL_sequence_tempo(seq));
+    // The count tracks *playing* sequences process-wide (main_test pins the
+    // exact rise/fall around start/release); ours was stopped+ended above,
+    // so it contributes 0, and a sibling test's still-playing sequence is
+    // the only thing that could make this non-zero — assert only that the
+    // driver argument is ignored and the call does not crash via sc().
     _ = md.AIL_active_sequence_count(mp);
+    _ = md.AIL_active_sequence_count(sc());
     md.AIL_sequence_position(seq, &i32o, &i32o);
-    _ = md.AIL_sequence_user_data(seq, 0);
-    md.AIL_set_sequence_user_data(seq, 0, 0);
-    _ = md.AIL_true_sequence_channel(seq, 0);
+    md.AIL_set_sequence_user_data(seq, 0, 0xABCD);
+    try testing.expectEqual(@as(u32, 0xABCD), md.AIL_sequence_user_data(seq, 0));
+    try testing.expectEqual(@as(u32, 0), md.AIL_sequence_user_data(null, 0));
+    // Unmapped channel is its own physical channel; mapping 0 -> 1 shows
+    // through the true-channel query (0 and 1 chosen distinct from the
+    // identity so a no-op map cannot pass).
+    try testing.expectEqual(@as(i32, 0), md.AIL_true_sequence_channel(seq, 0));
     md.AIL_map_sequence_channel(seq, 0, 1);
-    _ = md.AIL_register_sequence_callback(seq, null);
-    _ = md.AIL_XMIDI_master_volume(mdi);
-    md.AIL_set_XMIDI_master_volume(mdi, 64);
-    _ = md.AIL_channel_notes(seq, 0);
-    _ = md.AIL_controller_value(seq, 0, 7);
+    try testing.expectEqual(@as(i32, 1), md.AIL_true_sequence_channel(seq, 0));
+    try testing.expectEqual(@as(i32, 5), md.AIL_true_sequence_channel(null, 5)); // null seq: identity
+    // Callback registration returns the previous word: null first, then the
+    // installed pointer when cleared.
+    try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_sequence_callback(seq, sc()));
+    try testing.expectEqual(@as(*anyopaque, sc()), md.AIL_register_sequence_callback(seq, null).?);
+    try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_sequence_callback(null, null));
+    md.AIL_set_XMIDI_master_volume(mdi, 100);
+    try testing.expectEqual(@as(i32, 100), md.AIL_XMIDI_master_volume(mdi));
+    try testing.expectEqual(@as(i32, 0), md.AIL_XMIDI_master_volume(null));
+    // No soundfont bank is loaded on this driver, so both queries answer 0
+    // (the channel-notes guard runs before any tsf call).
+    try testing.expectEqual(@as(i32, 0), md.AIL_channel_notes(seq, 0));
+    try testing.expectEqual(@as(i32, 0), md.AIL_channel_notes(null, 0));
+    try testing.expectEqual(@as(i32, 0), md.AIL_controller_value(seq, 0, 7));
+    try testing.expectEqual(@as(i32, 0), md.AIL_controller_value(null, 0, 7));
     md.AIL_send_channel_voice_message(mdi, seq, 0x90, 60, 64);
     md.AIL_send_sysex_message(mdi, sc());
-    _ = md.AIL_lock_channel(mdi);
-    md.AIL_release_channel(mdi, 0);
-    _ = md.AIL_register_beat_callback(seq, null);
-    _ = md.AIL_register_event_callback(mdi, null);
-    _ = md.AIL_register_prefix_callback(seq, null);
-    _ = md.AIL_register_trigger_callback(seq, null);
-    _ = md.AIL_register_timbre_callback(mdi, null);
+    md.AIL_send_sysex_message(null, sc());
+    // Locking hands out the first free non-drum channel and release frees
+    // exactly it: lock again and the same channel must come back.
+    const locked = md.AIL_lock_channel(mdi);
+    try testing.expect(locked >= 0 and locked < 16 and locked != 9);
+    md.AIL_release_channel(mdi, locked);
+    try testing.expectEqual(locked, md.AIL_lock_channel(mdi));
+    md.AIL_release_channel(mdi, locked);
+    try testing.expectEqual(@as(i32, -1), md.AIL_lock_channel(null));
+    // Each register_* returns the previous callback for its slot: install a
+    // dummy, then clearing it must hand the dummy back.
+    try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_beat_callback(seq, sc()));
+    try testing.expectEqual(@as(*anyopaque, sc()), md.AIL_register_beat_callback(seq, null).?);
+    try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_event_callback(mdi, sc()));
+    try testing.expectEqual(@as(*anyopaque, sc()), md.AIL_register_event_callback(mdi, null).?);
+    try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_prefix_callback(seq, sc()));
+    try testing.expectEqual(@as(*anyopaque, sc()), md.AIL_register_prefix_callback(seq, null).?);
+    try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_trigger_callback(seq, sc()));
+    try testing.expectEqual(@as(*anyopaque, sc()), md.AIL_register_trigger_callback(seq, null).?);
+    try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_timbre_callback(mdi, sc()));
+    try testing.expectEqual(@as(*anyopaque, sc()), md.AIL_register_timbre_callback(mdi, null).?);
+    try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_beat_callback(null, null));
+    try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_event_callback(null, null));
     md.AIL_branch_index(seq, 0);
     md.AIL_register_ICA_array(seq, sc());
 
     // Driver-handle legacy / conversion.
-    _ = md.AIL_MIDI_handle_release(mp);
-    _ = md.AIL_MIDI_handle_reacquire(mp);
+    try testing.expectEqual(@as(i32, 1), md.AIL_MIDI_handle_release(mp));
+    try testing.expectEqual(@as(i32, 1), md.AIL_MIDI_handle_reacquire(mp));
     var hmo: *anyopaque = undefined;
-    _ = md.AIL_midiOutOpen(mp, &hmo, 0);
+    // midiOutOpen hands back the driver itself as the HMIDIOUT and 0 (success).
+    try testing.expectEqual(@as(i32, 0), md.AIL_midiOutOpen(mp, &hmo, 0));
+    try testing.expectEqual(mp, hmo);
     md.AIL_midiOutClose(mp);
     var out_len: u32 = scratch.len;
     var xmi_out: ?*anyopaque = null;
@@ -730,18 +974,33 @@ test "coverage: dls.zig exports" {
     try testing.expectEqual(@as(u32, 0), u32o);
     a = null;
     b = null;
-    if (dl.AIL_extract_DLS(sc(), 16, &a, &u32o, &b, &u32o, null) != 0) {
-        freeLock(a);
-        freeLock(b);
-    }
-    c = null;
-    if (dl.AIL_merge_DLS_with_XMI(sc(), sc(), &c, &u32o) != 0) freeLock(c);
-    c = null;
-    if (dl.AIL_list_DLS(sc(), &c, &u32o, 0, null) != 0) freeLock(c);
-    c = null;
-    if (dl.AIL_filter_DLS_with_XMI(sc(), sc(), &c, &u32o, 0, null) != 0) freeLock(c);
-    c = null;
-    if (dl.AIL_compress_DLS(sc(), "raw", &c, &u32o, null) != 0) freeLock(c);
+    // All-zero scratch is neither XMI nor DLS, so every container op must
+    // refuse (0) with its outputs cleared — the old `if (call != 0) free`
+    // passed on either answer, including a bogus success handing back
+    // uninitialized pointers. Positive paths are pinned in main_test.
+    u32o = 0xDEAD_BEEF;
+    try testing.expectEqual(@as(i32, 0), dl.AIL_extract_DLS(sc(), 16, &a, &u32o, &b, &u32o, null));
+    try testing.expectEqual(@as(?*anyopaque, null), a);
+    try testing.expectEqual(@as(?*anyopaque, null), b);
+    try testing.expectEqual(@as(u32, 0), u32o);
+    try testing.expectEqual(@as(i32, 0), dl.AIL_extract_DLS(null, 16, &a, &u32o, &b, &u32o, null));
+    c = @ptrFromInt(1);
+    u32o = 0xDEAD_BEEF;
+    try testing.expectEqual(@as(i32, 0), dl.AIL_merge_DLS_with_XMI(sc(), sc(), &c, &u32o));
+    try testing.expectEqual(@as(?*anyopaque, null), c);
+    try testing.expectEqual(@as(u32, 0), u32o);
+    c = @ptrFromInt(1);
+    try testing.expectEqual(@as(i32, 0), dl.AIL_list_DLS(sc(), &c, &u32o, 0, null));
+    try testing.expectEqual(@as(?*anyopaque, null), c);
+    c = @ptrFromInt(1);
+    try testing.expectEqual(@as(i32, 0), dl.AIL_filter_DLS_with_XMI(sc(), sc(), &c, &u32o, 0, null));
+    try testing.expectEqual(@as(?*anyopaque, null), c);
+    c = @ptrFromInt(1);
+    u32o = 0xDEAD_BEEF;
+    // Compression (encoding) is unsupported outright: 0 + cleared outs.
+    try testing.expectEqual(@as(i32, 0), dl.AIL_compress_DLS(sc(), "raw", &c, &u32o, null));
+    try testing.expectEqual(@as(?*anyopaque, null), c);
+    try testing.expectEqual(@as(u32, 0), u32o);
 }
 
 test "coverage: rib.zig exports" {
@@ -869,8 +1128,8 @@ test "coverage: lifecycle / driver open-close exports" {
     try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write("om_cov.wav", @ptrCast(@constCast(&wbytes)), wbytes.len, 0, 1));
 
     // XMIDI driver close (open covered in midi test).
-    const xm = md.AIL_open_XMIDI_driver(0);
-    if (xm) |x| md.AIL_close_XMIDI_driver(x);
+    const xm = md.AIL_open_XMIDI_driver(0) orelse return error.NoXmidi;
+    md.AIL_close_XMIDI_driver(xm);
 
     // Quick API lifecycle + file loads (nonexistent -> graceful null). The
     // startup is void; a load of a missing file must answer null rather than
@@ -880,9 +1139,10 @@ test "coverage: lifecycle / driver open-close exports" {
     try testing.expectEqual(@as(?*openmiles.Sample, null), qk.AIL_quick_load_and_play("/nonexistent_om", 1, 0));
     qk.AIL_quick_shutdown();
 
-    // DllMain (DLL_PROCESS_ATTACH = 1).
+    // DllMain (DLL_PROCESS_ATTACH = 1) reports TRUE for every reason.
     var hinst: u8 = 0;
-    _ = @import("main.zig").DllMain(@ptrCast(&hinst), 1, null);
+    try testing.expectEqual(std.os.windows.BOOL.TRUE, @import("main.zig").DllMain(@ptrCast(&hinst), 1, null));
+    try testing.expectEqual(std.os.windows.BOOL.TRUE, @import("main.zig").DllMain(@ptrCast(&hinst), 0, null));
 
     // Variadic C exports.
     AIL_debug_printf("coverage %d", @as(c_int, 1));
@@ -909,24 +1169,72 @@ test "coverage: v7.zig unified exports" {
     defer s.deinit();
     try s.loadFromMemory(wav7, false);
 
-    // Unified 3D on the sample.
+    // Unified 3D on the sample. Every getter mirrors the S3D field verbatim,
+    // so each setter is read back with distinct values (a swapped component
+    // or a no-op setter passed the discard version). Velocity is asserted
+    // before the update step below moves the position.
     v7.AIL_set_sample_3D_position(s, 1, 2, 3);
-    v7.AIL_set_sample_3D_velocity(s, 0, 0, 0, 1);
-    v7.AIL_set_sample_3D_velocity_vector(s, 0, 0, 0);
+    v7.AIL_set_sample_3D_velocity(s, 4, 5, 6, 1);
+    {
+        var vx: f32 = 0;
+        var vy: f32 = 0;
+        var vz: f32 = 0;
+        v7.AIL_sample_3D_velocity(s, &vx, &vy, &vz);
+        try testing.expectEqual(@as(f32, 4), vx);
+        try testing.expectEqual(@as(f32, 5), vy);
+        try testing.expectEqual(@as(f32, 6), vz);
+    }
+    v7.AIL_set_sample_3D_velocity_vector(s, 0, 0, 0); // park: update below is then a no-op
     v7.AIL_set_sample_3D_orientation(s, 0, 0, 1, 0, 1, 0);
-    v7.AIL_set_sample_3D_cone(s, 0, 360, 0.5);
-    v7.AIL_set_sample_3D_distances(s, 100, 1, 0);
+    v7.AIL_set_sample_3D_cone(s, 30, 90, 0.5);
+    v7.AIL_set_sample_3D_distances(s, 100, 1, 7);
     v7.AIL_update_sample_3D_position(s, 0.016);
-    _ = v7.AIL_sample_3D_position(s, &f32o, &f32o, &f32o);
-    v7.AIL_sample_3D_velocity(s, &f32o, &f32o, &f32o);
-    v7.AIL_sample_3D_orientation(s, &f32o, &f32o, &f32o, &f32o, &f32o, &f32o);
-    v7.AIL_sample_3D_cone(s, &f32o, &f32o, &f32o);
-    v7.AIL_sample_3D_distances(s, &f32o, &f32o, &i32o);
+    {
+        var px: f32 = 0;
+        var py: f32 = 0;
+        var pz: f32 = 0;
+        const is3d = v7.AIL_sample_3D_position(s, &px, &py, &pz);
+        try testing.expectEqual(@as(i32, 1), is3d); // cone/distances setters mark the sample 3D
+        try testing.expectEqual(@as(f32, 1), px);
+        try testing.expectEqual(@as(f32, 2), py);
+        try testing.expectEqual(@as(f32, 3), pz);
+        try testing.expectEqual(@as(i32, 0), v7.AIL_sample_3D_position(null, &px, &py, &pz));
+        var ofx: f32 = 0;
+        var ofy: f32 = 0;
+        var ofz: f32 = 0;
+        var oux: f32 = 0;
+        var ouy: f32 = 0;
+        var ouz: f32 = 0;
+        v7.AIL_sample_3D_orientation(s, &ofx, &ofy, &ofz, &oux, &ouy, &ouz);
+        try testing.expectEqual(@as(f32, 1), ofz); // forward (0,0,1)
+        try testing.expectEqual(@as(f32, 1), ouy); // up (0,1,0)
+        var ci: f32 = 0;
+        var co: f32 = 0;
+        var cv: f32 = 0;
+        v7.AIL_sample_3D_cone(s, &ci, &co, &cv);
+        try testing.expectEqual(@as(f32, 30), ci);
+        try testing.expectEqual(@as(f32, 90), co);
+        try testing.expectEqual(@as(f32, 0.5), cv);
+        var dmax: f32 = 0;
+        var dmin: f32 = 0;
+        var atten: i32 = 0;
+        v7.AIL_sample_3D_distances(s, &dmax, &dmin, &atten);
+        try testing.expectEqual(@as(f32, 100), dmax);
+        try testing.expectEqual(@as(f32, 1), dmin);
+        try testing.expectEqual(@as(i32, 7), atten);
+    }
 
     // Unified volume / pan / reverb / low-pass.
     v7.AIL_set_sample_volume_levels(s, 0.8, 0.6);
-    v7.AIL_sample_volume_levels(s, &f32o, &f32o);
+    {
+        var left: f32 = 0;
+        var right: f32 = 0;
+        v7.AIL_sample_volume_levels(s, &left, &right);
+        try testing.expectApproxEqAbs(@as(f32, 0.8), left, 1e-6);
+        try testing.expectApproxEqAbs(@as(f32, 0.6), right, 1e-6);
+    }
     v7.AIL_sample_volume_pan(s, &f32o, &f32o);
+    try testing.expectEqual(@as(f32, 1), v7.AIL_sample_low_pass_cut_off(null, 0)); // null = fully open
     v7.AIL_set_sample_low_pass_cut_off(s, 0, 8000);
     _ = v7.AIL_sample_low_pass_cut_off(s, 0);
     // A normalized cutoff in range reads back verbatim, so a setter that drops
@@ -945,7 +1253,8 @@ test "coverage: v7.zig unified exports" {
     try testing.expectApproxEqAbs(@as(f32, 0.7), dry_lvl, 1e-6);
     try testing.expectApproxEqAbs(@as(f32, 0.3), wet_lvl, 1e-6);
     var si: openmiles.AILSOUNDINFO = .{ .format = 0, .data_ptr = sc(), .data_len = 16, .rate = 8000, .bits = 16, .channels = 1, .samples = 0, .block_size = 0, .initial_ptr = null };
-    _ = v7.AIL_set_sample_info(s, &si);
+    try testing.expectEqual(@as(i32, 1), v7.AIL_set_sample_info(s, &si));
+    try testing.expectEqual(@as(i32, 0), v7.AIL_set_sample_info(null, &si));
     v7.AIL_set_sample_obstruction(s, 0.5);
     try testing.expectApproxEqAbs(@as(f32, 0.5), v7.AIL_sample_obstruction(s), 1e-6);
     v7.AIL_set_sample_occlusion(s, 0.25);
@@ -955,36 +1264,111 @@ test "coverage: v7.zig unified exports" {
     // Distinct values on the three setters: read each one back and a getter
     // wired to a neighbour's field shows up as a cross-check failure.
 
-    // Listener + master + room.
-    v7.AIL_listener_3D_position(drv, &f32o, &f32o, &f32o);
-    v7.AIL_listener_3D_velocity(drv, &f32o, &f32o, &f32o);
+    // Listener + master + room. Listener getters mirror the engine listener;
+    // drive them through the v6 3D setters with distinct values first.
+    td.AIL_set_3D_position(drv, 1, 2, 3);
+    td.AIL_set_3D_velocity(drv, 0.5, 1, -1, 2);
+    {
+        var lx: f32 = 0;
+        var ly: f32 = 0;
+        var lz: f32 = 0;
+        v7.AIL_listener_3D_position(drv, &lx, &ly, &lz);
+        try testing.expectEqual(@as(f32, 1), lx);
+        try testing.expectEqual(@as(f32, 2), ly);
+        // Z is negated on the miniaudio boundary: MSS-space getters flip it back.
+        try testing.expectEqual(@as(f32, 3), lz);
+        var vx: f32 = 0;
+        var vy: f32 = 0;
+        var vz: f32 = 0;
+        v7.AIL_listener_3D_velocity(drv, &vx, &vy, &vz);
+        try testing.expectEqual(@as(f32, 1), vx); // 0.5 * factor 2
+        try testing.expectEqual(@as(f32, 2), vy);
+        try testing.expectEqual(@as(f32, -2), vz);
+    }
     v7.AIL_listener_3D_orientation(drv, &f32o, &f32o, &f32o, &f32o, &f32o, &f32o);
     v7.AIL_set_listener_3D_velocity_vector(drv, 0, 0, 0);
     v7.AIL_update_listener_3D_position(drv, 0.016);
-    _ = v7.AIL_digital_master_volume_level(drv);
+    // Master volume level is stored verbatim (no clamp), including the
+    // out-of-range case the SDK documents; null reads 0.
     v7.AIL_set_digital_master_volume_level(drv, 0.9);
+    try testing.expectApproxEqAbs(@as(f32, 0.9), v7.AIL_digital_master_volume_level(drv), 1e-6);
+    try testing.expectEqual(@as(f32, 0), v7.AIL_digital_master_volume_level(null));
+    // Master reverb fields read back verbatim and independently.
     v7.AIL_set_digital_master_reverb(drv, 0, 1.0, 0.02, 0.5);
-    v7.AIL_digital_master_reverb(drv, 0, &f32o, &f32o, &f32o);
+    {
+        var rt: f32 = 0;
+        var rp: f32 = 0;
+        var rd: f32 = 0;
+        v7.AIL_digital_master_reverb(drv, 0, &rt, &rp, &rd);
+        try testing.expectApproxEqAbs(@as(f32, 1.0), rt, 1e-6);
+        try testing.expectApproxEqAbs(@as(f32, 0.02), rp, 1e-6);
+        try testing.expectApproxEqAbs(@as(f32, 0.5), rd, 1e-6);
+    }
     v7.AIL_set_digital_master_reverb_levels(drv, 0, 0.8, 0.2);
-    v7.AIL_digital_master_reverb_levels(drv, 0, &f32o, &f32o);
+    {
+        var dry: f32 = 0;
+        var wet: f32 = 0;
+        v7.AIL_digital_master_reverb_levels(drv, 0, &dry, &wet);
+        try testing.expectApproxEqAbs(@as(f32, 0.8), dry, 1e-6);
+        try testing.expectApproxEqAbs(@as(f32, 0.2), wet, 1e-6);
+    }
+    // Room type is stored verbatim and reads back (setting it also reseeds
+    // the master reverb from the EAX preset, asserted in main_test).
     v7.AIL_set_room_type(drv, 0, 3);
-    _ = v7.AIL_room_type(drv, 0);
+    try testing.expectEqual(@as(i32, 3), v7.AIL_room_type(drv, 0));
+    try testing.expectEqual(@as(i32, 0), v7.AIL_room_type(null, 0));
 
     // Redbook + quick + bridges + stubs.
-    const h = rb.AIL_redbook_open_drive(0);
+    const h = rb.AIL_redbook_open(0);
     if (h) |hh| {
-        _ = v7.AIL_redbook_set_volume_level(hh, 0.5);
-        _ = v7.AIL_redbook_volume_level(hh);
-        rb.AIL_redbook_close(hh);
+        defer rb.AIL_redbook_close(hh);
+        // set_volume_level returns the PREVIOUS level: default 127/127 = 1.0,
+        // then the just-set 0.5 (stored quantized to 63/127).
+        try testing.expectApproxEqAbs(@as(f32, 1.0), v7.AIL_redbook_set_volume_level(hh, 0.5), 1e-6);
+        try testing.expectApproxEqAbs(@as(f32, 63.0 / 127.0), v7.AIL_redbook_volume_level(hh), 1e-6);
+        try testing.expectApproxEqAbs(@as(f32, 63.0 / 127.0), v7.AIL_redbook_set_volume_level(hh, 0.5), 1e-6);
+        try testing.expectEqual(@as(f32, 0), v7.AIL_redbook_volume_level(null));
+        try testing.expectEqual(@as(f32, 0), v7.AIL_redbook_set_volume_level(null, 0.5));
     }
-    v7.AIL_quick_set_low_pass_cut_off(s, 0, 8000);
+    v7.AIL_quick_set_low_pass_cut_off(s, 0, 0.25);
+    try testing.expectApproxEqAbs(@as(f32, 0.25), v7.AIL_sample_low_pass_cut_off(s, 0), 1e-6);
     v7.AIL_quick_set_reverb_levels(s, 0.7, 0.3);
-    _ = v7.AIL_stream_sample_handle(s);
-    _ = v7.AIL_DLS_sample_handle(null);
-    _ = v7.AIL_find_filter("x", &prov);
-    _ = v7.AIL_background_CPU_percent();
-    _ = v7.AIL_sample_processor(s, 0);
-    _ = v7.AIL_digital_driver_processor(drv, 0);
+    {
+        var qd: f32 = 0;
+        var qw: f32 = 0;
+        v7.AIL_sample_reverb_levels(s, &qd, &qw);
+        try testing.expectApproxEqAbs(@as(f32, 0.7), qd, 1e-6);
+        try testing.expectApproxEqAbs(@as(f32, 0.3), qw, 1e-6);
+    }
+    // A stream IS a Sample: the bridge is the identity. Null bridges to null.
+    try testing.expectEqual(@as(*anyopaque, @ptrCast(s)), v7.AIL_stream_sample_handle(s).?);
+    try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_stream_sample_handle(null));
+    try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_DLS_sample_handle(null));
+    // Unknown filter name fails with a cleared out-param; the built-in name
+    // succeeds only once startup() has registered it (order-dependent, so
+    // pin the failure arm exactly and the success arm conditionally).
+    {
+        var fp: ?*openmiles.Provider = @ptrCast(@alignCast(sc()));
+        try testing.expectEqual(@as(i32, 0), v7.AIL_find_filter("no_such_filter_om", &fp));
+        try testing.expectEqual(@as(?*openmiles.Provider, null), fp);
+        if (openmiles.startupProvider() != null) {
+            try testing.expectEqual(@as(i32, 1), v7.AIL_find_filter(openmiles.builtin_filter_name, &fp));
+            try testing.expectEqual(openmiles.startupProvider(), fp);
+        }
+    }
+    // No sample is playing on the primary driver in this test (drv is not
+    // the primary and s was never started): 0 either way.
+    try testing.expectEqual(@as(i32, 0), v7.AIL_background_CPU_percent());
+    // Processor getters hand back what the setters stored (null when unset).
+    try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_sample_processor(s, 0));
+    try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_sample_processor(null, 0));
+    _ = dg.AIL_set_sample_processor(s, 0, sc());
+    try testing.expectEqual(@as(*anyopaque, sc()), v7.AIL_sample_processor(s, 0).?);
+    _ = dg.AIL_set_sample_processor(s, 0, null);
+    try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_digital_driver_processor(drv, 0));
+    _ = dg.AIL_set_digital_driver_processor(drv, 0, sc());
+    try testing.expectEqual(@as(*anyopaque, sc()), v7.AIL_digital_driver_processor(drv, 0).?);
+    _ = dg.AIL_set_digital_driver_processor(drv, 0, null);
     v7.AIL_sample_stage_attribute(s, "x", sc());
     v7.AIL_set_sample_stage_preference(s, "x", sc());
     _ = v7.AIL_enumerate_sample_stage_attributes(s, &next, sc());
