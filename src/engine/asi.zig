@@ -128,15 +128,15 @@ test "ASI stream read and seek move the decode position" {
     const wav = try root.buildWavFromPcm(testing.allocator, pcm, 1, 22050, 16);
     defer testing.allocator.free(wav);
 
-    const dir_name = "om_asi_stream_test";
-    const cwd = std.Io.Dir.cwd();
-    cwd.createDir(root.io, dir_name, .default_dir) catch |err| switch (err) {
-        error.PathAlreadyExists => {},
-        else => return err,
-    };
-    defer cwd.deleteTree(root.io, dir_name) catch {};
-    const path = dir_name ++ [_]u8{std.fs.path.sep} ++ "ramp.wav";
-    try cwd.writeFile(root.io, .{ .sub_path = path, .data = wav });
+    // Per-test tmp dir: a fixed cwd name reused a killed run's stale ramp.wav.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(root.io, .{ .sub_path = "ramp.wav", .data = wav });
+    var path_buf: [256]u8 = @splat(0);
+    // ASI_stream_open takes a sentinel-terminated name and spans it, so the
+    // buffer must be zero-filled: a plain bufPrint slice reads stack garbage
+    // past its end and the decoder reports the file missing.
+    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}ramp.wav", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
 
     const stream = openmiles_ASI_stream_open(0, @ptrCast(path), 0) orelse return error.StreamOpenFailed;
     defer openmiles_ASI_stream_close(stream);

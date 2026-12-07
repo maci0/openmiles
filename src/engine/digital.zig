@@ -3116,7 +3116,12 @@ test "the first AIL_serve advances 3D sources by one frame, not by process uptim
     drv.serve();
     // The dead-reckoning step is velocity * dt, so an unbounded dt (the epoch
     // as baseline) put the source thousands of seconds away on the first frame.
-    try std.testing.expect(@abs(s3d.pos_x) < 1000.0);
+    // Exactly 0, not merely "< 1000": the first serve has no previous frame
+    // to measure against and must not integrate at all, so any nonzero step
+    // (e.g. a 999-unit leak from a clamped-but-still-applied dt) is the bug.
+    try std.testing.expectEqual(@as(f32, 0.0), s3d.pos_x);
+    try std.testing.expectEqual(@as(f32, 0.0), s3d.pos_y);
+    try std.testing.expectEqual(@as(f32, 0.0), s3d.pos_z);
 }
 
 test "the virtual clock origin is captured once, and keeps all 64 bits" {

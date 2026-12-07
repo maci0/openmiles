@@ -2051,22 +2051,24 @@ test "loadApplicationProviders skips corrupt plugins and missing directories" {
     // provider registered, no crash) -- the same graceful-degradation contract
     // native_rib_test exercises manually against real plugins.
     const io = openmiles.io;
-    const cwd = std.Io.Dir.cwd();
-    const dirname = "om_prov_scan_test";
-    cwd.createDir(io, dirname, .default_dir) catch |err| switch (err) {
-        error.PathAlreadyExists => {},
-        else => return err,
-    };
-    defer cwd.deleteTree(io, dirname) catch {};
-    try cwd.writeFile(io, .{ .sub_path = dirname ++ [_]u8{std.fs.path.sep} ++ "readme.txt", .data = "not a plugin" });
-    try cwd.writeFile(io, .{ .sub_path = dirname ++ [_]u8{std.fs.path.sep} ++ "broken.asi", .data = "\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF" });
+    // A per-test tmp dir, not a fixed cwd name: a leftover from a killed run
+    // under a fixed name would be silently reused (PathAlreadyExists was
+    // accepted), so stale plugin files could change the scan's result.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [256]u8 = undefined;
+    const dirname = try std.fmt.bufPrint(&dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
+    try tmp.dir.writeFile(io, .{ .sub_path = "readme.txt", .data = "not a plugin" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "broken.asi", .data = "\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF\xDE\xAD\xBE\xEF" });
 
     const before = openmiles.getProviderCount();
     try testing.expectEqual(@as(i32, 0), openmiles.loadApplicationProviders(dirname));
     try testing.expectEqual(before, openmiles.getProviderCount());
 
     // A nonexistent directory is reported and returns 0 rather than crashing.
-    try testing.expectEqual(@as(i32, 0), openmiles.loadApplicationProviders(dirname ++ [_]u8{std.fs.path.sep} ++ "missing"));
+    var missing_buf: [256]u8 = undefined;
+    const missing = try std.fmt.bufPrint(&missing_buf, "{s}{c}missing", .{ dirname, std.fs.path.sep });
+    try testing.expectEqual(@as(i32, 0), openmiles.loadApplicationProviders(missing));
 }
 
 test "sortedPluginNames returns the directory's plugins in name order" {
@@ -2075,17 +2077,12 @@ test "sortedPluginNames returns the directory's plugins in name order" {
     // else. A directory read returns entries in filesystem order, so the names
     // are created here in reverse and the result is asserted sorted.
     const io = openmiles.io;
-    const cwd = std.Io.Dir.cwd();
-    const dirname = "om_prov_sort_test";
-    cwd.createDir(io, dirname, .default_dir) catch |err| switch (err) {
-        error.PathAlreadyExists => {},
-        else => return err,
-    };
-    defer cwd.deleteTree(io, dirname) catch {};
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [256]u8 = undefined;
+    const dirname = try std.fmt.bufPrint(&dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
     for ([_][]const u8{ "zulu.asi", "mike.m3d", "alpha.flt", "readme.txt", "nested" }) |name| {
-        var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-        const path = try std.fmt.bufPrint(&path_buf, "{s}{c}{s}", .{ dirname, std.fs.path.sep, name });
-        try cwd.writeFile(io, .{ .sub_path = path, .data = "x" });
+        try tmp.dir.writeFile(io, .{ .sub_path = name, .data = "x" });
     }
 
     const names = try openmiles.sortedPluginNames(testing.allocator, dirname);

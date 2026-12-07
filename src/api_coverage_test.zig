@@ -256,13 +256,31 @@ test "coverage: digital.zig exports" {
     flt.AIL_filter_attribute(filt, "Cutoff", sc());
     flt.AIL_set_filter_attribute(filt, "Cutoff", sc());
     flt.AIL_set_filter_preference(filt, "Cutoff", sc());
-    _ = flt.AIL_enumerate_filter_attributes(filt, &next, &namep);
-    next = null;
-    _ = flt.AIL_enumerate_filter_sample_attributes(filt, &next, &namep);
+    // Enumeration contract (filter_attr_names = Cutoff, Order): each step
+    // returns 1 with the next name, and the terminal call returns 0,
+    // clears the cursor, and blanks the name. Discarding the returns let
+    // an always-1 walk (infinite loop for a following caller) pass.
+    try testing.expectEqual(@as(i32, 1), flt.AIL_enumerate_filter_attributes(filt, &next, &namep));
+    try testing.expectEqualStrings("Cutoff", std.mem.span(namep));
+    try testing.expectEqual(@as(i32, 1), flt.AIL_enumerate_filter_attributes(filt, &next, &namep));
+    try testing.expectEqualStrings("Order", std.mem.span(namep));
+    try testing.expectEqual(@as(i32, 0), flt.AIL_enumerate_filter_attributes(filt, &next, &namep));
+    try testing.expectEqual(@as(?*anyopaque, null), next);
+    try testing.expectEqualStrings("", std.mem.span(namep));
+    // Sample-attribute enumeration shares the same table and terminal rule.
+    try testing.expectEqual(@as(i32, 1), flt.AIL_enumerate_filter_sample_attributes(filt, &next, &namep));
+    try testing.expectEqualStrings("Cutoff", std.mem.span(namep));
     flt.AIL_set_sample_filter(s, filt, 0);
     flt.AIL_close_filter(filt);
+    // Filter enumeration yields the startup provider exactly once, then
+    // exhausts with a cleared cursor. resetEnumerators ran startup above,
+    // so the first call must report it; the second must report 0.
     next = null;
-    _ = flt.AIL_enumerate_filters(&next, &prov, &namep);
+    try testing.expectEqual(@as(i32, 1), flt.AIL_enumerate_filters(&next, &prov, &namep));
+    try testing.expectEqual(openmiles.startupProvider(), prov);
+    try testing.expectEqualStrings(std.mem.span(openmiles.builtin_filter_name), std.mem.span(namep));
+    try testing.expectEqual(@as(i32, 0), flt.AIL_enumerate_filters(&next, &prov, &namep));
+    try testing.expectEqual(@as(?*anyopaque, null), next);
 
     // Allocators / misc.
     const m = mem.AIL_mem_alloc_lock(16);
@@ -855,10 +873,12 @@ test "coverage: midi.zig exports" {
     // The count tracks *playing* sequences process-wide (main_test pins the
     // exact rise/fall around start/release); ours was stopped+ended above,
     // so it contributes 0, and a sibling test's still-playing sequence is
-    // the only thing that could make this non-zero — assert only that the
-    // driver argument is ignored and the call does not crash via sc().
-    _ = md.AIL_active_sequence_count(mp);
-    _ = md.AIL_active_sequence_count(sc());
+    // the only thing that could make this non-zero. The driver argument is
+    // ignored: a real driver handle and a garbage pointer must agree, and
+    // both must equal the process-wide count main_test's contract names.
+    // Discarding let a per-driver count (or garbage dereference) pass.
+    try testing.expectEqual(md.AIL_active_sequence_count(mp), md.AIL_active_sequence_count(sc()));
+    try testing.expectEqual(openmiles.getActiveSequenceCount(), md.AIL_active_sequence_count(mp));
     md.AIL_sequence_position(seq, &i32o, &i32o);
     md.AIL_set_sequence_user_data(seq, 0, 0xABCD);
     try testing.expectEqual(@as(u32, 0xABCD), md.AIL_sequence_user_data(seq, 0));
@@ -1385,13 +1405,16 @@ test "coverage: v7.zig unified exports" {
     // Processor getters hand back what the setters stored (null when unset).
     try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_sample_processor(s, 0));
     try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_sample_processor(null, 0));
-    _ = dg.AIL_set_sample_processor(s, 0, sc());
+    // Setters return the previous processor: null on first install, the
+    // installed pointer when cleared. Discarding let a setter that stored
+    // without reporting (or reported the new value) pass via the getter.
+    try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_set_sample_processor(s, 0, sc()));
     try testing.expectEqual(@as(*anyopaque, sc()), v7.AIL_sample_processor(s, 0).?);
-    _ = dg.AIL_set_sample_processor(s, 0, null);
+    try testing.expectEqual(@as(*anyopaque, sc()), dg.AIL_set_sample_processor(s, 0, null).?);
     try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_digital_driver_processor(drv, 0));
-    _ = dg.AIL_set_digital_driver_processor(drv, 0, sc());
+    try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_set_digital_driver_processor(drv, 0, sc()));
     try testing.expectEqual(@as(*anyopaque, sc()), v7.AIL_digital_driver_processor(drv, 0).?);
-    _ = dg.AIL_set_digital_driver_processor(drv, 0, null);
+    try testing.expectEqual(@as(*anyopaque, sc()), dg.AIL_set_digital_driver_processor(drv, 0, null).?);
     v7.AIL_sample_stage_attribute(s, "x", sc());
     v7.AIL_set_sample_stage_preference(s, "x", sc());
     _ = v7.AIL_enumerate_sample_stage_attributes(s, &next, sc());
