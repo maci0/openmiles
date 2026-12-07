@@ -647,6 +647,11 @@ OPENMILES_DEBUG=1 wine YourGame.exe
 OPENMILES_DEBUG=1 OPENMILES_LOG_PATH=/tmp/openmiles.log wine YourGame.exe
 ```
 
+Under Wine the path is a Unix path. On native Windows there is no `/tmp`:
+name a directory that exists there instead, e.g.
+`set OPENMILES_LOG_PATH=C:\Games\openmiles.log` in `cmd`, or
+`$env:OPENMILES_LOG_PATH = 'C:\Games\openmiles.log'` in PowerShell.
+
 The log's first line is the effective configuration, naming whether
 `OPENMILES_DEBUG` or the build default decided it, which file it appends to, and
 which `-Dmss-version` the loaded DLL was built for, so a log that never appears

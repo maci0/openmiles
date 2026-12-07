@@ -984,12 +984,12 @@ const testing = std.testing;
 
 test "a configured TMPDIR is copied with a trailing separator" {
     var buf: [max_temp_path_units * 3]u8 = undefined;
-    // The separator appendSeparator adds is std.fs.path.sep, so the
-    // expectation is built from it too: on Windows the same contract reads as
-    // a trailing '\', and a literal '/' in the expectation tested the host
-    // rather than the code.
-    const with_sep = "/var/tmp" ++ [_]u8{std.fs.path.sep};
-    const out = configuredTempDir("/var/tmp", &buf).?;
+    // The input is anchored in the host's own spelling: configuredTempDir
+    // refuses a POSIX "/var/tmp" on Windows, where it is drive-relative, and
+    // a literal '/' expectation tested the host rather than the code.
+    const base = if (builtin.os.tag == .windows) "C:\\Temp" else "/var/tmp";
+    const with_sep = base ++ [_]u8{std.fs.path.sep};
+    const out = configuredTempDir(base, &buf).?;
     try testing.expectEqualStrings(with_sep, out);
     // An operator's trailing separator is not doubled.
     const kept = configuredTempDir(with_sep, &buf).?;
@@ -1005,7 +1005,16 @@ test "a rejected TMPDIR returns null instead of a partial path" {
     try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("tmp", &buf));
     try testing.expectEqual(@as(?[]const u8, null), configuredTempDir(".", &buf));
     // Longer than the buffer, with room for the separator it would need.
-    try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("/" ++ @as([32]u8, @splat('a')), &buf));
+    const long_dir = if (builtin.os.tag == .windows)
+        "C:\\" ++ @as([32]u8, @splat('a'))
+    else
+        "/" ++ @as([32]u8, @splat('a'));
+    try testing.expectEqual(@as(?[]const u8, null), configuredTempDir(long_dir, &buf));
+    // Root-relative: anchored on POSIX, the current drive's root on Windows,
+    // so only the Windows leg refuses it.
+    if (builtin.os.tag == .windows) {
+        try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("\\Temp", &buf));
+    }
 }
 
 test "a temp directory is used only while the image name still fits the limit" {

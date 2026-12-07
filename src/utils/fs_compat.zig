@@ -240,7 +240,7 @@ pub fn openFile(io: std.Io, path: []const u8, options: std.Io.Dir.OpenFileOption
 /// then reported as a plain absence, and the caller writes "File not found" for
 /// a file whose only problem was permission.
 fn reportRetryFailure(original: []const u8, first: anyerror, resolved: []const u8, retry: anyerror) void {
-    log("fs_compat: opening '{s}' failed ({any}); the retry as '{s}' failed too ({any})\n", .{ original, first, resolved, retry });
+    log("fs_compat: '{s}' failed ({any}); the retry as '{s}' failed too ({any})\n", .{ original, first, resolved, retry });
 }
 
 pub fn openDir(io: std.Io, path: []const u8, options: std.Io.Dir.OpenOptions) !std.Io.Dir {
@@ -301,13 +301,24 @@ pub fn createFileAbsolute(io: std.Io, path: []const u8, flags: std.Io.Dir.Create
 /// Delete `path`, by absolute route when it is absolute and process-directory
 /// route when it is not, so a temp image written under either root is found. A
 /// schedule that fails the removal fails both forms, which is what a real
-/// locked image does: the file stays on disk and the caller reports it.
+/// locked image does: the file stays on disk and the caller reports it. Less
+/// the fault, a miss retries under the on-disk spelling like every other verb
+/// here: the engine resolves names case-insensitively on Windows, so a game
+/// deleting the spelling it wrote ("C:\\Juegos\\x.wav") must find the file a
+/// create under that same name made, which the retry in `createFile` above
+/// already guarantees the write side of.
 pub fn deleteFile(io: std.Io, path: []const u8) !void {
     if (checkRemoveFault(path)) |err| return err;
-    if (std.fs.path.isAbsolute(path)) {
-        return std.Io.Dir.deleteFileAbsolute(io, path);
-    }
-    return std.Io.Dir.cwd().deleteFile(io, path);
+    const absolute = std.fs.path.isAbsolute(path);
+    return (if (absolute) std.Io.Dir.deleteFileAbsolute(io, path) else std.Io.Dir.cwd().deleteFile(io, path)) catch |err| {
+        var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const resolved = retryPath(path, &resolved_buf) orelse return err;
+        if (checkRemoveFault(resolved)) |fault_err| return fault_err;
+        return (if (absolute) std.Io.Dir.deleteFileAbsolute(io, resolved) else std.Io.Dir.cwd().deleteFile(io, resolved)) catch |retry_err| {
+            reportRetryFailure(path, err, resolved, retry_err);
+            return retry_err;
+        };
+    };
 }
 
 pub fn dupeResolvedPathZ(allocator: std.mem.Allocator, path: []const u8) ![:0]u8 {

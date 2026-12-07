@@ -5763,6 +5763,20 @@ test "injected delete failures and the absolute temp-image create reach the seam
     still_there.close(io);
     try openmiles.fs_compat.deleteFile(io, abs);
     try testing.expectError(error.FileNotFound, openmiles.fs_compat.openFile(io, abs, .{}));
+
+    // The delete carries the opens' case-insensitive retry: a write made
+    // under one spelling has to be removable under the same spelling, so a
+    // name only the resolver can match ("OM_ASI_IMAGE.DLL") still finds the
+    // file on a Windows host. On POSIX the name is a different file, so the
+    // miss stays a miss there and the retry must not manufacture one.
+    const made = try openmiles.fs_compat.createFileAbsolute(io, abs, .{ .exclusive = true });
+    made.close(io);
+    if (@import("builtin").os.tag == .windows) {
+        var wrong_buf: [512]u8 = undefined;
+        const wrong = try std.fmt.bufPrint(&wrong_buf, "{s}OM_ASI_IMAGE.DLL", .{abs[0 .. abs.len - "om_asi_image.dll".len]});
+        try openmiles.fs_compat.deleteFile(io, wrong);
+        try testing.expectError(error.FileNotFound, openmiles.fs_compat.openFile(io, abs, .{}));
+    }
 }
 
 test "Sequence setChannelMap out-of-range physical clamps" {
