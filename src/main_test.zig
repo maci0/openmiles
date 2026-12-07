@@ -11164,3 +11164,26 @@ test "sample stage property enumeration walks the attached filter table on filte
     defer bare.deinit();
     try testing.expectEqual(@as(i32, 0), api_v8b.AIL_enumerate_sample_stage_properties(bare, 1, &next, &entry));
 }
+
+test "AIL_file_type PCM tag at non-8/16-bit widths is OTHER_WAV, not PCM_WAV" {
+    const api_file2 = @import("api/file.zig");
+    // Format tag 1 at 32 bits: not the 8/16-bit PCM the PCM_WAV code names.
+    var img = [_]u8{ 'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 1, 0, 0x44, 0xAC, 0, 0, 0, 0, 0, 0, 4, 0, 32, 0, 'd', 'a', 't', 'a', 4, 0, 0, 0, 0, 0, 0, 0 };
+    img[4] = @truncate(img.len - 8);
+    try testing.expectEqual(@as(i32, 3), api_file2.AIL_file_type(&img, img.len));
+    // Float tag 3 likewise stays OTHER_WAV (never PCM_WAV).
+    img[20] = 3;
+    try testing.expectEqual(@as(i32, 3), api_file2.AIL_file_type(&img, img.len));
+}
+
+test "AIL_size_processed_digital_audio requires 4 bits for the ADPCM count" {
+    // format 0x0011 at 16 bits is not IMA data: count it as 16-bit PCM
+    // (1600 bytes -> 800 points -> 1856), not doubled as ADPCM (6656).
+    var info: openmiles.AILSOUNDINFO = .{};
+    info.format = 0x0011;
+    info.bits = 16;
+    info.channels = 1;
+    info.rate = 8000;
+    info.data_len = 1600;
+    try testing.expectEqual(@as(i32, 1856), dg.AIL_size_processed_digital_audio(8000, 1, 1, &info));
+}

@@ -171,7 +171,10 @@ pub fn detectFileType(data: *anyopaque, len: u32) i32 {
     var mp3_len: usize = buf.len;
     if (wavInfoBounded(buf.ptr, buf.len, &si) != 0) {
         switch (si.format) {
-            1 => return @backingInt(FileType.pcm_wav), // EXTENSIBLE PCM is reported as 1 by WAV_info
+            // EXTENSIBLE PCM is reported as 1 by WAV_info. Only 8/16-bit PCM
+            // is AILFILETYPE_PCM_WAV; other widths (24/32-bit, float-tagged-as-1)
+            // are OTHER_WAV, mirroring the ADPCM bits guards below.
+            1 => return @backingInt(if (si.bits == 8 or si.bits == 16) FileType.pcm_wav else FileType.other_wav),
             0x0011 => return @backingInt(if (si.bits == 4) FileType.adpcm_wav else FileType.other_wav),
             0x0069 => return @backingInt(if (si.bits == 4) FileType.xbox_adpcm_wav else FileType.other_wav),
             0x77 => return @backingInt(FileType.v12_voice),

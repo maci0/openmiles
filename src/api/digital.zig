@@ -953,7 +953,7 @@ pub fn AIL_size_processed_digital_audio(dest_rate: u32, dest_format: u32, num_sr
     while (i < n) : (i += 1) {
         const info = &srcs[i].Info;
         var points: u64 = info.data_len;
-        if (info.format == 0x0011) { // WAVE_FORMAT_IMA_ADPCM
+        if (info.format == 0x0011 and info.bits == 4) { // WAVE_FORMAT_IMA_ADPCM
             points <<= 1;
         } else if (info.bits != 8) {
             points >>= 1;
