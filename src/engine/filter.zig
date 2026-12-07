@@ -263,8 +263,7 @@ pub const Filter = struct {
     /// ("Cutoff" / "Order", case-insensitively, as get/set match them).
     /// The v7+ *_property entry points need this to tell a miss from a
     /// value that reads as 0: getAttribute alone answers 0 for both.
-    pub fn hasAttribute(self: *const Filter, name: []const u8) bool {
-        _ = self;
+    pub fn hasAttribute(_: *const Filter, name: []const u8) bool {
         return std.ascii.eqlIgnoreCase(name, "cutoff") or std.ascii.eqlIgnoreCase(name, "order");
     }
 

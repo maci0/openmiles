@@ -1,6 +1,5 @@
 const std = @import("std");
 const root = @import("../root.zig");
-const log = root.log;
 
 fn nowMs() i64 {
     return @divTrunc(root.nowNs(), std.time.ns_per_ms);
@@ -97,8 +96,7 @@ pub const Redbook = struct {
         };
     }
 
-    pub fn trackCount(self: *const Redbook) u32 {
-        _ = self;
+    pub fn trackCount(_: *const Redbook) u32 {
         // No physical disc — most games gracefully handle 0 tracks by falling
         // back to internal music. Returning 0 is the honest answer.
         return 0;

@@ -1236,7 +1236,6 @@ pub const Sequence = struct {
         self.midi = loaded;
         self.current_msg = self.midi;
         self.time_ms = 0;
-        // Extract time signature from SMF data
         self.beats_per_measure = root.parseSmfBeatsPerMeasure(smf_data);
         // Single pass: find initial tempo AND compute total duration.
         {

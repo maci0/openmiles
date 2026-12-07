@@ -257,6 +257,34 @@ fn seekMsPosition(self: anytype, ms: i32, rate_factor: f32) void {
     _ = ma.ma_sound_seek_to_pcm_frame(&self.sound, frame);
 }
 
+/// Tear down a loaded sound and its backing allocations, shared by Sample
+/// (after its reverb/filter rewiring) and Sample3D.
+fn cleanupLoadedSound(self: anytype) void {
+    if (self.is_initialized) {
+        ma.ma_sound_uninit(&self.sound);
+        self.is_initialized = false;
+    }
+    if (@hasField(@TypeOf(self.*), "stream_active")) {
+        if (self.stream_active) {
+            self.stream_src.deinit();
+            self.stream_active = false;
+        }
+    }
+    if (self.decoder) |d| {
+        _ = ma.ma_decoder_uninit(d);
+        self.driver.allocator.destroy(d);
+        self.decoder = null;
+    }
+    if (self.bounded_mem_ctx) |ctx| {
+        self.driver.allocator.destroy(ctx);
+        self.bounded_mem_ctx = null;
+    }
+    if (self.owned_buffer) |buf| {
+        self.driver.allocator.free(buf);
+        self.owned_buffer = null;
+    }
+}
+
 /// Engine PCM frames for an absolute point on the engine clock expressed in
 /// mixer milliseconds, the unit the AIL_* time calls (AIL_sample_mixed_ms,
 /// AIL_ms_count) speak. miniaudio schedules in frames, so a millisecond value
@@ -347,6 +375,8 @@ pub const LimiterNode = extern struct {
         return lo + (clip_table[idx + 1] - lo) * frac;
     }
 
+    /// ma_node_init zeroes the node allocation; this one has no state to restore.
+    pub fn postInit(_: *LimiterNode) void {}
     pub fn softClip(x: f32) f32 {
         const a = @abs(x);
         if (a <= knee) return x;
@@ -354,8 +384,7 @@ pub const LimiterNode = extern struct {
         const shaped = knee + (1.0 - knee) * tanhClip(over);
         return if (x < 0) -shaped else shaped;
     }
-    fn process(node: ?*ma.ma_node, ppIn: [*c][*c]const f32, pInCount: [*c]u32, ppOut: [*c][*c]f32, pOutCount: [*c]u32) callconv(.c) void {
-        _ = node;
+    fn process(_: ?*ma.ma_node, ppIn: [*c][*c]const f32, pInCount: [*c]u32, ppOut: [*c][*c]f32, pOutCount: [*c]u32) callconv(.c) void {
         const n = @min(pInCount.*, pOutCount.*);
         const total: usize = @as(usize, n) * 2; // stereo
         const in = ppIn[0];
@@ -702,8 +731,7 @@ pub const DigitalDriver = struct {
     // Filters opened against this driver (tracked for cleanup on driver close).
     filters: std.ArrayListUnmanaged(*root.Filter) = .empty,
 
-    pub fn init(allocator: std.mem.Allocator, frequency: u32, bits: i32, channels: u32) !*DigitalDriver {
-        _ = bits;
+    pub fn init(allocator: std.mem.Allocator, frequency: u32, _: i32, channels: u32) !*DigitalDriver {
         log("DigitalDriver.init called: freq={d}, channels={d}\n", .{ frequency, channels });
         const self = try allocator.create(DigitalDriver);
         log("DigitalDriver.init: self={*}\n", .{@as(*anyopaque, self)});
@@ -1405,27 +1433,7 @@ pub const Sample = struct {
                 f.attachSample(self);
             }
         }
-        if (self.is_initialized) {
-            ma.ma_sound_uninit(&self.sound);
-            self.is_initialized = false;
-        }
-        if (self.stream_active) {
-            self.stream_src.deinit();
-            self.stream_active = false;
-        }
-        if (self.decoder) |d| {
-            _ = ma.ma_decoder_uninit(d);
-            self.driver.allocator.destroy(d);
-            self.decoder = null;
-        }
-        if (self.bounded_mem_ctx) |ctx| {
-            self.driver.allocator.destroy(ctx);
-            self.bounded_mem_ctx = null;
-        }
-        if (self.owned_buffer) |buf| {
-            self.driver.allocator.free(buf);
-            self.owned_buffer = null;
-        }
+        cleanupLoadedSound(self);
     }
 
     // Sibling: Sample3D.finishDecoderLoad re-applies all stored spatial
@@ -1717,8 +1725,7 @@ pub const Sample = struct {
     }
 
     /// DIG_F_MONO_8=0, DIG_F_MONO_16=1, DIG_F_STEREO_8=2, DIG_F_STEREO_16=3
-    pub fn setType(self: *Sample, format: u32, flags: u32) void {
-        _ = flags;
+    pub fn setType(self: *Sample, format: u32, _: u32) void {
         const channels: u16 = if ((format & dig_f_stereo_mask) == 0) 1 else 2;
         const bits: u16 = if ((format & dig_f_16bits_mask) == 0) 8 else 16;
         self.pcm_format = .{ .channels = channels, .bits = bits };
@@ -1726,11 +1733,9 @@ pub const Sample = struct {
 
     /// Bridge a StreamSource buffer-drain into the sample's registered EOB
     /// callback. `ctx` is the owning Sample. Runs outside the stream lock.
-    fn streamEobBridge(ctx: ?*anyopaque, buf_index: i32, buf_len: u32, buf_addr: ?*anyopaque) void {
+    fn streamEobBridge(ctx: ?*anyopaque, buf_index: i32, _: u32, _: ?*anyopaque) void {
         const self: *Sample = @ptrCast(@alignCast(ctx.?));
         self.last_loaded_buffer.store(buf_index, .release);
-        _ = buf_len;
-        _ = buf_addr;
         fireSampleCallback(&self.eob_callback, self);
     }
 
@@ -2548,23 +2553,7 @@ pub const Sample3D = struct {
     }
 
     fn cleanupPlaybackState(self: *Sample3D) void {
-        if (self.is_initialized) {
-            ma.ma_sound_uninit(&self.sound);
-            self.is_initialized = false;
-        }
-        if (self.decoder) |d| {
-            _ = ma.ma_decoder_uninit(d);
-            self.driver.allocator.destroy(d);
-            self.decoder = null;
-        }
-        if (self.bounded_mem_ctx) |ctx| {
-            self.driver.allocator.destroy(ctx);
-            self.bounded_mem_ctx = null;
-        }
-        if (self.owned_buffer) |buf| {
-            self.driver.allocator.free(buf);
-            self.owned_buffer = null;
-        }
+        cleanupLoadedSound(self);
     }
 
     /// Shared post-init tail of every decoder-backed Sample3D load: adopt the

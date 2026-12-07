@@ -357,8 +357,7 @@ test "readLength and writeLength clamp to len and honor per-path hooks" {
         fn short(p: []const u8) ?usize {
             return if (std.mem.endsWith(u8, p, "short.wav")) @as(?usize, 3) else null;
         }
-        fn over(p: []const u8) ?usize {
-            _ = p;
+        fn over(_: []const u8) ?usize {
             return 1_000_000;
         }
         fn none(_: []const u8) ?usize {
