@@ -149,10 +149,11 @@ fn findChunk(img: []const u8, fourcc: *const [4]u8) ?ChunkRange {
     return null;
 }
 
-/// Name for cue `id` from the LIST/adtl/labl chunks, or null. The returned
-/// slice points into the image (NUL-terminated there).
-fn cueLabel(img: []const u8, id: u32) ?[*:0]const u8 {
-    const list = findChunk(img, "LIST") orelse return null;
+/// Name for cue `id` from `list`'s adtl/labl chunks, or null. The returned
+/// slice points into the image (NUL-terminated there). Taking the LIST range
+/// the caller already found keeps a marker-by-name scan to one chunk walk
+/// instead of one per cue checked; it is invariant over the scan.
+fn cueLabel(img: []const u8, list: ChunkRange, id: u32) ?[*:0]const u8 {
     if (list.len < 4 or !std.mem.eql(u8, img[list.off..][0..4], "adtl")) return null;
     var i: usize = list.off + 4;
     const end = list.off + list.len;
@@ -182,20 +183,26 @@ fn findCueChunk(img: []const u8) ?ChunkRange {
     return cue;
 }
 
-/// The number of cue points the 'cue ' chunk really holds: its own count
-/// field, capped by the records that fit in the chunk. A file may claim more
-/// markers than it stores, and the bytes past the last record belong to the
-/// chunks after it, so counting the claim would hand out markers assembled
-/// from whatever follows.
-fn cueCount(img: []const u8) u32 {
-    const cue = findCueChunk(img) orelse return 0;
+/// The number of cue points `cue` really holds: its own count field, capped
+/// by the records that fit in the chunk. A file may claim more markers than
+/// it stores, and the bytes past the last record belong to the chunks after
+/// it, so counting the claim would hand out markers assembled from whatever
+/// follows. `cue` comes from findCueChunk, so its length holds the count field.
+fn cueCountOf(img: []const u8, cue: ChunkRange) u32 {
     const declared = std.mem.readInt(u32, img[cue.off..][0..4], .little);
     return @min(declared, (cue.len - 4) / 24);
 }
 
-fn wavCueAt(img: []const u8, n: usize) ?WavCue {
-    const cue = findCueChunk(img) orelse return null;
-    if (n >= cueCount(img)) return null;
+fn cueCount(img: []const u8) u32 {
+    const cue = findCueChunk(img) orelse return 0;
+    return cueCountOf(img, cue);
+}
+
+/// Cue point `n` of an already-located `cue` chunk holding `count` points.
+/// Passing both in keeps a per-marker scan from re-walking the chunk list and
+/// re-deriving the count for every index; both are invariant over the image.
+fn wavCueAt(img: []const u8, cue: ChunkRange, count: u32, n: usize) ?WavCue {
+    if (n >= count) return null;
     // Saturating so a huge file-supplied count cannot wrap the record offset
     // past the bounds check (usize is u32 on the shipped x86 build).
     const rec = cue.off +| 4 +| n *| 24; // each cue point is 24 bytes
@@ -219,8 +226,9 @@ pub fn AIL_WAV_marker_by_index(wav_image: ?*const anyopaque, n: i32, name: ?*?[*
     const p: [*]const u8 = @ptrCast(raw);
     const len = wavImageLen(p) orelse return -1;
     const img = p[0..len];
-    const c = wavCueAt(img, @intCast(n)) orelse return -1;
-    if (name) |np| np.* = cueLabel(img, c.id);
+    const cue = findCueChunk(img) orelse return -1;
+    const c = wavCueAt(img, cue, cueCountOf(img, cue), @intCast(n)) orelse return -1;
+    if (name) |np| np.* = if (findChunk(img, "LIST")) |list| cueLabel(img, list, c.id) else null;
     return @intCast(@min(c.offset, std.math.maxInt(i32)));
 }
 
@@ -231,13 +239,19 @@ pub fn AIL_WAV_marker_by_name(wav_image: ?*const anyopaque, name: ?[*:0]const u8
     const p: [*]const u8 = @ptrCast(raw);
     const len = wavImageLen(p) orelse return -1;
     const img = p[0..len];
-    const count = cueCount(img);
+    const cue = findCueChunk(img) orelse return -1;
+    const count = cueCountOf(img, cue);
     if (count == 0) return -1;
+    // The cue chunk, its count, and the LIST chunk are fixed for this image:
+    // locate each once instead of re-walking the chunk list per marker (and
+    // per label lookup, which re-found LIST again).
+    const list = findChunk(img, "LIST");
     var i: usize = 0;
     while (i < count) : (i += 1) {
-        const c = wavCueAt(img, i) orelse break;
-        if (cueLabel(img, c.id)) |lbl| {
-            if (std.mem.eql(u8, std.mem.span(lbl), want_s)) return @intCast(@min(c.offset, std.math.maxInt(i32)));
+        const c = wavCueAt(img, cue, count, i) orelse break;
+        const lbl = if (list) |l| cueLabel(img, l, c.id) else null;
+        if (lbl) |label| {
+            if (std.mem.eql(u8, std.mem.span(label), want_s)) return @intCast(@min(c.offset, std.math.maxInt(i32)));
         }
     }
     return -1;

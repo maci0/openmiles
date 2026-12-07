@@ -49,8 +49,8 @@ pub const Filter = struct {
     }
 
     fn initLpfNode(self: *Filter) !void {
-        const sample_rate = ma.ma_engine_get_sample_rate(&self.driver.engine);
-        const channels = ma.ma_engine_get_channels(&self.driver.engine);
+        const sample_rate = self.driver.engine_sample_rate;
+        const channels = self.driver.engine_channels;
         // "Fully open" is the device's Nyquist, not a fixed 22050 Hz: MSS's
         // normalized 1.0 maps to cutoff * Nyquist (Sample.setLowPassNormalized),
         // so the untouched filter has to sit at the driver's Nyquist to make a
@@ -167,7 +167,7 @@ pub const Filter = struct {
         // clipped every cutoff above 0.919 on a 48 kHz (or higher) driver.
         // A zero or negative rate (uninitialized engine) falls back to that same
         // 22.05 kHz so the clamp still has a finite bound.
-        const engine_rate = ma.ma_engine_get_sample_rate(&self.driver.engine);
+        const engine_rate = self.driver.engine_sample_rate;
         const nyquist: f64 = if (engine_rate > 0)
             @as(f64, @floatFromInt(engine_rate)) / 2.0
         else
@@ -190,8 +190,8 @@ pub const Filter = struct {
     /// there is no node yet to take it.
     fn reinitLpf(self: *Filter) ?ma.ma_result {
         if (!self.lpf_initialized) return null;
-        const engine_rate = ma.ma_engine_get_sample_rate(&self.driver.engine);
-        const channels = ma.ma_engine_get_channels(&self.driver.engine);
+        const engine_rate = self.driver.engine_sample_rate;
+        const channels = self.driver.engine_channels;
         const config = ma.ma_lpf_config_init(
             ma.ma_format_f32,
             channels,
@@ -211,8 +211,8 @@ pub const Filter = struct {
     /// config, or when there is no node yet to take it.
     fn rebuildLpfNode(self: *Filter) ?ma.ma_result {
         if (!self.lpf_initialized) return null;
-        const engine_rate = ma.ma_engine_get_sample_rate(&self.driver.engine);
-        const channels = ma.ma_engine_get_channels(&self.driver.engine);
+        const engine_rate = self.driver.engine_sample_rate;
+        const channels = self.driver.engine_channels;
         ma.ma_lpf_node_uninit(&self.lpf_node, null);
         self.lpf_initialized = false;
         const config = ma.ma_lpf_node_config_init(channels, engine_rate, self.cutoff_frequency, self.order);

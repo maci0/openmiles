@@ -696,6 +696,12 @@ pub const DigitalDriver = struct {
     // walks the node graph (bus count check + bus lookup) per call, and
     // mixDispatch ran it per mixed block on the audio thread.
     engine_channels: u32 = 2,
+    // Engine sample rate captured at the same moment, for the same reason:
+    // ma_engine_get_sample_rate is a pointer chase through the device with a
+    // fallback recompute, and the per-call readers (getSampleRate,
+    // setVolumePanF's channel test, reverb's node rebuild, low-pass) ran it
+    // on every call. The engine's rate is fixed at init, never changed.
+    engine_sample_rate: u32 = 44100,
     samples_3d: std.ArrayListUnmanaged(*Sample3D) = .empty,
     // Monotonic reading (ns) of the last AIL_serve, so the sources that asked
     // for automatic 3D dead reckoning advance by the time the frame took. ns,
@@ -789,6 +795,7 @@ pub const DigitalDriver = struct {
         // Seed from the config so a block mixed during init already reads
         // the right count; refreshed from the live engine below.
         self.engine_channels = config.channels;
+        self.engine_sample_rate = config.sampleRate;
         const result = ma.ma_engine_init(&config, &self.engine);
         if (result != ma.MA_SUCCESS) {
             log("ma_engine_init failed: {d} ({s})\n", .{ result, root.maResultDescription(result) });
@@ -808,9 +815,12 @@ pub const DigitalDriver = struct {
         } else {
             log("ma_engine_init success. (No Device)\n", .{});
         }
-        // Cache the fixed engine channel count for the audio-thread hook:
-        // set once here, read per block, never recomputed.
+        // Cache the fixed engine channel count and rate for the audio-thread
+        // hook and the getters: set once here, read per block/call, never
+        // recomputed. get_sample_rate falls back to the device rate when the
+        // engine has none, so reading the live engine keeps that fallback.
         self.engine_channels = ma.ma_engine_get_channels(&self.engine);
+        self.engine_sample_rate = ma.ma_engine_get_sample_rate(&self.engine);
 
         // MSS computes Doppler with SPEED_OF_SOUND = 0.355 m/ms (wavefile.cpp),
         // comparing it directly to the raw game-supplied velocities (distance_
@@ -1118,11 +1128,11 @@ pub const DigitalDriver = struct {
     }
 
     pub fn getSampleRate(self: *DigitalDriver) u32 {
-        return ma.ma_engine_get_sample_rate(&self.engine);
+        return self.engine_sample_rate;
     }
 
     pub fn getChannels(self: *DigitalDriver) u32 {
-        return ma.ma_engine_get_channels(&self.engine);
+        return self.engine_channels;
     }
 };
 
@@ -2119,7 +2129,7 @@ pub const Sample = struct {
         const lr_right: f32 = if (p == 0.5) 0.812252196 else std.math.pow(f32, p, 0.3);
         // SDK: a 4+ channel output applies an extra 0.812252196 front/back balance
         // factor to the front L/R gains (wavefile.cpp); a stereo output does not.
-        const fb: f32 = if (ma.ma_engine_get_channels(&self.driver.engine) >= 4) 0.812252196 else 1.0;
+        const fb: f32 = if (self.driver.engine_channels >= 4) 0.812252196 else 1.0;
         // Reproduce gain*lr_left / gain*lr_right through miniaudio's balance panner
         // (out_left = vol*(pan<=0?1:1-pan), out_right = vol*(pan>=0?1:1+pan)).
         const vol = gain * @max(lr_left, lr_right) * fb;
@@ -2223,8 +2233,8 @@ pub const Sample = struct {
         }
         if (!self.is_initialized) return;
 
-        const sample_rate = ma.ma_engine_get_sample_rate(&self.driver.engine);
-        const channels = ma.ma_engine_get_channels(&self.driver.engine);
+        const sample_rate = self.driver.engine_sample_rate;
+        const channels = self.driver.engine_channels;
         // Clamp the reflection delay to a sane span (<=1s) so huge/Inf inputs
         // can't overflow the @intFromFloat conversion or exceed the delay node.
         const max_delay: u64 = @as(u64, sample_rate);
@@ -2354,7 +2364,7 @@ pub const Sample = struct {
 
     fn nativeRate(self: *const Sample) f32 {
         if (self.decoder) |d| return @floatFromInt(d.outputSampleRate);
-        return @floatFromInt(ma.ma_engine_get_sample_rate(&self.driver.engine));
+        return @floatFromInt(self.driver.engine_sample_rate);
     }
 
     /// Effective pitch = (playback_rate / native) * playback_rate_factor, matching
@@ -2390,7 +2400,7 @@ pub const Sample = struct {
         const eff: f32 = if (!(norm >= 0.0) or norm >= 0.999) 1.0 else norm;
         self.low_pass_cutoff_norm = eff;
         const f = self.attached_filter orelse return;
-        const rate = ma.ma_engine_get_sample_rate(&self.driver.engine);
+        const rate = self.driver.engine_sample_rate;
         const nyquist = @as(f64, @floatFromInt(rate)) / 2.0;
         f.setCutoff(@as(f64, eff) * nyquist);
     }
