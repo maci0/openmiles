@@ -53,6 +53,8 @@ No disclosure deadline or embargo policy is defined by this project yet.
   destination length in the ABI).
 - Anything reachable from `AIL_startup`'s scan of the game directory for
   plugin files.
+- `RIB_load_static_provider_library`, which invokes a caller-supplied `RIB_Main`
+  function pointer as plugin code with no path gate (see threat 3a in the model).
 - `RIB_load_provider_library`, which loads a caller-named path as plugin code.
   It is gated like a scan (`isSafeProviderLibraryPath`): an anchored path with
   a `.asi`/`.m3d`/`.flt` basename, no `..`, NTFS stream, DOS device name, or
@@ -65,8 +67,10 @@ No disclosure deadline or embargo policy is defined by this project yet.
   `AIL_set_redist_directory`. That directory is not restricted to the game
   directory, so it is in scope wherever the game is pointed.
 - A path traversal or an unexpected overwrite reached through `AIL_WAV_file_write`
-  or `AIL_file_write`, which take a caller-named path and create or truncate it
-  with no validation. The report is still worth sending, since the module is the
+  or `AIL_file_write`, which take a caller-named path and create or truncate it.
+  Oversized lengths and names containing `..` are refused, but an absolute or
+  otherwise caller-chosen path without `..` still truncates, with no extension
+  check. The report is still worth sending, since the module is the
   write primitive, but the caller chooses the path.
 - A substituted, stale, or unattested release archive, or a tagged-release
   build that publishes before attesting. Tagged releases are attested before
