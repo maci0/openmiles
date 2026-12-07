@@ -73,6 +73,7 @@ behaviour, not linkability.
 | `AIL_file_type` | 🟢 Implemented | |
 | `AIL_file_write` | 🟢 Implemented | |
 | `AIL_set_file_callbacks` | 🟢 Implemented | |
+| `AIL_file_callbacks` | 🟢 Implemented | v9 spelling of `AIL_set_file_callbacks`; same (open, close, seek, read) VFS install |
 | `AIL_set_file_async_callbacks` | 🟢 Implemented | |
 | `AIL_startup` | 🟢 Implemented | Registers built-in ASI codec provider |
 | `AIL_shutdown` | 🟢 Implemented | Tears down digital and MIDI drivers |
@@ -351,6 +352,8 @@ behaviour, not linkability.
 |----------|--------|-------|
 | `AIL_enumerate_filter_attributes` | 🟢 Implemented | Enumerates Cutoff and Order attributes |
 | `AIL_enumerate_filter_sample_attributes` | 🟢 Implemented | Enumerates Cutoff and Order attributes |
+| `AIL_enumerate_filter_properties` | 🟢 Implemented | v7+ spelling of `AIL_enumerate_filter_attributes`; same Cutoff/Order walk |
+| `AIL_enumerate_filter_sample_properties` | 🟢 Implemented | v7+ spelling of `AIL_enumerate_filter_sample_attributes` via the sample's attached filter |
 | `AIL_filter_sample_attribute` | 🟢 Implemented | Reads Cutoff/Order from sample's attached filter |
 | `AIL_filter_stream_attribute` | 🟢 Implemented | Reads Cutoff/Order from stream's attached filter |
 | `AIL_set_filter_preference` | 🟢 Implemented | Sets Cutoff/Order on filter handle |

@@ -93,11 +93,16 @@ pub fn AIL_configure_logging(filename: ?*anyopaque, cb: ?*anyopaque, level: i32)
     g_trace_cb = cb;
     return old;
 }
-pub fn AIL_file_callbacks(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a3: ?*anyopaque) callconv(.winapi) void {
-    _ = a0;
-    _ = a1;
-    _ = a2;
-    _ = a3;
+pub fn AIL_file_callbacks(open_fn: ?*anyopaque, close_fn: ?*anyopaque, seek_fn: ?*anyopaque, read_fn: ?*anyopaque) callconv(.winapi) void {
+    // v9 spelling of AIL_set_file_callbacks (6.1+): same (open, close, seek,
+    // read) order, same shared VFS state — a v9 game installing its VFS here
+    // must route later AIL_file_read / load paths through it, not disk.
+    openmiles.setFileCallbacks(
+        if (open_fn) |f| @ptrCast(f) else null,
+        if (close_fn) |f| @ptrCast(f) else null,
+        if (seek_fn) |f| @ptrCast(f) else null,
+        if (read_fn) |f| @ptrCast(f) else null,
+    );
 }
 // Tracking macro target for AIL_file_read(filename, dest): reads the whole file
 // into `dest` (or a fresh AIL_mem_free_lock buffer if dest is null). caller/line

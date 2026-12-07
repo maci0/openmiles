@@ -278,17 +278,22 @@ pub fn AIL_enumerate_events(bank: ?*anyopaque, next: ?*anyopaque, list: ?*anyopa
     _ = list;
     return enumerateAssets(bank, next, name, .events);
 }
-pub fn AIL_enumerate_filter_properties(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
-    _ = a2;
-    return 0;
+pub fn AIL_enumerate_filter_properties(filter: ?*anyopaque, next: ?*anyopaque, name: ?*anyopaque) callconv(.winapi) i32 {
+    // v7+ spelling of AIL_enumerate_filter_attributes (6.x): same Cutoff/Order
+    // walk over the opened filter, same MSSENUM terminal-clear contract.
+    const api_filter = @import("filter.zig");
+    const f = filter orelse return 0;
+    const n = next orelse return 0;
+    const nm = name orelse return 0;
+    return api_filter.AIL_enumerate_filter_attributes(f, @ptrCast(@alignCast(n)), @ptrCast(@alignCast(nm)));
 }
-pub fn AIL_enumerate_filter_sample_properties(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
-    _ = a2;
-    return 0;
+pub fn AIL_enumerate_filter_sample_properties(sample: ?*anyopaque, next: ?*anyopaque, name: ?*anyopaque) callconv(.winapi) i32 {
+    // v7+ spelling of AIL_enumerate_filter_sample_attributes (6.x).
+    const api_filter = @import("filter.zig");
+    const s = sample orelse return 0;
+    const n = next orelse return 0;
+    const nm = name orelse return 0;
+    return api_filter.AIL_enumerate_filter_sample_attributes(@ptrCast(s), @ptrCast(@alignCast(n)), @ptrCast(@alignCast(nm)));
 }
 pub fn AIL_enumerate_output_filter_driver_properties(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque) callconv(.winapi) i32 {
     _ = a0;
