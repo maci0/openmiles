@@ -125,11 +125,15 @@ const OpenmilesModule = struct {
 //
 // -D_FORTIFY_SOURCE=2 turns the libc headers' checked variants on
 // (a bounds-known memcpy/strcpy becomes a call that traps instead of
-// overrunning). It needs optimization to do anything, so a Debug compile
-// is unaffected and a ReleaseFast one gets the checks; musl and the
-// Windows headers accept the macro and simply have no checked variants
-// to enable. `zig build test`'s C compiles pass it too, which is why the
-// error set is the same in Debug even though only Release* checks fire.
+// overrunning). It needs optimization to do anything, so it is only
+// passed to non-Debug compiles (cFlagsFor below): at -O0 it does
+// nothing on musl or Windows, but glibc's features.h emits a
+// `#warning _FORTIFY_SOURCE requires compiling with optimization`,
+// which -Werror turns into a total failure of every C translation
+// unit on a glibc target — so an explicit `-Dtarget=x86_64-linux-gnu`
+// Debug build broke while the musl test target masked it.
+// `zig build test`'s C compiles pass it too on non-Debug builds, which
+// is why the error set is otherwise the same in Debug.
 //
 // Four of them need a counter-flag, each for vendored code, never ours:
 // -Wno-c11-extensions because tml.h declares an anonymous union, and
@@ -161,9 +165,18 @@ const c_flags = [_][]const u8{
     "-Wbool-conversion",           "-Wdocumentation",             "-Wparentheses",         "-Wsign-compare",
     "-Wunreachable-code",          "-Wthread-safety",             "-Wnarrowing",           "-Wint-conversion",
     "-Wfloat-overflow-conversion", "-Wconditional-uninitialized", "-Wenum-compare-switch", "-Winfinite-recursion",
-    "-Wover-aligned",              "-D_FORTIFY_SOURCE=2",
+    "-Wover-aligned",
 };
 const c_flags_tsf = c_flags ++ [_][]const u8{"-Wno-null-pointer-subtraction"};
+const c_flags_fortify = c_flags ++ [_][]const u8{"-D_FORTIFY_SOURCE=2"};
+const c_flags_tsf_fortify = c_flags_fortify ++ [_][]const u8{"-Wno-null-pointer-subtraction"};
+
+/// The C flag set for one compile: the fortified variant outside
+/// Debug, the plain set in Debug (see the _FORTIFY_SOURCE note above).
+fn cFlagsFor(optimize: std.lang.Optimize, tsf: bool) []const []const u8 {
+    if (optimize == .debug) return if (tsf) &c_flags_tsf else &c_flags;
+    return if (tsf) &c_flags_tsf_fortify else &c_flags_fortify;
+}
 
 /// Whether an artifact built at `optimize` gets stack canaries.
 ///
@@ -221,7 +234,7 @@ fn addOpenmilesModule(
         }),
     });
     ci.root_module.addIncludePath(b.path("deps"));
-    ci.root_module.addCSourceFile(.{ .file = b.path("src/bindings/c_impl.c"), .flags = &c_flags_tsf });
+    ci.root_module.addCSourceFile(.{ .file = b.path("src/bindings/c_impl.c"), .flags = cFlagsFor(optimize, true) });
 
     return .{ .mod = m, .c_impl = ci, .ma = ma, .tsf = tsf };
 }
@@ -416,6 +429,13 @@ pub fn build(b: *std.Build) void {
             .target = target,
             .optimize = build_optimize,
             .link_libc = true,
+            // c_impl is linked into the shared libmss32/mss32.dll: on ELF
+            // targets a non-PIC object fails the link outright
+            // (`R_X86_64_64 cannot be used against local symbol; recompile
+            // with -fPIC`), which broke every explicit musl/glibc .so
+            // build while the Windows PE link tolerated it. PIC is a
+            // no-op for the PE image, so set it unconditionally.
+            .pic = true,
             .sanitize_c = sanitize_c,
             .stack_protector = stackCanariesFor(build_optimize),
         }),
@@ -423,7 +443,7 @@ pub fn build(b: *std.Build) void {
     c_impl.root_module.addIncludePath(b.path("deps"));
     c_impl.root_module.addCSourceFile(.{
         .file = b.path("src/bindings/c_impl.c"),
-        .flags = &c_flags_tsf,
+        .flags = cFlagsFor(build_optimize, true),
     });
 
     lib.root_module.addObject(c_impl);
@@ -487,7 +507,7 @@ pub fn build(b: *std.Build) void {
     engine_c_impl.root_module.addIncludePath(b.path("deps"));
     engine_c_impl.root_module.addCSourceFile(.{
         .file = b.path("src/bindings/c_impl.c"),
-        .flags = &c_flags_tsf,
+        .flags = cFlagsFor(build_optimize, true),
     });
     const engine_tests = b.addTest(.{
         .filters = test_filters,
@@ -539,7 +559,7 @@ pub fn build(b: *std.Build) void {
         });
         obj.root_module.addCSourceFile(.{
             .file = b.path(t.source),
-            .flags = &c_flags,
+            .flags = cFlagsFor(build_optimize, false),
         });
         obj.root_module.addIncludePath(b.path("src"));
 
@@ -578,7 +598,7 @@ pub fn build(b: *std.Build) void {
     });
     mock_asi.root_module.addCSourceFile(.{
         .file = b.path("tests/mock_asi.c"),
-        .flags = &c_flags,
+        .flags = cFlagsFor(build_optimize, false),
     });
     // Install as mock.asi (renamed via dest_sub_path): plugin discovery only
     // considers *.asi/*.m3d/*.flt names (isPluginExtension), so the platform
