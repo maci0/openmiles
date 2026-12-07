@@ -623,9 +623,11 @@ HPROVIDER   MSS_CALLBACK RIB_find_files_provider(char const* name, char const* p
  * v7+, and through AIL_filter_attribute below in 6.x; the
  * AIL_set_sample_filter / AIL_set_filter_attribute spellings were never
  * exported by any Miles release. In this build the v7+ AIL_filter_property
- * export is a stub that returns 0, and no *_property filter names are
- * declared below, so v7+ has no exported Cutoff/Order control for the
- * built-in filter; the unified AIL_set_sample_low_pass_cut_off (v6.5+)
+ * export drives the same clamped Cutoff/Order set on the filter opened
+ * for the given provider (RIB_NOERR, or RIB_NOT_FOUND for an unknown
+ * property or a provider with no opened filter), even though no
+ * *_property filter names are declared below; the unified
+ * AIL_set_sample_low_pass_cut_off (v6.5+)
  * stores the normalized cutoff and forwards it only when a filter is
  * attached. */
 #if MSS_AT_LEAST(60)

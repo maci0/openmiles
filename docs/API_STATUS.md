@@ -515,7 +515,7 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
   `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` loader on Windows, delegating to
   `std.DynLib` on other targets. Plugin/addon loading is functional again.
 - Windows (`x86-windows` ReleaseFast) and native `libmss32.so` both build clean.
-  The native test suite runs 595 declared unit tests (6 skipped in the default native build; `make check-tests-collected` asserts every declared test ran) plus a multi-seed fuzz harness that
+  The native test suite runs 599 declared unit tests (6 skipped in the default native build on this host; `make check-tests-collected` asserts every declared test ran) plus a multi-seed fuzz harness that
   invokes every exported function with adversarial inputs; all pass. On a glibc
   host, plain `zig build test` is enough: build.zig automatically retargets the
   native test executables to musl (same architecture, host CPU) to avoid a
