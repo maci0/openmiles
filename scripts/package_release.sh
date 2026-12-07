@@ -343,6 +343,58 @@ require_i386_pe() {
     return 1
   fi
   chars=$((16#${chars_hex:2:2} * 256 + 16#${chars_hex:0:2}))
+  # The CodeView/PDB pointer .strip removes lives in the Debug Directory
+  # (data-directory entry 6, at optional-header offset 96 + 6*8 = 144 for
+  # PE32). Zig/LLD still emit entry 6 for a stripped image, pointing at a
+  # .buildid section whose 28-byte record is all zeros apart from the
+  # content-hash timestamp: there is no CodeView record (type 2) and no PDB
+  # path in it, which is what .strip exists to guarantee. So assert the
+  # property that matters -- no non-zero entry, and no CodeView type -- by
+  # reading the directory record itself rather than demanding the entry be
+  # zero, which the shipped DLL never satisfies.
+  dbg_rva_hex=$(od -An -tx1 -j $((off + 24 + 144)) -N4 "$f" 2>/dev/null | tr -d ' \n')
+  dbg_sz_hex=$(od -An -tx1 -j $((off + 24 + 148)) -N4 "$f" 2>/dev/null | tr -d ' \n')
+  dbg_rva=$((16#${dbg_rva_hex:6:2} * 16777216 + 16#${dbg_rva_hex:4:2} * 65536 + 16#${dbg_rva_hex:2:2} * 256 + 16#${dbg_rva_hex:0:2}))
+  dbg_sz=$((16#${dbg_sz_hex:6:2} * 16777216 + 16#${dbg_sz_hex:4:2} * 65536 + 16#${dbg_sz_hex:2:2} * 256 + 16#${dbg_sz_hex:0:2}))
+  if [ "$dbg_sz" -ne 0 ]; then
+    if [ "$dbg_sz" -lt 28 ] || [ $((dbg_rva + dbg_sz)) -le "$dbg_rva" ]; then
+      echo "error: $f has a malformed Debug Directory (RVA $dbg_rva size $dbg_sz)" >&2
+      return 1
+    fi
+    # Section table follows the optional header; map the directory RVA
+    # through it to the record on disk (IMAGE_DEBUG_TYPE_CODEVIEW = 2,
+    # the second u32 field of the 28-byte IMAGE_DEBUG_DIRECTORY).
+    nsec_hex=$(od -An -tx1 -j $((off + 6)) -N2 "$f" 2>/dev/null | tr -d ' \n')
+    optsz_hex=$(od -An -tx1 -j $((off + 20)) -N2 "$f" 2>/dev/null | tr -d ' \n')
+    nsec=$((16#${nsec_hex:2:2} * 256 + 16#${nsec_hex:0:2}))
+    optsz=$((16#${optsz_hex:2:2} * 256 + 16#${optsz_hex:0:2}))
+    dbg_off=-1
+    i=0
+    while [ "$i" -lt "$nsec" ]; do
+      sbase=$((off + 24 + optsz + i * 40))
+      va_hex=$(od -An -tx1 -j $((sbase + 12)) -N4 "$f" 2>/dev/null | tr -d ' \n')
+      vs_hex=$(od -An -tx1 -j $((sbase + 8)) -N4 "$f" 2>/dev/null | tr -d ' \n')
+      rp_hex=$(od -An -tx1 -j $((sbase + 20)) -N4 "$f" 2>/dev/null | tr -d ' \n')
+      va=$((16#${va_hex:6:2} * 16777216 + 16#${va_hex:4:2} * 65536 + 16#${va_hex:2:2} * 256 + 16#${va_hex:0:2}))
+      vs=$((16#${vs_hex:6:2} * 16777216 + 16#${vs_hex:4:2} * 65536 + 16#${vs_hex:2:2} * 256 + 16#${vs_hex:0:2}))
+      rp=$((16#${rp_hex:6:2} * 16777216 + 16#${rp_hex:4:2} * 65536 + 16#${rp_hex:2:2} * 256 + 16#${rp_hex:0:2}))
+      if [ "$dbg_rva" -ge "$va" ] && [ "$dbg_rva" -lt $((va + vs)) ]; then
+        dbg_off=$((rp + dbg_rva - va))
+        break
+      fi
+      i=$((i + 1))
+    done
+    if [ "$dbg_off" -lt 0 ]; then
+      echo "error: $f Debug Directory RVA $dbg_rva maps to no section" >&2
+      return 1
+    fi
+    typ_hex=$(od -An -tx1 -j $((dbg_off + 12)) -N4 "$f" 2>/dev/null | tr -d ' \n')
+    typ=$((16#${typ_hex:6:2} * 16777216 + 16#${typ_hex:4:2} * 65536 + 16#${typ_hex:2:2} * 256 + 16#${typ_hex:0:2}))
+    if [ "$typ" -eq 2 ]; then
+      echo "error: $f is not stripped (Debug Directory carries a CodeView record)" >&2
+      return 1
+    fi
+  fi
   for bit in 64 256; do   # DYNAMIC_BASE, NX_COMPAT
     if [ $((chars & bit)) -eq 0 ]; then
       printf 'error: %s DllCharacteristics %#06x is missing bit %#x (DYNAMIC_BASE/NX_COMPAT)\n' "$f" "$chars" "$bit" >&2

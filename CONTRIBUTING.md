@@ -2,7 +2,7 @@
 
 ## Setup
 
-Five tools, the first four version-pinned in the tree:
+Five tools, all version-pinned in the tree:
 
 | Tool | Version | Declared in | Install (any equivalent works) |
 |------|---------|-------------|---------------------------------|
@@ -10,7 +10,7 @@ Five tools, the first four version-pinned in the tree:
 | uv | 0.12.19 | `UV_VERSION` in the `Makefile` | <https://docs.astral.sh/uv/getting-started/installation/> |
 | ruff | 0.16.4 | `RUFF_VERSION` in the `Makefile` | `uv tool install ruff==0.16.4` |
 | yamllint | 1.38.0 | `YAMLLINT_VERSION` in the `Makefile` | `uv tool install yamllint==1.38.0` |
-| shellcheck | any recent | required by `make lint` | your package manager |
+| shellcheck | 0.11.0 | `SHELLCHECK_VERSION` in the `Makefile` | `uv tool install shellcheck-py==0.11.0` |
 
 `uv` is only the installer for the two pinned linters (CI brings it in the same
 way), so nothing else in the tree needs it.

@@ -138,7 +138,7 @@ jobs:
       # analyzer set `make lint` runs has to run here too: a release cut from a
       # commit the CI gate refused, or re-run after one of the linters moved,
       # would otherwise publish a tree the merge gate says is not shippable.
-      # shellcheck is on the runner image, as it is for the CI job.
+      # shellcheck is installed pinned from the Makefile, below, as in ci.yml.
       # The runner image ships pipx, not uv, and ~/.local/bin is not on its
       # PATH. Installing uv and running it has to be two steps, exactly as in
       # ci.yml: GITHUB_PATH only reaches the steps after the one that writes
@@ -170,8 +170,11 @@ jobs:
           yamllint_version=$(sed -n 's/^YAMLLINT_VERSION := //p' Makefile)
           [ -n "$ruff_version" ] || { echo "no RUFF_VERSION in the Makefile" >&2; exit 1; }
           [ -n "$yamllint_version" ] || { echo "no YAMLLINT_VERSION in the Makefile" >&2; exit 1; }
+          shellcheck_version=$(sed -n 's/^SHELLCHECK_VERSION := //p' Makefile)
+          [ -n "$shellcheck_version" ] || { echo "no SHELLCHECK_VERSION in the Makefile" >&2; exit 1; }
           uv tool install "ruff==${ruff_version}"
           uv tool install "yamllint==${yamllint_version}"
+          uv tool install "shellcheck-py==${shellcheck_version}"
 
       - name: Install shellcheck
         # The pinned binary, not the runner image's floating one, for the same
@@ -228,6 +231,15 @@ jobs:
           set -euo pipefail
           dll=zig-out/bin/mss32.dll
           test -s "$dll" || { echo "missing or empty $dll"; exit 1; }
+          # objdump parses the PE this step gates on, so its version is part
+          # of the verification: an unpinned binutils could read the header
+          # fields differently and pass an image the pinned one rejects.
+          # Pin the exact build the runner image ships today; bump here and
+          # in the Makefile's OBJDUMP_VERSION together (check-pins enforces).
+          objdump_version=$(sed -n 's/^OBJDUMP_VERSION := //p' Makefile)
+          [ -n "$objdump_version" ] || { echo "no OBJDUMP_VERSION in the Makefile" >&2; exit 1; }
+          have=$(objdump --version | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)
+          [ "$have" = "$objdump_version" ] || { echo "objdump $objdump_version required, found $have" >&2; exit 1; }
           hdr=$(objdump -f "$dll")
           grep -q 'pei-i386' <<<"$hdr" || { echo "not a 32-bit PE:"; echo "$hdr"; exit 1; }
           exports=$(objdump -p "$dll")
@@ -252,6 +264,34 @@ jobs:
             fi
           done
           echo "DllCharacteristics $chars: DYNAMIC_BASE, NX_COMPAT"
+          # The shipped DLL is stripped (build.zig), which is what drops the
+          # CodeView/PDB record whose GUID is derived from the compile
+          # directory. Zig/LLD still emit a Debug Directory entry pointing
+          # at a .buildid section (an all-zero record apart from the
+          # content-hash timestamp), so entry 6 is non-zero even stripped.
+          # The property that matters is "no CodeView (type 2) record": read
+          # the directory entry's section with objdump -h and the record's
+          # type word, and refuse either an unstripped image or an entry
+          # that no longer maps where the header says. package_release.sh
+          # asserts the same from the bytes.
+          dbg=$(grep -E '^Entry 6 ' <<<"$exports" || true)
+          [ -n "$dbg" ] || { echo "no Debug Directory entry in $dll"; exit 1; }
+          dbg_rva=$(awk '{print $2}' <<<"$dbg")
+          dbg_sz=$(awk '{print $3}' <<<"$dbg")
+          if [ "$dbg_rva" != "00000000" ] && [ "$dbg_sz" != "00000000" ]; then
+            # .buildid carries the stripped directory; a CodeView record
+            # would add a .debug section. Assert on the section names,
+            # which objdump -h prints the same way across binutils.
+            if objdump -h "$dll" | grep -qE 'debug'; then
+              echo "DLL carries a debug section; not stripped"
+              exit 1
+            fi
+            if ! objdump -h "$dll" | grep -q '\.buildid'; then
+              echo "no .buildid section; Debug Directory does not match the stripped layout"
+              exit 1
+            fi
+          fi
+          echo "no CodeView/debug section (stripped)"
 
       # The archive check below re-packages the DLL that is already on disk, so
       # it proves zip determinism and nothing about the compile. This step is

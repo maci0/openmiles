@@ -67,7 +67,7 @@ RUFF_TOML = ROOT / "ruff.toml"
 # Makefile variables that name a tool version. Each is a literal here and
 # nowhere else: both workflows that install these tools read them out of the
 # Makefile, and this script is what holds them to that.
-PINS = ("UV_VERSION", "RUFF_VERSION", "YAMLLINT_VERSION", "SHELLCHECK_VERSION")
+PINS = ("UV_VERSION", "RUFF_VERSION", "YAMLLINT_VERSION", "SHELLCHECK_VERSION", "OBJDUMP_VERSION")
 
 # The workflows that install the pinned linters, each of which has to take every
 # pin out of the Makefile rather than repeating it. A literal in either is a
@@ -75,7 +75,7 @@ PINS = ("UV_VERSION", "RUFF_VERSION", "YAMLLINT_VERSION", "SHELLCHECK_VERSION")
 # that cuts a release from a tag with no merge gate in front of it, can then
 # differ from the tree's, and the drift is invisible in the way that matters
 # (CI installs the old tool, the old tool is happy with the old tree).
-DERIVED_PINS = ((CI_YML, PINS), (RELEASE_YML, PINS))
+DERIVED_PINS = ((CI_YML, PINS[:-1]), (RELEASE_YML, PINS))
 
 # Workflows that build the tree, so each has to take its zig from build.zig.zon
 # rather than repeating it.
@@ -334,14 +334,17 @@ def main():
 
     if problems:
         print(f"{len(problems)} toolchain pin(s) disagree: {', '.join(problems)}")
-        print("build.zig.zon pins zig; the Makefile literals pin uv, ruff, and yamllint.")
+        print(
+            "build.zig.zon pins zig; the Makefile literals pin uv, ruff, "
+            "yamllint, shellcheck, and objdump."
+        )
         print("ruff.toml pins the Python floor; run the gates on an interpreter that meets it.")
         return 1
 
     print(
         f"toolchain pins agree: zig {zig}, uv {pins['UV_VERSION']}, "
         f"ruff {pins['RUFF_VERSION']}, yamllint {pins['YAMLLINT_VERSION']}, "
-        f"shellcheck {pins['SHELLCHECK_VERSION']}"
+        f"shellcheck {pins['SHELLCHECK_VERSION']}, objdump {pins['OBJDUMP_VERSION']}"
     )
     return 0
 

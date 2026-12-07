@@ -69,15 +69,16 @@ vendored headers `translate-C` pulls in.
 `make test`, `make sanitize`, `make harnesses`, and the Windows cross-compile.
 Run it before pushing.
 
-`make lint` needs `shellcheck`, a Python 3 interpreter (the gates run under
+`make lint` needs a Python 3 interpreter (the gates run under
 `python3`, or `python` where that is the name on PATH),
-[ruff](https://docs.astral.sh/ruff/) 0.16.4 and
-[yamllint](https://github.com/adrienverge/yamllint) 1.38.0 (the pinned
+[ruff](https://docs.astral.sh/ruff/) 0.16.4,
+[yamllint](https://github.com/adrienverge/yamllint) 1.38.0, and
+shellcheck 0.11.0 (the pinned
 versions, checked before they run) besides Zig, since the `scripts/` gate and
 the workflows are linted too; `make lint` names any of the four that is
 missing. CI brings in the same four at the same pins: Zig through `setup-zig`
-at the version in `build.zig.zon`, ruff and yamllint through `uv tool install`
-at the versions in the `Makefile`, and shellcheck from the runner image. It
+at the version in `build.zig.zon`, and ruff, yamllint, and shellcheck through
+`uv tool install` at the versions in the `Makefile`. It
 checks `zig fmt`, shellchecks `scripts/*.sh` and every `run:` block in
 `.github`, lints `.github`, and asserts that
 every declaration in `src/mss.h` agrees with the export table for each

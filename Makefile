@@ -175,8 +175,15 @@ UV_VERSION := 0.12.19
 # check-host-tools refuses any other version, and both workflows install it.
 SHELLCHECK_VERSION := 0.9.0
 
+# objdump (binutils) is the PE reader the release smoke step gates the shipped
+# DLL on. It was the last verification tool taken from the runner image
+# unpinned: a binutils bump that changed header parsing would silently change
+# what "32-bit PE with DYNAMIC_BASE/NX_COMPAT" means on release day. Pinned
+# here; release.yml asserts it before it reads the DLL.
+OBJDUMP_VERSION := 2.42
+
 # The Zig pin lives in build.zig.zon and the ruff, yamllint, and uv pins here;
-# ci.yml and release.yml read all four from here rather than repeating them,
+# ci.yml and release.yml read all five from here rather than repeating them,
 # and check-pins fails a workflow that types one of its own.
 check-pins: check-interpreter
 	$(PYTHON) scripts/check_toolchain_pins.py
@@ -300,7 +307,7 @@ help:
 	@echo "Individual checks (make lint runs all of them but check-interpreter"
 	@echo "and check-parity-tools, which only the targets that need them run):"
 	@echo "  check-toolchain     assert zig on PATH is the pinned build.zig.zon version"
-	@echo "  check-host-tools    assert shellcheck, yamllint, and a Python 3 interpreter are installed"
+	@echo "  check-host-tools    assert pinned shellcheck, yamllint, and a Python 3 interpreter are installed"
 	@echo "  check-header        assert src/mss.h matches the export table and struct layouts per -Dmss-version"
 	@echo "  check-examples      compile every C snippet in README.md and docs/ against src/mss.h"
 	@echo "  check-versions      assert every -Dmss-version is parity-swept or declared unswept"

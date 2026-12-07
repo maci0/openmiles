@@ -329,6 +329,25 @@ pub fn build(b: *std.Build) void {
     // published. Control Flow Guard is the third PE bit and Zig 0.16 exposes
     // no build option to turn it on, so the DLL ships without it. Re-check all
     // three on a Zig bump rather than assuming a newer toolchain adds them.
+    //
+    // Reproducibility, verified by building twice from different paths (and
+    // under different TZ/LC_ALL): the PE Time/Date field is a hash of the
+    // image content, not a clock timestamp ("This is a reproducible build
+    // file hash, not a timestamp" in objdump's reading), so it is identical
+    // across builds and unaffected by SOURCE_DATE_EPOCH, which zig ignores
+    // for this field. The remaining path carrier was the CodeView/PDB
+    // directory below; .strip drops the CodeView record (the Debug
+    // Directory entry itself remains, pointing at an all-zero .buildid
+    // record), and both release.yml and package_release.sh now assert no
+    // CodeView/debug section survives in the shipped bytes rather than
+    // trusting the flag.
+    //
+    // Stack canaries: .stack_protector is set on this library's root module
+    // and on c_impl. The imported openmiles/ma/tsf modules carry no
+    // per-module flag (verified: flipping it on them alone leaves the
+    // ReleaseFast DLL byte-identical), so the root module's setting is the
+    // one that reaches the linked image; enabling it on the imports as well
+    // would be a no-op today and is left off rather than duplicated.
     const lib = b.addLibrary(.{
         .name = "mss32",
         .linkage = .dynamic,
