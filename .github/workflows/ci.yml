@@ -83,7 +83,7 @@ jobs:
             sha256=$(sed -n 's/^ZIG_WINDOWS_SHA256 := //p' Makefile)
             [ -n "$sha256" ] || { echo "no ZIG_WINDOWS_SHA256 in the Makefile" >&2; exit 1; }
             url="https://ziglang.org/download/${version}/zig-x86_64-windows-${version}.zip"
-            curl -fsSL --retry 3 --retry-connrefused --proto '=https' \
+            curl -fsSL --retry 3 --retry-connrefused --proto '=https' --proto-redir '=https' \
               -o "$RUNNER_TEMP/zig.zip" "$url"
             printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/zig.zip" | sha256sum -c -
             rm -rf "$RUNNER_TEMP/zig-dist"
@@ -94,7 +94,7 @@ jobs:
             sha256=$(sed -n 's/^ZIG_LINUX_SHA256 := //p' Makefile)
             [ -n "$sha256" ] || { echo "no ZIG_LINUX_SHA256 in the Makefile" >&2; exit 1; }
             url="https://ziglang.org/download/${version}/zig-x86_64-linux-${version}.tar.xz"
-            curl -fsSL --retry 3 --retry-connrefused --proto '=https' \
+            curl -fsSL --retry 3 --retry-connrefused --proto '=https' --proto-redir '=https' \
               -o "$RUNNER_TEMP/zig.tar.xz" "$url"
             printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
             rm -rf "$RUNNER_TEMP/zig-dist"
@@ -160,7 +160,7 @@ jobs:
           [ -n "$sha256" ] || { echo "no UV_SHA256 in the Makefile" >&2; exit 1; }
           mkdir -p "$RUNNER_TEMP/uv-bin" "$HOME/.local/bin"
           url="https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
-          curl -fsSL --retry 3 --retry-connrefused --proto '=https' \
+          curl -fsSL --retry 3 --retry-connrefused --proto '=https' --proto-redir '=https' \
             -o "$RUNNER_TEMP/uv.tar.gz" "$url"
           printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/uv.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/uv.tar.gz" -C "$RUNNER_TEMP/uv-bin" --strip-components=1
@@ -194,7 +194,8 @@ jobs:
           # into later steps' python3 choice.
           export UV_CACHE_DIR="$RUNNER_TEMP/uv-cache"
           uv venv "$RUNNER_TEMP/tools-venv" --python "$python_version" --no-python-downloads
-          VIRTUAL_ENV="$RUNNER_TEMP/tools-venv" uv pip install --require-hashes -r scripts/requirements-tools.txt
+          VIRTUAL_ENV="$RUNNER_TEMP/tools-venv" uv pip install --require-hashes \
+            --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
           mkdir -p "$HOME/.local/bin"
           ln -sf "$RUNNER_TEMP/tools-venv/bin/ruff" "$HOME/.local/bin/ruff"
           ln -sf "$RUNNER_TEMP/tools-venv/bin/yamllint" "$HOME/.local/bin/yamllint"
@@ -230,7 +231,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/shellcheck"
           url="https://github.com/koalaman/shellcheck/releases/download/\
             v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
-          curl -fsSL --retry 3 --retry-connrefused --proto '=https' \
+          curl -fsSL --retry 3 --retry-connrefused --proto '=https' --proto-redir '=https' \
             -o "$RUNNER_TEMP/shellcheck.tar.xz" "$url"
           printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c -
           tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP/shellcheck" --strip-components=1

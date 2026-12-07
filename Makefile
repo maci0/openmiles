@@ -349,7 +349,7 @@ ZIG_WINDOWS_SHA256 := b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec311
 # either tool, so a pin edited without its digests (or the reverse) fails
 # before the install, not after a tool has run unverified. Bump it with
 # RUFF_VERSION/YAMLLINT_VERSION, from the regenerated file.
-TOOLS_REQUIREMENTS_SHA256 := 2bffa084949f512881f886eeb807f219ed179ffc08b72f3d5a681ca13a8f40da
+TOOLS_REQUIREMENTS_SHA256 := 1b4509888f15d0ca10cc17c2809c337e127786f360351d808f6272069da8848f
 
 # The SHA-256 of scripts/requirements.txt, which pins pefile with every
 # artifact hash. The pins gate holds it to the file, and check-parity-tools
@@ -357,7 +357,7 @@ TOOLS_REQUIREMENTS_SHA256 := 2bffa084949f512881f886eeb807f219ed179ffc08b72f3d5a6
 # without its digests (or the reverse) fails before pefile is imported, not
 # after a tampered file has been installed unchecked. Bump it with the
 # pefile pin, from the regenerated file.
-REQUIREMENTS_SHA256 := 00e8c3b07e954e2f3084f4151d4420074d5493ddf725b0e29728ba42bfd3cea7
+REQUIREMENTS_SHA256 := c76b2644976186f58c49f602579fe0c2c0344cfbcbf6c761a088876682f979e6
 
 # The Zig pin lives in build.zig.zon and the ruff, yamllint, uv, shellcheck,
 # objdump, and zip pins here; ci.yml and release.yml read them from here
@@ -460,7 +460,7 @@ check-host-tools:
 check-parity-tools:
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
 	@if command -v sha256sum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | shasum -a 256 -c - >/dev/null; else echo "error: neither sha256sum nor shasum found on PATH (needed to verify scripts/requirements.txt)" >&2; exit 1; fi || { echo "error: scripts/requirements.txt digest does not match REQUIREMENTS_SHA256; bump it with the pefile pin" >&2; exit 1; }
-	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'uv venv --clear', then activate '.venv' (.venv/Scripts/activate.bat on Windows, '.venv/bin/activate' elsewhere), 'uv pip install --require-hashes -r scripts/requirements.txt'" >&2; exit 1; }
+	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'uv venv --clear', then activate '.venv' (.venv/Scripts/activate.bat on Windows, '.venv/bin/activate' elsewhere), 'uv pip install --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt'" >&2; exit 1; }
 
 # check-toolchain comes first because `zig fmt` is part of this gate: a stray
 # zig on PATH would format-check the tree with a formatter no other step
@@ -499,7 +499,7 @@ setup-tools:
 	@command -v uv >/dev/null 2>&1 || { echo "error: uv $(UV_VERSION) not found on PATH; see CONTRIBUTING.md Setup" >&2; exit 1; }
 	@v=`uv --version | cut -d' ' -f2`; [ "$$v" = "$(UV_VERSION)" ] || { echo "error: uv $(UV_VERSION) required, found $$v; the .venv-tools tree is pinned to it (see UV_VERSION); see CONTRIBUTING.md Setup" >&2; exit 1; }
 	uv venv .venv-tools --python $(PYTHON_VERSION) --no-python-downloads --clear
-	VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt
+	VIRTUAL_ENV=.venv-tools uv pip install --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
 	@echo "tools ready in .venv-tools/bin (ruff, yamllint); make lint finds them automatically"
 
 clean:

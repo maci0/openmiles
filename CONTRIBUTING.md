@@ -8,7 +8,7 @@ Eight tools, all version-pinned in the tree:
 |------|---------|-------------|---------------------------------|
 | Zig | 0.17.1 | `.minimum_zig_version` in `build.zig.zon` | <https://ziglang.org/download/> |
 | uv | 0.12.19 | `UV_VERSION` in the `Makefile` | <https://docs.astral.sh/uv/getting-started/installation/> |
-| ruff | 0.16.4 | `RUFF_VERSION` in the `Makefile` | `make setup-tools` (or `uv venv .venv-tools --clear && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt`, then no activation needed: `make` puts `.venv-tools/bin` on PATH) |
+| ruff | 0.16.4 | `RUFF_VERSION` in the `Makefile` | `make setup-tools` (or `uv venv .venv-tools --clear && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt`, then no activation needed: `make` puts `.venv-tools/bin` on PATH) |
 | yamllint | 1.38.0 | `YAMLLINT_VERSION` in the `Makefile` | `make setup-tools` (same venv as ruff; see above) |
 | shellcheck | 0.9.0 | `SHELLCHECK_VERSION` in the `Makefile` | pinned binary download in `.github/workflows/ci.yml` (a package-manager build at any other version is refused by `make lint`) |
 | objdump | 2.42 | `OBJDUMP_VERSION` in the `Makefile` | binutils 2.42 (`release.yml` refuses any other version when it smoke-tests the shipped DLL) |
@@ -43,7 +43,7 @@ Windows) on PATH, which is the one `make parity` and
 uv venv
 source .venv/bin/activate        # POSIX shells (Linux/macOS/MSYS2/Git Bash)
 # .venv\Scripts\activate.bat    # Windows cmd; .venv/Scripts/Activate.ps1 in PowerShell
-uv pip install --require-hashes -r scripts/requirements.txt
+uv pip install --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt
 ```
 
 Deactivate with `deactivate` when you are done. `.venv/` is gitignored.

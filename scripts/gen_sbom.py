@@ -576,6 +576,41 @@ def zig_component():
     }
 
 
+# The build-time graph CycloneDX consumers match advisories against: the
+# project depends on every component, and yamllint depends on its two pinned
+# transitives. Without a `dependencies` array a scanner has a flat list and
+# no edges, so a vulnerable transitive reads as a direct pin it can suggest
+# bumping (which requirements-tools.txt forbids) instead of the edge a fix
+# has to cut. Only edges the manifests actually declare are recorded: every
+# other component is a leaf until a manifest names a parent for it.
+DEPENDS_ON = {
+    "yamllint": ("pyyaml", "pathspec"),
+}
+
+
+def dependency_graph(root_ref, components):
+    """The CycloneDX `dependencies` array: the root, then every component.
+
+    Depth-first order is registration order, which for this document is the
+    fixed component order below, so the bytes stay stable. An edge naming a
+    component the inventory does not carry fails here rather than shipping a
+    graph that points nowhere.
+    """
+    by_name = {}
+    for component in components:
+        by_name.setdefault(component["name"].lower(), []).append(component["bom-ref"])
+    graph = [{"ref": root_ref, "dependsOn": [c["bom-ref"] for c in components]}]
+    for component in components:
+        depends = []
+        for target in DEPENDS_ON.get(component["name"].lower(), ()):
+            refs = by_name.get(target)
+            if not refs:
+                sys.exit(f"error: {component['name']} depends on {target}, which no manifest pins")
+            depends.extend(refs)
+        graph.append({"ref": component["bom-ref"], "dependsOn": depends})
+    return graph
+
+
 def document():
     """The CycloneDX document, in a fixed key order so the bytes are stable."""
     version = project_version()
@@ -585,6 +620,15 @@ def document():
     # check_vendored.py's to report, so only the recorded digests are looked up
     # here.
     recorded, _ = read_sums()
+    components = (
+        vendored_components(recorded)
+        + pip_components()
+        + tarball_components()
+        + system_tool_components()
+        + [zig_component()]
+        + action_components()
+    )
+    root_ref = f"pkg:generic/openmiles@{version}"
     return {
         "bomFormat": "CycloneDX",
         "specVersion": SPEC_VERSION,
@@ -592,19 +636,15 @@ def document():
         "metadata": {
             "component": {
                 "type": "library",
-                "bom-ref": f"pkg:generic/openmiles@{version}",
+                "bom-ref": root_ref,
                 "name": "openmiles",
                 "version": version,
                 "description": "OpenMiles: a reimplementation of the Miles Sound System audio API",
                 "licenses": [{"license": {"id": PROJECT_LICENSE}}],
             }
         },
-        "components": vendored_components(recorded)
-        + pip_components()
-        + tarball_components()
-        + system_tool_components()
-        + [zig_component()]
-        + action_components(),
+        "components": components,
+        "dependencies": dependency_graph(root_ref, components),
     }
 
 

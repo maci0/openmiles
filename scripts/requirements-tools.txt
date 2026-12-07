@@ -9,7 +9,7 @@
 # fails the install instead of pulling unchecked bytes:
 #
 #   uv venv .venv-tools
-#   VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt
+#   VIRTUAL_ENV=.venv-tools uv pip install --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
 #
 # Install through a venv and `uv pip`, not `uv tool install`: the tool
 # command has no --require-hashes flag in uv 0.12.19 and verifies none of

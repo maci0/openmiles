@@ -45,6 +45,15 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.8] - 2026-12-07
+
+### Changed
+
+- Loop regexes hoisted and the 3D auto-tick serve predicate factored
+  into a free function on primitive args, so `serve()` no longer needs
+  the compiler to prove sample field stability mid-loop. No behaviour
+  change.
+
 ## [0.10.7] - 2026-12-07
 
 ### Fixed
@@ -52,6 +61,8 @@ All notable changes to OpenMiles are recorded here. The format follows
 - Mixer bus allocation is bounded per driver (64 buses), so an
   `AIL_allocate_bus` loop cannot grow the node graph without bound;
   freeing all buses reopens the slots.
+- Closed-pipe exits report 141 instead of the previous 120/false-success,
+  so a truncated pipe cannot read as success.
 
 ### Changed
 
@@ -63,6 +74,10 @@ All notable changes to OpenMiles are recorded here. The format follows
 - CLI `--` separator honored and error exits cleaned up across the
   gate scripts and harnesses; aarch64 test block named, Python
   pinned in `.python-version`, and `make check-setup` added.
+- Dependency audit: every workflow tarball fetch now refuses non-HTTPS
+  redirects, the CycloneDX inventory records the dependency graph, and
+  the pip installs name PyPI explicitly instead of inheriting whatever
+  index the host configures.
 - Threat model re-anchored to current line numbers and updated for
   the bounded mixer-bus allocation and the single-sourced bounds.
 
@@ -1838,7 +1853,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.7...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.8...HEAD
+[0.10.8]: https://github.com/maci0/openmiles/compare/v0.10.7...v0.10.8
 [0.10.7]: https://github.com/maci0/openmiles/compare/v0.10.6...v0.10.7
 [0.10.6]: https://github.com/maci0/openmiles/compare/v0.10.5...v0.10.6
 [0.10.5]: https://github.com/maci0/openmiles/compare/v0.10.4...v0.10.5
