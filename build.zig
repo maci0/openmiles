@@ -473,7 +473,16 @@ pub fn build(b: *std.Build) void {
     const run_engine_tests = b.addRunArtifact(engine_tests);
     test_step.dependOn(&run_engine_tests.step);
 
-    // C test executables
+    // C test executables. Compiled by the `harnesses` step below, never
+    // installed by the default step: a plain `zig build` ships mss32 plus
+    // mss.h only, so the ~90 MiB of harnesses (four C-linked copies of the
+    // library plus native_rib_test, mostly Debug info) cost every build
+    // and every cross-compile a link nobody runs from that install. The
+    // `test` step compiles mock.asi and `zig build harnesses` compiles
+    // every harness, so they cannot break unnoticed, and `make harnesses`
+    // installs the one it
+    // runs (native_rib_test + mock.asi) instead of the whole set.
+    const harness_step = b.step("harnesses", "Compile the C test harnesses and native_rib_test (installs nothing)");
     const c_tests = [_]struct { name: []const u8, source: []const u8 }{
         .{ .name = "play_test", .source = "tests/play_test.c" },
         .{ .name = "midi_test", .source = "tests/midi_test.c" },
@@ -509,7 +518,7 @@ pub fn build(b: *std.Build) void {
             }),
         });
         exe.root_module.addObject(obj);
-        b.installArtifact(exe);
+        harness_step.dependOn(&exe.step);
     }
 
     // Mock ASI (Audio Stream Interface) plugin for testing plugin discovery/loading.
@@ -541,7 +550,11 @@ pub fn build(b: *std.Build) void {
         .dest_dir = .{ .override = .{ .custom = "bin/plugins" } },
         .dest_sub_path = "mock.asi",
     });
-    b.getInstallStep().dependOn(&install_mock.step);
+    // Not on the install step: mock.asi is test-only (the plugin-loading
+    // test and native_rib_test). It comes from the `test` step below and
+    // from the install_harness step `make harnesses` runs. Compiling it
+    // here still happens through those steps, never on a plain build.
+    harness_step.dependOn(&install_mock.step);
     // The plugin-loading test reads zig-out/bin/plugins/mock.asi from disk. A
     // cross-compile (-Dtarget=x86-windows) installs a PE image under that same
     // path, so the test step must re-install its own-target copy first or the
@@ -550,6 +563,8 @@ pub fn build(b: *std.Build) void {
 
     // Native RIB test. Reuses the musl-resolved test bundle (tb) so on a glibc
     // host it avoids the crt1.o .sframe relocation the linker can't handle.
+    // Installing it (plus mock.asi) is the `install-harness` step below, so
+    // neither lands on a plain `zig build`; `harnesses` compiles it instead.
     const native_rib_test = b.addExecutable(.{
         .name = "native_rib_test",
         .root_module = b.createModule(.{
@@ -567,8 +582,10 @@ pub fn build(b: *std.Build) void {
     native_rib_test.root_module.addIncludePath(b.path("deps"));
     native_rib_test.root_module.addIncludePath(b.path("src"));
     native_rib_test.root_module.addObject(tb.c_impl);
-    b.installArtifact(native_rib_test);
-
+    harness_step.dependOn(&native_rib_test.step);
+    const install_harness_step = b.step("install-harness", "Install native_rib_test and plugins/mock.asi (what `make harnesses` runs)");
+    install_harness_step.dependOn(&install_mock.step);
+    install_harness_step.dependOn(&b.addInstallArtifact(native_rib_test, .{}).step);
     // Install the test media (WAV/MIDI/SoundFont) next to the test exes so the
     // harnesses find them relative to their own directory (they look up
     // test_media/test.{wav,mid,sf2}). The directory is gitignored ("provide
@@ -577,11 +594,12 @@ pub fn build(b: *std.Build) void {
     // happened: the install tree differs, and a silently fixture-less build
     // reads as a passing one.
     if (std.Io.Dir.cwd().access(b.graph.io, "test_media", .{})) |_| {
-        b.installDirectory(.{
+        const install_media = b.addInstallDirectory(.{
             .source_dir = b.path("test_media"),
             .install_dir = .bin,
             .install_subdir = "test_media",
         });
+        install_harness_step.dependOn(&install_media.step);
     } else |_| {
         std.debug.print("note: test_media/ not found, test fixtures are not installed\n", .{});
     }

@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Assert every declared test runs in a test binary.
+
+Zig collects a file's `test` blocks only when the file is reached by an
+`@import` from a test root (`_ = @import(...)` in src/test_root.zig or
+src/engine_test_root.zig). A test added to a file nothing imports, or an
+import dropped from a root, leaves the test running nowhere while the
+suite stays green. This gate names that case directly: it reads every
+`test "name"` declared under src/, runs `zig build test`
+once, then each test binary, and compares the declared names with
+the names the binaries print.
+
+The zig 0.17.1 test runner has no `--list`: run on a terminal it prints
+one `<i>/<n> <fully-qualified name>...OK` line per test on stderr, and
+`zig build test`'s server mode prints nothing per test (a cached run
+prints nothing at all). So this gate builds the two test binaries with
+`zig build test`, finds them in the local cache, and runs each one
+directly: the lines it prints are the collected names, read from the
+binaries themselves rather than from a cached run's summary. A binary
+that prints no per-test line (a server-mode cache hit has none on
+stdout) fails here rather than passing as an empty collection. Fully
+qualified names end with the declared string (`utils.wide.test.ascii
+round trip`); the declared name is matched as that suffix, so a rename
+that changes either side is reported.
+
+Usage: scripts/check_test_collection.py [test-binary ...]
+  With arguments, run those binaries instead of finding the built
+  ones; for diffing a captured pair without rebuilding.
+  --no-run    compare against names read from stdin, one per line;
+              for diffing a captured listing without running anything.
+              Length and spelling are the caller's; a truncated capture
+              reads as missing tests, which is the failure this gate
+              exists to report.
+
+Exit status: 0 every declared test ran, 1 a declared test ran nowhere
+or the run failed, 2 bad invocation.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+EXPECTED_TEST_BINARIES = 2  # test_root.zig + engine_test_root.zig
+TEST_DECL = re.compile(r'^\s*test\s+"([^"]*)"', re.MULTILINE)
+# Terminal-mode test runner, one line per test on stderr:
+#   12/559 utils.wide.test.ascii round trip...OK
+RAN_LINE = re.compile(r"^\d+/\d+ (.+?)\.\.\.", re.MULTILINE)
+
+
+def zig_unescape(name):
+    # A test name is a Zig string literal; the runner prints the value, so
+    # a doubled backslash in the source is one backslash in the listing.
+    # Only the simple escapes the tree uses are read; \n, \t etc. in a test
+    # name would read as the letter here and report as missing, not pass.
+    out = []
+    i = 0
+    while i < len(name):
+        if name[i] == "\\" and i + 1 < len(name):
+            out.append(name[i + 1])
+            i += 2
+        else:
+            out.append(name[i])
+            i += 1
+    return "".join(out)
+
+
+def declared_tests():
+    names = {}
+    for path in sorted((ROOT / "src").rglob("*.zig")):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for name in (zig_unescape(n) for n in TEST_DECL.findall(text)):
+            names.setdefault(name, []).append(str(path.relative_to(ROOT)))
+    return names
+
+
+def collected_names(binaries):
+    """Fully-qualified names the given test binaries print when run."""
+    names = set()
+    for binary in binaries:
+        # S603: a fixed argv list with no shell. The binary is this tree's
+        # own test executable from .zig-cache (or a path the caller named
+        # on the command line); nothing from file content reaches argv.
+        proc = subprocess.run(  # noqa: S603
+            [str(binary)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=1800,
+            check=False,
+        )
+        found = RAN_LINE.findall(proc.stdout + proc.stderr)
+        if proc.returncode != 0 or not found:
+            print(
+                f"error: {binary} did not list tests (rc={proc.returncode}); "
+                "collection cannot be read from it",
+                file=sys.stderr,
+            )
+            print((proc.stdout + proc.stderr)[-4000:], file=sys.stderr)
+            sys.exit(1)
+        names.update(found)
+    return names
+
+
+def built_test_binaries():
+    """Build via `zig build test`, then find the two test executables.
+
+    The build directory's cache names its artifacts by content hash, so
+    the binaries are the newest two `test` executables under
+    .zig-cache/o after a build that just ran (the other entry is the
+    previous build's pair). A cache-hit build rewrites nothing, so the
+    pair found is the pair this tree's current build graph produced,
+    which is the pair `zig build test` just ran.
+    """
+    zig = shutil.which("zig")
+    if zig is None:
+        print("error: zig not found on PATH", file=sys.stderr)
+        sys.exit(1)
+    # S603: a fixed argv list with no shell, running the zig resolved above.
+    proc = subprocess.run(  # noqa: S603
+        [zig, "build", "test", "--summary", "all"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=1800,
+        check=False,
+    )
+    if proc.returncode != 0:
+        print(proc.stdout[-4000:], file=sys.stderr)
+        print(proc.stderr[-4000:], file=sys.stderr)
+        print("error: zig build test failed; collection cannot be read", file=sys.stderr)
+        sys.exit(1)
+    candidates = [
+        p
+        for p in (ROOT / ".zig-cache" / "o").glob("*/test")
+        if p.is_file() and os.access(p, os.X_OK)
+    ]
+    # Zig names cached artifacts by content hash, and a filtered run's
+    # binaries (0 matching tests in one of them) sit beside the full
+    # pair. The full pair is the two largest: every test in the suite
+    # against a filter subset. mtime picked a filtered binary here and
+    # read a 0-test collection as a broken gate.
+    candidates.sort(key=lambda p: p.stat().st_size, reverse=True)
+    if len(candidates) < EXPECTED_TEST_BINARIES:
+        print("error: fewer than two test binaries in .zig-cache/o", file=sys.stderr)
+        sys.exit(1)
+    return candidates[:EXPECTED_TEST_BINARIES]
+
+
+def main(argv):
+    args = argv[1:]
+    if any(a in ("-h", "--help") for a in args):
+        print(__doc__.strip())
+        return 0
+    binary_args = [a for a in args if a != "--no-run"]
+    unknown = [a for a in binary_args if a.startswith("-")]
+    if unknown:
+        print(f"error: unknown argument: {unknown[0]}", file=sys.stderr)
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+
+    declared = declared_tests()
+    if "--no-run" in args:
+        collected = {line.strip() for line in sys.stdin if line.strip()}
+    else:
+        binaries = [Path(a) for a in binary_args] or built_test_binaries()
+        collected = collected_names(binaries)
+
+    # Collected names are fully qualified; a declared name matches as the
+    # `.test.<name>` suffix (or the whole name, for anonymous tests the
+    # runner names by their enclosing decl).
+    def suffixes(full):
+        # `...test.<declared>` -> the declared string; anything else is
+        # itself (an anonymous test the runner names by its decl).
+        return {full.split(".test.", 1)[-1]} if ".test." in full else {full}
+
+    collected_declared = set()
+    for full in collected:
+        collected_declared.update(suffixes(full))
+    missing = sorted(set(declared) - collected_declared)
+    extra = sorted(collected_declared - set(declared))
+    for name in missing:
+        where = ", ".join(declared[name])
+        print(f"MISSING {name!r} declared in {where}; no test binary ran it")
+    for name in extra:
+        print(f"EXTRA {name!r} ran but no source under src/ declares it")
+    print(
+        f"{len(declared) - len(missing)}/{len(declared)} declared tests collected; "
+        f"{len(missing)} missing, {len(extra)} undeclared"
+    )
+    return 1 if missing or extra else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

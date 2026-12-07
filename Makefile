@@ -1,4 +1,4 @@
-.PHONY: all build test check clean lint format check-header check-examples check-versions check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom cross parity sanitize harnesses help
+.PHONY: all build test check clean lint format check-header check-examples check-versions check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom cross parity sanitize harnesses help
 
 # The one toolchain this project builds with. build.zig.zon carries
 # .minimum_zig_version, but that is a floor, not the version the output was
@@ -69,6 +69,20 @@ test: check-toolchain
 	  zig build test --summary all; \
 	fi
 
+# The shipped mode, because Debug cannot see two things ReleaseFast does:
+# safety checks off (an overflow or out-of-bounds read Debug traps on is
+# silent UB optimized) and every optimization (a branch on the optimize
+# mode, an assertion the optimizer removes). `test` is Debug, so a failure
+# that only the shipped shape has reaches a player first. ReleaseSafe keeps
+# the safety checks and drops only the optimization, so it covers neither.
+# -Doptimize=ReleaseFast on the same test binaries, FILTER works here too.
+test-shipped: check-toolchain
+	@if [ -n "$$FILTER" ]; then \
+	  zig build test -Doptimize=ReleaseFast -Dtest-filter="$$FILTER"; \
+	else \
+	  zig build test -Doptimize=ReleaseFast --summary all; \
+	fi
+
 # The undefined-behaviour sanitizer build. Separate from `test` on purpose: it
 # rebuilds every C translation unit with instrumentation, so it is minutes
 # slower than a plain run and CI runs it as its own job rather than making every
@@ -86,7 +100,7 @@ sanitize: check-toolchain
 
 # Everything .github/workflows/ci.yml runs, in the same order, so a failure
 # here is the same failure CI would give.
-check: lint build test sanitize harnesses cross
+check: lint build test check-tests-collected test-shipped sanitize harnesses cross
 
 # The shipped artifact. A build that only passes natively can still fail to
 # link as a 32-bit stdcall DLL, so check what ships. Gated on the toolchain for
@@ -102,12 +116,27 @@ cross: check-toolchain
 #
 # It has to run from zig-out/bin, because the plugin it loads is found in
 # ./plugins next to the executable, so the recipe cds rather than naming the
-# path. It depends on `build` so the native copy of plugins/mock.asi is
-# installed first: `cross` puts a PE image at that same path, so a run ordered
-# after it would dlopen an executable of the wrong format and report a plugin
-# failure that is really a leftover artifact.
-harnesses: build
+# path. `zig build install-harness` installs native_rib_test + mock.asi (and
+# test_media/ when present) and nothing else: a plain `zig build` no longer
+# installs the harnesses, so depending on `build` alone would run against a
+# leftover from an earlier install or fail on a clean tree. The install is
+# also what re-places the native mock.asi: `cross` puts a PE image at that
+# same path, so a run ordered after it would dlopen an executable of the
+# wrong format and report a plugin failure that is really a leftover.
+harnesses: check-toolchain
+	zig build install-harness
 	cd zig-out/bin && ./native_rib_test$(EXE_SUFFIX)
+
+# The test binaries collect tests by import (`_ = @import(...)` in
+# test_root.zig / engine_test_root.zig), so a test block in a file nothing
+# imports runs nowhere and a green run still says so. This gate compares
+# every `test "name"` a source declares with the names the two test
+# binaries printed, read from the binaries themselves, so a dropped import
+# fails here instead of at the next regression. It runs the suite, so it
+# is its own target rather than part of `make test`. See
+# scripts/check_test_collection.py.
+check-tests-collected: check-interpreter
+	$(PYTHON) scripts/check_test_collection.py
 
 # Every gate under scripts/ needs an interpreter, and $(PYTHON) is resolved
 # when make reads the makefile, so on a machine with neither name the recipe
@@ -301,11 +330,12 @@ help:
 	@echo "Usage: make <target> [VAR=value ...]"
 	@echo ""
 	@echo "Targets:"
-	@echo "  build      build the library and the test binaries (zig build)"
+	@echo "  build      build and install the library only (zig build); harnesses compile via 'zig build harnesses'"
 	@echo "  test       run the test suite (zig build test); FILTER=<substr> runs a subset"
 	@echo "  sanitize   run the test suite with the C undefined-behaviour sanitizer (-Dsanitize)"
+	@echo "  test-shipped  run the test suite in the shipped mode (-Doptimize=ReleaseFast)"
 	@echo "  harnesses  run the native plugin harness in tests/, the one that reaches the dlopen path"
-	@echo "  check      run every CI check in order: lint, build, test, sanitize, harnesses, cross"
+	@echo "  check      run every CI check in order: lint, build, test, check-tests-collected, test-shipped, sanitize, harnesses, cross"
 	@echo "  lint       pinned zig fmt, ruff, shellcheck, yamllint, header/vendored/archive parity, workflow shell, pin agreement"
 	@echo "  format     apply zig fmt and ruff format"
 	@echo "  cross      cross-compile the shipped x86-windows DLL"
@@ -328,6 +358,7 @@ help:
 	@echo "  check-workflow-shell  shellcheck every \`run:\` block in .github as bash"
 	@echo "  check-python        assert ruff on PATH is the pinned version, then lint and format-check"
 	@echo "  check-yaml          assert yamllint on PATH is the pinned version, then lint .github"
+	@echo "  check-tests-collected  assert every test a source declares ran in a test binary (runs the suite)"
 	@echo "  check-interpreter   assert a Python 3 interpreter is named python3 or python"
 	@echo "  check-parity-tools  assert pefile is importable (only make parity needs it)"
 	@echo "  check-pins          assert the zig, uv, ruff, yamllint, and shellcheck pins agree across the tree, no workflow repeats one, the C warning set matches c_flags, and the interpreter meets ruff.toml's floor"

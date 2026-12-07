@@ -18,8 +18,9 @@ jobs:
     name: Build and Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # The Ubuntu leg runs the full gate: lint, the native build, the test
-    # bundle, a sanitizer rebuild of every C translation unit, and the Windows
-    # cross-compile. That is five full compiles of the tree, and 15 minutes made
+    # bundle (Debug, shipped mode, and a sanitizer rebuild of every C
+    # translation unit), and the Windows cross-compile. That is several
+    # full compiles of the tree, and 15 minutes made
     # a slow runner the first thing to fail, with no failed step to point at.
     timeout-minutes: 30
     strategy:
@@ -154,6 +155,24 @@ jobs:
           fi
           zig build test --summary all
 
+      - name: Run Tests (shipped mode)
+        if: matrix.os == 'ubuntu-24.04'
+        # Debug (`zig build test` above) keeps every safety check: an
+        # overflow or out-of-bounds read it traps on is silent UB in the
+        # shipped ReleaseFast DLL, and a branch on the optimize mode
+        # behaves differently there. This step is the only gate that runs
+        # the suite in the mode that ships. ReleaseSafe would not cover
+        # either (it keeps the checks and drops only the optimization).
+        run: make test-shipped
+
+      - name: Collect every declared test
+        if: matrix.os == 'ubuntu-24.04'
+        # Tests are collected by import in two test roots; a file nothing
+        # imports runs nowhere while the suite stays green. The gate runs
+        # the suite again on this leg only (its own step, so a collection
+        # failure names itself rather than the test step above).
+        run: make check-tests-collected
+
       - name: Run Tests (C undefined-behaviour sanitizer)
         if: matrix.os == 'ubuntu-24.04'
         # -Dsanitize instruments every C translation unit, so it rebuilds the
@@ -188,7 +207,7 @@ jobs:
           # into a release without rebuilding the header first.
           path: |
             zig-out/lib/
-            zig-out/bin/
+            zig-out/bin/mss32.dll
             zig-out/include/
           retention-days: 7
           # A build that produced nothing must not pass as a green upload.

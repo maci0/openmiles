@@ -46,7 +46,9 @@ version check first and refuse to build on any other Zig; the raw `zig build`
 commands below do not.
 
 ```bash
-# Native build (Linux/Windows -- for tests)
+# Native build (Linux/Windows -- for tests); installs the library and mss.h
+# only. The C harnesses and native_rib_test are compiled by `zig build
+# harnesses` and installed on demand by `zig build install-harness`.
 zig build
 zig build test
 
@@ -58,7 +60,8 @@ zig build -Dtarget=x86-windows -Doptimize=ReleaseFast -Dmss-version=5
 ```
 
 `make` wraps the same commands: `make help` lists the targets, `make test`,
-`make sanitize`, `make lint`, and `make parity` runs the per-version
+`make test-shipped` (the suite in the shipped `ReleaseFast` mode, the only
+gate that sees behavior there), `make sanitize`, `make lint`, and `make parity` runs the per-version
 export-table sweep (`scripts/check_all_versions.sh`, which needs the reference
 DLLs under `references/`, not checked in). `make sanitize` is
 `zig build test -Dsanitize`: the same suite with the C undefined-behaviour
@@ -66,8 +69,15 @@ sanitizer on, which is the only gate that sees UB in the bindings and in the
 vendored headers `translate-C` pulls in.
 
 `make check` runs every check CI runs, in CI's order: `make lint`, `make build`,
-`make test`, `make sanitize`, `make harnesses`, and the Windows cross-compile.
-Run it before pushing.
+`make test`, `make check-tests-collected`, `make test-shipped`,
+`make sanitize`, `make harnesses`, and the Windows cross-compile.
+Run it before pushing. A plain `zig build` ships `mss32` and `include/mss.h`
+only; the test harnesses under `tests/` are compiled by `zig build harnesses`
+(and installed by `zig build install-harness`, which `make harnesses` runs),
+so they still cannot break unnoticed without costing every build a link
+nobody runs from that install. `make check-tests-collected` asserts every
+`test "name"` a source declares ran in one of the two test binaries, so a
+file nothing imports cannot silently drop its tests from the suite.
 
 `make lint` needs a Python 3 interpreter (the gates run under
 `python3`, or `python` where that is the name on PATH),
@@ -102,6 +112,7 @@ substring of its name:
 
 ```bash
 make test FILTER=redbook           # or: zig build test -Dtest-filter=redbook
+make test-shipped FILTER=redbook   # same test, in the shipped mode
 ```
 
 A filter that matches no test name is a typo, so both routes refuse it and name

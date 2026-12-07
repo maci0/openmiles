@@ -28,10 +28,11 @@ jobs:
     # Pinned, not ubuntu-latest: a floating runner label drifts the OS and
     # tools under the release build. Bump deliberately, as in ci.yml.
     runs-on: ubuntu-24.04
-    # The job compiles the tree four times over: the test bundle, the shipped
-    # cross-compile, the reproducibility rebuild under a second path, and the
-    # C header parity compile. 15 minutes turned that budget into the first
-    # thing to break on a slow runner, and a job killed at the ceiling reports
+    # The job compiles the tree several times over: the test bundle (Debug
+    # and shipped mode), the shipped cross-compile, the reproducibility
+    # rebuild under a second path, and the C header parity compile. 15 minutes
+    # turned that budget into the first thing to break on a slow runner, and a
+    # job killed at the ceiling reports
     # no failed step at all, only a timeout.
     timeout-minutes: 30
     env:
@@ -222,6 +223,12 @@ jobs:
       # the merge that produced the tag.
       - name: Verify C header matches the export table
         run: ./scripts/check_header.py
+
+      - name: Run Tests (shipped mode)
+        # The tag publishes from this job with no merge gate in between, so
+        # the suite runs in the mode that ships here too: Debug keeps the
+        # safety checks whose absence is the shipped DLL's behaviour.
+        run: zig build test -Doptimize=ReleaseFast --summary all
 
       - name: Cross-compile Windows DLL
         run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast

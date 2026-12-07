@@ -48,9 +48,11 @@ builds and tests green.
 ## The loop
 
 ```bash
-make build                # zig build
+make build                # zig build (library + mss.h only)
 make test FILTER=redbook  # one test, by substring of its name
 make test                 # the whole suite (minutes)
+make test-shipped         # the same suite in the shipped ReleaseFast mode
+make check-tests-collected  # every declared test ran in a test binary
 make sanitize             # the same suite with the C undefined-behaviour sanitizer
 make harnesses            # the native plugin harness in tests/
 make check                # everything CI runs, in CI's order
@@ -68,6 +70,18 @@ that passed (reproducible in an empty project whose only test prints a line),
 so the exit status and the `N/N tests passed` summary the recipe asks for are
 what decide the outcome, not that line.
 
+`make test-shipped` is `zig build test -Doptimize=ReleaseFast`: the suite in
+the mode that ships. Debug keeps the safety checks, so an overflow it traps
+on is silent UB in the shipped DLL and a branch on the optimize mode runs
+differently there; this is the only gate that sees either. It takes longer
+to compile than `make test`, so it is its own step.
+
+`make check-tests-collected` runs the suite's two test binaries and compares
+the tests they print with every `test "name"` declared under `src/`: tests
+are collected by import (`_ = @import(...)` in `src/test_root.zig` and
+`src/engine_test_root.zig`), so a file nothing imports runs nowhere while
+the suite stays green. See `scripts/check_test_collection.py`.
+
 `make sanitize` is `zig build test -Dsanitize`: it instruments every C
 translation unit (the bindings, the vendored headers translate-C pulls in, the
 `tests/*.c` harnesses) with the undefined-behaviour sanitizer and forces Debug.
@@ -78,7 +92,8 @@ noticeably longer than a plain run, so it is its own CI step rather than part of
 
 ## Before you push
 
-`make check` runs `make lint`, `make build`, `make test`, `make sanitize`,
+`make check` runs `make lint`, `make build`, `make test`,
+`make check-tests-collected`, `make test-shipped`, `make sanitize`,
 `make harnesses`, and the x86-windows cross-compile, which is what
 `.github/workflows/ci.yml` runs on Ubuntu. CI additionally runs the build and
 tests on Windows; nothing in the library is Linux-only, but a change that only
@@ -121,18 +136,34 @@ It is in `make check` and in CI, and it is the only coverage of the plugin
 `dlopen` path: the test binaries link musl statically, where `dlopen` is a
 stub. It finds `plugins/mock.asi` next to its own executable, so it has to run
 from `zig-out/bin`, which is what the recipe does. `make cross` installs a PE
-plugin at that same path, so the target rebuilds first; run it in that order
-and nothing is left over from a Windows build.
+plugin at that same path, so the target installs its own native copy first
+(`zig build install-harness`); run it in that order and nothing is left over
+from a Windows build. A plain `zig build` no longer installs the harnesses:
+`zig build harnesses` compiles all five (so they cannot break unnoticed) and
+`zig build install-harness` installs `native_rib_test` plus `mock.asi`.
 
 The other four, `play_test`, `midi_test`, `full_suite`, and `rib_test`, are
 Windows harnesses that `LoadLibrary` the built `mss32.dll` and call its
 exports. Nothing runs them, here or in CI, so a change to them is verified by
-hand on Windows, from `zig-out/bin` so each finds `mss32.dll` next to itself:
+hand on Windows, from `zig-out/bin` so each finds `mss32.dll` next to itself.
+They are compiled by `zig build harnesses` (which `make check` runs through
+`make harnesses`' install step for `native_rib_test`; the four C harnesses
+compile-check there), so a broken one fails to compile here rather than on
+Windows. Running one on Windows needs its exe next to the DLL, which a plain
+build no longer installs; build it the old way by installing the harness
+target for the Windows target and copying the exe beside `mss32.dll`:
 
 ```
-zig build
+zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
+zig build harnesses -Dtarget=x86-windows -Doptimize=ReleaseFast
+zig build install-harness -Dtarget=x86-windows -Doptimize=ReleaseFast
 cd zig-out/bin && full_suite.exe
 ```
+
+`install-harness` installs `native_rib_test.exe` and `plugins/mock.asi` for
+that target; the four C harnesses are compile-checked by `zig build
+harnesses` and, to run one, copied from the build output beside `mss32.dll`
+the same way `native_rib_test.exe` is installed.
 
 `play_test` and `midi_test` take the fixture paths as required positional
 arguments (`test_media/test.wav`, `test_media/test.mid`,
