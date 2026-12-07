@@ -309,7 +309,7 @@ YAMLLINT_VERSION := 1.38.0
 # both workflows read it, the same way they read the two linters above.
 UV_VERSION := 0.12.19
 
-# shellcheck is the fourth analyzer in the lint gate, and the only one that
+# shellcheck is an analyzer in the lint gate, and the only one that
 # arrived unpinned from the runner image, so its version drifted with the
 # image rather than with a deliberate bump. Pinned like ruff/yamllint above;
 # check-host-tools refuses any other version, and both workflows install it.

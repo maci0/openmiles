@@ -426,7 +426,7 @@ def action_components():
 
 
 # The bare-tarball tools: uv bootstraps the pip installs and shellcheck is
-# the fourth analyzer, both fetched as a single release tarball and checked
+# a lint-gate analyzer, both fetched as a single release tarball and checked
 # against a Makefile SHA-256 before extraction (check_toolchain_pins.py
 # holds the order). They are dependencies like the pip pins -- not vendored,
 # not compiled into the DLL -- so they belong in the inventory with the same

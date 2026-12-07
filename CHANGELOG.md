@@ -58,6 +58,10 @@ All notable changes to OpenMiles are recorded here. The format follows
   bound, and the MAX_PATH redist-directory refusal. `SECURITY.md`
   gate descriptions are corrected to match. No source behaviour
   changes.
+- Uncapped caller lengths are refused at the remaining sample, file and
+  RIB paths (`src/api/file.zig`, `src/api/rib.zig`, `src/api/v8.zig`,
+  `src/api/v9.zig`), and a zero-size allocation no longer aliases a
+  usable pointer (`src/api/memory.zig`).
 - Post-cut refactoring and performance work since 0.10.12 is recorded
   here so the release-version gate no longer reports the section
   stale: direct engine imports for detect, encoding and XMIDI,
@@ -66,7 +70,7 @@ All notable changes to OpenMiles are recorded here. The format follows
   shared C-implementation object, pinned-tool shadowing fixes, a
   derived speaker inverse in place of hand-rolled readers, and
   corrected redist-limit/test-count documentation. No exported
-  behaviour changes.
+  behaviour changes beyond the length caps above.
 - The release-version gate fails closed on unread git history in every
   check it runs: the tagged-version probe now distinguishes "history read,
   no tag" from "history unread" (no git, a failed or timed-out call), so a

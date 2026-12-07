@@ -145,11 +145,14 @@ EXTRA breaks down into two very different groups:
    real DSP-property surface never used. Their implementations stay callable
    from the Zig tests, which link the module directly. A C harness that
    resolves one of these names by name through `GetProcAddress` no longer finds
-   it. The harnesses that still name a `never_export` entry
-   (`AIL_open_midi_driver`, `AIL_close_midi_driver`, `AIL_ASI_provider_attribute`,
-   `AIL_set_timer_user_data`) load them with `LOAD_FUNC_OPT` in
-   `tests/test_utils.h` and skip the section when the symbol is absent, so they
-   still run against a current DLL.
+   it. The harnesses that still name a `never_export` entry load it with
+   `LOAD_FUNC_OPT` in `tests/test_utils.h` and skip the section when the symbol
+   is absent (`AIL_ASI_provider_attribute` in `tests/rib_test.c`,
+   `AIL_set_timer_user_data` in `tests/full_suite.c`), so they still run against
+   a current DLL. The wrong-name MIDI spellings
+   (`AIL_open_midi_driver`, `AIL_close_midi_driver`) appear in the harnesses
+   only in comments explaining why the exported XMIDI-spelled pair is loaded
+   instead.
 
    `RIB_MAIN` is a third of a kind and needs no suppression: it was a
    wrong-name duplicate (real plugins export `RIB_Main`, the host exports
