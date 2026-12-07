@@ -5,11 +5,60 @@
 //! interface -- specifically the mock plugin's "ASI digital audio engine" with
 //! its "Input data type" token (src/bindings/mock_asi.c) -- otherwise this
 //! exits non-zero. Run from zig-out/bin after `zig build`.
+//!
+//! Invoked as a program (see tests/test_utils.h for the C harnesses): -h/--help
+//! prints the usage on stdout and exits 0, an unknown option or surplus
+//! argument prints it on stderr and exits 2, the run's report goes to stdout
+//! and diagnostics that stop the run go to stderr. Exit status: 0 the run
+//! completed, 1 a check failed, 2 bad invocation.
 
 const std = @import("std");
 const openmiles = @import("openmiles");
 
-pub fn main(init: std.process.Init) !void {
+const usage_text =
+    \\Usage: native_rib_test
+    \\
+    \\Scans ./plugins for ASI providers through the RIB and fails when it
+    \\finds none, so it has to run from zig-out/bin next to the plugins the
+    \\build installed. It takes no arguments.
+    \\
+    \\Options:
+    \\  -h, --help  show this help
+    \\
+    \\Exit status: 0 the run completed, 1 a check failed, 2 bad invocation.
+    \\
+;
+
+fn printTo(file: std.Io.File, comptime fmt: []const u8, args: anytype) void {
+    var buf: [1024]u8 = undefined;
+    var wb = std.Io.File.writerStreaming(file, openmiles.io, &buf);
+    wb.interface.print(fmt, args) catch {};
+    wb.interface.flush() catch {};
+}
+
+fn usage(file: std.Io.File) void {
+    printTo(file, "{s}", .{usage_text});
+}
+
+fn fail(comptime fmt: []const u8, args: anytype) u8 {
+    printTo(std.Io.File.stderr(), fmt, args);
+    return 1;
+}
+
+pub fn main(init: std.process.Init) !u8 {
+    const args = init.minimal.args.toSlice(init.arena.allocator()) catch |err| {
+        return fail("error: cannot read arguments ({t})\n", .{err});
+    };
+    for (args[1..]) |arg| {
+        if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
+            usage(std.Io.File.stdout());
+            return 0;
+        }
+        printTo(std.Io.File.stderr(), "error: unexpected argument: {s}\n", .{arg});
+        usage(std.Io.File.stderr());
+        return 2;
+    }
+
     const allocator = init.gpa;
 
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
@@ -21,7 +70,7 @@ pub fn main(init: std.process.Init) !void {
     var candidates: usize = 0;
     plugins: {
         var d = std.Io.Dir.cwd().openDir(openmiles.io, "plugins", .{ .iterate = true }) catch |err| {
-            std.debug.print("FAIL: cannot open ./plugins ({any}); run `zig build` so bin/plugins/mock.asi is installed next to this executable\n", .{err});
+            printTo(std.Io.File.stderr(), "FAIL: cannot open ./plugins ({t}); run `zig build` so bin/plugins/mock.asi is installed next to this executable\n", .{err});
             break :plugins;
         };
         defer d.close(openmiles.io);
@@ -31,19 +80,22 @@ pub fn main(init: std.process.Init) !void {
             if (openmiles.isPluginExtension(entry.name)) candidates += 1;
         }
     }
-    if (candidates == 0) return error.NoPluginCandidates;
+    if (candidates == 0) {
+        _ = fail("FAIL: no plugin candidates in ./plugins\n", .{});
+        return 1;
+    }
 
-    std.debug.print("Scanning './plugins' for ASI providers (Native)...\n", .{});
+    printTo(std.Io.File.stdout(), "Scanning './plugins' for ASI providers (Native)...\n", .{});
     driver.loadAllAsi("./plugins");
 
-    std.debug.print("Total providers found: {d}\n", .{driver.providers.items.len});
+    printTo(std.Io.File.stdout(), "Total providers found: {d}\n", .{driver.providers.items.len});
     for (driver.providers.items) |p| {
-        std.debug.print("Provider: {s}\n", .{p.name});
+        printTo(std.Io.File.stdout(), "Provider: {s}\n", .{p.name});
         for (p.interfaces.items) |iface| {
-            std.debug.print("  Interface: {s}\n", .{iface.name});
+            printTo(std.Io.File.stdout(), "  Interface: {s}\n", .{iface.name});
             var i: usize = 0;
             while (iface.entryAt(i)) |e| : (i += 1) {
-                std.debug.print("    Entry: {s} (token 0x{x})\n", .{ e.name, e.token });
+                printTo(std.Io.File.stdout(), "    Entry: {s} (token 0x{x})\n", .{ e.name, e.token });
             }
         }
     }
@@ -55,17 +107,17 @@ pub fn main(init: std.process.Init) !void {
             if (!std.mem.eql(u8, iface.name, "ASI digital audio engine")) continue;
             const token = iface.tokenFor("Input data type") orelse continue;
             if (token != 0x1234) {
-                std.debug.print("FAIL: 'Input data type' token is 0x{x}, expected 0x1234\n", .{token});
-                return error.WrongMockToken;
+                _ = fail("FAIL: 'Input data type' token is 0x{x}, expected 0x1234\n", .{token});
+                return 1;
             }
-            std.debug.print("PASSED: mock provider registered its interface\n", .{});
-            return;
+            printTo(std.Io.File.stdout(), "PASSED: mock provider registered its interface\n", .{});
+            return 0;
         }
     }
     if (driver.providers.items.len == 0) {
-        std.debug.print("FAIL: no provider loaded from {d} candidate(s). If the error above is 'Function not implemented', this executable is statically linked against musl, which cannot dlopen; run the Windows harness instead.\n", .{candidates});
+        _ = fail("FAIL: no provider loaded from {d} candidate(s). If the error above is 'Function not implemented', this executable is statically linked against musl, which cannot dlopen; run the Windows harness instead.\n", .{candidates});
     } else {
-        std.debug.print("FAIL: providers loaded but none registered 'ASI digital audio engine'\n", .{});
+        _ = fail("FAIL: providers loaded but none registered 'ASI digital audio engine'\n", .{});
     }
-    return error.PluginContractFailed;
+    return 1;
 }

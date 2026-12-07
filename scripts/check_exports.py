@@ -77,6 +77,13 @@ def main(argv=None):
             print(f"{PROG}: {DEPS_HINT}", file=sys.stderr)
             return EXIT_FAIL
         return EXIT_OK
+    # --help anywhere wins over a missing positional scatter: argparse handles
+    # it, but only once past the preflight above, and `--check-deps --help`
+    # must not demand the DLLs first. Likewise a stray positional beside
+    # --check-deps is a bad invocation, not a silent ignore.
+    if "--check-deps" in argv and "-h" not in argv and "--help" not in argv:
+        print(f"{PROG}: --check-deps takes no other arguments", file=sys.stderr)
+        return EXIT_USAGE
 
     parser = argparse.ArgumentParser(
         prog=PROG,
