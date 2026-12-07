@@ -44,7 +44,7 @@ This version is the most common target for legacy game mods and wrappers (e.g., 
 ## 3. Console Transition Era (v7.x)
 
 - **Header Cleanup:** `mss.h` stopped including `windows.h`. All Miles types became independent (e.g., `U32` instead of `DWORD`).
-- **Memory Management:** Added `AIL_set_mem_callbacks` for better control over heap allocation on consoles.
+- **Memory Management:** The exported allocator hooks in this build are `AIL_mem_use_malloc` / `AIL_mem_use_free` (from v6.1); `AIL_set_mem_callbacks` is not exported by any build.
 - **Ogg Vorbis:** Native support for Ogg streams began appearing in this era.
 
 ## 4. Modern Era (v8.x - v9.x)
