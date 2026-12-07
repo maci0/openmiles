@@ -1097,27 +1097,26 @@ pub const DigitalDriver = struct {
     /// nominal 32-voice budget and clamps at 100) gains nothing from the tail
     /// of the list, and a per-frame poll of a driver holding hundreds of
     /// stopped handles should not walk handles the answer ignores.
+    fn countPlaying(list: anytype, cap: u32, count: *u32) void {
+        for (list) |s| {
+            if (s.status() == .playing) {
+                count.* += 1;
+                if (count.* >= cap) return;
+            }
+        }
+    }
+
     pub fn getActiveSampleCount(self: *DigitalDriver, cap: u32) u32 {
         if (cap == 0) return 0;
         var count: u32 = 0;
-        for (self.samples.items) |s| {
-            if (s.status() == .playing) {
-                count += 1;
-                if (count >= cap) return cap;
-            }
-        }
+        countPlaying(self.samples.items, cap, &count);
         return count;
     }
 
     pub fn get3DActiveSampleCount(self: *DigitalDriver, cap: u32) u32 {
         if (cap == 0) return 0;
         var count: u32 = 0;
-        for (self.samples_3d.items) |s| {
-            if (s.status() == .playing) {
-                count += 1;
-                if (count >= cap) return cap;
-            }
-        }
+        countPlaying(self.samples_3d.items, cap, &count);
         return count;
     }
 
@@ -1132,18 +1131,9 @@ pub const DigitalDriver = struct {
     pub fn getActiveSampleCountCombined(self: *DigitalDriver, cap: u32) u32 {
         if (cap == 0) return 0;
         var count: u32 = 0;
-        for (self.samples.items) |s| {
-            if (s.status() == .playing) {
-                count += 1;
-                if (count >= cap) return cap;
-            }
-        }
-        for (self.samples_3d.items) |s| {
-            if (s.status() == .playing) {
-                count += 1;
-                if (count >= cap) return cap;
-            }
-        }
+        countPlaying(self.samples.items, cap, &count);
+        if (count >= cap) return cap;
+        countPlaying(self.samples_3d.items, cap, &count);
         return count;
     }
 

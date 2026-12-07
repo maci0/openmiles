@@ -812,7 +812,6 @@ test "buildWavFromPcm produces valid RIFF header" {
     const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 1, 22050, 8);
     defer allocator.free(wav);
 
-    // Check RIFF header
     try testing.expectEqualStrings("RIFF", wav[0..4]);
     try testing.expectEqualStrings("WAVE", wav[8..12]);
     try testing.expectEqualStrings("fmt ", wav[12..16]);
@@ -9191,7 +9190,7 @@ test "MilesFindEvent and MilesReleaseSoundBank operate on a loaded bank" {
     var img: [128]u8 = undefined;
     const n = buildEventBank(&img);
     // The file-read path (readWholeFile) is shared with AIL_open_soundbank and is
-    // fuzzed; here we exercise the C-ABI query/release on a directly-loaded bank.
+    // fuzzed; this test covers the C-ABI query/release on a directly-loaded bank.
     const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "syn.mbnk", img[0..n]);
     const bptr: ?*anyopaque = @ptrCast(bank);
     const ev = api_miles_t.MilesFindEvent(bptr, "boom") orelse return error.NoEvent;
