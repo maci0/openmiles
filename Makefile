@@ -112,6 +112,17 @@ build: check-toolchain
 # cached run, both-binary filters included, and a Zig upgrade renaming
 # the line would retire it silently.
 #
+# One test asserts a wall-clock bound that only holds in the shipped
+# ReleaseFast mode (src/engine/midi.zig, "a swap whose bank ..."), and
+# skips in every other mode. Asked for by name through the single-test
+# loop it must not pass with nothing run, so the Debug (`test`) and
+# sanitizer recipes refuse that filter outright and name the shipped
+# route; the unfiltered run leaves it out and the skip note above says
+# so (the shipped recipe below drops that note, since there the test
+# runs). The guard cannot live in build.zig: a plain `zig build test` is
+# how CI runs the gate, and refusing an unfiltered Debug run over one
+# test's mode would break it.
+#
 # The summary's skipped count names none of the tests behind it, so the
 # unfiltered run names every conditional skip that fires in this
 # configuration before the run: scripts/print_test_skips.sh lists the
@@ -125,6 +136,7 @@ build: check-toolchain
 # that pass reads as the test having run. Its summary still prints.
 test: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
+	  case "$$FILTER" in *"a swap whose bank"*) echo "error: 'a swap whose bank...' asserts its wall-clock bound only in the shipped ReleaseFast mode and skips in Debug; run: make test-shipped FILTER='a swap whose bank'" >&2; exit 1 ;; esac; \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
 	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \
@@ -146,13 +158,13 @@ test: check-toolchain check-interpreter
 test-shipped: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
-	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
+	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" | grep -v "a swap whose bank" || true; \
 	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \
 	  out=$$(zig build test -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
 	  printf '%s\n' "$$out"; \
 	  exit $$rc; \
 	else \
-	  sh scripts/print_test_skips.sh; \
+	  sh scripts/print_test_skips.sh | grep -v "a swap whose bank" || true; \
 	  zig build test -Doptimize=ReleaseFast --summary all; \
 	fi
 
@@ -165,6 +177,7 @@ test-shipped: check-toolchain check-interpreter
 # interpreter code in src/ actually lives.
 sanitize: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
+	  case "$$FILTER" in *"a swap whose bank"*) echo "error: 'a swap whose bank...' asserts its wall-clock bound only in the shipped ReleaseFast mode and skips under -Dsanitize (Debug); run: make test-shipped FILTER='a swap whose bank'" >&2; exit 1 ;; esac; \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
 	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \

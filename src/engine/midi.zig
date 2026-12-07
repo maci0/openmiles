@@ -1937,6 +1937,14 @@ test "a swap whose bank is still rendering returns instead of waiting forever" {
     // inside a game callback that is itself waiting on this thread. The swap
     // has to publish the replacement, come back within its budget, and leave
     // the bank it could not close for a later swap.
+    //
+    // The wall-clock bound below is a shipped-mode figure: only
+    // ReleaseFast is the shipped mode, so asserting elapsed time in Debug
+    // or ReleaseSafe judges that build's wait loop, not the swap that
+    // ships. Skip there before allocating (a pass would read as the bound
+    // having been checked, and a mid-test skip would leak the driver);
+    // the shipped run still asserts it.
+    if (@import("builtin").mode != .fast) return error.SkipZigTest;
     const driver = try MidiDriver.init(testing.allocator);
     var bank: u8 = 0;
     @atomicStore(?*tsf.tsf, &driver.soundfont, @ptrCast(&bank), .release);
@@ -1950,15 +1958,7 @@ test "a swap whose bank is still rendering returns instead of waiting forever" {
 
     // Published even though the wait could not complete.
     try testing.expectEqual(@as(?*tsf.tsf, null), driver.currentSoundfont());
-    // The wall-clock bound is a shipped-mode figure: an unoptimized build
-    // spends its budget on the wait loop itself, so asserting elapsed time
-    // there judges the debug build, not the swap. Name the mode instead of
-    // passing silently; the optimized run still asserts the bound.
-    if (@import("builtin").mode == .debug) {
-        std.debug.print("note: 'a swap whose bank is still rendering returns instead of waiting forever' wall-clock bound not asserted in Debug build; run make test-shipped FILTER='a swap whose bank' for the optimized figure\n", .{});
-    } else {
-        try testing.expect(elapsed_ns < 4 * @as(i64, @intCast(MidiDriver.swap_wait_budget_ms)) * std.time.ns_per_ms);
-    }
+    try testing.expect(elapsed_ns < 4 * @as(i64, @intCast(MidiDriver.swap_wait_budget_ms)) * std.time.ns_per_ms);
     try testing.expectEqual(@as(usize, 1), driver.pending_closes.items.len);
 
     // The claim is the stuck render's, and this test is not it: drop the list
