@@ -41,7 +41,25 @@ fn parseMssVersion(s: []const u8) ?u16 {
     return null;
 }
 
-/// Upper bound for one source file read while looking for test names. The
+/// The project version, read from build.zig.zon's `.version` at configure
+/// time. build.zig.zon is the one place the version is declared (see
+/// scripts/check_release_version.py); the harnesses under tests/ name it on
+/// --version through the build_options module and -DTEST_VERSION below,
+/// rather than restating a literal that drifts one release behind.
+/// Best-effort: a tree whose zon cannot be read reports an empty version
+/// instead of failing the configure step over a display string.
+fn projectVersion(b: *std.Build) []const u8 {
+    const io = b.graph.io;
+    const zon = std.Io.Dir.cwd().readFileAlloc(io, "build.zig.zon", b.allocator, .limited(64 * 1024)) catch return "";
+    const marker = ".version";
+    const at = std.mem.indexOf(u8, zon, marker) orelse return "";
+    const rest = zon[at + marker.len ..];
+    const open = std.mem.indexOfScalar(u8, rest, '"') orelse return "";
+    const close = std.mem.indexOfScalarPos(u8, rest, open + 1, '"') orelse return "";
+    return rest[open + 1 .. close];
+}
+
+/// Size cap for one source file read while looking for test names. The
 /// largest file in src/ is a fraction of this; a bigger one is skipped rather
 /// than failing the configure step over a read limit.
 const max_test_scan_bytes: usize = 16 * 1024 * 1024;
@@ -176,6 +194,20 @@ const c_flags_tsf_fortify = c_flags_fortify ++ [_][]const u8{"-Wno-null-pointer-
 fn cFlagsFor(optimize: std.lang.Optimize, tsf: bool) []const []const u8 {
     if (optimize == .debug) return if (tsf) &c_flags_tsf else &c_flags;
     return if (tsf) &c_flags_tsf_fortify else &c_flags_fortify;
+}
+
+/// The flag set for a tests/*.c harness compile: the plain set above plus
+/// the project version from build.zig.zon, so --version on a harness names
+/// the project (tests/test_utils.h) without a second literal to drift. The
+/// version is quoted for the C preprocessor; the shell-free argv keeps the
+/// quotes, so no further escaping is needed.
+fn harnessFlagsFor(b: *std.Build, optimize: std.lang.Optimize) []const []const u8 {
+    const base = cFlagsFor(optimize, false);
+    const ver = b.fmt("-DTEST_VERSION=\"{s}\"", .{projectVersion(b)});
+    const out = b.allocator.alloc([]const u8, base.len + 1) catch @panic("oom");
+    for (base, 0..) |f, i| out[i] = f;
+    out[base.len] = ver;
+    return out;
 }
 
 /// Whether an artifact built at `optimize` gets stack canaries.
@@ -328,6 +360,7 @@ pub fn build(b: *std.Build) void {
     const build_opts = b.addOptions();
     build_opts.addOption(u16, "mss_version", mss_version);
     build_opts.addOption(bool, "log_by_default", true);
+    build_opts.addOption([]const u8, "version", projectVersion(b));
     const build_opts_mod = build_opts.createModule();
 
     // The test bundle gets its own options module so a Debug test run does not
@@ -337,6 +370,7 @@ pub fn build(b: *std.Build) void {
     const test_opts = b.addOptions();
     test_opts.addOption(u16, "mss_version", mss_version);
     test_opts.addOption(bool, "log_by_default", false);
+    test_opts.addOption([]const u8, "version", projectVersion(b));
     const test_opts_mod = test_opts.createModule();
 
     // Translate C headers into Zig modules (replaces inline @cImport).
@@ -559,7 +593,7 @@ pub fn build(b: *std.Build) void {
         });
         obj.root_module.addCSourceFile(.{
             .file = b.path(t.source),
-            .flags = cFlagsFor(build_optimize, false),
+            .flags = harnessFlagsFor(b, build_optimize),
         });
         obj.root_module.addIncludePath(b.path("src"));
 
@@ -633,6 +667,7 @@ pub fn build(b: *std.Build) void {
             .strip = strip_installed,
             .imports = &.{
                 .{ .name = "openmiles", .module = tb.mod },
+                .{ .name = "build_options", .module = test_opts_mod },
             },
         }),
     });

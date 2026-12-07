@@ -17,6 +17,7 @@
 //! failed, 2 bad invocation.
 
 const std = @import("std");
+const build_options = @import("build_options");
 const openmiles = @import("openmiles");
 
 const usage_text =
@@ -54,17 +55,24 @@ pub fn main(init: std.process.Init) !u8 {
     const args = init.minimal.args.toSlice(init.arena.allocator()) catch |err| {
         return fail("error: cannot read arguments ({t})\n", .{err});
     };
+    // -h/--help wins from any position, as on the C harnesses in
+    // test_utils.h: the positional check below must not reject the token
+    // after it before this runs. `--version` answers only as the sole
+    // argument, so a stray beside it is a bad invocation, not a version line.
     for (args[1..]) |arg| {
         if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
             usage(std.Io.File.stdout());
             return 0;
         }
-        if (std.mem.eql(u8, arg, "--version")) {
-            // The project's version, as on tests/test_utils.h and the
-            // scripts/*.py gates: build.zig.zon carries it once.
-            printTo(std.Io.File.stdout(), "{s} 0.7.0\n", .{args[0]});
-            return 0;
-        }
+    }
+    if (args.len == 2 and std.mem.eql(u8, args[1], "--version")) {
+        // The project's version, from build.zig.zon's .version via the
+        // build_options module build.zig fills in, as on the
+        // scripts/*.py gates: one literal in the tree, not one per harness.
+        printTo(std.Io.File.stdout(), "{s} {s}\n", .{ args[0], build_options.version });
+        return 0;
+    }
+    for (args[1..]) |arg| {
         printTo(std.Io.File.stderr(), "error: unexpected argument: {s}\n", .{arg});
         usage(std.Io.File.stderr());
         return 2;

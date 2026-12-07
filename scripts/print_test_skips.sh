@@ -55,6 +55,45 @@
 
 set -eu
 
+usage() {
+  cat <<EOF
+Usage: scripts/print_test_skips.sh
+
+Prints one line per test the unfiltered run will skip in this
+configuration, and nothing else. It takes no arguments; the skip notes
+depend on the host and on test_media/, not on the command line.
+
+Options:
+  -h, --help  show this help
+  --version   show this script's version
+
+Exit status: 0 the notes printed, 1 a probe failed, 2 bad invocation.
+EOF
+}
+
+# Parsed before any probe, so --help and a bad flag answer the same way
+# regardless of the fixtures present, and a mistyped argument is a usage
+# error rather than a silent run that prints the notes anyway.
+for arg in "$@"; do
+  case "$arg" in
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    --version)
+      # The project version, from build.zig.zon as on scripts/*.py gates.
+      v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
+      printf '%s %s\n' "${0##*/}" "$v"
+      exit 0
+      ;;
+    *)
+      printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
 if [ ! -f test_media/test.sf2 ]; then
   echo "note: 'DLS unload C-ABI variants free a loaded soundfont' skipped: no test_media/test.sf2 (gitignored fixture, provide your own)"
 fi

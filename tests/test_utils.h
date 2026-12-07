@@ -15,11 +15,14 @@
 
 /* The version every harness names: the project's, so `--version` here means
  * the same thing it means on the Python gates in scripts/ rather than each
- * harness inventing a number of its own. build.zig.zon carries it once; these
- * compile from tests/, so the literal is restated here and
- * `make check-release-version` holds the release version itself, not this
- * copy. */
-#define TEST_VERSION "0.7.0"
+ * harness inventing a number of its own. build.zig.zon carries it once and
+ * build.zig passes it to the C compiles as -DTEST_VERSION=... (see
+ * cFlagsFor's callers in build.zig); this fallback exists only for a compile
+ * that did not go through build.zig, and `make check-release-version`
+ * holds the release version itself against the copy build.zig injects. */
+#ifndef TEST_VERSION
+#define TEST_VERSION "0.8.0"
+#endif
 
 /* Every harness in this directory answers its command line the same way, so
  * the four do not each invent a spelling: -h and --help print the usage on
@@ -57,6 +60,23 @@ static void test_usage(FILE* out, const char* prog, const char* synopsis,
 static int test_parse_args(int argc, char** argv, char** pos, int cap,
                            const char* synopsis, const char* notes,
                            int* exit_code) {
+    /* -h/--help wins from any position, even after an excess positional:
+     * with cap == 0 (rib_test) the loop below rejects the first positional
+     * before it can reach a later --help, so scan for help first. --version
+     * answers only as the sole argument, mirroring native_rib_test: a stray
+     * token beside it is a bad invocation, not a version line. */
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+            test_usage(stdout, argv[0], synopsis, notes);
+            *exit_code = 0;
+            return -1;
+        }
+    }
+    if (argc == 2 && strcmp(argv[1], "--version") == 0) {
+        fprintf(stdout, "%s %s\n", argv[0], TEST_VERSION);
+        *exit_code = 0;
+        return -1;
+    }
     int count = 0;
     for (int i = 1; i < argc; i++) {
         char* arg = argv[i];
@@ -69,16 +89,6 @@ static int test_parse_args(int argc, char** argv, char** pos, int cap,
             }
             pos[count++] = arg;
             continue;
-        }
-        if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
-            test_usage(stdout, argv[0], synopsis, notes);
-            *exit_code = 0;
-            return -1;
-        }
-        if (strcmp(arg, "--version") == 0) {
-            fprintf(stdout, "%s %s\n", argv[0], TEST_VERSION);
-            *exit_code = 0;
-            return -1;
         }
         fprintf(stderr, "error: unknown option: %s\n", arg);
         test_usage(stderr, argv[0], synopsis, notes);
