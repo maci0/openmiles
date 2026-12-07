@@ -126,8 +126,8 @@ typedef void (__stdcall *t_AIL_close_stream)(void*);
 typedef void (__stdcall *t_AIL_start_stream)(void*);
 typedef void (__stdcall *t_AIL_pause_stream)(void*, int);
 
-typedef void* (__stdcall *t_AIL_open_midi_driver)(unsigned int);
-typedef void (__stdcall *t_AIL_close_midi_driver)(void*);
+typedef void* (__stdcall *t_AIL_open_XMIDI_driver)(unsigned int);
+typedef void (__stdcall *t_AIL_close_XMIDI_driver)(void*);
 typedef void* (__stdcall *t_AIL_allocate_sequence_handle)(void*);
 typedef void (__stdcall *t_AIL_release_sequence_handle)(void*);
 /* Returns 1 on success, 0 on a null handle or unusable MIDI data

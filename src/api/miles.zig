@@ -405,9 +405,14 @@ pub fn MilesEnumeratePresetPersists(system: ?*anyopaque, io_next: ?*?*anyopaque,
     return 1;
 }
 pub fn MilesSetSoundStartOffset(instance: usize, offset: i32, is_ms: i32) callconv(.winapi) void {
-    _ = instance;
-    _ = offset;
-    _ = is_ms;
+    ev.stateLock();
+    defer ev.stateUnlock();
+    for (ev.g_instances.items) |inst| {
+        if (inst.instance_id == instance) {
+            ev.setInstanceStartOffsetAt(inst, openmiles.getMsCount64(), offset, is_ms);
+            return;
+        }
+    }
 }
 pub fn MilesSetSoundLabelLimits(system: ?*anyopaque, sound_limits: ?[*:0]const u8) callconv(.winapi) i32 {
     _ = system;

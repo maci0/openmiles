@@ -432,6 +432,21 @@ pub fn resumeInstanceAt(inst: *SoundInstance, now: u64) void {
     if (now > inst.paused_at_ms) inst.start_ms += now - inst.paused_at_ms;
 }
 
+/// Seek one instance to `offset` (ms when `is_ms` is set, else samples,
+/// converted at the engine's nominal 44.1 kHz rate). The start origin moves
+/// so the next expiry sweep reads elapsed == offset; a paused instance keeps
+/// its paused span credited. Unknown ids are the caller's no-op.
+pub fn setInstanceStartOffsetAt(inst: *SoundInstance, now: u64, offset: i32, is_ms: i32) void {
+    const off_ms: u64 = if (is_ms != 0)
+        @intCast(@max(offset, 0))
+    else blk: {
+        const rate: i64 = 44100;
+        break :blk @intCast(@divTrunc(@max(@as(i64, offset), 0) * 1000, rate));
+    };
+    const anchor: u64 = if (inst.paused) inst.paused_at_ms else now;
+    inst.start_ms = if (anchor >= off_ms) anchor - off_ms else 0;
+}
+
 // Progress one instance to COMPLETE once its bank duration has elapsed against
 // a clock reading the caller already took. Factored out so a caller walking
 // g_instances for another reason expires each instance in the visit it already

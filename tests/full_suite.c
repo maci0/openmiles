@@ -73,8 +73,8 @@ int play_test_main(int argc, char** argv) {
     t_AIL_stop_sample p_AIL_stop_sample;
     t_AIL_set_sample_volume p_AIL_set_sample_volume;
     t_AIL_sample_status p_AIL_sample_status;
-    t_AIL_open_midi_driver p_AIL_open_midi_driver;
-    t_AIL_close_midi_driver p_AIL_close_midi_driver;
+    t_AIL_open_XMIDI_driver p_AIL_open_XMIDI_driver;
+    t_AIL_close_XMIDI_driver p_AIL_close_XMIDI_driver;
     t_AIL_allocate_sequence_handle p_AIL_allocate_sequence_handle;
     t_AIL_release_sequence_handle p_AIL_release_sequence_handle;
     t_AIL_init_sequence p_AIL_init_sequence;
@@ -113,11 +113,11 @@ int play_test_main(int argc, char** argv) {
     LOAD_FUNC_EX(AIL_stop_sample, 4);
     LOAD_FUNC_OPT(AIL_set_sample_volume, 8);
     LOAD_FUNC_EX(AIL_sample_status, 4);
-    /* The sequence surface is v6.1-v7.0 and AIL_open_midi_driver /
-     * AIL_close_midi_driver are in no Miles export table, so section 4 runs
-     * only against a build that has it. */
-    LOAD_FUNC_OPT(AIL_open_midi_driver, 4);
-    LOAD_FUNC_OPT(AIL_close_midi_driver, 4);
+    /* The sequence surface is v6.1-v7.0 via the XMIDI-spelled driver pair
+     * (AIL_open_midi_driver / AIL_close_midi_driver are in no Miles export
+     * table), so section 4 runs only against a build that has it. */
+    LOAD_FUNC_OPT(AIL_open_XMIDI_driver, 4);
+    LOAD_FUNC_OPT(AIL_close_XMIDI_driver, 4);
     LOAD_FUNC_OPT(AIL_allocate_sequence_handle, 4);
     LOAD_FUNC_OPT(AIL_release_sequence_handle, 4);
     LOAD_FUNC_OPT(AIL_init_sequence, 12);
@@ -185,10 +185,10 @@ int play_test_main(int argc, char** argv) {
     }
 
     printf("4. MIDI Test\n");
-    void* midi = p_AIL_open_midi_driver ? p_AIL_open_midi_driver(0) : NULL;
+    void* midi = p_AIL_open_XMIDI_driver ? p_AIL_open_XMIDI_driver(0) : NULL;
     if (!midi || !p_AIL_allocate_sequence_handle || !p_AIL_init_sequence ||
         !p_AIL_start_sequence || !p_AIL_release_sequence_handle ||
-        !p_AIL_DLS_load_file || !p_AIL_close_midi_driver) {
+        !p_AIL_DLS_load_file || !p_AIL_close_XMIDI_driver) {
         printf("SKIPPED: this build exports no sequence surface; test a -Dmss-version=61 or 70 build\n");
     } else {
         TEST_ASSERT(midi != NULL, "Open MIDI Driver");
@@ -208,7 +208,7 @@ int play_test_main(int argc, char** argv) {
         p_AIL_start_sequence(seq);
         p_AIL_release_sequence_handle(seq);
         free(mdata);
-        p_AIL_close_midi_driver(midi);
+        p_AIL_close_XMIDI_driver(midi);
     }
 
     printf("5. Timer Test\n");

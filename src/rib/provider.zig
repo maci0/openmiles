@@ -59,6 +59,16 @@ pub fn getCurrentLoadingProvider() ?*Provider {
     return current_loading_provider;
 }
 
+/// Run `rib_main` (up) against `provider`, with the loading-provider context
+/// the register/unregister callbacks resolve against. Static providers have
+/// no DynLib, so `Provider.load`'s call site cannot be reused for them.
+pub fn callStaticRibMain(provider: *Provider, rib_main: RIB_Main_ptr, up_down: u32) i32 {
+    const prev = current_loading_provider;
+    current_loading_provider = provider;
+    defer current_loading_provider = prev;
+    return rib_main(provider.handle, up_down, rib_alloc_provider_handle, rib_register_interface, rib_unregister_interface);
+}
+
 fn rib_alloc_provider_handle(module: i32) callconv(.c) HPROVIDER {
     _ = module;
     if (current_loading_provider) |p| return p.handle;

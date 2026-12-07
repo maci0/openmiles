@@ -29,11 +29,13 @@ implemented and reachable from the Zig tests, which link the module directly,
 but the DLL does not export them, and a call from your own code will not link.
 A C
 harness that resolves one by name through `GetProcAddress` does not find it
-either; `tests/midi_test.c`, `tests/full_suite.c`, and `tests/rib_test.c` still
-name a few of these (`AIL_open_midi_driver`, `AIL_close_midi_driver`,
-`AIL_ASI_provider_attribute`, `AIL_set_timer_user_data`), but they load them
-with `LOAD_FUNC_OPT` from `tests/test_utils.h` and skip the section when the
-symbol is missing, so they still run against a current DLL. `src/mss.h` does not
+either; `tests/rib_test.c` still names one of these
+(`AIL_ASI_provider_attribute`), and `tests/full_suite.c` names
+`AIL_set_timer_user_data`, but they load them with `LOAD_FUNC_OPT` from
+`tests/test_utils.h` and skip what needs them when the symbol is missing, so
+they still run against a current DLL. The MIDI harnesses resolve the exported
+XMIDI-spelled pair (`AIL_open_XMIDI_driver` / `AIL_close_XMIDI_driver`)
+instead. `src/mss.h` does not
 declare the never_export names; `make check-header` enforces that.
 `never_export` in `src/main.zig` is the complete list; the tables here cover
 behaviour, not linkability.
@@ -61,6 +63,7 @@ behaviour, not linkability.
 | `AIL_get_DirectSound_info` | ⚪ Stub | No-op; zeroes both out-params. DirectSound not used |
 | `AIL_set_DirectSound_HWND` | ⚪ Stub | No-op; DirectSound not used |
 | `AIL_digital_CPU_percent` | 🟡 Partial | Estimated from active sound count vs nominal 32-voice budget |
+| `AIL_background_CPU_percent` | 🟡 Partial | Same estimate over the primary digital driver; 0 when none is open |
 | `AIL_digital_latency` | 🟢 Implemented | Queries miniaudio device period for real latency |
 | `AIL_digital_configuration` | 🟢 Implemented | |
 | `DllMain` | 🟢 Implemented | |
@@ -91,6 +94,7 @@ behaviour, not linkability.
 | `RIB_find_provider` | 🟢 Implemented | |
 | `RIB_free_provider_library` | 🟢 Implemented | |
 | `RIB_load_provider_library` | 🟢 Implemented | |
+| `RIB_load_static_provider_library` | 🟢 Implemented | Runs a linked-in provider's `RIB_Main` and adopts it into the application registry; null on a null or failing entry point |
 | `RIB_provider_system_data` | 🟢 Implemented | |
 | `RIB_provider_user_data` | 🟢 Implemented | |
 | `RIB_request_interface_entry` | 🟢 Implemented | |
@@ -476,7 +480,7 @@ behaviour, not linkability.
 | `Miles*SoundInstances` (Enumerate/Stop/Pause/Resume) | 🟢 Implemented | Full instance lifecycle (PENDING→PLAYING→COMPLETE, duration-driven) with status-bitmask + label-query (token/glob) filtering and per-label concurrent caps |
 | `MilesBegin/CompleteEventQueueProcessing` / `MilesClearEventQueue` | 🟢 Implemented | Process-cycle state transitions and reaping |
 | `MilesGetEventLength` | 🟢 Implemented | `Container_GetEvent` → first start_sound → `Container_GetSound.DurationMs` |
-| `MilesSetSoundStartOffset` | ⚪ Stub | Accepted and ignored: a tracked instance has no start offset to seek to, so a call reports success and playback continues from where it was |
+| `MilesSetSoundStartOffset` | 🟢 Implemented | Seeks the tracked instance's clock to the offset (ms, or samples at 44.1 kHz); unknown ids change nothing |
 | `MilesSetSoundLabelLimits` / `MilesEnumeratePresetPersists` / `MilesTextDumpEventSystem` | 🟢 Implemented | Per-label caps; persisted-preset list; diagnostic dump |
 | Audio output for event-driven sounds | ⚪ Not wired | Instances are duration-tracked, **not** routed through the miniaudio mixer (blocked on the bank's embedded-audio data format); ramp/blend/LFO are not yet applied to live volume/pitch |
 | Async file I/O (`MilesAsync*`) | ⚪ Stub | Returns success/empty defaults |

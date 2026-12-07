@@ -129,6 +129,7 @@ pub const RIB_alloc_provider_handle_ptr = rib_mod.RIB_alloc_provider_handle_ptr;
 pub const RIB_register_interface_ptr = rib_mod.RIB_register_interface_ptr;
 pub const RIB_unregister_interface_ptr = rib_mod.RIB_unregister_interface_ptr;
 pub const RIB_Main_ptr = rib_mod.RIB_Main_ptr;
+pub const callStaticRibMain = rib_mod.callStaticRibMain;
 
 const audio_detect = @import("engine/audio_detect.zig");
 pub const streaming_sentinel_size = audio_detect.streaming_sentinel_size;

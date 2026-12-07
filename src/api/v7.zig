@@ -476,9 +476,14 @@ pub fn AIL_find_filter(name: [*:0]const u8, ret: ?*?*openmiles.Provider) callcon
     return 1;
 }
 
-// SDK returns S32 (integer percent in EAX), not F32.
+// SDK returns S32 (integer percent in EAX), not F32. No driver argument: the
+// estimate is over the primary digital driver, the same handle
+// AIL_digital_CPU_percent scales. With no driver opened there is no load.
 pub fn AIL_background_CPU_percent() callconv(.winapi) i32 {
-    return 0;
+    const driver = openmiles.lastDigitalDriver() orelse return 0;
+    const active: f32 = @floatFromInt(driver.getActiveSampleCount(32) + driver.get3DActiveSampleCount(32));
+    const pct = (active / 32.0) * 100.0;
+    return @intFromFloat(@min(pct, 100.0));
 }
 
 // --- v7 subsystems with no engine equivalent -------------------------------
@@ -860,9 +865,39 @@ pub fn AIL_enumerate_MP3_frames(inspection_state: ?*anyopaque) callconv(.winapi)
     return openmiles.mp3.enumerateFrames(es);
 }
 pub fn RIB_load_static_provider_library(main_fn: ?*anyopaque, description: [*:0]const u8) callconv(.winapi) ?*anyopaque {
-    _ = main_fn;
-    _ = description;
-    return null;
+    const fn_ptr = main_fn orelse return null;
+    const rib_main: openmiles.RIB_Main_ptr = @ptrCast(@alignCast(fn_ptr));
+    const provider = openmiles.Provider.init(openmiles.global_allocator) catch |err| {
+        log("RIB_load_static_provider_library: allocation failed ({any})\n", .{err});
+        openmiles.setLastError("Failed to load static provider library");
+        return null;
+    };
+    var owned = true;
+    defer if (owned) provider.deinit();
+    // The provider's name is the caller's description; the static entry point
+    // has no library path to take a basename from.
+    const name = openmiles.global_allocator.dupeSentinel(u8, std.mem.span(description), 0) catch {
+        openmiles.setLastError("Failed to load static provider library");
+        return null;
+    };
+    openmiles.global_allocator.free(provider.name);
+    provider.name = name;
+    const status = openmiles.callStaticRibMain(provider, rib_main, 1);
+    if (status == 0) {
+        log("RIB_load_static_provider_library: RIB_Main for '{s}' reported failure (returned 0)\n", .{std.mem.span(description)});
+        openmiles.setLastError("Failed to load static provider library");
+        return null;
+    }
+    // Adopt into the application registry so enumeration and interface
+    // lookups find it like a file-loaded provider. adoptPlugin frees the
+    // provider on failure, so disarm the errdefer before handing ownership
+    // over or the failure path would free it twice.
+    owned = false;
+    if (!openmiles.adoptPlugin(provider, null)) {
+        openmiles.setLastError("Failed to load static provider library");
+        return null;
+    }
+    return @ptrCast(provider);
 }
 pub fn RIB_MAIN(self: ?*anyopaque, dll_name: [*:0]const u8) callconv(.winapi) i32 {
     _ = self;

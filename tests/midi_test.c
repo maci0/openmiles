@@ -36,8 +36,8 @@ int play_test_main(int argc, char** argv) {
     t_AIL_shutdown p_AIL_shutdown;
     t_AIL_open_digital_driver p_AIL_open_digital_driver;
     t_AIL_close_digital_driver p_AIL_close_digital_driver;
-    t_AIL_open_midi_driver p_AIL_open_midi_driver;
-    t_AIL_close_midi_driver p_AIL_close_midi_driver;
+    t_AIL_open_XMIDI_driver p_AIL_open_XMIDI_driver;
+    t_AIL_close_XMIDI_driver p_AIL_close_XMIDI_driver;
     t_AIL_allocate_sequence_handle p_AIL_allocate_sequence_handle;
     t_AIL_release_sequence_handle p_AIL_release_sequence_handle;
     t_AIL_init_sequence p_AIL_init_sequence;
@@ -50,12 +50,12 @@ int play_test_main(int argc, char** argv) {
     LOAD_FUNC_EX(AIL_open_digital_driver, 16);
     LOAD_FUNC_EX(AIL_close_digital_driver, 4);
     /* The whole sequence surface this test drives is v6.1-v7.0: an 8.0 or 9.0
-     * build exports none of it, and AIL_open_midi_driver / AIL_close_midi_driver
-     * are in no Miles export table under any version (the XMIDI-spelled pair is
-     * the exported one, and only to 7.0). So this is a skip on a later build,
-     * not a failure. */
-    LOAD_FUNC_OPT(AIL_open_midi_driver, 4);
-    LOAD_FUNC_OPT(AIL_close_midi_driver, 4);
+     * build exports none of it (AIL_open_midi_driver / AIL_close_midi_driver
+     * are in no Miles export table under any version; the XMIDI-spelled pair
+     * is the exported one, and only to 7.0). So this is a skip on a later
+     * build, not a failure. */
+    LOAD_FUNC_OPT(AIL_open_XMIDI_driver, 4);
+    LOAD_FUNC_OPT(AIL_close_XMIDI_driver, 4);
     LOAD_FUNC_OPT(AIL_allocate_sequence_handle, 4);
     LOAD_FUNC_OPT(AIL_release_sequence_handle, 4);
     LOAD_FUNC_OPT(AIL_init_sequence, 12);
@@ -63,10 +63,10 @@ int play_test_main(int argc, char** argv) {
     LOAD_FUNC_OPT(AIL_stop_sequence, 4);
     LOAD_FUNC_OPT(AIL_DLS_load_file, 12);
 
-    if (!p_AIL_open_midi_driver || !p_AIL_allocate_sequence_handle ||
+    if (!p_AIL_open_XMIDI_driver || !p_AIL_allocate_sequence_handle ||
         !p_AIL_init_sequence || !p_AIL_start_sequence || !p_AIL_stop_sequence ||
         !p_AIL_release_sequence_handle || !p_AIL_DLS_load_file ||
-        !p_AIL_close_midi_driver) {
+        !p_AIL_close_XMIDI_driver) {
         printf("SKIPPED: this build exports no sequence surface; test a -Dmss-version=61 or 70 build\n");
         FreeLibrary(mss);
         return 0;
@@ -81,7 +81,7 @@ int play_test_main(int argc, char** argv) {
         FreeLibrary(mss);
         return 1;
     }
-    void* midi = p_AIL_open_midi_driver(0);
+    void* midi = p_AIL_open_XMIDI_driver(0);
     if (!midi) {
         fprintf(stderr, "Failed to open MIDI driver.\n");
         p_AIL_close_digital_driver(dig);
@@ -93,7 +93,7 @@ int play_test_main(int argc, char** argv) {
     printf("Loading SoundFont: %s\n", pos[1]);
     if (!p_AIL_DLS_load_file(midi, pos[1], 0)) {
         fprintf(stderr, "Failed to open SoundFont: %s\n", pos[1]);
-        p_AIL_close_midi_driver(midi);
+        p_AIL_close_XMIDI_driver(midi);
         p_AIL_close_digital_driver(dig);
         p_AIL_shutdown();
         FreeLibrary(mss);
@@ -103,7 +103,7 @@ int play_test_main(int argc, char** argv) {
     FILE* f = fopen(pos[0], "rb");
     if (!f) {
         fprintf(stderr, "Failed to open MIDI file: %s\n", pos[0]);
-        p_AIL_close_midi_driver(midi);
+        p_AIL_close_XMIDI_driver(midi);
         p_AIL_close_digital_driver(dig);
         p_AIL_shutdown();
         FreeLibrary(mss);
@@ -117,7 +117,7 @@ int play_test_main(int argc, char** argv) {
         fprintf(stderr, "Failed to read MIDI file in full: %s\n", pos[0]);
         free(data);
         fclose(f);
-        p_AIL_close_midi_driver(midi);
+        p_AIL_close_XMIDI_driver(midi);
         p_AIL_close_digital_driver(dig);
         p_AIL_shutdown();
         FreeLibrary(mss);
@@ -129,7 +129,7 @@ int play_test_main(int argc, char** argv) {
     if (!seq) {
         fprintf(stderr, "FAILED: Allocate Sequence Handle returned NULL\n");
         free(data);
-        p_AIL_close_midi_driver(midi);
+        p_AIL_close_XMIDI_driver(midi);
         p_AIL_close_digital_driver(dig);
         p_AIL_shutdown();
         FreeLibrary(mss);
@@ -139,7 +139,7 @@ int play_test_main(int argc, char** argv) {
         fprintf(stderr, "FAILED: Init Sequence rejected the file (is it MIDI?)\n");
         p_AIL_release_sequence_handle(seq);
         free(data);
-        p_AIL_close_midi_driver(midi);
+        p_AIL_close_XMIDI_driver(midi);
         p_AIL_close_digital_driver(dig);
         p_AIL_shutdown();
         FreeLibrary(mss);
@@ -152,7 +152,7 @@ int play_test_main(int argc, char** argv) {
 
     p_AIL_stop_sequence(seq);
     p_AIL_release_sequence_handle(seq);
-    p_AIL_close_midi_driver(midi);
+    p_AIL_close_XMIDI_driver(midi);
     p_AIL_close_digital_driver(dig);
     p_AIL_shutdown();
     FreeLibrary(mss);
