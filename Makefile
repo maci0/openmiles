@@ -525,6 +525,7 @@ setup-tools:
 
 clean:
 	rm -rf zig-out .zig-cache .venv .venv-tools
+	rm -f openmiles-*-win32.zip openmiles-*-win32.zip.sha256
 
 # Per-version export-parity sweep; needs the reference DLLs under references/.
 parity: check-parity-tools
@@ -556,7 +557,7 @@ help:
 	@echo "  parity     diff every -Dmss-version export table against its reference DLL (needs scripts/requirements.txt)"
 	@echo "  setup-tools  create .venv-tools with the pinned ruff/yamllint (needs uv)"
 	@echo "  check-setup  name every missing or unpinned contributor tool in one run (reports only)"
-	@echo "  clean      remove zig-out, .zig-cache, .venv and .venv-tools"
+	@echo "  clean      remove zig-out, .zig-cache, .venv, .venv-tools and local release archives"
 	@echo "  help       show this message"
 	@echo ""
 	@echo "Individual checks (make lint runs all of them but check-interpreter,"
