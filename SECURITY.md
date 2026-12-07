@@ -58,10 +58,11 @@ No disclosure deadline or embargo policy is defined by this project yet.
   write primitive, but the caller chooses the path.
 - A substituted, stale, or unattested release archive, or a tagged-release
   build that publishes before attesting. Tagged releases are attested before
-  their draft publish (`gh attestation verify` against the release zip); a zip
-  that does not verify, or a build that never entered that workflow, is in
-  scope as a supply-chain problem. Attestation is not an Authenticode
-  signature on the DLL itself.
+  their draft publish; verify a downloaded zip with
+  `gh attestation verify <zip> --owner <repo-owner>` before trusting the DLL
+  inside it. A zip that does not verify, or a build that never entered that
+  workflow, is in scope as a supply-chain problem. Attestation is not an
+  Authenticode signature on the DLL itself.
 
 ## What is out of scope
 
