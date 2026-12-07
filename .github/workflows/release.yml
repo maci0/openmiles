@@ -99,9 +99,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh release view "${TAG}" >/dev/null 2>&1; then
+          # gh exits non-zero for "no such release" and for API, auth and
+          # network failures alike. Treating every failure as "not published"
+          # would let a transient outage overwrite a live release below, so
+          # only the not-found wording means no release exists; any other
+          # failure refuses the run rather than guessing.
+          errfile="${RUNNER_TEMP:-/tmp}/gh-release-view.err"
+          if gh release view "${TAG}" >/dev/null 2>"${errfile}"; then
             echo "release ${TAG} already exists; a published version is not republished"
             echo "bump .version in build.zig.zon and tag the new version"
+            exit 1
+          fi
+          if ! grep -qiE "not found|HTTP 404" "${errfile}"; then
+            echo "could not check whether release ${TAG} exists; refusing to publish over an unknown state:" >&2
+            cat "${errfile}" >&2
             exit 1
           fi
           echo "no release published for ${TAG} yet"
@@ -172,11 +183,13 @@ jobs:
           yamllint_version=$(sed -n 's/^YAMLLINT_VERSION := //p' Makefile)
           [ -n "$ruff_version" ] || { echo "no RUFF_VERSION in the Makefile" >&2; exit 1; }
           [ -n "$yamllint_version" ] || { echo "no YAMLLINT_VERSION in the Makefile" >&2; exit 1; }
-          shellcheck_version=$(sed -n 's/^SHELLCHECK_VERSION := //p' Makefile)
-          [ -n "$shellcheck_version" ] || { echo "no SHELLCHECK_VERSION in the Makefile" >&2; exit 1; }
+          # No shellcheck-py here: that PyPI name is a stale wrapper around a
+          # 2023 binary, and the very next step installs the hash-verified
+          # upstream binary over ~/.local/bin/shellcheck anyway. Installing
+          # it first only adds an unverified download that is immediately
+          # discarded; ci.yml never installed it.
           uv tool install "ruff==${ruff_version}"
           uv tool install "yamllint==${yamllint_version}"
-          uv tool install "shellcheck-py==${shellcheck_version}"
 
       - name: Install shellcheck
         # The pinned binary, not the runner image's floating one, for the same

@@ -139,6 +139,11 @@ jobs:
         run: zig build
 
       - name: Run Tests
+        # bash on both legs: the default shell on windows-2025 is pwsh, which
+        # cannot parse the POSIX test below, so the step would fail before
+        # running a test rather than run the suite under pwsh. Git-bash ships
+        # on the runner, as the "Read pinned Zig version" step relies on.
+        shell: bash
         # --summary all is what `make test` asks for, and the reason is in the
         # Makefile: zig 0.16 prints a "failed command: ... --listen=-" line after
         # a test artifact writes to stderr and still exits 0, so an unannotated
