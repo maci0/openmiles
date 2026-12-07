@@ -213,20 +213,43 @@ pub fn enumerateFrames(es: *MP3_INFO) i32 {
             es.ptr = ptr;
         }
 
-        // Find an 11-bit frame-sync via a sliding 4-byte window. Every
-        // iteration consumes a byte, so the loop ends on the sync match or on
-        // the last byte of the image, whichever comes first.
+        // Find an 11-bit frame-sync. Only 0xFF can open a sync, so the scan
+        // jumps to the next 0xFF with indexOfScalarPos (memchr) instead of
+        // shifting a window one byte at a time: on a misaligned span that is
+        // one vectorized sweep per gap instead of a scalar step per byte.
+        // A candidate at offset i is a sync when the byte after it carries
+        // the 0xE0 sync bits — the same test the sliding window applied once
+        // both bytes had been consumed. On a failed candidate the search
+        // resumes at i+1, so overlapping syncs (0xFF 0xFF 0xFB ...) are
+        // found exactly as the window found them. Acceptance also needs the
+        // two bytes after the sync: the window tested window[0] only after
+        // shifting the candidate through three more consumptions, so a
+        // sync in the last three bytes of the image was never reported and
+        // its would-be header was never parsed.
         var window = [4]u8{ 0, 0, 0, 0 };
-        while (es.bytes_left > 0) {
-            window[0] = window[1];
-            window[1] = window[2];
-            window[2] = window[3];
-            window[3] = ptr[0];
-            ptr += 1;
-            es.bytes_left -= 1;
-            es.ptr = ptr;
-            if (window[0] == 0xFF and (window[1] & 0xE0) == 0xE0) break;
-        } else return 0;
+        var sync_at: ?usize = null;
+        {
+            const rest_len: usize = @intCast(es.bytes_left);
+            const rest = ptr[0..rest_len];
+            var from: usize = 0;
+            while (std.mem.indexOfScalarPos(u8, rest, from, 0xFF)) |cand| {
+                if (cand + 3 >= rest_len) break;
+                if ((rest[cand + 1] & 0xE0) == 0xE0) {
+                    sync_at = cand;
+                    break;
+                }
+                from = cand + 1;
+            }
+        }
+        const cand = sync_at orelse {
+            es.ptr = ptr + @as(usize, @intCast(es.bytes_left));
+            es.bytes_left = 0;
+            return 0;
+        };
+        window = (ptr + cand)[0..4].*;
+        ptr += cand + 4;
+        es.bytes_left -= @intCast(cand + 4);
+        es.ptr = ptr;
 
         es.byte_offset = @as(i32, @intCast(@intFromPtr(ptr) - @intFromPtr(start))) - 4;
 

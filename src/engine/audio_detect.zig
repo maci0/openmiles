@@ -189,9 +189,18 @@ pub fn detectFileType(data: *anyopaque, len: u32) i32 {
         if (eq(buf, 0, "1FCB")) return @backingInt(FileType.binka); // (*(S32*)data == 'BCF1' on LE)
         if (eqi(buf, 0, "OggS")) {
             const ogg_lim = @min(buf.len, 128);
+            // Only 'S'/'s' can open "Speex", so both cases are found with
+            // indexOfScalarPos the way the 'MThd' scan below resumes at the
+            // next candidate byte, instead of folding case at every offset.
+            // The five-byte case fold runs only at a candidate.
             var i: usize = 0;
-            while (i + 5 <= ogg_lim) : (i += 1) {
-                if (eqi(buf, i, "Speex")) return @backingInt(FileType.ogg_speex);
+            while (i + 5 <= ogg_lim) {
+                const next_up = std.mem.indexOfScalarPos(u8, buf[0..ogg_lim], i, 'S') orelse std.math.maxInt(usize);
+                const next_low = std.mem.indexOfScalarPos(u8, buf[0..ogg_lim], i, 's') orelse std.math.maxInt(usize);
+                const next = @min(next_up, next_low);
+                if (next == std.math.maxInt(usize) or next + 5 > ogg_lim) break;
+                if (eqi(buf, next, "Speex")) return @backingInt(FileType.ogg_speex);
+                i = next + 1;
             }
             return @backingInt(FileType.ogg_vorbis);
         }
