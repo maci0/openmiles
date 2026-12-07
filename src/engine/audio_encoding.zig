@@ -1,4 +1,6 @@
 const std = @import("std");
+const root = @import("../root.zig");
+const log = root.log;
 
 /// Bytes an IMA ADPCM WAV header occupies before its payload.
 pub const adpcm_header_size: usize = 8 + 4 + 8 + 20 + 8 + 4 + 8;
@@ -251,4 +253,77 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
         }
     }
     return buf;
+}
+
+pub const DecodedPcm = struct {
+    samples: []i16, // owned; free with the allocator passed to decodeWavToPcm
+    channels: u32,
+    rate: u32,
+};
+
+/// Decode a WAV-wrapped IMA-ADPCM image to owned interleaved 16-bit PCM.
+/// Shared by the mixer source path and AIL_decompress_ADPCM, which both wrap
+/// the raw blocks and drive the same miniaudio decode; the two copies had
+/// drifted (differing scratch sizes, and a zero-channel divide guard that only
+/// one of them carried). The channel count is clamped to at least 1 so the
+/// frames-per-chunk division below cannot divide by zero.
+pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm {
+    var decoder: root.ma.ma_decoder = undefined;
+    var cfg = root.ma.ma_decoder_config_init(root.ma.ma_format_s16, 0, 0);
+    if (root.ma.ma_decoder_init_memory(wav.ptr, wav.len, &cfg, &decoder) != root.ma.MA_SUCCESS) {
+        return error.DecoderInitFailed;
+    }
+    defer _ = root.ma.ma_decoder_uninit(&decoder);
+
+    const channels = @max(@as(u32, decoder.outputChannels), 1);
+    const rate = @as(u32, decoder.outputSampleRate);
+
+    var list: std.ArrayListUnmanaged(i16) = .empty;
+    errdefer list.deinit(allocator);
+    // Reserve the decoder-reported PCM size up front so appendSlice never
+    // realloc-copies the whole buffer mid-decode. The frame count is
+    // header-derived, hence spoofable; a saturating multiply + clamp keeps the
+    // hint from overflowing or panicking the usize cast on the 32-bit target,
+    // and the loop below is bounded by real reads, so an inflated hint only
+    // over-reserves.
+    var length_frames: u64 = 0;
+    _ = root.ma.ma_decoder_get_length_in_pcm_frames(&decoder, &length_frames);
+    if (length_frames > 0) {
+        const hint: u64 = @min(length_frames *| @as(u64, channels), std.math.maxInt(usize));
+        list.ensureTotalCapacity(allocator, @intCast(hint)) catch |err| {
+            log("decodeWavToPcm: reserving {d} samples failed ({any}); the decode grows on demand\n", .{ hint, err });
+        };
+    }
+
+    // Heap scratch (16-byte aligned) — avoids the stack-layout-dependent
+    // misaligned ma_int16 write inside miniaudio's IMA decoder that a stack
+    // array did not reliably prevent.
+    const chunk = try allocator.alignedAlloc(i16, .@"16", 4096 * 4);
+    defer allocator.free(chunk);
+    const chunk_frames: u64 = chunk.len / channels;
+    while (true) {
+        var fr: u64 = 0;
+        const read_result = root.ma.ma_decoder_read_pcm_frames(&decoder, chunk.ptr, chunk_frames, &fr);
+        // A decoder error leaves fr at 0, indistinguishable from a clean end of
+        // stream. Fail the decode instead of returning a silently truncated
+        // image, and name the status the callers cannot see.
+        if (read_result != root.ma.MA_SUCCESS and read_result != root.ma.MA_AT_END) {
+            log("decodeWavToPcm: ma_decoder_read_pcm_frames failed with {d} ({s})\n", .{ read_result, root.maResultDescription(read_result) });
+            return error.DecodeFailed;
+        }
+        if (fr == 0) break;
+        // Cap the decoded PCM at the same bound every file load carries: a
+        // small compressed image must not expand without limit into owned
+        // memory (decompression bomb via a crafted header/length).
+        if (@as(u64, @intCast(list.items.len)) + fr * channels > root.max_file_load_bytes / 2) {
+            return error.DecodeFailed;
+        }
+        list.appendSlice(allocator, chunk[0..@intCast(fr * channels)]) catch return error.OutOfMemory;
+    }
+    if (list.items.len == 0) return error.EmptyResult;
+    // toOwnedSlice leaves the list intact when it fails, and the catch returns
+    // an error, so the errdefer above is what frees it. Calling deinit here as
+    // well freed the same backing store twice.
+    const samples = list.toOwnedSlice(allocator) catch return error.OutOfMemory;
+    return .{ .samples = samples, .channels = channels, .rate = rate };
 }

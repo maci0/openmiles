@@ -674,7 +674,7 @@ pub fn build(b: *std.Build) void {
         const exe = b.addExecutable(.{
             .name = b.fmt("{s}", .{t.name}),
             .root_module = b.createModule(.{
-                .root_source_file = b.path("tests/empty.zig"),
+                .root_source_file = b.path("tests/c_harness_root.zig"),
                 .target = test_target,
                 .optimize = build_optimize,
                 .link_libc = true,

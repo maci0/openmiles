@@ -98,6 +98,8 @@ pub const wrapAdpcmInWav = audio_encoding.wrapAdpcmInWav;
 pub const ima_step_table = audio_encoding.ima_step_table;
 pub const ima_index_table = audio_encoding.ima_index_table;
 pub const imaSamplesPerBlock = audio_encoding.imaSamplesPerBlock;
+pub const DecodedPcm = audio_encoding.DecodedPcm;
+pub const decodeWavToPcm = audio_encoding.decodeWavToPcm;
 
 const midi_mod = @import("engine/midi.zig");
 pub const MidiDriver = midi_mod.MidiDriver;
