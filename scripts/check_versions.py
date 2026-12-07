@@ -48,13 +48,16 @@ BUILD_VERSION_RE = re.compile(r'\.k\s*=\s*"([^"]+)"\s*,\s*\.v\s*=\s*(\d+)')
 HEADER_VERSIONS_RE = re.compile(r"^SUPPORTED_VERSIONS\s*=\s*\[([^\]]*)\]", re.MULTILINE)
 # [name] or [name]='reason', one per line inside the array.
 SCRIPT_ENTRY_RE = re.compile(r"^\s*\[([^\]]+)\](?:\s*=\s*'([^']*)')?\s*$")
+SCRIPT_KV_RE = re.compile(r"^\s*'([^'|]+)\|([^']*)'\s*$")  # 'name|reason' entries
 
 
 def array_body(text: str, name: str) -> str:
     """Return the text inside the `( ... )` array assigned to `name`.
 
     Covers both spellings: a one-line list of bare names (`VERSIONS=(3 4)`) and
-    a multi-line `declare -A` of `[name]='reason'` entries.
+    a multi-line array of `'name|reason'` entries. The sweep spells its tables
+    that way rather than `declare -A`: macOS ships bash 3.2, which has no
+    associative arrays, and macOS is a documented host for the sweep.
     """
     match = re.search(rf"^(?:declare\s+-A\s+)?{name}=\((.*?)\)", text, re.MULTILINE | re.DOTALL)
     if not match:
@@ -83,6 +86,10 @@ def parse_script_entries(text: str, name: str) -> dict[str, str | None]:
     for line in array_body(text, name).splitlines():
         stripped = line.strip()
         if not stripped:
+            continue
+        kv = SCRIPT_KV_RE.match(stripped)
+        if kv is not None:  # 'name|reason', the bash-3.2-safe spelling
+            entries[kv.group(1)] = kv.group(2)
             continue
         if "[" not in stripped:  # a one-line list of bare names, e.g. VERSIONS=(3 4)
             for value in stripped.split():
@@ -275,7 +282,7 @@ def main():
     readme = README.read_text(encoding="utf-8")
     sweep_text = CHECK_ALL_VERSIONS.read_text(encoding="utf-8")
     swept = set(parse_script_entries(sweep_text, "VERSIONS"))
-    unswept = parse_script_entries(sweep_text, "UNSWEPT")
+    unswept = parse_script_entries(sweep_text, "UNSWEPT_ENTRIES")
 
     problems = header_problems(build_versions, header_versions, header_error_versions)
     problems += default_problems(

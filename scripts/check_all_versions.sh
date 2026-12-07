@@ -29,10 +29,13 @@
 # not swept, then the RESULT line. Diagnostics about the run (a missing
 # reference, a failed build, whatever the checker wrote to stderr) go to
 # stderr, so piping stdout into a reader still yields a well-formed table.
-# Bash, not sh: the associative arrays below are bashisms, and a dash/sh
-# invocation died on the first one with no hint which shell was wanted.
-# Guard first, in syntax every sh parses, so the wrong shell gets the
-# instruction instead.
+# Bash (any version), not sh: the indexed arrays and herestring below are
+# bashisms, and a dash/sh invocation died on the first one with no hint
+# which shell was wanted. Guard first, in syntax every sh parses, so the
+# wrong shell gets the instruction instead. No bash-4 syntax anywhere
+# (associative arrays, mapfile): macOS ships bash 3.2 as /bin/bash and is a
+# documented host, so the version->reference tables are indexed
+# KEY|VALUE entries looked up by scan instead of `declare -A`.
 [ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/check_all_versions.sh (bash), not via sh" >&2; exit 1; }
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -124,16 +127,18 @@ zig_version=$(sed -n 's/^[[:space:]]*\.minimum_zig_version[[:space:]]*=[[:space:
 have=$(zig version)
 [ "$have" = "$zig_version" ] || { echo "error: zig $zig_version required, found $have" >&2; exit 1; }
 
-# version -> canonical reference DLL
-declare -A REF=(
-  [3]=references/MSS-3.x/3.6a-mss32.dll
-  [4]=references/MSS-4.x/4.0h-mss32.dll
-  [5]=references/MSS-5.x/5.0b-mss32.DLL
-  [6.1]=references/MSS-6.1/6.1d-mss32.dll
-  [6.5]=references/MSS-6.5/6.5h-mss32.dll
-  [7]=references/MSS-7.x/7.0k-mss32.dll
-  [8]=references/MSS-8.x/8.0e-Mss32.dll
-  [9]=references/MSS-9.x/9.1d-mss32.dll
+# version -> canonical reference DLL, one KEY|VALUE entry per line.
+# scripts/check_versions.py parses these arrays, so the KEY|VALUE spelling is
+# the format it reads; no entry may contain a '|'.
+REF_ENTRIES=(
+  '3|references/MSS-3.x/3.6a-mss32.dll'
+  '4|references/MSS-4.x/4.0h-mss32.dll'
+  '5|references/MSS-5.x/5.0b-mss32.DLL'
+  '6.1|references/MSS-6.1/6.1d-mss32.dll'
+  '6.5|references/MSS-6.5/6.5h-mss32.dll'
+  '7|references/MSS-7.x/7.0k-mss32.dll'
+  '8|references/MSS-8.x/8.0e-Mss32.dll'
+  '9|references/MSS-9.x/9.1d-mss32.dll'
 )
 
 VERSIONS=(3 4 5 6.1 6.5 7 8 9)
@@ -142,11 +147,27 @@ VERSIONS=(3 4 5 6.1 6.5 7 8 9)
 # reason says what the shipped gate does and does not prove for that build; the
 # only gate these values have is scripts/check_header.py, which checks the
 # header against the export table but never against a real Miles DLL.
-declare -A UNSWEPT=(
-  [6]='same build as 6.6: neither is the 6.0 or 6.5 surface, so neither reference covers them'
-  [6.6]='same build as 6; the 6.5/6.6 sub-line result in docs/EXPORT_PARITY.md came from a local sweep whose references are not committed'
-  [6.0]='no 6.0 reference DLL; the 6.1d and 6.5h references bracket a different surface'
+UNSWEPT_ENTRIES=(
+  '6|same build as 6.6: neither is the 6.0 or 6.5 surface, so neither reference covers them'
+  '6.6|same build as 6; the 6.5/6.6 sub-line result in docs/EXPORT_PARITY.md came from a local sweep whose references are not committed'
+  '6.0|no 6.0 reference DLL; the 6.1d and 6.5h references bracket a different surface'
 )
+
+# entry_for KEY: print the VALUE of the first KEY|VALUE entry in the array
+# named by the remaining arguments, or nothing when the key is absent. The
+# tables have eight and three entries, so a scan beats any indexing trick.
+entry_for() {
+  local want="$1" entry key
+  shift
+  for entry in "$@"; do
+    key="${entry%%|*}"
+    if [ "$key" = "$want" ]; then
+      printf '%s\n' "${entry#*|}"
+      return 0
+    fi
+  done
+  return 0
+}
 fail=0
 skipped=()
 # Each version is installed under its own prefix: the sweep's builds are
@@ -166,7 +187,7 @@ dll="$out_prefix/bin/mss32.dll"
 errfile=$(mktemp)
 trap 'rm -f "$errfile"; rm -rf "$out_prefix"' EXIT
 for ver in "${VERSIONS[@]}"; do
-  ref="${REF[$ver]}"
+  ref=$(entry_for "$ver" "${REF_ENTRIES[@]}")
   if [ ! -f "$ref" ]; then
     # stderr, not stdout: stdout carries one table row per version, and a
     # sentence in the middle of it breaks anything reading the table.
@@ -231,22 +252,22 @@ done
 # A green sweep says nothing about a value it never built, so name the ones it
 # skipped by declaration. scripts/check_versions.py keeps this list in step with
 # the values -Dmss-version accepts.
-# A bash associative array has no defined key order, so iterating it directly
-# printed the unswept values in a different sequence from run to run. Sorted by
-# version, the report is a stable table a reader can diff across runs.
+# The entries are listed in sweep order above, not version order, so the
+# report sorts them: a stable table a reader can diff across runs.
 #
 # The sort is version order built out of POSIX tools rather than `sort -V`,
 # which is a GNU extension: BSD sort (macOS, the BSDs) rejects the flag and the
 # sweep died before printing a row. A key is MAJOR or MAJOR.MINOR, so a
 # zero-padded sort field orders 6, 6.0 and 6.6 as versions rather than as the
 # strings "6", "6.0", "6.6", and the field is stripped back off afterwards.
-unswept_sorted=$(printf '%s\n' "${!UNSWEPT[@]}" |
+unswept_keys=$(printf '%s\n' "${UNSWEPT_ENTRIES[@]}" | cut -d'|' -f1)
+unswept_sorted=$(printf '%s\n' "$unswept_keys" |
   awk -F. '{ printf "%04d.%04d %s\n", $1, ($2 == "" ? 0 : $2), $0 }' |
   LC_ALL=C sort |
   cut -d' ' -f2-)
 while IFS= read -r ver; do
   [ -n "$ver" ] || continue
-  printf 'v%-4s not swept: %s\n' "$ver" "${UNSWEPT[$ver]}"
+  printf 'v%-4s not swept: %s\n' "$ver" "$(entry_for "$ver" "${UNSWEPT_ENTRIES[@]}")"
 done <<<"$unswept_sorted"
 
 if [ "${#skipped[@]}" -ne 0 ]; then
