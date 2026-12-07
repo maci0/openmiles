@@ -67,11 +67,6 @@ pub fn parseSmfBeatsPerMeasure(smf: []const u8) i32 {
     return 4;
 }
 
-fn readBe32(data: []const u8, pos: usize) u32 {
-    if (pos + 4 > data.len) return 0;
-    return std.mem.readInt(u32, data[pos..][0..4], .big);
-}
-
 /// Quarter-note beats in one measure of an SMF time signature. The event
 /// carries the notated numerator and a denominator stored as its log2 (`dd`),
 /// so 4/4 is 4/2 and 6/8 is 6/3: reading the numerator alone reported 6 beats
@@ -148,7 +143,7 @@ fn writeVlq(list: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, val
 fn findEvntChunk(data: []const u8, seq_num: usize) ![]const u8 {
     if (data.len < 12) return error.TooShort;
     if (!std.mem.eql(u8, data[0..4], "FORM")) return error.NotXmidi;
-    const outer_sz: usize = readBe32(data, 4);
+    const outer_sz: usize = std.mem.readInt(u32, data[4..8], .big);
     if (8 +| outer_sz > data.len) return error.Truncated;
     if (!std.mem.eql(u8, data[8..12], "XDIR")) return error.NotXdir;
 
@@ -157,7 +152,7 @@ fn findEvntChunk(data: []const u8, seq_num: usize) ![]const u8 {
 
     while (pos + 8 <= outer_end) {
         const cid = data[pos .. pos + 4];
-        const csz: usize = readBe32(data, pos + 4);
+        const csz: usize = std.mem.readInt(u32, data[pos + 4 ..][0..4], .big);
         const cend: usize = @min(pos +| 8 +| csz, data.len);
 
         if (std.mem.eql(u8, cid, "CAT ") and pos + 12 <= cend and
@@ -167,7 +162,7 @@ fn findEvntChunk(data: []const u8, seq_num: usize) ![]const u8 {
             var count: usize = 0;
             while (ipos + 8 <= cend) {
                 const iid = data[ipos .. ipos + 4];
-                const isz: usize = readBe32(data, ipos + 4);
+                const isz: usize = std.mem.readInt(u32, data[ipos + 4 ..][0..4], .big);
                 const iend: usize = @min(ipos +| 8 +| isz, cend);
 
                 if (std.mem.eql(u8, iid, "FORM") and ipos + 12 <= iend and
@@ -177,7 +172,7 @@ fn findEvntChunk(data: []const u8, seq_num: usize) ![]const u8 {
                         var epos: usize = ipos + 12;
                         while (epos + 8 <= iend) {
                             const eid = data[epos .. epos + 4];
-                            const esz: usize = readBe32(data, epos + 4);
+                            const esz: usize = std.mem.readInt(u32, data[epos + 4 ..][0..4], .big);
                             if (std.mem.eql(u8, eid, "EVNT")) {
                                 const evnt_end: usize = @min(epos +| 8 +| esz, iend);
                                 return data[epos + 8 .. evnt_end];
@@ -207,13 +202,13 @@ fn findEvntChunk(data: []const u8, seq_num: usize) ![]const u8 {
 fn findBareEvnt(data: []const u8) ![]const u8 {
     if (data.len < 12) return error.TooShort;
     if (!std.mem.eql(u8, data[0..4], "FORM")) return error.NotForm;
-    const form_sz: usize = readBe32(data, 4);
+    const form_sz: usize = std.mem.readInt(u32, data[4..8], .big);
     const form_end = @min(8 +| form_sz, data.len);
     if (!std.mem.eql(u8, data[8..12], "XMID")) return error.NotXmid;
     var pos: usize = 12;
     while (pos + 8 <= form_end) {
         const cid = data[pos .. pos + 4];
-        const csz: usize = readBe32(data, pos + 4);
+        const csz: usize = std.mem.readInt(u32, data[pos + 4 ..][0..4], .big);
         if (std.mem.eql(u8, cid, "EVNT")) {
             return data[pos + 8 .. @min(pos +| 8 +| csz, form_end)];
         }

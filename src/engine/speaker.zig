@@ -32,18 +32,16 @@ pub const output_speaker_index = [max_logical_channels + 1][spk_count]i8{
     .{ 0, 1, 2, 3, 4, 5, SPK_X, SPK_X, 6, 7, 8, SPK_X, SPK_X, SPK_X, SPK_X, SPK_X, SPK_X, SPK_X }, // 9: 8.1
 };
 
-fn ord(comptime prefix: []const i32) [spk_count]i32 {
-    var r: [spk_count]i32 = @splat(-1);
-    for (prefix, 0..) |v, i| r[i] = v;
-    return r;
-}
-
 /// output_speaker_order[m][channel] = the MSS_SPEAKER for output channel in an
-/// m-channel config (wavefile.cpp), the exact inverse of
-/// `output_speaker_index`. Only the first m entries are valid (-1 fill).
-/// FL=0 FR=1 FC=2 LFE=3 BL=4 BR=5 BC=8 SL=9 SR=10
-pub const output_speaker_order = [max_logical_channels + 1][spk_count]i32{
-    ord(&.{}),                          ord(&.{0}),                            ord(&.{ 0, 1 }),             ord(&.{ 0, 1, 8 }),
-    ord(&.{ 0, 1, 4, 5 }),              ord(&.{ 0, 1, 2, 4, 5 }),              ord(&.{ 0, 1, 2, 3, 4, 5 }), ord(&.{ 0, 1, 2, 3, 4, 5, 8 }),
-    ord(&.{ 0, 1, 2, 3, 4, 5, 9, 10 }), ord(&.{ 0, 1, 2, 3, 4, 5, 8, 9, 10 }),
+/// m-channel config (wavefile.cpp), derived as the exact inverse of
+/// `output_speaker_index` so the pair cannot drift. Only the first m entries
+/// are valid (-1 fill). FL=0 FR=1 FC=2 LFE=3 BL=4 BR=5 BC=8 SL=9 SR=10
+pub const output_speaker_order = blk: {
+    var r: [max_logical_channels + 1][spk_count]i32 = @splat(@splat(-1));
+    for (&r, output_speaker_index) |*inv, fwd| {
+        for (fwd, 0..) |ch, spk| {
+            if (ch >= 0) inv[@intCast(ch)] = @intCast(spk);
+        }
+    }
+    break :blk r;
 };

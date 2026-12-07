@@ -130,8 +130,8 @@ fn eqi(buf: []const u8, off: usize, lit: []const u8) bool {
 fn detectMpeg(in: []const u8) ?FileType {
     var s = in;
     if (s.len >= 10 and mp3.isId3v2(s.ptr)) {
-        const skip: u32 = 10 + (@as(u32, s[9]) | (@as(u32, s[8]) << 7) | (@as(u32, s[7]) << 14) | (@as(u32, s[6]) << 21));
-        if (skip < s.len) s = s[skip..] else return null;
+        const skip = mp3.id3v2TotalLen(s.ptr);
+        if (skip > 0 and @as(usize, @intCast(skip)) < s.len) s = s[@intCast(skip)..] else return null;
     }
     const lim = @min(s.len, root.max_file_header_size); // AIL_MAX_FILE_HEADER_SIZE (4096 pre-7.0, else 8192)
     var ftype: FileType = .unknown;
