@@ -38,13 +38,15 @@
 # runtime), and leaving a category off until it bites is leaving the gate
 # blind to the first script that needs it.
 #
-# C90 runs for the same reason, with C901 path-scoped below: at the default
-# max-complexity 10 it flags four functions (check_exports.main,
-# check_header.resolve_header, check_release_archive.main,
-# check_threat_model_refs.main), measured at 12, 14, 11 and 12 respectively,
-# so those four files ignore C901 rather than a refactor here; a new function
-# over 10 in any other file still fails, and a regrown function in one of the
-# four is visible in `ruff check --select C901` against a raised ceiling.
+# C90 runs for the same reason: at max-complexity 10 it flags five
+# functions (check_exports.main, check_header.resolve_header,
+# check_release_archive.main, check_threat_model_refs.main,
+# check_vendored.main), measured at 13, 14, 12, 13 and 11 respectively.
+# Each carries a scoped `# noqa: C901` on its def line rather than a
+# file-wide ignore, so a new complex function in the same file still
+# fails, and regrowth is visible by re-measuring in
+# `ruff check --isolated --select C901`. CPY stays out: no file here
+# carries a copyright notice, so the rule would fail every script.
 #
 # T203 runs beside T10: a stray `pprint` is a debugger left in a gate whose
 # stdout is the report, and nothing in the tree uses it. T201 stays out with
@@ -84,7 +86,7 @@ select = [
     "ARG",  # unused function argument
     "BLE",  # blind except
     "C4",   # comprehensions
-    "C90",  # complexity (C901 path-scoped below)
+    "C90",  # complexity (C901 scoped by noqa on five def lines)
     "DTZ",  # naive datetime
     "EM",   # exception message handling
     "ERA",  # commented-out code
@@ -188,13 +190,6 @@ ignore = ["TRY003", "COM812", "COM819"]
 
 [lint.mccabe]
 max-complexity = 10
-
-[lint.per-file-ignores]
-"scripts/check_exports.py" = ["C901"]
-"scripts/check_header.py" = ["C901"]
-"scripts/check_release_archive.py" = ["C901"]
-"scripts/check_threat_model_refs.py" = ["C901"]
-"scripts/check_vendored.py" = ["C901"]
 
 [format]
 docstring-code-format = true

@@ -391,7 +391,7 @@ def read_sums():
     return recorded, malformed
 
 
-def main():
+def main():  # noqa: C901
     _rc = version_scan(PROG, ROOT, sys.argv[1:])
     if _rc is not None:
         return _rc

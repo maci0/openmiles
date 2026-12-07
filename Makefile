@@ -328,6 +328,12 @@ UV_VERSION := 0.12.19
 # check-host-tools refuses any other version, and both workflows install it.
 SHELLCHECK_VERSION := 0.9.0
 
+# The optional shellcheck checks `make lint` enables, declared once here:
+# the lint recipe and scripts/check_workflow_shell.py (which reads this
+# line) must run the same set, or scripts/*.sh and the workflow run blocks
+# are held to different standards and green-local turns red-remote.
+SHELLCHECK_ENABLE := avoid-nullary-conditions,check-unassigned-uppercase,deprecate-which,quote-safe-variables,add-default-case,check-set-e-suppressed,check-extra-masked-returns
+
 # The gate interpreter, pinned to a minor version like the tools above: the
 # scripts/*.py gates run on whatever python3 the host resolves, and a host
 # that resolves a different minor runs a gate nobody else ran. The minor is
@@ -532,7 +538,7 @@ check-parity-tools:
 # compares against, and a green run would mean nothing.
 lint: check-toolchain check-host-tools check-interpreter
 	zig fmt --check .
-	shellcheck --enable=avoid-nullary-conditions,check-unassigned-uppercase,deprecate-which,quote-safe-variables,add-default-case,check-set-e-suppressed,check-extra-masked-returns scripts/*.sh
+	shellcheck --enable=$(SHELLCHECK_ENABLE) scripts/*.sh
 	$(PYTHON) scripts/check_header.py
 	$(PYTHON) scripts/check_examples.py
 	$(PYTHON) scripts/check_versions.py

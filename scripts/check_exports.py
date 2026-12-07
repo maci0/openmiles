@@ -113,7 +113,7 @@ def norm(n):
     return re.sub(r"@\d+$", "", n.lstrip("_"))
 
 
-def main(argv=None):
+def main(argv=None):  # noqa: C901
     # Before argparse: the preflight runs this with no DLL arguments at all, and
     # it only wants to know whether the third-party import resolved.
     if argv is None:

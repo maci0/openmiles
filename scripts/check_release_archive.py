@@ -77,7 +77,7 @@ def link_target(raw: str) -> str | None:
     return target
 
 
-def main() -> int:
+def main() -> int:  # noqa: C901
     _rc = version_scan(PROG, ROOT, sys.argv[1:])
     if _rc is not None:
         return _rc

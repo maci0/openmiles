@@ -148,7 +148,7 @@ def scan(
         problems.append(f"NOMATCH {path}:{line_no} {anchor}: anchor is not on that line")
 
 
-def main() -> int:
+def main() -> int:  # noqa: C901
     _rc = version_scan(PROG, ROOT, sys.argv[1:])
     if _rc is not None:
         return _rc

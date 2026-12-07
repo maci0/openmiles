@@ -171,7 +171,7 @@ def eval_guard(expr, version):
 # PLR0912: one branch per preprocessor directive, because that is the shape
 # cpp gives the file. Anything smaller has to reconstruct the #if/#elif/#else
 # nesting to stay correct, which is the bug the branch count is protecting.
-def resolve_header(text, version):  # noqa: PLR0912
+def resolve_header(text, version):  # noqa: PLR0912, C901
     """Return the declarations mss.h makes when OPENMILES_MSS_VERSION is `version`."""
     decls = []
     stack = []
@@ -690,6 +690,9 @@ def compile_header(zig, tu, out_dir):
             "-Wshift-sign-overflow",
             "-Wnonnull",
             "-Wstack-protector",
+            "-Wformat-security",
+            "-Wint-to-pointer-cast",
+            "-Wpointer-to-int-cast",
             "-Wcast-align",
             "-Wcast-qual",
             "-Wdouble-promotion",

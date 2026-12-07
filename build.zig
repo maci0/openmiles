@@ -210,6 +210,9 @@ const OpenmilesModule = struct {
 // -Wextra-semi and -Wshift-sign-overflow join them: an empty declaration
 // after a qualifier macro, and a shift of a signed value into its sign bit,
 // both pass silently today and fail a reader who trusts the set.
+// -Wformat-security, -Wint-to-pointer-cast and -Wpointer-to-int-cast join
+// them too: a format string that is not a literal, and an int/pointer cast
+// that truncates or fabricates, both pass silently today.
 //
 // The tests/*.c harnesses compile under a wider set (c_flags_harness):
 // they include no vendored implementation header, so the groups vendored
@@ -270,7 +273,7 @@ const c_flags = [_][]const u8{
     "-Wunreachable-code",          "-Wthread-safety",             "-Wnarrowing",           "-Wint-conversion",
     "-Wfloat-overflow-conversion", "-Wconditional-uninitialized", "-Wenum-compare-switch", "-Winfinite-recursion",
     "-Wover-aligned",              "-Wextra-semi",                "-Wshift-sign-overflow", "-Wnonnull",
-    "-Wstack-protector",
+    "-Wstack-protector",           "-Wformat-security",           "-Wint-to-pointer-cast", "-Wpointer-to-int-cast",
 };
 // The wider set for translation units with no vendored implementation
 // header: every tests/*.c harness, and (by copy, held to this list by

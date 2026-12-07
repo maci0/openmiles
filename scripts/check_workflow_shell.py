@@ -374,6 +374,23 @@ def read_block(lines: list[str], start: int, indent: int) -> tuple[list[str], in
     return body, index
 
 
+def shellcheck_enable() -> str:
+    """The optional checks, read from the Makefile's SHELLCHECK_ENABLE.
+
+    `make lint` and this gate must enable the same set, so the list is
+    declared once in the Makefile and read back here rather than repeated.
+    """
+    m = re.search(
+        r"^SHELLCHECK_ENABLE := (\S+)$",
+        (ROOT / "Makefile").read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    if m is None:
+        msg = "no SHELLCHECK_ENABLE in the Makefile"
+        raise ValueError(msg)
+    return m.group(1)
+
+
 def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
     """Run shellcheck over one workflow's concatenated script.
 
@@ -387,7 +404,7 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
     proc = subprocess.run(  # noqa: S603
         [
             str(shellcheck),
-            "--enable=avoid-nullary-conditions,check-unassigned-uppercase,deprecate-which,quote-safe-variables,add-default-case,check-set-e-suppressed,check-extra-masked-returns",
+            f"--enable={shellcheck_enable()}",
             "--format=gcc",
             "-",
         ],
