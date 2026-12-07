@@ -383,12 +383,9 @@ pub const Bank = struct {
                 return .unavailable;
             };
             defer self.allocator.free(heap);
-            for (target, 0..) |c, i| heap[i] = std.ascii.toLower(c);
-            return if (ix.map.get(heap)) |e| .{ .entry = e } else .absent;
+            return if (ix.map.get(std.ascii.lowerString(heap, target))) |e| .{ .entry = e } else .absent;
         }
-        const k = buf[0..target.len];
-        for (target, 0..) |c, i| k[i] = std.ascii.toLower(c);
-        return if (ix.map.get(k)) |e| .{ .entry = e } else .absent;
+        return if (ix.map.get(std.ascii.lowerString(&buf, target))) |e| .{ .entry = e } else .absent;
     }
 
     /// Name of table entry `i`, or null when the offset escapes the metadata.
@@ -421,8 +418,7 @@ pub const Bank = struct {
         var i: u32 = 0;
         while (i < count) : (i += 1) {
             const nm = self.entryNameAt(which, i) orelse continue;
-            const key = try self.allocator.dupe(u8, nm);
-            for (key) |*c| c.* = std.ascii.toLower(c.*);
+            const key = try std.ascii.allocLowerString(self.allocator, nm);
             // One hash lookup, not the two contains+put took. A name already in
             // the map keeps its entry: first occurrence wins, as the scan does.
             const gop = idx.map.getOrPut(self.allocator, key) catch |err| {

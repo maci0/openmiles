@@ -160,8 +160,7 @@ const NameKey = struct {
     fn init(self: *NameKey, name: []const u8) void {
         self.* = .{};
         if (name.len < self.buf.len) {
-            for (name, 0..) |c, i| self.buf[i] = std.ascii.toLower(c);
-            self.key = self.buf[0..name.len];
+            self.key = std.ascii.lowerString(&self.buf, name);
             return;
         }
         // Too long to probe from the stack. A failed copy leaves the key empty,
@@ -172,9 +171,8 @@ const NameKey = struct {
             root.log("MilesEvents: cannot copy the probe key for a {d}-byte name ({any}); it reads as absent\n", .{ name.len, err });
             return;
         };
-        for (name, 0..) |c, i| dup[i] = std.ascii.toLower(c);
         self.heap = dup;
-        self.key = dup;
+        self.key = std.ascii.lowerString(dup, name);
     }
 
     fn deinit(self: *NameKey) void {
@@ -184,12 +182,10 @@ const NameKey = struct {
 
 /// An owned lowercased copy of `name`, for a registry key.
 fn lowerDupe(name: []const u8) ?[]u8 {
-    const dup = root.global_allocator.alloc(u8, name.len) catch |err| {
+    return std.ascii.allocLowerString(root.global_allocator, name) catch |err| {
         root.log("MilesEvents: cannot copy registry key '{s}' ({any}); the entry is not stored\n", .{ name, err });
         return null;
     };
-    for (name, 0..) |c, i| dup[i] = std.ascii.toLower(c);
-    return dup;
 }
 
 pub var g_cached: std.StringHashMapUnmanaged(void) = .empty;

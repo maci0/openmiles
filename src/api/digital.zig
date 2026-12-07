@@ -232,8 +232,7 @@ pub fn AIL_set_digital_master_volume(driver_opt: ?*DigitalDriver, master_volume:
         // Miles 6: the master in 0..128, which each sample's level is worked
         // out with (root.v6Scale128), so the samples' gains follow it.
         driver.v6_master_volume = std.math.clamp(master_volume, 0, 127);
-        driver.v6_master = openmiles.v6Scale128(master_volume);
-        driver.setMasterVolume(@as(f32, @floatFromInt(driver.v6_master)) / 128.0);
+        driver.setMasterVolume(@as(f32, @floatFromInt(openmiles.v6Scale128(driver.v6_master_volume))) / 128.0);
         for (driver.samples.items) |s| s.setVolume(s.original_volume);
         return;
     }

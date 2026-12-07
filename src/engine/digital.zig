@@ -347,10 +347,6 @@ pub const LimiterNode = extern struct {
         return lo + (clip_table[idx + 1] - lo) * frac;
     }
 
-    /// ma_node_init zeroes the node allocation; this one has no state to restore.
-    pub fn postInit(node: *LimiterNode) void {
-        _ = node;
-    }
     pub fn softClip(x: f32) f32 {
         const a = @abs(x);
         if (a <= knee) return x;
@@ -467,7 +463,7 @@ pub const MixBus = struct {
             self.driver.allocator.destroy(node);
             return;
         }
-        Node.postInit(node); // ma_node_init zeroed the allocation
+        if (@hasDecl(Node, "postInit")) Node.postInit(node); // ma_node_init zeroed the allocation
         // A bus that never reaches the endpoint is silent, so a failed attach
         // says so rather than leaving the node initialized and unwired.
         const attach_endpoint = ma.ma_node_attach_output_bus(@ptrCast(node), 0, ma.ma_engine_get_endpoint(eng), 0);
@@ -653,10 +649,9 @@ pub const DigitalDriver = struct {
     providers: std.ArrayListUnmanaged(*root.Provider),
     timers: std.ArrayListUnmanaged(*root.Timer),
     samples: std.ArrayListUnmanaged(*Sample),
-    // Miles 6's master volume in 0..128 (root.v6Scale128), which each sample's
-    // level is worked out with; 128 is full.
-    v6_master: i32 = 128,
-    v6_master_volume: i32 = 127, // the 0..127 value it came from, for the getter
+    // Miles 6's master volume, 0..127 as given; each sample's level scales it
+    // to 0..128 (root.v6Scale128) on use, so the scaled form is not stored twice.
+    v6_master_volume: i32 = 127,
     // v9 system-state stack: saved master-volume per push level. The depth is
     // the level count, and pop restores the volume its own push saved, so the
     // two have to stay in step. Growth is reserved up front (see init) and the
@@ -2052,7 +2047,7 @@ pub const Sample = struct {
             // Miles 6: (sample * master) >> 7 over 128, in integers (see
             // root.v6Scale128). The engine volume carries master / 128, so the
             // sample's own gain is the level over that.
-            const m = self.driver.v6_master;
+            const m = root.v6Scale128(self.driver.v6_master_volume);
             const level = (root.v6Scale128(volume) * m) >> 7;
             self.volume = if (m > 0) @as(f32, @floatFromInt(level)) / @as(f32, @floatFromInt(m)) else 0.0;
         } else {
