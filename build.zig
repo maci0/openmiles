@@ -57,11 +57,11 @@ fn zonField(b: *std.Build, marker: []const u8) []const u8 {
     // plus sub_path is exactly what Path.openFile joins. Track the file
     // so a cached configuration cannot go stale when the zon changes.
     b.dependOnFileContents(b.path("build.zig.zon"));
-    var sub_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     var sub: []const u8 = "build.zig.zon";
     if (b.root.sub_path.len != 0) {
-        sub = std.fmt.bufPrint(&sub_buf, "{s}/build.zig.zon", .{b.root.sub_path}) catch return "";
+        sub = std.fs.path.join(b.allocator, &.{ b.root.sub_path, "build.zig.zon" }) catch return "";
     }
+    defer if (sub.ptr != "build.zig.zon".ptr) b.allocator.free(sub);
     const zon = b.root.root_dir.handle.readFileAlloc(io, sub, b.allocator, .limited(64 * 1024)) catch return "";
     const at = std.mem.indexOf(u8, zon, marker) orelse return "";
     const rest = zon[at + marker.len ..];
@@ -113,11 +113,11 @@ fn anyTestNameContains(b: *std.Build, filter: []const u8) bool {
     // question about the wrong tree. Track it so a cached configuration
     // cannot carry a verdict computed over a tree that has since changed.
     b.dependOnDirectoryContents(b.path("src"));
-    var sub_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     var sub: []const u8 = "src";
     if (b.root.sub_path.len != 0) {
-        sub = std.fmt.bufPrint(&sub_buf, "{s}/src", .{b.root.sub_path}) catch return false;
+        sub = std.fs.path.join(b.allocator, &.{ b.root.sub_path, "src" }) catch return false;
     }
+    defer if (sub.ptr != "src".ptr) b.allocator.free(sub);
     var dir = b.root.root_dir.handle.openDir(io, sub, .{ .iterate = true }) catch return false;
     defer dir.close(io);
     var walker = dir.walk(b.allocator) catch |err| {

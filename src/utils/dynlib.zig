@@ -143,6 +143,21 @@ fn fixupImage(img: []align(@alignOf(std.elf.ElfN.Ehdr)) u8, seg: SegmentSource) 
     if (img.len < @sizeOf(std.elf.ElfN.Ehdr)) return error.ImageFixupFailed;
     const eh: *const std.elf.ElfN.Ehdr = @ptrCast(img.ptr);
     if (!std.mem.eql(u8, &eh.ident.magic, std.elf.MAGIC)) return error.ImageFixupFailed;
+    // The walks below cast the image to this host's ElfN structs, so they are
+    // only sound for an image of this host's class and byte order. A 32-bit
+    // image on a 64-bit host (or the reverse) has different field offsets, and
+    // a big-endian image on a little-endian host byte-swaps every multi-byte
+    // field; reading either through the native cast turns a plugin for
+    // another machine into garbage bounds rather than a refused load. std's
+    // own ElfDynLib mapper makes the same assumption, so such an image was
+    // never successfully mapped either: refuse it here, before any walk.
+    const native_class: std.elf.CLASS = if (@sizeOf(usize) == 8) .@"64" else .@"32";
+    if (eh.ident.class != native_class) return error.ImageFixupFailed;
+    const native_data: std.elf.DATA = switch (builtin.cpu.arch.endian()) {
+        .little => .@"2LSB",
+        .big => .@"2MSB",
+    };
+    if (eh.ident.data != native_data) return error.ImageFixupFailed;
     if (!programHeaderTableFits(eh, img.len)) return error.ImageFixupFailed;
 
     const phdrs: [*]align(1) const std.elf.ElfN.Phdr = @ptrFromInt(base + @as(usize, @intCast(eh.phoff)));
@@ -310,6 +325,58 @@ const WindowsDynLib = struct {
 };
 
 const testing = std.testing;
+
+test "an ELF image of the other class or byte order is refused before any walk" {
+    if (native_os != .linux) return error.SkipZigTest;
+    // The walks cast the image to this host's ElfN structs. An image for the
+    // other ELF class has different field offsets, and one in the other byte
+    // order byte-swaps every multi-byte field; either read through the native
+    // cast turns a plugin for another machine into garbage bounds. Each
+    // variant below is otherwise a well-formed native header, so only the
+    // ident gate can be what refuses it.
+    var guarded = try GuardedImage.init(2048);
+    defer guarded.deinit();
+    const img = guarded.img;
+    const native_class: std.elf.CLASS = if (@sizeOf(usize) == 8) .@"64" else .@"32";
+    const other_class: std.elf.CLASS = if (@sizeOf(usize) == 8) .@"32" else .@"64";
+    const native_data: std.elf.DATA = switch (builtin.cpu.arch.endian()) {
+        .little => .@"2LSB",
+        .big => .@"2MSB",
+    };
+    const other_data: std.elf.DATA = switch (builtin.cpu.arch.endian()) {
+        .little => .@"2MSB",
+        .big => .@"2LSB",
+    };
+
+    for ([_]struct { class: std.elf.CLASS, data: std.elf.DATA }{
+        .{ .class = other_class, .data = native_data },
+        .{ .class = native_class, .data = other_data },
+        .{ .class = other_class, .data = other_data },
+        .{ .class = native_class, .data = native_data },
+    }) |variant| {
+        @memset(img, 0);
+        const eh: *std.elf.ElfN.Ehdr = @ptrCast(@alignCast(img.ptr));
+        @memcpy(&eh.ident.magic, std.elf.MAGIC);
+        eh.ident.class = variant.class;
+        eh.ident.data = variant.data;
+        eh.phoff = @sizeOf(std.elf.ElfN.Ehdr);
+        eh.phentsize = @sizeOf(std.elf.ElfN.Phdr);
+        eh.phnum = 1;
+        const ph: *std.elf.ElfN.Phdr = @ptrCast(@alignCast(img.ptr + eh.phoff));
+        ph.* = std.mem.zeroes(std.elf.ElfN.Phdr);
+        // A DYNAMIC segment with no relocation tables: the native variant
+        // passes the ident gate and then walks to completion, so a refusal
+        // above cannot be this wake's missing-dynamic error in disguise.
+        ph.type = .DYNAMIC;
+        ph.vaddr = @sizeOf(std.elf.ElfN.Ehdr) + @sizeOf(std.elf.ElfN.Phdr);
+        const is_native = variant.class == native_class and variant.data == native_data;
+        if (is_native) {
+            try fixupImage(img, mem_source);
+        } else {
+            try testing.expectError(error.ImageFixupFailed, fixupImage(img, mem_source));
+        }
+    }
+}
 
 test "a program header table inside the image is accepted" {
     var eh: std.elf.ElfN.Ehdr = std.mem.zeroes(std.elf.ElfN.Ehdr);
@@ -502,6 +569,14 @@ test "fuzz: a crafted ELF image is refused or repaired inside its own bytes" {
 
         const eh: *std.elf.ElfN.Ehdr = @ptrCast(@alignCast(img.ptr));
         @memcpy(&eh.ident.magic, std.elf.MAGIC);
+        // Pin class and byte order to this host's: the pass now refuses any
+        // other, and a random ident would reject most iterations at that gate
+        // without reaching the walks this corpus exists to bound.
+        eh.ident.class = if (@sizeOf(usize) == 8) .@"64" else .@"32";
+        eh.ident.data = switch (builtin.cpu.arch.endian()) {
+            .little => .@"2LSB",
+            .big => .@"2MSB",
+        };
         eh.phoff = phoff;
         eh.phentsize = @sizeOf(std.elf.ElfN.Phdr);
         eh.phnum = phnum;
@@ -601,6 +676,11 @@ test "fuzz: a second pass over a crafted image settles where the first one did" 
         rand.bytes(img);
         const eh: *std.elf.ElfN.Ehdr = @ptrCast(@alignCast(img.ptr));
         @memcpy(&eh.ident.magic, std.elf.MAGIC);
+        eh.ident.class = if (@sizeOf(usize) == 8) .@"64" else .@"32";
+        eh.ident.data = switch (builtin.cpu.arch.endian()) {
+            .little => .@"2LSB",
+            .big => .@"2MSB",
+        };
         eh.phoff = 64;
         eh.phentsize = @sizeOf(std.elf.ElfN.Phdr);
         eh.phnum = 2;

@@ -44,9 +44,10 @@
 #         arches x86_64, aarch64, riscv64, powerpc64, loongarch64,
 #         sparc64 and the 32-bit x86, arm, riscv32, powerpc and sparc);
 #       - "fuzz: a crafted ELF image is refused or repaired inside its
-#         own bytes" and "fuzz: a second pass over a crafted image
-#         settles where the first one did" unless the test target OS is
-#         Linux.
+#         own bytes", "fuzz: a second pass over a crafted image
+#         settles where the first one did" and "an ELF image of the
+#         other class or byte order is refused before any walk" unless
+#         the test target OS is Linux.
 #     The test target is the user target, except that a glibc Linux host
 #     resolves the test binaries to musl on the host CPU (build.zig's
 #     test_target), so the host uname below is the test target except
@@ -169,6 +170,7 @@ case "$host_os" in
   *)
     echo "note: 'fuzz: a crafted ELF image is refused or repaired inside its own bytes' skipped: test target OS is not Linux"
     echo "note: 'fuzz: a second pass over a crafted image settles where the first one did' skipped: test target OS is not Linux"
+    echo "note: 'an ELF image of the other class or byte order is refused before any walk' skipped: test target OS is not Linux"
     ;;
 esac
 
