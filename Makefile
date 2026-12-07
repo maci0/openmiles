@@ -1,4 +1,4 @@
-.PHONY: all build test check clean setup-tools check-setup lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected check-test-skips check-install-set test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom update-sbom cross parity sanitize harnesses help
+.PHONY: all build test check clean setup-tools check-setup lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected check-test-skips check-install-set test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom update-sbom cross parity sanitize harnesses check-repro help
 
 # The one toolchain this project builds with. build.zig.zon carries
 # .minimum_zig_version, but that is a floor, not the version the output was
@@ -223,6 +223,24 @@ check:
 # nobody compared against the references, and this is the output that ships.
 cross: check-toolchain
 	zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
+
+# Local double-build proof, as release.yml runs it: rebuild the shipped DLL
+# from a pristine copy (git ls-files, so zig-out/ and .zig-cache/ in this tree
+# cannot leak in) under a different path, timezone and locale, and cmp the
+# two images byte for byte. The global zig cache stays warm on purpose
+# (content-addressed); the local cache is the mirror's own. Needs git, tar
+# and cmp on PATH; fails named when any is missing rather than as a cmp diff.
+check-repro: check-toolchain
+	@command -v git >/dev/null 2>&1 || { echo "error: git not found on PATH (needed to stage a pristine copy for check-repro)" >&2; exit 1; }
+	@command -v tar >/dev/null 2>&1 || { echo "error: tar not found on PATH (needed to stage a pristine copy for check-repro)" >&2; exit 1; }
+	@command -v cmp >/dev/null 2>&1 || { echo "error: cmp not found on PATH (needed to compare the two builds for check-repro)" >&2; exit 1; }
+	zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
+	@mirror=$$(mktemp -d) || exit 1; \
+	trap 'rm -rf "$$mirror"' EXIT; \
+	git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$$mirror" || exit 1; \
+	(cd "$$mirror" && TZ=Asia/Tokyo LC_ALL=C.UTF-8 zig build -Dtarget=x86-windows -Doptimize=ReleaseFast) || exit 1; \
+	cmp "$$mirror/zig-out/bin/mss32.dll" zig-out/bin/mss32.dll || { echo "error: mss32.dll differs between paths/timezone/locale (see check-repro)" >&2; exit 1; }; \
+	echo "check-repro: mss32.dll byte-identical from a second path, timezone and locale"
 
 # The one harness in tests/ the host can actually run. native_rib_test links
 # the native C runtime, so it reaches the dlopen path that `zig build test`
@@ -633,6 +651,7 @@ help:
 	@echo "  lint       pinned zig fmt, ruff, shellcheck, yamllint, header/vendored/archive parity, workflow shell, pin agreement"
 	@echo "  format     apply zig fmt and ruff format"
 	@echo "  cross      cross-compile the shipped x86-windows DLL"
+	@echo "  check-repro  rebuild the shipped DLL from a pristine copy under a different path/TZ/locale and cmp byte for byte"
 	@echo "  parity     diff every -Dmss-version export table against its reference DLL (needs scripts/requirements.txt)"
 	@echo "  setup-tools  create .venv-tools with the pinned ruff/yamllint (needs uv)"
 	@echo "  check-setup  name every missing or unpinned contributor tool in one run (reports only)"
