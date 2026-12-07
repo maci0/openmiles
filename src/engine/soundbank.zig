@@ -163,8 +163,11 @@ pub fn containerFindEventOwned(event_name: []const u8) ?FoundEvent {
 
 // Sound references in events are formatted "<bank>/<sound>"; the asset table is
 // keyed by the bare sound name, so drop any leading "<bank>/" path (Container_GetSound).
+// Either separator: a bank authored on Windows may spell the reference with
+// '\' on a POSIX host (and vice versa), so lastIndexOfScalar('/') alone misses
+// it there, and std.fs.path.basename splits on the host separator only.
 fn bareSoundName(name: []const u8) []const u8 {
-    if (std.mem.lastIndexOfScalar(u8, name, '/')) |slash| return name[slash + 1 ..];
+    if (std.mem.lastIndexOfAny(u8, name, "/\\")) |slash| return name[slash + 1 ..];
     return name;
 }
 

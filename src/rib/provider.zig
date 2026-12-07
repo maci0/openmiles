@@ -148,7 +148,12 @@ pub const Provider = struct {
         // Cover every fallible step from here on: the dupeSentinel below can fail while
         // self is allocated but uninitialized, so the guard must precede it.
         errdefer allocator.destroy(self);
-        const name = try allocator.dupeSentinel(u8, std.fs.path.basename(path), 0);
+        // Basename under either separator: std.fs.path.basename splits on the
+        // host separator only, so a Windows-spelled path (RIB_load_provider_library
+        // hands the loader the game's own path) reads as its whole string on a
+        // POSIX host, and a POSIX path likewise on Windows.
+        const sep = std.mem.lastIndexOfAny(u8, path, "/\\") orelse path.len - 1;
+        const name = try allocator.dupeSentinel(u8, path[sep + 1 ..], 0);
         errdefer allocator.free(name);
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved_path = fs_compat.maybeResolveCaseInsensitivePath(path, &resolved_buf) orelse path;

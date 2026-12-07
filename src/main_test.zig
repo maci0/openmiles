@@ -8795,6 +8795,8 @@ test "container resolves bank-prefixed sound names (Container_GetSound)" {
     defer bank.deinit();
     // "<bank>/<sound>" and the bare name both resolve; an unknown name does not.
     try testing.expectEqual(@as(?u32, 4500), openmiles.soundbank.containerSoundDurationMs("fx/boom"));
+    // A Windows-authored reference spells the separator '\' on every host.
+    try testing.expectEqual(@as(?u32, 4500), openmiles.soundbank.containerSoundDurationMs("fx\\boom"));
     try testing.expectEqual(@as(?u32, 4500), openmiles.soundbank.containerSoundDurationMs("boom"));
     try testing.expectEqual(@as(?u32, null), openmiles.soundbank.containerSoundDurationMs("nope"));
 }
