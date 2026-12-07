@@ -217,6 +217,90 @@ test "MidiDriver loading the same soundfont image twice keeps one bank" {
     try testing.expectEqual(sentinel, try driver.loadSoundfontImage(image.ptr, @intCast(image.len)));
 }
 
+fn sf2Chunk(out: []u8, at: *usize, id: *const [4]u8, payload: []const u8) void {
+    @memcpy(out[at.*..][0..4], id);
+    std.mem.writeInt(u32, out[at.* + 4 ..][0..4], @intCast(payload.len), .little);
+    @memcpy(out[at.* + 8 ..][0..payload.len], payload);
+    at.* += 8 + payload.len + (payload.len & 1);
+    if (payload.len & 1 != 0) out[at.* - 1] = 0;
+}
+
+/// A one-preset SF2 image naming `sample_id` from its only sample generator.
+/// Every hydra table carries its terminal record, so the operand is the only
+/// thing that can be wrong with the result.
+fn minimalSf2(image: *[4096]u8, sample_id: u16) usize {
+    @memset(image, 0);
+    var at: usize = 12;
+    const info_start = at;
+    at += 12;
+    sf2Chunk(image, &at, "ifil", &.{ 2, 0, 1, 0 });
+    sf2Chunk(image, &at, "isng", "EMU8000\x00");
+    @memcpy(image[info_start..][0..4], "LIST");
+    std.mem.writeInt(u32, image[info_start + 4 ..][0..4], @intCast(at - info_start - 8), .little);
+    @memcpy(image[info_start + 8 ..][0..4], "INFO");
+    const sdta_start = at;
+    at += 12;
+    sf2Chunk(image, &at, "smpl", &.{ 0, 0, 0, 0, 0, 0, 0, 0 });
+    @memcpy(image[sdta_start..][0..4], "LIST");
+    std.mem.writeInt(u32, image[sdta_start + 4 ..][0..4], @intCast(at - sdta_start - 8), .little);
+    @memcpy(image[sdta_start + 8 ..][0..4], "sdta");
+    const pdta_start = at;
+    at += 12;
+    // phdr: one preset at bag 0, then the EOP terminal at bag 1.
+    var phdr: [76]u8 = @splat(0);
+    @memcpy(phdr[0..8], "Preset1\x00");
+    @memcpy(phdr[38..42], "EOP\x00");
+    std.mem.writeInt(u16, phdr[38 + 24 ..][0..2], 1, .little);
+    sf2Chunk(image, &at, "phdr", &phdr);
+    sf2Chunk(image, &at, "pbag", &.{ 0, 0, 0, 0, 1, 0, 0, 0 });
+    sf2Chunk(image, &at, "pmod", &[_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    sf2Chunk(image, &at, "pgen", &.{ 41, 0, 0, 0 });
+    var inst: [44]u8 = @splat(0);
+    @memcpy(inst[0..6], "Inst1\x00");
+    @memcpy(inst[22..26], "EOS\x00");
+    std.mem.writeInt(u16, inst[22 + 20 ..][0..2], 1, .little);
+    sf2Chunk(image, &at, "inst", &inst);
+    sf2Chunk(image, &at, "ibag", &.{ 0, 0, 0, 0, 2, 0, 0, 0 });
+    sf2Chunk(image, &at, "imod", &[_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    var igen = [_]u8{ 53, 0, 0, 0, 0, 0, 0, 0 };
+    std.mem.writeInt(u16, igen[2..4], sample_id, .little);
+    sf2Chunk(image, &at, "igen", &igen);
+    var shdr: [92]u8 = @splat(0);
+    @memcpy(shdr[0..7], "sample\x00");
+    std.mem.writeInt(u32, shdr[24..28], 4, .little);
+    std.mem.writeInt(u32, shdr[36..40], 44100, .little);
+    std.mem.writeInt(u16, shdr[44..46], 4, .little);
+    @memcpy(shdr[46..50], "EOS\x00");
+    sf2Chunk(image, &at, "shdr", &shdr);
+    @memcpy(image[pdta_start..][0..4], "LIST");
+    std.mem.writeInt(u32, image[pdta_start + 4 ..][0..4], @intCast(at - pdta_start - 8), .little);
+    @memcpy(image[pdta_start + 8 ..][0..4], "pdta");
+    @memcpy(image[0..4], "RIFF");
+    std.mem.writeInt(u32, image[4..8], @intCast(at - 8), .little);
+    @memcpy(image[8..12], "sfbk");
+    return at;
+}
+
+// A GenSampleID naming a sample past the shdr table is an out-of-bounds read
+// inside the vendored tsf, which indexes hydra->shdrs with the generator
+// amount unchecked: the load refuses the bank up front and keeps the bank in
+// place. The same image naming sample 0 loads.
+test "MidiDriver refuses a soundfont naming a sample past the shdr table" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+
+    var image: [4096]u8 = undefined;
+    const good_len = minimalSf2(&image, 0);
+    const good = try driver.loadSoundfontImage(image[0..good_len].ptr, @intCast(good_len));
+    const good_ptr: usize = @intFromPtr(good);
+
+    var evil: [4096]u8 = undefined;
+    const evil_len = minimalSf2(&evil, 9999);
+    try testing.expectError(error.SoundFontLoadFailed, driver.loadSoundfontImage(evil[0..evil_len].ptr, @intCast(evil_len)));
+    try testing.expectEqual(good_ptr, @intFromPtr(driver.soundfont.?));
+}
+
 // An address is not an identity: the caller owns an image it loaded from
 // memory and may free it, so the next image the allocator hands out at the same
 // address with a header of the same size is a different soundfont and has to be

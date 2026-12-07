@@ -386,6 +386,138 @@ pub const MidiDriver = struct {
         return 1000.0 / @as(f64, @floatFromInt(self.sample_rate));
     }
 
+    /// Every hydra index the vendored tsf dereferences has to name a record
+    /// that exists, in ascending order, before tsf_load_memory sees the image.
+    /// tsf walks preset->bag->gen and inst->bag->gen chains with indices read
+    /// straight from the file (`pphdr[1].presetBagNdx`, `ppbag[1].genNdx`, and
+    /// `&hydra->shdrs[genAmount]` for a GenSampleID generator, which it does
+    /// not bound-check at all) and treats each record's index field as the
+    /// next record's start. A bank whose GenSampleID names sample 9999 of a
+    /// two-record shdr table does not fail that load: it reads a fabricated
+    /// tsf_hydra_shdr out of adjacent heap into the region the game then
+    /// synthesizes from, and a bag index past the table walks the preset
+    /// tables the same way. The check is the SF2 spec's own shape — each
+    /// index field names the first record of the next level, the tables end
+    /// with a terminal record, and the fields only ever ascend — so a bank
+    /// that conforms passes unchanged and one that does not is refused here,
+    /// with the previous bank in place, instead of inside tsf. An image that
+    /// is not an `sfbk` RIFF is left to tsf, which rejects it itself.
+    fn validateSf2Hydra(image: []const u8) bool {
+        if (image.len < 12 or !std.mem.eql(u8, image[0..4], "RIFF") or !std.mem.eql(u8, image[8..12], "sfbk")) return true;
+        const riff_end: usize = @min(image.len, 8 +| @as(usize, std.mem.readInt(u32, image[4..8], .little)));
+        // The pdta subchunk payloads, located the way tsf's chunk walk finds
+        // them: a LIST whose type is `pdta`, with each record table the last
+        // chunk of its name (a repeated chunk replaces the earlier table in
+        // tsf, allocation aside).
+        const Chunk = struct { data: []const u8 = &.{}, seen: bool = false };
+        var phdr: Chunk = .{};
+        var pbag: Chunk = .{};
+        var pgen: Chunk = .{};
+        var inst: Chunk = .{};
+        var ibag: Chunk = .{};
+        var igen: Chunk = .{};
+        var shdr: Chunk = .{};
+        var pos: usize = 12;
+        while (pos + 8 <= riff_end) {
+            const id = image[pos..][0..4];
+            const size: usize = std.mem.readInt(u32, image[pos + 4 ..][0..4], .little);
+            const body = pos + 8;
+            if (body +| size > riff_end) break;
+            if (std.mem.eql(u8, id, "LIST") and size >= 4 and std.mem.eql(u8, image[body..][0..4], "pdta")) {
+                var sub = body + 4;
+                const sub_end = body + size;
+                while (sub + 8 <= sub_end) {
+                    const sub_id = image[sub..][0..4];
+                    const sub_size: usize = std.mem.readInt(u32, image[sub + 4 ..][0..4], .little);
+                    const sub_body = sub + 8;
+                    if (sub_body +| sub_size > sub_end) break;
+                    const payload = image[sub_body .. sub_body + sub_size];
+                    if (std.mem.eql(u8, sub_id, "phdr")) phdr = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "pbag")) pbag = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "pgen")) pgen = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "inst")) inst = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "ibag")) ibag = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "igen")) igen = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "shdr")) shdr = .{ .data = payload, .seen = true };
+                    sub += 8 + sub_size + (sub_size & 1);
+                }
+            }
+            pos += 8 + size + (size & 1);
+        }
+        // tsf only builds presets when every table it indexes exists, and
+        // only reads a table whose size is a whole number of records, so a
+        // missing or ragged table is a load tsf refuses on its own. pmod and
+        // imod are never dereferenced, so they are not required here.
+        const Table = struct {
+            data: []const u8,
+            rec_size: usize,
+            fn count(self: @This()) ?usize {
+                if (self.data.len == 0 or self.data.len % self.rec_size != 0) return null;
+                return self.data.len / self.rec_size;
+            }
+            fn u16at(self: @This(), record: usize, off: usize) u16 {
+                return std.mem.readInt(u16, self.data[record * self.rec_size + off ..][0..2], .little);
+            }
+        };
+        const required = [_]Table{
+            .{ .data = phdr.data, .rec_size = 38 },
+            .{ .data = pbag.data, .rec_size = 4 },
+            .{ .data = pgen.data, .rec_size = 4 },
+            .{ .data = inst.data, .rec_size = 22 },
+            .{ .data = ibag.data, .rec_size = 4 },
+            .{ .data = igen.data, .rec_size = 4 },
+            .{ .data = shdr.data, .rec_size = 46 },
+        };
+        if (!phdr.seen or !pbag.seen or !pgen.seen or !inst.seen or !ibag.seen or !igen.seen or !shdr.seen) return true;
+        var counts: [required.len]usize = undefined;
+        for (required, 0..) |t, i| {
+            counts[i] = t.count() orelse return true;
+            if (counts[i] == 0) return true;
+        }
+        const phdr_t = required[0];
+        const pbag_t = required[1];
+        const pgen_t = required[2];
+        const inst_t = required[3];
+        const ibag_t = required[4];
+        const igen_t = required[5];
+        const n_phdr = counts[0];
+        const n_pbag = counts[1];
+        const n_pgen = counts[2];
+        const n_inst = counts[3];
+        const n_ibag = counts[4];
+        const n_igen = counts[5];
+        const n_shdr = counts[6];
+        // Each index field, read at its record offset, has to stay inside the
+        // table it indexes and never descend: tsf's end pointer for one
+        // record is the next record's field, and a descent walks its loop
+        // forward through memory that is not the table at all.
+        const IndexChain = struct {
+            fn ok(table: Table, records: usize, off: usize, limit: usize) bool {
+                var prev_ok: ?u16 = null;
+                for (0..records) |r| {
+                    const v = table.u16at(r, off);
+                    if (v >= limit) return false;
+                    if (prev_ok) |p| {
+                        if (v < p) return false;
+                    }
+                    prev_ok = v;
+                }
+                return true;
+            }
+        };
+        // The bag fields name a bag tsf dereferences (and reads the bag after
+        // it), so they stay inside their tables. The gen fields are only ever
+        // used as an end pointer — the terminal bag's gen index is the gen
+        // count itself in a conforming bank — so they may reach it.
+        if (!IndexChain.ok(phdr_t, n_phdr, 24, n_pbag)) return false;
+        if (!IndexChain.ok(pbag_t, n_pbag, 0, n_pgen + 1)) return false;
+        if (!IndexChain.ok(inst_t, n_inst, 20, n_ibag)) return false;
+        if (!IndexChain.ok(ibag_t, n_ibag, 0, n_igen + 1)) return false;
+        // The two generator operands tsf turns into table lookups. Instrument
+        // it bounds itself; sample it does not, which is the read above.
+        for (0..n_pgen) |r| {
+            if (pgen_t.u16at(r, 0) == 41 and pgen_t.u16at(r, 2) >= n_inst) return false;
+        }
+        for (0..n_igen) |r| {
+            if (igen_t.u16at(r, 0) == 53 and igen_t.u16at(r, 2) >= n_shdr) return false;
+        }
+        return true;
+    }
+
     pub fn loadSoundfont(self: *MidiDriver, filename: []const u8) !void {
         const path_z = try fs_compat.dupeResolvedPathZ(self.allocator, filename);
         if (self.soundfontFromPath(path_z)) |_| {
@@ -421,9 +553,14 @@ pub const MidiDriver = struct {
             self.allocator.free(path_z);
             return error.SoundFontLoadFailed;
         }
-        // Load the replacement before releasing the one in use: a load that
-        // fails leaves the driver exactly as a single run left it, still
-        // playing the previous soundfont, rather than silent with no bank.
+        if (!validateSf2Hydra(image)) {
+            log("loadSoundfont: '{s}' names hydra records past their tables; refusing the bank before tsf reads it\n", .{filename});
+            self.allocator.free(path_z);
+            return error.SoundFontLoadFailed;
+        }
+        // Load the replacement before releasing the one being replaced: a
+        // load that fails leaves the driver exactly as a single run left it,
+        // still playing the previous soundfont, rather than silent with no bank.
         const loaded = tsf.tsf_load_memory(image.ptr, @intCast(image.len));
         if (loaded == null) {
             self.allocator.free(path_z);
@@ -461,6 +598,10 @@ pub const MidiDriver = struct {
         // chunks it indexes. See loadSoundfont for the file-path form.
         if (size > std.math.maxInt(c_int)) {
             log("loadSoundfontImage: image is {d} bytes, past what a C int length carries\n", .{size});
+            return error.SoundFontLoadFailed;
+        }
+        if (!validateSf2Hydra(data[0..size])) {
+            log("loadSoundfontImage: this image names hydra records past their tables; refusing the bank before tsf reads it\n", .{});
             return error.SoundFontLoadFailed;
         }
         const loaded = tsf.tsf_load_memory(data, @intCast(size));
