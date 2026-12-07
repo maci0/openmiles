@@ -193,7 +193,16 @@ def zig_workflow_problems(path, text):
         if "steps.zig.outputs.version" not in m.group(1):
             print(f"{label} DRIFT     setup-zig version is a literal, not the pinned one")
             bad.append("ZIG_VERSION setup step")
-    keys = re.findall(r"^\s*key:.*$", text, re.MULTILINE)
+    # Only the Zig global-cache step's key is held to the pin: a second
+    # cache (uv wheels, keyed on its requirements file) is a different
+    # cache with a different key, and demanding the zig version in it
+    # would force a spurious miss on every zig bump. Bound the key search
+    # to the Zig cache step's block so the uv key is never judged here.
+    keys = []
+    for block in re.split(r"(?m)^      - name: ", text):
+        if block.startswith("Cache Zig global cache"):
+            keys = re.findall(r"^\s*key:.*$", block, re.MULTILINE)
+            break
     if not keys:
         print(f"{label} UNPINNED  no Zig cache key")
         bad.append("ZIG_VERSION cache key")

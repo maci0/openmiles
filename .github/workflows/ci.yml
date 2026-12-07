@@ -70,6 +70,23 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-
 
+      # uv's wheel cache, restored into the RUNNER_TEMP/uv-cache the
+      # Install ruff step sets UV_CACHE_DIR to. Keyed on the tools file
+      # digest the Makefile records, so a tools bump misses instead of
+      # restoring wheels for pins it no longer names; the restore prefix
+      # keeps the file's own hash, so an edited requirements file still
+      # hits wheels the new pins verify by hash on install anyway.
+      # Ubuntu only, like every step that runs uv: the Windows leg never
+      # sets UV_CACHE_DIR, so caching an empty path there is pure cost.
+      - name: Cache uv wheels
+        if: matrix.os == 'ubuntu-24.04'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/uv-cache
+          key: ${{ runner.os }}-uv-${{ hashFiles('scripts/requirements-tools.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-uv-
+
       # The three pins below are read out of the Makefile rather than typed
       # here, the way release.yml reads them, so a version is declared once
       # and scripts/check_toolchain_pins.py fails a workflow that repeats one.
@@ -94,7 +111,8 @@ jobs:
           [ -n "$sha256" ] || { echo "no UV_SHA256 in the Makefile" >&2; exit 1; }
           mkdir -p "$RUNNER_TEMP/uv-bin" "$HOME/.local/bin"
           url="https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/uv.tar.gz" "$url"
+          curl -fsSL --retry 3 --retry-connrefused --proto '=https' \
+            -o "$RUNNER_TEMP/uv.tar.gz" "$url"
           printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/uv.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/uv.tar.gz" -C "$RUNNER_TEMP/uv-bin" --strip-components=1
           install -m 0755 "$RUNNER_TEMP/uv-bin/uv" "$HOME/.local/bin/uv"
@@ -120,6 +138,12 @@ jobs:
           # install unchecked bytes. uv pip refuses a hash mismatch.
           python_version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
           [ -n "$python_version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
+          # uv's wheel cache under RUNNER_TEMP (wiped with the runner):
+          # restored by the Cache uv step below, so a warm run reinstalls
+          # the same hash-pinned wheels without re-downloading them.
+          # UV_CACHE_DIR only: a plain export of VIRTUAL_ENV would leak
+          # into later steps' python3 choice.
+          export UV_CACHE_DIR="$RUNNER_TEMP/uv-cache"
           uv venv "$RUNNER_TEMP/tools-venv" --python "$python_version" --no-python-downloads
           VIRTUAL_ENV="$RUNNER_TEMP/tools-venv" uv pip install --require-hashes -r scripts/requirements-tools.txt
           mkdir -p "$HOME/.local/bin"
@@ -155,8 +179,10 @@ jobs:
           sha256=$(sed -n 's/^SHELLCHECK_SHA256 := //p' Makefile)
           [ -n "$sha256" ] || { echo "no SHELLCHECK_SHA256 in the Makefile" >&2; exit 1; }
           mkdir -p "$RUNNER_TEMP/shellcheck"
-          url="https://github.com/koalaman/shellcheck/releases/download/v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
-          curl -fsSL -o "$RUNNER_TEMP/shellcheck.tar.xz" "$url"
+          url="https://github.com/koalaman/shellcheck/releases/download/\
+            v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
+          curl -fsSL --retry 3 --retry-connrefused --proto '=https' \
+            -o "$RUNNER_TEMP/shellcheck.tar.xz" "$url"
           printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c -
           tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP/shellcheck" --strip-components=1
           install -m 0755 "$RUNNER_TEMP/shellcheck/shellcheck" "$HOME/.local/bin/shellcheck"

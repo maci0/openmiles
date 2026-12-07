@@ -285,10 +285,13 @@ reproducible, attests it, and publishes the GitHub release (created as a
 draft, then flipped live, so the attestation is in place before anyone can
 fetch the assets). The workflow refuses a tag whose
 version does not match `build.zig.zon`. A failed run is retried with a manual
-dispatch of the same tag from the Actions tab. Both triggers refuse a tag whose
-release already exists: a published version is not republished, because a
-consumer may have pinned the archive and its recorded checksum. A fix to a
-published release ships as a new version.
+dispatch of the same tag from the Actions tab. Both triggers refuse a tag
+whose release is already published: a published version is not republished,
+because a consumer may have pinned the archive and its recorded checksum. A
+fix to a published release ships as a new version. A failure after the draft
+release was created leaves only that unpublished draft behind, and a retry
+deletes and recreates it — nobody can fetch a draft, so nothing is pinned to
+the bytes it held.
 
 ### Targeting an MSS version
 
