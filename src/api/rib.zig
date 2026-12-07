@@ -21,7 +21,10 @@ pub fn RIB_free_provider_handle(provider_opt: ?*Provider) callconv(.c) void {
     log("RIB_free_provider_handle(provider={*})\n", .{provider});
     // The handle leaves the lists that publish it first: a provider freed here
     // is unloaded, and an enumeration or RIB_provider_library_handle after it
-    // must not hand the caller a handle to a module that is gone.
+    // must not hand the caller a handle to a module that is gone. A provider
+    // a repeat load answered with still has that load's open outstanding, so
+    // this free drops only its own: the module goes when the last answer does.
+    if (!openmiles.releaseFileProvider(provider)) return;
     openmiles.unpublishProvider(provider);
     provider.deinit();
 }
@@ -576,14 +579,24 @@ pub fn RIB_load_provider_library(path: [*:0]const u8) callconv(.c) ?*Provider {
         openmiles.setLastError("Failed to load provider library");
         return null;
     };
-    return p;
+    // Adopt the fresh load where a repeat load looks, so the second load of
+    // this path is answered with this module instead of loading it again:
+    // an orphan here was reachable only through the caller's handle, and its
+    // interfaces never enumerated. adoption can still lose a race with a
+    // concurrent load of the same path, which unloads this copy and answers
+    // with the winner; that winner carries this open's reference instead.
+    p.file_refs = 1;
+    if (openmiles.adoptPlugin(p, null)) return p;
+    return openmiles.findLoadedProviderByPath(span_path) orelse p;
 }
 pub fn RIB_free_provider_library(provider_opt: ?*Provider) callconv(.c) void {
     const provider = provider_opt orelse return;
-    // The module a repeat load answered with can be one a scan adopted, so it
-    // may be listed where enumeration and the dedup search hand it out. Leave
-    // those lists before unloading it, as RIB_free_provider_handle does,
-    // or a later load of the same path is answered with freed memory.
+    // N loads of one path are N frees, exactly as the repeat load that handed
+    // this handle back took a reference for it: only the last free unloads
+    // the module, so an earlier caller's handle stays valid. The last one
+    // leaves the lists that publish it first, or a later load of the same
+    // path is answered with freed memory.
+    if (!openmiles.releaseFileProvider(provider)) return;
     openmiles.unpublishProvider(provider);
     provider.deinit();
 }

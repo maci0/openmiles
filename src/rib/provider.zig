@@ -127,6 +127,12 @@ pub const Provider = struct {
     // from a file on disk. See publishImage / releaseImage.
     image_key: ?ImageKey = null,
     image_refs: u32 = 0,
+    // Opens of a provider loaded from a file on disk (`RIB_load_provider_library`)
+    // that no free has answered yet. A repeat load is answered with this same
+    // provider only while one of those opens is still out, and only the free
+    // that drops the last one unloads the module: a second load's answer must
+    // not unload a module the first caller still holds.
+    file_refs: u32 = 0,
     user_data: [root.user_data_slots]usize = @splat(0),
     system_data: [root.user_data_slots]usize = @splat(0),
     // Source of the interface handles handed to the plugin. Monotonic and

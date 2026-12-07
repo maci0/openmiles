@@ -10195,3 +10195,47 @@ test "orientation normalize handles huge components without collapse" {
     try testing.expect(@abs(dir.x - 0.6) < 0.001);
     try testing.expect(@abs(dir.y - 0.8) < 0.001);
 }
+
+test "a repeat direct load answers with the loaded module and one free keeps it" {
+    // RIB_load_provider_library loads on a game-named path. A second load of
+    // the same path must answer with the module the first load brought in,
+    // not dlopen a second copy whose interface state diverges, and freeing
+    // one answer must not unload the module the other answer still names.
+    // The module is copied under a path of its own, so the identity under
+    // test is one no other test in this process registered.
+    const img_path = "zig-out/bin/plugins/mock.asi";
+    std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    const dir_name = "om_direct_load_test";
+    const cwd = std.Io.Dir.cwd();
+    cwd.createDir(openmiles.io, dir_name, .default_dir) catch |err| switch (err) {
+        error.PathAlreadyExists => {},
+        else => return err,
+    };
+    defer cwd.deleteTree(openmiles.io, dir_name) catch {};
+    try cwd.copyFile(img_path, cwd, dir_name ++ "/mock.asi", openmiles.io, .{});
+    const copy_path = dir_name ++ "/mock.asi";
+
+    const api_rib = @import("api/rib.zig");
+    const path_z = try testing.allocator.dupeSentinel(u8, copy_path, 0);
+    defer testing.allocator.free(path_z);
+
+    const first = api_rib.RIB_load_provider_library(path_z) orelse return error.DirectLoadRefused;
+    const second = api_rib.RIB_load_provider_library(path_z) orelse return error.DirectLoadRefused;
+    try testing.expectEqual(first, second);
+    try testing.expectEqual(@as(u32, 2), first.file_refs);
+
+    // One free drops one open: the module stays loaded and listed.
+    api_rib.RIB_free_provider_library(first);
+    try testing.expectEqual(@as(u32, 1), first.file_refs);
+    try testing.expect(openmiles.findLoadedProviderByPath(copy_path) != null);
+    // That lookup took its own reference; hand it back through the matching
+    // free shape so the count below is the two answers' again.
+    try testing.expectEqual(@as(u32, 2), first.file_refs);
+    api_rib.RIB_free_provider_library(first);
+    try testing.expectEqual(@as(u32, 1), first.file_refs);
+
+    // The last free unloads it: a later load of the path loads afresh instead
+    // of being answered with the freed module.
+    api_rib.RIB_free_provider_library(second);
+    try testing.expect(openmiles.findLoadedProviderByPath(copy_path) == null);
+}

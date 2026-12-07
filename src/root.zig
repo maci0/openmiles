@@ -1046,19 +1046,34 @@ pub fn isPluginLoadedAnywhere(owned: []const *Provider, path: []const u8) bool {
 /// The already-loaded provider for `path`, resolved the way Provider.load
 /// records it, or null when this process holds no module from that path.
 /// `RIB_load_provider_library` answers a repeat load from here instead of
-/// loading a second copy of one module.
+/// loading a second copy of one module. Taking the answer is an open of the
+/// module, so this call takes a file reference on it (`file_refs`): the free
+/// that drops the last one unloads it, and a provider this call finds whose
+/// last open is already gone is unloaded instead of handed out again.
 pub fn findLoadedProviderByPath(path: []const u8) ?*Provider {
     var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
     const resolved = fs_compat.maybeResolveCaseInsensitivePath(path, &resolved_buf) orelse path;
-    if (!isPluginLoadedAnywhere(driverProviders(), resolved)) return null;
-    for (driverProviders()) |p| {
-        if (p.matchesSourcePath(resolved)) return p;
-    }
     provider_mutex.lockUncancelable(io);
-    defer provider_mutex.unlock(io);
-    for (global_providers.items) |p| {
-        if (p.matchesSourcePath(resolved)) return p;
+    // The driver's own list is read under this lock too (see unpublishProvider),
+    // so the answer and the reference it takes are one step: a free on another
+    // thread cannot unload the module between the search and `file_refs += 1`.
+    if (lastDigitalDriver()) |driver| {
+        for (driver.providers.items) |p| {
+            if (p.matchesSourcePath(resolved)) {
+                p.file_refs += 1;
+                provider_mutex.unlock(io);
+                return p;
+            }
+        }
     }
+    for (global_providers.items) |p| {
+        if (p.matchesSourcePath(resolved)) {
+            p.file_refs += 1;
+            provider_mutex.unlock(io);
+            return p;
+        }
+    }
+    provider_mutex.unlock(io);
     return null;
 }
 
@@ -1069,6 +1084,26 @@ pub fn findLoadedProviderByPath(path: []const u8) ?*Provider {
 pub fn driverProviders() []const *Provider {
     const driver = lastDigitalDriver() orelse return &.{};
     return driver.providers.items;
+}
+
+/// Drop one open of a file-loaded provider, reporting whether that was the
+/// last one, which is when the module is unloaded and the provider freed.
+/// A provider with no file open (`file_refs == 0`: scan-adopted, or already
+/// answered by an earlier free) reports true straight away, as
+/// `Provider.releaseImage` does for an image provider, so a free of one is
+/// the unload the caller asked for. The count is taken under provider_mutex,
+/// the same lock `findLoadedProviderByPath` takes its reference under, so a
+/// repeat load and a free of one module cannot interleave into a freed copy
+/// being handed out.
+pub fn releaseFileProvider(p: *Provider) bool {
+    provider_mutex.lockUncancelable(io);
+    defer provider_mutex.unlock(io);
+    if (p.file_refs > 1) {
+        p.file_refs -= 1;
+        return false;
+    }
+    p.file_refs = 0;
+    return true;
 }
 
 /// Forget `p` before it is freed outside shutdown, which is the state

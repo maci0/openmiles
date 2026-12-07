@@ -31,6 +31,14 @@ var g_registry_mutex: std.Io.Mutex = .init;
 // bank's own allocator (which in tests may be the leak-checked test allocator).
 const registry_alloc = std.heap.page_allocator;
 
+/// Most distinct banks one process holds at once. A game loads a handful of
+/// banks for its life; a load of a new distinct file past this count is
+/// refused rather than admitted, so a caller handed an unbounded stream of
+/// distinct bank images cannot grow this registry (and the metadata copies
+/// behind it) without bound. A re-open of a bank already held is not a new
+/// entry and is never refused for this.
+pub const max_loaded_banks: usize = 256;
+
 fn regLock() void {
     g_registry_mutex.lockUncancelable(root.io);
 }
@@ -64,6 +72,10 @@ fn registryAdd(bank: *Bank) ?*Bank {
     if (registryFindLocked(bank.source_path)) |existing| {
         existing.refs += 1;
         return existing;
+    }
+    if (g_registry.items.len >= max_loaded_banks) {
+        root.log("soundbank: refusing bank '{s}': {d} banks are already loaded (the ceiling); close one before loading another\n", .{ bank.source_path, g_registry.items.len });
+        return null;
     }
     // A fallible append, not appendAssumeCapacity on registryReserve's word.
     // The reservation is taken under one lock acquisition and the append under
@@ -646,7 +658,8 @@ pub fn loadFromMemory(allocator: std.mem.Allocator, filename: []const u8, image:
         allocator.free(source);
         return existing;
     }
-    errdefer allocator.free(source);
+    var source_owned = true;
+    errdefer if (source_owned) allocator.free(source);
     registryReserve();
 
     const meta_size = std.mem.readInt(i32, image[off_meta_size..][0..4], .little);
@@ -680,15 +693,20 @@ pub fn loadFromMemory(allocator: std.mem.Allocator, filename: []const u8, image:
     // right up to the block end must not send strlen/step-decode scans past
     // the allocation (over-read under ReleaseFast).
     const meta = try allocator.alloc(u8, msz + 1);
-    errdefer allocator.free(meta);
+    var meta_owned = true;
+    errdefer if (meta_owned) allocator.free(meta);
     @memcpy(meta[0..msz], image[0..msz]);
     meta[msz] = 0;
     const fname = try allocator.dupeSentinel(u8, filename, 0);
-    errdefer allocator.free(fname);
+    var fname_owned = true;
+    errdefer if (fname_owned) allocator.free(fname);
 
     const self = try allocator.create(Bank);
     // The struct owns meta, fname and source from here on: the errdefers above
     // are spent and the only step left cannot fail.
+    source_owned = false;
+    meta_owned = false;
+    fname_owned = false;
     self.* = .{ .meta = meta, .filename = fname, .source_path = source, .allocator = allocator };
 
     // Copy SoundBankName[4] out terminated (meta_size >= header_size > off_name,
@@ -723,6 +741,12 @@ pub fn loadFromMemory(allocator: std.mem.Allocator, filename: []const u8, image:
         root.log("soundbank: building the '{s}' sound name index failed ({any}); the table falls back to a linear scan\n", .{ self.filename, err });
         break :blk .{};
     };
+    // The bank owns `meta`, `fname` and `source` from here on, so the errdefers
+    // guarding them are spent whenever a teardown path below returns: the
+    // teardown frees all three, and a still-live errdefer would free them a
+    // second time on the way out. That double free was reachable only on a
+    // registry refusal, which is why it hid until the ceiling's own test drove
+    // the load there.
     const registered = registryAdd(self) orelse {
         self.teardown();
         return error.RegistryFull;
@@ -1060,4 +1084,35 @@ test "an asset path longer than the cap is refused, not written" {
     try testing.expectEqual(req, exact.soundAssetInfo("kick", sized.ptr, null));
     try testing.expectEqual(@as(usize, max_asset_path_bytes - 1), std.mem.span(@as([*:0]u8, @ptrCast(sized.ptr))).len);
     try testing.expect(sized[0] == '*');
+}
+
+test "the bank registry refuses a new distinct bank past the ceiling" {
+    // The registry holds one entry per distinct loaded bank and answers
+    // container lookups by walking it, so an unbounded stream of distinct
+    // images grows it (and the metadata copies behind it) without limit. At
+    // the ceiling a new distinct load fails, while a re-open of a bank
+    // already held still answers with the live copy.
+    const testing = std.testing;
+    var img: [header_size]u8 = @splat(0);
+    std.mem.writeInt(u32, img[off_tag..][0..4], BANK_TAG, .little);
+    std.mem.writeInt(i32, img[off_version..][0..4], @bitCast(BANK_VERSION), .little);
+    std.mem.writeInt(i32, img[off_meta_size..][0..4], @intCast(header_size), .little);
+
+    try testing.expectEqual(@as(u32, 0), loadedCount());
+    var held: std.ArrayListUnmanaged(*Bank) = .empty;
+    defer {
+        for (held.items) |b| b.deinit();
+        held.deinit(testing.allocator);
+    }
+    var name_buf: [32]u8 = undefined;
+    while (loadedCount() < max_loaded_banks) {
+        const name = try std.fmt.bufPrint(&name_buf, "cap{}.mbnk", .{held.items.len});
+        try held.append(testing.allocator, try loadFromMemory(testing.allocator, name, &img));
+    }
+    try testing.expectError(error.RegistryFull, loadFromMemory(testing.allocator, "cap_over.mbnk", &img));
+    // A re-open of a held bank is not a new entry and is not refused.
+    const again = try loadFromMemory(testing.allocator, "cap0.mbnk", &img);
+    try testing.expectEqual(held.items[0], again);
+    again.deinit();
+    try testing.expectEqual(@as(u32, @intCast(max_loaded_banks)), loadedCount());
 }

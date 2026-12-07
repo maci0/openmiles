@@ -147,11 +147,21 @@ fn scrubbedCopy(buf: []u8, text: []const u8) []const u8 {
     return buf[0..sanitizeText(buf[0..n])];
 }
 
+/// A log a fresh create gets owner-only access, for the same reason the temp
+/// ASI image does: the file records paths a game named, which on a shared
+/// host are another local user's information. 0600, not the umask default.
+/// An existing file keeps the permissions it was created with: tightening
+/// those is a chmod the owner did not ask this library to make.
+const log_file_permissions: std.Io.File.Permissions = if (builtin.os.tag == .windows)
+    .default_file
+else
+    .fromMode(0o600);
+
 fn openLog(path: []const u8) ?std.Io.File {
     const opened = if (std.fs.path.isAbsolute(path))
-        std.Io.Dir.createFileAbsolute(io, path, .{ .truncate = false })
+        std.Io.Dir.createFileAbsolute(io, path, .{ .truncate = false, .permissions = log_file_permissions })
     else
-        std.Io.Dir.cwd().createFile(io, path, .{ .truncate = false });
+        std.Io.Dir.cwd().createFile(io, path, .{ .truncate = false, .permissions = log_file_permissions });
     return opened catch |err| {
         var buf: [max_log_path_bytes]u8 = undefined;
         std.debug.print("openmiles: cannot open '{s}' for appending: {t}\n", .{ scrubbedCopy(&buf, path), err });
