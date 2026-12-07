@@ -905,14 +905,14 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
     // Reserve the decoder-reported PCM size so the append below never
     // realloc-copies the decoded image it already holds, the same hint
     // decodeWavToPcm uses on the in-memory decode path. The frame count is
-    // header-derived, hence spoofable, so the saturating multiply and the
-    // clamp keep the hint from overflowing or panicking the usize cast on the
-    // 32-bit target; the loop is bounded by real reads, so an inflated hint
-    // only over-reserves. The output is s16 at the source's channel count.
+    // header-derived (a header can claim hours of audio in a kilobyte
+    // image), so the hint is capped at the decoded bound below: uncapped,
+    // ensureTotalCapacity commits the claimed extent up front (bomb);
+    // the loop's cap bounds only appends, never the reservation. Output: s16.
     var length_frames: u64 = 0;
     _ = openmiles.ma.ma_decoder_get_length_in_pcm_frames(&decoder, &length_frames);
     if (length_frames > 0) {
-        const hint: u64 = @min(length_frames *| @as(u64, pcm_bytes_per_frame), std.math.maxInt(usize));
+        const hint: u64 = @min(@min(length_frames *| @as(u64, pcm_bytes_per_frame), std.math.maxInt(usize)), openmiles.max_file_load_bytes);
         all_pcm.ensureTotalCapacity(openmiles.global_allocator, @intCast(hint)) catch |err| {
             log("AIL_decompress_ASI: reserving {d} bytes failed ({any}); the decode grows on demand\n", .{ hint, err });
         };

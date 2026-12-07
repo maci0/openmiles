@@ -284,14 +284,14 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
     errdefer list.deinit(allocator);
     // Reserve the decoder-reported PCM size up front so appendSlice never
     // realloc-copies the whole buffer mid-decode. The frame count is
-    // header-derived, hence spoofable; a saturating multiply + clamp keeps the
-    // hint from overflowing or panicking the usize cast on the 32-bit target,
-    // and the loop below is bounded by real reads, so an inflated hint only
-    // over-reserves.
+    // header-derived (a header can claim hours of audio in a kilobyte
+    // image), so the hint is capped at the decoded bound below: uncapped,
+    // ensureTotalCapacity commits the claimed extent up front (bomb);
+    // the loop's cap bounds only appends, never the reservation.
     var length_frames: u64 = 0;
     _ = root.ma.ma_decoder_get_length_in_pcm_frames(&decoder, &length_frames);
     if (length_frames > 0) {
-        const hint: u64 = @min(length_frames *| @as(u64, channels), std.math.maxInt(usize));
+        const hint: u64 = @min(@min(length_frames *| @as(u64, channels), std.math.maxInt(usize)), root.max_file_load_bytes / 2);
         list.ensureTotalCapacity(allocator, @intCast(hint)) catch |err| {
             log("decodeWavToPcm: reserving {d} samples failed ({any}); the decode grows on demand\n", .{ hint, err });
         };
