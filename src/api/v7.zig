@@ -132,11 +132,7 @@ pub fn AIL_set_sample_3D_distances(obj: ?*Sample, max_dist: f32, min_dist: f32, 
     // holds; miniaudio's attenuation is undefined for min > max, so this matters.
     var lo = min_dist;
     var hi = max_dist;
-    if (lo > hi) {
-        const tmp = lo;
-        lo = hi;
-        hi = tmp;
-    }
+    if (lo > hi) std.mem.swap(f32, &lo, &hi);
     // S3D struct is the source of truth (round-trips even before init).
     s.s3d_min_dist = lo;
     s.s3d_max_dist = hi;

@@ -26,7 +26,6 @@ pub fn parseSmfBeatsPerMeasure(smf: []const u8) i32 {
     // measure count fell back to 4/4.
     var running: ?u8 = null;
     while (i < trk_end) {
-        // Skip VLQ delta time
         while (i < trk_end and smf[i] & 0x80 != 0) : (i += 1) {}
         if (i >= trk_end) break;
         i += 1; // consume final VLQ byte
@@ -40,7 +39,6 @@ pub fn parseSmfBeatsPerMeasure(smf: []const u8) i32 {
             if (status < 0xF0) running = status;
         }
         if (status == 0xFF) {
-            // Meta event
             if (i >= trk_end) break;
             const meta_type = smf[i];
             i += 1;
@@ -53,7 +51,6 @@ pub fn parseSmfBeatsPerMeasure(smf: []const u8) i32 {
             if (meta_type == 0x2F) break; // End of Track
             i +|= meta_len;
         } else if (status == 0xF0 or status == 0xF7) {
-            // SysEx: VLQ length then data
             i +|= readVlq(smf[0..trk_end], &i);
         } else {
             const etype = status & 0xF0;
@@ -135,7 +132,6 @@ fn writeVlq(list: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, val
     try list.appendSlice(allocator, buf[0..i]);
 }
 
-/// Find the EVNT chunk for the given sequence index inside XMIDI data.
 fn findEvntChunk(data: []const u8, seq_num: usize) ![]const u8 {
     if (data.len < 12) return error.TooShort;
     if (!std.mem.eql(u8, data[0..4], "FORM")) return error.NotXmidi;
@@ -154,7 +150,6 @@ fn findEvntChunk(data: []const u8, seq_num: usize) ![]const u8 {
         if (std.mem.eql(u8, cid, "CAT ") and pos + 12 <= cend and
             std.mem.eql(u8, data[pos + 8 .. pos + 12], "XMID"))
         {
-            // Walk FORM/XMID children
             var ipos: usize = pos + 12;
             var count: usize = 0;
             while (ipos + 8 <= cend) {
@@ -196,7 +191,6 @@ fn findEvntChunk(data: []const u8, seq_num: usize) ![]const u8 {
     return error.NoCatChunk;
 }
 
-/// Handle bare FORM/XMID (single sequence without XDIR wrapper).
 fn findBareEvnt(data: []const u8) ![]const u8 {
     if (data.len < 12) return error.TooShort;
     if (!std.mem.eql(u8, data[0..4], "FORM")) return error.NotForm;
@@ -247,35 +241,20 @@ fn evntDataToSmf(allocator: std.mem.Allocator, evnt: []const u8) ![]u8 {
         pos += 1;
 
         if (status == 0xFF) {
-            // Meta event
             if (pos >= evnt.len) break;
             const mtype = evnt[pos];
             pos += 1;
             const mlen = readVlq(evnt, &pos);
-            if (mtype == 0x51 and mlen == 3 and pos + 3 <= evnt.len) {
-                // Tempo — pass through
+            if ((mtype == 0x51 and mlen == 3 and pos + 3 <= evnt.len) or
+                (mtype == 0x58 and mlen == 4 and pos + 4 <= evnt.len))
+            {
                 var ev: SmfEvent = undefined;
                 ev.abs_time = abs_time;
-                ev.len = 6;
+                ev.len = @intCast(mlen + 3);
                 ev.data[0] = 0xFF;
-                ev.data[1] = 0x51;
-                ev.data[2] = 0x03;
-                ev.data[3] = evnt[pos];
-                ev.data[4] = evnt[pos + 1];
-                ev.data[5] = evnt[pos + 2];
-                try events.append(allocator, ev);
-            } else if (mtype == 0x58 and mlen == 4 and pos + 4 <= evnt.len) {
-                // Time signature — pass through
-                var ev: SmfEvent = undefined;
-                ev.abs_time = abs_time;
-                ev.len = 7;
-                ev.data[0] = 0xFF;
-                ev.data[1] = 0x58;
-                ev.data[2] = 0x04;
-                ev.data[3] = evnt[pos];
-                ev.data[4] = evnt[pos + 1];
-                ev.data[5] = evnt[pos + 2];
-                ev.data[6] = evnt[pos + 3];
+                ev.data[1] = mtype;
+                ev.data[2] = @truncate(mlen);
+                for (ev.data[3..][0..mlen], evnt[pos..][0..mlen]) |*dst, src| dst.* = src;
                 try events.append(allocator, ev);
             }
             pos +|= mlen;
@@ -319,27 +298,15 @@ fn evntDataToSmf(allocator: std.mem.Allocator, evnt: []const u8) ![]u8 {
                     try events.append(allocator, off);
                 }
             },
-            0x80, 0xA0, 0xB0, 0xE0 => {
-                // Note Off / Aftertouch / Control Change / Pitch Bend (2 data bytes)
-                if (pos + 1 >= evnt.len) break;
+            0x80, 0xA0, 0xB0, 0xE0, 0xC0, 0xD0 => {
+                const ndata: usize = if (etype == 0xC0 or etype == 0xD0) 1 else 2;
+                if (pos + ndata > evnt.len) break;
                 var ev: SmfEvent = undefined;
                 ev.abs_time = abs_time;
-                ev.len = 3;
+                ev.len = @intCast(ndata + 1);
                 ev.data[0] = status;
-                ev.data[1] = evnt[pos];
-                ev.data[2] = evnt[pos + 1];
-                pos += 2;
-                try events.append(allocator, ev);
-            },
-            0xC0, 0xD0 => {
-                // Program Change / Channel Pressure (1 data byte)
-                if (pos >= evnt.len) break;
-                var ev: SmfEvent = undefined;
-                ev.abs_time = abs_time;
-                ev.len = 2;
-                ev.data[0] = status;
-                ev.data[1] = evnt[pos];
-                pos += 1;
+                for (ev.data[1..][0..ndata], evnt[pos..][0..ndata]) |*dst, src| dst.* = src;
+                pos += ndata;
                 try events.append(allocator, ev);
             },
             0xF0 => {

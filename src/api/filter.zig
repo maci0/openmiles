@@ -38,9 +38,8 @@ pub fn AIL_filter_attribute(filter_ptr: *anyopaque, name: [*:0]const u8, value: 
     log("AIL_filter_attribute(filter={*}, name={s})\n", .{ filter_ptr, name });
     const filter: *const Filter = @ptrCast(@alignCast(filter_ptr));
     const name_slice = std.mem.span(name);
-    const result = filter.getAttribute(name_slice);
     const out: *f32 = @ptrCast(@alignCast(value));
-    out.* = result;
+    out.* = filter.getAttribute(name_slice);
 }
 pub fn AIL_set_filter_attribute(filter_ptr: *anyopaque, name: [*:0]const u8, value: *anyopaque) callconv(.winapi) void {
     const val: *const f32 = @ptrCast(@alignCast(value));

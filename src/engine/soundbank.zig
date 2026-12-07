@@ -888,8 +888,7 @@ test "container: a duplicated event name resolves by load order, not unload hist
     var second_live = true;
     defer if (second_live) second.deinit();
     const third = try loadFromMemory(testing.allocator, "three.mbnk", imgs[2].bytes[0..imgs[2].len]);
-    const third_live = true;
-    defer if (third_live) third.deinit();
+    defer third.deinit();
 
     try testing.expect(resolvesTo(first, imgs[0].data_off));
     // Releasing the winning bank must promote the next one loaded, not the

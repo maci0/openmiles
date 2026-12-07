@@ -277,7 +277,6 @@ pub const StreamSource = struct {
         self.cursor_frames += total;
         self.mutex.unlock(io);
 
-        // Fire EOB callbacks outside the lock.
         if (self.eob_hook) |hook| {
             for (eob_events[0..eob_n]) |ev| {
                 hook(self.hook_ctx, ev.idx, ev.len, ev.addr);

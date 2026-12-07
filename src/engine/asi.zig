@@ -9,7 +9,6 @@ const fs_compat = root.fs_compat;
 // and OUTPUT RATE attributes report them). The ASI ABI moves PCM as raw bytes,
 // so process and seek scale by the stream's own frame size (bytesPerFrame),
 // the one the attributes describe.
-const output_format = ma.ma_format_s16;
 const output_bits: u16 = 16;
 
 /// Built-in ASI (Audio Stream Interface) codec implementation backed by miniaudio.
@@ -26,7 +25,7 @@ const ASI_Stream_Impl = struct {
         // Channels and rate 0: the decoder's own. Stereo at 44100 Hz upmixed
         // and resampled every source, while a caller sizing its buffers from
         // the source's format expected the source's frames.
-        var config = ma.ma_decoder_config_init(output_format, 0, 0);
+        var config = ma.ma_decoder_config_init(ma.ma_format_s16, 0, 0);
         const resolved = try fs_compat.dupeResolvedPathZ(root.global_allocator, filename);
         defer root.global_allocator.free(resolved);
         const result = ma.ma_decoder_init_file(resolved.ptr, &config, &self.decoder);

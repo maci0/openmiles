@@ -156,7 +156,6 @@ pub fn inspect(es: *MP3_INFO, file_image_in: [*]u8, file_size_in: i32) void {
     var file_image = file_image_in;
     var file_size = file_size_in;
 
-    // Skip an initial ID3v2 tag.
     if (file_size >= 10 and isId3v2(file_image)) {
         const skip: i32 = id3v2TotalLen(file_image);
         es.ID3v2 = file_image;
@@ -173,7 +172,6 @@ pub fn inspect(es: *MP3_INFO, file_image_in: [*]u8, file_size_in: i32) void {
     }
     es.start_MP3_data = file_image;
 
-    // Account for a trailing ID3v1 tag.
     if (file_size >= 128) {
         const tag = file_image + @as(usize, @intCast(file_size - 128));
         if (tag[0] == 'T' and tag[1] == 'A' and tag[2] == 'G') {
@@ -337,7 +335,6 @@ pub fn enumerateFrames(es: *MP3_INFO) i32 {
 
         if (es.bytes_left < es.data_size) return 0;
 
-        // LAME/Xing/Info VBR tag.
         const info_base = ptr[0..@min(@as(usize, @intCast(es.bytes_left)), 200)];
         var info_frame = false;
         if (info_base.len >= 4) {

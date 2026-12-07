@@ -2879,11 +2879,7 @@ pub const Sample3D = struct {
         // attenuation is undefined when min_distance > max_distance.
         var lo = min_dist;
         var hi = max_dist;
-        if (lo > hi) {
-            const tmp = lo;
-            lo = hi;
-            hi = tmp;
-        }
+        if (lo > hi) std.mem.swap(f32, &lo, &hi);
         self.min_distance = lo;
         self.max_distance = hi;
         if (self.is_initialized) {
