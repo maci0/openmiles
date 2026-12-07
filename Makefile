@@ -335,7 +335,7 @@ check-parity-tools:
 # compares against, and a green run would mean nothing.
 lint: check-toolchain check-host-tools check-interpreter
 	zig fmt --check .
-	shellcheck --enable=avoid-nullary-conditions,check-unassigned-uppercase,deprecate-which,quote-safe-variables scripts/*.sh
+	shellcheck --enable=avoid-nullary-conditions,check-unassigned-uppercase,deprecate-which,quote-safe-variables,add-default-case,check-set-e-suppressed,check-extra-masked-returns scripts/*.sh
 	$(PYTHON) scripts/check_header.py
 	$(PYTHON) scripts/check_examples.py
 	$(PYTHON) scripts/check_versions.py

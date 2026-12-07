@@ -33,8 +33,14 @@
 # C90 runs for the same reason, with C901 path-scoped below: at the default
 # max-complexity 10 it flags four functions (check_exports.main,
 # check_header.resolve_header, check_release_archive.main,
-# check_threat_model_refs.main), so those four carry a measured ceiling of 14
-# rather than a refactor here; a new function over 10 still fails.
+# check_threat_model_refs.main), measured at 12, 14, 11 and 12 respectively,
+# so those four files ignore C901 rather than a refactor here; a new function
+# over 10 in any other file still fails, and a regrown function in one of the
+# four is visible in `ruff check --select C901` against a raised ceiling.
+#
+# T203 runs beside T10: a stray `pprint` is a debugger left in a gate whose
+# stdout is the report, and nothing in the tree uses it. T201 stays out with
+# T20 above: printing the report is these scripts' job.
 
 line-length = 100
 # The floor the scripts/ gates need, not a guess. Entry, a typing.NamedTuple in
@@ -90,6 +96,7 @@ select = [
     "SLF",  # private member access
     "SLOT", # dataclass __slots__
     "T10",  # stray debugger
+    "T203", # stray pprint (T201 stays out with T20: printing is the job)
     "TCH",  # imports only needed for typing
     "TD",   # TODO/FIXME/XXX left in a gate that is the gate
     "TID",  # tidy imports

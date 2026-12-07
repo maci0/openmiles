@@ -45,6 +45,17 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-07
+
+### Changed
+
+- Lint gate: shellcheck now enables `add-default-case`,
+  `check-set-e-suppressed`, and `check-extra-masked-returns` on
+  `scripts/*.sh` (the first two also on workflow `run:` blocks), and ruff
+  enables `T203`. `package_release.sh` captures each PE-header read before
+  stripping it and restores errexit around its PE check, so a failed read
+  fails the packaging step instead of reading as a wrong value.
+
 ## [0.7.0] - 2026-12-07
 
 ### Breaking
@@ -1563,7 +1574,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/maci0/openmiles/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/maci0/openmiles/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/maci0/openmiles/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/maci0/openmiles/compare/v0.4.0...v0.5.0

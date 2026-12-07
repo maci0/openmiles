@@ -188,7 +188,7 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
     proc = subprocess.run(  # noqa: S603
         [
             str(shellcheck),
-            "--enable=avoid-nullary-conditions,deprecate-which,quote-safe-variables",
+            "--enable=avoid-nullary-conditions,deprecate-which,quote-safe-variables,add-default-case,check-set-e-suppressed",
             "--format=gcc",
             "-",
         ],

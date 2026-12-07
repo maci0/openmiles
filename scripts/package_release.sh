@@ -98,6 +98,7 @@ for arg in "$@"; do
       usage >&2
       exit 2
       ;;
+    *) ;;
   esac
 done
 
@@ -136,6 +137,7 @@ case $epoch in
     echo "  expected seconds since the Unix epoch, e.g. SOURCE_DATE_EPOCH=1750000000" >&2
     exit 2
     ;;
+  *) ;;
 esac
 if [ "${#epoch}" -gt 12 ] || [ "$((10#$epoch))" -lt "$min_epoch" ] || [ "$((10#$epoch))" -gt "$max_epoch" ]; then
   echo "error: SOURCE_DATE_EPOCH=$epoch is outside $min_epoch..$max_epoch (1980-01-01..2107-12-31)" >&2
@@ -288,7 +290,8 @@ entries=(
 for e in "${entries[@]}"; do
   src=${e#*:}
   if [ ! -f "$src" ]; then
-    echo "error: $src not found in $(pwd)" >&2
+    here=$(pwd)
+    echo "error: $src not found in $here" >&2
     if [ "$src" = "zig-out/bin/mss32.dll" ]; then
       echo "  run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast" >&2
     fi
@@ -311,15 +314,19 @@ done
 # hex by hand rather than read with a native-width od conversion, so a big-endian
 # host reads the same values off disk.
 require_i386_pe() {
-  local f=$1 size sig lfanew_hex off pe machine opt_magic chars_hex chars bit
+  local f=$1 size sig_raw sig lfanew_raw lfanew_hex off pe_raw pe machine_raw machine opt_magic_raw opt_magic chars_raw chars_hex chars bit
   size=$(wc -c < "$f")
   # DOS stub, then the little-endian 4-byte offset of the PE header at 0x3c.
-  sig=$(od -An -tx1 -N2 "$f" 2>/dev/null | tr -d ' \n')
+  # Each od read is captured on its own line so a failed read fails the check
+  # here instead of being masked by the whitespace strip that follows it.
+  sig_raw=$(od -An -tx1 -N2 "$f" 2>/dev/null) || return 1
+  sig=${sig_raw//[[:space:]]/}
   if [ "$sig" != "4d5a" ]; then
     echo "error: $f is not a PE image (no MZ signature at offset 0)" >&2
     return 1
   fi
-  lfanew_hex=$(od -An -tx1 -j60 -N4 "$f" 2>/dev/null | tr -d ' \n')
+  lfanew_raw=$(od -An -tx1 -j60 -N4 "$f" 2>/dev/null) || return 1
+  lfanew_hex=${lfanew_raw//[[:space:]]/}
   if [ "${#lfanew_hex}" -ne 8 ]; then
     echo "error: $f is $size bytes, too short to hold a PE header" >&2
     return 1
@@ -330,13 +337,15 @@ require_i386_pe() {
     echo "error: $f has no PE header where its own header points (offset $off)" >&2
     return 1
   fi
-  pe=$(od -An -tx1 -j "$off" -N4 "$f" 2>/dev/null | tr -d ' \n')
+  pe_raw=$(od -An -tx1 -j "$off" -N4 "$f" 2>/dev/null) || return 1
+  pe=${pe_raw//[[:space:]]/}
   if [ "$pe" != "50450000" ]; then
     echo "error: $f has no PE signature at offset $off" >&2
     return 1
   fi
   # IMAGE_FILE_MACHINE_I386, 0x014c, little-endian on disk.
-  machine=$(od -An -tx1 -j $((off + 4)) -N2 "$f" 2>/dev/null | tr -d ' \n')
+  machine_raw=$(od -An -tx1 -j $((off + 4)) -N2 "$f" 2>/dev/null) || return 1
+  machine=${machine_raw//[[:space:]]/}
   if [ "$machine" != "4c01" ]; then
     echo "error: $f is a PE image but not 32-bit x86 (machine 0x$machine)" >&2
     return 1
@@ -348,12 +357,14 @@ require_i386_pe() {
   # here too, from the bytes, so the documented local packaging path cannot
   # publish a DLL that loads at a fixed address with an executable stack
   # because a linker bump stopped setting them.
-  opt_magic=$(od -An -tx1 -j $((off + 24)) -N2 "$f" 2>/dev/null | tr -d ' \n')
+  opt_magic_raw=$(od -An -tx1 -j $((off + 24)) -N2 "$f" 2>/dev/null) || return 1
+  opt_magic=${opt_magic_raw//[[:space:]]/}
   if [ "$opt_magic" != "0b01" ]; then
     echo "error: $f is not a PE32 image (optional-header magic 0x$opt_magic)" >&2
     return 1
   fi
-  chars_hex=$(od -An -tx1 -j $((off + 24 + 70)) -N2 "$f" 2>/dev/null | tr -d ' \n')
+  chars_raw=$(od -An -tx1 -j $((off + 24 + 70)) -N2 "$f" 2>/dev/null) || return 1
+  chars_hex=${chars_raw//[[:space:]]/}
   if [ "${#chars_hex}" -ne 4 ]; then
     echo "error: $f is $size bytes, too short to hold DllCharacteristics" >&2
     return 1
@@ -368,8 +379,10 @@ require_i386_pe() {
   # property that matters -- no non-zero entry, and no CodeView type -- by
   # reading the directory record itself rather than demanding the entry be
   # zero, which the shipped DLL never satisfies.
-  dbg_rva_hex=$(od -An -tx1 -j $((off + 24 + 144)) -N4 "$f" 2>/dev/null | tr -d ' \n')
-  dbg_sz_hex=$(od -An -tx1 -j $((off + 24 + 148)) -N4 "$f" 2>/dev/null | tr -d ' \n')
+  dbg_rva_raw=$(od -An -tx1 -j $((off + 24 + 144)) -N4 "$f" 2>/dev/null) || return 1
+  dbg_rva_hex=${dbg_rva_raw//[[:space:]]/}
+  dbg_sz_raw=$(od -An -tx1 -j $((off + 24 + 148)) -N4 "$f" 2>/dev/null) || return 1
+  dbg_sz_hex=${dbg_sz_raw//[[:space:]]/}
   dbg_rva=$((16#${dbg_rva_hex:6:2} * 16777216 + 16#${dbg_rva_hex:4:2} * 65536 + 16#${dbg_rva_hex:2:2} * 256 + 16#${dbg_rva_hex:0:2}))
   dbg_sz=$((16#${dbg_sz_hex:6:2} * 16777216 + 16#${dbg_sz_hex:4:2} * 65536 + 16#${dbg_sz_hex:2:2} * 256 + 16#${dbg_sz_hex:0:2}))
   if [ "$dbg_sz" -ne 0 ]; then
@@ -380,17 +393,22 @@ require_i386_pe() {
     # Section table follows the optional header; map the directory RVA
     # through it to the record on disk (IMAGE_DEBUG_TYPE_CODEVIEW = 2,
     # the second u32 field of the 28-byte IMAGE_DEBUG_DIRECTORY).
-    nsec_hex=$(od -An -tx1 -j $((off + 6)) -N2 "$f" 2>/dev/null | tr -d ' \n')
-    optsz_hex=$(od -An -tx1 -j $((off + 20)) -N2 "$f" 2>/dev/null | tr -d ' \n')
+    nsec_raw=$(od -An -tx1 -j $((off + 6)) -N2 "$f" 2>/dev/null) || return 1
+    nsec_hex=${nsec_raw//[[:space:]]/}
+    optsz_raw=$(od -An -tx1 -j $((off + 20)) -N2 "$f" 2>/dev/null) || return 1
+    optsz_hex=${optsz_raw//[[:space:]]/}
     nsec=$((16#${nsec_hex:2:2} * 256 + 16#${nsec_hex:0:2}))
     optsz=$((16#${optsz_hex:2:2} * 256 + 16#${optsz_hex:0:2}))
     dbg_off=-1
     i=0
     while [ "$i" -lt "$nsec" ]; do
       sbase=$((off + 24 + optsz + i * 40))
-      va_hex=$(od -An -tx1 -j $((sbase + 12)) -N4 "$f" 2>/dev/null | tr -d ' \n')
-      vs_hex=$(od -An -tx1 -j $((sbase + 8)) -N4 "$f" 2>/dev/null | tr -d ' \n')
-      rp_hex=$(od -An -tx1 -j $((sbase + 20)) -N4 "$f" 2>/dev/null | tr -d ' \n')
+      va_raw=$(od -An -tx1 -j $((sbase + 12)) -N4 "$f" 2>/dev/null) || return 1
+      va_hex=${va_raw//[[:space:]]/}
+      vs_raw=$(od -An -tx1 -j $((sbase + 8)) -N4 "$f" 2>/dev/null) || return 1
+      vs_hex=${vs_raw//[[:space:]]/}
+      rp_raw=$(od -An -tx1 -j $((sbase + 20)) -N4 "$f" 2>/dev/null) || return 1
+      rp_hex=${rp_raw//[[:space:]]/}
       va=$((16#${va_hex:6:2} * 16777216 + 16#${va_hex:4:2} * 65536 + 16#${va_hex:2:2} * 256 + 16#${va_hex:0:2}))
       vs=$((16#${vs_hex:6:2} * 16777216 + 16#${vs_hex:4:2} * 65536 + 16#${vs_hex:2:2} * 256 + 16#${vs_hex:0:2}))
       rp=$((16#${rp_hex:6:2} * 16777216 + 16#${rp_hex:4:2} * 65536 + 16#${rp_hex:2:2} * 256 + 16#${rp_hex:0:2}))
@@ -404,7 +422,8 @@ require_i386_pe() {
       echo "error: $f Debug Directory RVA $dbg_rva maps to no section" >&2
       return 1
     fi
-    typ_hex=$(od -An -tx1 -j $((dbg_off + 12)) -N4 "$f" 2>/dev/null | tr -d ' \n')
+    typ_raw=$(od -An -tx1 -j $((dbg_off + 12)) -N4 "$f" 2>/dev/null) || return 1
+    typ_hex=${typ_raw//[[:space:]]/}
     typ=$((16#${typ_hex:6:2} * 16777216 + 16#${typ_hex:4:2} * 65536 + 16#${typ_hex:2:2} * 256 + 16#${typ_hex:0:2}))
     if [ "$typ" -eq 2 ]; then
       echo "error: $f is not stripped (Debug Directory carries a CodeView record)" >&2
@@ -427,7 +446,13 @@ require_i386_pe() {
     return 1
   fi
 }
-if ! require_i386_pe zig-out/bin/mss32.dll; then
+# Called with errexit restored rather than in a `!` condition, which would
+# disable it inside the function and mask a failed read as a wrong value.
+set +e
+require_i386_pe zig-out/bin/mss32.dll
+pe_rc=$?
+set -e
+if [ "$pe_rc" -ne 0 ]; then
   echo "  run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast" >&2
   exit 1
 fi
@@ -507,16 +532,23 @@ names+=("BUILDINFO.txt")
 if [ -n "$SUMS" ]; then
   mkdir -p "$(dirname "$SUMS")"
   # Absolute before the cd below, which is relative to the staging directory.
-  sums_abs=$(cd "$(dirname "$SUMS")" && pwd)/$(basename "$SUMS")
+  sums_dir=$(dirname "$SUMS")
+  sums_abs_dir=$(cd "$sums_dir" && pwd)
+  sums_base=$(basename "$SUMS")
+  sums_abs="$sums_abs_dir/$sums_base"
   # Digests of the staged copies, which are byte-for-byte the archive entries.
   (cd "$stage" && sha256 "${names[@]}" > "$sums_abs")
-  echo "wrote $sums_abs ($(wc -l < "$sums_abs") entries)"
+  sums_count=$(wc -l < "$sums_abs")
+  echo "wrote $sums_abs ($sums_count entries)"
 fi
 
 rm -f "$OUT"
 # -X: no extra file attributes. -9: max compression, deterministic for a given
 # zlib. Entry order comes from ${names[@]}, not from a directory read.
-out_abs=$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")
+out_dir=$(dirname "$OUT")
+out_abs_dir=$(cd "$out_dir" && pwd)
+out_base=$(basename "$OUT")
+out_abs="$out_abs_dir/$out_base"
 (cd "$stage" && zip -X -9 -q "$out_abs" "${names[@]}")
 
 # The digest of the archive, beside the archive, after it is written: the
@@ -529,4 +561,5 @@ out_abs=$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")
 (cd "$(dirname "$out_abs")" && sha256 "$(basename "$out_abs")" > "$(basename "$out_abs").sha256")
 echo "wrote $out_abs.sha256"
 
-echo "wrote $out_abs ($(wc -c < "$out_abs") bytes, epoch $epoch)"
+out_bytes=$(wc -c < "$out_abs")
+echo "wrote $out_abs ($out_bytes bytes, epoch $epoch)"
