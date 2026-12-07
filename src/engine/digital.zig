@@ -1428,12 +1428,15 @@ pub const Sample = struct {
         errdefer driver.allocator.destroy(self);
         self.* = .{
             .driver = driver,
-            .list_index = driver.samples.items.len,
             .sound = undefined,
             .decoder = null,
             .owned_buffer = null,
         };
+        // Stamp list_index only after append lands it: append can fail after
+        // create, and the handle returned by a later init must not inherit a
+        // slot number an earlier failed init already claimed.
         try driver.samples.append(driver.allocator, self);
+        self.list_index = driver.samples.items.len - 1;
         log("Sample.init: s={*}\n", .{self});
         return self;
     }
@@ -2631,8 +2634,11 @@ pub const Sample3D = struct {
     pub fn init(driver: *DigitalDriver) !*Sample3D {
         const self = try driver.allocator.create(Sample3D);
         errdefer driver.allocator.destroy(self);
-        self.* = .{ .driver = driver, .list_index = driver.samples_3d.items.len, .sound = undefined };
+        self.* = .{ .driver = driver, .sound = undefined };
+        // Same ordering as Sample.init: the slot is claimed only once append
+        // has put the handle in it.
         try driver.samples_3d.append(driver.allocator, self);
+        self.list_index = driver.samples_3d.items.len - 1;
         return self;
     }
 
