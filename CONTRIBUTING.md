@@ -64,6 +64,7 @@ make test FILTER=redbook  # one test, by substring of its name
 make test                 # the whole suite (minutes)
 make test-shipped         # the same suite in the shipped ReleaseFast mode
 make check-tests-collected  # every declared test ran in a test binary
+make check-install-set    # plain native install is exactly libmss32.so + include/mss.h
 make sanitize             # the same suite with the C undefined-behaviour sanitizer
 make harnesses            # the native plugin harness in tests/
 make check                # everything CI runs, in CI's order
@@ -104,7 +105,7 @@ noticeably longer than a plain run, so it is its own CI step rather than part of
 ## Before you push
 
 `make check` runs `make lint`, `make build`, `make test`,
-`make test-shipped`, `make check-tests-collected`, `make sanitize`,
+`make test-shipped`, `make check-tests-collected`, `make check-install-set`, `make sanitize`,
 `make harnesses`, the x86-windows cross-compile, and `zig build harnesses`
 (compile-checking the four C harnesses), which is what
 `.github/workflows/ci.yml` runs on Ubuntu. CI additionally runs the build and

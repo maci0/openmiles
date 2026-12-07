@@ -60,10 +60,15 @@ All notable changes to OpenMiles are recorded here. The format follows
   or unparsable event float/decimal field refuses the step instead of
   decoding as 0, and a wide-char log conversion failure emits the
   truncated prefix and notes the spill once on stderr.
-- The parity sweep report no longer masks a failing `entry_for` return,
-  the SBOM records its constraints and gates index transport, and the
-  threat-model anchors are re-pointed at the lines the post-0.10.17
+- The parity sweep report no longer masks a failing `entry_for` return
+  and the sweep runs under bash 3.2, the SBOM records its version
+  constraints and the toolchain-pins gate covers index transport, and
+  the threat-model anchors are re-pointed at the lines the post-0.10.17
   edits moved them to.
+- CI/CD wiring: `make setup-tools` now verifies
+  `scripts/requirements-tools.txt` against `TOOLS_REQUIREMENTS_SHA256`
+  before installing, matching CI, and `make check-install-set` runs in
+  `make check` and on the Ubuntu CI leg instead of only by hand.
 
 ### Changed
 
@@ -76,6 +81,9 @@ All notable changes to OpenMiles are recorded here. The format follows
   instead of fixed working-directory names, so a leftover from a killed
   run cannot be silently reused, and the short-write pin for `writeAll`
   is registered before the asserts that follow it.
+- Building with a fast-only test filter outside the shipped mode is
+  refused in `build.zig` with the shipped route named, instead of passing
+  with nothing run.
 
 ## [0.10.17] - 2026-12-07
 

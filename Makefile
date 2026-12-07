@@ -212,6 +212,7 @@ check:
 	@start=$$(date +%s); $(MAKE) --no-print-directory test; rc=$$?; echo "timing: test $$(( $$(date +%s) - start ))s"; exit $$rc
 	@start=$$(date +%s); $(MAKE) --no-print-directory test-shipped; rc=$$?; echo "timing: test-shipped $$(( $$(date +%s) - start ))s"; exit $$rc
 	@start=$$(date +%s); $(MAKE) --no-print-directory check-tests-collected; rc=$$?; echo "timing: check-tests-collected $$(( $$(date +%s) - start ))s"; exit $$rc
+	@start=$$(date +%s); $(MAKE) --no-print-directory check-install-set; rc=$$?; echo "timing: check-install-set $$(( $$(date +%s) - start ))s"; exit $$rc
 	@start=$$(date +%s); $(MAKE) --no-print-directory sanitize; rc=$$?; echo "timing: sanitize $$(( $$(date +%s) - start ))s"; exit $$rc
 	@start=$$(date +%s); $(MAKE) --no-print-directory harnesses; rc=$$?; echo "timing: harnesses $$(( $$(date +%s) - start ))s"; exit $$rc
 	@start=$$(date +%s); $(MAKE) --no-print-directory cross; rc=$$?; echo "timing: cross $$(( $$(date +%s) - start ))s"; exit $$rc
@@ -623,6 +624,7 @@ format: check-toolchain
 setup-tools:
 	@command -v uv >/dev/null 2>&1 || { echo "error: uv $(UV_VERSION) not found on PATH; see CONTRIBUTING.md Setup" >&2; exit 1; }
 	@v=`uv --version | cut -d' ' -f2`; [ "$$v" = "$(UV_VERSION)" ] || { echo "error: uv $(UV_VERSION) required, found $$v; the .venv-tools tree is pinned to it (see UV_VERSION); see CONTRIBUTING.md Setup" >&2; exit 1; }
+	@if command -v sha256sum >/dev/null 2>&1; then printf '%s  %s\n' "$(TOOLS_REQUIREMENTS_SHA256)" scripts/requirements-tools.txt | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then printf '%s  %s\n' "$(TOOLS_REQUIREMENTS_SHA256)" scripts/requirements-tools.txt | shasum -a 256 -c - >/dev/null; else echo "error: neither sha256sum nor shasum found on PATH (needed to verify scripts/requirements-tools.txt)" >&2; exit 1; fi || { echo "error: scripts/requirements-tools.txt digest does not match TOOLS_REQUIREMENTS_SHA256; bump it with the tool pins" >&2; exit 1; }
 	uv venv --no-config .venv-tools --python $(PYTHON_VERSION) --no-python-downloads --clear
 	VIRTUAL_ENV=.venv-tools uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
 	@echo "tools ready in .venv-tools (ruff, yamllint; .venv-tools/bin, or .venv-tools/Scripts on Windows); make lint finds them automatically"
