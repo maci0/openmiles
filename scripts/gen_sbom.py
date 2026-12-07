@@ -10,7 +10,8 @@ match against a CVE database. This writes that inventory as CycloneDX 1.6.
 Every field is derived from the tree rather than typed in: the vendored
 components, their upstream commits and their licenses come from deps/README.md
 through check_vendored.readme_entries(), their digests from deps/SHA256SUMS,
-the pip component from scripts/requirements.txt, the GitHub Actions from
+the pip components from scripts/requirements.txt and
+scripts/requirements-tools.txt, the GitHub Actions from
 .github/workflows/, and the project version from build.zig.zon. A vendored file
 that stops recording its provenance fails here the same way it fails
 check_vendored.py.
@@ -44,6 +45,7 @@ PROG = "gen_sbom.py"
 SBOM = ROOT / "SBOM.cdx.json"
 ZON = ROOT / "build.zig.zon"
 REQUIREMENTS = ROOT / "scripts" / "requirements.txt"
+TOOLS_REQUIREMENTS = ROOT / "scripts" / "requirements-tools.txt"
 LICENSE = ROOT / "LICENSE"
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -129,6 +131,20 @@ GPL_COMPATIBLE = {
 # it is read by a developer-side parity gate, so its grant is not the one the
 # project redistributes.
 PIP_LICENSES = {"pefile": "MIT"}
+
+# The same record for scripts/requirements-tools.txt: ruff and yamllint as
+# installed tools, plus yamllint's transitives pyyaml and pathspec, each from
+# that release's own metadata. None is compiled into the DLL, so none is gated
+# on GPL_COMPATIBLE; the ids are recorded so a scanner matches the whole
+# declared surface. yamllint is GPL-3.0-or-later as a tool the gate runs, not
+# a grant the project redistributes, and recording the -or-later half keeps a
+# scanner from reading it as GPL-3.0-only.
+TOOL_LICENSES = {
+    "ruff": "MIT",
+    "yamllint": "GPL-3.0-or-later",
+    "pyyaml": "MIT",
+    "pathspec": "MPL-2.0",
+}
 
 # A requirements.txt record is a pin line plus any number of backslash-continued
 # "--hash=sha256:<64 hex>" lines. The pin is the only line carrying a name; a
@@ -266,23 +282,23 @@ def vendored_components(sums):
     return components
 
 
-def pip_components():
-    """One component per exactly pinned, hash-pinned package in requirements.txt."""
+def pip_components_from(path, licenses, label):
+    """One component per exactly pinned, hash-pinned package in one file."""
     components = []
-    for lineno, line in pip_records(REQUIREMENTS.read_text(encoding="utf-8")):
+    for lineno, line in pip_records(path.read_text(encoding="utf-8")):
         match = PIP_PIN_RE.match(line)
         if not match:
             sys.exit(
-                f"{REQUIREMENTS.relative_to(ROOT)}:{lineno}: {line!r} is not an exact == pin "
+                f"{path.relative_to(ROOT)}:{lineno}: {line!r} is not an exact == pin "
                 f"carrying at least one --hash=sha256"
             )
         name, version, hashes = match.groups()
-        license_id = PIP_LICENSES.get(name)
+        license_id = licenses.get(name)
         if license_id is None:
-            sys.exit(f"error: {name} has no license in PIP_LICENSES; check it before recording it")
+            sys.exit(f"error: {name} has no license for {label}; check it before recording it")
         digests = PIP_HASH_RE.findall(hashes)
         if len(set(digests)) != len(digests):
-            sys.exit(f"{REQUIREMENTS.relative_to(ROOT)}:{lineno}: {name} repeats a digest")
+            sys.exit(f"{path.relative_to(ROOT)}:{lineno}: {name} repeats a digest")
         components.append(
             {
                 "type": "library",
@@ -304,8 +320,15 @@ def pip_components():
             }
         )
     if not components:
-        sys.exit(f"error: {REQUIREMENTS.relative_to(ROOT)} declares no package")
+        sys.exit(f"error: {path.relative_to(ROOT)} declares no package")
     return components
+
+
+def pip_components():
+    """One component per exactly pinned, hash-pinned package in both files."""
+    return pip_components_from(REQUIREMENTS, PIP_LICENSES, "PIP_LICENSES") + pip_components_from(
+        TOOLS_REQUIREMENTS, TOOL_LICENSES, "TOOL_LICENSES"
+    )
 
 
 def action_components():

@@ -5,7 +5,7 @@
 #
 #   uv venv
 #   source .venv/bin/activate
-#   uv pip install -r scripts/requirements.txt
+#   uv pip install --require-hashes -r scripts/requirements.txt
 #
 # The venv is not optional: `uv pip install` refuses to install outside one, and
 # the `source` is what puts its python3 on PATH for the gate that reads this.
@@ -17,7 +17,9 @@
 # updates proposed; it will not follow a floating range on its own.
 #
 # Each pin also carries the SHA-256 of every artifact PyPI publishes for it, so
-# an install verifies the bytes instead of trusting the name. The digests below
+# an install verifies the bytes instead of trusting the name: `--require-hashes`
+# makes a hash stripped from this file fail the install rather than pass
+# unchecked. The digests below
 # are the ones the index advertises for this release, each checked by
 # downloading the artifact and hashing it. A version bump has to bring the new
 # release's digests with it: a pin whose hashes name a different artifact fails

@@ -91,8 +91,9 @@ on PATH),
 versions, checked before they run) besides Zig, since the `scripts/` gate and
 the workflows are linted too; `make lint` names any of them that is
 missing. CI brings in the same tools at the same pins: Zig through `setup-zig`
-at the version in `build.zig.zon`, ruff and yamllint through `uv tool install`
-at the versions in the `Makefile`, and shellcheck as the pinned binary whose
+at the version in `build.zig.zon`, ruff and yamllint through `uv pip install --require-hashes`
+from `scripts/requirements-tools.txt` (every artifact hash-pinned, the file
+digest recorded as `TOOLS_REQUIREMENTS_SHA256`), and shellcheck as the pinned binary whose
 release tarball both workflows verify against `SHELLCHECK_SHA256` in the
 `Makefile` before unpacking. It
 checks `zig fmt`, shellchecks `scripts/*.sh` and every `run:` block in
@@ -733,7 +734,7 @@ CI run, verifies both. See that file for the update procedure.
 
 [`SBOM.cdx.json`](SBOM.cdx.json) is the same inventory as CycloneDX: the
 vendored headers above with their licenses and digests, plus the pip pins the
-parity sweep needs. It is generated from those same records by
+parity sweep and the lint gate need. It is generated from those same records by
 `scripts/gen_sbom.py` and shipped inside the release archive, so a consumer can
 tell what third-party code the DLL carries without cloning this repository.
 `make check-sbom` fails when it no longer matches the tree.

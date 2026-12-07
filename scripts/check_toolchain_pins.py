@@ -43,6 +43,7 @@ So this reads the pins back out of each file and compares them, reporting:
 """
 
 import argparse
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -80,9 +81,16 @@ PINS = (
     "YAMLLINT_VERSION",
     "SHELLCHECK_VERSION",
     "SHELLCHECK_SHA256",
+    "TOOLS_REQUIREMENTS_SHA256",
     "OBJDUMP_VERSION",
     "PYTHON_VERSION",
 )
+
+# scripts/requirements-tools.txt pins ruff and yamllint (and yamllint's
+# transitives) with every artifact hash; TOOLS_REQUIREMENTS_SHA256 above is
+# the digest of that file, so a pin edited without its Makefile digest -- or
+# the reverse -- is drift this gate names rather than an unverified install.
+TOOLS_REQUIREMENTS = ROOT / "scripts" / "requirements-tools.txt"
 
 # shellcheck is the one analyzer installed from a bare tarball rather than
 # through a package manager, so its version pin alone does not say which bytes
@@ -414,6 +422,69 @@ def interpreter_problems():
     return []
 
 
+def tools_requirements_problems(pins):
+    """Report a hash-pinned tools file that disagrees with the Makefile.
+
+    TOOLS_REQUIREMENTS_SHA256 names the file's digest, so editing a pin or a
+    hash without the digest (or the digest without the file) is invisible to
+    every other gate and leaves CI verifying a file nobody recorded. The
+    ruff and yamllint pins inside must also name the Makefile versions: the
+    file, not the workflow, is now what the installer resolves.
+    """
+    bad = []
+    text = read(TOOLS_REQUIREMENTS)
+    if text is None:
+        return ["TOOLS_REQUIREMENTS missing"]
+    want = pins.get("TOOLS_REQUIREMENTS_SHA256")
+    if want:
+        got = hashlib.sha256(TOOLS_REQUIREMENTS.read_bytes()).hexdigest()
+        if got != want:
+            print(
+                f"{TOOLS_REQUIREMENTS.relative_to(ROOT)} DRIFT     file digest {got} is not "
+                f"TOOLS_REQUIREMENTS_SHA256 {want} in the Makefile"
+            )
+            bad.append("TOOLS_REQUIREMENTS_SHA256")
+    for tool, var in (("ruff", "RUFF_VERSION"), ("yamllint", "YAMLLINT_VERSION")):
+        m = re.search(rf"^{tool}==(\S+)", text, re.MULTILINE)
+        if not m:
+            print(f"{TOOLS_REQUIREMENTS.relative_to(ROOT)} UNPINNED  {tool} is not pinned there")
+            bad.append(f"{var} tools file")
+        elif pins.get(var) and m.group(1).rstrip("\\") != pins[var]:
+            print(
+                f"{TOOLS_REQUIREMENTS.relative_to(ROOT)} DRIFT     {tool} is {m.group(1)} "
+                f"there, Makefile pins {pins[var]}"
+            )
+            bad.append(f"{var} tools file")
+    return bad
+
+
+def tool_install_problems():
+    """Report an install path that resolves a tool without its pinned file.
+
+    `uv tool install ruff==<pin>` names one version and resolves yamllint's
+    transitives (or ruff's future ones) afresh, and the tool command verifies
+    none of the hashes in a --with-requirements file besides. The hash-checked
+    path is a venv plus `uv pip install --require-hashes` against
+    scripts/requirements-tools.txt. Any `uv tool install` command line in a
+    workflow reopens the float this file exists to close, so it reads as
+    drift here; a comment explaining why it is not used does not match.
+    """
+    bad = []
+    for path in (CI_YML, RELEASE_YML):
+        text = read(path)
+        if text is None:
+            bad.append(f"{path.name} missing")
+            continue
+        for m in re.finditer(r"^\s*uv tool install[^\n]*", text, re.MULTILINE):
+            line = m.group(0)
+            print(
+                f"{path.relative_to(ROOT)} UNPINNED  {line.strip()!r} bypasses the "
+                "hash-pinned scripts/requirements-tools.txt"
+            )
+            bad.append(f"{path.name} tool install")
+    return bad
+
+
 def main():
     argparse.ArgumentParser(
         prog=PROG,
@@ -456,6 +527,8 @@ def main():
         problems.extend(derived_pin_problems(path, text, names))
         problems.extend(shellcheck_verify_problems(path, text))
 
+    problems.extend(tools_requirements_problems(pins))
+    problems.extend(tool_install_problems())
     problems.extend(c_flag_problems())
     problems.extend(readme_zig_problems(floor))
     problems.extend(readme_lint_problems(pins))

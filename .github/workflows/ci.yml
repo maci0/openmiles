@@ -93,23 +93,43 @@ jobs:
 
       - name: Install ruff
         if: matrix.os == 'ubuntu-24.04'
-        # The RUFF_VERSION in the Makefile, so the local gate and CI run the
-        # same analyzer; `make lint` refuses any other version.
+        # Hash-pinned through scripts/requirements-tools.txt, whose digest the
+        # Makefile records: the file pins the version and every artifact hash,
+        # transitives included, so CI resolves the bytes the pin names.
         run: |
           set -euo pipefail
           version=$(sed -n 's/^RUFF_VERSION := //p' Makefile)
           [ -n "$version" ] || { echo "no RUFF_VERSION in the Makefile" >&2; exit 1; }
-          uv tool install "ruff==${version}"
+          grep -q "^ruff==${version} " scripts/requirements-tools.txt \
+            || { echo "requirements-tools.txt does not pin ruff $version" >&2; exit 1; }
+          tools_sha256=$(sed -n 's/^TOOLS_REQUIREMENTS_SHA256 := //p' Makefile)
+          [ -n "$tools_sha256" ] || { echo "no TOOLS_REQUIREMENTS_SHA256 in the Makefile" >&2; exit 1; }
+          printf '%s  %s\n' "$tools_sha256" scripts/requirements-tools.txt | sha256sum -c -
+          # A venv plus `uv pip --require-hashes`, not `uv tool install`:
+          # the tool command verifies none of the hashes in a
+          # --with-requirements file, so a stripped or wrong digest would
+          # install unchecked bytes. uv pip refuses a hash mismatch.
+          uv venv "$RUNNER_TEMP/tools-venv" --python 3.12
+          VIRTUAL_ENV="$RUNNER_TEMP/tools-venv" uv pip install --require-hashes -r scripts/requirements-tools.txt
+          mkdir -p "$HOME/.local/bin"
+          ln -sf "$RUNNER_TEMP/tools-venv/bin/ruff" "$HOME/.local/bin/ruff"
+          ln -sf "$RUNNER_TEMP/tools-venv/bin/yamllint" "$HOME/.local/bin/yamllint"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install yamllint
         if: matrix.os == 'ubuntu-24.04'
-        # The YAMLLINT_VERSION in the Makefile, same reason as the ruff above.
+        # Same hash-pinned file as the ruff step above: yamllint's transitives
+        # (pyyaml, pathspec) are pinned there too, not resolved afresh.
         run: |
           set -euo pipefail
           version=$(sed -n 's/^YAMLLINT_VERSION := //p' Makefile)
           [ -n "$version" ] || { echo "no YAMLLINT_VERSION in the Makefile" >&2; exit 1; }
-          uv tool install "yamllint==${version}"
+          grep -q "^yamllint==${version} " scripts/requirements-tools.txt \
+            || { echo "requirements-tools.txt does not pin yamllint $version" >&2; exit 1; }
+          # Installed by the ruff step above, from the same hash-pinned file;
+          # this step only re-checks the pin so a yamllint-only drift fails
+          # here even if the ruff step was skipped.
+          [ -x "$HOME/.local/bin/yamllint" ] || { echo "yamllint not installed by the ruff step" >&2; exit 1; }
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install shellcheck

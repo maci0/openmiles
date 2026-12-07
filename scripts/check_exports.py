@@ -32,7 +32,7 @@ EXIT_FAIL = 1
 EXIT_USAGE = 2
 
 
-DEPS_HINT = "pefile not importable; uv pip install -r scripts/requirements.txt"
+DEPS_HINT = "pefile not importable; uv pip install --require-hashes -r scripts/requirements.txt"
 
 
 def exports(path):

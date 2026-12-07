@@ -180,21 +180,36 @@ jobs:
       - name: Install the pinned linters
         run: |
           set -euo pipefail
-          # Read both analyzer pins from the Makefile rather than repeating
-          # them, so the only copy is the one check-pins already watches. uv
-          # is in the same set: this workflow and ci.yml each install it, so a
-          # version typed into one of them is a version the other never sees.
+          # Hash-pinned through scripts/requirements-tools.txt, whose digest
+          # the Makefile records and check-pins holds to the file: the pins
+          # gate reads both versions from there, and uv is in the same set,
+          # so a version typed into one workflow is a version the other
+          # never sees.
           ruff_version=$(sed -n 's/^RUFF_VERSION := //p' Makefile)
           yamllint_version=$(sed -n 's/^YAMLLINT_VERSION := //p' Makefile)
           [ -n "$ruff_version" ] || { echo "no RUFF_VERSION in the Makefile" >&2; exit 1; }
           [ -n "$yamllint_version" ] || { echo "no YAMLLINT_VERSION in the Makefile" >&2; exit 1; }
+          grep -q "^ruff==${ruff_version} " scripts/requirements-tools.txt \
+            || { echo "requirements-tools.txt does not pin ruff $ruff_version" >&2; exit 1; }
+          grep -q "^yamllint==${yamllint_version} " scripts/requirements-tools.txt \
+            || { echo "requirements-tools.txt does not pin yamllint $yamllint_version" >&2; exit 1; }
+          tools_sha256=$(sed -n 's/^TOOLS_REQUIREMENTS_SHA256 := //p' Makefile)
+          [ -n "$tools_sha256" ] || { echo "no TOOLS_REQUIREMENTS_SHA256 in the Makefile" >&2; exit 1; }
+          printf '%s  %s\n' "$tools_sha256" scripts/requirements-tools.txt | sha256sum -c -
           # No shellcheck-py here: that PyPI name is a stale wrapper around a
           # 2023 binary, and the very next step installs the hash-verified
           # upstream binary over ~/.local/bin/shellcheck anyway. Installing
           # it first only adds an unverified download that is immediately
           # discarded; ci.yml never installed it.
-          uv tool install "ruff==${ruff_version}"
-          uv tool install "yamllint==${yamllint_version}"
+          # A venv plus `uv pip --require-hashes`, not `uv tool install`:
+          # the tool command verifies none of the hashes in a
+          # --with-requirements file, so a stripped or wrong digest would
+          # install unchecked bytes. uv pip refuses a hash mismatch.
+          uv venv "$RUNNER_TEMP/tools-venv" --python 3.12
+          VIRTUAL_ENV="$RUNNER_TEMP/tools-venv" uv pip install --require-hashes -r scripts/requirements-tools.txt
+          mkdir -p "$HOME/.local/bin"
+          ln -sf "$RUNNER_TEMP/tools-venv/bin/ruff" "$HOME/.local/bin/ruff"
+          ln -sf "$RUNNER_TEMP/tools-venv/bin/yamllint" "$HOME/.local/bin/yamllint"
 
       - name: Install shellcheck
         # The pinned binary, not the runner image's floating one, for the same

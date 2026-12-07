@@ -8,8 +8,8 @@ Seven tools, all version-pinned in the tree:
 |------|---------|-------------|---------------------------------|
 | Zig | 0.17.1 | `.minimum_zig_version` in `build.zig.zon` | <https://ziglang.org/download/> |
 | uv | 0.12.19 | `UV_VERSION` in the `Makefile` | <https://docs.astral.sh/uv/getting-started/installation/> |
-| ruff | 0.16.4 | `RUFF_VERSION` in the `Makefile` | `uv tool install ruff==0.16.4` |
-| yamllint | 1.38.0 | `YAMLLINT_VERSION` in the `Makefile` | `uv tool install yamllint==1.38.0` |
+| ruff | 0.16.4 | `RUFF_VERSION` in the `Makefile` | `uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt` |
+| yamllint | 1.38.0 | `YAMLLINT_VERSION` in the `Makefile` | `uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt` |
 | shellcheck | 0.9.0 | `SHELLCHECK_VERSION` in the `Makefile` | pinned binary download in `.github/workflows/ci.yml` (a package-manager build at any other version is refused by `make lint`) |
 | objdump | 2.42 | `OBJDUMP_VERSION` in the `Makefile` | binutils 2.42 (`release.yml` refuses any other version when it smoke-tests the shipped DLL) |
 | Python | 3.12 | `PYTHON_VERSION` in the `Makefile` | any 3.12.x named `python3` or `python` on PATH (`make lint` and the `scripts/*.py` gates refuse any other minor) |
@@ -37,7 +37,7 @@ one `make parity` and `scripts/check_all_versions.sh` resolve:
 ```bash
 uv venv
 source .venv/bin/activate
-uv pip install -r scripts/requirements.txt
+uv pip install --require-hashes -r scripts/requirements.txt
 ```
 
 Deactivate with `deactivate` when you are done. `.venv/` is gitignored.

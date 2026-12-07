@@ -185,8 +185,8 @@ check-vendored: check-interpreter
 	$(PYTHON) scripts/check_vendored.py
 
 # The CycloneDX inventory of the third-party code this release carries, derived
-# from deps/README.md, deps/SHA256SUMS, scripts/requirements.txt, and
-# build.zig.zon. It is checked, not written, here: a header swap or a pip bump
+# from deps/README.md, deps/SHA256SUMS, scripts/requirements.txt,
+# scripts/requirements-tools.txt, and build.zig.zon. It is checked, not written, here: a header swap or a pip bump
 # that does not regenerate it fails the gate rather than publishing a stale
 # inventory. See scripts/gen_sbom.py.
 check-sbom: check-interpreter
@@ -243,6 +243,14 @@ OBJDUMP_VERSION := 2.42
 # Bump it with SHELLCHECK_VERSION, from the new release's artifact.
 SHELLCHECK_SHA256 := 700324c6dd0ebea0117591c6cc9d7350d9c7c5c287acbad7630fa17b1d4d9e2f
 
+# The SHA-256 of scripts/requirements-tools.txt, which pins ruff and yamllint
+# with every artifact hash, transitives included. The pins gate holds it to
+# the file, and both workflows hash the file against it before installing
+# either tool, so a pin edited without its digests (or the reverse) fails
+# before the install, not after a tool has run unverified. Bump it with
+# RUFF_VERSION/YAMLLINT_VERSION, from the regenerated file.
+TOOLS_REQUIREMENTS_SHA256 := 2bffa084949f512881f886eeb807f219ed179ffc08b72f3d5a681ca13a8f40da
+
 # The Zig pin lives in build.zig.zon and the ruff, yamllint, and uv pins here;
 # ci.yml and release.yml read all five from here rather than repeating them,
 # and check-pins fails a workflow that types one of its own.
@@ -284,8 +292,8 @@ check-workflow-shell: check-interpreter
 	$(PYTHON) scripts/check_workflow_shell.py
 
 check-python:
-	@command -v ruff >/dev/null 2>&1 || { echo "error: ruff $(RUFF_VERSION) not found on PATH; uv tool install ruff==$(RUFF_VERSION)" >&2; exit 1; }
-	@v=`ruff --version | cut -d' ' -f2`; [ "$$v" = "$(RUFF_VERSION)" ] || { echo "error: ruff $(RUFF_VERSION) required, found $$v; uv tool install ruff==$(RUFF_VERSION)" >&2; exit 1; }
+	@command -v ruff >/dev/null 2>&1 || { echo "error: ruff $(RUFF_VERSION) not found on PATH; uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt" >&2; exit 1; }
+	@v=`ruff --version | cut -d' ' -f2`; [ "$$v" = "$(RUFF_VERSION)" ] || { echo "error: ruff $(RUFF_VERSION) required, found $$v; uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt" >&2; exit 1; }
 	ruff check .
 	ruff format --check .
 
@@ -293,14 +301,14 @@ check-python:
 # --strict promotes warning-level rules to failures: the tree passes clean
 # today, and a warning nobody reads is a finding that merges unseen.
 check-yaml:
-	@command -v yamllint >/dev/null 2>&1 || { echo "error: yamllint $(YAMLLINT_VERSION) not found on PATH; 'make lint' checks .github with it, uv tool install yamllint==$(YAMLLINT_VERSION)" >&2; exit 1; }
-	@v=`yamllint --version | cut -d' ' -f2`; [ "$$v" = "$(YAMLLINT_VERSION)" ] || { echo "error: yamllint $(YAMLLINT_VERSION) required, found $$v; uv tool install yamllint==$(YAMLLINT_VERSION)" >&2; exit 1; }
+	@command -v yamllint >/dev/null 2>&1 || { echo "error: yamllint $(YAMLLINT_VERSION) not found on PATH; 'make lint' checks .github with it, uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt" >&2; exit 1; }
+	@v=`yamllint --version | cut -d' ' -f2`; [ "$$v" = "$(YAMLLINT_VERSION)" ] || { echo "error: yamllint $(YAMLLINT_VERSION) required, found $$v; uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt" >&2; exit 1; }
 	yamllint --strict .github
 
 check-host-tools:
 	@command -v shellcheck >/dev/null 2>&1 || { echo "error: shellcheck $(SHELLCHECK_VERSION) not found on PATH; 'make lint' shellchecks scripts/*.sh and the workflow run blocks" >&2; exit 1; }
 	@v=`shellcheck --version | sed -n 's/^version: //p'`; [ "$$v" = "$(SHELLCHECK_VERSION)" ] || { echo "error: shellcheck $(SHELLCHECK_VERSION) required, found $$v; install the pinned shellcheck binary (versioned download in .github/workflows/ci.yml)" >&2; exit 1; }
-	@command -v yamllint >/dev/null 2>&1 || { echo "error: yamllint $(YAMLLINT_VERSION) not found on PATH; 'make lint' checks .github with it, uv tool install yamllint==$(YAMLLINT_VERSION)" >&2; exit 1; }
+	@command -v yamllint >/dev/null 2>&1 || { echo "error: yamllint $(YAMLLINT_VERSION) not found on PATH; 'make lint' checks .github with it, uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt" >&2; exit 1; }
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
 
 # The parity sweep alone needs a third-party package. `make lint` deliberately
@@ -309,7 +317,7 @@ check-host-tools:
 # failing later on an import.
 check-parity-tools:
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
-	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'uv venv', 'source .venv/bin/activate', 'uv pip install -r scripts/requirements.txt'" >&2; exit 1; }
+	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'uv venv', 'source .venv/bin/activate', 'uv pip install --require-hashes -r scripts/requirements.txt'" >&2; exit 1; }
 
 # check-toolchain comes first because `zig fmt` is part of this gate: a stray
 # zig on PATH would format-check the tree with a formatter no other step
@@ -332,8 +340,8 @@ lint: check-toolchain check-host-tools check-interpreter
 	@$(MAKE) --no-print-directory check-pins
 
 format: check-toolchain
-	@command -v ruff >/dev/null 2>&1 || { echo "error: ruff $(RUFF_VERSION) not found on PATH; uv tool install ruff==$(RUFF_VERSION)" >&2; exit 1; }
-	@v=`ruff --version | cut -d' ' -f2`; [ "$$v" = "$(RUFF_VERSION)" ] || { echo "error: ruff $(RUFF_VERSION) required, found $$v; uv tool install ruff==$(RUFF_VERSION)" >&2; exit 1; }
+	@command -v ruff >/dev/null 2>&1 || { echo "error: ruff $(RUFF_VERSION) not found on PATH; uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt" >&2; exit 1; }
+	@v=`ruff --version | cut -d' ' -f2`; [ "$$v" = "$(RUFF_VERSION)" ] || { echo "error: ruff $(RUFF_VERSION) required, found $$v; uv venv .venv-tools && VIRTUAL_ENV=.venv-tools uv pip install --require-hashes -r scripts/requirements-tools.txt" >&2; exit 1; }
 	zig fmt .
 	ruff format .
 
