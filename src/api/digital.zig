@@ -245,7 +245,7 @@ pub fn AIL_allocate_sample_handle(driver_opt: ?*DigitalDriver) callconv(.winapi)
     const driver = driver_opt orelse return null;
     log("AIL_allocate_sample_handle(driver={*})\n", .{driver});
     return openmiles.Sample.init(driver) catch |err| {
-        log("Error: {any}\n", .{err});
+        log("AIL_allocate_sample_handle(driver={*}): Sample.init failed ({any})\n", .{ driver, err });
         openmiles.setLastError("Failed to allocate sample handle");
         return null;
     };
@@ -414,7 +414,7 @@ pub fn AIL_allocate_file_sample(driver_opt: ?*DigitalDriver, data: *anyopaque, f
     log("AIL_allocate_file_sample\n", .{});
     _ = flags;
     const s = openmiles.Sample.init(driver) catch |err| {
-        log("Error: {any}\n", .{err});
+        log("AIL_allocate_file_sample(driver={*}): Sample.init failed ({any})\n", .{ driver, err });
         openmiles.setLastError("Failed to allocate file sample");
         return null;
     };
@@ -1081,7 +1081,7 @@ pub fn AIL_WAV_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32, r
     const bits: u16 = if (format & @as(i32, @bitCast(openmiles.dig_f_16bits_mask)) != 0) 16 else 8;
     const pcm_data: []const u8 = @as([*]const u8, @ptrCast(@alignCast(data)))[0..len];
     const wav = openmiles.buildWavFromPcm(openmiles.global_allocator, pcm_data, channels, @intCast(rate), bits) catch |err| {
-        log("Error: {any}\n", .{err});
+        log("AIL_WAV_file_write('{s}', {d} bytes): cannot build a WAV ({any})\n", .{ out_path, pcm_data.len, err });
         openmiles.setFileErrorFmt("AIL_WAV_file_write: cannot build a WAV for '{s}'", .{out_path});
         return 0;
     };
@@ -1153,7 +1153,7 @@ pub fn AIL_compress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, outsi
         break :blk @ptrCast(@alignCast(info.data_ptr.?));
     };
     const wav = openmiles.buildAdpcmWav(openmiles.global_allocator, pcm, total_per_ch, channels, info.rate) catch |err| {
-        log("Error: {any}\n", .{err});
+        log("AIL_compress_ADPCM({d} bytes, {d} ch, rate {d}): cannot encode ({any})\n", .{ info.data_len, channels, info.rate, err });
         openmiles.setLastError("AIL_compress_ADPCM: cannot encode the PCM source");
         return 0;
     };
@@ -1219,7 +1219,7 @@ pub fn AIL_decompress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, out
     const out_pcm: []const u8 = resized orelse decoded[0..kept];
 
     const wav = openmiles.buildWavFromPcm(openmiles.global_allocator, out_pcm, @intCast(channels), rate, 16) catch |err| {
-        log("Error: {any}\n", .{err});
+        log("AIL_decompress_ADPCM({d} bytes, {d} ch, rate {d}): cannot build the output WAV ({any})\n", .{ out_pcm.len, channels, rate, err });
         openmiles.setLastError("AIL_decompress_ADPCM: cannot build the output WAV");
         return 0;
     };
@@ -1235,7 +1235,7 @@ pub fn AIL_create_wave_synthesizer(dig_opt: ?*DigitalDriver, mdi: ?*MidiDriver, 
     _ = mdi;
     _ = polyphony;
     const driver = MidiDriver.init(openmiles.global_allocator) catch |err| {
-        log("Error: {any}\n", .{err});
+        log("AIL_create_wave_synthesizer: MidiDriver.init failed ({any})\n", .{err});
         openmiles.setLastError("Failed to create wave synthesizer");
         return null;
     };

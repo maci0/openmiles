@@ -50,7 +50,7 @@ pub const ASI_stream = anyopaque;
 fn openmiles_ASI_stream_open(file_tag: u32, filename: [*:0]const u8, open_flags: u32) callconv(.c) ?*ASI_stream {
     log("openmiles.ASI_stream_open: {s} (tag={d}, flags={d})\n", .{ filename, file_tag, open_flags });
     const stream = ASI_Stream_Impl.open(std.mem.span(filename)) catch |err| {
-        log("Error: {any}\n", .{err});
+        log("ASI_stream_open('{s}', tag={d}): failed ({any})\n", .{ filename, file_tag, err });
         return null;
     };
     return @ptrCast(stream);

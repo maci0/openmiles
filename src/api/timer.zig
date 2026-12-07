@@ -5,7 +5,7 @@ pub fn AIL_register_timer(callback: *const fn (u32) callconv(.winapi) void) call
     log("AIL_register_timer(callback={*})\n", .{callback});
     openmiles.clearLastError();
     const timer = openmiles.Timer.init(openmiles.global_allocator, callback) catch |err| {
-        log("Error: {any}\n", .{err});
+        log("AIL_register_timer(callback={*}): Timer.init failed ({any})\n", .{ callback, err });
         openmiles.setLastError("Failed to register timer");
         return null;
     };

@@ -16,7 +16,7 @@ pub fn AIL_open_filter(provider_opt: ?*Provider, driver_opt: ?*DigitalDriver) ca
     const driver = driver_opt orelse return null;
     log("AIL_open_filter(provider={*}, driver={*})\n", .{ provider, driver });
     const filter = Filter.init(provider, driver) catch |err| {
-        log("Error: {any}\n", .{err});
+        log("AIL_open_filter(provider={*}): Filter.init failed ({any})\n", .{ provider, err });
         openmiles.setLastError("Failed to open filter");
         return null;
     };

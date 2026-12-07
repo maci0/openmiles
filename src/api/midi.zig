@@ -26,7 +26,7 @@ pub fn AIL_allocate_sequence_handle(driver_opt: ?*MidiDriver) callconv(.winapi) 
     const driver = driver_opt orelse return null;
     log("AIL_allocate_sequence_handle(driver={*})\n", .{driver});
     return openmiles.Sequence.init(driver) catch |err| {
-        log("Error: {any}\n", .{err});
+        log("AIL_allocate_sequence_handle(driver={*}): Sequence.init failed ({any})\n", .{ driver, err });
         openmiles.setLastError("Failed to allocate sequence handle");
         return null;
     };

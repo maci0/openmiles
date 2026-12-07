@@ -1700,14 +1700,26 @@ pub const Sample = struct {
             // playback-rate getter agree when the app set none.
             const rate: u32 = if (self.target_rate) |r| root.satU32(r) else @intCast(init_sample_default_rate);
             try self.stream_src.init(fmt.bits, fmt.channels, rate, streamEobBridge, self);
-            errdefer self.stream_src.deinit();
             // Size the transport's ring to the configured buffer count so every
             // slot AIL_load_sample_buffer accepts is actually storable.
             self.stream_src.slot_count =
                 @intCast(@min(@max(self.n_buffers, 2), StreamSource.max_slots));
 
             const res = ma.ma_sound_init_from_data_source(&self.driver.engine, @ptrCast(&self.stream_src.base), ma.MA_SOUND_FLAG_NO_SPATIALIZATION, null, &self.sound);
-            if (res != ma.MA_SUCCESS) return error.SoundInitFailed;
+            if (res != ma.MA_SUCCESS) {
+                // No ma_sound owns the source, so it is safe (and required) to
+                // tear it down here: a failed init must not leave stream_active
+                // set over a source nothing reads. The cleanup is scoped to
+                // this init failure, not an errdefer over the whole function:
+                // a later error return (a refused repeat submission) happens
+                // after the ma_sound is live, and unwinding the source under
+                // it would silence the accepted buffers it is still draining.
+                self.stream_src.deinit();
+                self.stream_active = false;
+                self.is_initialized = false;
+                log("Sample.loadStreamBuffer: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ res, root.maResultDescription(res) });
+                return error.SoundInitFailed;
+            }
             self.stream_active = true;
             self.is_initialized = true;
             self.is_done.store(false, .release);

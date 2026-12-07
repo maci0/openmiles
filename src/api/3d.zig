@@ -23,7 +23,7 @@ pub fn AIL_allocate_3D_sample_handle(driver_opt: ?*DigitalDriver) callconv(.wina
     const driver = driver_opt orelse return null;
     log("AIL_allocate_3D_sample_handle(driver={*})\n", .{driver});
     const s = openmiles.Sample3D.init(driver) catch |err| {
-        log("Error: {any}\n", .{err});
+        log("AIL_allocate_3D_sample_handle(driver={*}): Sample3D.init failed ({any})\n", .{ driver, err });
         openmiles.setLastError("Failed to allocate 3D sample handle");
         return null;
     };
@@ -42,7 +42,7 @@ pub fn AIL_set_3D_sample_file(s: ?*anyopaque, data: ?*anyopaque) callconv(.winap
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
     const raw: [*]const u8 = @ptrCast(@alignCast(d));
     sample.loadFromUnownedPointer(raw) catch |err| {
-        log("Error: {any}\n", .{err});
+        log("AIL_set_3D_sample_file(s={*}): cannot decode the image at {*} ({any})\n", .{ p, d, err });
         openmiles.setLastError("AIL_set_3D_sample_file: cannot decode the image");
         return 0;
     };
@@ -251,7 +251,7 @@ pub fn AIL_set_3D_sample_info(s: ?*anyopaque, info: ?*anyopaque) callconv(.winap
     const channels: u16 = @intCast(std.math.clamp(si.channels, 1, 8));
     const bits: u16 = if (si.bits == 8) 8 else 16;
     sample.loadFromPcm(data[0..si.data_len], channels, si.rate, bits) catch |err| {
-        log("Error: {any}\n", .{err});
+        log("AIL_set_3D_sample_info(s={*}, {d} PCM bytes, {d} ch, rate {d}, {d} bits): load failed ({any})\n", .{ p, si.data_len, channels, si.rate, bits, err });
         openmiles.setLastErrorFmt("AIL_set_3D_sample_info: cannot load {d} PCM bytes", .{si.data_len});
         return 0;
     };
@@ -572,7 +572,7 @@ pub fn AIL_open_3D_object(provider: *anyopaque) callconv(.winapi) ?*anyopaque {
         return null;
     };
     const s = openmiles.Sample3D.init(dig) catch |err| {
-        log("Error: {any}\n", .{err});
+        log("AIL_open_3D_object(provider={*}): Sample3D.init failed ({any})\n", .{ provider, err });
         openmiles.setLastError("Failed to allocate 3D object");
         return null;
     };

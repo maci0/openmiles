@@ -21,7 +21,7 @@ pub fn AIL_quick_shutdown() callconv(.winapi) void {
 // last-error text, so an allocation failure says which entry ran.
 fn newQuickSample(d: *DigitalDriver, what: []const u8) ?*Sample {
     return openmiles.Sample.init(d) catch |err| {
-        log("Error: {any}\n", .{err});
+        log("newQuickSample({s}, driver={*}): Sample.init failed ({any})\n", .{ what, d, err });
         openmiles.setLastError(what);
         return null;
     };
@@ -225,7 +225,7 @@ pub fn AIL_quick_load_and_play(filename: [*:0]const u8, loop_count: i32, start_p
     openmiles.clearLastError();
     if (openmiles.lastDigitalDriver()) |d| {
         const s = openmiles.Sample.init(d) catch |err| {
-            log("Error: {any}\n", .{err});
+            log("AIL_quick_load_and_play('{s}'): Sample.init failed ({any})\n", .{ filename, err });
             openmiles.setLastError("Failed to allocate sample for quick load and play");
             return null;
         };

@@ -3843,6 +3843,41 @@ test "AIL_load_sample_buffer returns the resolved slot (-1 on bad input) (SDK)" 
     try testing.expectEqual(@as(i32, -1), api_digital.AIL_load_sample_buffer(null, 0, p, 64));
 }
 
+test "AIL_load_sample_buffer: a rejected repeat leaves the stream live (SDK)" {
+    // A repeat submission into an occupied slot is refused with -1, but the
+    // ring and the ma_sound it feeds are already built and live: the refusal
+    // must not tear the stream source down underneath them, or the accepted
+    // buffer in slot 0 never plays and its EOB never fires.
+    const api_digital = @import("api/digital.zig");
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const s = try openmiles.Sample.init(drv);
+    defer s.deinit();
+    var info: openmiles.AILSOUNDINFO = .{};
+    info.channels = 1;
+    info.bits = 16;
+    _ = api_v7.AIL_set_sample_info(s, &info);
+    var buf: [64]u8 = @splat(0);
+    const p: *anyopaque = @ptrCast(&buf);
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_load_sample_buffer(s, 0, p, 64));
+    // The same slot again: refused, and the sample stays on its live stream.
+    try testing.expectEqual(@as(i32, -1), api_digital.AIL_load_sample_buffer(s, 0, p, 64));
+    try testing.expect(s.stream_active);
+    try testing.expect(s.is_initialized);
+    try testing.expectEqual(@as(i32, 1), s.streamBufferReady());
+    // The source the ma_sound reads is still initialized: frames can be
+    // pulled through it, which a teardown on the rejection path would break.
+    var out: [32]u8 = @splat(0xAA);
+    var read_frames: u64 = 0;
+    const rr = openmiles.ma.ma_data_source_read_pcm_frames(&s.stream_src.base, &out, 16, &read_frames);
+    try testing.expectEqual(openmiles.ma.MA_SUCCESS, rr);
+    try testing.expectEqual(@as(u64, 16), read_frames);
+    // The other slot still takes a buffer, so the ring the refusal reported
+    // against is the ring still serving.
+    try testing.expectEqual(@as(i32, 1), api_digital.AIL_load_sample_buffer(s, 1, p, 64));
+    try testing.expect(s.stream_active);
+}
+
 test "AIL_sample_buffer_info: null -> head/tail -1, return is starved not success (SDK)" {
     var pos: u32 = 99;
     var len: u32 = 99;

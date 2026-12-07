@@ -265,10 +265,20 @@ pub const MidiDriver = struct {
     /// only moves when a test steps it, so a wait measured against it would
     /// never time out.
     fn waitForIdleReaders(self: *const MidiDriver) bool {
-        const deadline = platformNowNs() + swap_wait_budget_ns;
+        const deadline = platformNowNs() +| swap_wait_budget_ns;
+        // A refused sleep must not spin the loop (and must not be read as
+        // "the renders finished"): report it once, then keep waiting on the
+        // deadline alone. The budget still bounds the wait, so a broken
+        // clock cannot wedge the swap forever.
+        var sleep_reported = false;
         while (self.render_readers.load(.seq_cst) != 0) {
             if (platformNowNs() >= deadline) return false;
-            io.sleep(.fromNanoseconds(swap_retry_sleep_ns), .awake) catch {};
+            io.sleep(.fromNanoseconds(swap_retry_sleep_ns), .awake) catch |err| {
+                if (!sleep_reported) {
+                    sleep_reported = true;
+                    log("MidiDriver.waitForIdleReaders: the retry sleep failed ({any}); waiting on the deadline alone\n", .{err});
+                }
+            };
         }
         return true;
     }
