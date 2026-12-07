@@ -444,7 +444,9 @@ pub fn AIL_set_sample_3D_volume_falloff(s_opt: ?*Sample, graph: ?*anyopaque, poi
         const pts = &s.falloff_graph[@backingInt(openmiles.FalloffKind.volume)];
         const near = pts[0].x;
         const far = pts[n - 1].x;
-        if (far > near and !std.math.isNan(near) and !std.math.isNan(far)) {
+        // isFinite, not just not-NaN: an infinite endpoint passes
+        // `far > near` but has no distance meaning (see applyS3DState).
+        if (far > near and std.math.isFinite(near) and std.math.isFinite(far)) {
             openmiles.ma.ma_sound_set_min_distance(&s.sound, near);
             openmiles.ma.ma_sound_set_max_distance(&s.sound, far);
         }

@@ -5896,6 +5896,23 @@ test "playback rate and rate_factor compose into the pitch (not overwrite)" {
     try testing.expectEqual(@as(f32, 0.0), api_v8.AIL_sample_playback_rate_factor(null));
 }
 
+test "a finite rate factor times a rate ratio saturates instead of pitching Inf" {
+    const s = try loadedSample(testing.allocator, 64, 1, 8000);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+
+    // Native 8000, rate 16000 -> ratio 2. A factor of 3e38 is finite, so the
+    // setter accepts it, but 2 * 3e38 overflows f32: the pitch handed to
+    // miniaudio (and stored for the getter) must saturate, not be infinite.
+    dg.AIL_set_sample_playback_rate(s, 16000);
+    api_v8.AIL_set_sample_playback_rate_factor(s, 3.0e38);
+    try testing.expect(std.math.isFinite(openmiles.ma.ma_sound_get_pitch(&s.sound)));
+    try testing.expectEqual(std.math.floatMax(f32), s.pitch);
+    // The stored factor itself still round-trips verbatim.
+    try testing.expectEqual(@as(f32, 3.0e38), api_v8.AIL_sample_playback_rate_factor(s));
+}
+
 test "loop_block setter: -2 keeps current offset, start>end swaps (SDK)" {
     const s = try loadedSample(testing.allocator, 4096, 1, 8000); // mono 16-bit, bpf=2
     const drv = s.driver;
@@ -7967,6 +7984,25 @@ test "v9 set_sample_3D_volume_falloff maps graph range to distance attenuation" 
     try testing.expect(@abs(openmiles.ma.ma_sound_get_max_distance(&s.sound) - 50.0) < 0.01);
     // The graph is stored verbatim on the sample (mirrors HSAMPLE.S3D).
     try testing.expectEqual(@as(u8, 2), s.falloff_count[@backingInt(openmiles.FalloffKind.volume)]);
+}
+
+test "v9 volume_falloff with a non-finite far point keeps the stored distances" {
+    const s = try loadedSample(testing.allocator, 64, 1, 8000);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+    api_v7.AIL_set_sample_3D_position(s, 0, 0, 0);
+    api_v7.AIL_set_sample_3D_distances(s, 100.0, 10.0, 0);
+    // An infinite far point passes `far > near` but has no distance meaning:
+    // pushing it to miniaudio left max_distance infinite for the sample's
+    // life. The finite stored pair stays.
+    var graph = [_]openmiles.FalloffGraphPoint{
+        .{ .x = 2.0, .y = 1.0, .itx = 0, .ity = 0, .otx = 0, .oty = 0, .itype = 0, .otype = 0 },
+        .{ .x = std.math.inf(f32), .y = 0.0, .itx = 0, .ity = 0, .otx = 0, .oty = 0, .itype = 0, .otype = 0 },
+    };
+    api_v9.AIL_set_sample_3D_volume_falloff(s, &graph, 2);
+    try testing.expect(@abs(openmiles.ma.ma_sound_get_min_distance(&s.sound) - 10.0) < 0.01);
+    try testing.expect(@abs(openmiles.ma.ma_sound_get_max_distance(&s.sound) - 100.0) < 0.01);
 }
 
 test "v9 falloff setters store all four graphs and honor the SDK pointcount guard" {

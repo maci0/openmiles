@@ -51,6 +51,17 @@ fn finiteOrZero(v: f32) f32 {
     return if (std.math.isFinite(v)) v else 0.0;
 }
 
+/// Saturate a computed f32 to the finite range, sign preserved (NaN -> 0).
+/// A product of two finite values (rate ratio times rate factor, the two
+/// 3D doppler factors, velocity times dt) can overflow f32 to infinity;
+/// stored or pushed to miniaudio verbatim, that infinity then poisons
+/// every later computation on the value for the life of the sample.
+fn finiteSaturated(v: f32) f32 {
+    if (std.math.isNan(v)) return 0.0;
+    if (std.math.isInf(v)) return if (v > 0) std.math.floatMax(f32) else -std.math.floatMax(f32);
+    return v;
+}
+
 /// Normalize a 3-vector in place, matching MSS RAD_vector_normalize (m3d.cpp):
 /// a vector shorter than 1e-4 is left unchanged (avoids divide-by-zero).
 fn normalize3(v: *[3]f32) void {
@@ -1048,7 +1059,11 @@ pub const DigitalDriver = struct {
     /// miniaudio's per-sound doppler factor multiplies the velocity the same
     /// way, so feeding it the product reproduces both knobs.
     pub fn effectiveDoppler(self: *const DigitalDriver) f32 {
-        return self.distance_factor * self.doppler_factor;
+        // Both factors are finite (their setters reject non-finite values),
+        // but the product of two large ones overflows f32: saturate at the
+        // composition point, as the stored factors themselves stay verbatim
+        // for their getters.
+        return finiteSaturated(self.distance_factor * self.doppler_factor);
     }
 
     /// AIL_serve: advance every source that asked for automatic 3D position
@@ -1484,7 +1499,10 @@ pub const Sample = struct {
             const pts = &self.falloff_graph[@backingInt(FalloffKind.volume)];
             const gn = pts[0].x;
             const gf = pts[vol_n - 1].x;
-            if (gf > gn and !std.math.isNan(gn) and !std.math.isNan(gf)) {
+            // isFinite, not just not-NaN: an infinite endpoint passes
+            // `gf > gn` but has no distance meaning, and pushing it to
+            // miniaudio left the attenuation range infinite.
+            if (gf > gn and std.math.isFinite(gn) and std.math.isFinite(gf)) {
                 near = gn;
                 far = gf;
             }
@@ -1520,7 +1538,7 @@ pub const Sample = struct {
             const native_rate = @as(f32, @floatFromInt(decoder.outputSampleRate));
             // Same composition applyEffectivePitch applies: a reload must not
             // drop the v7 rate factor the app set on the previous source.
-            if (native_rate > 0) self.pitch = (tr / native_rate) * self.v7_rate_factor;
+            if (native_rate > 0) self.pitch = finiteSaturated((tr / native_rate) * self.v7_rate_factor);
         } else if (self.v7_rate_factor != 1.0) {
             const native_rate = @as(f32, @floatFromInt(decoder.outputSampleRate));
             if (native_rate > 0) self.pitch = self.v7_rate_factor;
@@ -2437,7 +2455,10 @@ pub const Sample = struct {
         if (!self.is_initialized or self.decoder == null) return;
         const native = self.nativeRate();
         const base = self.target_rate orelse native;
-        self.pitch = if (native > 0) (base / native) * self.v7_rate_factor else self.v7_rate_factor;
+        // The ratio and the factor are each finite, but their product can
+        // overflow f32 (a 2x rate with a 3e38 factor): saturate the pitch,
+        // while the stored factor still round-trips verbatim.
+        self.pitch = finiteSaturated(if (native > 0) (base / native) * self.v7_rate_factor else self.v7_rate_factor);
         ma.ma_sound_set_pitch(&self.sound, self.pitch);
     }
 
@@ -3030,9 +3051,11 @@ pub const Sample3D = struct {
     /// only the ma_sound push waits for initialization.
     fn advancePosition(self: *Sample3D, dt_ms: f32) void {
         if (!std.math.isFinite(dt_ms)) return; // NaN/Inf guard
-        self.pos_x += self.velocity_x * dt_ms;
-        self.pos_y += self.velocity_y * dt_ms;
-        self.pos_z += self.velocity_z * dt_ms;
+        // Saturate each axis: finite velocity times finite dt can overflow
+        // f32, and an infinite stored position poisons every later step.
+        self.pos_x = finiteSaturated(self.pos_x + self.velocity_x * dt_ms);
+        self.pos_y = finiteSaturated(self.pos_y + self.velocity_y * dt_ms);
+        self.pos_z = finiteSaturated(self.pos_z + self.velocity_z * dt_ms);
         if (self.is_initialized) {
             ma.ma_sound_set_position(&self.sound, self.pos_x, self.pos_y, -self.pos_z);
         }
@@ -3099,6 +3122,44 @@ test "the first AIL_serve advances 3D sources by one frame, not by process uptim
     try std.testing.expectEqual(@as(f32, 0.0), s3d.pos_x);
     try std.testing.expectEqual(@as(f32, 0.0), s3d.pos_y);
     try std.testing.expectEqual(@as(f32, 0.0), s3d.pos_z);
+}
+
+test "effectiveDoppler saturates a product of two finite factors" {
+    const drv = try DigitalDriver.init(std.testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    // Both setters accept any finite factor; 1e30 * 1e30 overflows f32. The
+    // product is pushed to miniaudio verbatim, so an infinite doppler factor
+    // left the driver's life instead of the largest finite one.
+    drv.distance_factor = 1.0e30;
+    drv.doppler_factor = 1.0e30;
+    try std.testing.expectEqual(std.math.floatMax(f32), drv.effectiveDoppler());
+    drv.doppler_factor = -1.0e30;
+    try std.testing.expectEqual(-std.math.floatMax(f32), drv.effectiveDoppler());
+    // Ordinary products are untouched.
+    drv.distance_factor = 2.0;
+    drv.doppler_factor = 3.0;
+    try std.testing.expectEqual(@as(f32, 6.0), drv.effectiveDoppler());
+}
+
+test "dead reckoning saturates instead of storing an infinite position" {
+    const drv = try DigitalDriver.init(std.testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const s3d = try Sample3D.init(drv);
+    defer s3d.deinit();
+    // Finite velocity times finite dt can still overflow f32; the stored
+    // position must stay finite (saturated, sign preserved), because an
+    // infinite axis poisons every later step and the getters report it.
+    s3d.setVelocity(1.0e30, -1.0e30, 0);
+    s3d.updatePositionExplicit(1.0e30);
+    try std.testing.expectEqual(std.math.floatMax(f32), s3d.pos_x);
+    try std.testing.expectEqual(-std.math.floatMax(f32), s3d.pos_y);
+    try std.testing.expectEqual(@as(f32, 0.0), s3d.pos_z);
+    // A further step in the opposite direction recovers instead of staying
+    // pinned at infinity.
+    s3d.setVelocity(-1.0e30, 1.0e30, 0);
+    s3d.updatePositionExplicit(1.0e30);
+    try std.testing.expect(std.math.isFinite(s3d.pos_x));
+    try std.testing.expect(std.math.isFinite(s3d.pos_y));
 }
 
 test "the virtual clock origin is captured once, and keeps all 64 bits" {
