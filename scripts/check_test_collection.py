@@ -42,12 +42,14 @@ import re
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 PROG = "check_test_collection.py"
 ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_TEST_BINARIES = 2  # test_root.zig + engine_test_root.zig
+# A filtered subset lists one test; a real root lists hundreds. Below this a
+# listing is a subset and must not claim a root.
+MIN_LISTED_TESTS = 10
 TEST_DECL = re.compile(r'^\s*test\s+"([^"]*)"', re.MULTILINE)
 # Terminal-mode test runner, one line per test on stderr:
 #   12/559 utils.wide.test.ascii round trip...OK
@@ -108,24 +110,18 @@ def collected_names(binaries):
     return names
 
 
-def built_test_binaries():
-    """Build via `zig build test`, then find the two test executables.
+def checked_zig():
+    """Path to zig, requiring the version build.zig.zon pins.
 
-    The build directory's cache names its artifacts by content hash, so
-    the binaries are the newest two `test` executables under
-    .zig-cache/o after a build that just ran (the other entry is the
-    previous build's pair). A cache-hit build rewrites nothing, so the
-    pair found is the pair this tree's current build graph produced,
-    which is the pair `zig build test` just ran.
+    The collection is read from binaries this zig builds, so a stray zig
+    would collect with a runner nobody audited; assert the zon pin here
+    rather than trusting a `make` preflight ran first. The --no-run and
+    explicit-binary modes invoke no zig and stay exempt.
     """
     zig = shutil.which("zig")
     if zig is None:
         print("error: zig not found on PATH", file=sys.stderr)
         sys.exit(1)
-    # The collection is read from binaries this zig builds, so a stray zig
-    # would collect with a runner nobody audited; assert the zon pin here
-    # rather than trusting a `make` preflight ran first. The --no-run and
-    # explicit-binary modes invoke no zig and stay exempt.
     zon = (ROOT / "build.zig.zon").read_text(encoding="utf-8")
     want_m = re.search(r'\.minimum_zig_version\s*=\s*"([^"]+)"', zon)
     if want_m is None:
@@ -141,10 +137,26 @@ def built_test_binaries():
             file=sys.stderr,
         )
         sys.exit(1)
-    built_at = time.time()
+    return zig
+
+
+def built_test_binaries():
+    """Build via `zig build test`, then find the two test executables.
+
+    The build directory's cache names its artifacts by content hash, so
+    the binaries are the newest two `test` executables under
+    .zig-cache/o after a build that just ran (the other entry is the
+    previous build's pair). A cache-hit build rewrites nothing, so the
+    pair found is the pair this tree's current build graph produced,
+    which is the pair `zig build test` just ran.
+    """
+    zig = checked_zig()
     # S603 - fixed argv list, no shell, running the zig resolved above.
+    # --verbose names both compile commands; each carries its root
+    # file (-Mroot=src/test_root.zig / src/engine_test_root.zig), which
+    # is the pair this build graph produced.
     proc = subprocess.run(  # noqa: S603
-        [zig, "build", "test", "--summary", "all"],
+        [zig, "build", "test", "--summary", "all", "--verbose"],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -156,39 +168,74 @@ def built_test_binaries():
         print(proc.stderr[-4000:], file=sys.stderr)
         print("error: zig build test failed; collection cannot be read", file=sys.stderr)
         sys.exit(1)
+    # Zig names cached artifacts by content hash, and a cached build
+    # rewrites nothing: the pair this build ran sits at its old mtime
+    # beside filtered-run subsets and superseded builds. Neither
+    # newest-mtime nor largest-size identifies it (after filtered
+    # runs the newest pair is a 1-test subset plus a duplicate of
+    # the main binary, so the engine binary went unread and its 82
+    # tests reported MISSING).
+    # Classify by listing prefix instead: engine binaries list
+    # `engine.*` tests, main ones list `main_test.*`. The verbose
+    # trace above confirms both roots were in this build graph.
+    roots = re.findall(r"-Mroot=(src/(?:engine_)?test_root\.zig)", proc.stdout + proc.stderr)
+    if len(roots) < EXPECTED_TEST_BINARIES:
+        print("error: verbose trace named fewer than two test roots", file=sys.stderr)
+        sys.exit(1)
+    candidates = pick_test_binaries()
+    if len(candidates) < EXPECTED_TEST_BINARIES:
+        print("error: fewer than two test binaries in .zig-cache/o", file=sys.stderr)
+        sys.exit(1)
+    return candidates[:EXPECTED_TEST_BINARIES]
+
+
+def pick_test_binaries():
+    """One binary per root, classified by listing prefix, largest first."""
     candidates = [
         p
         for p in (ROOT / ".zig-cache" / "o").glob("*/test")
         if p.is_file() and os.access(p, os.X_OK)
     ]
-    # Zig names cached artifacts by content hash, and a filtered run's
-    # binaries (0 matching tests in one of them) sit beside the full
-    # pair. The full pair is the two largest: every test in the suite
-    # against a filter subset. mtime picked a filtered binary here and
-    # read a 0-test collection as a broken gate.
-    # A cache-hit build rewrites nothing, and a second build of the
-    # same sources lands in a distinct hash dir, so the two largest
-    # can be duplicate copies of one binary (the smaller engine pair
-    # then goes unread). Prefer binaries this build touched, then
-    # newest; take the newest two distinct sizes. Deleting cached
-    # binaries is not an option: Zig's cache check fails on the
-    # missing artifact instead of recompiling it.
-    fresh = [p for p in candidates if p.stat().st_mtime >= built_at]
-    pool = fresh if len(fresh) >= EXPECTED_TEST_BINARIES else candidates
-    pool.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    picked: list[Path] = []
+    candidates.sort(key=lambda p: p.stat().st_size, reverse=True)
     seen_sizes: set[int] = set()
-    for p in pool:
+    distinct = []
+    for p in candidates:
         if p.stat().st_size not in seen_sizes:
-            picked.append(p)
+            distinct.append(p)
             seen_sizes.add(p.stat().st_size)
-        if len(picked) == EXPECTED_TEST_BINARIES:
+    picked: list[Path] = []
+    picked_roots: set[str] = set()
+    # Distinct sizes only: superseded builds of the main root differ
+    # in size by KiB, so the engine binary (half the size) sits far
+    # down the size order. Scan until both roots are found; each
+    # run is seconds and the scan stops at the engine root.
+    for p in distinct:
+        proc2 = subprocess.run(  # noqa: S603
+            [str(p)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+        )
+        found = RAN_LINE.findall(proc2.stdout + proc2.stderr)
+        if not found:
+            continue
+        roots_seen = {
+            "engine"
+            if f.startswith("engine.")
+            else "main"
+            if f.startswith("main_test.")
+            else "other"
+            for f in found
+        }
+        for r in roots_seen:
+            if r != "other" and r not in picked_roots and len(found) > MIN_LISTED_TESTS:
+                picked.append(p)
+                picked_roots.add(r)
+        if len(picked_roots) >= EXPECTED_TEST_BINARIES:
             break
-    candidates = picked
-    if len(candidates) < EXPECTED_TEST_BINARIES:
-        print("error: fewer than two test binaries in .zig-cache/o", file=sys.stderr)
-        sys.exit(1)
-    return candidates[:EXPECTED_TEST_BINARIES]
+    return picked
 
 
 def main(argv=None):

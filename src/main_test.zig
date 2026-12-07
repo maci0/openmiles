@@ -4202,7 +4202,8 @@ test "AIL_sample_granularity returns bytes-per-frame (SDK SS_granularity)" {
 }
 
 test "AIL_set_sample_info channel_mask round-trips via channel_count" {
-    if (!@hasField(openmiles.AILSOUNDINFO, "channel_mask")) return; // v8+ field only
+    // SkipZigTest, not a plain return: pre-v8 reports skipped, not passed.
+    if (!@hasField(openmiles.AILSOUNDINFO, "channel_mask")) return error.SkipZigTest; // v8+ field only
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
     const s = try openmiles.Sample.init(drv);
@@ -5424,7 +5425,9 @@ test "preference defaults cover the 3.x..8.x Pref values" {
     // Pref is the 3.x..8.x numbering; 9.x renumbered the table (covered by the
     // version-aware test above), so this old-layout sweep only applies pre-9.0.
     // It pins the preferences named below, not every member of the table.
-    if (openmiles.mss_version >= 90) return;
+    // SkipZigTest, not a plain return: a plain return reports as passed at 9.x,
+    // claiming coverage this old-layout sweep never ran.
+    if (openmiles.mss_version >= 90) return error.SkipZigTest;
     const P = openmiles.Pref;
     try testing.expectEqual(@as(i32, 64), openmiles.getPreference(@backingInt(P.DIG_MIXER_CHANNELS)));
     try testing.expectEqual(@as(i32, 1), openmiles.getPreference(@backingInt(P.MDI_QUANT_ADVANCE)));

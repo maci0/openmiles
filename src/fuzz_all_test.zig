@@ -37,14 +37,17 @@ test "fuzz: invoke every export with adversarial inputs" {
     const rand = prng.random();
     const advf = [_]f32{ std.math.nan(f32), std.math.inf(f32), -std.math.inf(f32), -1e30, -1, 0, 0.5, 1, 1e30 };
     const advi = [_]i32{ std.math.minInt(i32), -1, 0, 1, 127, 44100, std.math.maxInt(i32) };
-    const hd = openmiles.DigitalDriver.init(alloc, 44100, 16, 2) catch return;
+    // `try`, not `catch return`: a setup failure must fail this test, not
+    // report it passed having invoked nothing (bugs: OOM in DigitalDriver/
+    // MidiDriver init, wav build) would pass green forever.
+    const hd = try openmiles.DigitalDriver.init(alloc, 44100, 16, 2);
     defer hd.deinit();
     const pcm: [64]u8 align(2) = @splat(0);
-    const wav = openmiles.buildWavFromPcm(alloc, &pcm, 1, 8000, 16) catch return;
+    const wav = try openmiles.buildWavFromPcm(alloc, &pcm, 1, 8000, 16);
     defer alloc.free(wav);
-    const hm = openmiles.MidiDriver.init(alloc) catch return;
+    const hm = try openmiles.MidiDriver.init(alloc);
     defer hm.deinit();
-    const hr = openmiles.Redbook.init(alloc) catch return;
+    const hr = try openmiles.Redbook.init(alloc);
     defer hr.deinit();
     const ht_h = api_timer.AIL_register_timer(dummyTimerCb);
     const ht: ?*openmiles.Timer = if (ht_h) |t| @ptrCast(@alignCast(t)) else null;
@@ -101,12 +104,12 @@ test "fuzz: invoke every export with adversarial inputs" {
             std.mem.doNotOptimizeAway(.{ rf, rf64, ri, ru, ru64, ri64, scp, rstr, &fo, &io, &uo, &zo, &pp, &ppnn, &prov, &pd, &pm, &info, &namep, &ps, rz, rsz, rszi });
             // Fresh per-iteration handles so adversarial mutation can't accumulate
             // across iterations and crash a later getter.
-            const hs = openmiles.Sample.init(hd) catch return;
+            const hs = try openmiles.Sample.init(hd);
             defer hs.deinit();
             hs.loadFromMemory(wav, false) catch {};
-            const h3 = openmiles.Sample3D.init(hd) catch return;
+            const h3 = try openmiles.Sample3D.init(hd);
             defer h3.deinit();
-            const hq = openmiles.Sequence.init(hm) catch return;
+            const hq = try openmiles.Sequence.init(hm);
             defer hq.deinit();
             _ = api_3d.AIL_3D_distance_factor(hd);
             _ = api_3d.AIL_3D_doppler_factor(hd);

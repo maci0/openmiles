@@ -501,7 +501,7 @@ test "fuzz Filter cutoff/order with adversarial values" {
     defer driver.deinit();
     const provider = try openmiles.Provider.init(testing.allocator);
     defer provider.deinit();
-    const filter = openmiles.Filter.init(provider, driver) catch return;
+    const filter = try openmiles.Filter.init(provider, driver);
     defer filter.deinit();
 
     var i: usize = 0;
