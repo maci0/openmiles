@@ -17,24 +17,10 @@ comptime {
     _ = @import("fuzz_all_test.zig");
     _ = @import("rib_test.zig");
 
-    // C-ABI surface — the same module list src/main.zig exports, so every
-    // export is part of the test binary and its logic is exercised.
-    _ = @import("api/3d.zig");
-    _ = @import("api/dls.zig");
-    _ = @import("api/midi.zig");
-    _ = @import("api/rib.zig");
-    _ = @import("api/timer.zig");
-    _ = @import("api/quick.zig");
-    _ = @import("api/legacy.zig");
-    _ = @import("api/digital.zig");
-    _ = @import("api/filter.zig");
-    _ = @import("api/memory.zig");
-    _ = @import("api/miles.zig");
-    _ = @import("api/v7.zig");
-    _ = @import("api/v8.zig");
-    _ = @import("api/v9.zig");
-    _ = @import("api/stream.zig");
-    _ = @import("api/redbook.zig");
-    _ = @import("api/input.zig");
-    _ = @import("api/file.zig");
+    // C-ABI surface — the same module list src/main.zig exports
+    // (api_modules.zig), so every export is part of the test binary and
+    // its logic is exercised.
+    for (@import("api_modules.zig").api_modules) |m| {
+        _ = m;
+    }
 }

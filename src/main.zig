@@ -855,27 +855,7 @@ comptime {
         // function is located by name (or `symbol` override) across the api
         // modules plus this file itself (which owns DllMain) — none of which
         // import this one, so there is no cycle.
-        const mods = .{
-            @This(),
-            @import("api/digital.zig"),
-            @import("api/3d.zig"),
-            @import("api/stream.zig"),
-            @import("api/quick.zig"),
-            @import("api/redbook.zig"),
-            @import("api/timer.zig"),
-            @import("api/file.zig"),
-            @import("api/input.zig"),
-            @import("api/midi.zig"),
-            @import("api/dls.zig"),
-            @import("api/rib.zig"),
-            @import("api/filter.zig"),
-            @import("api/memory.zig"),
-            @import("api/v7.zig"),
-            @import("api/v8.zig"),
-            @import("api/v9.zig"),
-            @import("api/miles.zig"),
-            @import("api/legacy.zig"),
-        };
+        const mods = .{@This()} ++ @import("api_modules.zig").api_modules;
         // API families dropped wholesale in MSS 8.0. The 8.0e/9.1d DLLs export
         // none of these symbols (all are present through 7.0k), so emitting them
         // would bloat the export table beyond the reference. Each token below was

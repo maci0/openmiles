@@ -7,9 +7,8 @@
 //! fields into the caller's scratch buffer (after the struct) as the SDK does.
 
 const std = @import("std");
-// The logger directly, not through root: root imports this file, so a root
-// import here would be a cycle. The logger is a leaf.
-const log = @import("../utils/logger.zig").log;
+const root = @import("../root.zig");
+const log = root.log;
 
 /// Step-type enum (values as the SDK's mss.h defines them); the on-wire char is value + '0'.
 pub const StepType = enum(i32) {
