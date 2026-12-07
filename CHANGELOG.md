@@ -57,6 +57,17 @@ All notable changes to OpenMiles are recorded here. The format follows
   `src/engine/midi.zig`). The gate main-guard dedupe
   (`scripts/gate_common.py`) and the threat-model re-anchor that
   follow it carry no exported behaviour change.
+- The CycloneDX inventory now marks the vendored headers `required` and
+  shipped-in-release, and every build/test tool `excluded`, so a scanner
+  no longer reads a lint tool as a runtime dependency of the DLL; the
+  root component depends on the vendored headers alone.
+- The Windows Zig install extracts the hash-verified archive with the
+  pinned Python's stdlib `zipfile` instead of the runner image's
+  unpinned `unzip`.
+- Oversized caller lengths are refused at the remaining load-bound gaps,
+  unread git history fails the release gate closed, the formatting gate
+  is green again, and the threat-model anchors for `src/engine/midi.zig`
+  are re-anchored after the fmt fix.
 
 ## [0.10.13] - 2026-12-07
 

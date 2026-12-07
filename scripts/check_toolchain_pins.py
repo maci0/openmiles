@@ -207,7 +207,7 @@ def zig_archive_problems(label, text, bad):
             bad.append(f"{name} source")
     streams = (
         ("ZIG_LINUX_SHA256", "zig.tar.xz", "tar -xJf"),
-        ("ZIG_WINDOWS_SHA256", "zig.zip", "unzip"),
+        ("ZIG_WINDOWS_SHA256", "zig.zip", "zipfile"),
     )
     for name, marker, unpack in streams:
         if name not in text:
@@ -290,7 +290,7 @@ def zig_download_problems(path, text):
         return ["ZIG_SHA256 source"]
     for var, marker, extractor in (
         ("ZIG_LINUX_SHA256", "zig.tar.xz", "tar -xJf"),
-        ("ZIG_WINDOWS_SHA256", "zig.zip", "unzip"),
+        ("ZIG_WINDOWS_SHA256", "zig.zip", "zipfile"),
     ):
         if f"s/^{var} := " not in text:
             continue

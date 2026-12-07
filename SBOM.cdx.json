@@ -24,6 +24,7 @@
       "bom-ref": "pkg:generic/miniaudio@0.11.25",
       "name": "miniaudio",
       "version": "0.11.25",
+      "scope": "required",
       "description": "Cross-platform audio playback, mixing, and 3D spatialization.",
       "purl": "pkg:generic/miniaudio@0.11.25",
       "licenses": [
@@ -53,6 +54,10 @@
         {
           "name": "openmiles:file",
           "value": "deps/miniaudio.h"
+        },
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "true"
         }
       ]
     },
@@ -61,6 +66,7 @@
       "bom-ref": "pkg:generic/TinySoundFont@0.9",
       "name": "TinySoundFont",
       "version": "0.9",
+      "scope": "required",
       "description": "SoundFont (SF2) software synthesis.",
       "purl": "pkg:generic/TinySoundFont@0.9",
       "licenses": [
@@ -90,6 +96,10 @@
         {
           "name": "openmiles:file",
           "value": "deps/tsf.h"
+        },
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "true"
         }
       ]
     },
@@ -98,6 +108,7 @@
       "bom-ref": "pkg:generic/TinyMidiLoader@0.7",
       "name": "TinyMidiLoader",
       "version": "0.7",
+      "scope": "required",
       "description": "MIDI file parsing.",
       "purl": "pkg:generic/TinyMidiLoader@0.7",
       "licenses": [
@@ -127,6 +138,10 @@
         {
           "name": "openmiles:file",
           "value": "deps/tml.h"
+        },
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "true"
         }
       ]
     },
@@ -135,6 +150,7 @@
       "bom-ref": "pkg:pypi/pefile@2024.8.26",
       "name": "pefile",
       "version": "2024.8.26",
+      "scope": "excluded",
       "purl": "pkg:pypi/pefile@2024.8.26",
       "licenses": [
         {
@@ -171,6 +187,7 @@
       "bom-ref": "pkg:pypi/ruff@0.16.4",
       "name": "ruff",
       "version": "0.16.4",
+      "scope": "excluded",
       "purl": "pkg:pypi/ruff@0.16.4",
       "licenses": [
         {
@@ -271,6 +288,7 @@
       "bom-ref": "pkg:pypi/yamllint@1.38.0",
       "name": "yamllint",
       "version": "1.38.0",
+      "scope": "excluded",
       "purl": "pkg:pypi/yamllint@1.38.0",
       "licenses": [
         {
@@ -307,6 +325,7 @@
       "bom-ref": "pkg:pypi/pyyaml@6.0.4",
       "name": "pyyaml",
       "version": "6.0.4",
+      "scope": "excluded",
       "purl": "pkg:pypi/pyyaml@6.0.4",
       "licenses": [
         {
@@ -635,6 +654,7 @@
       "bom-ref": "pkg:pypi/pathspec@1.1.1",
       "name": "pathspec",
       "version": "1.1.1",
+      "scope": "excluded",
       "purl": "pkg:pypi/pathspec@1.1.1",
       "licenses": [
         {
@@ -671,6 +691,7 @@
       "bom-ref": "pkg:generic/uv@0.12.19",
       "name": "uv",
       "version": "0.12.19",
+      "scope": "excluded",
       "purl": "pkg:generic/uv@0.12.19",
       "licenses": [
         {
@@ -701,6 +722,7 @@
       "bom-ref": "pkg:generic/shellcheck@0.9.0",
       "name": "shellcheck",
       "version": "0.9.0",
+      "scope": "excluded",
       "purl": "pkg:generic/shellcheck@0.9.0",
       "licenses": [
         {
@@ -731,6 +753,7 @@
       "bom-ref": "pkg:generic/objdump@2.42",
       "name": "objdump",
       "version": "2.42",
+      "scope": "excluded",
       "purl": "pkg:generic/objdump@2.42",
       "licenses": [
         {
@@ -757,6 +780,7 @@
       "bom-ref": "pkg:generic/zip@3.0",
       "name": "zip",
       "version": "3.0",
+      "scope": "excluded",
       "purl": "pkg:generic/zip@3.0",
       "licenses": [
         {
@@ -783,6 +807,7 @@
       "bom-ref": "pkg:generic/python@3.12",
       "name": "python",
       "version": "3.12",
+      "scope": "excluded",
       "purl": "pkg:generic/python@3.12",
       "licenses": [
         {
@@ -809,6 +834,7 @@
       "bom-ref": "pkg:generic/zig@0.17.1",
       "name": "zig",
       "version": "0.17.1",
+      "scope": "excluded",
       "purl": "pkg:generic/zig@0.17.1",
       "licenses": [
         {
@@ -845,6 +871,7 @@
       "bom-ref": "pkg:github/actions/attest-build-provenance@2.4.0",
       "name": "attest-build-provenance",
       "version": "2.4.0",
+      "scope": "excluded",
       "purl": "pkg:github/actions/attest-build-provenance@2.4.0",
       "licenses": [
         {
@@ -881,6 +908,7 @@
       "bom-ref": "pkg:github/actions/cache@6.1.0",
       "name": "cache",
       "version": "6.1.0",
+      "scope": "excluded",
       "purl": "pkg:github/actions/cache@6.1.0",
       "licenses": [
         {
@@ -917,6 +945,7 @@
       "bom-ref": "pkg:github/actions/checkout@7.0.1",
       "name": "checkout",
       "version": "7.0.1",
+      "scope": "excluded",
       "purl": "pkg:github/actions/checkout@7.0.1",
       "licenses": [
         {
@@ -953,6 +982,7 @@
       "bom-ref": "pkg:github/actions/upload-artifact@7.0.2",
       "name": "upload-artifact",
       "version": "7.0.2",
+      "scope": "excluded",
       "purl": "pkg:github/actions/upload-artifact@7.0.2",
       "licenses": [
         {
@@ -989,6 +1019,7 @@
       "bom-ref": "pkg:github/softprops/action-gh-release@3.0.4",
       "name": "action-gh-release",
       "version": "3.0.4",
+      "scope": "excluded",
       "purl": "pkg:github/softprops/action-gh-release@3.0.4",
       "licenses": [
         {
@@ -1027,23 +1058,7 @@
       "dependsOn": [
         "pkg:generic/miniaudio@0.11.25",
         "pkg:generic/TinySoundFont@0.9",
-        "pkg:generic/TinyMidiLoader@0.7",
-        "pkg:pypi/pefile@2024.8.26",
-        "pkg:pypi/ruff@0.16.4",
-        "pkg:pypi/yamllint@1.38.0",
-        "pkg:pypi/pyyaml@6.0.4",
-        "pkg:pypi/pathspec@1.1.1",
-        "pkg:generic/uv@0.12.19",
-        "pkg:generic/shellcheck@0.9.0",
-        "pkg:generic/objdump@2.42",
-        "pkg:generic/zip@3.0",
-        "pkg:generic/python@3.12",
-        "pkg:generic/zig@0.17.1",
-        "pkg:github/actions/attest-build-provenance@2.4.0",
-        "pkg:github/actions/cache@6.1.0",
-        "pkg:github/actions/checkout@7.0.1",
-        "pkg:github/actions/upload-artifact@7.0.2",
-        "pkg:github/softprops/action-gh-release@3.0.4"
+        "pkg:generic/TinyMidiLoader@0.7"
       ]
     },
     {

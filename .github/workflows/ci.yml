@@ -90,7 +90,11 @@ jobs:
             printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/zig.zip" | sha256sum -c -
             rm -rf "$RUNNER_TEMP/zig-dist"
             mkdir -p "$RUNNER_TEMP/zig-dist"
-            unzip -q "$RUNNER_TEMP/zig.zip" -d "$RUNNER_TEMP/zig-dist"
+            # Stdlib zipfile, not the runner image's unzip: python is the
+            # pinned gate interpreter family and the archive was just
+            # hash-checked above, so extraction runs verified bytes only.
+            python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
+              "$RUNNER_TEMP/zig.zip" "$RUNNER_TEMP/zig-dist"
             echo "$RUNNER_TEMP/zig-dist/zig-x86_64-windows-${version}" >> "$GITHUB_PATH"
           else
             sha256=$(sed -n 's/^ZIG_LINUX_SHA256 := //p' Makefile)

@@ -297,6 +297,7 @@ def vendored_components(sums):
                 # database knows "TinyMidiLoader", not "tml.h".
                 "name": entry.package,
                 "version": version,
+                "scope": "required",
                 "description": entry.purpose,
                 "purl": f"pkg:generic/{entry.package}@{version}",
                 "licenses": [{"license": {"id": i}} for i in licenses],
@@ -305,7 +306,10 @@ def vendored_components(sums):
                     {"type": "website", "url": entry.source},
                     {"type": "vcs", "url": f"{entry.source}/commit/{entry.commit}"},
                 ],
-                "properties": [{"name": "openmiles:file", "value": f"{DEPS.name}/{name}"}],
+                "properties": [
+                    {"name": "openmiles:file", "value": f"{DEPS.name}/{name}"},
+                    {"name": "openmiles:shipped-in-release", "value": "true"},
+                ],
             }
         )
     if not components:
@@ -336,6 +340,7 @@ def pip_components_from(path, licenses, label):
                 "bom-ref": f"pkg:pypi/{name}@{version}",
                 "name": name,
                 "version": version,
+                "scope": "excluded",
                 "purl": f"pkg:pypi/{name}@{version}",
                 "licenses": [{"license": {"id": license_id}}],
                 # The digests the installer checks the downloaded artifacts
@@ -410,6 +415,7 @@ def action_components():
                 "bom-ref": f"pkg:github/{name}@{version.removeprefix('v')}",
                 "name": repo,
                 "version": version.removeprefix("v"),
+                "scope": "excluded",
                 "purl": f"pkg:github/{name}@{version.removeprefix('v')}",
                 "licenses": [{"license": {"id": license_id}}],
                 "hashes": [{"alg": "SHA-1", "content": sha}],
@@ -490,6 +496,7 @@ def tarball_components():
                 "bom-ref": f"pkg:generic/{name}@{version}",
                 "name": name,
                 "version": version,
+                "scope": "excluded",
                 "purl": f"pkg:generic/{name}@{version}",
                 "licenses": [{"expression": license_id}],
                 "hashes": [{"alg": "SHA-256", "content": digest}],
@@ -525,6 +532,7 @@ def system_tool_components():
                 "bom-ref": f"pkg:generic/{name}@{version}",
                 "name": name,
                 "version": version,
+                "scope": "excluded",
                 "purl": f"pkg:generic/{name}@{version}",
                 "licenses": licenses,
                 "externalReferences": [{"type": "website", "url": url}],
@@ -568,6 +576,7 @@ def zig_component():
         "bom-ref": f"pkg:generic/zig@{version}",
         "name": "zig",
         "version": version,
+        "scope": "excluded",
         "purl": f"pkg:generic/zig@{version}",
         "licenses": [{"license": {"id": "MIT"}}],
         "hashes": hashes,
@@ -576,13 +585,17 @@ def zig_component():
     }
 
 
-# The build-time graph CycloneDX consumers match advisories against: the
-# project depends on every component, and yamllint depends on its two pinned
-# transitives. Without a `dependencies` array a scanner has a flat list and
-# no edges, so a vulnerable transitive reads as a direct pin it can suggest
-# bumping (which requirements-tools.txt forbids) instead of the edge a fix
-# has to cut. Only edges the manifests actually declare are recorded: every
-# other component is a leaf until a manifest names a parent for it.
+# The build-time graph CycloneDX consumers match advisories against.
+# The shipped DLL carries only the vendored headers, so the root component
+# depends on those alone; every other component is build/test surface
+# (scope "excluded"), inventoried so a scanner sees the whole declared
+# surface without reading a lint tool as a runtime dependency of the DLL.
+# yamllint depends on its two pinned transitives. Without a `dependencies`
+# array a scanner has a flat list and no edges, so a vulnerable transitive
+# reads as a direct pin it can suggest bumping (which the requirements
+# files forbid) instead of the edge a fix has to cut. Only edges the
+# manifests actually declare are recorded: every other component is a
+# leaf until a manifest names a parent for it.
 DEPENDS_ON = {
     "yamllint": ("pyyaml", "pathspec"),
 }
@@ -599,7 +612,15 @@ def dependency_graph(root_ref, components):
     by_name = {}
     for component in components:
         by_name.setdefault(component["name"].lower(), []).append(component["bom-ref"])
-    graph = [{"ref": root_ref, "dependsOn": [c["bom-ref"] for c in components]}]
+    shipped = [
+        c["bom-ref"]
+        for c in components
+        if any(
+            p["name"] == "openmiles:shipped-in-release" and p["value"] == "true"
+            for p in c.get("properties", [])
+        )
+    ]
+    graph = [{"ref": root_ref, "dependsOn": shipped}]
     for component in components:
         depends = []
         for target in DEPENDS_ON.get(component["name"].lower(), ()):
