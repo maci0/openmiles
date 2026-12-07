@@ -1406,6 +1406,33 @@ pub const Sample = struct {
         }
     }
 
+    // Sibling: Sample3D.finishDecoderLoad re-applies all stored spatial
+    // settings on a fresh sound. HSAMPLE v7/v8/v9 setters store S3D state
+    // and push to ma only when already initialized, so state set before a
+    // load (enable3D, set_sample_3D_distances/cone, volume falloff graph)
+    // must land here or it is dropped on the NO_SPATIALIZATION sound.
+    fn applyS3DState(self: *Sample) void {
+        const vol_n = self.falloff_count[@backingInt(FalloffKind.volume)];
+        var near = self.s3d_min_dist;
+        var far = self.s3d_max_dist;
+        if (vol_n > 0) {
+            const pts = &self.falloff_graph[@backingInt(FalloffKind.volume)];
+            const gn = pts[0].x;
+            const gf = pts[vol_n - 1].x;
+            if (gf > gn and !std.math.isNan(gn) and !std.math.isNan(gf)) {
+                near = gn;
+                far = gf;
+            }
+        }
+        ma.ma_sound_set_min_distance(&self.sound, near);
+        ma.ma_sound_set_max_distance(&self.sound, far);
+        ma.ma_sound_set_position(&self.sound, self.s3d_pos[0], self.s3d_pos[1], -self.s3d_pos[2]);
+        ma.ma_sound_set_velocity(&self.sound, self.s3d_vel[0], self.s3d_vel[1], -self.s3d_vel[2]);
+        ma.ma_sound_set_direction(&self.sound, self.s3d_face[0], self.s3d_face[1], -self.s3d_face[2]);
+        ma.ma_sound_set_cone(&self.sound, self.s3d_cone_inner_deg * deg2rad, self.s3d_cone_outer_deg * deg2rad, root.clampUnit(self.s3d_cone_outer_vol));
+        ma.ma_sound_set_spatialization_enabled(&self.sound, if (self.is_3D != 0) ma.MA_TRUE else ma.MA_FALSE);
+    }
+
     /// Shared post-init tail of every decoder-backed Sample load: adopt the
     /// decoder, cache the length, apply stored rate/volume/pan state, register
     /// the EOS bridge, and re-apply any loop range. No fallible step here;
@@ -1441,6 +1468,7 @@ pub const Sample = struct {
         // loops (count == 0). Finite loop counting is handled by the EOS bridge.
         ma.ma_sound_set_looping(&self.sound, 0);
         _ = ma.ma_sound_set_end_callback(&self.sound, Sample.eosCallbackBridge, self);
+        self.applyS3DState();
         if (self.loop_end_frame > 0) {
             _ = ma.ma_data_source_set_range_in_pcm_frames(decoder, 0, self.loop_end_frame);
         }
@@ -1722,6 +1750,7 @@ pub const Sample = struct {
             ma.ma_sound_set_pitch(&self.sound, self.pitch);
             ma.ma_sound_set_looping(&self.sound, 0);
             _ = ma.ma_sound_set_end_callback(&self.sound, Sample.eosCallbackBridge, self);
+            self.applyS3DState();
         }
         if (!self.stream_src.loadBuffer(index, data, @intCast(len))) return error.BufferSlotOccupied;
     }
@@ -3023,4 +3052,43 @@ test "the end-of-sound bridge restarts a looping sample and clears the done flag
     try std.testing.expect(s.is_done.load(.acquire));
     try std.testing.expectEqual(@as(u32, 1), CbProbe.eob_calls);
     try std.testing.expectEqual(@as(u32, 1), CbProbe.eos_calls);
+}
+
+test "3D state set before load lands on the loaded sound" {
+    const allocator = std.testing.allocator;
+    const drv = try DigitalDriver.init(allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const s = try Sample.init(drv);
+    defer s.deinit();
+    s.is_3D = 1;
+    s.s3d_pos = .{ 11, 22, 33 };
+    s.s3d_vel = .{ 2, 3, 4 };
+    s.s3d_face = .{ 0, 0, 1 };
+    s.s3d_min_dist = 5.0;
+    s.s3d_max_dist = 100.0;
+    s.s3d_cone_inner_deg = 90.0;
+    s.s3d_cone_outer_deg = 180.0;
+    s.s3d_cone_outer_vol = 0.5;
+    const pcm = try allocator.alloc(u8, 64);
+    defer allocator.free(pcm);
+    @memset(pcm, 0);
+    const wav = try root.buildWavFromPcm(allocator, pcm, 1, 44100, 16);
+    defer allocator.free(wav);
+    try s.loadFromMemory(wav, true);
+    try std.testing.expectEqual(@as(u32, 1), ma.ma_sound_is_spatialization_enabled(&s.sound));
+    const pos = ma.ma_sound_get_position(&s.sound);
+    try std.testing.expect(@abs(pos.x - 11) < 0.01 and @abs(pos.y - 22) < 0.01 and @abs(pos.z - (-33)) < 0.01);
+    const vel = ma.ma_sound_get_velocity(&s.sound);
+    try std.testing.expect(@abs(vel.x - 2) < 0.01 and @abs(vel.y - 3) < 0.01 and @abs(vel.z - (-4)) < 0.01);
+    const dir = ma.ma_sound_get_direction(&s.sound);
+    try std.testing.expect(@abs(dir.x) < 0.01 and @abs(dir.y) < 0.01 and @abs(dir.z - (-1)) < 0.01);
+    try std.testing.expect(@abs(ma.ma_sound_get_min_distance(&s.sound) - 5.0) < 0.01);
+    try std.testing.expect(@abs(ma.ma_sound_get_max_distance(&s.sound) - 100.0) < 0.01);
+    var cone_in: f32 = 0;
+    var cone_out: f32 = 0;
+    var cone_vol: f32 = 0;
+    ma.ma_sound_get_cone(&s.sound, &cone_in, &cone_out, &cone_vol);
+    try std.testing.expect(@abs(cone_in - 90.0 * deg2rad) < 0.01);
+    try std.testing.expect(@abs(cone_out - 180.0 * deg2rad) < 0.01);
+    try std.testing.expect(@abs(cone_vol - 0.5) < 0.01);
 }
