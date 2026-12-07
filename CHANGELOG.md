@@ -45,6 +45,27 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.7] - 2026-12-07
+
+### Fixed
+
+- Mixer bus allocation is bounded per driver (64 buses), so an
+  `AIL_allocate_bus` loop cannot grow the node graph without bound;
+  freeing all buses reopens the slots.
+
+### Changed
+
+- Shared size and channel bounds are single-sourced from
+  `max_file_load_bytes` and miniaudio's own constants, so the caps
+  cannot drift apart as independent literals.
+- Miles instance scans walk instances in id order instead of a
+  per-call minimum search.
+- CLI `--` separator honored and error exits cleaned up across the
+  gate scripts and harnesses; aarch64 test block named, Python
+  pinned in `.python-version`, and `make check-setup` added.
+- Threat model re-anchored to current line numbers and updated for
+  the bounded mixer-bus allocation and the single-sourced bounds.
+
 ## [0.10.6] - 2026-12-07
 
 ### Fixed
@@ -1817,7 +1838,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.6...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.7...HEAD
+[0.10.7]: https://github.com/maci0/openmiles/compare/v0.10.6...v0.10.7
 [0.10.6]: https://github.com/maci0/openmiles/compare/v0.10.5...v0.10.6
 [0.10.5]: https://github.com/maci0/openmiles/compare/v0.10.4...v0.10.5
 [0.10.4]: https://github.com/maci0/openmiles/compare/v0.10.3...v0.10.4
