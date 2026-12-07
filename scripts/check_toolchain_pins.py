@@ -374,6 +374,7 @@ def contributing_problems(floor, pins):
         "ruff": pins.get("RUFF_VERSION"),
         "yamllint": pins.get("YAMLLINT_VERSION"),
         "shellcheck": pins.get("SHELLCHECK_VERSION"),
+        "Python": pins.get("PYTHON_VERSION"),
     }
     for tool, want in expected.items():
         m = re.search(rf"^\| {re.escape(tool)} \| ([\d.]+) \|", text, re.MULTILINE)
@@ -467,7 +468,9 @@ def main():
             "build.zig.zon pins zig; the Makefile literals pin uv, ruff, yamllint, "
             "shellcheck with its tarball digest, and objdump."
         )
-        print("ruff.toml pins the Python floor; run the gates on an interpreter that meets it.")
+        print(
+            "ruff.toml pins the Python floor; the Makefile pins the exact minor the gates run on."
+        )
         return 1
 
     print(

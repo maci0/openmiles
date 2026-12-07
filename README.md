@@ -82,14 +82,15 @@ nobody runs from that install. `make check-tests-collected` asserts every
 `test "name"` a source declares ran in one of the two test binaries, so a
 file nothing imports cannot silently drop its tests from the suite.
 
-`make lint` needs a Python 3 interpreter (the gates run under
-`python3`, or `python` where that is the name on PATH),
+`make lint` needs Python 3.12 (the pinned minor in `PYTHON_VERSION` in the
+Makefile; the gates run under `python3`, or `python` where that is the name
+on PATH),
 [ruff](https://docs.astral.sh/ruff/) 0.16.4,
 [yamllint](https://github.com/adrienverge/yamllint) 1.38.0 and
 [shellcheck](https://www.shellcheck.net/) 0.9.0 (the pinned
 versions, checked before they run) besides Zig, since the `scripts/` gate and
 the workflows are linted too; `make lint` names any of them that is
-missing. CI brings in the same four at the same pins: Zig through `setup-zig`
+missing. CI brings in the same tools at the same pins: Zig through `setup-zig`
 at the version in `build.zig.zon`, ruff and yamllint through `uv tool install`
 at the versions in the `Makefile`, and shellcheck as the pinned binary whose
 release tarball both workflows verify against `SHELLCHECK_SHA256` in the

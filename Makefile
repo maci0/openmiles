@@ -314,7 +314,7 @@ check-parity-tools:
 # check-toolchain comes first because `zig fmt` is part of this gate: a stray
 # zig on PATH would format-check the tree with a formatter no other step
 # compares against, and a green run would mean nothing.
-lint: check-toolchain check-host-tools
+lint: check-toolchain check-host-tools check-interpreter
 	zig fmt --check .
 	shellcheck scripts/*.sh
 	$(PYTHON) scripts/check_header.py
@@ -331,7 +331,9 @@ lint: check-toolchain check-host-tools
 	@$(MAKE) --no-print-directory check-yaml
 	@$(MAKE) --no-print-directory check-pins
 
-format:
+format: check-toolchain
+	@command -v ruff >/dev/null 2>&1 || { echo "error: ruff $(RUFF_VERSION) not found on PATH; uv tool install ruff==$(RUFF_VERSION)" >&2; exit 1; }
+	@v=`ruff --version | cut -d' ' -f2`; [ "$$v" = "$(RUFF_VERSION)" ] || { echo "error: ruff $(RUFF_VERSION) required, found $$v; uv tool install ruff==$(RUFF_VERSION)" >&2; exit 1; }
 	zig fmt .
 	ruff format .
 
@@ -387,7 +389,7 @@ help:
 	@echo "  check-python        assert ruff on PATH is the pinned version, then lint and format-check"
 	@echo "  check-yaml          assert yamllint on PATH is the pinned version, then lint .github"
 	@echo "  check-tests-collected  assert every test a source declares ran in a test binary (runs the suite)"
-	@echo "  check-interpreter   assert a Python 3 interpreter is named python3 or python"
+	@echo "  check-interpreter   assert the resolved Python is the pinned PYTHON_VERSION minor"
 	@echo "  check-parity-tools  assert pefile is importable (only make parity needs it)"
 	@echo "  check-pins          assert the zig, uv, ruff, yamllint, and shellcheck pins agree across the tree, no workflow repeats one, the C warning set matches c_flags, and the interpreter meets ruff.toml's floor"
 	@echo ""

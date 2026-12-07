@@ -2,7 +2,7 @@
 
 ## Setup
 
-Six tools, all version-pinned in the tree:
+Seven tools, all version-pinned in the tree:
 
 | Tool | Version | Declared in | Install (any equivalent works) |
 |------|---------|-------------|---------------------------------|
@@ -12,6 +12,7 @@ Six tools, all version-pinned in the tree:
 | yamllint | 1.38.0 | `YAMLLINT_VERSION` in the `Makefile` | `uv tool install yamllint==1.38.0` |
 | shellcheck | 0.9.0 | `SHELLCHECK_VERSION` in the `Makefile` | pinned binary download in `.github/workflows/ci.yml` (a package-manager build at any other version is refused by `make lint`) |
 | objdump | 2.42 | `OBJDUMP_VERSION` in the `Makefile` | binutils 2.42 (`release.yml` refuses any other version when it smoke-tests the shipped DLL) |
+| Python | 3.12 | `PYTHON_VERSION` in the `Makefile` | any 3.12.x named `python3` or `python` on PATH (`make lint` and the `scripts/*.py` gates refuse any other minor) |
 
 `uv` is only the installer for the two pinned linters (CI brings it in the same
 way), so nothing else in the tree needs it.
@@ -107,7 +108,8 @@ it, so an aarch64 host fails to compile the stdcall exports whatever its
 operating system; the README's note on that is the one to read before filing a
 bug against an ARM machine. The `make` targets and the two `scripts/*.sh` gates
 need more: a POSIX shell (`sh`, GNU make, `sed`, `command -v`), plus `bash`,
-`shellcheck`, and a Python 3 interpreter named either `python3` or `python`. The
+`shellcheck`, and Python 3.12 (the pinned minor; see `PYTHON_VERSION` in the
+`Makefile`) named either `python3` or `python`. The
 two shell gates carry a `#!/usr/bin/env bash` shebang and use bash arrays, so
 `sh` covers `make` and the recipe shells, not those two. On Windows that means
 MSYS2, Cygwin, or Git Bash, none of which the Windows runner has, which is why
