@@ -1514,6 +1514,16 @@ pub const Sequence = struct {
         self.is_paused = false;
         self.is_done.store(false, .release);
         self.was_stopped.store(false, .release);
+        // The new file starts at zero, so the position its predecessor left
+        // behind goes with it: rewindToStart resets the beat clock, the XMIDI
+        // loop stack and any tempo fade on every pass, and resetToBeginning
+        // reseeds loops_remaining from loop_count. Without the same reset
+        // here a reused handle reports the old file's beat/measure and
+        // remaining loops until it is started again.
+        self.loops_remaining = self.loop_count;
+        self.tempo_fade_active = false;
+        self.xmidi_loop_depth = 0;
+        self.resyncBeatClockAt(0);
     }
 
     /// Everything a pass back to the start of the sequence has to restore,
