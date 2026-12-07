@@ -711,22 +711,12 @@ pub fn build(b: *std.Build) void {
     // to the private bridges they exercise). A file may belong to only one
     // module, so these cannot be pulled into test_root — they get their own
     // test artifact rooted at the same source as the openmiles module.
-    const engine_c_impl = b.addObject(.{
-        .name = "engine_c_impl",
-        .root_module = b.createModule(.{
-            .target = test_target,
-            .optimize = build_optimize,
-            .link_libc = true,
-            .pic = true,
-            .stack_protector = stackCanariesFor(build_optimize),
-            .sanitize_c = sanitize_c,
-        }),
-    });
-    engine_c_impl.root_module.addIncludePath(b.path("deps"));
-    engine_c_impl.root_module.addCSourceFile(.{
-        .file = b.path("src/bindings/c_impl.c"),
-        .flags = cFlagsFor(build_optimize, true),
-    });
+    // The engine tests link the same c_impl object as the module tests:
+    // both are test_target + build_optimize + sanitize_c, so a second
+    // addObject for engine_c_impl paid a second full miniaudio+tsf
+    // compile (3s cold, shown twice in the --summary all trace) for
+    // byte-identical work. One Compile step linked into two binaries is
+    // built once and reused, which the trace now shows as (reused).
     const engine_tests = b.addTest(.{
         .filters = test_filters,
         .root_module = b.createModule(.{
@@ -747,7 +737,7 @@ pub fn build(b: *std.Build) void {
     engine_tests.link_z_relro = true;
     engine_tests.root_module.addIncludePath(b.path("deps"));
     engine_tests.root_module.addIncludePath(b.path("src"));
-    engine_tests.root_module.addObject(engine_c_impl);
+    engine_tests.root_module.addObject(tb.c_impl);
     const run_engine_tests = b.addRunArtifact(engine_tests);
     if (!test_arch_blocked) test_step.dependOn(&run_engine_tests.step);
 

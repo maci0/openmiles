@@ -91,7 +91,13 @@ build: check-toolchain
 # quiet filtered pass names no count, so a filter the build accepted but the
 # runner matched nothing in would read as a green edit-test loop. The summary
 # is per binary for the two test roots, and a filter that matches in one
-# binary only still ends on a count that settles what ran.
+# binary only still ends on a count that settles what ran. A cached run
+# prints no count at all, so the recipes match the filter against the
+# declared test names in each root's files before the run
+# (scripts/filter_roots.py) and name the binary that runs zero tests
+# there; grepping the summary's wording for that note fired on every
+# cached run, both-binary filters included, and a Zig upgrade renaming
+# the line would retire it silently.
 #
 # The summary's skipped count names none of the tests behind it, so the
 # unfiltered run names every conditional skip that fires in this
@@ -104,17 +110,13 @@ build: check-toolchain
 # body then skips (the Miles 6 measurements at the default mss-version),
 # and a cached run's summary prints no count at all, so without the note
 # that pass reads as the test having run. Its summary still prints.
-test: check-toolchain
+test: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
+	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \
 	  out=$$(zig build test -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
 	  printf '%s\n' "$$out"; \
-	  if [ $$rc -eq 0 ]; then \
-	    case "$$out" in \
-	      *"run test success"*|*"run test cached"*) echo "note: filter '$$FILTER' matched no test in one binary (0 run there); the count above is the other binary only" ;; \
-	    esac; \
-	  fi; \
 	  exit $$rc; \
 	else \
 	  sh scripts/print_test_skips.sh; \
@@ -128,17 +130,13 @@ test: check-toolchain
 # that only the shipped shape has reaches a player first. ReleaseSafe keeps
 # the safety checks and drops only the optimization, so it covers neither.
 # -Doptimize=ReleaseFast on the same test binaries, FILTER works here too.
-test-shipped: check-toolchain
+test-shipped: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
+	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \
 	  out=$$(zig build test -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
 	  printf '%s\n' "$$out"; \
-	  if [ $$rc -eq 0 ]; then \
-	    case "$$out" in \
-	      *"run test success"*|*"run test cached"*) echo "note: filter '$$FILTER' matched no test in one binary (0 run there); the count above is the other binary only" ;; \
-	    esac; \
-	  fi; \
 	  exit $$rc; \
 	else \
 	  sh scripts/print_test_skips.sh; \
@@ -152,17 +150,13 @@ test-shipped: check-toolchain
 # already on in the Debug build `test` uses; what this adds is UB in the C
 # sources and the vendored headers translate-C pulls in, which is where the
 # interpreter code in src/ actually lives.
-sanitize: check-toolchain
+sanitize: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
+	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \
 	  out=$$(zig build test -Dsanitize -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
 	  printf '%s\n' "$$out"; \
-	  if [ $$rc -eq 0 ]; then \
-	    case "$$out" in \
-	      *"run test success"*|*"run test cached"*) echo "note: filter '$$FILTER' matched no test in one binary (0 run there); the count above is the other binary only" ;; \
-	    esac; \
-	  fi; \
 	  exit $$rc; \
 	else \
 	  sh scripts/print_test_skips.sh; \
