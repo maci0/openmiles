@@ -803,20 +803,10 @@ pub fn AIL_set_sample_51_volume_pan(s_opt: ?*Sample, volume: f32, pan: f32, fb_p
     const sv = std.math.pow(f32, v, 10.0 / 6.0);
     const front: f32 = if (fb == 0.5) 0.812252196 else std.math.pow(f32, 1.0 - fb, 0.3);
     const back: f32 = if (fb == 0.5) 0.812252196 else std.math.pow(f32, fb, 0.3);
-    var left: f32 = undefined;
-    var right: f32 = undefined;
-    if (p != fb) {
-        if (p == 0.5) {
-            left = sv * 0.812252196;
-            right = sv * 0.812252196;
-        } else {
-            left = sv * std.math.pow(f32, 1.0 - p, 0.3);
-            right = sv * std.math.pow(f32, p, 0.3);
-        }
-    } else {
-        left = sv * front;
-        right = sv * back;
-    }
+    // Pan law on p alone: the p == fb arm computed front/back, which are the
+    // same expressions evaluated at fb == p, so both arms were sv * panlaw(p).
+    const left: f32 = if (p == 0.5) sv * 0.812252196 else sv * std.math.pow(f32, 1.0 - p, 0.3);
+    const right: f32 = if (p == 0.5) sv * 0.812252196 else sv * std.math.pow(f32, p, 0.3);
     // Drive the stereo engine first (setVolumePanF also writes v51_levels[0..1]
     // as the 2D pair) -- then store the full 5.1 channel set so it isn't
     // clobbered.

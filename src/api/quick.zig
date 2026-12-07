@@ -223,51 +223,11 @@ pub fn AIL_quick_set_reverb(s_opt: ?*Sample, reverb_level: f32, reverb_reflect_t
 }
 pub fn AIL_quick_load_and_play(filename: [*:0]const u8, loop_count: i32, start_paused: i32) callconv(.winapi) ?*Sample {
     openmiles.clearLastError();
-    if (openmiles.lastDigitalDriver()) |d| {
-        const s = openmiles.Sample.init(d) catch |err| {
-            log("AIL_quick_load_and_play('{s}'): Sample.init failed ({any})\n", .{ filename, err });
-            openmiles.setLastError("Failed to allocate sample for quick load and play");
-            return null;
-        };
-        var load_err: ?anyerror = null;
-        loaded: {
-            if (openmiles.currentFileCallbacks() != null) {
-                if (openmiles.fileCallbackReadAll(d.allocator, filename)) |b| {
-                    s.loadFromOwnedMemory(b) catch |err| {
-                        d.allocator.free(b);
-                        load_err = err;
-                        break :loaded;
-                    };
-                    s.setLoopCount(loop_count);
-                    if (start_paused == 0) s.start();
-                    return s;
-                } else |err| {
-                    // As in AIL_quick_load: a VFS the app installed is the
-                    // filesystem, so a read it could not serve fails the load
-                    // rather than reaching for a same-named file on disk.
-                    log("AIL_quick_load_and_play: callback read failed ({any})\n", .{err});
-                    load_err = err;
-                    break :loaded;
-                }
-            }
-            s.loadFromFile(std.mem.span(filename)) catch |err| {
-                load_err = err;
-                break :loaded;
-            };
-            s.setLoopCount(loop_count);
-            if (start_paused == 0) s.start();
-            return s;
-        }
-        if (load_err) |err| {
-            log("AIL_quick_load_and_play: loading '{s}' failed ({any})\n", .{ filename, err });
-            openmiles.setLastErrorFmt("AIL_quick_load_and_play: cannot load '{s}' ({any})", .{ filename, err });
-        } else {
-            openmiles.setLastError("Failed to load quick sample file");
-        }
-        s.deinit();
-        return null;
-    }
-    return null;
+    const d = openmiles.lastDigitalDriver() orelse return null;
+    const s = loadQuickSample(d, filename) orelse return null;
+    s.setLoopCount(loop_count);
+    if (start_paused == 0) s.start();
+    return s;
 }
 pub fn AIL_quick_type(s_opt: ?*Sample) callconv(.winapi) i32 {
     if (s_opt == null) return 0;
