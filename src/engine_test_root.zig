@@ -19,4 +19,7 @@ comptime {
     _ = @import("utils/logger.zig");
     _ = @import("utils/wide.zig");
     _ = @import("utils/dynlib.zig");
+    _ = @import("utils/saturate.zig");
+    _ = @import("utils/list.zig");
+    _ = @import("utils/fs_compat.zig");
 }

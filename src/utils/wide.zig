@@ -171,6 +171,33 @@ test "short destination fails instead of overrunning" {
     try testing.expectError(error.InvalidUtf8, toWide("\xFF", &wbuf));
 }
 
+test "toWide fits exactly one terminator and no less" {
+    // toWide needs buf.len >= utf8.len + 1 for the NUL: an off-by-one here
+    // either rejects a path that exactly fits or writes the terminator
+    // past the buffer. Pin both sides of the boundary.
+    var exact: [4]u16 = undefined;
+    const w = try toWide("abc", &exact); // 3 chars + NUL = 4 units
+    try testing.expectEqual(@as(usize, 3), w.len);
+    try testing.expectEqual(@as(u16, 0), exact[3]);
+    var short: [3]u16 = undefined;
+    try testing.expectError(error.NoSpaceLeft, toWide("abc", &short));
+    var empty: [1]u16 = undefined;
+    const ew = try toWide("", &empty);
+    try testing.expectEqual(@as(usize, 0), ew.len);
+    try testing.expectEqual(@as(u16, 0), empty[0]);
+    var none: [0]u16 = undefined;
+    try testing.expectError(error.NoSpaceLeft, toWide("", &none));
+    // The bound is worst-case (one unit per byte), so a 2-byte char in a
+    // 2-unit buffer is refused even though it needs only 1 unit + NUL:
+    // sizing by byte count is the documented contract, and a caller that
+    // sized by code points would be refused here rather than overrun.
+    var mb: [3]u16 = undefined;
+    const mw = try toWide("\u{00e9}", &mb);
+    try testing.expectEqual(@as(usize, 1), mw.len);
+    var mb_short: [2]u16 = undefined;
+    try testing.expectError(error.NoSpaceLeft, toWide("\u{00e9}", &mb_short));
+}
+
 test "a buffer sized in UTF-16 units is not sized in UTF-8 bytes" {
     // 100 units of two-byte characters need 300 bytes, not 100: a caller that
     // sized the destination by unit count would see NoSpaceLeft here and drop

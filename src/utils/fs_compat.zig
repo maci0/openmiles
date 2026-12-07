@@ -342,3 +342,54 @@ pub fn dupeResolvedPathZ(allocator: std.mem.Allocator, path: []const u8) ![:0]u8
     logResolvedPath(path, resolved);
     return try allocator.dupeSentinel(u8, resolved, 0);
 }
+
+const testing = std.testing;
+
+test "readLength and writeLength without a fault return the length unchanged" {
+    defer fault = null;
+    try testing.expectEqual(@as(usize, 0), readLength("a.wav", 0));
+    try testing.expectEqual(@as(usize, 7), readLength("a.wav", 7));
+    try testing.expectEqual(@as(usize, 7), writeLength("a.wav", 7));
+}
+
+test "readLength and writeLength clamp to len and honor per-path hooks" {
+    const Hooks = struct {
+        fn short(p: []const u8) ?usize {
+            return if (std.mem.endsWith(u8, p, "short.wav")) @as(?usize, 3) else null;
+        }
+        fn over(p: []const u8) ?usize {
+            _ = p;
+            return 1_000_000;
+        }
+        fn none(_: []const u8) ?usize {
+            return null;
+        }
+    };
+    defer fault = null;
+
+    // Hook names a shorter length: truncated (the short-write/short-read model).
+    fault = &.{ .truncate_read = Hooks.short, .truncate_write = Hooks.short };
+    try testing.expectEqual(@as(usize, 3), readLength("clip/short.wav", 10));
+    try testing.expectEqual(@as(usize, 3), writeLength("clip/short.wav", 10));
+    try testing.expectEqual(@as(usize, 10), readLength("clip/full.wav", 10));
+    try testing.expectEqual(@as(usize, 10), writeLength("clip/full.wav", 10));
+    // Shorter than the hook's answer: length wins, never grows past the buffer.
+    try testing.expectEqual(@as(usize, 2), readLength("clip/short.wav", 2));
+
+    // Hook overshoots: clamped to len, so a schedule cannot promise more
+    // bytes than the caller asked for (which would over-read).
+    fault = &.{ .truncate_read = Hooks.over, .truncate_write = Hooks.over };
+    try testing.expectEqual(@as(usize, 10), readLength("any", 10));
+    try testing.expectEqual(@as(usize, 10), writeLength("any", 10));
+    try testing.expectEqual(@as(usize, 0), readLength("any", 0));
+
+    // Hooks installed but answering null: unchanged.
+    fault = &.{ .truncate_read = Hooks.none, .truncate_write = Hooks.none };
+    try testing.expectEqual(@as(usize, 5), readLength("any", 5));
+    try testing.expectEqual(@as(usize, 5), writeLength("any", 5));
+
+    // Fault struct present but the relevant hook null: unchanged.
+    fault = &.{ .truncate_read = null, .truncate_write = null };
+    try testing.expectEqual(@as(usize, 5), readLength("any", 5));
+    try testing.expectEqual(@as(usize, 5), writeLength("any", 5));
+}

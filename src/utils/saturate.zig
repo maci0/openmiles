@@ -35,3 +35,44 @@ pub fn satU64(v: anytype) u64 {
     if (v >= 1.8446744e19) return std.math.maxInt(u64);
     return @intFromFloat(v);
 }
+
+const testing = std.testing;
+
+test "satI32 clamps non-finite and out-of-range, truncates in-range" {
+    try testing.expectEqual(@as(i32, 0), satI32(std.math.nan(f64)));
+    try testing.expectEqual(std.math.maxInt(i32), satI32(std.math.inf(f64)));
+    try testing.expectEqual(std.math.minInt(i32), satI32(-std.math.inf(f64)));
+    try testing.expectEqual(std.math.maxInt(i32), satI32(2147483647.0));
+    try testing.expectEqual(std.math.maxInt(i32), satI32(3.0e9));
+    try testing.expectEqual(std.math.minInt(i32), satI32(-2147483648.0));
+    try testing.expectEqual(std.math.minInt(i32), satI32(-3.0e9));
+    try testing.expectEqual(std.math.maxInt(i32), satI32(@floatCast(@as(f32, @floatFromInt(std.math.maxInt(i32))))));
+    try testing.expectEqual(@as(i32, 0), satI32(0.0));
+    try testing.expectEqual(@as(i32, -42), satI32(-42.9));
+    try testing.expectEqual(@as(i32, 42), satI32(42.9));
+}
+
+test "satU32 clamps non-finite and out-of-range, truncates in-range" {
+    try testing.expectEqual(@as(u32, 0), satU32(std.math.nan(f64)));
+    try testing.expectEqual(@as(u32, 0), satU32(std.math.nan(f32)));
+    try testing.expectEqual(@as(u32, 0), satU32(-1.0));
+    try testing.expectEqual(@as(u32, 0), satU32(-std.math.inf(f64)));
+    try testing.expectEqual(std.math.maxInt(u32), satU32(std.math.inf(f64)));
+    try testing.expectEqual(std.math.maxInt(u32), satU32(4294967295.0));
+    try testing.expectEqual(std.math.maxInt(u32), satU32(1.0e12));
+    try testing.expectEqual(@as(u32, 0), satU32(0.9));
+    try testing.expectEqual(@as(u32, 4294967294), satU32(4294967294.9));
+    try testing.expectEqual(@as(u32, 7), satU32(@as(f32, 7.9)));
+}
+
+test "satU64 clamps non-finite and out-of-range, truncates in-range" {
+    try testing.expectEqual(@as(u64, 0), satU64(std.math.nan(f64)));
+    try testing.expectEqual(@as(u64, 0), satU64(std.math.nan(f32)));
+    try testing.expectEqual(@as(u64, 0), satU64(-1.0));
+    try testing.expectEqual(@as(u64, 0), satU64(-std.math.inf(f64)));
+    try testing.expectEqual(std.math.maxInt(u64), satU64(std.math.inf(f64)));
+    try testing.expectEqual(std.math.maxInt(u64), satU64(1.9e19));
+    try testing.expectEqual(@as(u64, 0), satU64(0.9));
+    try testing.expectEqual(@as(u64, 1) << 63, satU64(9223372036854775808.0));
+    try testing.expectEqual(@as(u64, 12_345_678), satU64(12_345_678.9));
+}

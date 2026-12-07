@@ -721,15 +721,19 @@ test "xmidiBareToSmf preserves tempo meta event" {
     const smf = try openmiles.xmidiBareToSmf(allocator, &xmidi);
     defer allocator.free(smf);
 
-    // Search for the file's tempo bytes (0x07 0xA1 0x20) in the output
-    var found_tempo = false;
-    for (0..smf.len -| 2) |i| {
-        if (smf[i] == 0x07 and smf[i + 1] == 0xA1 and smf[i + 2] == 0x20) {
-            found_tempo = true;
-            break;
-        }
-    }
-    try testing.expect(found_tempo);
+    // The converter emits its own default tempo (1 000 000 us) first, then
+    // the preserved 500 000 us tempo at delta 0, then the note. A bare byte
+    // search passed even if the tempo landed after the note or with a
+    // wrong delta, so pin the track bytes exactly.
+    try testing.expect(std.mem.indexOf(u8, smf, &[_]u8{ 0xFF, 0x51, 0x03, 0x0F, 0x42, 0x40 }) != null);
+    try testing.expect(std.mem.indexOf(u8, smf, &[_]u8{ 0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20 }) != null);
+    // Order: default tempo, preserved tempo, note-on, synthetic note-off, EOT.
+    const dflt = std.mem.indexOf(u8, smf, &[_]u8{ 0xFF, 0x51, 0x03, 0x0F, 0x42, 0x40 }).?;
+    const kept = std.mem.indexOf(u8, smf, &[_]u8{ 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20 }).?;
+    const note_on = std.mem.indexOf(u8, smf, &[_]u8{ 0x90, 0x3C, 0x64 }).?;
+    const note_off = std.mem.indexOf(u8, smf, &[_]u8{ 0x80, 0x3C, 0x40 }).?;
+    try testing.expect(dflt < kept and kept < note_on and note_on < note_off);
+    try testing.expectEqualSlices(u8, &[_]u8{ 0xFF, 0x2F, 0x00 }, smf[smf.len - 3 ..]);
 }
 
 test "xmidiBareToSmf returns error on invalid data" {
@@ -1042,22 +1046,36 @@ test "detectMidiSize unknown format returns sentinel" {
     try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectMidiSize(&data));
 }
 
-test "getMsCount returns monotonically increasing values" {
-    const t1 = openmiles.getMsCount();
-    var waited: u32 = 0;
-    while (openmiles.getMsCount() == t1 and waited < 5000) : (waited += 10) {
-        pollSleep();
-    }
-    try testing.expect(openmiles.getMsCount() > t1);
-}
+test "getMsCount and getUsCount are exact under a virtual clock" {
+    // Deterministic form of the old real-clock poll: a poll that only
+    // asserts "> t1" passes a counter that jumps by a second, wraps, or
+    // counts the wrong unit, and it can stall on a loaded CI machine.
+    // The virtual clock re-bases the counters, so the expected values are
+    // exact and independent of wall time and test order.
+    openmiles.useVirtualClock(0);
+    defer openmiles.useRealClock();
+    try testing.expectEqual(@as(u32, 0), openmiles.getMsCount());
+    try testing.expectEqual(@as(u32, 0), openmiles.getUsCount());
+    try testing.expectEqual(@as(u64, 0), openmiles.getMsCount64());
+    try testing.expectEqual(@as(u64, 0), openmiles.getUsCount64());
 
-test "getUsCount returns monotonically increasing values" {
-    const t1 = openmiles.getUsCount();
-    var waited: u32 = 0;
-    while (openmiles.getUsCount() == t1 and waited < 5000) : (waited += 10) {
-        pollSleep();
-    }
-    try testing.expect(openmiles.getUsCount() > t1);
+    openmiles.clock.advance(1_500_000); // 1.5 ms
+    try testing.expectEqual(@as(u32, 1), openmiles.getMsCount());
+    try testing.expectEqual(@as(u32, 1500), openmiles.getUsCount());
+    try testing.expectEqual(@as(u64, 1), openmiles.getMsCount64());
+    try testing.expectEqual(@as(u64, 1500), openmiles.getUsCount64());
+
+    // A negative advance never moves time backwards (Clock.advance clamps
+    // at 0): a rewound counter would read as a stalled run.
+    openmiles.clock.advance(-1_000_000);
+    try testing.expectEqual(@as(u32, 1), openmiles.getMsCount());
+    try testing.expectEqual(@as(u32, 1500), openmiles.getUsCount());
+
+    openmiles.clock.advance(250 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(u32, 251), openmiles.getMsCount());
+    try testing.expectEqual(@as(u32, 251_500), openmiles.getUsCount());
+    try testing.expectEqual(@as(u64, 251), openmiles.getMsCount64());
+    try testing.expectEqual(@as(u64, 251_500), openmiles.getUsCount64());
 }
 
 test "getRedistDirectory is empty when none is set" {
@@ -2246,8 +2264,21 @@ test "DigitalDriver setMasterVolume and getMasterVolume" {
     defer driver.deinit();
 
     driver.setMasterVolume(0.5);
-    const vol = driver.getMasterVolume();
-    try testing.expect(vol > 0.49 and vol < 0.51);
+    try testing.expectApproxEqAbs(@as(f32, 0.5), driver.getMasterVolume(), 0.01);
+    driver.setMasterVolume(0.0);
+    try testing.expectApproxEqAbs(@as(f32, 0.0), driver.getMasterVolume(), 0.01);
+    driver.setMasterVolume(1.0);
+    try testing.expectApproxEqAbs(@as(f32, 1.0), driver.getMasterVolume(), 0.01);
+    // A non-finite volume is refused wholesale (documented guard above
+    // setMasterVolume): NaN/inf must not silence or blast every voice.
+    // The loose 0.49..0.51 check this replaces passed silently here.
+    driver.setMasterVolume(0.5);
+    driver.setMasterVolume(std.math.nan(f32));
+    try testing.expectApproxEqAbs(@as(f32, 0.5), driver.getMasterVolume(), 0.01);
+    driver.setMasterVolume(std.math.inf(f32));
+    try testing.expectApproxEqAbs(@as(f32, 0.5), driver.getMasterVolume(), 0.01);
+    driver.setMasterVolume(-std.math.inf(f32));
+    try testing.expectApproxEqAbs(@as(f32, 0.5), driver.getMasterVolume(), 0.01);
 }
 
 test "DigitalDriver get3DActiveSampleCount" {
@@ -4425,39 +4456,53 @@ test "Redbook getPosition returns 0 when stopped" {
 }
 
 test "Redbook getPosition advances during playback" {
+    // Virtual clock: the offset is exact, not "some positive value poll
+    // after a sleep" (which passed a position that never moved past the
+    // start offset, and could stall on a loaded machine).
     const allocator = testing.allocator;
+    openmiles.useVirtualClock(100 * std.time.ns_per_ms);
+    defer openmiles.useRealClock();
     const rb = try openmiles.Redbook.init(allocator);
     defer rb.deinit();
 
-    rb.play(1, 5);
-    var pos: u32 = 0;
-    var waited: u32 = 0;
-    while (pos == 0 and waited < 5000) : (waited += 10) {
-        pos = rb.getPosition();
-        if (pos > 0) break;
-        pollSleep();
-    }
-    try testing.expect(pos > 0);
+    // Position counts from the offset AIL_redbook_play was given.
+    rb.play(30_000, 5);
+    try testing.expectEqual(@as(u32, 30_000), rb.getPosition());
+    openmiles.clock.advance(250 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(u32, 30_250), rb.getPosition());
+    openmiles.clock.advance(1 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(u32, 30_251), rb.getPosition());
 }
 
-test "Redbook paused position is stable" {
+test "Redbook paused position is stable and resume continues from it" {
     const allocator = testing.allocator;
+    openmiles.useVirtualClock(0);
+    defer openmiles.useRealClock();
     const rb = try openmiles.Redbook.init(allocator);
     defer rb.deinit();
 
-    rb.play(1, 5);
-    // Let some playback elapse, then pause; a paused redbook reports the frozen
-    // pause-time position, so two later reads must be identical.
-    var waited: u32 = 0;
-    while (rb.getPosition() == 0 and waited < 5000) : (waited += 10) {
-        pollSleep();
-    }
+    rb.play(1_000, 5);
+    openmiles.clock.advance(500 * std.time.ns_per_ms);
     rb.pause();
-    const p1 = rb.getPosition();
-    try testing.expect(p1 > 0);
-    openmiles.io.sleep(std.Io.Duration.fromNanoseconds(50 * std.time.ns_per_ms), .awake) catch {};
-    const p2 = rb.getPosition();
-    try testing.expectEqual(p1, p2);
+    try testing.expectEqual(openmiles.RedbookStatus.paused, rb.status);
+    try testing.expectEqual(@as(u32, 1_500), rb.getPosition());
+    // Time passes while paused: the frozen position does not move.
+    openmiles.clock.advance(50 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(u32, 1_500), rb.getPosition());
+    // Resume continues from the frozen position, not from the pause wall.
+    rb.resumePlayback();
+    try testing.expectEqual(openmiles.RedbookStatus.playing, rb.status);
+    try testing.expectEqual(@as(u32, 1_500), rb.getPosition());
+    openmiles.clock.advance(100 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(u32, 1_600), rb.getPosition());
+    // Pause before playing and resume while playing are no-ops.
+    rb.stop();
+    rb.pause();
+    try testing.expectEqual(openmiles.RedbookStatus.stopped, rb.status);
+    try testing.expectEqual(@as(u32, 0), rb.getPosition());
+    rb.play(0, 5);
+    rb.resumePlayback();
+    try testing.expectEqual(openmiles.RedbookStatus.playing, rb.status);
 }
 
 test "buildAdpcmWav mono produces valid RIFF header" {
@@ -4534,6 +4579,39 @@ test "Timer init deinit and default properties" {
     try testing.expect(!timer.is_running);
 
     timer.deinit();
+}
+
+test "Timer setPeriodUs clamps zero and oversized periods" {
+    // The run loop sleeps in period-sized slices: a 0 period would spin
+    // the callback at full speed, and a period past u32 would truncate.
+    // Both clamps are documented on setPeriodUs/min_period_us but had no
+    // direct test (the frequency-conversion test reaches only the floor
+    // through the API wrapper).
+    const dummy_cb = struct {
+        fn cb(_: u32) callconv(.winapi) void {}
+    }.cb;
+    const allocator = testing.allocator;
+    const timer = try openmiles.Timer.init(allocator, dummy_cb);
+    defer timer.deinit();
+
+    timer.setPeriodUs(0);
+    try testing.expectEqual(openmiles.Timer.min_period_us, timer.getPeriodUs());
+    try testing.expectEqual(@as(u32, 1), timer.getPeriodUs());
+    timer.setPeriodUs(1);
+    try testing.expectEqual(@as(u32, 1), timer.getPeriodUs());
+    timer.setPeriodUs(std.math.maxInt(u32));
+    try testing.expectEqual(std.math.maxInt(u32), timer.getPeriodUs());
+    timer.setPeriodUs(@as(u64, std.math.maxInt(u32)) + 1);
+    try testing.expectEqual(std.math.maxInt(u32), timer.getPeriodUs());
+    timer.setPeriodUs(std.math.maxInt(u64));
+    try testing.expectEqual(std.math.maxInt(u32), timer.getPeriodUs());
+    // tick() is inert on the real clock even for a running timer: without
+    // the virtual-clock guard a stepped timer would double-fire.
+    timer.start();
+    defer timer.stop();
+    const before = timer.getPeriodUs();
+    timer.tick();
+    try testing.expectEqual(before, timer.getPeriodUs());
 }
 
 test "Timer setPeriodUs and setUserData" {
@@ -6485,27 +6563,25 @@ test "v8 case-insensitive string compares" {
     try testing.expect(api_v8.AIL_strnicmp(&a, &d, 4) != 0);
 }
 
-test "v9 64-bit counters advance monotonically and time conversions" {
-    // Each clock must strictly advance (bounded poll, same pattern as the
-    // getMsCount/getUsCount tests) -- a frozen or backwards counter breaks
-    // every ms-position/dead-reckoning consumer, so >= alone is not enough.
-    const t0 = api_v9.AIL_ms_count64();
-    var waited: u32 = 0;
-    while (api_v9.AIL_ms_count64() == t0 and waited < 5000) : (waited += 10) {
-        pollSleep();
-    }
-    try testing.expect(api_v9.AIL_ms_count64() > t0);
-
-    const us0 = api_v9.AIL_us_count64();
-    waited = 0;
-    while (api_v9.AIL_us_count64() == us0 and waited < 5000) : (waited += 10) {
-        pollSleep();
-    }
-    try testing.expect(api_v9.AIL_us_count64() > us0);
+test "v9 64-bit counters are exact under a virtual clock" {
+    // Exact form of the old bounded poll: "> t0" passes a counter that
+    // jumps a second or counts the wrong unit. Under the virtual clock
+    // the values are known, so a frozen, backwards, or ms/us-swapped
+    // counter fails here instead of in a game polling for progress.
+    openmiles.useVirtualClock(2 * std.time.ns_per_ms);
+    defer openmiles.useRealClock();
+    try testing.expectEqual(@as(u64, 0), api_v9.AIL_ms_count64());
+    try testing.expectEqual(@as(u64, 0), api_v9.AIL_us_count64());
+    openmiles.clock.advance(3 * std.time.ns_per_ms + 250 * std.time.ns_per_us);
+    try testing.expectEqual(@as(u64, 3), api_v9.AIL_ms_count64());
+    try testing.expectEqual(@as(u64, 3250), api_v9.AIL_us_count64());
 
     // Conversions: ms -> us ticks and back.
     try testing.expectEqual(@as(u64, 5000), api_v9.AIL_ms_to_time(5));
     try testing.expectEqual(@as(u64, 5), api_v9.AIL_time_to_ms(5000));
+    try testing.expectEqual(@as(u64, 0), api_v9.AIL_ms_to_time(0));
+    try testing.expectEqual(@as(u64, 0), api_v9.AIL_time_to_ms(0));
+    try testing.expectEqual(@as(u64, 999), api_v9.AIL_time_to_ms(999_999));
 }
 
 // --- MSS v8 SoundBank loader (synthetic bank) -------------------------------
