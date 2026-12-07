@@ -378,8 +378,9 @@ pub const LimiterNode = extern struct {
     /// ma_node_init zeroes the node allocation; this one has no state to restore.
     pub fn postInit(_: *LimiterNode) void {}
     pub fn softClip(x: f32) f32 {
+        if (x >= -knee and x <= knee) return x;
+        if (!(x == x)) return x; // NaN passes through, as before
         const a = @abs(x);
-        if (a <= knee) return x;
         const over = (a - knee) / (1.0 - knee);
         const shaped = knee + (1.0 - knee) * tanhClip(over);
         return if (x < 0) -shaped else shaped;

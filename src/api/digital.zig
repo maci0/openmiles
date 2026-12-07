@@ -916,6 +916,8 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
     widenU8Prefix(mono[0..nmono], dest_points, dest_rate);
 
     const out: [*]u8 = @ptrCast(dest.?);
+    const dest_stereo16 = dest_chan == 2 and dest_bps == 2;
+    const dest_mono16 = dest_chan == 1 and dest_bps == 2;
     var o: usize = 0;
     var j: usize = 0;
     while (j < dest_points) : (j += 1) {
@@ -959,7 +961,19 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
         }
         const L: i32 = std.math.clamp(accL, -32768, 32767);
         const R: i32 = std.math.clamp(accR, -32768, 32767);
-        if (dest_chan == 2) {
+        // Format is fixed for the call: hoist the branch out of the per-frame
+        // path with const guards so the 16-bit forms skip writeSample's
+        // dest_bps test and its pointer write per sample. Byte-identical:
+        // writeSample with dest_bps==2 writes the same little-endian i16.
+        if (dest_stereo16) {
+            std.mem.writeInt(i16, out[o..][0..2], @intCast(L), .little);
+            std.mem.writeInt(i16, out[o + 2 ..][0..2], @intCast(R), .little);
+            o += 4;
+        } else if (dest_mono16) {
+            const m: i32 = std.math.clamp(@divTrunc(accL + accR, 2), -32768, 32767);
+            std.mem.writeInt(i16, out[o..][0..2], @intCast(m), .little);
+            o += 2;
+        } else if (dest_chan == 2) {
             writeSample(out, &o, dest_bps, L);
             writeSample(out, &o, dest_bps, R);
         } else {
