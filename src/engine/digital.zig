@@ -415,11 +415,18 @@ pub const LimiterNode = extern struct {
     }
     fn process(_: ?*ma.ma_node, ppIn: [*c][*c]const f32, pInCount: [*c]u32, ppOut: [*c][*c]f32, pOutCount: [*c]u32) callconv(.c) void {
         const n = @min(pInCount.*, pOutCount.*);
-        const total: usize = @as(usize, n) * 2; // stereo
         const in = ppIn[0];
         const out = ppOut[0];
-        var i: usize = 0;
-        while (i < total) : (i += 1) out[i] = softClip(in[i]);
+        // Loop over the frame count, stepping both channels in one iteration:
+        // the per-sample form compared `i < n * 2` on every sample, where
+        // this halves the compares and reuses softClip's call frame for the
+        // pair. Same samples, same order, same values.
+        var f: usize = 0;
+        const nf: usize = n;
+        while (f < nf) : (f += 1) {
+            out[f * 2] = softClip(in[f * 2]);
+            out[f * 2 + 1] = softClip(in[f * 2 + 1]);
+        }
         pInCount.* = n;
         pOutCount.* = n;
     }

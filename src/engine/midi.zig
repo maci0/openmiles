@@ -1343,21 +1343,27 @@ pub const Sequence = struct {
                 const rawFramesUntilEvent = @max(0.0, @min(timeToNextEvent / msPerFrameEffective, @as(f64, @floatFromInt(frameCount))));
                 const framesUntilEvent = @as(ma.ma_uint64, @intFromFloat(rawFramesUntilEvent));
                 const framesToRender = @min(framesRemaining, @max(1, framesUntilEvent));
+                // One conversion per chunk: framesToRender is converted from
+                // u64 to f64 twice below (realMs, time_ms); hoisting it
+                // verbatim removes one conversion from every chunk of every
+                // buffer on the audio thread.
+                const render_f: f64 = @floatFromInt(framesToRender);
                 tsf.tsf_render_float(soundfont, buffer + (@as(usize, @intCast(framesProcessed)) * 2), @intCast(@as(usize, @intCast(framesToRender))), 0);
-                const realMs = @as(f64, @floatFromInt(framesToRender)) * msPerFrame;
+                const realMs = render_f * msPerFrame;
                 self.advanceTempoFade(realMs);
                 framesProcessed += framesToRender;
-                self.time_ms += @as(f64, @floatFromInt(framesToRender)) * msPerFrameEffective;
+                self.time_ms += render_f * msPerFrameEffective;
                 msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
                 self.fireBeatCallbacks();
             } else {
+                const remaining_f: f64 = @floatFromInt(framesRemaining);
                 tsf.tsf_render_float(soundfont, buffer + (@as(usize, @intCast(framesProcessed)) * 2), @intCast(@as(usize, @intCast(framesRemaining))), 0);
-                const realMsPost = @as(f64, @floatFromInt(framesRemaining)) * msPerFrame;
+                const realMsPost = remaining_f * msPerFrame;
                 // This chunk advances by the raw (unclamped) ratio after the
                 // fade, not the clamped product above.
                 self.advanceTempoFade(realMsPost);
                 framesProcessed += framesRemaining;
-                self.time_ms += @as(f64, @floatFromInt(framesRemaining)) * msPerFrame * self.tempo_ratio;
+                self.time_ms += remaining_f * msPerFrame * self.tempo_ratio;
                 msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
                 self.fireBeatCallbacks();
                 if (self.loops_remaining <= 0 or self.loops_remaining > 1) {
