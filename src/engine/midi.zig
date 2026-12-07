@@ -305,11 +305,14 @@ pub const MidiDriver = struct {
     /// a repeated load of one file is matched on.
     pub fn soundfontFromFilename(self: *const MidiDriver, filename: []const u8) ?*tsf.tsf {
         if (self.soundfont_path == null) return null;
-        const resolved = fs_compat.dupeResolvedPathZ(self.allocator, filename) catch |err| {
-            log("MidiDriver.soundfontFromFilename: cannot copy '{s}' ({any}); the loaded bank is not matched by name\n", .{ filename, err });
-            return null;
-        };
-        defer self.allocator.free(resolved);
+        // Resolve into a stack buffer and compare there: this lookup runs on
+        // every repeated load of an already-loaded file, and the heap copy it
+        // used to make (dupe + free per call) was pure churn next to the path
+        // compare it fed. A name that does not fit the resolver's buffer (or
+        // cannot be resolved) falls back to the recorded path verbatim, which
+        // is what the resolver returns for them anyway.
+        var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const resolved = fs_compat.maybeResolveCaseInsensitivePath(filename, &resolved_buf) orelse filename;
         return self.soundfontFromPath(resolved);
     }
 

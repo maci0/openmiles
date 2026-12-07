@@ -1359,6 +1359,31 @@ pub fn closeAllDrivers() void {
 /// the sources that asked for automatic 3D dead reckoning advance by the time
 /// since the previous serve.
 pub fn serveAllDrivers() void {
+    // Fast path for the overwhelmingly common case: the current driver is the
+    // only live one, so serve it unlocked. AIL_serve is the per-frame tick
+    // (see api/digital.zig), called from the game thread on every frame, while
+    // register/unregister take driver_table_mutex from driver open/close on
+    // any thread: the table walk held that mutex across every driver's serve
+    // (a clock read plus a walk of its 3D sources), so each frame paid the
+    // lock and each open/close waited out a frame. Here the mutex is held
+    // only for the sole-driver check and released before serve runs.
+    // Safety: a driver is registered in the table before it is published to
+    // the current-driver slot (DigitalDriver.init), and that slot is cleared
+    // (destroyDigitalDriver) before deinit unregisters it, so a driver read
+    // from the slot is live at the read; if a second driver has since been
+    // registered the check misses and the locked walk below covers both. A
+    // driver opened after the load is served from the next frame, exactly as
+    // a table walk that ran just before its registration would have missed
+    // it. With no driver, or more than one, fall back to the table walk.
+    if (lastDigitalDriver()) |only| {
+        driver_table_mutex.lockUncancelable(io);
+        const sole = known_drivers.items.len == 1 and known_drivers.items[0] == only;
+        driver_table_mutex.unlock(io);
+        if (sole) {
+            only.serve();
+            return;
+        }
+    }
     driver_table_mutex.lockUncancelable(io);
     defer driver_table_mutex.unlock(io);
     for (known_drivers.items) |d| d.serve();
