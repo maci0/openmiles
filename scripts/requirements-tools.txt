@@ -8,7 +8,7 @@
 # release; install with --require-hashes so a hash stripped from this file
 # fails the install instead of pulling unchecked bytes:
 #
-#   uv venv --no-config .venv-tools
+#   uv venv --no-config .venv-tools --python 3.12 --no-python-downloads
 #   VIRTUAL_ENV=.venv-tools uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
 #
 # Install through a venv and `uv pip`, not `uv tool install`: the tool

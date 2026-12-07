@@ -659,7 +659,7 @@ def pefile_requirements_problems(pins):
     return bad
 
 
-def tool_install_problems():
+def tool_install_problems(pins):
     """Report an install path that resolves a tool without its pinned file.
 
     `uv tool install ruff==<pin>` names one version and resolves yamllint's
@@ -708,11 +708,11 @@ def tool_install_problems():
                     "literal, not PYTHON_VERSION read from the Makefile"
                 )
                 bad.append(f"{path.name} venv python")
-    bad.extend(uv_index_problems())
+    bad.extend(uv_index_problems(pins))
     return bad
 
 
-def uv_index_problems():
+def uv_index_problems(pins):
     """Report prescribed uv installs that leave index resolution open.
 
     `--require-hashes` proves bytes against the pinned file, but uv also
@@ -722,6 +722,16 @@ def uv_index_problems():
     prescribes therefore carries --no-config, and no file prescribes an
     index environment variable. A backticked mention in prose is not an
     invocation; a match terminated by a backtick is prose too.
+
+    A prescribed `uv venv` also names its interpreter: bare `uv venv`
+    resolves the host default (or downloads a managed CPython no pin
+    names) rather than PYTHON_VERSION, so a parity or tools venv built
+    from the docs can silently run a different minor than every gate
+    that reads it. Each one therefore carries `--python` at the pinned
+    minor (the Makefile variable in a recipe; a literal in docs is held
+    to PYTHON_VERSION here, since no other gate reads it) and
+    `--no-python-downloads`, so a host without the pinned interpreter
+    fails here instead of downloading an unpinned one.
     """
     bad = []
     install_paths = [
@@ -765,6 +775,42 @@ def uv_index_problems():
                     f"{path.relative_to(ROOT)} UNVERIFIED  {cmd.strip()!r} omits --require-hashes"
                 )
                 bad.append(f"{path.name} uv hashes")
+            if cmd.startswith("uv venv"):
+                bad.extend(venv_pin_problems(path, cmd, window, pins.get("PYTHON_VERSION")))
+    return bad
+
+
+def venv_pin_problems(path, cmd, window, python_version):
+    """Report a prescribed `uv venv` that does not pin its interpreter.
+
+    `--python` at the pinned minor plus `--no-python-downloads`: without
+    the first the venv resolves the host default interpreter, without the
+    second uv may download a managed CPython no pin names. A variable
+    reference (`$(PYTHON_VERSION)`, `"$python_version"`) is the pin by
+    construction; a literal must name PYTHON_VERSION, or a minor bump
+    leaves the docs prescribing the old interpreter.
+    """
+    bad = []
+    if "--python" not in window:
+        print(
+            f"{path.relative_to(ROOT)} UNPINNED  {cmd.strip()!r} omits "
+            "--python, so the venv resolves the host default interpreter"
+        )
+        bad.append(f"{path.name} venv python pin")
+    else:
+        m = re.search(r"--python\s+(\S+)", window)
+        if m and "$" not in m.group(1) and python_version and m.group(1) != python_version:
+            print(
+                f"{path.relative_to(ROOT)} DRIFT     {cmd.strip()!r} names "
+                f"--python {m.group(1)}, Makefile pins PYTHON_VERSION {python_version}"
+            )
+            bad.append(f"{path.name} venv python drift")
+    if "--no-python-downloads" not in window:
+        print(
+            f"{path.relative_to(ROOT)} UNPINNED  {cmd.strip()!r} omits "
+            "--no-python-downloads, so uv may download an unpinned interpreter"
+        )
+        bad.append(f"{path.name} venv downloads")
     return bad
 
 
@@ -833,7 +879,7 @@ def main():
 
     problems.extend(tools_requirements_problems(pins))
     problems.extend(pefile_requirements_problems(pins))
-    problems.extend(tool_install_problems())
+    problems.extend(tool_install_problems(pins))
     problems.extend(c_flag_problems())
     problems.extend(readme_zig_problems(floor))
     problems.extend(zig_digest_shape_problems(pins))

@@ -3,7 +3,7 @@
 # read only by scripts/check_exports.py, which scripts/check_all_versions.sh
 # (`make parity`) drives. Install with:
 #
-#   uv venv --no-config
+#   uv venv --no-config --python 3.12 --no-python-downloads
 #   source .venv/bin/activate    (Windows: .venv\Scripts\activate.bat)
 #   uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt
 #
