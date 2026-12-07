@@ -53,10 +53,19 @@ build: check-toolchain
 # exits 0, so a green full run otherwise ends on a line that reads as a
 # failure; the summary's "N/N tests passed" is what settles it. A filtered run
 # is the edit-test loop and stays quiet.
+#
+# The one skip the full summary cannot name is the soundfont-fixture test
+# (src/main_test.zig, "DLS unload C-ABI variants..."): it returns
+# SkipZigTest when the gitignored test_media/test.sf2 is absent, which is
+# every CI checkout, so the count says "1 skipped" without saying which test
+# or why. Name it here, before the run, so a green gate states the gap
+# instead of leaving it to be inferred from the count. A filtered run stays
+# quiet: the caller named the subset they meant to run.
 test: check-toolchain
 	@if [ -n "$$FILTER" ]; then \
 	  zig build test -Dtest-filter="$$FILTER"; \
 	else \
+	  [ -f test_media/test.sf2 ] || echo "note: 'DLS unload C-ABI variants free a loaded soundfont' skipped: no test_media/test.sf2 (gitignored fixture, provide your own)"; \
 	  zig build test --summary all; \
 	fi
 
@@ -71,6 +80,7 @@ sanitize: check-toolchain
 	@if [ -n "$$FILTER" ]; then \
 	  zig build test -Dsanitize -Dtest-filter="$$FILTER"; \
 	else \
+	  [ -f test_media/test.sf2 ] || echo "note: 'DLS unload C-ABI variants free a loaded soundfont' skipped: no test_media/test.sf2 (gitignored fixture, provide your own)"; \
 	  zig build test -Dsanitize --summary all; \
 	fi
 

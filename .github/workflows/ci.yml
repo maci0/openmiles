@@ -123,8 +123,17 @@ jobs:
         # Makefile: zig 0.16 prints a "failed command: ... --listen=-" line after
         # a test artifact writes to stderr and still exits 0, so an unannotated
         # run ends on a line that reads as a failure and the "N/N tests passed"
-        # line that settles it never appears.
-        run: zig build test --summary all
+        # line that settles it never appears. CI invokes zig directly rather
+        # than `make test`, so it repeats the note `make test` prints for the
+        # one skip the summary cannot name: the soundfont-fixture test skips
+        # on every checkout (test_media/ is gitignored), and the log should
+        # say which test and why, not only "1 skipped".
+        run: |
+          if [ ! -f test_media/test.sf2 ]; then
+            echo "note: 'DLS unload C-ABI variants free a loaded soundfont' skipped:"
+            echo "      no test_media/test.sf2 (gitignored fixture, provide your own)"
+          fi
+          zig build test --summary all
 
       - name: Run Tests (C undefined-behaviour sanitizer)
         if: matrix.os == 'ubuntu-24.04'
