@@ -501,6 +501,12 @@ def tool_install_problems():
     scripts/requirements-tools.txt. Any `uv tool install` command line in a
     workflow reopens the float this file exists to close, so it reads as
     drift here; a comment explaining why it is not used does not match.
+
+    The venv those tools install into is created at a literal interpreter
+    minor the same way: `uv venv --python 3.12` names a second copy of
+    PYTHON_VERSION that no pin compares, so a minor bump in the Makefile
+    leaves CI building its tools venv on the old interpreter while
+    check-interpreter refuses it. The venv must take the Makefile pin.
     """
     bad = []
     for path in (CI_YML, RELEASE_YML):
@@ -515,6 +521,13 @@ def tool_install_problems():
                 "hash-pinned scripts/requirements-tools.txt"
             )
             bad.append(f"{path.name} tool install")
+        for m in re.finditer(r"uv venv[^\n]*--python\s+(\S+)", text):
+            if not m.group(1).startswith('"$'):
+                print(
+                    f"{path.relative_to(ROOT)} DRIFT     uv venv --python {m.group(1)} is a "
+                    "literal, not PYTHON_VERSION read from the Makefile"
+                )
+                bad.append(f"{path.name} venv python")
     return bad
 
 

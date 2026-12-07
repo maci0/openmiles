@@ -118,7 +118,9 @@ jobs:
           # the tool command verifies none of the hashes in a
           # --with-requirements file, so a stripped or wrong digest would
           # install unchecked bytes. uv pip refuses a hash mismatch.
-          uv venv "$RUNNER_TEMP/tools-venv" --python 3.12
+          python_version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
+          [ -n "$python_version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
+          uv venv "$RUNNER_TEMP/tools-venv" --python "$python_version"
           VIRTUAL_ENV="$RUNNER_TEMP/tools-venv" uv pip install --require-hashes -r scripts/requirements-tools.txt
           mkdir -p "$HOME/.local/bin"
           ln -sf "$RUNNER_TEMP/tools-venv/bin/ruff" "$HOME/.local/bin/ruff"
