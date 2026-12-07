@@ -450,9 +450,11 @@ check-yaml:
 # contributor tool in a single run, instead of failing at the first one
 # `make lint` reaches and sending the contributor through eight round trips.
 # Reports only; installs nothing. `make setup-tools` after this fixes the
-# two Python linters; zig, uv, shellcheck, and Python stay host-installed
-# (CONTRIBUTING.md Setup names each install). Exit 1 if anything it names
-# is missing or at the wrong version.
+# two Python linters; zig, uv, shellcheck, Python, and git stay host-installed
+# (CONTRIBUTING.md Setup names each install; git is unpinned, any version
+# whose `git log`/`git describe` can read this clone's history serves the
+# release-version gate, which fails closed on unreadable history). Exit 1
+# if anything it names is missing or at the wrong version.
 check-setup:
 	@fail=0; \
 	if ! command -v zig >/dev/null 2>&1; then echo "missing: zig $(ZIG_VERSION) not found on PATH (see .minimum_zig_version in build.zig.zon; CONTRIBUTING.md Setup)" >&2; fail=1; \
@@ -468,7 +470,8 @@ check-setup:
 	done; \
 	if ! command -v shellcheck >/dev/null 2>&1; then echo "missing: shellcheck $(SHELLCHECK_VERSION) not found on PATH; install the pinned binary (versioned download in .github/workflows/ci.yml)" >&2; fail=1; \
 	elif [ "`shellcheck --version | sed -n 's/^version: //p'`" != "$(SHELLCHECK_VERSION)" ]; then echo "wrong version: shellcheck `shellcheck --version | sed -n 's/^version: //p'` found, shellcheck $(SHELLCHECK_VERSION) required; install the pinned binary (versioned download in .github/workflows/ci.yml)" >&2; fail=1; fi; \
-	if [ $$fail -eq 0 ]; then echo "setup ok: zig $(ZIG_VERSION), uv $(UV_VERSION), python $(PYTHON_VERSION), ruff $(RUFF_VERSION), yamllint $(YAMLLINT_VERSION), shellcheck $(SHELLCHECK_VERSION)"; else echo "run 'make setup-tools' for the Python linters, then re-run 'make check-setup'; zig/uv/shellcheck/Python installs are in CONTRIBUTING.md Setup" >&2; exit 1; fi
+	if ! command -v git >/dev/null 2>&1; then echo "missing: git not found on PATH; 'make lint' reads this clone's history through it (scripts/check_release_version.py fails closed without it)" >&2; fail=1; fi; \
+	if [ $$fail -eq 0 ]; then echo "setup ok: zig $(ZIG_VERSION), uv $(UV_VERSION), python $(PYTHON_VERSION), ruff $(RUFF_VERSION), yamllint $(YAMLLINT_VERSION), shellcheck $(SHELLCHECK_VERSION), git"; else echo "run 'make setup-tools' for the Python linters, then re-run 'make check-setup'; zig/uv/shellcheck/Python/git installs are in CONTRIBUTING.md Setup" >&2; exit 1; fi
 
 check-host-tools:
 	@command -v shellcheck >/dev/null 2>&1 || { echo "error: shellcheck $(SHELLCHECK_VERSION) not found on PATH; 'make lint' shellchecks scripts/*.sh and the workflow run blocks" >&2; exit 1; }
@@ -568,7 +571,7 @@ help:
 	@echo "Individual checks (make lint runs all of them but check-interpreter,"
 	@echo "check-parity-tools, and check-tests-collected, which only the targets"
 	@echo "that need them run):"
-	@echo "  check-setup         name every missing or unpinned tool (zig, uv, Python, ruff, yamllint, shellcheck) in one run"
+	@echo "  check-setup         name every missing or unpinned tool (zig, uv, Python, ruff, yamllint, shellcheck, git) in one run"
 	@echo "  check-toolchain     assert zig on PATH is the pinned build.zig.zon version"
 	@echo "  check-host-tools    assert pinned shellcheck, ruff, yamllint, and a Python 3 interpreter are installed"
 	@echo "  check-header        assert src/mss.h matches the export table and struct layouts per -Dmss-version"
@@ -584,6 +587,7 @@ help:
 	@echo "  check-python        assert ruff on PATH is the pinned version, then lint and format-check"
 	@echo "  check-yaml          assert yamllint on PATH is the pinned version, then lint .github"
 	@echo "  check-tests-collected  assert every test a source declares ran in a test binary"
+	@echo "  check-test-skips    assert every conditional skip site is named in scripts/print_test_skips.sh"
 	@echo "  check-interpreter   assert the resolved Python is the pinned PYTHON_VERSION minor"
 	@echo "  check-parity-tools  assert pefile is importable (only make parity needs it)"
 	@echo "  check-pins          assert the zig, uv, ruff, yamllint, and shellcheck pins agree across the tree, no workflow repeats one, the C warning set matches c_flags, and the interpreter meets ruff.toml's floor"

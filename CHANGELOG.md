@@ -54,14 +54,22 @@ All notable changes to OpenMiles are recorded here. The format follows
   and the post-cut commits carry an entry here instead of sitting under
   the cut `[0.10.11]` section, so the release-version gate no longer
   reports the section stale.
+- Plugin loading refuses an ELF image of the wrong class or byte order
+  before any program-header walk, so a plugin for another machine fails
+  the load instead of being read through this host's header layout.
 - Error paths surface the swallowed cause instead of returning a generic
   failure (`src/root.zig`, `src/engine/digital.zig`, `src/api/miles.zig`,
-  `src/api/rib.zig`).
+  `src/api/rib.zig`; the build script's test-filter scan and the gate
+  scripts' subprocess handling).
 - Path-gate bypasses are closed and MIDI loading is bounded
   (`src/root.zig`, `src/api/file.zig`, `src/api/digital.zig`,
-  `src/engine/midi.zig`).
+  `src/engine/midi.zig`); capped writes are tightened, so malformed
+  file-type counts cannot mis-size a decode.
 - ADPCM and PCM file-type counts are guarded by bit width
   (`src/api/digital.zig`, `src/engine/audio_detect.zig`).
+- The release-version gate now reports an unreadable git history instead
+  of passing on it, and the threat model anchors and capped-write claims
+  are re-anchored to the code they describe.
 
 ### Changed
 
