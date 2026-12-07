@@ -639,6 +639,11 @@ pub const QuickStatus = enum(u32) {
 /// its capacity reserved at init so a push inside the cap cannot fail to grow.
 pub const max_system_state_level: usize = 255;
 
+/// Most mixer buses one driver holds. Each bus is a miniaudio sound group in
+/// the engine's node graph, and the only release is freeAllBusses, so this
+/// cap is what bounds the graph against a caller that allocates in a loop.
+pub const max_mixer_buses: usize = 64;
+
 /// A 64-bit reading, captured exactly once, on targets whose atomics are not
 /// 64 bits wide. `std.atomic.Value(i64)` is not lock-free on x86, and
 /// `@atomicLoad` on it does not compile for x86-windows, the target the DLL
@@ -902,7 +907,14 @@ pub const DigitalDriver = struct {
     }
 
     /// Allocate a new mixer bus (a miniaudio sound group) samples can route to.
+    /// The count is capped at max_mixer_buses: no per-bus release exists
+    /// (only freeAllBusses), so an uncapped allocate in a loop would hold one
+    /// node-graph group per call for the life of the driver.
     pub fn allocateBus(self: *DigitalDriver) ?*MixBus {
+        if (self.buses.items.len >= max_mixer_buses) {
+            log("allocateBus: bus cap ({d}) reached; no mixer bus was created\n", .{max_mixer_buses});
+            return null;
+        }
         // AIL_allocate_bus reports only "no bus". Three different failures
         // reach it, so each says which one, naming the bus index the driver
         // would have given it.

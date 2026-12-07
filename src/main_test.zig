@@ -7877,6 +7877,20 @@ test "v9 bus mixer allocates, routes samples, and frees" {
     try testing.expectEqual(@as(usize, 0), drv.buses.items.len);
 }
 
+test "v9 bus allocation is bounded; freeing reopens the slots" {
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    for (0..openmiles.max_mixer_buses) |_| {
+        _ = api_v9.AIL_allocate_bus(drv) orelse return error.NoBus;
+    }
+    // One past the cap: no bus, and the registry does not grow.
+    try testing.expect(api_v9.AIL_allocate_bus(drv) == null);
+    try testing.expectEqual(openmiles.max_mixer_buses, drv.buses.items.len);
+    api_v9.AIL_free_all_busses(drv);
+    _ = api_v9.AIL_allocate_bus(drv) orelse return error.NoBusAfterFree;
+    try testing.expectEqual(@as(usize, 1), drv.buses.items.len);
+}
+
 const api_v8b = @import("api/v8.zig");
 test "v8 sample channel_count and loop_block report real state" {
     const s = try loadedSample(testing.allocator, 128, 1, 8000); // mono
