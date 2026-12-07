@@ -45,6 +45,34 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.5] - 2026-12-07
+
+### Fixed
+
+- Write and ASI image lengths are bounded before they size a write or an
+  allocation, and freed providers are unlinked on every path that frees
+  one, so a crafted length or a freed provider cannot drive an
+  out-of-bounds write or a dangling enumeration.
+- Pending soundfonts are closed and failed sample loads free their
+  decoder, so a refused bank or a failed load leaves no open handle or
+  allocation behind it.
+- Every 3D provider attribute is enumerated, the shared saturate/IMA
+  helpers are the single implementation their call sites use, and a
+  velocity magnitude is taken the same way at every site.
+- The parity sweep refuses a pefile release other than the one
+  `scripts/requirements.txt` pins: importability alone let a stale or
+  hand-installed pefile parse the reference DLLs with a parser no pin
+  named, and the verdict now names the pinned version it requires.
+
+### Changed
+
+- Per-sample and per-event invariant work is hoisted out of the audio
+  loops, and test collection is read from the built test binaries
+  instead of re-running the suite, with no behaviour change.
+- The CI shell is pinned on the Windows leg with no bash heredstrings
+  in the workflow scripts, and the Zig pins are deduplicated with the
+  SBOM inventory completed. No runtime behaviour change.
+
 ## [0.10.4] - 2026-12-07
 
 ### Fixed
@@ -1773,7 +1801,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.4...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.5...HEAD
+[0.10.5]: https://github.com/maci0/openmiles/compare/v0.10.4...v0.10.5
 [0.10.4]: https://github.com/maci0/openmiles/compare/v0.10.3...v0.10.4
 [0.10.3]: https://github.com/maci0/openmiles/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/maci0/openmiles/compare/v0.10.1...v0.10.2

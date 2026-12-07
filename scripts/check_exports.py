@@ -37,10 +37,48 @@ EXIT_USAGE = 2
 DEPS_HINT = "pefile not importable; uv pip install --require-hashes -r scripts/requirements.txt"
 
 
+# The one version scripts/requirements.txt pins (==, with hashes). Import alone
+# proves nothing about which release resolved: a venv built before a pin bump,
+# or one a developer populated by hand, carries another pefile whose export
+# parsing may differ, and the parity verdict then compares against a parser no
+# pin named. --check-deps and the diff path refuse any other release, the same
+# way make refuses any other ruff/yamllint/zig. Read out of the requirements
+# file rather than restated here, so a bump moves one place.
+def _pinned_pefile_version() -> str | None:
+    req = ROOT / "scripts" / "requirements.txt"
+    match = re.search(r"^pefile==(\S+)", req.read_text(encoding="utf-8"), re.MULTILINE)
+    return match.group(1).rstrip("\\") if match else None
+
+
+PINNED_PEFILE_VERSION = _pinned_pefile_version()
+
+
+def dep_problem() -> str | None:
+    """None when the imported pefile is the pinned release, else the reason."""
+    if pefile is None:
+        return DEPS_HINT
+    if PINNED_PEFILE_VERSION is None:
+        return "scripts/requirements.txt pins no pefile version"
+    have = getattr(pefile, "__version__", None)
+    if have is None:
+        return (
+            f"pefile reports no __version__ (pinned {PINNED_PEFILE_VERSION}); "
+            "uv pip install --require-hashes -r scripts/requirements.txt"
+        )
+    if have != PINNED_PEFILE_VERSION:
+        return (
+            f"pefile {have} installed, {PINNED_PEFILE_VERSION} pinned in "
+            "scripts/requirements.txt; uv pip install --require-hashes "
+            "-r scripts/requirements.txt"
+        )
+    return None
+
+
 def exports(path):
     """Export names of a PE image, or raise ValueError naming the bad input."""
-    if pefile is None:
-        raise ValueError(DEPS_HINT)
+    problem = dep_problem()
+    if problem is not None:
+        raise ValueError(problem)
     try:
         pe = pefile.PE(path, fast_load=True)
     except OSError as exc:
@@ -92,8 +130,9 @@ def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
     if argv == ["--check-deps"]:
-        if pefile is None:
-            print(f"{PROG}: {DEPS_HINT}", file=sys.stderr)
+        problem = dep_problem()
+        if problem is not None:
+            print(f"{PROG}: {problem}", file=sys.stderr)
             return EXIT_FAIL
         return EXIT_OK
     # --help anywhere wins over a missing positional scatter: argparse handles
