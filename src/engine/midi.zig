@@ -44,11 +44,6 @@ fn platformNowNs() i64 {
 }
 
 pub const MidiDriver = struct {
-    /// How many displaced banks a swap can hold back for a later close. Bounded
-    /// so a driver whose renders never drain cannot grow the list without end;
-    /// a swap that finds it full logs and drops the bank rather than the list.
-    pub const max_pending_closes: usize = 4;
-
     allocator: std.mem.Allocator,
     // The audio thread renders from this pointer while the game thread can
     // replace or close the bank. tsf_close frees it, so a swap that closed the
@@ -74,8 +69,9 @@ pub const MidiDriver = struct {
     // by the next swap that finds the render threads idle, or left to the
     // driver's teardown. A bank sitting here is not freed, only delayed, and
     // the delay is logged.
-    pending_closes: [max_pending_closes]?*tsf.tsf = @splat(null),
-    pending_close_count: usize = 0,
+    // One pointer per displaced bank: a render that never drains grows this by
+    // a pointer per swap instead of dropping a bank unclosed.
+    pending_closes: std.ArrayListUnmanaged(*tsf.tsf) = .empty,
     master_volume: f32 = 1.0,
     sample_rate: u32 = 44100,
     owns_soundfont: bool = true, // false when soundfont is borrowed (AIL_create_wave_synthesizer)
@@ -155,6 +151,7 @@ pub const MidiDriver = struct {
         root.unregisterMidiDriver(self);
         releaseAllChannels(@ptrCast(self));
         self.swapSoundfont(null, true);
+        self.pending_closes.deinit(self.allocator);
         self.clearSoundfontSource();
         self.allocator.destroy(self);
     }
@@ -208,45 +205,39 @@ pub const MidiDriver = struct {
     /// thread spinning. The bank is then closed by whichever swap or teardown
     /// next finds the render threads idle.
     fn closeWhenIdle(self: *MidiDriver, candidate: ?*tsf.tsf) void {
-        if (candidate != null) {
+        if (candidate) |sf| {
             self.soundfont_mutex.lockUncancelable(io);
             defer self.soundfont_mutex.unlock(io);
-            if (self.pending_close_count < self.pending_closes.len) {
-                self.pending_closes[self.pending_close_count] = candidate;
-                self.pending_close_count += 1;
-            } else {
-                log("MidiDriver: a displaced bank is still held by a render and the pending list is full; it is never closed\n", .{});
-            }
+            self.pending_closes.append(self.allocator, sf) catch |err| {
+                log("MidiDriver: cannot queue a displaced bank for a later close ({any}); it is never closed\n", .{err});
+                return;
+            };
         }
 
         // Take the whole list under the lock and close outside it: tsf_close
         // runs the bank's teardown, and a callback it reaches must not find the
         // driver lock held.
-        var to_close: [max_pending_closes]?*tsf.tsf = @splat(null);
-        var count: usize = 0;
+        var to_close: std.ArrayListUnmanaged(*tsf.tsf) = .empty;
+        defer to_close.deinit(self.allocator);
         self.soundfont_mutex.lockUncancelable(io);
-        for (self.pending_closes[0..self.pending_close_count]) |sf| {
-            to_close[count] = sf;
-            count += 1;
-        }
-        self.pending_close_count = 0;
+        to_close = self.pending_closes;
+        self.pending_closes = .empty;
         self.soundfont_mutex.unlock(io);
-        if (count == 0) return;
+        if (to_close.items.len == 0) return;
 
         if (!self.waitForIdleReaders()) {
             self.soundfont_mutex.lockUncancelable(io);
-            for (to_close[0..count]) |sf| {
-                if (self.pending_close_count < self.pending_closes.len) {
-                    self.pending_closes[self.pending_close_count] = sf;
-                    self.pending_close_count += 1;
-                }
+            for (to_close.items) |sf| {
+                self.pending_closes.append(self.allocator, sf) catch |err| {
+                    log("MidiDriver: cannot requeue a displaced bank for a later close ({any}); it is never closed\n", .{err});
+                };
             }
-            const kept = self.pending_close_count;
+            const kept = self.pending_closes.items.len;
             self.soundfont_mutex.unlock(io);
             log("MidiDriver: a render still holds a displaced bank after {d} ms; {d} bank(s) stay pending until the next swap\n", .{ swap_wait_budget_ms, kept });
             return;
         }
-        for (to_close[0..count]) |sf| tsf.tsf_close(sf);
+        for (to_close.items) |sf| tsf.tsf_close(sf);
     }
 
     /// How long a swap waits for in-flight renders before it gives up on
@@ -1683,11 +1674,25 @@ test "a swap whose bank is still rendering returns instead of waiting forever" {
     // Published even though the wait could not complete.
     try testing.expectEqual(@as(?*tsf.tsf, null), driver.currentSoundfont());
     try testing.expect(elapsed_ns < 4 * @as(i64, @intCast(MidiDriver.swap_wait_budget_ms)) * std.time.ns_per_ms);
-    try testing.expectEqual(@as(usize, 1), driver.pending_close_count);
+    try testing.expectEqual(@as(usize, 1), driver.pending_closes.items.len);
 
     // The claim is the stuck render's, and this test is not it: drop the list
     // rather than let deinit close a pointer that is not a bank.
-    driver.pending_close_count = 0;
+    driver.pending_closes.clearRetainingCapacity();
     driver.releaseSoundfontClaim();
     driver.deinit();
+}
+
+test "displaced banks past the old pending cap are kept while renders are stuck" {
+    const driver = try MidiDriver.init(testing.allocator);
+    defer driver.deinit();
+    var banks: [6]u8 align(8) = @splat(0);
+    _ = driver.render_readers.fetchAdd(1, .seq_cst);
+    defer _ = driver.render_readers.fetchSub(1, .seq_cst);
+    for (banks[0..5]) |*b| try driver.pending_closes.append(testing.allocator, @ptrCast(b));
+    driver.closeWhenIdle(@ptrCast(&banks[5]));
+    try testing.expectEqual(@as(usize, 6), driver.pending_closes.items.len);
+    // The stack bytes are not real banks: drop the queue so teardown does not
+    // close them.
+    driver.pending_closes.clearRetainingCapacity();
 }
