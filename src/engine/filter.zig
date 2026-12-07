@@ -115,8 +115,16 @@ pub const Filter = struct {
         if (!self.lpf_initialized or !sample.is_initialized) return;
         if (sample.attached_filter == self) return;
         // If attached to a different filter, detach from that one first so
-        // the attached_samples lists stay consistent.
-        if (sample.attached_filter) |prev| prev.detachSample(sample);
+        // the attached_samples lists stay consistent. A detach that could
+        // not reroute keeps the sample on the old filter; attaching it here
+        // too would leave its single output bus torn between two nodes and
+        // both tracking lists claiming it.
+        if (sample.attached_filter) |prev| {
+            if (prev != self and !prev.detachSample(sample)) {
+                log("Filter.attachSample: sample stays on its previous filter; detach failed, attachment refused\n", .{});
+                return;
+            }
+        }
         const result = ma.ma_node_attach_output_bus(
             @ptrCast(&sample.sound),
             0,
@@ -146,7 +154,7 @@ pub const Filter = struct {
     }
 
     /// Detach a sample from this filter, routing it back to the engine endpoint.
-    pub fn detachSample(self: *Filter, sample: *root.Sample) void {
+    pub fn detachSample(self: *Filter, sample: *root.Sample) bool {
         if (sample.is_initialized) {
             const attach = ma.ma_node_attach_output_bus(
                 @ptrCast(&sample.sound),
@@ -161,11 +169,12 @@ pub const Filter = struct {
                 // removeReverb keeps its node on the same failure) and a
                 // later deinit would re-route it again.
                 log("Filter.detachSample: reattaching the sample to the endpoint failed ({d}: {s}); it stays attached to this filter\n", .{ attach, root.maResultDescription(attach) });
-                return;
+                return false;
             }
         }
         sample.attached_filter = null;
         root.removeFirst(&self.attached_samples, sample);
+        return true;
     }
 
     /// Set the low-pass cutoff frequency in Hz and reinitialize the filter.
@@ -239,9 +248,16 @@ pub const Filter = struct {
         }
         self.lpf_initialized = true;
         // A sample's output bus pointed at the node that just went away, so
-        // every attached sample is re-pointed at its replacement.
+        // every attached sample is re-pointed at its replacement. One that
+        // cannot be re-pointed keeps feeding the uninit'd node: routing it
+        // back to the engine keeps it audible and makes the loss visible in
+        // the log instead of silence reported as a successful rebuild.
         for (self.attached_samples.items) |sample| {
-            _ = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, @ptrCast(&self.lpf_node), 0);
+            const repoint = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, @ptrCast(&self.lpf_node), 0);
+            if (repoint != ma.MA_SUCCESS) {
+                log("Filter.rebuildLpfNode: re-pointing a sample at the rebuilt node failed ({d}: {s}); it is rerouted to the engine endpoint\n", .{ repoint, root.maResultDescription(repoint) });
+                _ = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
+            }
         }
         return null;
     }
@@ -260,7 +276,19 @@ pub const Filter = struct {
                 if (self.rebuildLpfNode()) |result| {
                     log("Filter.setAttribute: the LPF node rejected order {d} ({d}); the filter keeps order {d}\n", .{ new_order, result, previous });
                     self.order = previous;
-                    _ = self.rebuildLpfNode();
+                    if (self.rebuildLpfNode()) |restore| {
+                        // The restore rebuild destroyed the working node and
+                        // could not replace it: the filter is now dead while
+                        // order/cutoff claim otherwise. Say so; leaving
+                        // lpf_initialized false is what keeps a later attach
+                        // from routing samples into the gone node.
+                        log("Filter.setAttribute: restoring order {d} also failed ({d}: {s}); the filter node is gone and its samples are rerouted to the engine endpoint\n", .{ previous, restore, root.maResultDescription(restore) });
+                        for (self.attached_samples.items) |sample| {
+                            _ = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
+                            sample.attached_filter = null;
+                        }
+                        self.attached_samples.clearRetainingCapacity();
+                    }
                 }
             }
         } else {

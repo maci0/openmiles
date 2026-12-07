@@ -1441,8 +1441,12 @@ pub const Sample = struct {
         }
         // Detach from any attached Filter first — Filter's attached_samples
         // list would otherwise hold a dangling pointer after we're freed.
+        // The detach result is deliberately not acted on here: the sample is
+        // being destroyed and its sound uninitialised below, so the filter's
+        // dangling back-reference is cleared by destroying the sound, and
+        // detachSample already logged any reroute failure.
         if (self.attached_filter) |f| {
-            f.detachSample(self);
+            _ = f.detachSample(self);
         }
         self.cleanupPlaybackState();
         self.driver.allocator.destroy(self);
@@ -1466,8 +1470,11 @@ pub const Sample = struct {
         // sample on both sides.
         if (had_reverb) {
             if (self.attached_filter) |f| {
-                f.detachSample(self);
-                f.attachSample(self);
+                // Only re-attach after a detach that actually rerouted:
+                // attachSample would otherwise rewire a sample that never
+                // left the filter, and the detach's own log would read as a
+                // detach the caller then undid anyway.
+                if (f.detachSample(self)) f.attachSample(self);
             }
         }
         cleanupLoadedSound(self);

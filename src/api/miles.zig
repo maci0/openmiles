@@ -294,7 +294,15 @@ pub fn MilesStopSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.wi
     // that instance zeroes the buffer the next matchFilter reads, so every
     // later instance matches an empty query and is stopped too. Snapshot
     // the query before destroying anything that could own it.
-    const owned: ?[:0]u8 = if (labels) |l| (openmiles.global_allocator.dupeSentinel(u8, std.mem.span(l), 0) catch null) else null;
+    const owned: ?[:0]u8 = if (labels) |l| (openmiles.global_allocator.dupeSentinel(u8, std.mem.span(l), 0) catch |err| {
+        // Falling back to the caller's pointer here reintroduces exactly the
+        // aliasing above: the first destroy zeroes the query the next
+        // matchFilter reads, so every remaining instance matches and is
+        // stopped. Refuse visibly instead of over-stopping silently.
+        log("MilesStopSoundInstances: cannot snapshot the label query ({any}); no instances stopped\n", .{err});
+        openmiles.setLastError("MilesStopSoundInstances: cannot snapshot the label query; no instances stopped");
+        return 0;
+    }) else null;
     defer if (owned) |q| openmiles.global_allocator.free(q);
     const query: ?[*:0]const u8 = if (owned) |q| q.ptr else labels;
     var n: u64 = 0;

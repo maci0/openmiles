@@ -1151,7 +1151,10 @@ pub fn unpublishProvider(p: *Provider) void {
     // under it), and a driver unregistered after the snapshot is closing,
     // its providers freed by its own deinit, never by this free.
     driver_table_mutex.lockUncancelable(io);
-    const drivers = global_allocator.dupe(*DigitalDriver, known_drivers.items) catch null;
+    const drivers = global_allocator.dupe(*DigitalDriver, known_drivers.items) catch |err| blk: {
+        log("snapshotProviderList: cannot snapshot the driver list ({any}); only the published driver is unlinked\n", .{err});
+        break :blk null;
+    };
     driver_table_mutex.unlock(io);
     provider_mutex.lockUncancelable(io);
     defer provider_mutex.unlock(io);

@@ -9110,6 +9110,49 @@ test "Miles sound instance lifecycle: enqueue, enumerate, process, stop" {
     try testing.expectEqual(@as(i32, 0), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
 }
 
+test "Miles stop by label stops only matching instances" {
+    // The documented enumerate-then-stop pattern passes the enumerated
+    // instance's own label buffer as the query. The snapshot in
+    // MilesStopSoundInstances must keep that query alive across the destroy
+    // that frees it, so a second instance with a different label survives.
+    _ = api_miles_t.MilesStopSoundInstances(null, 0);
+    api_miles_t.MilesClearEventQueue();
+
+    var img: [200]u8 = undefined;
+    @memset(&img, 0);
+    const sb = openmiles.soundbank;
+    std.mem.writeInt(u32, img[0..4], sb.BANK_TAG, .little);
+    std.mem.writeInt(i32, img[4..8], 8, .little);
+    std.mem.writeInt(u32, img[32..36], 60, .little);
+    std.mem.writeInt(u32, img[52..56], 1, .little);
+    std.mem.writeInt(u32, img[60..64], 76, .little);
+    std.mem.writeInt(u32, img[64..68], 80, .little);
+    @memcpy(img[76..81], "boom\x00");
+    std.mem.writeInt(u32, img[116..120], 4500, .little);
+    std.mem.writeInt(i32, img[8..12], 120, .little);
+    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "fx2.mbnk", img[0..120]);
+    defer bank.deinit();
+
+    // Instances carry the label they were started with; the stop query below
+    // is matched against labels, so both instances share the label "grp"
+    // and a third carries a different one that must survive.
+    try testing.expect(api_miles_t.MilesStartSoundInstance(null, cstr2("boom"), 0, 0, cstr2("grp"), null, 0, 0) != 0);
+    try testing.expect(api_miles_t.MilesStartSoundInstance(null, cstr2("boom"), 0, 0, cstr2("grp"), null, 0, 0) != 0);
+    try testing.expect(api_miles_t.MilesStartSoundInstance(null, cstr2("boom"), 0, 0, cstr2("other"), null, 0, 0) != 0);
+    defer _ = api_miles_t.MilesStopSoundInstances(null, 0);
+
+    // Stop by the label the first instance carries: the snapshot must keep
+    // the query text alive across the destroy of its owner, so the second
+    // "grp" instance still matches while "other" survives. Before the
+    // snapshot, the first destroy zeroed the caller's query buffer and
+    // every later instance matched an empty query and was stopped too.
+    try testing.expectEqual(@as(u64, 2), api_miles_t.MilesStopSoundInstances(cstr2("grp"), 0));
+    // Pause/resume by label report the touched count on the survivor.
+    try testing.expectEqual(@as(u64, 1), api_miles_t.MilesPauseSoundInstances(cstr2("other"), 0));
+    try testing.expectEqual(@as(u64, 1), api_miles_t.MilesResumeSoundInstances(cstr2("other"), 0));
+    try testing.expectEqual(@as(u64, 1), api_miles_t.MilesStopSoundInstances(null, 0));
+}
+
 test "cache_sounds/purge_sounds events update LoadedSoundCount" {
     _ = api_miles_t.MilesStopSoundInstances(null, 0);
     api_miles_t.MilesClearEventQueue();
