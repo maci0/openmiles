@@ -858,6 +858,21 @@ pub fn isSafePluginFilename(name: []const u8) bool {
     if (std.mem.indexOf(u8, name, "..") != null) return false;
     if (std.mem.indexOfScalar(u8, name, '/') != null) return false;
     if (std.mem.indexOfScalar(u8, name, '\\') != null) return false;
+    // Bidi/format and C0/C1 controls: a name carrying U+202E renders reversed
+    // in logs and file dialogs (ext-spoofing), and controls are never valid in
+    // a plugin basename. Reject rather than sanitize: the scan loads by
+    // joining this exact name.
+    {
+        var view = std.unicode.Utf8View.init(name) catch return false;
+        var dec_it = view.iterator();
+        while (dec_it.nextCodepoint()) |cp| {
+            if (cp < 0x20 or cp == 0x7f or (cp >= 0x80 and cp <= 0x9f)) return false;
+            if (cp >= 0x202a and cp <= 0x202e) return false;
+            if (cp >= 0x2066 and cp <= 0x2069) return false;
+            if (cp == 0x200e or cp == 0x200f) return false;
+            if (cp == 0x200b or cp == 0x200c or cp == 0x200d or cp == 0x2060 or cp == 0xfeff) return false;
+        }
+    }
     // A trailing dot or space is stripped by the Windows filesystem before the
     // name is stored, so the entry a scan reads back is not the name the scan
     // listed, and "decoder.asi " names a different file from "decoder.asi".

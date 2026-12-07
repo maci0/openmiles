@@ -708,6 +708,10 @@ const MixCursor = struct {
 // the same wrap-and-decode path as AIL_decompress_ADPCM.
 fn decodeAdpcmSource(info: *const AILSOUNDINFO) ?MixSrc {
     if (info.data_ptr == null or info.data_len == 0 or info.samples == 0) return null;
+    // Same lying-length guard as AIL_decompress_ADPCM: data_len is header-
+    // derived with no extent proof, so a value past the load bound would
+    // slice past the caller's buffer before wrapAdpcmInWav ever runs.
+    if (@as(u64, info.data_len) > openmiles.max_file_load_bytes or @as(u64, info.samples) * 2 * 2 > openmiles.max_file_load_bytes) return null;
     const adpcm: []const u8 = @as([*]const u8, @ptrCast(@alignCast(info.data_ptr.?)))[0..info.data_len];
     const ch: u16 = @intCast(@max(1, @min(2, info.channels)));
     const block_size: u32 = if (info.block_size > 4 * @as(u32, ch)) info.block_size else 512;

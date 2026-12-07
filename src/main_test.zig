@@ -1144,6 +1144,10 @@ test "isSafePluginFilename rejects names that do not name a file" {
     try testing.expect(!openmiles.isSafePluginFilename("decoder.asi."));
     // ':' opens an NTFS named stream rather than the file the entry names.
     try testing.expect(!openmiles.isSafePluginFilename("decoder.asi:payload"));
+    // Bidi/format controls spoof the displayed extension.
+    try testing.expect(!openmiles.isSafePluginFilename("invoice\u{202E}fdp.exe.asi"));
+    try testing.expect(!openmiles.isSafePluginFilename("dec\u{200D}oder.asi"));
+    try testing.expect(!openmiles.isSafePluginFilename("dec\x01oder.asi"));
     // DOS device names resolve to a device, and under Wine such an entry is a
     // real file in a POSIX game directory.
     for ([_][]const u8{
