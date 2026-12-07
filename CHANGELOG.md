@@ -56,13 +56,27 @@ All notable changes to OpenMiles are recorded here. The format follows
 - Threat model re-anchored to shifted code; VLQ, `AIL_list_MIDI`,
   decoder length-hint, and Miles event-variable mitigations corrected
   against current code.
+- The wall-clock soundbank-swap test asserts its bound only in the shipped
+  ReleaseFast mode and skips elsewhere, with the Debug and sanitizer
+  single-test routes naming the shipped one instead of passing with
+  nothing run.
+- The debug log's configuration-line omission is reported on stderr once
+  per load instead of per render, so a run that renders per record (and
+  the test that walks every accepted log-path length) no longer floods
+  stderr with a few hundred identical lines.
 
 ### Changed
 
-- Miles instance expire/reap sweep deduped into the engine
-  (`expireAndReapInstances`); no exported behaviour change.
+- The Miles sound-instance expire-and-reap sweep is deduped into the
+  engine (`expireAndReapInstances`); the API layer calls it and the
+  exported behaviour is unchanged.
 - Analyzer strictness tightened and suppressions scoped; wall-clock
   swap test gated to shipped mode. No exported behaviour change.
+- Per-frame invariant checks hoisted out of the hot loops: IMA encoding
+  relies on the `0..88` step-index invariant its foot clamp maintains
+  instead of clamping per sample, and the 3D auto-tick takes a
+  frame-finite-checked path that skips the per-sample finite guard the
+  public update keeps. No valid stream changes.
 
 ## [0.10.16] - 2026-12-07
 

@@ -316,6 +316,7 @@ pub fn deinit() void {
     @atomicStore(bool, &config_logged, false, .release);
     @atomicStore(bool, &config_echoed, false, .release);
     @atomicStore(bool, &write_error_reported, false, .release);
+    config_line_reported = false;
     // The flag says a run asked for its configuration on stderr, which is a
     // claim about the environment this process has now left. Carrying it into
     // the next init is how a run that exported nothing ends up printing a
@@ -330,6 +331,14 @@ pub fn deinit() void {
 /// One formatter for both sinks. The log record and the stderr echo have to
 /// agree, and two copies of this argument list are two claims that drift.
 const config_line_fmt = "openmiles: debug log {s}, enabled by {s} ({s} build, default {s}), mss_version {d}, appending to '{s}', cap {d} bytes, stamps are UTC ISO 8601 with milliseconds\n";
+
+/// Whether a failure to render the configuration line has already been
+/// reported on stderr. The line is rendered before every record a caller
+/// asks for (and, in the test that walks every accepted path length, once
+/// per length), so reporting each failure is hundreds of identical lines
+/// burying the run; the reason is the same, so it is said once. Cleared by
+/// deinit, so a later load in the same process reports its own failure.
+var config_line_reported = false;
 
 /// Render config_line_fmt into `buf`, scrubbed: the log path comes from the
 /// environment, so it carries whatever control characters it was given.
@@ -346,8 +355,12 @@ fn writeConfigLine(buf: []u8) []const u8 {
         // The config line is the operator's proof of which log path and cap
         // are in force. Dropping it silently on overflow leaves a log whose
         // provenance is a guess. Say so on stderr (not log(): the log may be
-        // the thing misconfigured) and drop only this line.
-        std.debug.print("openmiles: cannot render the log configuration line ({t}); it is omitted from this session's log\n", .{err});
+        // the thing misconfigured) and drop only this line, once: a run
+        // that renders per record would otherwise repeat it per record.
+        if (!config_line_reported) {
+            config_line_reported = true;
+            std.debug.print("openmiles: cannot render the log configuration line ({t}); it is omitted from this session's log\n", .{err});
+        }
         return "";
     };
     return line[0..sanitizeTerminated(line)];
