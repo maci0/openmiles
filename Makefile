@@ -99,7 +99,14 @@ build: check-toolchain
 test: check-toolchain
 	@if [ -n "$$FILTER" ]; then \
 	  sh scripts/print_test_skips.sh | grep -F -- "$$FILTER" || true; \
-	  zig build test -Dtest-filter="$$FILTER" --summary all; \
+	  out=$$(zig build test -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
+	  printf '%s\n' "$$out"; \
+	  if [ $$rc -eq 0 ]; then \
+	    case "$$out" in \
+	      *"run test success"*|*"run test cached"*) echo "note: filter '$$FILTER' matched no test in one binary (0 run there); the count above is the other binary only" ;; \
+	    esac; \
+	  fi; \
+	  exit $$rc; \
 	else \
 	  sh scripts/print_test_skips.sh; \
 	  zig build test --summary all; \
@@ -115,7 +122,14 @@ test: check-toolchain
 test-shipped: check-toolchain
 	@if [ -n "$$FILTER" ]; then \
 	  sh scripts/print_test_skips.sh | grep -F -- "$$FILTER" || true; \
-	  zig build test -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all; \
+	  out=$$(zig build test -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
+	  printf '%s\n' "$$out"; \
+	  if [ $$rc -eq 0 ]; then \
+	    case "$$out" in \
+	      *"run test success"*|*"run test cached"*) echo "note: filter '$$FILTER' matched no test in one binary (0 run there); the count above is the other binary only" ;; \
+	    esac; \
+	  fi; \
+	  exit $$rc; \
 	else \
 	  sh scripts/print_test_skips.sh; \
 	  zig build test -Doptimize=ReleaseFast --summary all; \
@@ -131,7 +145,14 @@ test-shipped: check-toolchain
 sanitize: check-toolchain
 	@if [ -n "$$FILTER" ]; then \
 	  sh scripts/print_test_skips.sh | grep -F -- "$$FILTER" || true; \
-	  zig build test -Dsanitize -Dtest-filter="$$FILTER" --summary all; \
+	  out=$$(zig build test -Dsanitize -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
+	  printf '%s\n' "$$out"; \
+	  if [ $$rc -eq 0 ]; then \
+	    case "$$out" in \
+	      *"run test success"*|*"run test cached"*) echo "note: filter '$$FILTER' matched no test in one binary (0 run there); the count above is the other binary only" ;; \
+	    esac; \
+	  fi; \
+	  exit $$rc; \
 	else \
 	  sh scripts/print_test_skips.sh; \
 	  zig build test -Dsanitize --summary all; \
