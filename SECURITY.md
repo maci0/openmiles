@@ -35,7 +35,10 @@ No disclosure deadline or embargo policy is defined by this project yet.
   caller-supplied PE image to a temporary file before loading it. On Windows
   that directory comes from `GetTempPathW`; elsewhere it comes from `TMPDIR`,
   falling back to the game's own working directory, so a process that controls
-  that variable chooses where the image lands.
+  that variable chooses where the image lands. Each open also sweeps that
+  directory for orphaned `om_asi_<random>.dll` images from dead processes and
+  deletes matches before writing its own; a sweep deletion, a planted file
+  with that exact name shape, or a sweep gone wrong is also in scope.
 - Anything reachable from `AIL_startup`'s scan of the game directory for
   plugin files.
 - `RIB_load_provider_library`, which loads a caller-named path as plugin code.
@@ -53,6 +56,12 @@ No disclosure deadline or embargo policy is defined by this project yet.
   or `AIL_file_write`, which take a caller-named path and create or truncate it
   with no validation. The report is still worth sending, since the module is the
   write primitive, but the caller chooses the path.
+- A substituted, stale, or unattested release archive, or a tagged-release
+  build that publishes before attesting. Tagged releases are attested before
+  their draft publish (`gh attestation verify` against the release zip); a zip
+  that does not verify, or a build that never entered that workflow, is in
+  scope as a supply-chain problem. Attestation is not an Authenticode
+  signature on the DLL itself.
 
 ## What is out of scope
 
@@ -64,3 +73,7 @@ No disclosure deadline or embargo policy is defined by this project yet.
 - Crafted arguments passed to the exports by a buggy host game. The C ABI
   cannot validate a caller's pointers, and a caller inside the process already
   has more authority than the library.
+- A callback the module stores but never invokes (`AIL_configure_logging`,
+  `AIL_register_falloff_function_callback`, `AIL_register_trace_callback`):
+  expecting the SDK callback where none is invoked is misbehaviour, not a
+  vulnerability.
