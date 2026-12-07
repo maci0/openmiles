@@ -1497,7 +1497,10 @@ test "lockChannel and releaseChannel" {
     defer seq.deinit();
 
     const ch = openmiles.lockChannel(seq);
-    try testing.expect(ch >= 0 and ch <= 15);
+    // Exact, not in-range: every slot was cleared above, so first-free
+    // allocation must hand back channel 0 (skipping 9). An in-range assert
+    // also passes for a scan that starts at the wrong slot.
+    try testing.expectEqual(@as(i32, 0), ch);
     try testing.expect(ch != 9);
 
     openmiles.releaseChannel(seq, ch);
@@ -1576,7 +1579,10 @@ test "freeing a sequence releases the channels it locked" {
 
     const seq = try openmiles.Sequence.init(driver);
     const ch = openmiles.lockChannel(@ptrCast(seq));
-    try testing.expect(ch >= 0);
+    // Cleared above, so the first lock is channel 0 exactly (see the
+    // lockChannel test); `ch >= 0` also let a wrong-slot scan pass, and
+    // indexed the table with the unchecked value below.
+    try testing.expectEqual(@as(i32, 0), ch);
     seq.deinit();
     try testing.expectEqual(@as(?*anyopaque, null), openmiles.locked_channels[@intCast(ch)]);
 }
@@ -1861,7 +1867,7 @@ test "releaseChannel ignores out-of-range channel" {
     // corrupt: it must neither clear the valid slot nor touch any other slot.
     for (&openmiles.locked_channels.*) |*slot| slot.* = null;
     const ch = openmiles.lockChannel(seq);
-    try testing.expect(ch >= 0 and ch <= 15);
+    try testing.expectEqual(@as(i32, 0), ch); // cleared above: first free slot
 
     openmiles.releaseChannel(seq, -1);
     openmiles.releaseChannel(seq, 16);
@@ -3406,8 +3412,12 @@ test "concurrent startups leave exactly one startup provider" {
         fn worker(slot: usize) void {
             // All threads leave the gate together, so the calls overlap the
             // window the claim is made in rather than running one after another.
+            // Bounded: an unbounded spin hangs the whole suite (no failure
+            // line) if a peer thread never arrives; on timeout the worker
+            // proceeds and the asserts below still judge the outcome.
             _ = gate.fetchAdd(1, .release);
-            while (gate.load(.acquire) < thread_count) std.atomic.spinLoopHint();
+            var spins: u32 = 0;
+            while (gate.load(.acquire) < thread_count and spins < 100_000_000) : (spins += 1) std.atomic.spinLoopHint();
             openmiles.startup();
             seen[slot] = openmiles.startupProvider();
         }
@@ -7477,7 +7487,10 @@ test "AIL_lock_channel/release_channel take the MIDI driver handle (SDK)" {
     defer driver.deinit();
     for (&openmiles.locked_channels.*) |*slot| slot.* = null;
     const ch = api_midi.AIL_lock_channel(driver); // HMDIDRIVER, not a sequence
-    try testing.expect(ch >= 0 and ch <= 15 and ch != 9);
+    // Cleared above, so the first lock is channel 0 exactly. The old
+    // in-range assert passed for any slot but 9, including a scan that
+    // starts at the wrong channel.
+    try testing.expectEqual(@as(i32, 0), ch);
     try testing.expect(openmiles.locked_channels[@intCast(ch)] != null);
     api_midi.AIL_release_channel(driver, ch);
     try testing.expectEqual(@as(?*anyopaque, null), openmiles.locked_channels[@intCast(ch)]);
@@ -10545,7 +10558,10 @@ test "concurrent Miles starts, drains and queries lose no instance" { // A game'
 
         fn starter(slot: usize) void {
             _ = gate.fetchAdd(1, .release);
-            while (gate.load(.acquire) < thread_count) std.atomic.spinLoopHint();
+            // Bounded gate spin (see the startup race test): a peer that
+            // never arrives must not hang the suite with no failure line.
+            var spins: u32 = 0;
+            while (gate.load(.acquire) < thread_count and spins < 100_000_000) : (spins += 1) std.atomic.spinLoopHint();
             var i: usize = 0;
             while (i < per_thread) : (i += 1) {
                 // A distinct label per thread and per iteration, so the stop
@@ -10560,7 +10576,8 @@ test "concurrent Miles starts, drains and queries lose no instance" { // A game'
 
         fn reader() void {
             _ = gate.fetchAdd(1, .release);
-            while (gate.load(.acquire) < thread_count) std.atomic.spinLoopHint();
+            var spins: u32 = 0;
+            while (gate.load(.acquire) < thread_count and spins < 100_000_000) : (spins += 1) std.atomic.spinLoopHint();
             var i: usize = 0;
             while (i < per_thread) : (i += 1) {
                 var st: api_miles_t.MILESEVENTSTATE = undefined;

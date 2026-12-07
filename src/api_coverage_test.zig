@@ -795,6 +795,9 @@ test "coverage: file/input.zig exports" {
     // var, because AIL_file_write takes the `void FAR *` mss.h declares and a
     // @ptrCast off a const pointer to it does not compile.
     var payload = [_]u8{ 0xDE, 0xAD, 0xBE, 0xEF };
+    // Registered before the write asserts: a failure below still removes the
+    // scratch file instead of leaving it in the working directory.
+    defer std.Io.Dir.cwd().deleteFile(openmiles.io, "om_cov_test.bin") catch {};
     try testing.expectEqual(@as(i32, 1), fl.AIL_file_write("om_cov_test.bin", &payload, payload.len));
     try testing.expectEqual(@as(u32, payload.len), fl.AIL_file_size("om_cov_test.bin"));
     // The read-back path: the file just written must hand back its own bytes.
@@ -809,7 +812,6 @@ test "coverage: file/input.zig exports" {
     // a missing directory from a full disk.
     try testing.expectEqual(@as(i32, 0), fl.AIL_file_write("om_cov_missing_dir/x.bin", &payload, payload.len));
     try testing.expect(!std.mem.eql(u8, "No error", std.mem.span(fl.AIL_file_error())));
-    defer std.Io.Dir.cwd().deleteFile(openmiles.io, "om_cov_test.bin") catch {};
     fl.AIL_set_file_callbacks(null, null, null, null);
     fl.AIL_set_file_async_callbacks(null, null, null, null, null);
 
@@ -1378,18 +1380,19 @@ test "coverage: v7.zig unified exports" {
     try testing.expectEqual(@as(i32, 3), v7.AIL_room_type(drv, 0));
     try testing.expectEqual(@as(i32, 0), v7.AIL_room_type(null, 0));
 
-    // Redbook + quick + bridges + stubs.
-    const h = rb.AIL_redbook_open(0);
-    if (h) |hh| {
-        defer rb.AIL_redbook_close(hh);
-        // set_volume_level returns the PREVIOUS level: default 127/127 = 1.0,
-        // then the just-set 0.5 (stored quantized to 63/127).
-        try testing.expectApproxEqAbs(@as(f32, 1.0), v7.AIL_redbook_set_volume_level(hh, 0.5), 1e-6);
-        try testing.expectApproxEqAbs(@as(f32, 63.0 / 127.0), v7.AIL_redbook_volume_level(hh), 1e-6);
-        try testing.expectApproxEqAbs(@as(f32, 63.0 / 127.0), v7.AIL_redbook_set_volume_level(hh, 0.5), 1e-6);
-        try testing.expectEqual(@as(f32, 0), v7.AIL_redbook_volume_level(null));
-        try testing.expectEqual(@as(f32, 0), v7.AIL_redbook_set_volume_level(null, 0.5));
-    }
+    // Redbook + quick + bridges + stubs. A null open fails the test (as at
+    // the two sibling opens above): wrapping these asserts in `if (h)` let a
+    // regression that made AIL_redbook_open always return null pass green
+    // with every volume assert silently skipped.
+    const hh = rb.AIL_redbook_open(0) orelse return error.NoRedbook;
+    defer rb.AIL_redbook_close(hh);
+    // set_volume_level returns the PREVIOUS level: default 127/127 = 1.0,
+    // then the just-set 0.5 (stored quantized to 63/127).
+    try testing.expectApproxEqAbs(@as(f32, 1.0), v7.AIL_redbook_set_volume_level(hh, 0.5), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 63.0 / 127.0), v7.AIL_redbook_volume_level(hh), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 63.0 / 127.0), v7.AIL_redbook_set_volume_level(hh, 0.5), 1e-6);
+    try testing.expectEqual(@as(f32, 0), v7.AIL_redbook_volume_level(null));
+    try testing.expectEqual(@as(f32, 0), v7.AIL_redbook_set_volume_level(null, 0.5));
     v7.AIL_quick_set_low_pass_cut_off(s, 0, 0.25);
     try testing.expectApproxEqAbs(@as(f32, 0.25), v7.AIL_sample_low_pass_cut_off(s, 0), 1e-6);
     v7.AIL_quick_set_reverb_levels(s, 0.7, 0.3);
