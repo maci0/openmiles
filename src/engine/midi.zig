@@ -10,6 +10,7 @@ const log = root.log;
 const fs_compat = root.fs_compat;
 const io = root.io;
 const testing = std.testing;
+const xmidi = @import("xmidi.zig");
 
 extern fn openmiles_tml_get_key(m: *tsf.tml_message) u8;
 extern fn openmiles_tml_get_velocity(m: *tsf.tml_message) u8;
@@ -1436,13 +1437,13 @@ pub const Sequence = struct {
         const smf_data: []const u8 = blk: {
             if (data.len >= 12 and std.mem.eql(u8, data[0..4], "FORM")) {
                 if (std.mem.eql(u8, data[8..12], "XDIR")) {
-                    converted = root.xmidiToSmf(alloc, data, seq_num) catch |err| {
+                    converted = xmidi.xmidiToSmf(alloc, data, seq_num) catch |err| {
                         log("XMIDI->SMF conversion failed: {any}\n", .{err});
                         return err;
                     };
                     break :blk converted.?;
                 } else if (std.mem.eql(u8, data[8..12], "XMID")) {
-                    converted = root.xmidiBareToSmf(alloc, data) catch |err| {
+                    converted = xmidi.xmidiBareToSmf(alloc, data) catch |err| {
                         log("XMIDI (bare FORM/XMID) conversion failed: {any}\n", .{err});
                         return err;
                     };
@@ -1477,7 +1478,7 @@ pub const Sequence = struct {
         self.midi = loaded;
         self.current_msg = self.midi;
         self.time_ms = 0;
-        self.beats_per_measure = root.parseSmfBeatsPerMeasure(smf_data);
+        self.beats_per_measure = xmidi.parseSmfBeatsPerMeasure(smf_data);
         // Single pass: find initial tempo AND compute total duration.
         {
             self.initial_tempo = 120;

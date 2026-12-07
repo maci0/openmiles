@@ -8,8 +8,10 @@ const fs_compat = root.fs_compat;
 const io = root.io;
 
 const deg2rad = root.deg2rad;
-const buildWavFromPcm = root.buildWavFromPcm;
-const StreamSource = root.StreamSource;
+const audio_detect = @import("audio_detect.zig");
+const audio_encoding = @import("audio_encoding.zig");
+const buildWavFromPcm = audio_encoding.buildWavFromPcm;
+const StreamSource = @import("stream_buffer.zig").StreamSource;
 const speaker = @import("speaker.zig");
 
 /// MSS SPEED_OF_SOUND from wavefile.cpp (0.355 m/ms) — used so miniaudio's
@@ -1670,7 +1672,7 @@ pub const Sample = struct {
         // a sized extent that happens to equal it (a header claiming exactly
         // that many bytes) must not take the streaming path, and a streaming
         // format must never be sliced to the sentinel.
-        switch (root.detectImageClass(data_ptr) orelse {
+        switch (audio_detect.detectImageClass(data_ptr) orelse {
             // Format unrecognized. With only a bare pointer there is no size to
             // bound reads by, and miniaudio's format probing would over-read any
             // buffer smaller than its detection window. Refuse — matching MSS,
@@ -1686,7 +1688,7 @@ pub const Sample = struct {
             // length, so a fake slice that large could run past the caller's
             // allocation. Read through bounded callbacks instead (mirrors
             // Sample3D.loadFromUnownedPointer).
-            .streaming => try self.loadFromBoundedPointer(data_ptr, root.streaming_sentinel_size),
+            .streaming => try self.loadFromBoundedPointer(data_ptr, audio_detect.streaming_sentinel_size),
         }
     }
 
@@ -2809,13 +2811,13 @@ pub const Sample3D = struct {
     }
 
     pub fn loadFromUnownedPointer(self: *Sample3D, data_ptr: [*]const u8) !void {
-        switch (root.detectImageClass(data_ptr) orelse {
+        switch (audio_detect.detectImageClass(data_ptr) orelse {
             // Unrecognized format: cannot bound reads from a bare pointer
             // (see Sample.loadFromUnownedMemoryUnknownSize). Refuse.
             return error.UnsupportedAudioFormat;
         }) {
             .sized => |detected| try self.loadFromMemory(data_ptr[0..detected], true),
-            .streaming => try self.loadFromBoundedPointer(data_ptr, root.streaming_sentinel_size),
+            .streaming => try self.loadFromBoundedPointer(data_ptr, audio_detect.streaming_sentinel_size),
         }
     }
 
@@ -3302,7 +3304,7 @@ test "the end-of-sound bridge restarts a looping sample and clears the done flag
     const pcm = try allocator.alloc(u8, 4410 * 2);
     defer allocator.free(pcm);
     @memset(pcm, 0);
-    const wav = try root.buildWavFromPcm(allocator, pcm, 1, 44100, 16);
+    const wav = try buildWavFromPcm(allocator, pcm, 1, 44100, 16);
     defer allocator.free(wav);
     try s.loadFromMemory(wav, true);
 
@@ -3352,7 +3354,7 @@ test "3D state set before load lands on the loaded sound" {
     const pcm = try allocator.alloc(u8, 64);
     defer allocator.free(pcm);
     @memset(pcm, 0);
-    const wav = try root.buildWavFromPcm(allocator, pcm, 1, 44100, 16);
+    const wav = try buildWavFromPcm(allocator, pcm, 1, 44100, 16);
     defer allocator.free(wav);
     try s.loadFromMemory(wav, true);
     try std.testing.expectEqual(@as(u32, 1), ma.ma_sound_is_spatialization_enabled(&s.sound));

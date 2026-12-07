@@ -5,6 +5,7 @@ const root = @import("../root.zig");
 const ma = root.ma;
 const log = root.log;
 const fs_compat = root.fs_compat;
+const audio_encoding = @import("audio_encoding.zig");
 
 // The decoded output format, declared once: 16-bit PCM at the source's own
 // channel count and rate, as Miles' MP3 decoder gives it (the OUTPUT CHANNELS
@@ -127,7 +128,7 @@ test "ASI stream read and seek move the decode position" {
     const pcm = try testing.allocator.alloc(u8, pcm_frames * 2);
     defer testing.allocator.free(pcm);
     for (0..pcm_frames) |i| std.mem.writeInt(i16, pcm[i * 2 ..][0..2], @intCast(i), .little);
-    const wav = try root.buildWavFromPcm(testing.allocator, pcm, 1, 22050, 16);
+    const wav = try audio_encoding.buildWavFromPcm(testing.allocator, pcm, 1, 22050, 16);
     defer testing.allocator.free(wav);
 
     // Per-test tmp dir: a fixed cwd name reused a killed run's stale ramp.wav.

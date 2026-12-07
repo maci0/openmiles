@@ -6,6 +6,7 @@
 const std = @import("std");
 const root = @import("../root.zig");
 const mp3 = @import("mp3.zig");
+const audio_encoding = @import("audio_encoding.zig");
 
 pub const streaming_sentinel_size: usize = 16 * 1024 * 1024;
 
@@ -344,7 +345,7 @@ pub fn wavInfoBounded(raw: [*]const u8, max_len: usize, info: *anyopaque) i32 {
             // 8 instead of 12 and over-reported the sample count by half.
             const header_bytes: u32 = 4 * @as(u32, num_channels);
             if (block_align > header_bytes) {
-                const samples_per_block: u32 = root.imaSamplesPerBlock(block_align, num_channels);
+                const samples_per_block: u32 = audio_encoding.imaSamplesPerBlock(block_align, num_channels);
                 const blocks: u32 = (data_len +| (block_align - 1)) / block_align;
                 out.samples = blocks *| samples_per_block;
             } else out.samples = 0;
