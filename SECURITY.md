@@ -57,8 +57,10 @@ No disclosure deadline or embargo policy is defined by this project yet.
   function pointer as plugin code with no path gate (see threat 3a in the model).
 - `RIB_load_provider_library`, which loads a caller-named path as plugin code.
   It is gated like a scan (`isSafeProviderLibraryPath`): an anchored path with
-  a `.asi`/`.m3d`/`.flt` basename, no `..`, NTFS stream, DOS device name, or
-  search-order-relative form, and a repeat load of an already-loaded module is
+  a `.asi`/`.m3d`/`.flt` basename, no `..`, forbidden codepoint, NTFS stream
+  in any component, DOS device name, UNC, search-order-relative, or
+  `.`/empty/trailing-dot-or-space component form, and a repeat load of an
+  already-loaded module is
   answered with that module. A report that bypasses that gate, or a plugin
   loaded through an allowed path from data the game does not control, is in
   scope. Unsigned plugin code reached through the gate remains by design (see
@@ -68,7 +70,9 @@ No disclosure deadline or embargo policy is defined by this project yet.
   directory, so it is in scope wherever the game is pointed.
 - A path traversal or an unexpected overwrite reached through `AIL_WAV_file_write`
   or `AIL_file_write`, which take a caller-named path and create or truncate it.
-  Oversized lengths and names containing `..` are refused, but an absolute or
+  Oversized lengths and `isSafeWritePath`-refused names (`..`, forbidden
+  codepoints, DOS-device/NTFS-stream/trailing-dot-or-space basenames) are
+  refused, but an absolute or
   otherwise caller-chosen path without `..` still truncates, with no extension
   check. The report is still worth sending, since the module is the
   write primitive, but the caller chooses the path.

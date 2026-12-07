@@ -45,6 +45,29 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.13] - 2026-12-07
+
+### Fixed
+
+- The threat model is re-anchored to the code it describes: file:line
+  references that drifted with intervening refactors resolve again, and
+  the mitigations that landed after the 0.10.12 cut are recorded —
+  wrong-class/wrong-endian ELF plugin refusal, whole-path codepoint,
+  colon, UNC and component checks in the provider-load gate,
+  `isSafeWritePath` write-export refusals, the `Sequence.load` length
+  bound, and the MAX_PATH redist-directory refusal. `SECURITY.md`
+  gate descriptions are corrected to match. No source behaviour
+  changes.
+- Post-cut refactoring and performance work since 0.10.12 is recorded
+  here so the release-version gate no longer reports the section
+  stale: direct engine imports for detect, encoding and XMIDI,
+  prefix-map/RELRO pinning, one-pass stopped-instance compaction,
+  fused per-frame sample counts with a cached engine format, a
+  shared C-implementation object, pinned-tool shadowing fixes, a
+  derived speaker inverse in place of hand-rolled readers, and
+  corrected redist-limit/test-count documentation. No exported
+  behaviour changes.
+
 ## [0.10.12] - 2026-12-07
 
 ### Fixed
@@ -1963,7 +1986,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.12...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.13...HEAD
+[0.10.13]: https://github.com/maci0/openmiles/compare/v0.10.12...v0.10.13
 [0.10.12]: https://github.com/maci0/openmiles/compare/v0.10.11...v0.10.12
 [0.10.11]: https://github.com/maci0/openmiles/compare/v0.10.10...v0.10.11
 [0.10.10]: https://github.com/maci0/openmiles/compare/v0.10.9...v0.10.10
