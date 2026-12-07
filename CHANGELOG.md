@@ -45,6 +45,20 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-07
+
+### Fixed
+
+- Failed starts and VFS rewinds are no longer reported as success: a
+  sample, 3D sample, or sequence whose `ma_sound_start` fails stays
+  silent and reports done/stopped instead of playing, `Sample.start` logs
+  a failed seek back to frame 0, `Filter.detachSample` keeps its
+  back-reference on a failed reattach to the endpoint instead of dropping
+  a still-attached sample, and `AIL_file_size` refuses (returns 0, closes
+  the handle, sets the file error) when rewinding a zero-length-reporting
+  VFS file to its start reports failure, instead of returning a length
+  whose read would start at end-of-file.
+
 ## [0.10.2] - 2026-12-07
 
 ### Fixed
@@ -1747,7 +1761,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.3...HEAD
+[0.10.3]: https://github.com/maci0/openmiles/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/maci0/openmiles/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/maci0/openmiles/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/maci0/openmiles/compare/v0.9.2...v0.10.0
