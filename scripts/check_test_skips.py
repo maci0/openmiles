@@ -51,14 +51,26 @@ SKIP_PREFIX = "return error.SkipZigTest"
 # prints a skip note for a test that ran: a green run stating a gap
 # that is not there, which trains the reader to discount the notes
 # that are real. Hold the two lists to each other: every arch the
-# relative_reloc_type switch names must be named in the probe.
+# relative_reloc_type switch names must be named in the probe. The
+# 32-bit arches (x86, arm/thumb, riscv32, powerpc, sparc) are named
+# too: dynlib.zig gives them numeric RELATIVE values, so their tests
+# run, while the probe's separate known-64-bit list still decides the
+# phoff note (a 32-bit phoff is narrower than 64 bits).
 ARCH_UNAME = {
     "x86_64": ("x86_64", "amd64"),
+    "x86": ("i386", "i486", "i586", "i686", "x86"),
     "aarch64": ("aarch64", "arm64"),
+    "arm": ("armv6l", "armv7l", "arm"),
+    "armeb": ("armeb",),
+    "thumb": ("thumb",),
+    "thumbeb": ("thumbeb",),
     "riscv64": ("riscv64",),
+    "riscv32": ("riscv32",),
     "powerpc64": ("ppc64", "powerpc64", "ppc64le", "powerpc64le"),
+    "powerpc": ("ppc", "powerpc"),
     "loongarch64": ("loongarch64",),
     "sparc64": ("sparc64",),
+    "sparc": ("sparc", "sparc64"),  # sparc64 already names the 64-bit arch
 }
 RELOC_SWITCH_RE = re.compile(r"const\s+relative_reloc_type.*?=\s*switch.*?\{(.+?)\};", re.DOTALL)
 RELOC_ARM_RE = re.compile(r"^\s*\.([A-Za-z0-9_]+)\s*=>", re.MULTILINE)
@@ -83,7 +95,7 @@ def reloc_arch_problems(notes: str) -> list[str]:
     problems.extend(
         f"DRIFT    src/utils/dynlib.zig names .{arch} for a RELATIVE "
         f"relocation but scripts/print_test_skips.sh never names "
-        f"uname '{spelling}'; add it to the probe's known-64-bit list"
+        f"uname '{spelling}'; add it to the probe's RELATIVE list"
         for arch in arches
         for spelling in ARCH_UNAME.get(arch, (arch,))
         if spelling not in notes

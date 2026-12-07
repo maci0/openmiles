@@ -362,9 +362,11 @@ loads into any v4+ build; the loader is absent only from a v3 build.
 > test build is blocked. The constraint is the architecture, not the
 > platform, so a Linux or Windows host builds the tree and cross-compiles the
 > shipped DLL normally, and only an ARM test host is blocked. The same
-> `.winapi` mapping also has no case for riscv64 or 32-bit ARM, so `zig build
-> test` fails to compile there too (`reached unreachable code` in
-> `std.lang.callconv`); `zig build` of the library succeeds on both. Test
+> `.winapi` mapping also has no case for riscv64 or 32-bit ARM, and thumb's
+> function pointers fail their casts, so `zig build test` (and `harnesses` /
+> `install-harness`) on any non-x86/x86_64 target now stops with that
+> message naming the target instead of `reached unreachable code` in
+> `std.lang.callconv`; `zig build` of the library succeeds on all of them. Test
 > hosts are x86 and x86_64; 32-bit x86 (`-Dtarget=x86-linux`) does run the
 > full suite.
 

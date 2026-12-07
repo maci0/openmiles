@@ -364,15 +364,22 @@ pub fn build(b: *std.Build) void {
     else
         target;
 
-    // Preflight for the test steps only: Zig maps `callconv(.winapi)` to
-    // `aarch64_aapcs_win` by architecture and stage2 does not implement it,
-    // so on an aarch64 target the test binaries fail to compile with dozens
-    // of `calling convention ... not supported` errors naming neither the
-    // cause nor the remedy. `zig build` of the library succeeds there (no
-    // stdcall export is emitted off x86-Windows), so this must gate only
-    // the steps that compile test code -- attached after those steps exist
-    // below, never to the default install step.
-    const test_arch_blocked = test_target.result.cpu.arch == .aarch64;
+    // Preflight for the test steps only: the test and harness roots declare
+    // `callconv(.winapi)` callbacks, and std.lang maps that convention by
+    // architecture. Only x86 and x86_64 get a convention the stage2 backend
+    // implements here: aarch64 maps to `aarch64_aapcs_win`, which stage2 does
+    // not implement (dozens of "calling convention ... not supported" errors),
+    // thumb maps to a convention whose function pointers then fail to cast,
+    // and every other arch hits `unreachable` in std.lang. All three name
+    // neither the cause nor the remedy. `zig build` of the library succeeds
+    // on those targets (no stdcall export is emitted off x86-Windows), so
+    // this must gate only the steps that compile test code -- attached after
+    // those steps exist below, never to the default install step.
+    const test_arch_blocked = switch (test_target.result.cpu.arch) {
+        .x86, .x86_64 => false,
+        else => true,
+    };
+    const test_arch_name = @tagName(test_target.result.cpu.arch);
 
     // The shipped DLL is stripped in every mode (see the lib module below).
     // The other installed artifacts, the C test executables, native_rib_test
@@ -598,7 +605,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run tests");
     if (test_arch_blocked) {
         test_step.dependOn(&b.addFail(
-            "error: zig build test is not supported on an aarch64 target: Zig maps callconv(.winapi) to aarch64_aapcs_win by architecture and stage2 does not implement it, so the test binaries cannot compile. A plain `zig build` of the library on aarch64 succeeds; run the tests on an x86 host (see the aarch64 note in README.md).",
+            b.fmt("error: zig build test is not supported on a {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the test binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the test binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the tests on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }),
         ).step);
     } else {
         test_step.dependOn(&run_mod_tests.step);
@@ -671,7 +678,7 @@ pub fn build(b: *std.Build) void {
     });
     if (!test_arch_blocked) install_test_binaries.dependOn(&install_engine_tests.step);
     if (test_arch_blocked) {
-        const fail = b.addFail("error: zig build test is not supported on an aarch64 target: Zig maps callconv(.winapi) to aarch64_aapcs_win by architecture and stage2 does not implement it, so the test binaries cannot compile. A plain `zig build` of the library on aarch64 succeeds; run the tests on an x86 host (see the aarch64 note in README.md).");
+        const fail = b.addFail(b.fmt("error: zig build test is not supported on a {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the test binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the test binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the tests on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }));
         install_test_binaries.dependOn(&fail.step);
     }
 
@@ -768,7 +775,7 @@ pub fn build(b: *std.Build) void {
     // could read a stale copy this step was never asked to place.
     if (!test_arch_blocked) harness_step.dependOn(&mock_asi.step);
     if (test_arch_blocked) {
-        const fail = b.addFail("error: zig build harnesses is not supported on an aarch64 target: Zig maps callconv(.winapi) to aarch64_aapcs_win by architecture and stage2 does not implement it, so the harness binaries cannot compile. A plain `zig build` of the library on aarch64 succeeds; run the harnesses on an x86 host (see the aarch64 note in README.md).");
+        const fail = b.addFail(b.fmt("error: zig build harnesses is not supported on a {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the harness binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the harness binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the harnesses on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }));
         harness_step.dependOn(&fail.step);
     }
     // The plugin-loading test reads zig-out/bin/plugins/mock.asi from disk. A
@@ -806,7 +813,7 @@ pub fn build(b: *std.Build) void {
     if (!test_arch_blocked) harness_step.dependOn(&native_rib_test.step);
     const install_harness_step = b.step("install-harness", "Install native_rib_test and plugins/mock.asi (what `make harnesses` runs)");
     if (test_arch_blocked) {
-        const fail = b.addFail("error: zig build install-harness is not supported on an aarch64 target: Zig maps callconv(.winapi) to aarch64_aapcs_win by architecture and stage2 does not implement it, so the harness binaries cannot compile. A plain `zig build` of the library on aarch64 succeeds; run the harnesses on an x86 host (see the aarch64 note in README.md).");
+        const fail = b.addFail(b.fmt("error: zig build install-harness is not supported on a {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the harness binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the harness binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the harnesses on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }));
         install_harness_step.dependOn(&fail.step);
     }
     if (!test_arch_blocked) install_harness_step.dependOn(&install_mock.step);
