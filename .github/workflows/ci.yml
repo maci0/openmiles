@@ -291,6 +291,8 @@ jobs:
         # behaves differently there. This step is the only gate that runs
         # the suite in the mode that ships. ReleaseSafe would not cover
         # either (it keeps the checks and drops only the optimization).
+        # FILTER is unset on this path, so the recipe takes its
+        # unfiltered branch, which prints the skip notes itself.
         run: make test-shipped
 
       - name: Collect every declared test

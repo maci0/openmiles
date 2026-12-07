@@ -98,7 +98,8 @@ build: check-toolchain
 # that pass reads as the test having run. Its summary still prints.
 test: check-toolchain
 	@if [ -n "$$FILTER" ]; then \
-	  sh scripts/print_test_skips.sh | grep -F -- "$$FILTER" || true; \
+	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
+	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
 	  out=$$(zig build test -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
 	  printf '%s\n' "$$out"; \
 	  if [ $$rc -eq 0 ]; then \
@@ -121,7 +122,8 @@ test: check-toolchain
 # -Doptimize=ReleaseFast on the same test binaries, FILTER works here too.
 test-shipped: check-toolchain
 	@if [ -n "$$FILTER" ]; then \
-	  sh scripts/print_test_skips.sh | grep -F -- "$$FILTER" || true; \
+	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
+	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
 	  out=$$(zig build test -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
 	  printf '%s\n' "$$out"; \
 	  if [ $$rc -eq 0 ]; then \
@@ -144,7 +146,8 @@ test-shipped: check-toolchain
 # interpreter code in src/ actually lives.
 sanitize: check-toolchain
 	@if [ -n "$$FILTER" ]; then \
-	  sh scripts/print_test_skips.sh | grep -F -- "$$FILTER" || true; \
+	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
+	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
 	  out=$$(zig build test -Dsanitize -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
 	  printf '%s\n' "$$out"; \
 	  if [ $$rc -eq 0 ]; then \
@@ -164,7 +167,22 @@ sanitize: check-toolchain
 # runs native_rib_test only): off the default target since the harnesses left
 # it, nothing else compiles them, so a broken one would surface on Windows,
 # by hand, rather than here. It installs nothing.
-check: lint build test test-shipped check-tests-collected sanitize harnesses cross
+#
+# The aggregate is a recipe, not a prerequisite list: several steps install
+# to the same zig-out paths (build, the test binaries, install-harness, the
+# cross DLL all write there), so prerequisites of one target under `make -j`
+# would run concurrently and race on those paths. As a recipe the steps run
+# in order however make was invoked, while zig's own job pool still
+# parallelizes each step's compiles.
+check:
+	@$(MAKE) --no-print-directory lint
+	@$(MAKE) --no-print-directory build
+	@$(MAKE) --no-print-directory test
+	@$(MAKE) --no-print-directory test-shipped
+	@$(MAKE) --no-print-directory check-tests-collected
+	@$(MAKE) --no-print-directory sanitize
+	@$(MAKE) --no-print-directory harnesses
+	@$(MAKE) --no-print-directory cross
 	zig build harnesses
 
 # The shipped artifact. A build that only passes natively can still fail to
