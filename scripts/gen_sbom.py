@@ -171,16 +171,18 @@ ACTION_LICENSES = {
 }
 
 # System tools the gates invoke by name and refuse at any other version
-# (OBJDUMP_VERSION/ZIP_VERSION in the Makefile): unlike uv/shellcheck/zig
-# they are not downloaded, so no digest can be verified, but the version
-# pin is part of the verification surface -- objdump parses the shipped
-# PE, zip writes the shipped archive -- so a scanner must be able to see
-# which versions gated the release. Licenses are each tool's own:
-# binutils is GPL-3.0-or-later, Info-ZIP carries its own BSD-style terms.
+# (OBJDUMP_VERSION/ZIP_VERSION/PYTHON_VERSION in the Makefile): unlike
+# uv/shellcheck/zig they are not downloaded, so no digest can be verified,
+# but the version pin is part of the verification surface -- objdump parses
+# the shipped PE, zip writes the shipped archive, and python runs every
+# gate script -- so a scanner must be able to see which versions gated the
+# release. Licenses are each tool's own: binutils is GPL-3.0-or-later,
+# Info-ZIP carries its own BSD-style terms, Python is PSF-2.0.
 SYSTEM_TOOLS = (
     # name, version var, license id or name, external reference
     ("objdump", "OBJDUMP_VERSION", "GPL-3.0-or-later", "https://www.gnu.org/software/binutils/"),
     ("zip", "ZIP_VERSION", "Info-ZIP", "https://infozip.sourceforge.net/"),
+    ("python", "PYTHON_VERSION", "PSF-2.0", "https://www.python.org/"),
 )
 
 # A `uses:` line naming owner/repo@<40-hex> with a trailing "# vX.Y.Z" tag
@@ -464,6 +466,7 @@ def makefile_pins():
         "ZIG_WINDOWS_SHA256",
         "OBJDUMP_VERSION",
         "ZIP_VERSION",
+        "PYTHON_VERSION",
     ):
         m = re.search(rf"^{name} := (\S+)\s*$", text, re.MULTILINE)
         if not m:
@@ -504,7 +507,9 @@ def system_tool_components():
     there is no artifact hash to record; the Makefile version pin is the
     integrity gate (release.yml and package_release.sh refuse any other
     version). Recording the pin puts the gated versions in the inventory
-    a scanner reads, flagged not shipped like the tarball tools.
+    a scanner reads, flagged not shipped like the tarball tools. Python
+    is the same shape: a host interpreter pinned to a minor, never a
+    downloaded artifact, so it inventories with the system tools.
     """
     pins = makefile_pins()
     components = []

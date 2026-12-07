@@ -779,6 +779,32 @@
       ]
     },
     {
+      "type": "library",
+      "bom-ref": "pkg:generic/python@3.12",
+      "name": "python",
+      "version": "3.12",
+      "purl": "pkg:generic/python@3.12",
+      "licenses": [
+        {
+          "license": {
+            "id": "PSF-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.python.org/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        }
+      ]
+    },
+    {
       "type": "application",
       "bom-ref": "pkg:generic/zig@0.17.1",
       "name": "zig",
