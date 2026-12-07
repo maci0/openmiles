@@ -90,6 +90,9 @@ No disclosure deadline or embargo policy is defined by this project yet.
   cannot validate a caller's pointers, and a caller inside the process already
   has more authority than the library.
 - A callback the module stores but never invokes (`AIL_configure_logging`,
-  `AIL_register_falloff_function_callback`, `AIL_register_trace_callback`):
+  `AIL_register_falloff_function_callback`, `AIL_register_trace_callback`, the
+  processor setters `AIL_set_stream_processor` /
+  `AIL_set_digital_driver_processor` / `AIL_set_DLS_processor`, and
+  `AIL_set_async_callbacks`, which discards its arguments):
   expecting the SDK callback where none is invoked is misbehaviour, not a
   vulnerability.

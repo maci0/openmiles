@@ -45,6 +45,22 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.6] - 2026-12-07
+
+### Fixed
+
+- RIB property queries on an unopened provider report not-found instead
+  of a silent success.
+- Miles and filter paths surface silent failure fallbacks instead of
+  reporting success for a call that did nothing.
+
+### Changed
+
+- Threat model re-anchored to current line numbers and updated for the
+  static provider loader, ADPCM/ASI codecs, Redbook emulation, processor
+  callbacks, and the capped in-memory stream growth; SECURITY.md scope
+  list now names every never-invoked callback.
+
 ## [0.10.5] - 2026-12-07
 
 ### Fixed
@@ -1801,7 +1817,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.5...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.6...HEAD
+[0.10.6]: https://github.com/maci0/openmiles/compare/v0.10.5...v0.10.6
 [0.10.5]: https://github.com/maci0/openmiles/compare/v0.10.4...v0.10.5
 [0.10.4]: https://github.com/maci0/openmiles/compare/v0.10.3...v0.10.4
 [0.10.3]: https://github.com/maci0/openmiles/compare/v0.10.2...v0.10.3
