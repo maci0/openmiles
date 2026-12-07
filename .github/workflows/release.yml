@@ -78,6 +78,12 @@ jobs:
           # `git ls-files`. Leaving the job token in .git/config would hand every
           # step in the job a credential none of them need.
           persist-credentials: false
+          # Full history, not the depth-1 default: `make lint` below runs
+          # check_release_version.py, whose tagged-version and post-cut
+          # checks read git history (describe --tags, log -S, merge-base);
+          # a shallow tag checkout makes both pass by construction on
+          # the one job that publishes.
+          fetch-depth: 0
 
       # Pin SOURCE_DATE_EPOCH to the tagged commit time for every later step.
       # package_release.sh defaults to `git log -1 --format=%ct`; on this tag

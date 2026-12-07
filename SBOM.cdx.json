@@ -5,9 +5,9 @@
   "metadata": {
     "component": {
       "type": "library",
-      "bom-ref": "pkg:generic/openmiles@0.10.3",
+      "bom-ref": "pkg:generic/openmiles@0.10.4",
       "name": "openmiles",
-      "version": "0.10.3",
+      "version": "0.10.4",
       "description": "OpenMiles: a reimplementation of the Miles Sound System audio API",
       "licenses": [
         {

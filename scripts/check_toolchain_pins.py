@@ -90,8 +90,6 @@ PINS = (
     "OBJDUMP_VERSION",
     "PYTHON_VERSION",
     "ZIP_VERSION",
-    "ZIG_LINUX_SHA256",
-    "ZIG_WINDOWS_SHA256",
 )
 
 # scripts/requirements-tools.txt pins ruff and yamllint (and yamllint's

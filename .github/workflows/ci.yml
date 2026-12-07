@@ -43,6 +43,13 @@ jobs:
           # No step in this job pushes over git, and the job token is read-only
           # anyway, so it has no business sitting in .git/config for the run.
           persist-credentials: false
+          # Full history, not the depth-1 default: `make lint` runs
+          # check_release_version.py, whose tagged-version and post-cut
+          # checks read git history (describe --tags, log -S, merge-base).
+          # In a shallow checkout both find nothing and pass by
+          # construction, so the STALE class they exist to catch would
+          # merge green here and only fail a local `make lint`.
+          fetch-depth: 0
 
       # build.zig.zon declares the toolchain once; the Makefile and the release
       # workflow read the same field, so a Zig bump cannot land in one place

@@ -45,6 +45,18 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.4] - 2026-12-07
+
+### Fixed
+
+- SF2 hydra indices are bounded before TinySoundFont loads a soundfont:
+  `validateSf2Hydra` requires every preset, bag, generator, instrument
+  and sample index tsf dereferences to name a record inside its table in
+  ascending order (including the GenSampleID sample index tsf itself
+  does not bound-check), and a bank whose indices name records past
+  their tables is refused with the previous bank in place instead of
+  reading fabricated records out of adjacent heap into synthesized audio.
+
 ## [0.10.3] - 2026-12-07
 
 ### Fixed
@@ -1761,7 +1773,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.3...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.4...HEAD
+[0.10.4]: https://github.com/maci0/openmiles/compare/v0.10.3...v0.10.4
 [0.10.3]: https://github.com/maci0/openmiles/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/maci0/openmiles/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/maci0/openmiles/compare/v0.10.0...v0.10.1
