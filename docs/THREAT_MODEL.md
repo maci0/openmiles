@@ -43,7 +43,7 @@ to set both.
 | 10 | Caller-supplied pointer/length pairs trusted as extent within cap | game to DLL | Read/write of game memory on a bad call within 256 MiB | Partial: oversized lengths refused on most sample/file paths (section 1); extent still unprovable in ABI within cap |
 | 11 | Debug logging enabled by environment variable | environment to process | Verbose internal logging to disk, paths and asset names disclosed | Mitigated: opt-in, 64 MiB cap (`src/utils/logger.zig:16 max_log_bytes`) |
 | 12 | `TMPDIR` redirects the ASI image write | environment to process | PE image written into an attacker-chosen directory | Unmitigated (`src/api/rib.zig:247 TMPDIR`) |
-| 13 | Release zip substituted/stale before reaching users | build to user | Unverifiable DLL installed as trusted component | Mitigated (tagged): provenance before draft publish (`.github/workflows/release.yml:624 provenance`, `.github/workflows/release.yml:650 draft`); non-tagged builds unattested |
+| 13 | Release zip substituted/stale before reaching users | build to user | Unverifiable DLL installed as trusted component | Mitigated (tagged): provenance before draft publish (`.github/workflows/release.yml:634 provenance`, `.github/workflows/release.yml:660 draft`); non-tagged builds unattested |
 ## 1. Game process boundary
 
 Everything crossing this boundary arrives through a C export in `src/api/`. The
@@ -354,8 +354,8 @@ Gaps:
   entry points run with the game process's full authority, and the module
   hands them pointers derived from untrusted files.
 - Release emergence (build to user): tagged workflow attests zip before draft
-  publish (`.github/workflows/release.yml:624 provenance`,
-  `.github/workflows/release.yml:650 draft`), no inherited write token
+  publish (`.github/workflows/release.yml:634 provenance`,
+  `.github/workflows/release.yml:660 draft`), no inherited write token
   (`.github/workflows/release.yml:25 permissions`), tag validated pre-checkout
   (`.github/workflows/release.yml:69 TAG`). Local/CI builds unattested; zip
   has no Authenticode signature — attestation binds digest to workflow only.
@@ -506,7 +506,7 @@ Gaps:
 | Unpredictable exclusive temp file | `src/api/rib.zig:466 exclusive` | Temp-file pre-planting and name race |
 | Orphan temp-image sweep on open, exact shape only | `src/api/rib.zig:316 sweepOrphanTempImages`, `src/api/rib.zig:363 isTempImageName` | Dead-process temp images accumulating; a wider glob would delete game-owned files, and a symlink with the orphan shape would delete its target. Sweep skips non-regular files (`src/api/rib.zig:331 file`), so a symlink with that shape is never unlinked through |
 | Driver-list unlink on provider free, last driver | `src/root.zig:1232 removeFirst` | Freed scan module handed out again or freed twice, singleton path |
-| Release attested pre-publish, draft, fail-on-unmatched | `.github/workflows/release.yml:624 provenance`, `.github/workflows/release.yml:650 draft` | Substituted/stale zip unverifiable; SHA256SUMS proves consistency, not origin |
+| Release attested pre-publish, draft, fail-on-unmatched | `.github/workflows/release.yml:634 provenance`, `.github/workflows/release.yml:660 draft` | Substituted/stale zip unverifiable; SHA256SUMS proves consistency, not origin |
 | Token minimization, tag validation | `.github/workflows/release.yml:25 permissions`, `.github/workflows/release.yml:69 TAG` | Build job gaining write scopes; dispatch tag steering publish |
 | Redist rescan only on an actual path change | `src/root.zig:1660 unchanged` | Repeated directory walks and double plugin loads from a game that re-sets the same redist path |
 | Redist path length refusal, MAX_PATH (260 UTF-16 units, 780 bytes UTF-8) | `src/root.zig:1629 redistPathFits` | An overlong redist path stored as its byte prefix, moving the plugin search to a parent directory the game never named; refusal keeps the previous directory and loads nothing |

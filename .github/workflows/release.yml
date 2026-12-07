@@ -223,9 +223,17 @@ jobs:
           # keeps it too: a Zig bump invalidates the cache instead of
           # restoring another version's global cache, while a build.zig.zon
           # edit (which rarely changes the toolchain) still hits the cache.
-          key: ${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-${{ hashFiles('build.zig.zon') }}
+          # The release- prefix scopes this job's entries apart from
+          # ci.yml's: this job publishes and attests with write and
+          # id-token permissions ci.yml never holds, so it must restore
+          # only entries its own prior runs saved, never an entry a
+          # read-only CI run wrote. Zig trusts a cache object by its
+          # content-hash name without re-verifying its bytes, so a
+          # shared key would let a tampered CI entry flow into the
+          # attested release build.
+          key: release-${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-${{ hashFiles('build.zig.zon') }}
           restore-keys: |
-            ${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-
+            release-${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-
 
       # uv's wheel cache, restored into the RUNNER_TEMP/uv-cache the
       # Install-the-pinned-linters step sets UV_CACHE_DIR to. Keyed on the
@@ -233,15 +241,17 @@ jobs:
       # instead of restoring wheels for pins it no longer names; the
       # restore prefix keeps the file's own hash, so an edited
       # requirements file still hits wheels the new pins verify by hash on
-      # install anyway.
+      # install anyway. Scoped with the same release- prefix as the Zig
+      # cache above, for the same reason: this publishing job restores
+      # only entries its own prior runs saved.
       - name: Cache uv wheels
         id: cache-uv
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ runner.temp }}/uv-cache
-          key: ${{ runner.os }}-uv-${{ hashFiles('scripts/requirements-tools.txt') }}
+          key: release-${{ runner.os }}-uv-${{ hashFiles('scripts/requirements-tools.txt') }}
           restore-keys: |
-            ${{ runner.os }}-uv-
+            release-${{ runner.os }}-uv-
 
       # Name the reuse in the log, as ci.yml does: a cache that silently
       # never hits reads exactly like a warm one until the job time is
