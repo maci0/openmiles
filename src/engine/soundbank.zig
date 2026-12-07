@@ -154,7 +154,7 @@ pub fn loadedCount() u32 {
 /// A found event's bytecode together with a reference on the bank that owns it.
 /// The bytes are only valid while that reference is held; drop it with
 /// `bank.deinit()` once the walk is done.
-pub const FoundEvent = struct { bank: *Bank, data: [*]const u8 };
+const FoundEvent = struct { bank: *Bank, data: [*]const u8 };
 
 /// Resolve a named event's step bytecode across all loaded banks
 /// (Container_GetEvent), taking the keep-alive reference under the same lock

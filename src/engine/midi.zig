@@ -795,7 +795,7 @@ pub const MidiStatus = enum(u32) {
     playing_but_released = 16, // SEQ_PLAYINGBUTRELEASED
 };
 
-pub const XmidiLoopEntry = struct {
+const XmidiLoopEntry = struct {
     start_msg: ?*tsf.tml_message = null,
     start_time_ms: f64 = 0,
     count: i32 = 1, // 0 = infinite, N>0 = N total passes remaining

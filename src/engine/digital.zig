@@ -399,8 +399,6 @@ pub const LimiterNode = extern struct {
     /// this curve bit-for-bit.
     const inv_span: f32 = 1.0 / (1.0 - knee);
 
-    /// ma_node_init zeroes the node allocation; this one has no state to restore.
-    pub fn postInit(_: *LimiterNode) void {}
     pub fn softClip(x: f32) f32 {
         // One test covers both: NaN fails both comparisons and falls
         // through, exactly as the knee test plus the explicit NaN guard did.

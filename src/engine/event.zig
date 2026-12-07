@@ -78,11 +78,11 @@ pub const ControlStep = extern struct {
     loopcount: u8 = 0,
     type: u8 = 0,
 };
-pub const EnvStep = extern struct { envname: MSSStringC = .{}, isdynamic: u8 = 0 };
-pub const CommentStep = extern struct { comment: MSSStringC = .{} };
+const EnvStep = extern struct { envname: MSSStringC = .{}, isdynamic: u8 = 0 };
+const CommentStep = extern struct { comment: MSSStringC = .{} };
 pub const LoadStep = extern struct { lib: MSSStringC = .{}, namelist: ?[*]const ?[*]const u8 = null, namecount: i32 = 0 };
-pub const LimitsStep = extern struct { limits: MSSStringC = .{}, name: MSSStringC = .{} };
-pub const PersistStep = extern struct { name: MSSStringC = .{}, presetname: MSSStringC = .{}, labels: MSSStringC = .{}, isdynamic: u8 = 0 };
+const LimitsStep = extern struct { limits: MSSStringC = .{}, name: MSSStringC = .{} };
+const PersistStep = extern struct { name: MSSStringC = .{}, presetname: MSSStringC = .{}, labels: MSSStringC = .{}, isdynamic: u8 = 0 };
 pub const RampStep = extern struct {
     name: MSSStringC = .{},
     labels: MSSStringC = .{},
@@ -102,8 +102,8 @@ pub const BlendStep = extern struct {
     maxp: [10]f32 = @splat(0),
     count: u8 = 0,
 };
-pub const ExecStep = extern struct { eventname: MSSStringC = .{} };
-pub const EnableLimitStep = extern struct { limitname: MSSStringC = .{} };
+const ExecStep = extern struct { eventname: MSSStringC = .{} };
+const EnableLimitStep = extern struct { limitname: MSSStringC = .{} };
 pub const MoveVarStep = extern struct {
     name: MSSStringC = .{},
     times: [2]f32 = @splat(0),

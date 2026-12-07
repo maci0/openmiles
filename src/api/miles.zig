@@ -65,34 +65,6 @@ pub const MILESEVENTSOUNDINFO = extern struct {
     HasCompletionEvent: i32 = 0,
 };
 
-// The completion sweep, plus the number of instances still playing once it
-// has run. Callers that need the count take it from here rather than walking
-// g_instances a second time: a per-frame MilesGetEventSystemState over a few
-// hundred live instances otherwise sweeps the list and then reads it again,
-// and reads the clock twice per poll. Callers that do not want the count
-// discard it. `now` is passed in so a caller that is already walking the list
-// can expire entries inline instead of running a separate pass.
-fn updateInstancesAt(now: u64) u32 {
-    // Expire and reap in the same pass: a game that only polls system state
-    // (never completing a queue) still releases finished instances and their
-    // owned name/label copies instead of holding COMPLETE entries until its
-    // next creation. The read cursor compaction keeps survivors id-ordered.
-    var playing: u32 = 0;
-    var w: usize = 0;
-    for (ev.g_instances.items) |inst| {
-        ev.expireInstanceAt(inst, now);
-        if (inst.status == ev.STATUS_COMPLETE) {
-            ev.destroyInstance(inst);
-            continue;
-        }
-        if (inst.status == ev.STATUS_PLAYING) playing += 1;
-        ev.g_instances.items[w] = inst;
-        w += 1;
-    }
-    ev.g_instances.shrinkRetainingCapacity(w);
-    return playing;
-}
-
 // --- lifecycle ---------------------------------------------------------------
 
 pub fn MilesStartupEventSystem(driver: ?*anyopaque, command_buf_len: i32, memory_buf: ?[*]u8, memory_len: i32) callconv(.winapi) ?*anyopaque {
@@ -183,7 +155,7 @@ pub fn MilesGetEventSystemState(system: ?*anyopaque, state: ?*MILESEVENTSTATE) c
     o.LoadedBankCount = @intCast(openmiles.soundbank.loadedCount());
     o.LoadedSoundCount = @intCast(ev.g_cached.count());
     o.PersistCount = @intCast(ev.g_persists.items.len);
-    o.PlayingSoundCount = @intCast(updateInstancesAt(openmiles.getMsCount64()));
+    o.PlayingSoundCount = @intCast(ev.expireAndReapInstances(openmiles.getMsCount64()));
     if (ev.resolveSystem(@intFromPtr(system))) |sys| {
         o.CommandBufferSize = sys.command_buffer_size;
     }
@@ -324,7 +296,7 @@ pub fn MilesStopSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.wi
     defer if (owned) |q| openmiles.global_allocator.free(q);
     const query: ?[*:0]const u8 = if (owned) |q| q.ptr else labels;
     // One forward compaction: survivors shift down in place (staying
-    // id-ordered, like updateInstancesAt) and the tail shrinks once.
+    // id-ordered, like expireAndReapInstances) and the tail shrinks once.
     // orderedRemove-in-a-loop memmoved the suffix on every match --
     // O(removed * live) when a stop-by-label clears most of a long-lived
     // list. Destroys run in the same forward order; the query is read
@@ -547,7 +519,7 @@ pub fn MilesTextDumpEventSystem() callconv(.winapi) ?[*:0]u8 {
     var sys_count: i32 = 0;
     var s = ev.g_root;
     while (s) |sys| : (s = sys.next) sys_count += 1;
-    ev.updateInstances();
+    _ = ev.expireAndReapInstances(openmiles.getMsCount64());
     var buf: [512]u8 = undefined;
     const text = std.fmt.bufPrint(&buf, "Event System Count: {d}\nSystem #1\nSound Source Count: {d}\nSound Instance Count: {d}\nPersistent Preset Count: {d}\nLoaded Bank Count: {d}\n", .{
         sys_count,

@@ -495,27 +495,14 @@ pub fn expireInstanceAt(inst: *SoundInstance, now: u64) void {
     if (elapsed >= inst.duration_ms) inst.status = STATUS_COMPLETE;
 }
 
-// Progress every PLAYING instance to COMPLETE. A zero duration (sound
-// unresolvable in any loaded bank) completes as soon as processing starts:
-// without this the instance would sit PLAYING forever, and the paths that
-// free instances (MilesCompleteEventQueueProcessing, MilesClearEventQueue)
-// would never reap it, growing g_instances by one entry per enqueued event
-// on games that loop event queues.
-pub fn updateInstances() void {
-    const now = root.getMsCount64();
-    for (g_instances.items) |inst| expireInstanceAt(inst, now);
-}
-
-/// Expire PLAYING instances and free the ones already COMPLETE, in one pass.
-/// Caller holds state_mutex. COMPLETE is terminal. Other paths that free
-/// instances exist (MilesClearEventQueue, MilesStopSoundInstances, the
-/// shutdown walk, per-label cap eviction), but none of them expires PLAYING
-/// instances first, so a game that starts sounds via MilesStartSoundInstance
-/// without completing a queue per frame would otherwise grow g_instances
-/// (and its name/label copies) without bound with completed-but-unreaped
-/// entries. Reaping at creation keeps the list to live instances there too.
-pub fn reapCompletedInstances() void {
-    const now = root.getMsCount64();
+/// Expire every PLAYING instance against `now`, free the ones now COMPLETE,
+/// and return how many are still PLAYING. Caller holds state_mutex. The
+/// read-cursor compaction keeps survivors id-ordered. Poll paths that only
+/// need the expiry (the text dump) discard the count; the reap keeps a
+/// poll-only game from holding COMPLETE entries and their owned
+/// name/label copies until its next creation.
+pub fn expireAndReapInstances(now: u64) u32 {
+    var playing: u32 = 0;
     var w: usize = 0;
     for (g_instances.items) |inst| {
         expireInstanceAt(inst, now);
@@ -523,10 +510,12 @@ pub fn reapCompletedInstances() void {
             destroyInstance(inst);
             continue;
         }
+        if (inst.status == STATUS_PLAYING) playing += 1;
         g_instances.items[w] = inst;
         w += 1;
     }
     g_instances.shrinkRetainingCapacity(w);
+    return playing;
 }
 
 pub fn destroyInstance(inst: *SoundInstance) void {
@@ -538,7 +527,7 @@ pub fn destroyInstance(inst: *SoundInstance) void {
 // Create a tracked instance for a start-sound step. soundname is taken up to the
 // first ':'; its duration is resolved from the loaded-bank container.
 pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []const u8, user_buffer: ?*anyopaque, ubl: i32) u64 {
-    // No reapCompletedInstances() walk here: enqueueing N start-sound steps
+    // No expire-and-reap walk here: enqueueing N start-sound steps
     // re-walked every live instance per creation (O(n^2) per event). COMPLETE
     // entries are reaped by the poll sweeps (MilesGetEventSystemState and
     // siblings) and the hard cap below bounds the list regardless, so the
