@@ -1,4 +1,4 @@
-.PHONY: all build test check clean setup-tools lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected check-test-skips test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom cross parity sanitize harnesses help
+.PHONY: all build test check clean setup-tools check-setup lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model check-config check-release-archive check-workflow-shell check-tests-collected check-test-skips test-shipped check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom cross parity sanitize harnesses help
 
 # The one toolchain this project builds with. build.zig.zon carries
 # .minimum_zig_version, but that is a floor, not the version the output was
@@ -423,6 +423,30 @@ check-yaml:
 	@v=`yamllint --version | cut -d' ' -f2`; [ "$$v" = "$(YAMLLINT_VERSION)" ] || { echo "error: yamllint $(YAMLLINT_VERSION) required, found $$v; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin on PATH" >&2; exit 1; }
 	yamllint --strict .github
 
+# One-command preflight for a fresh clone: name every missing or unpinned
+# contributor tool in a single run, instead of failing at the first one
+# `make lint` reaches and sending the contributor through eight round trips.
+# Reports only; installs nothing. `make setup-tools` after this fixes the
+# two Python linters; zig, uv, shellcheck, and Python stay host-installed
+# (CONTRIBUTING.md Setup names each install). Exit 1 if anything it names
+# is missing or at the wrong version.
+check-setup:
+	@fail=0; \
+	if ! command -v zig >/dev/null 2>&1; then echo "missing: zig $(ZIG_VERSION) not found on PATH (see .minimum_zig_version in build.zig.zon; CONTRIBUTING.md Setup)"; fail=1; \
+	elif [ "`zig version`" != "$(ZIG_VERSION)" ]; then echo "wrong version: zig `zig version` found, zig $(ZIG_VERSION) required (see .minimum_zig_version in build.zig.zon)"; fail=1; fi; \
+	if ! command -v uv >/dev/null 2>&1; then echo "missing: uv $(UV_VERSION) not found on PATH (needed by 'make setup-tools'; see CONTRIBUTING.md Setup)"; fail=1; \
+	elif [ "`uv --version | cut -d' ' -f2`" != "$(UV_VERSION)" ]; then echo "wrong version: uv `uv --version | cut -d' ' -f2` found, uv $(UV_VERSION) required (see UV_VERSION)"; fail=1; fi; \
+	if [ -z "$(PYTHON)" ]; then echo "missing: neither python3 nor python found on PATH (the scripts/*.py gates need Python $(PYTHON_VERSION); see .python-version)"; fail=1; \
+	elif [ "`$(PYTHON) --version 2>&1 | sed 's/^Python //' | cut -d. -f1-2`" != "$(PYTHON_VERSION)" ]; then echo "wrong version: python `$(PYTHON) --version 2>&1 | sed 's/^Python //' | cut -d. -f1-2` found, Python $(PYTHON_VERSION) required (see PYTHON_VERSION and .python-version)"; fail=1; fi; \
+	for tool in ruff yamllint; do \
+	  if [ "$$tool" = ruff ]; then want="$(RUFF_VERSION)"; else want="$(YAMLLINT_VERSION)"; fi; \
+	  if ! command -v $$tool >/dev/null 2>&1; then echo "missing: $$tool $$want not found on PATH; run 'make setup-tools' (needs uv $(UV_VERSION))"; fail=1; \
+	  elif [ "`$$tool --version | cut -d' ' -f2`" != "$$want" ]; then echo "wrong version: $$tool `$$tool --version | cut -d' ' -f2` found, $$tool $$want required; run 'make setup-tools'"; fail=1; fi; \
+	done; \
+	if ! command -v shellcheck >/dev/null 2>&1; then echo "missing: shellcheck $(SHELLCHECK_VERSION) not found on PATH; install the pinned binary (versioned download in .github/workflows/ci.yml)"; fail=1; \
+	elif [ "`shellcheck --version | sed -n 's/^version: //p'`" != "$(SHELLCHECK_VERSION)" ]; then echo "wrong version: shellcheck `shellcheck --version | sed -n 's/^version: //p'` found, shellcheck $(SHELLCHECK_VERSION) required; install the pinned binary (versioned download in .github/workflows/ci.yml)"; fail=1; fi; \
+	if [ $$fail -eq 0 ]; then echo "setup ok: zig $(ZIG_VERSION), uv $(UV_VERSION), python $(PYTHON_VERSION), ruff $(RUFF_VERSION), yamllint $(YAMLLINT_VERSION), shellcheck $(SHELLCHECK_VERSION)"; else echo "run 'make setup-tools' for the Python linters, then re-run 'make check-setup'; zig/uv/shellcheck/Python installs are in CONTRIBUTING.md Setup" >&2; exit 1; fi
+
 check-host-tools:
 	@command -v shellcheck >/dev/null 2>&1 || { echo "error: shellcheck $(SHELLCHECK_VERSION) not found on PATH; 'make lint' shellchecks scripts/*.sh and the workflow run blocks" >&2; exit 1; }
 	@v=`shellcheck --version | sed -n 's/^version: //p'`; [ "$$v" = "$(SHELLCHECK_VERSION)" ] || { echo "error: shellcheck $(SHELLCHECK_VERSION) required, found $$v; install the pinned shellcheck binary (versioned download in .github/workflows/ci.yml)" >&2; exit 1; }
@@ -510,12 +534,14 @@ help:
 	@echo "  cross      cross-compile the shipped x86-windows DLL"
 	@echo "  parity     diff every -Dmss-version export table against its reference DLL (needs scripts/requirements.txt)"
 	@echo "  setup-tools  create .venv-tools with the pinned ruff/yamllint (needs uv)"
+	@echo "  check-setup  name every missing or unpinned contributor tool in one run (reports only)"
 	@echo "  clean      remove zig-out, .zig-cache, .venv and .venv-tools"
 	@echo "  help       show this message"
 	@echo ""
 	@echo "Individual checks (make lint runs all of them but check-interpreter,"
 	@echo "check-parity-tools, and check-tests-collected, which only the targets"
 	@echo "that need them run):"
+	@echo "  check-setup         name every missing or unpinned tool (zig, uv, Python, ruff, yamllint, shellcheck) in one run"
 	@echo "  check-toolchain     assert zig on PATH is the pinned build.zig.zon version"
 	@echo "  check-host-tools    assert pinned shellcheck, yamllint, and a Python 3 interpreter are installed"
 	@echo "  check-header        assert src/mss.h matches the export table and struct layouts per -Dmss-version"

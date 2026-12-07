@@ -63,6 +63,10 @@ BUILD_ZIG = ROOT / "build.zig"
 CHECK_HEADER = ROOT / "scripts" / "check_header.py"
 CHECK_EXAMPLES = ROOT / "scripts" / "check_examples.py"
 RUFF_TOML = ROOT / "ruff.toml"
+# .python-version is the machine-readable restatement of PYTHON_VERSION for
+# pyenv/uv/mise: those tools read it before the Makefile exists to them, so a
+# contributor on one of them gets the pinned minor without reading CONTRIBUTING.
+PYTHON_VERSION_FILE = ROOT / ".python-version"
 
 # Makefile variables that name a tool version. Each is a literal here and
 # nowhere else: both workflows that install these tools read them out of the
@@ -519,6 +523,26 @@ def contributing_problems(floor, pins):
     return bad
 
 
+def python_version_file_problems(pins):
+    """Report a .python-version that disagrees with PYTHON_VERSION.
+
+    .python-version is read by pyenv, uv, and mise before any Makefile runs,
+    so it is the pin a fresh clone's tooling actually resolves; the Makefile
+    literal remains canonical (workflows and gates read it) and this file
+    must name the same minor or the two entry points pin different pythons.
+    """
+    want = pins.get("PYTHON_VERSION")
+    text = read(PYTHON_VERSION_FILE)
+    if text is None:
+        print(".python-version UNPINNED  no machine-readable Python pin for pyenv/uv/mise")
+        return ["PYTHON_VERSION .python-version"]
+    got = text.strip()
+    if want and got != want:
+        print(f".python-version DRIFT     names {got!r}, Makefile pins PYTHON_VERSION {want}")
+        return ["PYTHON_VERSION .python-version"]
+    return []
+
+
 def interpreter_problems():
     """Report an interpreter below the floor ruff.toml declares.
 
@@ -719,6 +743,7 @@ def main():
     problems.extend(readme_lint_problems(pins))
     problems.extend(contributing_problems(floor, pins))
     problems.extend(interpreter_problems())
+    problems.extend(python_version_file_problems(pins))
 
     if problems:
         print(f"{len(problems)} toolchain pin(s) disagree: {', '.join(problems)}")

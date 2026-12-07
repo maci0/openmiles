@@ -357,6 +357,16 @@ pub fn build(b: *std.Build) void {
     else
         target;
 
+    // Preflight for the test steps only: Zig maps `callconv(.winapi)` to
+    // `aarch64_aapcs_win` by architecture and stage2 does not implement it,
+    // so on an aarch64 target the test binaries fail to compile with dozens
+    // of `calling convention ... not supported` errors naming neither the
+    // cause nor the remedy. `zig build` of the library succeeds there (no
+    // stdcall export is emitted off x86-Windows), so this must gate only
+    // the steps that compile test code -- attached after those steps exist
+    // below, never to the default install step.
+    const test_arch_blocked = test_target.result.cpu.arch == .aarch64;
+
     // The shipped DLL is stripped in every mode (see the lib module below).
     // The other installed artifacts, the C test executables, native_rib_test
     // and the mock plugin, are stripped only outside Debug: an unstripped PE
@@ -568,7 +578,13 @@ pub fn build(b: *std.Build) void {
 
     const run_mod_tests = b.addRunArtifact(mod_tests);
     const test_step = b.step("test", "Run tests");
-    test_step.dependOn(&run_mod_tests.step);
+    if (test_arch_blocked) {
+        test_step.dependOn(&b.addFail(
+            "error: zig build test is not supported on an aarch64 target: Zig maps callconv(.winapi) to aarch64_aapcs_win by architecture and stage2 does not implement it, so the test binaries cannot compile. A plain `zig build` of the library on aarch64 succeeds; run the tests on an x86 host (see the aarch64 note in README.md).",
+        ).step);
+    } else {
+        test_step.dependOn(&run_mod_tests.step);
+    }
 
     // Engine-internal unit tests: run the `test` blocks that live inside the
     // openmiles module itself (e.g. callback-ABI regression tests sitting next
@@ -610,7 +626,7 @@ pub fn build(b: *std.Build) void {
     engine_tests.root_module.addIncludePath(b.path("src"));
     engine_tests.root_module.addObject(engine_c_impl);
     const run_engine_tests = b.addRunArtifact(engine_tests);
-    test_step.dependOn(&run_engine_tests.step);
+    if (!test_arch_blocked) test_step.dependOn(&run_engine_tests.step);
 
     // Build-only step: installs the two test binaries under
     // zig-out/test-binaries/ without running them, so
@@ -626,12 +642,16 @@ pub fn build(b: *std.Build) void {
         .dest_dir = .{ .override = .{ .custom = "test-binaries" } },
         .dest_sub_path = "test_main",
     });
-    install_test_binaries.dependOn(&install_mod_tests.step);
+    if (!test_arch_blocked) install_test_binaries.dependOn(&install_mod_tests.step);
     const install_engine_tests = b.addInstallArtifact(engine_tests, .{
         .dest_dir = .{ .override = .{ .custom = "test-binaries" } },
         .dest_sub_path = "test_engine",
     });
-    install_test_binaries.dependOn(&install_engine_tests.step);
+    if (!test_arch_blocked) install_test_binaries.dependOn(&install_engine_tests.step);
+    if (test_arch_blocked) {
+        const fail = b.addFail("error: zig build test is not supported on an aarch64 target: Zig maps callconv(.winapi) to aarch64_aapcs_win by architecture and stage2 does not implement it, so the test binaries cannot compile. A plain `zig build` of the library on aarch64 succeeds; run the tests on an x86 host (see the aarch64 note in README.md).");
+        install_test_binaries.dependOn(&fail.step);
+    }
 
     // C test executables. Compiled by the `harnesses` step below, never
     // installed by the default step: a plain `zig build` ships mss32 plus
@@ -679,7 +699,7 @@ pub fn build(b: *std.Build) void {
             }),
         });
         exe.root_module.addObject(obj);
-        harness_step.dependOn(&exe.step);
+        if (!test_arch_blocked) harness_step.dependOn(&exe.step);
     }
 
     // Mock ASI (Audio Stream Interface) plugin for testing plugin discovery/loading.
@@ -720,12 +740,16 @@ pub fn build(b: *std.Build) void {
     // on install_mock here would write bin/plugins/mock.asi into whatever
     // --prefix the caller named, where a later `make harnesses` or test run
     // could read a stale copy this step was never asked to place.
-    harness_step.dependOn(&mock_asi.step);
+    if (!test_arch_blocked) harness_step.dependOn(&mock_asi.step);
+    if (test_arch_blocked) {
+        const fail = b.addFail("error: zig build harnesses is not supported on an aarch64 target: Zig maps callconv(.winapi) to aarch64_aapcs_win by architecture and stage2 does not implement it, so the harness binaries cannot compile. A plain `zig build` of the library on aarch64 succeeds; run the harnesses on an x86 host (see the aarch64 note in README.md).");
+        harness_step.dependOn(&fail.step);
+    }
     // The plugin-loading test reads zig-out/bin/plugins/mock.asi from disk. A
     // cross-compile (-Dtarget=x86-windows) installs a PE image under that same
     // path, so the test step must re-install its own-target copy first or the
     // dlopen fails with NotElfFile after any Windows build.
-    test_step.dependOn(&install_mock.step);
+    if (!test_arch_blocked) test_step.dependOn(&install_mock.step);
 
     // Native RIB test. Reuses the musl-resolved test bundle (tb) so on a glibc
     // host it avoids the crt1.o .sframe relocation the linker can't handle.
@@ -749,10 +773,14 @@ pub fn build(b: *std.Build) void {
     native_rib_test.root_module.addIncludePath(b.path("deps"));
     native_rib_test.root_module.addIncludePath(b.path("src"));
     native_rib_test.root_module.addObject(tb.c_impl);
-    harness_step.dependOn(&native_rib_test.step);
+    if (!test_arch_blocked) harness_step.dependOn(&native_rib_test.step);
     const install_harness_step = b.step("install-harness", "Install native_rib_test and plugins/mock.asi (what `make harnesses` runs)");
-    install_harness_step.dependOn(&install_mock.step);
-    install_harness_step.dependOn(&b.addInstallArtifact(native_rib_test, .{}).step);
+    if (test_arch_blocked) {
+        const fail = b.addFail("error: zig build install-harness is not supported on an aarch64 target: Zig maps callconv(.winapi) to aarch64_aapcs_win by architecture and stage2 does not implement it, so the harness binaries cannot compile. A plain `zig build` of the library on aarch64 succeeds; run the harnesses on an x86 host (see the aarch64 note in README.md).");
+        install_harness_step.dependOn(&fail.step);
+    }
+    if (!test_arch_blocked) install_harness_step.dependOn(&install_mock.step);
+    if (!test_arch_blocked) install_harness_step.dependOn(&b.addInstallArtifact(native_rib_test, .{}).step);
     // Install the test media (WAV/MIDI/SoundFont) next to the test exes so the
     // harnesses find them relative to their own directory (they look up
     // test_media/test.{wav,mid,sf2}). The directory is gitignored ("provide
@@ -766,7 +794,7 @@ pub fn build(b: *std.Build) void {
             .install_dir = .bin,
             .install_subdir = "test_media",
         });
-        install_harness_step.dependOn(&install_media.step);
+        if (!test_arch_blocked) install_harness_step.dependOn(&install_media.step);
     } else |_| {
         std.debug.print("note: test_media/ not found, test fixtures are not installed\n", .{});
     }
