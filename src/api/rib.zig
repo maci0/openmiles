@@ -503,8 +503,25 @@ pub fn RIB_find_file_provider(name: [*:0]const u8, property: [*:0]const u8, file
     return findFirstProvider(name);
 }
 pub fn RIB_load_provider_library(path: [*:0]const u8) callconv(.c) ?*Provider {
-    const p = openmiles.Provider.load(openmiles.global_allocator, std.mem.span(path)) catch |err| {
-        log("RIB_load_provider_library: loading '{s}' failed ({any})\n", .{ std.mem.span(path), err });
+    const span_path = std.mem.span(path);
+    // This entry point loads code directly on a game-supplied path with no
+    // scan in between, so it takes the gate a scan gets for free: a plugin
+    // extension on the basename, no `..` segment or NTFS stream that would
+    // make the loaded file differ from the named one, and an anchored path
+    // the OS loader cannot resolve somewhere else through its search order.
+    // A repeat load of a module this process already holds is answered with
+    // that module, once per process like every scan.
+    if (!openmiles.isSafeProviderLibraryPath(span_path)) {
+        log("RIB_load_provider_library: refusing '{s}': not an anchored .asi/.m3d/.flt path\n", .{span_path});
+        openmiles.setLastError("Failed to load provider library");
+        return null;
+    }
+    if (openmiles.findLoadedProviderByPath(span_path)) |existing| {
+        log("RIB_load_provider_library: '{s}' is already loaded; returning the loaded provider\n", .{span_path});
+        return existing;
+    }
+    const p = openmiles.Provider.load(openmiles.global_allocator, span_path) catch |err| {
+        log("RIB_load_provider_library: loading '{s}' failed ({any})\n", .{ span_path, err });
         openmiles.setLastError("Failed to load provider library");
         return null;
     };
@@ -512,6 +529,11 @@ pub fn RIB_load_provider_library(path: [*:0]const u8) callconv(.c) ?*Provider {
 }
 pub fn RIB_free_provider_library(provider_opt: ?*Provider) callconv(.c) void {
     const provider = provider_opt orelse return;
+    // The module a repeat load answered with can be one a scan adopted, so it
+    // may be listed where enumeration and the dedup search hand it out. Leave
+    // those lists before unloading it, as RIB_free_provider_handle does,
+    // or a later load of the same path is answered with freed memory.
+    openmiles.unpublishProvider(provider);
     provider.deinit();
 }
 pub fn RIB_request_interface_entry(provider_opt: ?*Provider, name: [*:0]const u8, entry_type: u32, entry_name: [*:0]const u8, token: ?*usize) callconv(.c) i32 {

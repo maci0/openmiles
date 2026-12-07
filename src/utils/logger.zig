@@ -320,7 +320,15 @@ fn writeConfigLine(buf: []u8) []const u8 {
         logPath(),
         max_log_bytes,
     }) catch return "";
-    return buf[0..sanitizeText(line)];
+    // The format string's trailing LF is the line's terminator, so it is cut
+    // before the pass (which neutralizes any LF a log path carried in) and
+    // restored after, exactly as formatRecord treats a record.
+    if (line.len > 0 and line[line.len - 1] == '\n') {
+        const core = sanitizeText(line[0 .. line.len - 1]);
+        line[core] = '\n';
+        return line[0 .. core + 1];
+    }
+    return line[0..sanitizeText(line)];
 }
 
 /// Record the effective configuration once per init, so a log that opens can be
@@ -367,8 +375,10 @@ fn echoConfigOnce() void {
 ///
 /// A filename carrying CR, ESC, or a bare LF can end the current record early
 /// and forge the next one, so a reader (or a downstream log shipper) sees a
-/// line the library never wrote. Tab and newline are the library's own framing
-/// and stay as they are. The C1 controls are terminal controls of the same
+/// line the library never wrote. Only the record's own terminating LF (added
+/// by the call site that formats it) is framing; an LF inside the message is
+/// neutralized like CR, because the message is formatted text and the LF that
+/// ends the record is not distinguishable from one a name smuggled in. The C1 controls are terminal controls of the same
 /// kind as ESC and are two UTF-8 bytes each, so a bytewise pass never saw them:
 /// a name carrying CSI (U+009B) moved the cursor exactly as one carrying ESC
 /// does. The invisible formatting characters (bidi overrides, zero-width
@@ -415,7 +425,11 @@ const bidi_isolate_first: u21 = 0x2066;
 const bidi_isolate_last: u21 = 0x2069;
 
 fn neutralizeCodepoint(cp: u21) bool {
-    if (cp == '\n' or cp == '\t') return false;
+    // Tab is harmless framing; LF joins the C0 set below, so only the LF a
+    // call site appends to end its own record survives. `formatRecord`
+    // strips that terminator before this pass and the config path has no
+    // untrusted LF, so nothing legitimate is lost.
+    if (cp == '\t') return false;
     if (cp < 0x20 or cp == 0x7f) return true;
     if (cp >= c1_first and cp <= c1_last) return true;
     if (cp >= bidi_format_first and cp <= bidi_format_last) return true;
@@ -552,7 +566,16 @@ fn formatRecord(rec: []u8, comptime fmt: []const u8, args: anytype) []const u8 {
     };
     // The formatted message can carry an untrusted path or name, so scrub it
     // before it reaches any sink. The stamp is generated here and is not
-    // untrusted, so it is left out of the pass.
+    // untrusted, so it is left out of the pass. A trailing LF is the record's
+    // own terminator, written by the call site's format string, so it is cut
+    // before the pass (which neutralizes every other LF) and put back after:
+    // a name carrying LF then cannot start a forged record, and a message
+    // that happened to end in LF loses exactly that one framing byte.
+    if (msg.len > 0 and msg[msg.len - 1] == '\n') {
+        const core = sanitizeText(msg[0 .. msg.len - 1]);
+        msg[core] = '\n';
+        return rec[0 .. stamp.len + core + 1];
+    }
     return rec[0 .. stamp.len + sanitizeText(msg)];
 }
 
@@ -858,16 +881,30 @@ fn stampWidth(out: []const u8) usize {
 test "log text from an untrusted name cannot forge a record" {
     var forged = "C:\\evil.wav\r\nopenmiles: sample loaded\x1b[2K".*;
     const forged_out = &forged;
-    // CR and ESC are neutralized; the LF survives as the library's own line
-    // framing, so a name can start a line but cannot rewrite or erase one.
+    // CR, LF and ESC are all neutralized: an LF inside a name cannot start a
+    // forged line at all. The only LF that ends a record is the one the call
+    // site's format string appends, which formatRecord preserves (covered by
+    // the framing assertion below).
     try testing.expectEqualStrings(
-        "C:\\evil.wav.\nopenmiles: sample loaded.[2K",
+        "C:\\evil.wav..openmiles: sample loaded.[2K",
         forged_out[0..sanitizeText(&forged)],
     );
 
     var framing = "line one\nline two\ttabbed".*;
     const framing_out = &framing;
-    try testing.expectEqualStrings("line one\nline two\ttabbed", framing_out[0..sanitizeText(&framing)]);
+    try testing.expectEqualStrings("line one.line two\ttabbed", framing_out[0..sanitizeText(&framing)]);
+}
+
+test "a formatted record keeps its own terminator but not a smuggled line" {
+    var rec: [max_log_record_bytes]u8 = undefined;
+    // The call site's trailing LF is framing and survives; the LF inside the
+    // untrusted argument is neutralized, so the record is still one line.
+    const out = formatRecord(&rec, "loaded '{s}'\n", .{"evil.wav\n2026-01-01T00:00:00.000Z openmiles: forged"});
+    try testing.expectEqualStrings(
+        "loaded 'evil.wav.2026-01-01T00:00:00.000Z openmiles: forged'\n",
+        out[stamp_bytes..],
+    );
+    try testing.expectEqual(@as(u8, '\n'), out[out.len - 1]);
 }
 
 test "a C1 control in a name is neutralized like ESC" {

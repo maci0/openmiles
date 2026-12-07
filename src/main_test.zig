@@ -1685,6 +1685,43 @@ test "isSafePluginFilename accepts safe names" {
     try testing.expect(openmiles.isSafePluginFilename("a"));
 }
 
+test "isSafeProviderLibraryPath gates a direct load the way a scan does" {
+    // Anchored plugin paths load; everything a data-controlled string could
+    // turn into a different file does not.
+    for ([_][]const u8{
+        "C:\\Games\\Miles\\decoder.asi",
+        "plugins/decoder.asi",
+        "plugins\\reverb.flt",
+        "/games/miles/filter.m3d",
+        "C:/Games/DECODER.ASI",
+    }) |p| {
+        testing.expect(openmiles.isSafeProviderLibraryPath(p)) catch |err| {
+            std.debug.print("expected '{s}' to be accepted\n", .{p});
+            return err;
+        };
+    }
+    for ([_][]const u8{
+        "decoder.asi", // bare name: OS search order decides
+        ".\\decoder.asi", // dot-relative: working directory decides
+        "./decoder.asi",
+        "../decoder.asi", // traversal
+        "plugins/../decoder.asi",
+        "plugins/decoder.dll", // not a plugin extension
+        "plugins/decoder.asi:payload", // NTFS named stream
+        "plugins/NUL.asi", // DOS device
+        "plugins/con .asi", // device under the parser's space strip
+        "C:decoder.asi", // drive-relative
+        "\\decoder.asi", // root-relative: drive by working directory
+        "plugins/decoder.asi ", // trailing space stripped by the filesystem
+        "",
+    }) |p| {
+        testing.expect(!openmiles.isSafeProviderLibraryPath(p)) catch |err| {
+            std.debug.print("expected '{s}' to be rejected\n", .{p});
+            return err;
+        };
+    }
+}
+
 test "loadApplicationProviders skips corrupt plugins and missing directories" {
     // Games ship broken third-party .asi files; discovery must filter by
     // extension, skip unloadable candidates, and keep running (count 0, no

@@ -26,6 +26,7 @@
 //! Section order below follows that: re-exports, then constants, then the
 //! shared state, each under a `// ---` banner.
 const std = @import("std");
+const builtin = @import("builtin");
 const logger = @import("utils/logger.zig");
 
 pub const log = logger.log;
@@ -706,6 +707,50 @@ pub fn isPluginExtension(name: []const u8) bool {
         std.ascii.eqlIgnoreCase(name[name.len - 4 ..], ".flt"));
 }
 
+/// Whether `path` may be handed to the module loader directly, the gate
+/// `RIB_load_provider_library` takes instead of a scan. A scan lists a
+/// directory and joins a vetted basename onto it, so separators and `..` in an
+/// entry name cannot occur; this entry point takes a whole game-supplied path,
+/// so the checks a scan gets for free are spelled out here: a plugin extension
+/// on the basename, no `..` segment, no NTFS stream, no DOS device name, and
+/// no bare name that the Windows loader would resolve through its search
+/// order instead of the directory the caller named. A drive-relative or
+/// root-relative path is refused for the same reason a bare name is: it makes
+/// the loaded file a function of the process working directory or drive
+/// rather than of the path the caller wrote.
+pub fn isSafeProviderLibraryPath(path: []const u8) bool {
+    if (path.len == 0) return false;
+    // A bare name ("decoder.asi", ".\decoder.asi") is resolved by the OS
+    // loader through the DLL search order, so the file loaded need not be the
+    // one in the directory the caller meant. Require an anchored path:
+    // absolute, or containing a directory separator with a real first
+    // component that is not "." or "..".
+    const first_sep = std.mem.indexOfAny(u8, path, "/\\") orelse return false;
+    const first = path[0..first_sep];
+    // An empty first component is a root-relative path ("\decoder.asi",
+    // "/decoder.asi"): anchored to a drive the working directory picks, so
+    // refused with the bare names. A drive prefix ("C:\...") is anchored.
+    const is_drive_prefix = first.len == 2 and first[1] == ':' and std.ascii.isAlphabetic(first[0]);
+    const is_root_relative = first.len == 0;
+    if (is_root_relative and path.len > 0 and path[0] == '/' and builtin.os.tag != .windows) {
+        // A POSIX-absolute path: anchored on every host that has one
+        // meaning, so it is not the drive-relative case below.
+    } else if (!is_drive_prefix and (is_root_relative or std.mem.eql(u8, first, ".") or std.mem.eql(u8, first, ".."))) return false;
+    // A drive-relative path ("C:decoder.asi") hangs off the process's current
+    // directory on that drive, so it is not anchored either.
+    if (!is_drive_prefix and path.len >= 2 and path[1] == ':' and std.ascii.isAlphabetic(path[0])) return false;
+    if (std.mem.indexOf(u8, path, "..") != null) return false;
+    // The last component under either separator: std.fs.path.basename splits
+    // on the host separator only, so on a POSIX host a Windows path's
+    // "basename" is the whole path and its extension check and device-name
+    // check both read the wrong string.
+    const last_sep = std.mem.lastIndexOfAny(u8, path, "/\\") orelse path.len;
+    const base = path[last_sep + 1 ..];
+    if (!isPluginExtension(base)) return false;
+    if (!isSafePluginFilename(base)) return false;
+    return true;
+}
+
 pub fn isSafePluginFilename(name: []const u8) bool {
     if (std.mem.indexOf(u8, name, "..") != null) return false;
     if (std.mem.indexOfScalar(u8, name, '/') != null) return false;
@@ -914,6 +959,25 @@ pub fn isPluginAlreadyLoaded(providers: []const *Provider, path: []const u8) boo
 pub fn isPluginLoadedAnywhere(owned: []const *Provider, path: []const u8) bool {
     if (isPluginAlreadyLoaded(owned, path)) return true;
     return isProviderPathLoaded(path);
+}
+
+/// The already-loaded provider for `path`, resolved the way Provider.load
+/// records it, or null when this process holds no module from that path.
+/// `RIB_load_provider_library` answers a repeat load from here instead of
+/// loading a second copy of one module.
+pub fn findLoadedProviderByPath(path: []const u8) ?*Provider {
+    var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const resolved = fs_compat.maybeResolveCaseInsensitivePath(path, &resolved_buf) orelse path;
+    if (!isPluginLoadedAnywhere(driverProviders(), resolved)) return null;
+    for (driverProviders()) |p| {
+        if (p.matchesSourcePath(resolved)) return p;
+    }
+    provider_mutex.lockUncancelable(io);
+    defer provider_mutex.unlock(io);
+    for (global_providers.items) |p| {
+        if (p.matchesSourcePath(resolved)) return p;
+    }
+    return null;
 }
 
 /// The open digital driver's own provider list, or an empty slice when no
