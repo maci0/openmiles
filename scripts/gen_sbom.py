@@ -180,12 +180,24 @@ ACTION_LICENSES = {
 # gated the release. Licenses are each tool's own: binutils is
 # GPL-3.0-or-later, Info-ZIP carries its own BSD-style terms, Python is
 # PSF-2.0, git is GPL-2.0-only.
+#
+# Two pins are not exact versions, and recording them as if they were would
+# make a scanner match advisories for a release that never ran: git is a
+# floor (GIT_MIN_VERSION, >=) and python is a minor (PYTHON_VERSION, any
+# 3.12.x). Those two carry an openmiles:version-constraint property naming
+# the actual constraint; objdump and zip are exact pins and need none.
 SYSTEM_TOOLS = (
-    # name, version var, license id or name, external reference
-    ("objdump", "OBJDUMP_VERSION", "GPL-3.0-or-later", "https://www.gnu.org/software/binutils/"),
-    ("zip", "ZIP_VERSION", "Info-ZIP", "https://infozip.sourceforge.net/"),
-    ("python", "PYTHON_VERSION", "PSF-2.0", "https://www.python.org/"),
-    ("git", "GIT_MIN_VERSION", "GPL-2.0-only", "https://git-scm.com/"),
+    # name, version var, license id or name, external reference, constraint
+    (
+        "objdump",
+        "OBJDUMP_VERSION",
+        "GPL-3.0-or-later",
+        "https://www.gnu.org/software/binutils/",
+        None,
+    ),
+    ("zip", "ZIP_VERSION", "Info-ZIP", "https://infozip.sourceforge.net/", None),
+    ("python", "PYTHON_VERSION", "PSF-2.0", "https://www.python.org/", "3.12.x"),
+    ("git", "GIT_MIN_VERSION", "GPL-2.0-only", "https://git-scm.com/", ">=2.43.0"),
 )
 
 # A `uses:` line naming owner/repo@<40-hex> with a trailing "# vX.Y.Z" tag
@@ -524,12 +536,20 @@ def system_tool_components():
     """
     pins = makefile_pins()
     components = []
-    for name, version_var, license_id, url in SYSTEM_TOOLS:
+    for name, version_var, license_id, url, constraint in SYSTEM_TOOLS:
         version = pins[version_var]
+        if constraint is not None and version not in constraint:
+            sys.exit(
+                f"error: {name}: version-constraint {constraint!r} does not name "
+                f"{version_var} {version!r}; update SYSTEM_TOOLS with the pin"
+            )
         if license_id == "Info-ZIP":
             licenses = [{"license": {"name": license_id}}]
         else:
             licenses = [{"license": {"id": license_id}}]
+        properties = [{"name": "openmiles:shipped-in-release", "value": "false"}]
+        if constraint is not None:
+            properties.append({"name": "openmiles:version-constraint", "value": constraint})
         components.append(
             {
                 "type": "library",
@@ -540,7 +560,7 @@ def system_tool_components():
                 "purl": f"pkg:generic/{name}@{version}",
                 "licenses": licenses,
                 "externalReferences": [{"type": "website", "url": url}],
-                "properties": [{"name": "openmiles:shipped-in-release", "value": "false"}],
+                "properties": properties,
             }
         )
     return components

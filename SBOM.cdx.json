@@ -826,6 +826,10 @@
         {
           "name": "openmiles:shipped-in-release",
           "value": "false"
+        },
+        {
+          "name": "openmiles:version-constraint",
+          "value": "3.12.x"
         }
       ]
     },
@@ -853,6 +857,10 @@
         {
           "name": "openmiles:shipped-in-release",
           "value": "false"
+        },
+        {
+          "name": "openmiles:version-constraint",
+          "value": ">=2.43.0"
         }
       ]
     },

@@ -761,6 +761,7 @@ def uv_index_problems(pins):
                     "uv index resolution past the named --default-index"
                 )
                 bad.append(f"{path.name} index env")
+        bad.extend(index_flag_problems(path, text))
         for m in cmd_re.finditer(text):
             cmd = m.group(1)
             window = " ".join(text[m.start(1) :].split("\n", 2)[:2])
@@ -777,6 +778,25 @@ def uv_index_problems(pins):
                 bad.append(f"{path.name} uv hashes")
             if cmd.startswith("uv venv"):
                 bad.extend(venv_pin_problems(path, cmd, window, pins.get("PYTHON_VERSION")))
+    return bad
+
+
+def index_flag_problems(path, text):
+    """CLI spellings of index widening: --index-url, --extra-index-url, --find-links.
+
+    Env-var check cannot see a flag. Comment lines are prose.
+    """
+    bad = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith("#"):
+            continue
+        flag = re.search(r"--(?:index-url|extra-index-url|find-links)\b", line)
+        if flag:
+            print(
+                f"{path.relative_to(ROOT)}:{lineno} UNPINNED  {line.strip()!r} names "
+                f"{flag.group(0)}, widening resolution past the named --default-index"
+            )
+            bad.append(f"{path.name} index flag")
     return bad
 
 
@@ -811,6 +831,46 @@ def venv_pin_problems(path, cmd, window, python_version):
             "--no-python-downloads, so uv may download an unpinned interpreter"
         )
         bad.append(f"{path.name} venv downloads")
+    return bad
+
+
+def download_transport_problems():
+    """Report a workflow download that leaves transport verification open.
+
+    Hash gates judge only order (download, verify, unpack). A curl retyped
+    without --proto, or with -k/--insecure, or to an http:// URL passes
+    them while a redirect or plaintext fetch serves different bytes.
+    Hold every curl to https-only proto beside the order rule.
+    """
+    bad = []
+    for path in (CI_YML, RELEASE_YML):
+        text = read(path)
+        if text is None:
+            bad.append(f"{path.name} missing")
+            continue
+        joined = text.replace("\\\n", " ")
+        for m in re.finditer(r"(?m)^.*\bcurl\b.*$", joined):
+            line = m.group(0)
+            if line.lstrip().startswith("#"):
+                continue
+            if re.search(r"(?:^|\s)(?:-k|--insecure)(?:\s|$)", line):
+                print(
+                    f"{path.relative_to(ROOT)} UNVERIFIED  {line.strip()!r} skips TLS "
+                    "verification (-k/--insecure)"
+                )
+                bad.append(f"{path.name} insecure curl")
+            if "http://" in line:
+                print(
+                    f"{path.relative_to(ROOT)} UNVERIFIED  {line.strip()!r} fetches "
+                    "over plaintext http://"
+                )
+                bad.append(f"{path.name} http download")
+            if "--proto" not in line:
+                print(
+                    f"{path.relative_to(ROOT)} UNVERIFIED  {line.strip()!r} omits "
+                    "--proto '=https', so a redirect can downgrade the fetch"
+                )
+                bad.append(f"{path.name} curl proto")
     return bad
 
 
@@ -882,6 +942,7 @@ def main():
     problems.extend(tool_install_problems(pins))
     problems.extend(c_flag_problems())
     problems.extend(readme_zig_problems(floor))
+    problems.extend(download_transport_problems())
     problems.extend(zig_digest_shape_problems(pins))
     problems.extend(readme_lint_problems(pins))
     problems.extend(contributing_problems(floor, pins))
