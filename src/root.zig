@@ -318,8 +318,7 @@ pub const sample_3d_attr_names = [_][*:0]const u8{
 // bidirectional dependency on main.zig.
 
 var gpa_instance: std.heap.DebugAllocator(.{}) = .init;
-pub const default_allocator = gpa_instance.allocator();
-pub var global_allocator: std.mem.Allocator = default_allocator;
+pub var global_allocator: std.mem.Allocator = gpa_instance.allocator();
 
 // --- Error state ---
 
@@ -752,17 +751,6 @@ fn isDosDeviceName(raw_stem: []const u8) bool {
     return stem[3] >= '1' and stem[3] <= '9';
 }
 
-/// Read one directory entry, or null at end of directory. A read error is
-/// logged and ends the scan: `catch null` would hide an unreadable directory
-/// behind an apparently complete enumeration, and the caller would report a
-/// plugin count that silently omits whatever it never saw.
-pub fn nextEntry(it: *std.Io.Dir.Iterator, dir: []const u8) ?std.Io.Dir.Entry {
-    return it.next(io) catch |err| {
-        log("plugin directory scan: read of '{s}' failed, scan stopped ({any})\n", .{ dir, err });
-        return null;
-    };
-}
-
 /// Owned copies of the plugin file names in `dir_path`, in ascending name
 /// order. A directory read hands entries back in whatever order the filesystem
 /// stored them, which differs between machines and between runs, so loading
@@ -780,7 +768,13 @@ pub fn sortedPluginNames(allocator: std.mem.Allocator, dir_path: []const u8) !st
     var d = try fs_compat.openDir(io, dir_path, .{ .iterate = true });
     defer d.close(io);
     var it = d.iterate();
-    while (nextEntry(&it, dir_path)) |entry| {
+    // A read error is logged and ends the scan: `catch null` would hide an
+    // unreadable directory behind an apparently complete enumeration, and the
+    // caller would report a plugin count that silently omits what it never saw.
+    while ((it.next(io) catch |err| blk: {
+        log("plugin directory scan: read of '{s}' failed, scan stopped ({any})\n", .{ dir_path, err });
+        break :blk null;
+    })) |entry| {
         if (entry.kind != .file) continue;
         const name = entry.name;
         if (!isPluginExtension(name)) continue;
@@ -789,12 +783,12 @@ pub fn sortedPluginNames(allocator: std.mem.Allocator, dir_path: []const u8) !st
         // scan ends, so the sort owns a copy.
         try names.append(allocator, try allocator.dupe(u8, name));
     }
-    std.mem.sort([]u8, names.items, {}, lessThanName);
+    std.mem.sort([]u8, names.items, {}, struct {
+        fn lessThan(_: void, a: []u8, b: []u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.lessThan);
     return names;
-}
-
-fn lessThanName(_: void, a: []u8, b: []u8) bool {
-    return std.mem.lessThan(u8, a, b);
 }
 
 pub fn freePluginNames(allocator: std.mem.Allocator, names: *const std.ArrayList([]u8)) void {

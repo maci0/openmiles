@@ -621,15 +621,11 @@ fn xmidiShouldJump(count: i32, budget: *u32) bool {
     return true;
 }
 
-/// Truncate an f64 beat count into i32, clamping the high side one unit below
-/// maxInt so every caller's `+ 1` (beat/measure bookkeeping) stays overflow-free.
-/// ms_per_beat can be as small as 0.001 (a crafted 1-us-per-beat tempo event),
-/// pushing time/ms_per_beat far past i32 range where @intFromFloat would panic.
-fn satBeats(v: f64) i32 {
-    return @min(root.satI32(v), std.math.maxInt(i32) - 1);
-}
-
-/// satBeats with floor (round toward -inf) rounding. Saturated first: a beat
+/// Truncate an f64 beat count into i32 with floor (round toward -inf) rounding,
+/// clamping the high side one unit below maxInt so every caller's `+ 1`
+/// (beat/measure bookkeeping) stays overflow-free. ms_per_beat can be as small
+/// as 0.001 (a crafted 1-us-per-beat tempo event), pushing time/ms_per_beat
+/// far past i32 range where @intFromFloat would panic. Saturated first: a beat
 /// count far below minInt(i32) must not have a whole negative magnitude added
 /// to it, which would leave the range.
 fn satBeatsFloor(v: f64) i32 {
@@ -1524,14 +1520,14 @@ test "an XMIDI loop that never advances the clock stops after the jump budget" {
     try testing.expectEqual(@as(u32, 3), budget);
 }
 
-test "satBeats truncates in range and clamps extremes with +1 headroom" {
-    try testing.expectEqual(@as(i32, 0), satBeats(0.0));
-    try testing.expectEqual(@as(i32, 7), satBeats(7.9)); // truncates toward zero
-    try testing.expectEqual(@as(i32, -7), satBeats(-7.9));
-    try testing.expectEqual(@as(i32, 0), satBeats(std.math.nan(f64)));
+test "satBeatsFloor floors in range and clamps extremes with +1 headroom" {
+    try testing.expectEqual(@as(i32, 0), satBeatsFloor(0.0));
+    try testing.expectEqual(@as(i32, 7), satBeatsFloor(7.9));
+    try testing.expectEqual(@as(i32, -8), satBeatsFloor(-7.9)); // floors toward -inf
+    try testing.expectEqual(@as(i32, 0), satBeatsFloor(std.math.nan(f64)));
     // Beyond i32: clamps one below maxInt so callers' `+ 1` cannot overflow.
-    try testing.expectEqual(std.math.maxInt(i32) - 1, satBeats(2e12));
-    try testing.expectEqual(std.math.maxInt(i32) - 1, satBeats(1e300));
+    try testing.expectEqual(std.math.maxInt(i32) - 1, satBeatsFloor(2e12));
+    try testing.expectEqual(std.math.maxInt(i32) - 1, satBeatsFloor(1e300));
 }
 
 test "beat clock advances with no beat callback registered" {

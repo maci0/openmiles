@@ -107,7 +107,10 @@ const OpenmilesModule = struct {
 // Four of them need a counter-flag, each for vendored code, never ours:
 // -Wno-c11-extensions because tml.h declares an anonymous union, and
 // -Wno-format-nonliteral because miniaudio.h passes a format string through a
-// parameter. c_impl.c additionally silences -Wnull-pointer-subtraction because
+// parameter, and -Wno-gcc-install-dir-libstdcxx because clang warns when
+// several GCC installs are present and -Werror would fail every C compile on
+// a multi-GCC host (these files use no C++ headers, so the choice is moot).
+// c_impl.c additionally silences -Wnull-pointer-subtraction because
 // vendored tsf.h computes struct member offsets via
 // ((struct tsf_region*)0)->FIELD pointer math.
 //

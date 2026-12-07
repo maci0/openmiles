@@ -56,7 +56,7 @@ fn registryReserve() void {
 /// loaded from the same file (see `registryAcquireBySource`), with a reference
 /// taken for this open. Null when the registry could not take the entry, in
 /// which case the caller tears the bank down: an unregistered bank holds its
-/// memory while every containerFindEvent / containerSoundDurationMs lookup
+/// memory while every containerFindEventOwned / containerSoundDurationMs lookup
 /// answers as if it were never loaded.
 fn registryAdd(bank: *Bank) ?*Bank {
     regLock();
@@ -139,31 +139,16 @@ pub fn loadedCount() u32 {
     return @intCast(g_registry.items.len);
 }
 
-/// Resolve a named event's step bytecode across all loaded banks (Container_GetEvent).
-///
-/// The bytes live in the bank's metadata, which the registry lock does not keep
-/// alive past this return: a concurrent MilesReleaseSoundBank frees them under a
-/// caller still walking the steps. A caller that holds its own reference to the
-/// bank (every open does) may use this; one that only has the name must use
-/// containerFindEventOwned, which takes the reference it needs.
-pub fn containerFindEvent(event_name: []const u8) ?[*]const u8 {
-    g_registry_mutex.lockUncancelable(root.io);
-    defer g_registry_mutex.unlock(root.io);
-    for (g_registry.items) |b| {
-        if (b.findEventContents(event_name)) |ev| return ev;
-    }
-    return null;
-}
-
 /// A found event's bytecode together with a reference on the bank that owns it.
 /// The bytes are only valid while that reference is held; drop it with
 /// `bank.deinit()` once the walk is done.
 pub const FoundEvent = struct { bank: *Bank, data: [*]const u8 };
 
-/// containerFindEvent for a caller that has only the name, taking the keep-alive
-/// under the same lock that resolves it. Taking the reference after the search
-/// would let a release in between unregister and free the bank, so the two are
-/// one step here.
+/// Resolve a named event's step bytecode across all loaded banks
+/// (Container_GetEvent), taking the keep-alive reference under the same lock
+/// that resolves it. Taking the reference after the search would let a
+/// release in between unregister and free the bank, so the two are one step
+/// here.
 pub fn containerFindEventOwned(event_name: []const u8) ?FoundEvent {
     g_registry_mutex.lockUncancelable(root.io);
     defer g_registry_mutex.unlock(root.io);
@@ -861,8 +846,9 @@ test "container: a duplicated event name resolves by load order, not unload hist
 
     const resolvesTo = struct {
         fn f(bank: *Bank, off: u32) bool {
-            const p = containerFindEvent("boom") orelse return false;
-            return @intFromPtr(p) - @intFromPtr(bank.meta.ptr) == off;
+            const found = containerFindEventOwned("boom") orelse return false;
+            defer found.bank.deinit();
+            return @intFromPtr(found.data) - @intFromPtr(bank.meta.ptr) == off;
         }
     }.f;
 
