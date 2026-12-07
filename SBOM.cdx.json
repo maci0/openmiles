@@ -727,6 +727,58 @@
       ]
     },
     {
+      "type": "library",
+      "bom-ref": "pkg:generic/objdump@2.42",
+      "name": "objdump",
+      "version": "2.42",
+      "purl": "pkg:generic/objdump@2.42",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.gnu.org/software/binutils/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/zip@3.0",
+      "name": "zip",
+      "version": "3.0",
+      "purl": "pkg:generic/zip@3.0",
+      "licenses": [
+        {
+          "license": {
+            "name": "Info-ZIP"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://infozip.sourceforge.net/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        }
+      ]
+    },
+    {
       "type": "application",
       "bom-ref": "pkg:generic/zig@0.17.1",
       "name": "zig",
@@ -768,6 +820,13 @@
       "name": "attest-build-provenance",
       "version": "2.4.0",
       "purl": "pkg:github/actions/attest-build-provenance@2.4.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
       "hashes": [
         {
           "alg": "SHA-1",
@@ -797,6 +856,13 @@
       "name": "cache",
       "version": "6.1.0",
       "purl": "pkg:github/actions/cache@6.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
       "hashes": [
         {
           "alg": "SHA-1",
@@ -826,6 +892,13 @@
       "name": "checkout",
       "version": "7.0.1",
       "purl": "pkg:github/actions/checkout@7.0.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
       "hashes": [
         {
           "alg": "SHA-1",
@@ -855,6 +928,13 @@
       "name": "upload-artifact",
       "version": "7.0.2",
       "purl": "pkg:github/actions/upload-artifact@7.0.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
       "hashes": [
         {
           "alg": "SHA-1",
@@ -884,6 +964,13 @@
       "name": "action-gh-release",
       "version": "3.0.4",
       "purl": "pkg:github/softprops/action-gh-release@3.0.4",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
       "hashes": [
         {
           "alg": "SHA-1",

@@ -156,6 +156,32 @@ PIP_PIN_RE = re.compile(r"^([A-Za-z0-9_.-]+)==(\S+)((?:\s*--hash=sha256:[0-9a-f]
 PIP_HASH_RE = re.compile(r"--hash=sha256:([0-9a-f]{64})")
 ZON_VERSION_RE = re.compile(r'^\s*\.version\s*=\s*"([^"]*)"', re.MULTILINE)
 
+# The license of each SHA-pinned GitHub Action, from its upstream repository.
+# All five are MIT; recording it lets a license scanner match the actions the
+# same way it matches the pip pins, instead of seeing five entries with no
+# grant at all. A new action with no entry here fails the generator rather
+# than entering the inventory unlicensed.
+ACTION_LICENSES = {
+    "actions/attest-build-provenance": "MIT",
+    "actions/cache": "MIT",
+    "actions/checkout": "MIT",
+    "actions/upload-artifact": "MIT",
+    "softprops/action-gh-release": "MIT",
+}
+
+# System tools the gates invoke by name and refuse at any other version
+# (OBJDUMP_VERSION/ZIP_VERSION in the Makefile): unlike uv/shellcheck/zig
+# they are not downloaded, so no digest can be verified, but the version
+# pin is part of the verification surface -- objdump parses the shipped
+# PE, zip writes the shipped archive -- so a scanner must be able to see
+# which versions gated the release. Licenses are each tool's own:
+# binutils is GPL-3.0-or-later, Info-ZIP carries its own BSD-style terms.
+SYSTEM_TOOLS = (
+    # name, version var, license id or name, external reference
+    ("objdump", "OBJDUMP_VERSION", "GPL-3.0-or-later", "https://www.gnu.org/software/binutils/"),
+    ("zip", "ZIP_VERSION", "Info-ZIP", "https://infozip.sourceforge.net/"),
+)
+
 # A `uses:` line naming owner/repo@<40-hex> with a trailing "# vX.Y.Z" tag
 # comment. Anything else -- a floating tag, a branch, a missing comment -- is
 # rejected rather than recorded, because a component pinned only by a mutable
@@ -369,6 +395,12 @@ def action_components():
     for name in sorted(found):
         sha, version = found[name]
         owner, _, repo = name.partition("/")
+        license_id = ACTION_LICENSES.get(name)
+        if license_id is None:
+            sys.exit(
+                f"error: action {name} has no license in ACTION_LICENSES; "
+                "check it before recording it"
+            )
         components.append(
             {
                 "type": "library",
@@ -376,6 +408,7 @@ def action_components():
                 "name": repo,
                 "version": version.removeprefix("v"),
                 "purl": f"pkg:github/{name}@{version.removeprefix('v')}",
+                "licenses": [{"license": {"id": license_id}}],
                 "hashes": [{"alg": "SHA-1", "content": sha}],
                 "externalReferences": [
                     {"type": "vcs", "url": f"https://github.com/{name}/commit/{sha}"}
@@ -428,6 +461,8 @@ def makefile_pins():
         "SHELLCHECK_SHA256",
         "ZIG_LINUX_SHA256",
         "ZIG_WINDOWS_SHA256",
+        "OBJDUMP_VERSION",
+        "ZIP_VERSION",
     ):
         m = re.search(rf"^{name} := (\S+)\s*$", text, re.MULTILINE)
         if not m:
@@ -455,6 +490,38 @@ def tarball_components():
                 "licenses": [{"expression": license_id}],
                 "hashes": [{"alg": "SHA-256", "content": digest}],
                 "externalReferences": [{"type": "distribution", "url": f"{base}/"}],
+                "properties": [{"name": "openmiles:shipped-in-release", "value": "false"}],
+            }
+        )
+    return components
+
+
+def system_tool_components():
+    """One component per version-pinned system tool, with no digest.
+
+    objdump and zip come from the host image, not a verified download, so
+    there is no artifact hash to record; the Makefile version pin is the
+    integrity gate (release.yml and package_release.sh refuse any other
+    version). Recording the pin puts the gated versions in the inventory
+    a scanner reads, flagged not shipped like the tarball tools.
+    """
+    pins = makefile_pins()
+    components = []
+    for name, version_var, license_id, url in SYSTEM_TOOLS:
+        version = pins[version_var]
+        if license_id == "Info-ZIP":
+            licenses = [{"license": {"name": license_id}}]
+        else:
+            licenses = [{"license": {"id": license_id}}]
+        components.append(
+            {
+                "type": "library",
+                "bom-ref": f"pkg:generic/{name}@{version}",
+                "name": name,
+                "version": version,
+                "purl": f"pkg:generic/{name}@{version}",
+                "licenses": licenses,
+                "externalReferences": [{"type": "website", "url": url}],
                 "properties": [{"name": "openmiles:shipped-in-release", "value": "false"}],
             }
         )
@@ -529,6 +596,7 @@ def document():
         "components": vendored_components(recorded)
         + pip_components()
         + tarball_components()
+        + system_tool_components()
         + [zig_component()]
         + action_components(),
     }
