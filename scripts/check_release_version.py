@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that the declared release version, changelog, and SBOM agree.
 
-`build.zig.zon`'s `.version` is the single source of truth, but four other
+`build.zig.zon`'s `.version` is the single source of truth, but three other
 places restate it, and each restatement has drifted in the past:
 
   CHANGELOG.md   a `## [<version>] - <date>` section for a released version,

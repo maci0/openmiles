@@ -3,7 +3,7 @@
 
 The export table is the whole consumer contract: a game links mss32.dll by
 import name, so a select that ships without being diffed against a real Miles
-DLL is a select nobody has checked. Four places have to agree on which
+DLL is a select nobody has checked. Five places have to agree on which
 selects exist and which of them are swept:
 
   build.zig               parseMssVersion: the values `-Dmss-version` accepts
@@ -19,12 +19,12 @@ Reported per value:
   UNGUARDED  an accepted value the header checker does not resolve
   UNSWEPT    an accepted value with no reference DLL, or a reference entry
              with no reason beside it
-  CONFLICT   two of the four lists disagree, or a value the header accepts
+  CONFLICT   two of the five lists disagree, or a value the header accepts
              that no -Dmss-version builds
 
 The header's list is also checked from the other side, against the default it
 falls back to. A header value no build encodes is a version a consumer can
-compile against and the tree never builds, so the gate that proves the four
+compile against and the tree never builds, so the gate that proves the five
 lists agree has to notice it appearing there first.
 """
 

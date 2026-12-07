@@ -104,7 +104,8 @@ noticeably longer than a plain run, so it is its own CI step rather than part of
 
 `make check` runs `make lint`, `make build`, `make test`,
 `make test-shipped`, `make check-tests-collected`, `make sanitize`,
-`make harnesses`, and the x86-windows cross-compile, which is what
+`make harnesses`, the x86-windows cross-compile, and `zig build harnesses`
+(compile-checking the four C harnesses), which is what
 `.github/workflows/ci.yml` runs on Ubuntu. CI additionally runs the build and
 tests on Windows; nothing in the library is Linux-only, but a change that only
 builds on one host shows up there rather than locally.

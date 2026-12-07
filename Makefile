@@ -257,7 +257,7 @@ check-examples: check-interpreter
 	$(PYTHON) scripts/check_examples.py
 
 # Every -Dmss-version value must be swept against a reference DLL or declared
-# unswept with a reason, and the three places that list the values must agree.
+# unswept with a reason, and the five places that list the values must agree.
 # See scripts/check_versions.py.
 check-versions: check-interpreter
 	$(PYTHON) scripts/check_versions.py
@@ -566,7 +566,7 @@ help:
 	@echo "  sanitize   run the test suite with the C undefined-behaviour sanitizer (-Dsanitize)"
 	@echo "  test-shipped  run the test suite in the shipped mode (-Doptimize=ReleaseFast)"
 	@echo "  harnesses  run the native plugin harness in tests/, the one that reaches the dlopen path"
-	@echo "  check      run every CI check in order: lint, build, test, test-shipped, check-tests-collected, sanitize, harnesses, cross"
+	@echo "  check      run every CI check in order: lint, build, test, test-shipped, check-tests-collected, sanitize, harnesses, cross, zig build harnesses"
 	@echo "  lint       pinned zig fmt, ruff, shellcheck, yamllint, header/vendored/archive parity, workflow shell, pin agreement"
 	@echo "  format     apply zig fmt and ruff format"
 	@echo "  cross      cross-compile the shipped x86-windows DLL"
@@ -576,9 +576,7 @@ help:
 	@echo "  clean      remove zig-out, .zig-cache, .venv, .venv-tools and local release archives"
 	@echo "  help       show this message"
 	@echo ""
-	@echo "Individual checks (make lint runs all of them but check-interpreter,"
-	@echo "check-parity-tools, and check-tests-collected, which only the targets"
-	@echo "that need them run):"
+	@echo "Individual checks:"
 	@echo "  check-setup         name every missing or unpinned tool (zig, uv, Python, ruff, yamllint, shellcheck, git) in one run"
 	@echo "  check-toolchain     assert zig on PATH is the pinned build.zig.zon version"
 	@echo "  check-host-tools    assert pinned shellcheck, ruff, yamllint, and a Python 3 interpreter are installed"

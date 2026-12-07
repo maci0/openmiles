@@ -71,7 +71,8 @@ vendored headers `translate-C` pulls in.
 
 `make check` runs every check CI runs, in CI's order: `make lint`, `make build`,
 `make test`, `make test-shipped`, `make check-tests-collected`,
-`make sanitize`, `make harnesses`, and the Windows cross-compile.
+`make sanitize`, `make harnesses`, the Windows cross-compile, and
+`zig build harnesses` (compile-checking the four C harnesses).
 Run it before pushing. A plain `zig build` ships `mss32` and `include/mss.h`
 only; the test harnesses under `tests/` are compiled by `zig build harnesses`
 (which installs nothing; `zig build install-harness`, run by
