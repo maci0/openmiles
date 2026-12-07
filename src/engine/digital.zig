@@ -2247,7 +2247,21 @@ pub const Sample = struct {
         // make the wet path louder than the dry one it is mixed against.
         const wet: f32 = std.math.clamp(level, 0.0, 1.0);
         const rebuild_delay = self.reverb_node != null and self.reverb_delay_frames != delay_frames;
-        if (rebuild_delay) self.removeReverb();
+        if (rebuild_delay) {
+            self.removeReverb();
+            // removeReverb bails with the node still installed when its
+            // reattach to the endpoint fails, and the slot still holds that
+            // node. Creating a second one would overwrite the slot and
+            // orphan the first for the life of the sample, so update the
+            // surviving node in place and leave the delay as it is.
+            if (self.reverb_node != null) {
+                const surviving = self.reverb_node.?;
+                ma.ma_delay_node_set_wet(surviving, wet);
+                ma.ma_delay_node_set_dry(surviving, std.math.clamp(self.reverb_dry_level, 0.0, 1.0));
+                ma.ma_delay_node_set_decay(surviving, decay);
+                return;
+            }
+        }
 
         if (self.reverb_node) |node| {
             ma.ma_delay_node_set_wet(node, wet);
