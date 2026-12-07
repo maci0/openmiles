@@ -323,7 +323,8 @@ pub fn MilesPauseSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.w
     for (ev.g_instances.items) |inst| {
         if (inst.paused) continue;
         if (!ev.matchFilter(inst, labels, filter)) continue;
-        ev.pauseInstanceAt(inst, now);
+        inst.paused = true;
+        inst.paused_at_ms = now;
         n += 1;
     }
     return n;
@@ -336,7 +337,8 @@ pub fn MilesResumeSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.
     for (ev.g_instances.items) |inst| {
         if (!inst.paused) continue;
         if (!ev.matchFilter(inst, labels, filter)) continue;
-        ev.resumeInstanceAt(inst, now);
+        inst.paused = false;
+        if (now > inst.paused_at_ms) inst.start_ms += now - inst.paused_at_ms;
         n += 1;
     }
     return n;

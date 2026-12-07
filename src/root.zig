@@ -413,13 +413,6 @@ fn writeErrorLocked(buf: *[256:0]u8, msg: []const u8) void {
     buf[len] = 0;
 }
 
-/// The error `readWholeFile` reports for a failed open. Absence is the one
-/// case a caller can act on by naming a different file; everything else is an
-/// open that did not happen.
-pub fn openFailureError(err: anyerror) error{ FileNotFound, FileOpenFailed } {
-    return if (err == error.FileNotFound) error.FileNotFound else error.FileOpenFailed;
-}
-
 /// Name a failed open of `path` for `AIL_file_error`.
 ///
 /// Every open failure used to answer "File not found", which sent an operator
@@ -607,7 +600,7 @@ pub fn readWholeFile(path: []const u8) ![]u8 {
         zbuf[path.len] = 0;
         return fileCallbackReadAll(global_allocator, @ptrCast(&zbuf));
     }
-    const f = fs_compat.openFile(io, path, .{}) catch |err| return openFailureError(err);
+    const f = fs_compat.openFile(io, path, .{}) catch |err| return if (err == error.FileNotFound) error.FileNotFound else error.FileOpenFailed;
     defer f.close(io);
     const sz = f.length(io) catch return error.UnknownSize;
     if (sz == 0 or sz > max_file_load_bytes) return error.BadSize;
@@ -994,7 +987,8 @@ pub fn loadApplicationProviders(dir: []const u8) i32 {
             // check alone missed.
             var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
             const resolved = fs_compat.maybeResolveCaseInsensitivePath(full_path, &resolved_buf) orelse full_path;
-            if (isPluginLoadedAnywhere(driverProviders(), resolved)) continue;
+            const owned_providers: []const *Provider = if (lastDigitalDriver()) |drv| drv.providers.items else &.{};
+            if (isPluginLoadedAnywhere(owned_providers, resolved)) continue;
             const p = Provider.load(alloc, full_path) catch |err| {
                 log("loadApplicationProviders: failed to load plugin '{s}': {any}\n", .{ name, err });
                 continue;
@@ -1050,13 +1044,6 @@ pub fn adoptPlugin(p: *Provider, owned: ?*std.ArrayList(*Provider)) bool {
     return true;
 }
 
-/// Whether `path` names a module already held in the application list.
-fn isProviderPathLoaded(path: []const u8) bool {
-    provider_mutex.lockUncancelable(io);
-    defer provider_mutex.unlock(io);
-    return isPluginAlreadyLoaded(global_providers.items, path);
-}
-
 /// Whether `path` is a module one of `providers` was already loaded from, so a
 /// rescan of the directory holding it adds no second copy. `path` is the
 /// resolved form, which is what Provider.load records, so a differently cased
@@ -1073,10 +1060,13 @@ pub fn isPluginAlreadyLoaded(providers: []const *Provider, path: []const u8) boo
 /// instance per process: both lists live until AIL_shutdown, so a game whose
 /// redist directory is the directory startup already scanned would otherwise
 /// keep a second dlopen'd copy of every .asi for the life of the process, each
-/// with its own codec state.
+/// with its own codec state. The application list is taken under
+/// `provider_mutex` here, as the deleted helper did.
 pub fn isPluginLoadedAnywhere(owned: []const *Provider, path: []const u8) bool {
     if (isPluginAlreadyLoaded(owned, path)) return true;
-    return isProviderPathLoaded(path);
+    provider_mutex.lockUncancelable(io);
+    defer provider_mutex.unlock(io);
+    return isPluginAlreadyLoaded(global_providers.items, path);
 }
 
 /// The already-loaded provider for `path`, resolved the way Provider.load
@@ -1111,15 +1101,6 @@ pub fn findLoadedProviderByPath(path: []const u8) ?*Provider {
     }
     provider_mutex.unlock(io);
     return null;
-}
-
-/// The open digital driver's own provider list, or an empty slice when no
-/// driver is open, so a caller deduping a module can search it without
-/// branching on the open state. Taken the same way setRedistDirectory takes the
-/// driver it scans with: an atomic load, and the list read outside any lock.
-pub fn driverProviders() []const *Provider {
-    const driver = lastDigitalDriver() orelse return &.{};
-    return driver.providers.items;
 }
 
 /// Drop one open of a file-loaded provider, reporting whether that was the
@@ -2154,7 +2135,7 @@ pub fn openDigitalDriver(frequency: u32, bits: i32, channels: i32) ?*DigitalDriv
     driver_create_mutex.lockUncancelable(io);
     defer driver_create_mutex.unlock(io);
     if (lastDigitalDriver()) |existing| {
-        existing.retain();
+        _ = existing.refs.fetchAdd(1, .monotonic);
         return existing;
     }
     const ch: u32 = if (channels <= 0) 2 else @intCast(channels);
@@ -2198,7 +2179,7 @@ pub fn closeDigitalDriver(driver: *DigitalDriver) void {
         log("closeDigitalDriver: this handle is not an open digital driver; the close is ignored\n", .{});
         return;
     }
-    if (!driver.releaseOwner()) return;
+    if (driver.refs.fetchSub(1, .acq_rel) != 1) return;
     destroyDigitalDriver(driver);
 }
 

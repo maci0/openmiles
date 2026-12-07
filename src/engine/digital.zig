@@ -953,25 +953,6 @@ pub const DigitalDriver = struct {
         self.buses.clearRetainingCapacity();
     }
 
-    /// One more owner of this handle (see refs): a second open of the one
-    /// process-wide device, which AIL_waveOutOpen takes from the same path
-    /// AIL_open_digital_driver does. The matching close is
-    /// root.closeDigitalDriver, which drops one open and reports whether it was
-    /// the last, so a driver another open still owns stays in the table.
-    pub fn retain(self: *DigitalDriver) void {
-        _ = self.refs.fetchAdd(1, .monotonic);
-    }
-
-    /// One owner done with the handle. Reports whether it was the last one, so
-    /// the caller that also has to unpublish the handle can tell an
-    /// intermediate close from the final one: a driver another open still owns
-    /// must stay in the table and stay published, or the next open builds a
-    /// second engine. The last close is the caller's to make, because only the
-    /// caller knows whether it has unpublished the handle already.
-    pub fn releaseOwner(self: *DigitalDriver) bool {
-        return self.refs.fetchSub(1, .acq_rel) == 1;
-    }
-
     /// Unconditional teardown, ignoring outstanding opens. Shutdown uses it:
     /// the process is going away, so an open the game never closed is not a
     /// reason to leave an audio device running.
@@ -1162,10 +1143,6 @@ pub const DigitalDriver = struct {
 
     pub fn getListenerWorldUp(self: *DigitalDriver) ma.ma_vec3f {
         return fromMSS(ma.ma_engine_listener_get_world_up(&self.engine, 0));
-    }
-
-    pub fn getDevice(self: *DigitalDriver) ?*ma.ma_device {
-        return ma.ma_engine_get_device(&self.engine);
     }
 
     pub fn getSampleRate(self: *DigitalDriver) u32 {

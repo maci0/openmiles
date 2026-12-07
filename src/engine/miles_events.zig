@@ -410,22 +410,6 @@ pub fn nextId() u64 {
     return id;
 }
 
-// Suspend one instance's clock at `now`. The status is left alone: an
-// enumeration filtered on MILESEVENTSOUNDSTATUS_PLAYING still has to see it.
-pub fn pauseInstanceAt(inst: *SoundInstance, now: u64) void {
-    if (inst.paused) return;
-    inst.paused = true;
-    inst.paused_at_ms = now;
-}
-
-/// Resume one instance, crediting the paused span back to its start so the time
-/// it spent suspended does not count against its duration.
-pub fn resumeInstanceAt(inst: *SoundInstance, now: u64) void {
-    if (!inst.paused) return;
-    inst.paused = false;
-    if (now > inst.paused_at_ms) inst.start_ms += now - inst.paused_at_ms;
-}
-
 /// Seek one instance to `offset` (ms when `is_ms` is set, else samples,
 /// converted at the engine's nominal 44.1 kHz rate). The start origin moves
 /// so the next expiry sweep reads elapsed == offset; a paused instance keeps

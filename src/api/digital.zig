@@ -593,7 +593,8 @@ pub fn AIL_digital_CPU_percent(driver_opt: ?*DigitalDriver) callconv(.winapi) i3
 }
 pub fn AIL_digital_latency(driver_opt: ?*DigitalDriver) callconv(.winapi) u32 {
     const driver = driver_opt orelse return 0; // SDK: null -> 0
-    if (driver.getDevice()) |device| {
+    if (openmiles.ma.ma_engine_get_device(&driver.engine)) |device_ptr| {
+        const device = device_ptr.*;
         const period = device.playback.internalPeriodSizeInFrames;
         const periods = @max(device.playback.internalPeriods, 1);
         const rate = device.playback.internalSampleRate;

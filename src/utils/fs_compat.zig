@@ -223,22 +223,11 @@ pub fn writeAll(io: std.Io, file: std.Io.File, path: []const u8, bytes: []const 
 
 pub fn openFile(io: std.Io, path: []const u8, options: std.Io.Dir.OpenFileOptions) !std.Io.File {
     if (checkOpenFault(path)) |err| return err;
-    const cwd = std.Io.Dir.cwd();
-    if (std.fs.path.isAbsolute(path)) {
-        return std.Io.Dir.openFileAbsolute(io, path, options) catch |err| {
-            var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
-            const resolved = retryPath(path, &resolved_buf) orelse return err;
-            return std.Io.Dir.openFileAbsolute(io, resolved, options) catch |retry_err| {
-                reportRetryFailure(path, err, resolved, retry_err);
-                return retry_err;
-            };
-        };
-    }
-
-    return cwd.openFile(io, path, options) catch |err| {
+    const absolute = std.fs.path.isAbsolute(path);
+    return (if (absolute) std.Io.Dir.openFileAbsolute(io, path, options) else std.Io.Dir.cwd().openFile(io, path, options)) catch |err| {
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved = retryPath(path, &resolved_buf) orelse return err;
-        return cwd.openFile(io, resolved, options) catch |retry_err| {
+        return (if (absolute) std.Io.Dir.openFileAbsolute(io, resolved, options) else std.Io.Dir.cwd().openFile(io, resolved, options)) catch |retry_err| {
             reportRetryFailure(path, err, resolved, retry_err);
             return retry_err;
         };
@@ -256,22 +245,11 @@ fn reportRetryFailure(original: []const u8, first: anyerror, resolved: []const u
 
 pub fn openDir(io: std.Io, path: []const u8, options: std.Io.Dir.OpenOptions) !std.Io.Dir {
     if (checkOpenFault(path)) |err| return err;
-    const cwd = std.Io.Dir.cwd();
-    if (std.fs.path.isAbsolute(path)) {
-        return std.Io.Dir.openDirAbsolute(io, path, options) catch |err| {
-            var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
-            const resolved = retryPath(path, &resolved_buf) orelse return err;
-            return std.Io.Dir.openDirAbsolute(io, resolved, options) catch |retry_err| {
-                reportRetryFailure(path, err, resolved, retry_err);
-                return retry_err;
-            };
-        };
-    }
-
-    return cwd.openDir(io, path, options) catch |err| {
+    const absolute = std.fs.path.isAbsolute(path);
+    return (if (absolute) std.Io.Dir.openDirAbsolute(io, path, options) else std.Io.Dir.cwd().openDir(io, path, options)) catch |err| {
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved = retryPath(path, &resolved_buf) orelse return err;
-        return cwd.openDir(io, resolved, options) catch |retry_err| {
+        return (if (absolute) std.Io.Dir.openDirAbsolute(io, resolved, options) else std.Io.Dir.cwd().openDir(io, resolved, options)) catch |retry_err| {
             reportRetryFailure(path, err, resolved, retry_err);
             return retry_err;
         };

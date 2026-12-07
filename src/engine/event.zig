@@ -254,41 +254,17 @@ pub const EventConstruct = struct {
             self.fieldStr("");
         }
     }
-    fn hexChar(v: u8) u8 {
-        return if (v < 10) '0' + v else 'a' + (v - 10);
-    }
     // A single nibble field (decoder copyDigit: one hex char + ';').
     fn fieldDigit(self: *EventConstruct, v: anytype) void {
-        self.bytes.append(self.allocator, hexChar(@as(u8, @intCast(@as(i64, v) & 0xf)))) catch {
-            self.markFailed();
-        };
-        self.raw(";");
+        self.print("{x};", .{@as(u8, @intCast(@as(i64, v) & 0xf))});
     }
     // A byte field as two hex chars + ';' (decoder copyUChar; SDK "%02x"-style).
     fn fieldUChar(self: *EventConstruct, v: u8) void {
-        self.bytes.append(self.allocator, hexChar(v >> 4)) catch {
-            self.markFailed();
-        };
-        self.bytes.append(self.allocator, hexChar(v & 0xf)) catch {
-            self.markFailed();
-        };
-        self.raw(";");
+        self.print("{x:0>2};", .{v});
     }
     // A u16 field as four hex chars + ';' (decoder copyUShort; SDK "%04x").
     fn fieldUShort(self: *EventConstruct, v: u16) void {
-        self.bytes.append(self.allocator, hexChar(@intCast((v >> 12) & 0xf))) catch {
-            self.markFailed();
-        };
-        self.bytes.append(self.allocator, hexChar(@intCast((v >> 8) & 0xf))) catch {
-            self.markFailed();
-        };
-        self.bytes.append(self.allocator, hexChar(@intCast((v >> 4) & 0xf))) catch {
-            self.markFailed();
-        };
-        self.bytes.append(self.allocator, hexChar(@intCast(v & 0xf))) catch {
-            self.markFailed();
-        };
-        self.raw(";");
+        self.print("{x:0>4};", .{v});
     }
     // A float field, C "%f" (six decimals) + ';' (decoder copyFloat: parse to ';').
     // A non-finite value would print as "nan"/"inf", text no decoder can use as
