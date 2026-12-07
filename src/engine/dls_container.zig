@@ -96,7 +96,11 @@ pub fn xmiImageSizePtr(raw: [*]const u8) usize {
         var found: u16 = 0;
         while (found < num_tracks) : (found += 1) {
             if (pos +| 8 > max_ptr_image_size) return 0;
-            if (!std.mem.eql(u8, raw[pos .. pos + 4], "MTrk")) break;
+            // Same contract as smfImageSize: a walk that meets a non-MTrk
+            // chunk has not measured the image, so answer 0 rather than the
+            // offset reached so far (which AIL_merge_DLS_with_XMI copies out
+            // as though it were the whole sequence).
+            if (!std.mem.eql(u8, raw[pos .. pos + 4], "MTrk")) return 0;
             const trk_len = std.mem.readInt(u32, raw[pos + 4 .. pos + 8][0..4], .big);
             pos +|= 8 +| @as(usize, trk_len);
             if (pos > max_ptr_image_size) return 0;

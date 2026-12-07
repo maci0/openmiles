@@ -624,6 +624,15 @@ test "detectMidiSize returns the sentinel for a MIDI track walk that leaves the 
         openmiles.streaming_sentinel_size - 1,
         openmiles.detectMidiSize(&just_under),
     );
+
+    // A first chunk that is not MTrk measured nothing: the sentinel, not
+    // the 14-byte header offset, so callers refuse it as unrecognized.
+    const bad_first_track = [_]u8{
+        'M',  'T',  'h',  'd',  0x00, 0x00, 0x00, 0x06,
+        0x00, 0x01, 0x00, 0x01, 0x00, 0x78, 'X',  'X',
+        'X',  'X',  0x00, 0x00, 0x00, 0x04,
+    } ++ @as([8]u8, @splat(0));
+    try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectMidiSize(&bad_first_track));
 }
 
 test "Sequence volume set and get roundtrip" {
@@ -1313,6 +1322,24 @@ test "a WAV declaring a 4 GiB RIFF body is inspected, not trapped" {
     };
     try testing.expectEqual(@as(i32, 1), openmiles.wavInfoBounded(&full, full.len, &info));
     try testing.expectEqual(@as(u32, 4), info.data_len);
+}
+
+test "AIL_WAV_info walks past a zero-size chunk to reach data" {
+    // A zero-size unknown chunk advances the cursor by its 8-byte header
+    // alone; the walk must not treat that as a stall and stop before `data`.
+    const wav = [_]u8{
+        'R', 'I', 'F', 'F', 0xFF, 0xFF, 0xFF, 0xFF, 'W', 'A', 'V', 'E', //
+        'J', 'U', 'N', 'K', 0, 0, 0, 0, //
+        'f', 'm', 't', ' ', 16, 0, 0, 0, //
+        1, 0, 1, 0, 0x44, 0xAC, 0, 0, //
+        0x88, 0x58, 0x01, 0,   2, 0, 16, 0, //
+        'd',  'a',  't',  'a', 4, 0, 0,  0,
+        1,    2,    3,    4,
+    };
+    var info: openmiles.AILSOUNDINFO = undefined;
+    try testing.expectEqual(@as(i32, 1), openmiles.wavInfoBounded(&wav, wav.len, &info));
+    try testing.expectEqual(@as(u32, 4), info.data_len);
+    try testing.expectEqual(@as(u32, 44100), info.rate);
 }
 
 test "mssVolumeToGain boundary values" {

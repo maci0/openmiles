@@ -57,11 +57,7 @@ pub const FileType = enum(i32) {
     _,
 };
 
-/// Unknown-size class of a header-detected image: `sized` images carry a
-/// trustworthy header extent, `streaming` ones only the sentinel bound.
-/// Returns null for an unrecognized header. The two classes need different
-/// treatment at every bare-pointer call site — a slice/copy only for `sized`,
-/// bounded callbacks neither copying past the allocation nor needing it.
+/// Unknown-size class: `sized` = header extent, `streaming` = sentinel. Null if unrecognized.
 pub const DetectedImage = union(enum) {
     sized: usize,
     streaming,
@@ -105,6 +101,11 @@ pub fn detectMidiSize(raw: [*]const u8) usize {
         var tracks_found: u16 = 0;
         while (tracks_found < num_tracks) {
             if (pos +| 8 > streaming_sentinel_size) return streaming_sentinel_size;
+            // A chunk that is not MTrk did not measure the image (same rule
+            // as dls_container.smfImageSizePtr): report the sentinel, not
+            // the offset reached, so AIL_init_sequence refuses it instead
+            // of slicing a header-sized prefix as the whole sequence.
+            if (!std.mem.eql(u8, raw[pos .. pos + 4], "MTrk")) return streaming_sentinel_size;
             const trk_raw = raw + pos + 4;
             const trk_len = std.mem.readInt(u32, trk_raw[0..4], .big);
             if (trk_len > streaming_sentinel_size - pos - 8) return streaming_sentinel_size;
@@ -124,8 +125,7 @@ fn eqi(buf: []const u8, off: usize, lit: []const u8) bool {
     return off + lit.len <= buf.len and std.ascii.eqlIgnoreCase(buf[off .. off + lit.len], lit);
 }
 
-// MPEG audio detection: ID3v2 skip then a frame-sync scan, ported from
-// AIL_API_file_type (miscutil.cpp). Returns the MPEG layer file type or null.
+// MPEG audio detection: ID3v2 skip then a frame-sync scan (miscutil.cpp).
 fn detectMpeg(in: []const u8) ?FileType {
     var s = in;
     if (s.len >= 10 and root.mp3.isId3v2(s.ptr)) {
@@ -300,7 +300,7 @@ pub fn wavInfoBounded(raw: [*]const u8, max_len: usize, info: *anyopaque) i32 {
             break;
         }
         const next = offset +| chunk_size +| (chunk_size & 1); // pad to even (saturating)
-        if (next <= offset) break; // guard against zero/wraparound
+        if (next < offset - 8) break; // wrap only; next == offset is a zero-size chunk
         offset = next;
     }
     if (data_ptr == null) return 0;

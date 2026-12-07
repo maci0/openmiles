@@ -176,6 +176,16 @@ test "lying chunk sizes do not overflow the cursor" {
         [_]u8{ 'C', 'A', 'T', ' ', 0xFF, 0xFF, 0xFF, 0xFF } ++ // claimed CAT body: absurd
         [_]u8{ 'X', 'M', 'I', 'D' };
     try testing.expectEqual(@as(usize, 0), openmiles.dls_container.xmiImageSizePtr(@ptrCast(&cat_huge)));
+
+    // Pointer SMF walker: a non-MTrk first chunk means the header did not
+    // measure an image, so it answers 0 like smfImageSize, not the header
+    // extent. Two tracks declared; first chunk name is wrong.
+    var bad_track = [_]u8{
+        'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 1, 0, 2, 0x01, 0xE0, //
+        'X', 'X', 'X', 'X', 0, 0, 0, 4, 1, 2, 3, 4,
+    };
+    try testing.expectEqual(@as(usize, 0), openmiles.dls_container.xmiImageSize(&bad_track));
+    try testing.expectEqual(@as(usize, 0), openmiles.dls_container.xmiImageSizePtr(@ptrCast(&bad_track)));
 }
 
 // --- Double-buffer streaming source ----------------------------------------
