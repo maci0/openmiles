@@ -370,6 +370,29 @@ test "writeAll stores the bytes and syncs before reporting" {
     try testing.expectEqualSlices(u8, "hello", back);
 }
 
+test "writeAll reports the truncated length a fault schedule names" {
+    // A short write must surface as a short return, not as success: both
+    // whole-file writers (AIL_file_write, WAV) compare the return against
+    // the offered length and refuse a prefix. Reporting `bytes.len` here
+    // would let a truncated file read as complete.
+    const Hooks = struct {
+        fn short(p: []const u8) ?usize {
+            return if (std.mem.endsWith(u8, p, "short.bin")) @as(?usize, 2) else null;
+        }
+    };
+    defer fault = null;
+    fault = &.{ .truncate_write = Hooks.short };
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const f = try tmp.dir.createFile(io, "short.bin", .{});
+    defer f.close(io);
+    try testing.expectEqual(@as(usize, 2), try writeAll(io, f, "short.bin", "hello"));
+    const back = try tmp.dir.readFileAlloc(io, "short.bin", testing.allocator, .unlimited);
+    defer testing.allocator.free(back);
+    try testing.expectEqualSlices(u8, "he", back);
+}
+
 test "readLength and writeLength without a fault return the length unchanged" {
     defer fault = null;
     try testing.expectEqual(@as(usize, 0), readLength("a.wav", 0));

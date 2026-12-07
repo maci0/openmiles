@@ -2481,14 +2481,17 @@ test "an application scan of a directory the driver already scanned loads no sec
     // identity under test is one no other test in this process registered.
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    // Per-test tmp dir, not a fixed cwd name: a leftover from a killed run
+    // under a fixed name would be silently reused, so a stale module copy
+    // could change the identity under test.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [256]u8 = undefined;
+    const dir_name = try std.fmt.bufPrint(&dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
     const cwd = std.Io.Dir.cwd();
-    const dir_name = "om_app_scan_dedup_test";
-    cwd.createDir(openmiles.io, dir_name, .default_dir) catch |err| switch (err) {
-        error.PathAlreadyExists => {},
-        else => return err,
-    };
-    defer cwd.deleteTree(openmiles.io, dir_name) catch {};
-    try cwd.copyFile(img_path, cwd, dir_name ++ [_]u8{std.fs.path.sep} ++ "mock.asi", openmiles.io, .{});
+    var copy_buf: [512]u8 = undefined;
+    const copy_path = try std.fmt.bufPrint(&copy_buf, "{s}{c}mock.asi", .{ dir_name, std.fs.path.sep });
+    try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
 
     defer {
         if (openmiles.lastDigitalDriver()) |d| openmiles.closeDigitalDriver(d);
@@ -2525,14 +2528,16 @@ test "adopting a module already in the plugin list unloads the second copy" {
     // A copy under a path of its own, so the identity under test is one no
     // other test in this process has registered. The copy needs a directory
     // component: the loader resolves a bare file name as a system library.
-    const dir_name = "om_adopt_dedup_test";
+    // Per-test tmp dir, not a fixed cwd name: a leftover from a killed run
+    // under a fixed name would be silently reused, so a stale module copy
+    // could change the identity under test.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [256]u8 = undefined;
+    const dir_name = try std.fmt.bufPrint(&dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
     const cwd = std.Io.Dir.cwd();
-    cwd.createDir(openmiles.io, dir_name, .default_dir) catch |err| switch (err) {
-        error.PathAlreadyExists => {},
-        else => return err,
-    };
-    defer cwd.deleteTree(openmiles.io, dir_name) catch {};
-    const copy_path = dir_name ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
+    var copy_buf: [512]u8 = undefined;
+    const copy_path = try std.fmt.bufPrint(&copy_buf, "{s}{c}mock.asi", .{ dir_name, std.fs.path.sep });
     try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
 
     var owned: std.ArrayList(*openmiles.Provider) = .empty;
@@ -2584,14 +2589,16 @@ test "a freed provider handle is not handed out again" {
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
     // A copy under a path of its own, so this provider is one no other test in
     // the binary registered; adopting the shared one is refused as a duplicate.
-    const dir_name = "om_free_handle_test";
+    // Per-test tmp dir, not a fixed cwd name: a leftover from a killed run
+    // under a fixed name would be silently reused, so a stale module copy
+    // could change the identity under test.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [256]u8 = undefined;
+    const dir_name = try std.fmt.bufPrint(&dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
     const cwd = std.Io.Dir.cwd();
-    cwd.createDir(openmiles.io, dir_name, .default_dir) catch |err| switch (err) {
-        error.PathAlreadyExists => {},
-        else => return err,
-    };
-    defer cwd.deleteTree(openmiles.io, dir_name) catch {};
-    const copy_path = dir_name ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
+    var copy_buf: [512]u8 = undefined;
+    const copy_path = try std.fmt.bufPrint(&copy_buf, "{s}{c}mock.asi", .{ dir_name, std.fs.path.sep });
     try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
 
     const p = try openmiles.Provider.load(testing.allocator, copy_path);
@@ -2616,14 +2623,16 @@ test "a freed driver-listed provider handle is not handed out again" {
     const api_rib = @import("api/rib.zig");
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
-    const dir_name = "om_free_driver_handle_test";
+    // Per-test tmp dir, not a fixed cwd name: a leftover from a killed run
+    // under a fixed name would be silently reused, so a stale module copy
+    // could change the identity under test.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [256]u8 = undefined;
+    const dir_name = try std.fmt.bufPrint(&dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
     const cwd = std.Io.Dir.cwd();
-    cwd.createDir(openmiles.io, dir_name, .default_dir) catch |err| switch (err) {
-        error.PathAlreadyExists => {},
-        else => return err,
-    };
-    defer cwd.deleteTree(openmiles.io, dir_name) catch {};
-    const copy_path = dir_name ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
+    var copy_buf: [512]u8 = undefined;
+    const copy_path = try std.fmt.bufPrint(&copy_buf, "{s}{c}mock.asi", .{ dir_name, std.fs.path.sep });
     try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
 
     const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
@@ -2648,14 +2657,16 @@ test "a freed provider handle is unlinked from a non-last driver's list" {
     const api_rib = @import("api/rib.zig");
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
-    const dir_name = "om_free_nonlast_driver_test";
+    // Per-test tmp dir, not a fixed cwd name: a leftover from a killed run
+    // under a fixed name would be silently reused, so a stale module copy
+    // could change the identity under test.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [256]u8 = undefined;
+    const dir_name = try std.fmt.bufPrint(&dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
     const cwd = std.Io.Dir.cwd();
-    cwd.createDir(openmiles.io, dir_name, .default_dir) catch |err| switch (err) {
-        error.PathAlreadyExists => {},
-        else => return err,
-    };
-    defer cwd.deleteTree(openmiles.io, dir_name) catch {};
-    const copy_path = dir_name ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
+    var copy_buf: [512]u8 = undefined;
+    const copy_path = try std.fmt.bufPrint(&copy_buf, "{s}{c}mock.asi", .{ dir_name, std.fs.path.sep });
     try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
 
     const first_driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
@@ -11233,14 +11244,16 @@ test "a repeat direct load answers with the loaded module and one free keeps it"
     // test is one no other test in this process registered.
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
-    const dir_name = "om_direct_load_test";
+    // Per-test tmp dir, not a fixed cwd name: a leftover from a killed run
+    // under a fixed name would be silently reused, so a stale module copy
+    // could change the identity under test.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [256]u8 = undefined;
+    const dir_name = try std.fmt.bufPrint(&dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
     const cwd = std.Io.Dir.cwd();
-    cwd.createDir(openmiles.io, dir_name, .default_dir) catch |err| switch (err) {
-        error.PathAlreadyExists => {},
-        else => return err,
-    };
-    defer cwd.deleteTree(openmiles.io, dir_name) catch {};
-    const copy_path = dir_name ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
+    var copy_buf: [512]u8 = undefined;
+    const copy_path = try std.fmt.bufPrint(&copy_buf, "{s}{c}mock.asi", .{ dir_name, std.fs.path.sep });
     try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
 
     const api_rib = @import("api/rib.zig");

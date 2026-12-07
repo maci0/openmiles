@@ -1176,8 +1176,10 @@ test "coverage: lifecycle / driver open-close exports" {
     // 8 zero bytes at DIG_F 1 (16-bit mono); success is the documented 1 and
     // the bytes on disk must be a RIFF/WAVE header, not a gap.
     const wbytes = [_]u8{ 0, 0, 0, 0, 0, 0, 0, 0 };
-    try testing.expectEqual(@as(i32, 1), dg.AIL_WAV_file_write("om_cov.wav", @ptrCast(@constCast(&wbytes)), wbytes.len, 44100, 1));
+    // Registered before the write asserts: a failure below still removes the
+    // scratch file instead of leaving it in the working directory.
     defer std.Io.Dir.cwd().deleteFile(openmiles.io, "om_cov.wav") catch {};
+    try testing.expectEqual(@as(i32, 1), dg.AIL_WAV_file_write("om_cov.wav", @ptrCast(@constCast(&wbytes)), wbytes.len, 44100, 1));
     {
         var hdr: [4]u8 = undefined;
         const f = std.Io.Dir.cwd().openFile(openmiles.io, "om_cov.wav", .{}) catch return error.NoWavWritten;
