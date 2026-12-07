@@ -613,6 +613,10 @@ pub const DigitalDriver = struct {
     buses: std.ArrayListUnmanaged(*MixBus) = .empty,
     // Per-mix callback (AILMIXERCB) invoked from the engine's process hook.
     mix_callback: ?*const fn (?*DigitalDriver) callconv(.winapi) void = null,
+    // Engine channel count captured once at init: ma_engine_get_channels
+    // walks the node graph (bus count check + bus lookup) per call, and
+    // mixDispatch ran it per mixed block on the audio thread.
+    engine_channels: u32 = 2,
     samples_3d: std.ArrayListUnmanaged(*Sample3D) = .empty,
     // Monotonic reading (ns) of the last AIL_serve, so the sources that asked
     // for automatic 3D dead reckoning advance by the time the frame took. ns,
@@ -704,6 +708,9 @@ pub const DigitalDriver = struct {
         config.pitchResampling.linear.lpfOrder = ma.MA_MAX_FILTER_ORDER;
         config.onProcess = &mixDispatch; // drives AIL_register_mix_callback
         config.pProcessUserData = self;
+        // Seed from the config so a block mixed during init already reads
+        // the right count; refreshed from the live engine below.
+        self.engine_channels = config.channels;
         const result = ma.ma_engine_init(&config, &self.engine);
         if (result != ma.MA_SUCCESS) {
             log("ma_engine_init failed: {d} ({s})\n", .{ result, root.maResultDescription(result) });
@@ -723,6 +730,9 @@ pub const DigitalDriver = struct {
         } else {
             log("ma_engine_init success. (No Device)\n", .{});
         }
+        // Cache the fixed engine channel count for the audio-thread hook:
+        // set once here, read per block, never recomputed.
+        self.engine_channels = ma.ma_engine_get_channels(&self.engine);
 
         // MSS computes Doppler with SPEED_OF_SOUND = 0.355 m/ms (wavefile.cpp),
         // comparing it directly to the raw game-supplied velocities (distance_
@@ -766,7 +776,7 @@ pub const DigitalDriver = struct {
     pub fn mixDispatch(user: ?*anyopaque, frames: [*c]f32, frame_count: u64) callconv(.c) void {
         const self: *DigitalDriver = @ptrCast(@alignCast(user orelse return));
         if (frames != null and frame_count > 0) {
-            const total: usize = @intCast(frame_count * ma.ma_engine_get_channels(&self.engine));
+            const total: usize = @intCast(frame_count * self.engine_channels);
             for (frames[0..total]) |*v| v.* = clipToFullScale(v.*);
         }
         // Read on the audio thread; written on the app thread via
@@ -955,6 +965,7 @@ pub const DigitalDriver = struct {
     /// of the list, and a per-frame poll of a driver holding hundreds of
     /// stopped handles should not walk handles the answer ignores.
     pub fn getActiveSampleCount(self: *DigitalDriver, cap: u32) u32 {
+        if (cap == 0) return 0;
         var count: u32 = 0;
         for (self.samples.items) |s| {
             if (s.status() == .playing) {
@@ -966,6 +977,7 @@ pub const DigitalDriver = struct {
     }
 
     pub fn get3DActiveSampleCount(self: *DigitalDriver, cap: u32) u32 {
+        if (cap == 0) return 0;
         var count: u32 = 0;
         for (self.samples_3d.items) |s| {
             if (s.status() == .playing) {

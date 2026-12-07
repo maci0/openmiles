@@ -9888,3 +9888,15 @@ test "the mix is clipped to full scale, hard, as Miles 6 saturates it" {
     // past the resampler's start the whole block sits flat at full scale
     try testing.expectEqual(@as(f32, 1.0), out[out.len - 1]);
 }
+
+test "mixDispatch clips using the cached engine channel count" {
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    try testing.expectEqual(drv.getChannels(), drv.engine_channels);
+    var block = [4]f32{ 2.0, -2.0, 2.0, -2.0 };
+    openmiles.DigitalDriver.mixDispatch(@ptrCast(drv), &block, 1);
+    try testing.expectEqual(@as(f32, 1.0), block[0]);
+    try testing.expectEqual(@as(f32, -1.0), block[1]);
+    try testing.expectEqual(@as(f32, 2.0), block[2]);
+    try testing.expectEqual(@as(f32, -2.0), block[3]);
+}
