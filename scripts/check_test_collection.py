@@ -67,8 +67,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from gate_common import ROOT, version_scan
+
 PROG = "check_test_collection.py"
-ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_TEST_BINARIES = 2  # test_root.zig + engine_test_root.zig
 TEST_DECL = re.compile(r'^\s*test\s+"([^"]*)"', re.MULTILINE)
 # Fully-qualified test names embedded in a test binary: the runner prints
@@ -197,23 +198,6 @@ def pick_test_binaries():
     return picked
 
 
-def _version_scan(_argv: list[str]) -> int | None:
-    """Answer a sole --version (exit 0), reject a stray one (exit 2), else None.
-
-    -h/--help wins over a stray --version, mirroring the C harnesses in
-    tests/test_utils.h; tokens after -- are positionals, not flags.
-    """
-    if "--" in _argv:
-        _argv = _argv[: _argv.index("--")]
-    if _argv == ["--version"]:
-        print(f"{PROG} {(ROOT / 'build.zig.zon').read_text(encoding='utf-8').split(chr(34))[1]}")
-        return 0
-    if "--version" in _argv and "-h" not in _argv and "--help" not in _argv:
-        print(f"{PROG}: --version takes no other arguments", file=sys.stderr)
-        return 2
-    return None
-
-
 def collected_names(binaries):
     """Declared-name suffixes embedded in the given test binaries."""
     names = set()
@@ -230,7 +214,7 @@ def collected_names(binaries):
 
 
 def main(argv=None):
-    _rc = _version_scan(sys.argv[1:] if argv is None else list(argv))
+    _rc = version_scan(PROG, ROOT, sys.argv[1:] if argv is None else list(argv))
     if _rc is not None:
         return _rc
     parser = argparse.ArgumentParser(

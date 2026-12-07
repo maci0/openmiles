@@ -35,18 +35,10 @@ import re
 import sys
 from pathlib import Path
 
+from gate_common import ROOT, version_scan
+
 PROG = "check_test_skips.py"
 
-# Walk up for the project marker rather than assuming a fixed depth, so the
-# gate runs the same from the repo root, from scripts/, and from a build dir.
-for ROOT in Path(__file__).resolve().parents:
-    if (ROOT / "build.zig.zon").is_file():
-        break
-else:  # pragma: no cover - the script always lives inside the repository
-    # 1, not 2: nothing about the invocation is wrong, the check cannot run.
-    # Every gate reserves 2 for a bad argument.
-    print("error: build.zig.zon not found above scripts/", file=sys.stderr)
-    sys.exit(1)
 
 NOTES = ROOT / "scripts" / "print_test_skips.sh"
 DYNLIB = ROOT / "src" / "utils" / "dynlib.zig"
@@ -176,26 +168,9 @@ def skip_sites(path: Path) -> list[tuple[str, int, str]]:
     return sites
 
 
-def _version_scan(_argv: list[str]) -> int | None:
-    """Answer a sole --version (exit 0), reject a stray one (exit 2), else None.
-
-    -h/--help wins over a stray --version, mirroring the C harnesses in
-    tests/test_utils.h; tokens after -- are positionals, not flags.
-    """
-    if "--" in _argv:
-        _argv = _argv[: _argv.index("--")]
-    if _argv == ["--version"]:
-        print(f"{PROG} {(ROOT / 'build.zig.zon').read_text(encoding='utf-8').split(chr(34))[1]}")
-        return 0
-    if "--version" in _argv and "-h" not in _argv and "--help" not in _argv:
-        print(f"{PROG}: --version takes no other arguments", file=sys.stderr)
-        return 2
-    return None
-
-
 def main(argv: list[str] | None = None) -> int:
     """Audit every SkipZigTest site against the printed skip notes."""
-    _rc = _version_scan(sys.argv[1:] if argv is None else list(argv))
+    _rc = version_scan(PROG, ROOT, sys.argv[1:] if argv is None else list(argv))
     if _rc is not None:
         return _rc
     parser = argparse.ArgumentParser(
