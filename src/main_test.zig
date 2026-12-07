@@ -10271,8 +10271,8 @@ test "a repeat direct load answers with the loaded module and one free keeps it"
         else => return err,
     };
     defer cwd.deleteTree(openmiles.io, dir_name) catch {};
-    try cwd.copyFile(img_path, cwd, dir_name ++ "/mock.asi", openmiles.io, .{});
-    const copy_path = dir_name ++ "/mock.asi";
+    const copy_path = dir_name ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
+    try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
 
     const api_rib = @import("api/rib.zig");
     const path_z = try testing.allocator.dupeSentinel(u8, copy_path, 0);

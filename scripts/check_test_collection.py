@@ -191,11 +191,19 @@ def built_test_binaries():
 
 
 def pick_test_binaries():
-    """One binary per root, classified by listing prefix, largest first."""
+    """One binary per root, classified by listing prefix, largest first.
+
+    Zig names the test binary "test" on POSIX and "test.exe" on Windows;
+    the extension check plus os.X_OK (a no-op verdict on Windows) keeps
+    both in the pool instead of reporting every test missing there.
+    """
     candidates = [
         p
-        for p in (ROOT / ".zig-cache" / "o").glob("*/test")
-        if p.is_file() and os.access(p, os.X_OK)
+        for p in (ROOT / ".zig-cache" / "o").glob("*/test*")
+        if p.is_file()
+        and p.suffix in ("", ".exe")
+        and p.name in ("test", "test.exe")
+        and os.access(p, os.X_OK)
     ]
     candidates.sort(key=lambda p: p.stat().st_size, reverse=True)
     seen_sizes: set[int] = set()

@@ -261,8 +261,16 @@ fn configuredTempDir(dir: []const u8, buf: []u8) ?[]const u8 {
     }
     // POSIX requires TMPDIR to be absolute. A relative one resolves against the
     // process cwd, which under Wine is the game directory, so honouring it puts
-    // the image exactly where the fallback would.
-    if (!std.fs.path.isAbsolute(dir)) {
+    // the image exactly where the fallback would. On Windows, isAbsolute also
+    // accepts a rooted path ("/tmp"), which names the current drive's root and
+    // not a directory the operator named, so only drive-absolute and UNC
+    // forms count there.
+    const anchored = if (builtin.os.tag == .windows) blk: {
+        const kind = std.fs.path.getWin32PathType(u8, dir);
+        break :blk kind == .drive_absolute or kind == .unc_absolute;
+    } else
+        std.fs.path.isAbsolute(dir);
+    if (!anchored) {
         reportTempDir("TMPDIR", "is not an absolute path");
         return null;
     }
