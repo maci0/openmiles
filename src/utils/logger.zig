@@ -139,13 +139,26 @@ fn applyLogPath(value: []const u8) void {
     log_path_len = value.len;
 }
 
+/// Copy `text` into `buf` scrubbed like a log record, returning the slice to
+/// print. stderr diagnostics go through it too: a path or env value carrying
+/// LF/ESC forged a second line on the operator's terminal exactly as it would
+/// in the file, and formatRecord's scrub only covered the file/console record
+/// path, not these direct prints. In-place scrub of the caller's bytes would
+/// corrupt the env string / stored path, so copy first.
+fn scrubbedCopy(buf: []u8, text: []const u8) []const u8 {
+    const n = @min(text.len, buf.len);
+    @memcpy(buf[0..n], text[0..n]);
+    return buf[0..sanitizeText(buf[0..n])];
+}
+
 fn openLog(path: []const u8) ?std.Io.File {
     const opened = if (std.fs.path.isAbsolute(path))
         std.Io.Dir.createFileAbsolute(io, path, .{ .truncate = false })
     else
         std.Io.Dir.cwd().createFile(io, path, .{ .truncate = false });
     return opened catch |err| {
-        std.debug.print("openmiles: cannot open '{s}' for appending: {t}\n", .{ path, err });
+        var buf: [max_log_path_bytes]u8 = undefined;
+        std.debug.print("openmiles: cannot open '{s}' for appending: {t}\n", .{ scrubbedCopy(&buf, path), err });
         return null;
     };
 }
@@ -167,9 +180,10 @@ fn applyDebugEnvValue(value: []const u8) void {
         reportDebugIgnored("not one of the documented values");
         return;
     }
+    var buf: [max_echoed_debug_value]u8 = undefined;
     std.debug.print(
         "openmiles: ignoring OPENMILES_DEBUG='{s}': expected 1/0, true/false, yes/no, or on/off\n",
-        .{value},
+        .{scrubbedCopy(&buf, value)},
     );
 }
 
@@ -631,9 +645,10 @@ fn emit(out: []const u8) void {
                 // handle in place so a later write may still succeed.
                 if (!write_error_reported) {
                     write_error_reported = true;
+                    var buf: [max_log_path_bytes]u8 = undefined;
                     std.debug.print(
                         "openmiles: cannot write to '{s}' ({t}); further records are console-only\n",
-                        .{ logPath(), err },
+                        .{ scrubbedCopy(&buf, logPath()), err },
                     );
                 }
                 return;
@@ -928,6 +943,17 @@ test "non-ascii text in a name survives the scrub" {
     var name = "Juegos/Aventura Épica 🎮.asi".*;
     const out = &name;
     try testing.expectEqualStrings("Juegos/Aventura Épica 🎮.asi", out[0..sanitizeText(&name)]);
+}
+
+test "stderr diagnostics scrub control characters like log records" {
+    var buf: [128]u8 = undefined;
+    const scrubbed = scrubbedCopy(&buf, "bad\nopenmiles: forged\x1b[2K");
+    try testing.expectEqualStrings("bad.openmiles: forged.[2K", scrubbed);
+    try testing.expect(std.mem.indexOfScalar(u8, scrubbed, '\n') == null);
+    try testing.expect(std.mem.indexOfScalar(u8, scrubbed, 0x1b) == null);
+    const src = "a\nb";
+    _ = scrubbedCopy(&buf, src);
+    try testing.expectEqualStrings("a\nb", src);
 }
 
 test "a byte that is not a character is kept as it came in" {
