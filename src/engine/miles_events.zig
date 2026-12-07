@@ -208,6 +208,20 @@ fn lowerDupe(name: []const u8) ?[]u8 {
     };
 }
 
+/// Hard bounds on the four name registries below. Each entry is an owned
+/// copy of a name an event string or a game-supplied limits/variable call
+/// named, and none of them has a natural end: without a ceiling a crafted
+/// bank's cache_sounds/persist/set_limits steps (or a stream of distinct
+/// variable names) grow process memory by one copy per distinct name for
+/// the life of the process, the same unbounded growth max_tracked_instances
+/// stops for sound instances. The figures sit far above what a real bank
+/// declares (a bank's own sound count bounds its cache list), so a game
+/// never reaches one; they exist so file content cannot.
+pub const max_cached_sounds: usize = 65536;
+pub const max_persisted_count: usize = 65536;
+pub const max_label_limits: usize = 65536;
+pub const max_event_variables: usize = 65536;
+
 pub var g_cached: std.StringHashMapUnmanaged(void) = .empty;
 
 fn cacheAdd(name: []const u8) void {
@@ -216,6 +230,15 @@ fn cacheAdd(name: []const u8) void {
     probe.init(name);
     defer probe.deinit();
     if (g_cached.contains(probe.key)) return;
+    // The cache is a cache: past the cap, evict an arbitrary entry (hash
+    // order -- the map keeps no insertion order to evict oldest-first by)
+    // rather than refusing the newest name, so LoadedSoundCount stays at
+    // the cap and the sound just cached is the one reported loaded.
+    while (g_cached.count() >= max_cached_sounds) {
+        var it = g_cached.keyIterator();
+        const victim = it.next() orelse break;
+        if (g_cached.fetchRemove(victim.*)) |kv| root.global_allocator.free(kv.key);
+    }
     const key = lowerDupe(name) orelse return;
     g_cached.put(root.global_allocator, key, {}) catch |err| {
         root.log("MilesEvents: cannot cache name '{s}' ({any}); it is not cached\n", .{ name, err });
@@ -250,6 +273,13 @@ fn persistAdd(name: []const u8) void {
     // persisted and two entries named the same preset.
     for (g_persists.items) |n| {
         if (std.ascii.eqlIgnoreCase(n, name)) return;
+    }
+    // Refused, not evicted: MilesEnumeratePresetPersists walks this list by
+    // position, so dropping the head would renumber every entry after it
+    // under a walk already in progress.
+    if (g_persists.items.len >= max_persisted_count) {
+        root.log("MilesEvents: persist cap ({d}) reached; '{s}' is not recorded\n", .{ max_persisted_count, name });
+        return;
     }
     const dup = root.global_allocator.dupeSentinel(u8, name, 0) catch |err| {
         root.log("MilesEvents: cannot copy persist name '{s}' ({any}); the persist is not recorded\n", .{ name, err });
@@ -318,6 +348,11 @@ pub fn setLimits(limits_str: []const u8) u32 {
         defer probe.deinit();
         if (g_limits.getPtr(probe.key)) |slot| {
             slot.* = count;
+            continue;
+        }
+        if (g_limits.count() >= max_label_limits) {
+            root.log("MilesSetSoundLabelLimits: label cap ({d}) reached; the cap for label '{s}' is not applied\n", .{ max_label_limits, label });
+            dropped += 1;
             continue;
         }
         const key = lowerDupe(probe.key) orelse {
@@ -662,7 +697,14 @@ pub fn setVar(sys: *EventSystem, name: [*:0]const u8, is_float: bool, ival: i32,
         return;
     }
     // Not a name already in the table (the case-blind probe above would have
-    // found it), so the key is a copy the table owns.
+    // found it), so the key is a copy the table owns. A new name past the
+    // cap is refused the same way an allocation failure is; updating a
+    // variable already in the table (above) is unaffected.
+    if (sys.vars.count() >= max_event_variables) {
+        root.log("MilesEvents: variable cap ({d}) reached; '{s}' is not set\n", .{ max_event_variables, name });
+        root.setLastErrorFmt("MilesEvents: variable cap ({d}) reached; '{s}' is not set", .{ max_event_variables, name });
+        return;
+    }
     const key = lowerDupe(probe.key) orelse return;
     sys.vars.put(root.global_allocator, key, value) catch |err| {
         root.log("MilesEvents: cannot store variable '{s}' ({any}); the variable is not set\n", .{ name, err });
@@ -702,6 +744,58 @@ pub fn matchFilter(inst: *const SoundInstance, labels: ?[*:0]const u8, filter: u
     return status_ok and labelMatch(inst.labels, labels);
 }
 const testing = std.testing;
+
+test "event name registries stay bounded past their caps" {
+    defer cacheClear();
+    var buf: [24]u8 = undefined;
+    var i: usize = 0;
+    while (i < max_cached_sounds + 8) : (i += 1) {
+        cacheAdd(std.fmt.bufPrint(&buf, "capcache{d}", .{i}) catch unreachable);
+    }
+    try testing.expectEqual(max_cached_sounds, g_cached.count());
+    const newest = std.fmt.bufPrint(&buf, "capcache{d}", .{max_cached_sounds + 7}) catch unreachable;
+    var probe: NameKey = undefined;
+    probe.init(newest);
+    defer probe.deinit();
+    try testing.expect(g_cached.contains(probe.key));
+
+    defer persistClear();
+    i = 0;
+    while (i < max_persisted_count + 4) : (i += 1) {
+        persistAdd(std.fmt.bufPrint(&buf, "cappersist{d}", .{i}) catch unreachable);
+    }
+    try testing.expectEqual(max_persisted_count, g_persists.items.len);
+
+    defer limitsClear();
+    var text: std.ArrayListUnmanaged(u8) = .empty;
+    defer text.deinit(testing.allocator);
+    i = 0;
+    while (i < max_label_limits + 3) : (i += 1) {
+        const entry = try std.fmt.bufPrint(&buf, "caplim{d} 1:", .{i});
+        try text.appendSlice(testing.allocator, entry);
+    }
+    const dropped = setLimits(text.items);
+    try testing.expectEqual(@as(usize, 3), dropped);
+    try testing.expectEqual(max_label_limits, g_limits.count());
+}
+
+test "event variables stay bounded past their cap" {
+    const sys = try root.global_allocator.create(EventSystem);
+    sys.* = .{};
+    defer freeSystem(sys);
+    var buf: [25:0]u8 = @splat(0);
+    var i: usize = 0;
+    while (i < max_event_variables + 4) : (i += 1) {
+        _ = try std.fmt.bufPrint(&buf, "capvar{d}", .{i});
+        setVar(sys, &buf, false, 1, 0);
+    }
+    try testing.expectEqual(max_event_variables, sys.vars.count());
+    setVar(sys, "capvar0", false, 7, 0);
+    var probe: NameKey = undefined;
+    probe.init("capvar0");
+    defer probe.deinit();
+    try testing.expectEqual(@as(i32, 7), sys.vars.get(probe.key).?.i);
+}
 
 test "glob: a retry after '*' restarts on a character boundary" {
     // "*" then a lone continuation byte then "b" must not match "a<e-acute>b".
