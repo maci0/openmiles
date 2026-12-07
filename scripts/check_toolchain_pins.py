@@ -83,6 +83,7 @@ PINS = (
     "SHELLCHECK_SHA256",
     "UV_SHA256",
     "TOOLS_REQUIREMENTS_SHA256",
+    "REQUIREMENTS_SHA256",
     "OBJDUMP_VERSION",
     "PYTHON_VERSION",
     "ZIP_VERSION",
@@ -93,6 +94,12 @@ PINS = (
 # the digest of that file, so a pin edited without its Makefile digest -- or
 # the reverse -- is drift this gate names rather than an unverified install.
 TOOLS_REQUIREMENTS = ROOT / "scripts" / "requirements-tools.txt"
+
+# scripts/requirements.txt pins pefile the same way, and REQUIREMENTS_SHA256
+# is its digest: the parity sweep installs pefile by hand (no workflow does),
+# so no workflow reads this pin, but the pins gate holds the file to it and
+# check-parity-tools hashes the file against it before importing pefile.
+PEFILE_REQUIREMENTS = ROOT / "scripts" / "requirements.txt"
 
 # shellcheck is the one analyzer installed from a bare tarball rather than
 # through a package manager, so its version pin alone does not say which bytes
@@ -109,10 +116,18 @@ TOOLS_REQUIREMENTS = ROOT / "scripts" / "requirements-tools.txt"
 # differ from the tree's, and the drift is invisible in the way that matters
 # (CI installs the old tool, the old tool is happy with the old tree).
 DERIVED_PINS = (
-    (CI_YML, PINS[:-3] + PINS[-2:-1]),
-    (RELEASE_YML, PINS),
+    (
+        CI_YML,
+        tuple(
+            name
+            for name in PINS
+            if name not in ("OBJDUMP_VERSION", "ZIP_VERSION", "REQUIREMENTS_SHA256")
+        ),
+    ),
+    (RELEASE_YML, tuple(name for name in PINS if name != "REQUIREMENTS_SHA256")),
 )  # ci.yml reads neither OBJDUMP_VERSION nor ZIP_VERSION (it never packages
-# or smoke-tests the shipped PE); both read PYTHON_VERSION
+# or smoke-tests the shipped PE) nor REQUIREMENTS_SHA256 (no workflow installs
+# pefile; the parity sweep does, by hand); both read PYTHON_VERSION
 
 # Workflows that build the tree, so each has to take its zig from build.zig.zon
 # rather than repeating it.
@@ -500,6 +515,31 @@ def tools_requirements_problems(pins):
     return bad
 
 
+def pefile_requirements_problems(pins):
+    """Report a hash-pinned pefile file that disagrees with the Makefile.
+
+    REQUIREMENTS_SHA256 names the file's digest, so editing a pin or a hash
+    without the digest (or the digest without the file) is invisible to
+    every other gate: the SBOM gate regenerates from the edited file, so the
+    tampered inventory passes --check. The check-parity-tools hash check
+    catches the drift too, but only when someone runs the parity sweep; this
+    gate runs in `make lint`, so the drift fails where the tree is gated.
+    """
+    bad = []
+    if read(PEFILE_REQUIREMENTS) is None:
+        return ["PEFILE_REQUIREMENTS missing"]
+    want = pins.get("REQUIREMENTS_SHA256")
+    if want:
+        got = hashlib.sha256(PEFILE_REQUIREMENTS.read_bytes()).hexdigest()
+        if got != want:
+            print(
+                f"{PEFILE_REQUIREMENTS.relative_to(ROOT)} DRIFT     file digest {got} is not "
+                f"REQUIREMENTS_SHA256 {want} in the Makefile"
+            )
+            bad.append("REQUIREMENTS_SHA256")
+    return bad
+
+
 def tool_install_problems():
     """Report an install path that resolves a tool without its pinned file.
 
@@ -589,6 +629,7 @@ def main():
         problems.extend(shellcheck_verify_problems(path, text))
 
     problems.extend(tools_requirements_problems(pins))
+    problems.extend(pefile_requirements_problems(pins))
     problems.extend(tool_install_problems())
     problems.extend(c_flag_problems())
     problems.extend(readme_zig_problems(floor))

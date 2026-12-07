@@ -727,6 +727,32 @@
       ]
     },
     {
+      "type": "application",
+      "bom-ref": "pkg:generic/zig@0.17.1",
+      "name": "zig",
+      "version": "0.17.1",
+      "purl": "pkg:generic/zig@0.17.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://ziglang.org/download/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        }
+      ]
+    },
+    {
       "type": "library",
       "bom-ref": "pkg:github/actions/attest-build-provenance@2.4.0",
       "name": "attest-build-provenance",

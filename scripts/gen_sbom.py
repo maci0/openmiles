@@ -461,6 +461,35 @@ def project_version():
     return match.group(1)
 
 
+ZON_ZIG_VERSION_RE = re.compile(r'^\s*\.minimum_zig_version\s*=\s*"([^"]*)"', re.MULTILINE)
+
+
+def zig_component():
+    """One component for the pinned Zig toolchain, with no digest claimed.
+
+    Zig is fetched by goto-bus-stop/setup-zig, which resolves and downloads
+    the compiler tarball itself: no workflow hashes those bytes, so there is
+    no verified digest to record here, and inventing one from a local install
+    would put an unverified value in the inventory as if CI had checked it.
+    The version is the build.zig.zon pin every workflow reads, recorded so a
+    scanner sees the compiler surface; the absent hash is the honest part.
+    """
+    match = ZON_ZIG_VERSION_RE.search(ZON.read_text(encoding="utf-8"))
+    if not match:
+        sys.exit(f"error: no .minimum_zig_version in {ZON.relative_to(ROOT)}")
+    version = match.group(1)
+    return {
+        "type": "application",
+        "bom-ref": f"pkg:generic/zig@{version}",
+        "name": "zig",
+        "version": version,
+        "purl": f"pkg:generic/zig@{version}",
+        "licenses": [{"license": {"id": "MIT"}}],
+        "externalReferences": [{"type": "distribution", "url": "https://ziglang.org/download/"}],
+        "properties": [{"name": "openmiles:shipped-in-release", "value": "false"}],
+    }
+
+
 def document():
     """The CycloneDX document, in a fixed key order so the bytes are stable."""
     version = project_version()
@@ -487,6 +516,7 @@ def document():
         "components": vendored_components(recorded)
         + pip_components()
         + tarball_components()
+        + [zig_component()]
         + action_components(),
     }
 

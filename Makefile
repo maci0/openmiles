@@ -309,6 +309,14 @@ UV_SHA256 := 23bf5552d220e0842b65c862097b2ebaeba0064b74eda5e565e77fd25969d8c8
 # RUFF_VERSION/YAMLLINT_VERSION, from the regenerated file.
 TOOLS_REQUIREMENTS_SHA256 := 2bffa084949f512881f886eeb807f219ed179ffc08b72f3d5a681ca13a8f40da
 
+# The SHA-256 of scripts/requirements.txt, which pins pefile with every
+# artifact hash. The pins gate holds it to the file, and check-parity-tools
+# hashes the file against it before the parity sweep runs, so a pin edited
+# without its digests (or the reverse) fails before pefile is imported, not
+# after a tampered file has been installed unchecked. Bump it with the
+# pefile pin, from the regenerated file.
+REQUIREMENTS_SHA256 := 651dc7ddfe175a56227a85156a6667d980ab57b76b3ae33074957182bc153a70
+
 # The Zig pin lives in build.zig.zon and the ruff, yamllint, uv, shellcheck,
 # objdump, and zip pins here; ci.yml and release.yml read them from here
 # rather than repeating them, and check-pins fails a workflow that types one
@@ -385,6 +393,7 @@ check-host-tools:
 # failing later on an import.
 check-parity-tools:
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
+	@printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | sha256sum -c - >/dev/null || { echo "error: scripts/requirements.txt digest does not match REQUIREMENTS_SHA256; bump it with the pefile pin" >&2; exit 1; }
 	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'uv venv', 'source .venv/bin/activate', 'uv pip install --require-hashes -r scripts/requirements.txt'" >&2; exit 1; }
 
 # check-toolchain comes first because `zig fmt` is part of this gate: a stray
