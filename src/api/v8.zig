@@ -141,10 +141,13 @@ fn findChunk(img: []const u8, fourcc: *const [4]u8) ?ChunkRange {
         const csz = std.mem.readInt(u32, img[i + 4 ..][0..4], .little);
         const data = i + 8;
         if (data > img.len) break;
-        const avail = img.len - data;
-        const clen = @min(@as(usize, csz), avail);
-        if (std.mem.eql(u8, img[i..][0..4], fourcc)) return .{ .off = data, .len = clen };
-        i = data + clen + (clen & 1); // chunks are word-aligned
+        // A chunk claiming past the image truncates the walk, not just its
+        // own length: stepping by the clamped length lands inside its
+        // payload and can match a fourcc there. Same contract as
+        // wavSourceFormat in digital.zig and the chunk walks in midi.zig.
+        if (@as(usize, csz) > img.len - data) return null;
+        if (std.mem.eql(u8, img[i..][0..4], fourcc)) return .{ .off = data, .len = csz };
+        i = data + @as(usize, csz) + (csz & 1); // chunks are word-aligned
     }
     return null;
 }
@@ -161,17 +164,18 @@ fn cueLabel(img: []const u8, list: ChunkRange, id: u32) ?[*:0]const u8 {
         const csz = std.mem.readInt(u32, img[i + 4 ..][0..4], .little);
         const data = i + 8;
         if (data > end) break;
-        const clen = @min(@as(usize, csz), end - data);
-        if (std.mem.eql(u8, img[i..][0..4], "labl") and clen >= 4) {
+        // Truncated chunk: stop, do not step into its payload (findChunk).
+        if (@as(usize, csz) > end - data) break;
+        if (std.mem.eql(u8, img[i..][0..4], "labl") and csz >= 4) {
             const lid = std.mem.readInt(u32, img[data..][0..4], .little);
             if (lid == id) {
                 const str_start = data + 4;
                 // Require a NUL terminator within the chunk.
-                if (std.mem.indexOfScalar(u8, img[str_start .. data + clen], 0) != null)
+                if (std.mem.indexOfScalar(u8, img[str_start .. data + csz], 0) != null)
                     return @ptrCast(img.ptr + str_start);
             }
         }
-        i = data + clen + (clen & 1);
+        i = data + @as(usize, csz) + (csz & 1);
     }
     return null;
 }

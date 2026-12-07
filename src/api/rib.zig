@@ -465,6 +465,15 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
                     if (occupied >= name_attempts) {
                         log("AIL_open_ASI_provider: {d} temp names in '{s}' are all occupied; writing the image to the current directory\n", .{ occupied, tmp_dir.? });
                         in_tmp_dir = false;
+                        // Rebuild the path process-relative now: the fallback
+                        // create below consumes `path` as-is, and a stale temp
+                        // path would put the image back in the temp directory
+                        // that was just exhausted.
+                        path = std.fmt.bufPrintSentinel(&path_buf, ".{c}om_asi_{x:016}.dll", .{ std.fs.path.sep, id }, 0) catch |err| {
+                            log("AIL_open_ASI_provider: cannot format temp path: {any}\n", .{err});
+                            openmiles.setLastError("Failed to format temp path for ASI provider");
+                            return null;
+                        };
                         break;
                     }
                     id = freshTempImageId() catch |err| {
