@@ -468,7 +468,10 @@ check-setup:
 check-host-tools:
 	@command -v shellcheck >/dev/null 2>&1 || { echo "error: shellcheck $(SHELLCHECK_VERSION) not found on PATH; 'make lint' shellchecks scripts/*.sh and the workflow run blocks" >&2; exit 1; }
 	@v=`shellcheck --version | sed -n 's/^version: //p'`; [ "$$v" = "$(SHELLCHECK_VERSION)" ] || { echo "error: shellcheck $(SHELLCHECK_VERSION) required, found $$v; install the pinned shellcheck binary (versioned download in .github/workflows/ci.yml)" >&2; exit 1; }
+	@command -v ruff >/dev/null 2>&1 || { echo "error: ruff $(RUFF_VERSION) not found on PATH; 'make lint' lints scripts/*.py with it, run 'make setup-tools' (needs uv $(UV_VERSION))" >&2; exit 1; }
+	@v=`ruff --version | cut -d' ' -f2`; [ "$$v" = "$(RUFF_VERSION)" ] || { echo "error: ruff $(RUFF_VERSION) required, found $$v; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin on PATH" >&2; exit 1; }
 	@command -v yamllint >/dev/null 2>&1 || { echo "error: yamllint $(YAMLLINT_VERSION) not found on PATH; 'make lint' checks .github with it, run 'make setup-tools' (needs uv $(UV_VERSION))" >&2; exit 1; }
+	@v=`yamllint --version | cut -d' ' -f2`; [ "$$v" = "$(YAMLLINT_VERSION)" ] || { echo "error: yamllint $(YAMLLINT_VERSION) required, found $$v; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin on PATH" >&2; exit 1; }
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
 
 # The parity sweep alone needs a third-party package. `make lint` deliberately
@@ -561,7 +564,7 @@ help:
 	@echo "that need them run):"
 	@echo "  check-setup         name every missing or unpinned tool (zig, uv, Python, ruff, yamllint, shellcheck) in one run"
 	@echo "  check-toolchain     assert zig on PATH is the pinned build.zig.zon version"
-	@echo "  check-host-tools    assert pinned shellcheck, yamllint, and a Python 3 interpreter are installed"
+	@echo "  check-host-tools    assert pinned shellcheck, ruff, yamllint, and a Python 3 interpreter are installed"
 	@echo "  check-header        assert src/mss.h matches the export table and struct layouts per -Dmss-version"
 	@echo "  check-examples      compile every C snippet in README.md and docs/ against src/mss.h"
 	@echo "  check-versions      assert every -Dmss-version is parity-swept or declared unswept"

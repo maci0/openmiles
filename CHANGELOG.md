@@ -49,18 +49,33 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ### Fixed
 
-- Non-finite 3D doppler and rolloff factors are rejected instead of
-  propagating through the spatial gain.
-- Plugin filenames containing bidirectional control characters are
-  rejected, and the ADPCM mix is bounded.
-- SF2 sample extents are bounded before TinySoundFont render, so a
-  crafted soundfont cannot drive reads past its sample chunk.
-- SMF and WAV chunk walks stay aligned on malformed chunks.
-- 32-bit builds compile and plugin loading works on 32-bit targets.
+- 32-bit builds compile and plugin loading works on them (`src/utils/dynlib.zig`,
+  `src/engine/midi.zig`), where plugin enumeration previously failed.
+- Malformed SMF/WAV chunks no longer misalign chunk walks; SF2 sample
+  extents are bounded before tsf renders them, so a truncated or hostile
+  `.sf2` fails cleanly instead of reading past the sample data.
+- Plugin names carrying bidi control characters are rejected, the ADPCM
+  mix is bounded, and non-finite 3D doppler/rolloff factors are rejected
+  at the API boundary instead of propagating NaN/Inf into the mixer.
+- `make test`, `make test-shipped`, and `make sanitize` fail the run when
+  the conditional-skip notes cannot be printed, rather than reporting a
+  pass whose skips were never named.
+- Unsupported test architectures (aarch64, riscv64, 32-bit ARM) fail with
+  a named preflight error in `build.zig` instead of dozens of
+  `callconv(.winapi)` compile errors; library builds there are unaffected.
 - The test-skip probe names the 32-bit architectures (`riscv32`, `x86`,
   `arm`, `powerpc`, `sparc`) that `relative_reloc_type` names, so it no
   longer claims their relocation tests are skipped.
 - Threat-model `file:line` anchors re-anchored to current lines.
+
+### Changed
+
+- Single-use wrappers inlined and the filesystem retry deduplicated
+  (`src/root.zig`, `src/utils/fs_compat.zig`, `src/engine/event.zig`,
+  `src/engine/miles_events.zig`, `src/engine/digital.zig`). No behaviour
+  change intended.
+- Test assertions tightened and fixtures isolated so a test's result no
+  longer depends on state a sibling test left behind.
 
 ## [0.10.8] - 2026-12-07
 
