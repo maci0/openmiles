@@ -6,26 +6,49 @@ Zig collects a file's `test` blocks only when the file is reached by an
 src/engine_test_root.zig). A test added to a file nothing imports, or an
 import dropped from a root, leaves the test running nowhere while the
 suite stays green. This gate names that case directly: it reads every
-`test "name"` declared under src/, runs `zig build test`
-once, then each test binary, and compares the declared names with
-the names the binaries print.
+`test "name"` declared under src/, finds the two test binaries the
+current build graph produced, and compares the declared names with the
+fully-qualified names embedded in those binaries.
 
-The zig 0.17.1 test runner has no `--list`: run on a terminal it prints
-one `<i>/<n> <fully-qualified name>...OK` line per test on stderr, and
-`zig build test`'s server mode prints nothing per test (a cached run
-prints nothing at all). So this gate builds the two test binaries with
-`zig build test`, finds them in the local cache, and runs each one
-directly: the lines it prints are the collected names, read from the
-binaries themselves rather than from a cached run's summary. A binary
-that prints no per-test line (a server-mode cache hit has none on
-stdout) fails here rather than passing as an empty collection. Fully
-qualified names end with the declared string (`utils.wide.test.ascii
+The zig 0.17.1 test runner has no `--list`, and its server mode (what
+`zig build test` drives) prints nothing per test, hit or miss. The
+terminal listing this gate used to read by executing each binary is also
+what `zig build test` itself just ran, so re-executing the pair doubled
+the suite's run time in the gate sequence (`make check` ran the suite
+three times). The runner instead embeds every collected test's
+fully-qualified name as a NUL-terminated string
+(`utils.wide.test.ascii round trip`), and a name is in that set only
+when the test was collected into the binary: an unimported file's tests
+never reach it. Reading the strings collects no test again; executing
+them stays `zig build test`'s job. Measured against a terminal listing,
+every name the runner prints is in the embedded set, with no exception,
+so a declared test absent from both binaries ran nowhere. The embedded
+set also carries type-name fragments that merely contain a collected
+name (`...test.<name>.H.readWav` style), so an extra fragment is never
+a finding: only a declared test missing from every binary fails.
+
+Which binary is current is the other half. Zig names cached
+artifacts by content hash and a cache hit rewrites nothing, so the
+cache holds superseded builds' binaries beside the current pair, and
+the verbose trace names a run's artifact only on a miss, only for the
+root that recompiled, in nondeterministic order. Picking by size, as
+this gate did, misread two declared tests as missing in a long-lived
+cache: the largest binary was an older build predating them; picking
+by embedded marker fails the dropped-import case itself, because
+dropping the import removes the marker with it. So the gate builds
+the pair through the build-only `test-binaries` step, which installs
+each root's binary under zig-out/test-binaries/ on hit and miss
+alike: those two files are this build's own output, named by root,
+and no other cached binary is ever consulted. A binary embedding no
+test names at all fails here, never as an empty collection.
+
+Fully qualified names end with the declared string (`utils.wide.test.ascii
 round trip`); the declared name is matched as that suffix, so a rename
 that changes either side is reported.
 
 Usage: scripts/check_test_collection.py [test-binary ...]
-  With arguments, run those binaries instead of finding the built
-  ones; for diffing a captured pair without rebuilding.
+  With arguments, read the collection from those binaries instead of
+  finding the built ones; for diffing a captured pair without rebuilding.
   --no-run    compare against names read from stdin, one per line;
               for diffing a captured listing without running anything.
               Length and spelling are the caller's; a truncated capture
@@ -33,7 +56,7 @@ Usage: scripts/check_test_collection.py [test-binary ...]
               exists to report.
 
 Exit status: 0 every declared test ran, 1 a declared test ran nowhere
-or the run failed, 2 bad invocation.
+or the collection could not be read, 2 bad invocation.
 """
 
 import argparse
@@ -48,9 +71,11 @@ PROG = "check_test_collection.py"
 ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_TEST_BINARIES = 2  # test_root.zig + engine_test_root.zig
 TEST_DECL = re.compile(r'^\s*test\s+"([^"]*)"', re.MULTILINE)
-# Terminal-mode test runner, one line per test on stderr:
-#   12/559 utils.wide.test.ascii round trip...OK
-RAN_LINE = re.compile(r"^\d+/\d+ (.+?)\.\.\.", re.MULTILINE)
+# Fully-qualified test names embedded in a test binary: the runner prints
+# `<decl path>.test.<name>`, and the binary carries that string
+# NUL-terminated. The capture stops at the terminator, so a type fragment
+# appended to a name reads as part of that fragment, itself never a test.
+EMBEDDED_NAME = re.compile(rb"[A-Za-z0-9_]+\.test\.([^\x00-\x1f\x7f]{1,200}?)\x00")
 
 
 def zig_unescape(name):
@@ -79,31 +104,17 @@ def declared_tests():
     return names
 
 
-def collected_names(binaries):
-    """Fully-qualified names the given test binaries print when run."""
+def embedded_names(data):
+    """Declared-name suffixes embedded as collected names in one binary."""
+    # Decode failures are the rule, not the exception, in a captured
+    # fragment (binary bytes end mid-name); the set keeps only the
+    # decodable suffixes either way.
     names = set()
-    for binary in binaries:
-        # S603: a fixed argv list with no shell. The binary is this tree's
-        # own test executable from .zig-cache (or a path the caller named
-        # on the command line); nothing from file content reaches argv.
-        proc = subprocess.run(  # noqa: S603
-            [str(binary)],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=1800,
-            check=False,
-        )
-        found = RAN_LINE.findall(proc.stdout + proc.stderr)
-        if proc.returncode != 0 or not found:
-            print(
-                f"error: {binary} did not list tests (rc={proc.returncode}); "
-                "collection cannot be read from it",
-                file=sys.stderr,
-            )
-            print((proc.stdout + proc.stderr)[-4000:], file=sys.stderr)
-            sys.exit(1)
-        names.update(found)
+    for raw in EMBEDDED_NAME.findall(data):
+        try:
+            names.add(raw.decode("utf-8"))
+        except UnicodeDecodeError:  # noqa: PERF203
+            continue
     return names
 
 
@@ -138,23 +149,19 @@ def checked_zig():
     return zig
 
 
-def built_test_binaries(declared=None):
-    """Build via `zig build test`, then find the two test executables.
+def build_test_binaries():
+    """Build the pair through the build-only `test-binaries` step.
 
-    The build directory's cache names its artifacts by content hash, so
-    the binaries are the newest two `test` executables under
-    .zig-cache/o after a build that just ran (the other entry is the
-    previous build's pair). A cache-hit build rewrites nothing, so the
-    pair found is the pair this tree's current build graph produced,
-    which is the pair `zig build test` just ran.
+    That step installs each root's binary under zig-out/test-binaries/
+    without running either, on a cache hit as surely as on a miss, so
+    the two files are this build's own output named by root. No trace
+    parsing and no cache scanning: a stale artifact cannot stand in,
+    and a dropped import's missing marker cannot misroute the pick.
     """
     zig = checked_zig()
     # S603 - fixed argv list, no shell, running the zig resolved above.
-    # --verbose names both compile commands; each carries its root
-    # file (-Mroot=src/test_root.zig / src/engine_test_root.zig), which
-    # is the pair this build graph produced.
     proc = subprocess.run(  # noqa: S603
-        [zig, "build", "test", "--summary", "all", "--verbose"],
+        [zig, "build", "test-binaries", "--summary", "all"],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -164,82 +171,30 @@ def built_test_binaries(declared=None):
     if proc.returncode != 0:
         print(proc.stdout[-4000:], file=sys.stderr)
         print(proc.stderr[-4000:], file=sys.stderr)
-        print("error: zig build test failed; collection cannot be read", file=sys.stderr)
+        print("error: zig build test-binaries failed; collection cannot be read", file=sys.stderr)
         sys.exit(1)
-    # Zig names cached artifacts by content hash, and a cached build
-    # rewrites nothing: the pair this build ran sits at its old mtime
-    # beside filtered-run subsets and superseded builds. Neither
-    # newest-mtime nor largest-size identifies it (after filtered
-    # runs the newest pair is a 1-test subset plus a duplicate of
-    # the main binary, so the engine binary went unread and its 82
-    # tests reported MISSING).
-    # Classify by listing prefix instead: engine binaries list
-    # `engine.*` tests, main ones list `main_test.*`. The verbose
-    # trace above confirms both roots were in this build graph.
-    roots = re.findall(r"-Mroot=(src/(?:engine_)?test_root\.zig)", proc.stdout + proc.stderr)
-    if len(roots) < EXPECTED_TEST_BINARIES:
-        print("error: verbose trace named fewer than two test roots", file=sys.stderr)
-        sys.exit(1)
-    candidates = pick_test_binaries(declared if declared is not None else declared_tests())
-    if len(candidates) < EXPECTED_TEST_BINARIES:
-        print("error: fewer than two test binaries in .zig-cache/o", file=sys.stderr)
-        sys.exit(1)
-    return candidates[:EXPECTED_TEST_BINARIES]
 
 
-def pick_test_binaries(declared=None):
-    """One binary per root, classified by listing prefix, most tests embedded.
-
-    Zig names the test binary "test" on POSIX and "test.exe" on Windows;
-    the extension check plus os.X_OK (a no-op verdict on Windows) keeps
-    both in the pool instead of reporting every test missing there.
-    Within a root the candidate carrying the most declared test names
-    wins (see the stale-build note below); embedded ".test." count,
-    then size, break ties.
-    """
-    candidates = [
-        p
-        for p in (ROOT / ".zig-cache" / "o").glob("*/test*")
-        if p.is_file()
-        and p.suffix in ("", ".exe")
-        and p.name in ("test", "test.exe")
-        and os.access(p, os.X_OK)
-    ]
-    # Newest first. The build that just ran in built_test_binaries rewrites
-    # nothing on a cache hit, but a fresh compile lands in a new cache dir
-    # with the newest mtime; a superseded pair is older. Largest-first was
-    # tried here and picked an 85MB stale binary (ReleaseFast build) over
-    # the current 54MB Debug pair, reporting its newest tests MISSING.
-    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    # Classify without running: a test binary carries the fully-qualified
-    # names of its tests as strings (the runner prints them), so one byte
-    # search per candidate picks the pair. Running every cached candidate
-    # instead re-ran the suite once per superseded build in the cache --
-    # 85 distinct sizes here, each run seconds to ~11s -- which made this
-    # gate slower the longer the cache lived. Size must not decide alone:
-    # a stale sanitize build (85 MiB, 512 tests) outranked the current
-    # debug build (54 MiB, 513 tests) and reported the newest test
-    # MISSING on a warm cache, while a filtered subset embeds few names;
-    # within a root the candidate carrying the most declared names wins.
-    # Rank in one pass per candidate by exact declared-name membership,
-    # then embedded ".test." count, then size (newest first above wins
-    # any remaining tie). The picked pair is still executed by
-    # collected_names, so a binary whose embedded names print nothing
-    # fails there, not here.
-    needles = [n.encode() for n in sorted(declared or {})]
-    markers = (b"main_test.test.", b"engine.digital.test.")
-    best: dict[bytes, tuple[int, int, int, Path]] = {}
-    for p in candidates:
-        data = p.read_bytes()
-        hits = data.count(b".test.")
-        if not hits:
-            continue
-        score = sum(1 for n in needles if n in data) if needles else 0
-        rank = (score, hits, p.stat().st_size)
-        for marker in markers:
-            if marker in data and (marker not in best or rank > best[marker][:3]):
-                best[marker] = (*rank, p)
-    return [best[m][3] for m in markers if m in best]
+def pick_test_binaries():
+    """The two binaries `test-binaries` just installed, by root name."""
+    build_test_binaries()
+    directory = ROOT / "zig-out" / "test-binaries"
+    picked = []
+    for name in ("test_main", "test_engine"):
+        binary = directory / name
+        if not binary.is_file():
+            binary = directory / (name + ".exe")
+        if not binary.is_file() or not os.access(binary, os.X_OK):
+            print(
+                f"error: {binary} was not installed by test-binaries; collection cannot be read",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        picked.append(binary)
+    if len(picked) != EXPECTED_TEST_BINARIES:
+        print("error: fewer than two test binaries installed", file=sys.stderr)
+        sys.exit(1)
+    return picked
 
 
 def _version_scan(_argv: list[str]) -> int | None:
@@ -259,6 +214,21 @@ def _version_scan(_argv: list[str]) -> int | None:
     return None
 
 
+def collected_names(binaries):
+    """Declared-name suffixes embedded in the given test binaries."""
+    names = set()
+    for binary in binaries:
+        found = embedded_names(Path(binary).read_bytes())
+        if not found:
+            print(
+                f"error: {binary} embeds no test names; collection cannot be read from it",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        names.update(found)
+    return names
+
+
 def main(argv=None):
     _rc = _version_scan(sys.argv[1:] if argv is None else list(argv))
     if _rc is not None:
@@ -272,7 +242,7 @@ def main(argv=None):
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=__doc__,
         epilog="Exit status: 0 every declared test ran, 1 a declared test ran nowhere "
-        "or the run failed, 2 bad invocation.",
+        "or the collection could not be read, 2 bad invocation.",
     )
     parser.add_argument(
         "--version",
@@ -289,7 +259,7 @@ def main(argv=None):
         "binaries",
         nargs="*",
         metavar="test-binary",
-        help="test binaries to run instead of finding the built ones; "
+        help="test binaries to read instead of finding the built ones; "
         "for diffing a captured pair without rebuilding",
     )
     args = parser.parse_args(argv)
@@ -298,12 +268,13 @@ def main(argv=None):
     if args.no_run:
         collected = {line.strip() for line in sys.stdin if line.strip()}
     else:
-        binaries = [Path(a) for a in args.binaries] or built_test_binaries(declared)
+        binaries = [Path(a) for a in args.binaries] or pick_test_binaries()
         collected = collected_names(binaries)
 
     # Collected names are fully qualified; a declared name matches as the
     # `.test.<name>` suffix (or the whole name, for anonymous tests the
-    # runner names by their enclosing decl).
+    # runner names by their enclosing decl). Embedded names are already
+    # suffixes; only a stdin capture (full listing lines) needs the split.
     def suffixes(full: str) -> set[str]:
         # `...test.<declared>` -> the declared string; anything else is
         # itself (an anonymous test the runner names by its decl).
@@ -313,7 +284,10 @@ def main(argv=None):
     for full in collected:
         collected_declared.update(suffixes(full))
     missing = sorted(set(declared) - collected_declared)
-    extra = sorted(collected_declared - set(declared))
+    # Undeclared extras are reported only for captures: the embedded set
+    # carries type-name fragments containing a collected name, which are
+    # not tests nobody declared, so they never fail the gate.
+    extra = sorted(collected_declared - set(declared)) if args.no_run else []
     for name in missing:
         where = ", ".join(declared[name])
         print(f"MISSING {name!r} declared in {where}; no test binary ran it")

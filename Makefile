@@ -176,8 +176,10 @@ harnesses: check-toolchain
 # imports runs nowhere and a green run still says so. This gate compares
 # every `test "name"` a source declares with the names the two test
 # binaries printed, read from the binaries themselves, so a dropped import
-# fails here instead of at the next regression. It runs the suite, so it
-# is its own target rather than part of `make test`. See
+# fails here instead of at the next regression. It reads the names
+# embedded in the two test binaries rather than re-running the suite
+# `test` just ran, so it is its own target rather than part of `make test`
+# only because the comparison, not the execution, is what it adds. See
 # scripts/check_test_collection.py.
 check-tests-collected: check-interpreter
 	$(PYTHON) scripts/check_test_collection.py
@@ -507,7 +509,7 @@ help:
 	@echo "  check-workflow-shell  shellcheck every \`run:\` block in .github as bash"
 	@echo "  check-python        assert ruff on PATH is the pinned version, then lint and format-check"
 	@echo "  check-yaml          assert yamllint on PATH is the pinned version, then lint .github"
-	@echo "  check-tests-collected  assert every test a source declares ran in a test binary (runs the suite)"
+	@echo "  check-tests-collected  assert every test a source declares ran in a test binary"
 	@echo "  check-interpreter   assert the resolved Python is the pinned PYTHON_VERSION minor"
 	@echo "  check-parity-tools  assert pefile is importable (only make parity needs it)"
 	@echo "  check-pins          assert the zig, uv, ruff, yamllint, and shellcheck pins agree across the tree, no workflow repeats one, the C warning set matches c_flags, and the interpreter meets ruff.toml's floor"

@@ -295,9 +295,10 @@ jobs:
       - name: Collect every declared test
         if: matrix.os == 'ubuntu-24.04'
         # Tests are collected by import in two test roots; a file nothing
-        # imports runs nowhere while the suite stays green. The gate runs
-        # the suite again on this leg only (its own step, so a collection
-        # failure names itself rather than the test step above).
+        # imports runs nowhere while the suite stays green. The gate reads
+        # the names embedded in the two test binaries the steps above
+        # built (its own step, so a collection failure names itself rather
+        # than the test step above) instead of running the suite again.
         run: make check-tests-collected
 
       - name: Run Tests (C undefined-behaviour sanitizer)

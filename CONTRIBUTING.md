@@ -85,8 +85,8 @@ on is silent UB in the shipped DLL and a branch on the optimize mode runs
 differently there; this is the only gate that sees either. It takes longer
 to compile than `make test`, so it is its own step.
 
-`make check-tests-collected` runs the suite's two test binaries and compares
-the tests they print with every `test "name"` declared under `src/`: tests
+`make check-tests-collected` compares the test names embedded in the suite's
+two test binaries with every `test "name"` declared under `src/`: tests
 are collected by import (`_ = @import(...)` in `src/test_root.zig` and
 `src/engine_test_root.zig`), so a file nothing imports runs nowhere while
 the suite stays green. See `scripts/check_test_collection.py`.

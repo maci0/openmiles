@@ -616,6 +616,27 @@ pub fn build(b: *std.Build) void {
     const run_engine_tests = b.addRunArtifact(engine_tests);
     test_step.dependOn(&run_engine_tests.step);
 
+    // Build-only step: installs the two test binaries under
+    // zig-out/test-binaries/ without running them, so
+    // scripts/check_test_collection.py can read each root's collected
+    // names from the exact artifacts of the current tree. A cache hit
+    // still copies them there, unlike the verbose trace, which names
+    // no artifact at all on a hit; and no stale cached binary can be
+    // mistaken for a current one, because the copy is this build's own
+    // output. A -Dtest-filter narrows both binaries too, so the gate
+    // never pairs this step with a filter.
+    const install_test_binaries = b.step("test-binaries", "Build the two test binaries into zig-out/test-binaries/ without running them");
+    const install_mod_tests = b.addInstallArtifact(mod_tests, .{
+        .dest_dir = .{ .override = .{ .custom = "test-binaries" } },
+        .dest_sub_path = "test_main",
+    });
+    install_test_binaries.dependOn(&install_mod_tests.step);
+    const install_engine_tests = b.addInstallArtifact(engine_tests, .{
+        .dest_dir = .{ .override = .{ .custom = "test-binaries" } },
+        .dest_sub_path = "test_engine",
+    });
+    install_test_binaries.dependOn(&install_engine_tests.step);
+
     // C test executables. Compiled by the `harnesses` step below, never
     // installed by the default step: a plain `zig build` ships mss32 plus
     // mss.h only, so the ~90 MiB of harnesses (four C-linked copies of the
