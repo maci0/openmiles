@@ -126,8 +126,11 @@ fn restartLoopOnEnd(self: anytype) bool {
 fn loopFrameOfByte(self: anytype, bytes: u64, bpf: u32) u64 {
     if (@hasField(@TypeOf(self.*), "src_adpcm_block_align")) {
         if (self.src_adpcm_block_align > 0)
-            return bytes / self.src_adpcm_block_align * self.src_adpcm_frames_per_block;
+            return (bytes / self.src_adpcm_block_align) *| @as(u64, self.src_adpcm_frames_per_block);
     }
+    // bpf==0 (e.g. pcm_format bits<8 before load) would panic on division;
+    // the caller guards too, but keep this leaf total for direct users.
+    if (bpf == 0) return 0;
     return bytes / @as(u64, bpf);
 }
 
@@ -230,8 +233,11 @@ fn msPosition(self: anytype, rate_factor: f32) Sample.MsPosition {
             // `1000/rate` (in f32 the error is ~1e-9 ms/frame) drifts about
             // a millisecond per billion frames.
             if (effective > 0) {
-                pos.current = root.satI32(@as(f64, @floatFromInt(cursor)) * 1000.0 / effective);
-                pos.total = root.satI32(@as(f64, @floatFromInt(self.cached_length_frames)) * 1000.0 / effective);
+                // Round to nearest, not truncate: frame 7999 at 8000 Hz is
+                // 999.875 ms, and truncating reports 999 then seeking back
+                // lands 7 frames early. Matches seekBytePosition's rounding.
+                pos.current = root.satI32(@round(@as(f64, @floatFromInt(cursor)) * 1000.0 / effective));
+                pos.total = root.satI32(@round(@as(f64, @floatFromInt(self.cached_length_frames)) * 1000.0 / effective));
             }
         }
     }
@@ -247,7 +253,7 @@ fn seekMsPosition(self: anytype, ms: i32, rate_factor: f32) void {
     const native = @as(f64, @floatFromInt(decoder.outputSampleRate));
     const base: f64 = if (self.target_rate) |tr| @as(f64, tr) else native;
     const effective = base * @as(f64, rate_factor);
-    const frame = satU64(@as(f64, @floatFromInt(ms)) * effective / 1000.0);
+    const frame = satU64(@round(@as(f64, @floatFromInt(ms)) * effective / 1000.0));
     _ = ma.ma_sound_seek_to_pcm_frame(&self.sound, frame);
 }
 
@@ -2364,11 +2370,15 @@ pub const Sample = struct {
     pub fn bytesPerFrame(self: *const Sample) u32 {
         if (self.decoder) |d| {
             const bps = ma.ma_get_bytes_per_sample(d.outputFormat);
-            return bps * @max(1, @as(u32, @intCast(d.outputChannels)));
+            // bps==0 for an unknown/unsupported format: fall back to the
+            // 16-bit assumption below rather than reporting a 0-byte frame
+            // that divides by zero in every byte<->frame conversion.
+            if (bps > 0) return bps * @max(1, @as(u32, @intCast(d.outputChannels)));
         }
         // Fallback: use pcm_format if known, else assume 16-bit stereo
         if (self.pcm_format) |fmt| {
-            return @as(u32, fmt.channels) * (@as(u32, fmt.bits) / 8);
+            const bpf = @as(u32, fmt.channels) * (@as(u32, fmt.bits) / 8);
+            if (bpf > 0) return bpf;
         }
         return 4;
     }
@@ -2461,7 +2471,7 @@ pub const Sample3D = struct {
     pub fn bytesPerFrame(self: *const Sample3D) u32 {
         if (self.decoder) |d| {
             const bps = ma.ma_get_bytes_per_sample(d.outputFormat);
-            return bps * @max(1, @as(u32, @intCast(d.outputChannels)));
+            if (bps > 0) return bps * @max(1, @as(u32, @intCast(d.outputChannels)));
         }
         return 4;
     }

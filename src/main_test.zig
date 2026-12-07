@@ -5716,6 +5716,29 @@ test "Sample getMsPosition returns zeros when uninitialized" {
     try testing.expectEqual(@as(i32, 0), pos.current);
 }
 
+test "ms position rounds to nearest instead of truncating" {
+    const s = try loadedSample(testing.allocator, 32000, 1, 8000);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+    try testing.expectEqual(@as(i32, 2000), s.getMsPosition().total);
+    s.setMsPosition(1000);
+    try testing.expectEqual(@as(i32, 1000), s.getMsPosition().current);
+    s.setMsPosition(1);
+    try testing.expectEqual(@as(i32, 1), s.getMsPosition().current);
+}
+
+test "Sample bytesPerFrame never returns zero before load" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const sample = try openmiles.Sample.init(driver);
+    defer sample.deinit();
+    sample.setType(0, 0);
+    try testing.expect(sample.bytesPerFrame() > 0);
+    sample.setLoopBlock(0, 100);
+}
+
 test "Sample3D setPlaybackRate" {
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);

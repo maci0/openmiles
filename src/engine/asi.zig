@@ -67,6 +67,7 @@ fn openmiles_ASI_stream_process(stream: *ASI_stream, buffer: *anyopaque, len: i3
     const s: *ASI_Stream_Impl = @ptrCast(@alignCast(stream));
     var frames_read: u64 = 0;
     const bytes_per_frame = s.bytesPerFrame();
+    if (bytes_per_frame == 0) return 0;
     const frames_to_read = @as(u64, @intCast(len)) / bytes_per_frame;
     const result = ma.ma_decoder_read_pcm_frames(&s.decoder, buffer, frames_to_read, &frames_read);
     // A read error also leaves frames_read at 0, which the caller reads as the
@@ -76,13 +77,14 @@ fn openmiles_ASI_stream_process(stream: *ASI_stream, buffer: *anyopaque, len: i3
         log("openmiles.ASI_stream_process: ma_decoder_read_pcm_frames failed with {d} ({s})\n", .{ result, root.maResultDescription(result) });
         return 0;
     }
-    return @intCast(frames_read * bytes_per_frame);
+    return @intCast(@min(frames_read *| @as(u64, @intCast(bytes_per_frame)), std.math.maxInt(i32)));
 }
 
 fn openmiles_ASI_stream_seek(stream: *ASI_stream, pos: i32) callconv(.c) i32 {
     if (pos < 0) return 0;
     const s: *ASI_Stream_Impl = @ptrCast(@alignCast(stream));
     const bytes_per_frame = s.bytesPerFrame();
+    if (bytes_per_frame == 0) return 0;
     const frame = @as(u64, @intCast(pos)) / bytes_per_frame;
     // Reporting the requested offset on a failed seek told the caller the
     // stream had moved when it had not, so the next read decoded from the old
@@ -92,7 +94,7 @@ fn openmiles_ASI_stream_seek(stream: *ASI_stream, pos: i32) callconv(.c) i32 {
         log("openmiles.ASI_stream_seek: seek to frame {d} failed with {d} ({s})\n", .{ frame, result, root.maResultDescription(result) });
         return 0;
     }
-    return @intCast(frame * bytes_per_frame);
+    return @intCast(@min(frame *| @as(u64, @intCast(bytes_per_frame)), std.math.maxInt(i32)));
 }
 
 fn openmiles_ASI_stream_attribute(stream: *ASI_stream, name: [*:0]const u8) callconv(.c) i32 {
