@@ -193,11 +193,6 @@ fn cueCountOf(img: []const u8, cue: ChunkRange) u32 {
     return @min(declared, (cue.len - 4) / 24);
 }
 
-fn cueCount(img: []const u8) u32 {
-    const cue = findCueChunk(img) orelse return 0;
-    return cueCountOf(img, cue);
-}
-
 /// Cue point `n` of an already-located `cue` chunk holding `count` points.
 /// Passing both in keeps a per-marker scan from re-walking the chunk list and
 /// re-deriving the count for every index; both are invariant over the image.
@@ -217,7 +212,9 @@ pub fn AIL_WAV_marker_count(wav_image: ?*const anyopaque) callconv(.winapi) i32 
     const raw = wav_image orelse return 0;
     const p: [*]const u8 = @ptrCast(raw);
     const len = wavImageLen(p) orelse return 0;
-    return @intCast(@min(cueCount(p[0..len]), std.math.maxInt(i32)));
+    const img = p[0..len];
+    const cue = findCueChunk(img) orelse return 0;
+    return @intCast(@min(cueCountOf(img, cue), std.math.maxInt(i32)));
 }
 
 pub fn AIL_WAV_marker_by_index(wav_image: ?*const anyopaque, n: i32, name: ?*?[*:0]const u8) callconv(.winapi) i32 {
@@ -404,20 +401,18 @@ pub fn AIL_enumerate_sound_presets(bank: ?*anyopaque, next: ?*anyopaque, list: ?
     _ = list;
     return enumerateAssets(bank, next, name, .presets);
 }
-fn suffixIgnoreCase(s: []const u8, suf: []const u8) bool {
-    return s.len >= suf.len and std.ascii.eqlIgnoreCase(s[s.len - suf.len ..], suf);
-}
+
 // SDK (AIL_API_file_type_named, miscutil.cpp): special-case the Voxware/Speex
 // voice suffixes by filename, otherwise delegate to AIL_file_type(data, size).
 pub fn AIL_file_type_named(data: ?*anyopaque, filename: ?[*:0]const u8, size: u32) callconv(.winapi) i32 {
     if (filename) |fp| {
         const name = std.mem.span(fp);
-        if (suffixIgnoreCase(name, ".v12")) return @backingInt(openmiles.FileType.v12_voice);
-        if (suffixIgnoreCase(name, ".v24")) return @backingInt(openmiles.FileType.v24_voice);
-        if (suffixIgnoreCase(name, ".v29")) return @backingInt(openmiles.FileType.v29_voice);
-        if (suffixIgnoreCase(name, ".speex8")) return @backingInt(openmiles.FileType.s8_voice);
-        if (suffixIgnoreCase(name, ".speex16")) return @backingInt(openmiles.FileType.s16_voice);
-        if (suffixIgnoreCase(name, ".speex32")) return @backingInt(openmiles.FileType.s32_voice);
+        if (std.ascii.endsWithIgnoreCase(name, ".v12")) return @backingInt(openmiles.FileType.v12_voice);
+        if (std.ascii.endsWithIgnoreCase(name, ".v24")) return @backingInt(openmiles.FileType.v24_voice);
+        if (std.ascii.endsWithIgnoreCase(name, ".v29")) return @backingInt(openmiles.FileType.v29_voice);
+        if (std.ascii.endsWithIgnoreCase(name, ".speex8")) return @backingInt(openmiles.FileType.s8_voice);
+        if (std.ascii.endsWithIgnoreCase(name, ".speex16")) return @backingInt(openmiles.FileType.s16_voice);
+        if (std.ascii.endsWithIgnoreCase(name, ".speex32")) return @backingInt(openmiles.FileType.s32_voice);
     }
     const d = data orelse return @backingInt(openmiles.FileType.unknown);
     return openmiles.detectFileType(d, size);

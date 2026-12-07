@@ -45,10 +45,6 @@ const win = if (is_windows) struct {
     extern "kernel32" fn FindClose(hFindFile: HANDLE) callconv(.winapi) i32;
 } else struct {};
 
-fn isPathSeparator(ch: u8) bool {
-    return ch == '\\' or ch == '/';
-}
-
 /// The name as it is spelled on disk, component by component, or null when
 /// there is nothing to resolve it to: a non-Windows target, an empty or
 /// oversized name, a wildcard, or a component the directory walk cannot find.
@@ -65,28 +61,28 @@ pub fn maybeResolveCaseInsensitivePath(path: []const u8, out_buf: []u8) ?[]const
         out_buf[1] = ':';
         out_len = 2;
         i = 2;
-        if (i < path.len and isPathSeparator(path[i])) {
+        if (i < path.len and std.fs.path.PathType.windows.isSep(u8, path[i])) {
             if (out_buf.len < 3) return null;
             out_buf[2] = '\\';
             out_len = 3;
-            while (i < path.len and isPathSeparator(path[i])) : (i += 1) {}
+            while (i < path.len and std.fs.path.PathType.windows.isSep(u8, path[i])) : (i += 1) {}
         }
-    } else if (path.len > 0 and isPathSeparator(path[0])) {
+    } else if (path.len > 0 and std.fs.path.PathType.windows.isSep(u8, path[0])) {
         out_buf[0] = '\\';
         out_len = 1;
-        while (i < path.len and isPathSeparator(path[i])) : (i += 1) {}
+        while (i < path.len and std.fs.path.PathType.windows.isSep(u8, path[i])) : (i += 1) {}
     }
 
     while (i < path.len) {
-        while (i < path.len and isPathSeparator(path[i])) : (i += 1) {}
+        while (i < path.len and std.fs.path.PathType.windows.isSep(u8, path[i])) : (i += 1) {}
         if (i >= path.len) break;
 
         const start = i;
-        while (i < path.len and !isPathSeparator(path[i])) : (i += 1) {}
+        while (i < path.len and !std.fs.path.PathType.windows.isSep(u8, path[i])) : (i += 1) {}
         const component = path[start..i];
 
         var next_index = i;
-        while (next_index < path.len and isPathSeparator(path[next_index])) : (next_index += 1) {}
+        while (next_index < path.len and std.fs.path.PathType.windows.isSep(u8, path[next_index])) : (next_index += 1) {}
         const has_more = next_index < path.len;
 
         const actual_component: []const u8 = if (std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, ".."))

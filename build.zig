@@ -42,22 +42,27 @@ fn parseMssVersion(s: []const u8) ?u16 {
     return null;
 }
 
-/// The project version, read from build.zig.zon's `.version` at configure
-/// time. build.zig.zon is the one place the version is declared (see
-/// scripts/check_release_version.py); the harnesses under tests/ name it on
-/// --version through the build_options module and -DTEST_VERSION below,
-/// rather than restating a literal that drifts one release behind.
-/// Best-effort: a tree whose zon cannot be read reports an empty version
-/// instead of failing the configure step over a display string.
-fn projectVersion(b: *std.Build) []const u8 {
+/// A quoted build.zig.zon field read at configure time. Best-effort: a tree
+/// whose zon cannot be read reports an empty value instead of failing the
+/// configure step over a display string; the caller decides whether that is
+/// fatal (the pinned-Zig gate does, projectVersion does not).
+fn zonField(b: *std.Build, marker: []const u8) []const u8 {
     const io = b.graph.io;
     const zon = std.Io.Dir.cwd().readFileAlloc(io, "build.zig.zon", b.allocator, .limited(64 * 1024)) catch return "";
-    const marker = ".version";
     const at = std.mem.indexOf(u8, zon, marker) orelse return "";
     const rest = zon[at + marker.len ..];
     const open = std.mem.indexOfScalar(u8, rest, '"') orelse return "";
     const close = std.mem.indexOfScalarPos(u8, rest, open + 1, '"') orelse return "";
     return rest[open + 1 .. close];
+}
+
+/// The project version, read from build.zig.zon's `.version` at configure
+/// time. build.zig.zon is the one place the version is declared (see
+/// scripts/check_release_version.py); the harnesses under tests/ name it on
+/// --version through the build_options module and -DTEST_VERSION below,
+/// rather than restating a literal that drifts one release behind.
+fn projectVersion(b: *std.Build) []const u8 {
+    return zonField(b, ".version");
 }
 
 /// The pinned Zig version read from build.zig.zon's `.minimum_zig_version`,
@@ -66,17 +71,8 @@ fn projectVersion(b: *std.Build) []const u8 {
 /// enforces that field as a floor, so without this check a newer zig builds
 /// silently and output no gate compared against the references ships.
 /// `builtin.zig_version` is the compiler running this build script.
-/// Best-effort like projectVersion: an unreadable zon reports "" and the
-/// caller decides whether that is fatal (in build() it is).
 fn pinnedZigVersion(b: *std.Build) []const u8 {
-    const io = b.graph.io;
-    const zon = std.Io.Dir.cwd().readFileAlloc(io, "build.zig.zon", b.allocator, .limited(64 * 1024)) catch return "";
-    const marker = ".minimum_zig_version";
-    const at = std.mem.indexOf(u8, zon, marker) orelse return "";
-    const rest = zon[at + marker.len ..];
-    const open = std.mem.indexOfScalar(u8, rest, '"') orelse return "";
-    const close = std.mem.indexOfScalarPos(u8, rest, open + 1, '"') orelse return "";
-    return rest[open + 1 .. close];
+    return zonField(b, ".minimum_zig_version");
 }
 
 /// Format builtin.zig_version as `zig version` does.
