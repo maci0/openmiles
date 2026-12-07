@@ -1,3 +1,7 @@
+//! Digital-audio C ABI: driver/sample lifecycle, WAV/ADPCM helpers, and the
+//! legacy wave-synthesizer pair at the end of this file (those two build a
+//! MidiDriver, not a digital one).
+
 const std = @import("std");
 const openmiles = @import("openmiles");
 const log = openmiles.log;

@@ -15,7 +15,6 @@ comptime {
     _ = @import("engine/midi.zig");
     _ = @import("engine/miles_events.zig");
     _ = @import("engine/soundbank.zig");
-    _ = @import("api/miles.zig");
     _ = @import("utils/logger.zig");
     _ = @import("utils/wide.zig");
     _ = @import("utils/dynlib.zig");
