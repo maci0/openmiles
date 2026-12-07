@@ -41,14 +41,7 @@ pub fn fireSampleCallback(slot: *const std.atomic.Value(usize), sample: *anyopaq
     cb(sample);
 }
 
-/// Saturating float -> u64 (NaN/negative -> 0, overflow -> clamped). Guards the
-/// `@intFromFloat` panic when external callers pass negative/huge positions.
-/// Any float width: f64 callers keep 53-bit position precision.
-fn satU64(v: anytype) u64 {
-    if (!(v >= 0)) return 0; // false for NaN and negatives
-    if (v >= 1.8446744e19) return std.math.maxInt(u64);
-    return @intFromFloat(v);
-}
+const satU64 = root.satU64;
 
 /// Map a non-finite app-supplied float to 0. A NaN axis survives every
 /// comparison downstream as false and would keep a position or a Doppler
@@ -62,7 +55,7 @@ fn finiteOrZero(v: f32) f32 {
 /// a vector shorter than 1e-4 is left unchanged (avoids divide-by-zero).
 fn normalize3(v: *[3]f32) void {
     const len = @sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-    if (len > 0.0001) {
+    if (len > root.mss_epsilon) {
         v[0] /= len;
         v[1] /= len;
         v[2] /= len;
@@ -218,14 +211,16 @@ fn seekBytePosition(self: anytype, pos: u32) void {
 /// shows up as a jittery ms position and a broken seek round trip.
 fn msPosition(self: anytype, rate_factor: f32) Sample.MsPosition {
     var pos = Sample.MsPosition{ .total = 0, .current = 0 };
-    if (self.is_initialized and self.decoder != null) {
-        var cursor: u64 = 0;
-        _ = ma.ma_sound_get_cursor_in_pcm_frames(&self.sound, &cursor);
-        const native = @as(f32, @floatFromInt(self.decoder.?.outputSampleRate));
-        const effective = (self.target_rate orelse native) * rate_factor;
-        const ms_per_frame: f64 = if (effective > 0) 1000.0 / @as(f64, effective) else 0;
-        pos.current = root.satI32(@as(f64, @floatFromInt(cursor)) * ms_per_frame);
-        pos.total = root.satI32(@as(f64, @floatFromInt(self.cached_length_frames)) * ms_per_frame);
+    if (self.is_initialized) {
+        if (self.decoder) |decoder| {
+            var cursor: u64 = 0;
+            _ = ma.ma_sound_get_cursor_in_pcm_frames(&self.sound, &cursor);
+            const native = @as(f32, @floatFromInt(decoder.outputSampleRate));
+            const effective = (self.target_rate orelse native) * rate_factor;
+            const ms_per_frame: f64 = if (effective > 0) 1000.0 / @as(f64, effective) else 0;
+            pos.current = root.satI32(@as(f64, @floatFromInt(cursor)) * ms_per_frame);
+            pos.total = root.satI32(@as(f64, @floatFromInt(self.cached_length_frames)) * ms_per_frame);
+        }
     }
     return pos;
 }
@@ -234,8 +229,9 @@ fn msPosition(self: anytype, rate_factor: f32) Sample.MsPosition {
 /// maps <0/NaN to 0). f64 so a large ms value keeps whole-frame accuracy (f32
 /// spacing is already 256 at a one-day offset).
 fn seekMsPosition(self: anytype, ms: i32, rate_factor: f32) void {
-    if (!self.is_initialized or self.decoder == null) return;
-    const native = @as(f32, @floatFromInt(self.decoder.?.outputSampleRate));
+    if (!self.is_initialized) return;
+    const decoder = self.decoder orelse return;
+    const native = @as(f32, @floatFromInt(decoder.outputSampleRate));
     const effective = (self.target_rate orelse native) * rate_factor;
     const frame = satU64(@as(f64, @floatFromInt(ms)) * @as(f64, effective) / 1000.0);
     _ = ma.ma_sound_seek_to_pcm_frame(&self.sound, frame);
@@ -2063,7 +2059,7 @@ pub const Sample = struct {
     pub fn setVolumeLevels(self: *Sample, left: f32, right: f32) void {
         var save_pan: f32 = 0.5;
         var save_volume: f32 = 0;
-        if (left > 0.0001) {
+        if (left > root.mss_epsilon) {
             const rl = right / left;
             const ratio = std.math.pow(f32, rl, 10.0 / 3.0);
             if (std.math.isInf(ratio) and rl > 0) {
@@ -2073,10 +2069,10 @@ pub const Sample = struct {
                 save_volume = right;
             } else if (!std.math.isNan(ratio)) {
                 save_pan = ratio / (ratio + 1);
-                save_volume = if (save_pan < 0.0001) left else right * std.math.pow(f32, save_pan, -0.3);
+                save_volume = if (save_pan < root.mss_epsilon) left else right * std.math.pow(f32, save_pan, -0.3);
             }
             // NaN ratio (non-finite input levels): keep the neutral defaults.
-        } else if (right > 0.0001) {
+        } else if (right > root.mss_epsilon) {
             save_pan = 1.0;
             save_volume = right;
         }
@@ -2089,7 +2085,7 @@ pub const Sample = struct {
         const vol = if (std.math.isNan(peak)) 0.0 else std.math.clamp(peak, 0.0, 1.0);
         self.setVolume(@intFromFloat(vol * 127.0));
         const sum = left + right;
-        if (sum > 0.0001) {
+        if (sum > root.mss_epsilon) {
             // Two infinite levels sum to Inf and their ratio is NaN, which
             // clamp() would hand to setPan as the upper bound: garbage in, hard
             // right. Centre is the neutral answer setVolumePanF uses for the
@@ -2301,7 +2297,7 @@ pub const Sample = struct {
     pub fn bytesPerFrame(self: *const Sample) u32 {
         if (self.decoder) |d| {
             const bps = ma.ma_get_bytes_per_sample(d.outputFormat);
-            return bps * @as(u32, @intCast(d.outputChannels));
+            return bps * @max(1, @as(u32, @intCast(d.outputChannels)));
         }
         // Fallback: use pcm_format if known, else assume 16-bit stereo
         if (self.pcm_format) |fmt| {
@@ -2398,7 +2394,7 @@ pub const Sample3D = struct {
     pub fn bytesPerFrame(self: *const Sample3D) u32 {
         if (self.decoder) |d| {
             const bps = ma.ma_get_bytes_per_sample(d.outputFormat);
-            return bps * @as(u32, @intCast(d.outputChannels));
+            return bps * @max(1, @as(u32, @intCast(d.outputChannels)));
         }
         return 4;
     }
@@ -2783,7 +2779,7 @@ pub const Sample3D = struct {
     /// the `auto_update` flag, which an explicit update deliberately bypasses.
     pub fn updatePositionExplicit(self: *Sample3D, dt_ms: f32) void {
         // early-out when velocity is ~0, mirroring AIL_API_update_listener_3D_position.
-        const eps: f32 = 0.0001; // MSS_EPSILON
+        const eps: f32 = root.mss_epsilon;
         if (@abs(self.velocity_x) < eps and @abs(self.velocity_y) < eps and @abs(self.velocity_z) < eps) return;
         self.advancePosition(dt_ms);
     }

@@ -145,7 +145,7 @@ pub fn AIL_update_sample_3D_position(obj: ?*Sample, dt_ms: f32) callconv(.winapi
     const vx = s.s3d_vel[0];
     const vy = s.s3d_vel[1];
     const vz = s.s3d_vel[2];
-    const eps: f32 = 0.0001; // MSS_EPSILON
+    const eps: f32 = openmiles.mss_epsilon;
     if (@abs(vx) < eps and @abs(vy) < eps and @abs(vz) < eps) return;
     AIL_set_sample_3D_position(s, s.s3d_pos[0] + vx * dt_ms, s.s3d_pos[1] + vy * dt_ms, s.s3d_pos[2] + vz * dt_ms);
 }
@@ -338,7 +338,7 @@ pub fn AIL_update_listener_3D_position(dig_opt: ?*DigitalDriver, dt_ms: f32) cal
     // SDK m3d.cpp: listener velocity is per-millisecond, so position advances by
     // velocity * dt_ms (NOT dt/1000); early-out when velocity is ~0.
     const v = dig.getListenerVelocity();
-    const eps: f32 = 0.0001; // MSS_EPSILON
+    const eps: f32 = openmiles.mss_epsilon;
     if (@abs(v.x) < eps and @abs(v.y) < eps and @abs(v.z) < eps) return;
     const p = dig.getListenerPosition();
     dig.setListenerPosition(p.x + v.x * dt_ms, p.y + v.y * dt_ms, p.z + v.z * dt_ms);

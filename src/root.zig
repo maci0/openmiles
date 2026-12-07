@@ -36,6 +36,7 @@ pub const removeFirst = @import("utils/list.zig").removeFirst;
 pub const removeAt = @import("utils/list.zig").removeAt;
 pub const satI32 = @import("utils/saturate.zig").satI32;
 pub const satU32 = @import("utils/saturate.zig").satU32;
+pub const satU64 = @import("utils/saturate.zig").satU64;
 
 /// Target MSS version (major*10+minor, e.g. 66 = 6.6), selected via -Dmss-version.
 pub const mss_version: u16 = @import("build_options").mss_version;
@@ -155,6 +156,10 @@ pub const xmidiBareToSmf = xmidi.xmidiBareToSmf;
 // --- Constants and types ---
 
 pub const deg2rad = std.math.pi / 180.0;
+
+/// MSS_EPSILON, the level/velocity threshold the SDK tests against:
+/// a level at or below this is silent, a velocity inside it is at rest.
+pub const mss_epsilon: f32 = 0.0001;
 
 /// Clamp to the 0..1 range a gain or pan is specified in, with a non-finite
 /// input resolving to 0 rather than to the upper bound: std.math.clamp maps NaN

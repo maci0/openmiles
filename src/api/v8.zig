@@ -633,7 +633,7 @@ pub fn AIL_sample_buffer_count(s_opt: ?*Sample) callconv(.winapi) i32 {
 }
 pub fn AIL_sample_channel_count(s_opt: ?*Sample, mask: ?*u32) callconv(.winapi) i32 {
     const s = s_opt orelse return 0;
-    const ch: i32 = if (s.decoder) |d| @intCast(d.outputChannels) else if (s.pcm_format) |f| @intCast(f.channels) else 2;
+    const ch: i32 = @intCast(s.channelCount());
     // SDK returns S->channel_mask verbatim: ~0U ("default mapping") for standard
     // mono/stereo WAVs, an explicit mask only for WAVEFORMATEXTENSIBLE / set_info.
     if (mask) |m| m.* = s.channel_mask;
@@ -706,13 +706,13 @@ pub fn AIL_sample_stage_property_v7(a0: ?*anyopaque, a1: i32, a2: ?*anyopaque, a
 // The save_volume reconstruction shared by the f_left>0 and b_left>0 branches
 // of AIL_API_set_sample_51_volume_levels (wavefile.cpp).
 fn recon51Volume(save_pan: f32, save_fb_pan: f32, f_left: f32, f_right: f32, b_left: f32, b_right: f32) f32 {
-    if (save_pan > 0.0001) {
-        return if (save_fb_pan > 0.0001)
+    if (save_pan > openmiles.mss_epsilon) {
+        return if (save_fb_pan > openmiles.mss_epsilon)
             b_right * std.math.pow(f32, save_pan * save_fb_pan, -0.3)
         else
             f_right * std.math.pow(f32, save_pan, -0.3);
     } else {
-        return if (save_fb_pan > 0.0001)
+        return if (save_fb_pan > openmiles.mss_epsilon)
             b_left * std.math.pow(f32, save_fb_pan, -0.3)
         else
             f_left;
@@ -736,19 +736,19 @@ pub fn AIL_set_sample_51_volume_levels(s_opt: ?*Sample, f_left: f32, f_right: f3
     var save_pan: f32 = 0.5;
     var save_fb_pan: f32 = 0.5;
     var save_volume: f32 = 0;
-    if (f_left > 0.0001) {
+    if (f_left > openmiles.mss_epsilon) {
         save_pan = panFromRatio(std.math.pow(f32, f_right / f_left, 10.0 / 3.0));
         save_fb_pan = panFromRatio(std.math.pow(f32, b_left / f_left, 10.0 / 3.0));
         save_volume = recon51Volume(save_pan, save_fb_pan, f_left, f_right, b_left, b_right);
-    } else if (b_left > 0.0001) {
+    } else if (b_left > openmiles.mss_epsilon) {
         save_pan = panFromRatio(std.math.pow(f32, b_right / b_left, 10.0 / 3.0));
         save_fb_pan = 1.0 - panFromRatio(std.math.pow(f32, f_left / b_left, 10.0 / 3.0));
         save_volume = recon51Volume(save_pan, save_fb_pan, f_left, f_right, b_left, b_right);
-    } else if (f_right > 0.0001) {
+    } else if (f_right > openmiles.mss_epsilon) {
         save_fb_pan = panFromRatio(std.math.pow(f32, b_right / f_right, 10.0 / 3.0));
         save_pan = 1.0;
-        save_volume = if (save_fb_pan > 0.0001) b_right * std.math.pow(f32, save_fb_pan, -0.3) else f_right;
-    } else if (b_right > 0.0001) {
+        save_volume = if (save_fb_pan > openmiles.mss_epsilon) b_right * std.math.pow(f32, save_fb_pan, -0.3) else f_right;
+    } else if (b_right > openmiles.mss_epsilon) {
         save_pan = 1.0;
         save_fb_pan = 1.0;
         save_volume = b_right;
@@ -757,8 +757,8 @@ pub fn AIL_set_sample_51_volume_levels(s_opt: ?*Sample, f_left: f32, f_right: f3
         save_fb_pan = 0.5;
         save_volume = 0;
     }
-    const center_ratio: f32 = if (save_volume > 0.0001 and !std.math.isNan(center)) center / save_volume else 0;
-    const sub_ratio: f32 = if (save_volume > 0.0001 and !std.math.isNan(sub)) sub / save_volume else 0;
+    const center_ratio: f32 = if (save_volume > openmiles.mss_epsilon and !std.math.isNan(center)) center / save_volume else 0;
+    const sub_ratio: f32 = if (save_volume > openmiles.mss_epsilon and !std.math.isNan(sub)) sub / save_volume else 0;
 
     // Engine is stereo; drive output from the front L/R pair (this sets the
     // quantized save_*; we overwrite with the exact reconstruction below).
@@ -768,7 +768,7 @@ pub fn AIL_set_sample_51_volume_levels(s_opt: ?*Sample, f_left: f32, f_right: f3
     const peak: f32 = @max(f_left, f_right);
     s.setVolume(@intFromFloat((if (std.math.isNan(peak)) 0.0 else std.math.clamp(peak, 0.0, 1.0)) * 127.0));
     const sum = f_left + f_right;
-    if (sum > 0.0001) {
+    if (sum > openmiles.mss_epsilon) {
         // Two infinite levels sum to Inf and their ratio is NaN, which clamp()
         // would hand to setPan as the upper bound: garbage in, hard right.
         const balance = f_right / sum;

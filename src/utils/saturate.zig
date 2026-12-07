@@ -26,3 +26,12 @@ pub fn satU32(v: anytype) u32 {
     if (v >= 4294967295.0) return std.math.maxInt(u32);
     return @intFromFloat(v);
 }
+
+/// Saturating float -> u64 (NaN/negative -> 0, overflow -> clamped). Guards the
+/// `@intFromFloat` panic when external callers pass negative/huge positions.
+/// Any float width: f64 callers keep 53-bit position precision.
+pub fn satU64(v: anytype) u64 {
+    if (!(v >= 0)) return 0; // false for NaN and negatives
+    if (v >= 1.8446744e19) return std.math.maxInt(u64);
+    return @intFromFloat(v);
+}
