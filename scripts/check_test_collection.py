@@ -36,6 +36,7 @@ Exit status: 0 every declared test ran, 1 a declared test ran nowhere
 or the run failed, 2 bad invocation.
 """
 
+import argparse
 import os
 import re
 import shutil
@@ -44,6 +45,7 @@ import sys
 import time
 from pathlib import Path
 
+PROG = "check_test_collection.py"
 ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_TEST_BINARIES = 2  # test_root.zig + engine_test_root.zig
 TEST_DECL = re.compile(r'^\s*test\s+"([^"]*)"', re.MULTILINE)
@@ -170,23 +172,42 @@ def built_test_binaries():
     return candidates[:EXPECTED_TEST_BINARIES]
 
 
-def main(argv):
-    args = argv[1:]
-    if any(a in ("-h", "--help") for a in args):
-        print(__doc__.strip())
-        return 0
-    binary_args = [a for a in args if a != "--no-run"]
-    unknown = [a for a in binary_args if a.startswith("-")]
-    if unknown:
-        print(f"error: unknown argument: {unknown[0]}", file=sys.stderr)
-        print(__doc__.strip(), file=sys.stderr)
-        return 2
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog=PROG,
+        # The docstring is laid out as prose and a two-option usage block; the
+        # default formatter reflows both into run-on text, and would drop the
+        # module's own Usage lines behind argparse's generated ones.
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=__doc__,
+        epilog="Exit status: 0 every declared test ran, 1 a declared test ran nowhere "
+        "or the run failed, 2 bad invocation.",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"{PROG} {(ROOT / 'build.zig.zon').read_text(encoding='utf-8').split(chr(34))[1]}",
+    )
+    parser.add_argument(
+        "--no-run",
+        action="store_true",
+        help="compare against names read from stdin, one per line; "
+        "for diffing a captured listing without running anything",
+    )
+    parser.add_argument(
+        "binaries",
+        nargs="*",
+        metavar="test-binary",
+        help="test binaries to run instead of finding the built ones; "
+        "for diffing a captured pair without rebuilding",
+    )
+    args = parser.parse_args(argv)
 
     declared = declared_tests()
-    if "--no-run" in args:
+    if args.no_run:
         collected = {line.strip() for line in sys.stdin if line.strip()}
     else:
-        binaries = [Path(a) for a in binary_args] or built_test_binaries()
+        binaries = [Path(a) for a in args.binaries] or built_test_binaries()
         collected = collected_names(binaries)
 
     # Collected names are fully qualified; a declared name matches as the
@@ -215,4 +236,12 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv))
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        # The reader closed the pipe (`| head`): not a finding and not a
+        # traceback. 141 is 128 + SIGPIPE, the code a shell reports for a
+        # process killed that way; stdout is dropped so the interpreter's
+        # exit flush does not raise it again.
+        sys.stdout = None  # type: ignore[assignment]
+        sys.exit(141)

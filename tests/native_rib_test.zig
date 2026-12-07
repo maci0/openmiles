@@ -10,10 +10,11 @@
 //! that step re-runs).
 //!
 //! Invoked as a program (see tests/test_utils.h for the C harnesses): -h/--help
-//! prints the usage on stdout and exits 0, an unknown option or surplus
-//! argument prints it on stderr and exits 2, the run's report goes to stdout
-//! and diagnostics that stop the run go to stderr. Exit status: 0 the run
-//! completed, 1 a check failed, 2 bad invocation.
+//! prints the usage on stdout and exits 0, --version prints the version on
+//! stdout and exits 0, an unknown option or surplus argument prints the usage
+//! on stderr and exits 2, the run's report goes to stdout and diagnostics that
+//! stop the run go to stderr. Exit status: 0 the run completed, 1 a check
+//! failed, 2 bad invocation.
 
 const std = @import("std");
 const openmiles = @import("openmiles");
@@ -27,6 +28,7 @@ const usage_text =
     \\
     \\Options:
     \\  -h, --help  show this help
+    \\  --version   show this harness's version
     \\
     \\Exit status: 0 the run completed, 1 a check failed, 2 bad invocation.
     \\
@@ -55,6 +57,12 @@ pub fn main(init: std.process.Init) !u8 {
     for (args[1..]) |arg| {
         if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
             usage(std.Io.File.stdout());
+            return 0;
+        }
+        if (std.mem.eql(u8, arg, "--version")) {
+            // The project's version, as on tests/test_utils.h and the
+            // scripts/*.py gates: build.zig.zon carries it once.
+            printTo(std.Io.File.stdout(), "{s} 0.7.0\n", .{args[0]});
             return 0;
         }
         printTo(std.Io.File.stderr(), "error: unexpected argument: {s}\n", .{arg});

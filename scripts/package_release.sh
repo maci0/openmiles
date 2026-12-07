@@ -68,6 +68,7 @@ Archive contents:
 
 Options:
   -h, --help  show this help
+  --version   show this script's version
 
 Environment:
   SOURCE_DATE_EPOCH  mtime stamped on every archive entry, as a Unix epoch.
@@ -91,6 +92,12 @@ for arg in "$@"; do
   case "$arg" in
     -h | --help)
       usage
+      exit 0
+      ;;
+    --version)
+      # The project version, from build.zig.zon as on the scripts/*.py gates.
+      v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
+      printf '%s %s\n' "${0##*/}" "$v"
       exit 0
       ;;
     -?*)

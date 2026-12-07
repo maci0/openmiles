@@ -10,6 +10,7 @@ reimplementation must export the same names with the same `@N`.
 import argparse
 import re
 import sys
+from pathlib import Path
 
 try:
     import pefile
@@ -22,6 +23,7 @@ except ImportError:
 
 EXIT_OK = 0
 PROG = "check_exports.py"
+ROOT = Path(__file__).resolve().parent.parent
 # 1 covers both a parity difference and a check that could not run at all: an
 # unreadable DLL, or a file that is not a PE image. The invocation was fine in
 # both cases, which is what every sibling gate means by 1 and what keeps 2 for
@@ -94,6 +96,11 @@ def main(argv=None):
             "could not be read, 2 bad invocation."
         ),
     )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"{PROG} {(ROOT / 'build.zig.zon').read_text(encoding='utf-8').split(chr(34))[1]}",
+    )
     parser.add_argument("ours", metavar="OURS.dll", help="DLL we built")
     parser.add_argument("reference", metavar="REFERENCE.dll", help="real Miles DLL")
     parser.add_argument(
@@ -148,6 +155,13 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except BrokenPipeError:
+        # The reader closed the pipe (`| head`): not a finding and not a
+        # traceback. 141 is 128 + SIGPIPE, the code a shell reports for
+        # a process killed that way; stderr is left alone so nothing is
+        # written into a second closed pipe on the way out.
+        sys.stdout = None  # type: ignore[assignment]
+        sys.exit(141)
     except (OSError, ValueError) as exc:
         # A DLL named on the command line is missing or unparsable: the
         # invocation was fine, the check could not run. 1, the code the

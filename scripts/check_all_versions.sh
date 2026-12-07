@@ -42,6 +42,7 @@ canonical reference mss32.dll for that release.
 Options:
   --strict    fail on EXTRA (symbols we export that the reference lacks)
   -h, --help  show this help
+  --version   show this script's version
 
 Exit status: 0 every version matched, 1 a build/diff failed or a version had
 no reference DLL, 2 bad invocation.
@@ -57,6 +58,12 @@ for arg in "$@"; do
   case "$arg" in
     --strict) STRICT="--strict" ;;
     -h | --help) usage; exit 0 ;;
+    --version)
+      # The project version, from build.zig.zon as on the scripts/*.py gates.
+      v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
+      printf '%s %s\n' "${0##*/}" "$v"
+      exit 0
+      ;;
     *)
       printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2
       usage >&2

@@ -244,13 +244,19 @@ def tagged_problems(version: str, secs) -> list[str]:
 
 
 def main() -> int:
-    argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(
         prog=PROG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=__doc__,
         epilog="Exit status: 0 version, changelog, and SBOM agree, "
         "1 they do not, 2 bad invocation.",
-    ).parse_args()
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"{PROG} {(ROOT / 'build.zig.zon').read_text(encoding='utf-8').split(chr(34))[1]}",
+    )
+    parser.parse_args()
 
     problems = []
     version = declared_version()
@@ -277,6 +283,13 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except BrokenPipeError:
+        # The reader closed the pipe (`| head`): not a finding and not a
+        # traceback. 141 is 128 + SIGPIPE, the code a shell reports for
+        # a process killed that way; stderr is left alone so nothing is
+        # written into a second closed pipe on the way out.
+        sys.stdout = None  # type: ignore[assignment]
+        sys.exit(141)
     except (OSError, ValueError) as exc:
         print(f"{PROG}: {exc}", file=sys.stderr)
         sys.exit(1)

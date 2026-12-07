@@ -253,7 +253,7 @@ def readme_problems(build_versions, build_default, readme):
 
 
 def main():
-    argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(
         prog=PROG,
         # The docstring is laid out as prose and a column-aligned list of the
         # files that must agree; the default formatter reflows both into
@@ -262,7 +262,13 @@ def main():
         description=__doc__,
         epilog="Exit status: 0 every value is swept or declared unswept, 1 a value is not, "
         "2 bad invocation.",
-    ).parse_args()
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"{PROG} {(ROOT / 'build.zig.zon').read_text(encoding='utf-8').split(chr(34))[1]}",
+    )
+    parser.parse_args()
 
     build_versions = parse_build_versions(BUILD_ZIG.read_text(encoding="utf-8"))
     header_versions = parse_header_versions(CHECK_HEADER.read_text(encoding="utf-8"))
@@ -320,6 +326,13 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except BrokenPipeError:
+        # The reader closed the pipe (`| head`): not a finding and not a
+        # traceback. 141 is 128 + SIGPIPE, the code a shell reports for
+        # a process killed that way; stderr is left alone so nothing is
+        # written into a second closed pipe on the way out.
+        sys.stdout = None  # type: ignore[assignment]
+        sys.exit(141)
     except (OSError, ValueError) as exc:
         # A file this gate reads is missing or unparsable: the invocation was
         # fine, the check could not run. 1, the code the sibling gates use for

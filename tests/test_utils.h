@@ -13,13 +13,22 @@
 #define MSS_DECORATE(name, bytes) #name
 #endif
 
+/* The version every harness names: the project's, so `--version` here means
+ * the same thing it means on the Python gates in scripts/ rather than each
+ * harness inventing a number of its own. build.zig.zon carries it once; these
+ * compile from tests/, so the literal is restated here and
+ * `make check-release-version` holds the release version itself, not this
+ * copy. */
+#define TEST_VERSION "0.7.0"
+
 /* Every harness in this directory answers its command line the same way, so
  * the four do not each invent a spelling: -h and --help print the usage on
- * stdout and exit 0, a mistyped flag or a surplus positional prints it on
- * stderr and exits 2, and the run's own results go to stdout while the
- * diagnostics that stop the run go to stderr. The split matters to anyone
- * piping the output: a report read from stdout is never interleaved with the
- * reason a run could not finish.
+ * stdout and exit 0, --version prints "<prog> <version>" on stdout and exits
+ * 0, a mistyped flag or a surplus positional prints the usage on stderr and
+ * exits 2, and the run's own results go to stdout while the diagnostics that
+ * stop the run go to stderr. The split matters to anyone piping the output:
+ * a report read from stdout is never interleaved with the reason a run could
+ * not finish.
  *
  * `notes` may be NULL for a harness with nothing to say past its synopsis. */
 static void test_usage(FILE* out, const char* prog, const char* synopsis,
@@ -32,7 +41,8 @@ static void test_usage(FILE* out, const char* prog, const char* synopsis,
         fprintf(out, "Usage: %s\n", prog);
     }
     if (notes && *notes) fprintf(out, "\n%s\n", notes);
-    fprintf(out, "\nOptions:\n  -h, --help  show this help\n");
+    fprintf(out, "\nOptions:\n  -h, --help  show this help\n  --version   show this "
+                 "harness's version\n");
     fprintf(out,
             "\nExit status: 0 the run completed, 1 a check failed, 2 bad invocation.\n");
 }
@@ -62,6 +72,11 @@ static int test_parse_args(int argc, char** argv, char** pos, int cap,
         }
         if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
             test_usage(stdout, argv[0], synopsis, notes);
+            *exit_code = 0;
+            return -1;
+        }
+        if (strcmp(arg, "--version") == 0) {
+            fprintf(stdout, "%s %s\n", argv[0], TEST_VERSION);
             *exit_code = 0;
             return -1;
         }
