@@ -46,9 +46,15 @@ int play_test_main(int argc, char** argv) {
 
     printf("--- OpenMiles Full API Suite ---\n");
 
+#ifdef _WIN32
+    const char* wav_file = pos[0] ? pos[0] : "test_media\\test.wav";
+    const char* mid_file = pos[1] ? pos[1] : "test_media\\test.mid";
+    const char* sf2_file = pos[2] ? pos[2] : "test_media\\test.sf2";
+#else
     const char* wav_file = pos[0] ? pos[0] : "test_media/test.wav";
     const char* mid_file = pos[1] ? pos[1] : "test_media/test.mid";
     const char* sf2_file = pos[2] ? pos[2] : "test_media/test.sf2";
+#endif
 
     HMODULE mss = LoadLibrary("mss32.dll");
     if (!mss) {

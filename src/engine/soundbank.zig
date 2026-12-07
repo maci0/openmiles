@@ -94,7 +94,7 @@ fn registryAdd(bank: *Bank) ?*Bank {
 /// caller holds the registry lock.
 fn registryFindLocked(source_path: []const u8) ?*Bank {
     for (g_registry.items) |b| {
-        if (std.mem.eql(u8, b.source_path, source_path)) return b;
+        if (fs_compat.pathEql(b.source_path, source_path)) return b;
     }
     return null;
 }

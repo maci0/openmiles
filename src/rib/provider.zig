@@ -402,12 +402,13 @@ pub const Provider = struct {
     }
 
     /// True when `path` names a module this provider was already loaded from.
-    /// The comparison is exact, so callers pass the resolved form (see
-    /// fs_compat.maybeResolveCaseInsensitivePath) and a differently cased name
-    /// on Windows is the same plugin.
+    /// Callers pass the resolved form (see
+    /// fs_compat.maybeResolveCaseInsensitivePath); the compare itself also
+    /// folds separator and case on Windows, so a path the resolver could not
+    /// stat still matches the module it names there.
     pub fn matchesSourcePath(self: *const Provider, path: []const u8) bool {
         const sp = self.source_path orelse return false;
-        return std.mem.eql(u8, sp, path);
+        return fs_compat.pathEql(sp, path);
     }
 
     /// Publish this provider as the one for the image `key` names, or hand

@@ -135,6 +135,27 @@ pub fn maybeResolveCaseInsensitivePath(path: []const u8, out_buf: []u8) ?[]const
     return out_buf[0..out_len];
 }
 
+/// Whether two paths a caller recorded name the same file on this host.
+/// Windows accepts both separators and folds case, so `Plugins\Mock.asi`,
+/// `plugins/mock.asi` and `C:\Games\mock.asi` vs `c:/games/MOCK.ASI` are one
+/// file there. The case resolver above only rewrites a path it can stat
+/// component by component: a path through a directory that does not resolve
+/// keeps the caller's spelling, and an exact compare then treats one module
+/// as two. Compare separator- and case-insensitively on Windows for that
+/// fallback; elsewhere a path is its bytes, so `A.asi` and `a.asi` differ.
+pub fn pathEql(a: []const u8, b: []const u8) bool {
+    if (!is_windows) return std.mem.eql(u8, a, b);
+    if (a.len != b.len) return false;
+    for (a, b) |ca, cb| {
+        if (ca == '/' or ca == '\\') {
+            if (cb != '/' and cb != '\\') return false;
+        } else if (std.ascii.toLower(ca) != std.ascii.toLower(cb)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 fn logResolvedPath(original: []const u8, resolved: []const u8) void {
     if (!std.mem.eql(u8, original, resolved)) {
         log("fs_compat: resolved '{s}' -> '{s}'\n", .{ original, resolved });
@@ -376,4 +397,15 @@ test "readLength and writeLength clamp to len and honor per-path hooks" {
     fault = &.{ .truncate_read = null, .truncate_write = null };
     try testing.expectEqual(@as(usize, 5), readLength("any", 5));
     try testing.expectEqual(@as(usize, 5), writeLength("any", 5));
+}
+
+test "pathEql folds separator and case on Windows only" {
+    try testing.expect(pathEql("zig-out/bin/mock.asi", "zig-out/bin/mock.asi"));
+    if (is_windows) {
+        try testing.expect(pathEql("Plugins\\Mock.ASI", "plugins/mock.asi"));
+        try testing.expect(pathEql("C:\\Games\\mock.asi", "c:/games/MOCK.ASI"));
+        try testing.expect(!pathEql("plugins\\mock.asi", "plugins\\other.asi"));
+    } else {
+        try testing.expect(!pathEql("Plugins/Mock.asi", "plugins/mock.asi"));
+    }
 }

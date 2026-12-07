@@ -29,6 +29,13 @@ const std = @import("std");
 const testing = std.testing;
 const openmiles = @import("openmiles");
 
+/// The mock plugin the build installs for the plugin-loading tests, spelled
+/// with the host separator so the same tests resolve on Windows, where a
+/// `/` literal and the `\`-joined path a scan builds are different strings
+/// for one file.
+const mock_plugin_dir = "zig-out" ++ [_]u8{std.fs.path.sep} ++ "bin" ++ [_]u8{std.fs.path.sep} ++ "plugins";
+const mock_plugin_path = mock_plugin_dir ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
+
 // Fixture: a Sample on a 44100 Hz stereo driver, preloaded with pcm_len zero
 // bytes as a mono/stereo 16-bit WAV. The caller owns the driver (s.driver)
 // and the sample; deinit the driver after the sample.
@@ -2236,7 +2243,7 @@ test "loading the same plugin path twice is recognised as one provider" {
     // `zig build test` the fixture is always present; a missing one is broken
     // wiring, not an absent optional input, and must not report a green run
     // with the whole dlopen path untested.
-    const img_path = "zig-out/bin/plugins/mock.asi";
+    const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
 
     const p = try openmiles.Provider.load(testing.allocator, img_path);
@@ -2246,7 +2253,7 @@ test "loading the same plugin path twice is recognised as one provider" {
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const resolved = openmiles.fs_compat.maybeResolveCaseInsensitivePath(img_path, &path_buf) orelse img_path;
     try testing.expect(openmiles.isPluginAlreadyLoaded(&loaded, resolved));
-    try testing.expect(!openmiles.isPluginAlreadyLoaded(&loaded, "zig-out/bin/plugins/other.asi"));
+    try testing.expect(!openmiles.isPluginAlreadyLoaded(&loaded, mock_plugin_dir ++ [_]u8{std.fs.path.sep} ++ "other.asi"));
     // A provider that was never loaded from a file matches nothing.
     const bare = try openmiles.Provider.init(testing.allocator);
     defer bare.deinit();
@@ -2403,11 +2410,11 @@ test "setRedistDirectory with the same path does not rescan it" {
     openmiles.setLastDigitalDriver(null);
     const driver = openmiles.openDigitalDriver(44100, 16, 2) orelse return error.NoDriver;
 
-    openmiles.setRedistDirectory("zig-out/bin/plugins");
+    openmiles.setRedistDirectory(mock_plugin_dir);
     const after_first = driver.providers.items.len;
-    openmiles.setRedistDirectory("zig-out/bin/plugins");
+    openmiles.setRedistDirectory(mock_plugin_dir);
     try testing.expectEqual(after_first, driver.providers.items.len);
-    try testing.expectEqualStrings("zig-out/bin/plugins", openmiles.getRedistDirectory());
+    try testing.expectEqualStrings(mock_plugin_dir, openmiles.getRedistDirectory());
 }
 
 test "a redist directory startup already scanned loads no second copy" {
@@ -2415,7 +2422,7 @@ test "a redist directory startup already scanned loads no second copy" {
     // and a game's AIL_set_redist_directory then names that same directory. The
     // driver must not dlopen a second copy of a module the process already
     // holds: both copies stay loaded until AIL_shutdown.
-    std.Io.Dir.cwd().access(openmiles.io, "zig-out/bin/plugins/mock.asi", .{}) catch return error.MissingMockPlugin;
+    std.Io.Dir.cwd().access(openmiles.io, mock_plugin_path, .{}) catch return error.MissingMockPlugin;
     defer {
         if (openmiles.lastDigitalDriver()) |d| openmiles.closeDigitalDriver(d);
         openmiles.setRedistDirectory("");
@@ -2423,12 +2430,12 @@ test "a redist directory startup already scanned loads no second copy" {
     openmiles.setLastDigitalDriver(null);
     const driver = openmiles.openDigitalDriver(44100, 16, 2) orelse return error.NoDriver;
 
-    _ = openmiles.loadApplicationProviders("zig-out/bin/plugins");
+    _ = openmiles.loadApplicationProviders(mock_plugin_dir);
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const resolved = openmiles.fs_compat.maybeResolveCaseInsensitivePath("zig-out/bin/plugins/mock.asi", &path_buf) orelse "zig-out/bin/plugins/mock.asi";
+    const resolved = openmiles.fs_compat.maybeResolveCaseInsensitivePath(mock_plugin_path, &path_buf) orelse mock_plugin_path;
     try testing.expect(openmiles.isPluginLoadedAnywhere(&.{}, resolved));
     const after_scan = driver.providers.items.len;
-    openmiles.setRedistDirectory("zig-out/bin/plugins");
+    openmiles.setRedistDirectory(mock_plugin_dir);
     try testing.expectEqual(after_scan, driver.providers.items.len);
 }
 
@@ -2441,7 +2448,7 @@ test "an application scan of a directory the driver already scanned loads no sec
     // the process already holds, and both copies stay loaded until
     // AIL_shutdown. The module is copied under a path of its own so the
     // identity under test is one no other test in this process registered.
-    const img_path = "zig-out/bin/plugins/mock.asi";
+    const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
     const cwd = std.Io.Dir.cwd();
     const dir_name = "om_app_scan_dedup_test";
@@ -2482,7 +2489,7 @@ test "adopting a module already in the plugin list unloads the second copy" {
     // The fixture is installed by `zig build` and the test step depends on that
     // install, so a missing file is broken wiring; returning quietly here would
     // report a green run with adoptPlugin untested.
-    const img_path = "zig-out/bin/plugins/mock.asi";
+    const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
     // A copy under a path of its own, so the identity under test is one no
     // other test in this process has registered. The copy needs a directory
@@ -2517,7 +2524,7 @@ test "RIB plugin loading registers the mock provider's interface end to end" {
     // `zig build` into zig-out/bin/plugins/mock.asi, and build.zig makes the
     // test step depend on that install, so a missing file is broken wiring. A
     // quiet return here would report a green run with the dlopen path untested.
-    const img_path = "zig-out/bin/plugins/mock.asi";
+    const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
 
     const p = try openmiles.Provider.load(testing.allocator, img_path);
@@ -2542,7 +2549,7 @@ test "a freed provider handle is not handed out again" {
     // leaving it in the application list made the next enumeration (and
     // RIB_provider_library_handle) return a handle into freed memory.
     const api_rib = @import("api/rib.zig");
-    const img_path = "zig-out/bin/plugins/mock.asi";
+    const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
     // A copy under a path of its own, so this provider is one no other test in
     // the binary registered; adopting the shared one is refused as a duplicate.
@@ -2576,7 +2583,7 @@ test "a freed driver-listed provider handle is not handed out again" {
     // time. The free must unlink from the driver's list as it does from the
     // application list.
     const api_rib = @import("api/rib.zig");
-    const img_path = "zig-out/bin/plugins/mock.asi";
+    const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
     const dir_name = "om_free_driver_handle_test";
     const cwd = std.Io.Dir.cwd();
@@ -2608,7 +2615,7 @@ test "a freed provider handle is unlinked from a non-last driver's list" {
     // its deinit freed the module a second time, and a rescan was answered
     // with freed memory. The free must unlink from every live driver's list.
     const api_rib = @import("api/rib.zig");
-    const img_path = "zig-out/bin/plugins/mock.asi";
+    const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
     const dir_name = "om_free_nonlast_driver_test";
     const cwd = std.Io.Dir.cwd();
@@ -11151,7 +11158,7 @@ test "a repeat direct load answers with the loaded module and one free keeps it"
     // one answer must not unload the module the other answer still names.
     // The module is copied under a path of its own, so the identity under
     // test is one no other test in this process registered.
-    const img_path = "zig-out/bin/plugins/mock.asi";
+    const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
     const dir_name = "om_direct_load_test";
     const cwd = std.Io.Dir.cwd();
