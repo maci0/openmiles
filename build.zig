@@ -840,6 +840,10 @@ pub fn build(b: *std.Build) void {
         .file = b.path("tests/mock_asi.c"),
         .flags = harnessCFlagsFor(build_optimize),
     });
+    // Full RELRO, stated as on `lib` above: this is the one installed
+    // library that relied on the optimize-mode linker default instead,
+    // so a default change ships it partial-RELRO with no build to name it.
+    mock_asi.link_z_relro = true;
     // Install as mock.asi (renamed via dest_sub_path): plugin discovery only
     // considers *.asi/*.m3d/*.flt names (isPluginExtension), so the platform
     // default output name (libmock.so / mock.dll) would never even be probed.

@@ -30,6 +30,21 @@ else:  # pragma: no cover - the scripts always live inside the repository
     sys.exit(1)
 
 
+def prefix_map_flags(*paths: Path) -> list[str]:
+    """Clang flags mapping each given absolute path to `.` in debug info.
+
+    A `zig cc -c` compile records the source and include paths it was handed
+    in the object's DWARF (comp_dir and the file table), so the same TU
+    compiled from two checkout paths -- or with its temporary unit under a
+    different `$TMPDIR` -- produces different objects. Mapping the tree root
+    and the scratch directory out makes those objects path-independent, the
+    `-ffile-prefix-map` half of reproducible-builds.org practice; the shipped
+    binaries get the same guarantee from `.strip`, this keeps the gate
+    objects comparable too.
+    """
+    return [f"-ffile-prefix-map={path.resolve()}=." for path in paths]
+
+
 def version_scan(prog: str, root: Path, argv: list[str]) -> int | None:
     """Answer a sole --version (exit 0), reject a stray one (exit 2), else None.
 

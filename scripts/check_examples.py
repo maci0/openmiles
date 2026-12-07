@@ -28,7 +28,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from gate_common import ROOT, version_scan
+from gate_common import ROOT, prefix_map_flags, version_scan
 
 PROG = "check_examples.py"
 
@@ -192,6 +192,10 @@ def main():
                         zig,
                         "cc",
                         *CFLAGS,
+                        # Path-independent object, as in check_header.py:
+                        # the DWARF would otherwise name this checkout and
+                        # the temp dir holding the snippet.
+                        *prefix_map_flags(ROOT, Path(tmp)),
                         str(unit),
                         f"-I{MSS_H.parent}",
                         "-o",

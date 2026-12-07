@@ -34,7 +34,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from gate_common import ROOT, version_scan
+from gate_common import ROOT, prefix_map_flags, version_scan
 
 PROG = "check_header.py"
 
@@ -702,6 +702,11 @@ def compile_header(zig, tu, out_dir):
             "-Wtautological-unsigned-zero-compare",
             "-Wuninitialized",
             "-D_FORTIFY_SOURCE=2",
+            # Path-independent object: without the prefix maps the DWARF
+            # comp_dir names this checkout and the temp dir, so the same
+            # header compiles to different bytes per machine (see
+            # gate_common.prefix_map_flags).
+            *prefix_map_flags(ROOT, tu.parent),
             str(tu),
             "-o",
             str(Path(out_dir) / "header_check.o"),
