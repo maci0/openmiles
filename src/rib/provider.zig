@@ -396,10 +396,9 @@ pub const Provider = struct {
 
     /// The identity an in-memory plugin image is opened under, from its bytes.
     pub fn imageKeyOf(image: []const u8) ImageKey {
-        return .{
-            .lo = std.hash.Wyhash.hash(0, image),
-            .hi = std.hash.Wyhash.hash(0x9e3779b97f4a7c15, image),
-        };
+        var key: ImageKey = .{};
+        std.crypto.hash.sha2.Sha256.hash(image, &key.digest, .{});
+        return key;
     }
 
     /// True when `path` names a module this provider was already loaded from.
@@ -579,16 +578,15 @@ pub const Interface = struct {
 pub const HPROVIDER = ?*anyopaque;
 
 /// Identity of an in-memory plugin image, and the key the open registry dedups
-/// on. Two 64-bit hashes over the whole image: the same bytes are the same
-/// module however they were reached, and a different image that happened to
-/// land on the address an earlier one used is not the same module, so the key
-/// is the content and not the caller's buffer pointer. A hash is used rather
-/// than a byte compare so the registry holds no copy of every image it has
-/// seen; two independent hashes is what makes a collision, which would hand
-/// back the wrong module, out of reach.
+/// on. SHA-256 over the whole image: the same bytes are the same module
+/// however they were reached, and a different image that happened to land on
+/// the address an earlier one used is not the same module, so the key is the
+/// content and not the caller's buffer pointer. A hash is used rather than a
+/// byte compare so the registry holds no copy of every image it has seen; it
+/// must be cryptographic, not a fast non-crypto hash, because the image is
+/// untrusted and a crafted collision would hand back the wrong module to run.
 pub const ImageKey = struct {
-    lo: u64,
-    hi: u64,
+    digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = @splat(0),
 };
 
 // Providers currently open from an in-memory image. One entry per live open

@@ -18,23 +18,22 @@ extern fn openmiles_tml_get_control_value(m: *tsf.tml_message) u8;
 extern fn openmiles_tml_get_program(m: *tsf.tml_message) u8;
 extern fn openmiles_tml_get_pitch_bend(m: *tsf.tml_message) u16;
 
-/// Content identity of a soundfont image: two independently seeded Wyhash
-/// passes over its bytes. Enough to tell one image from another; the bytes
-/// themselves are never kept, and an image is read only while the caller that
-/// passed it in still holds it.
+/// Content identity of a soundfont image: SHA-256 over its bytes. Enough to
+/// tell one image from another; the bytes themselves are never kept, and an
+/// image is read only while the caller that passed it in still holds it.
+/// A non-cryptographic hash is not used here: the image is untrusted file
+/// content, and a collision would answer a load of one bank with another.
 const ImageHash = struct {
-    lo: u64 = 0,
-    hi: u64 = 0,
+    digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = @splat(0),
 
     fn of(image: []const u8) ImageHash {
-        return .{
-            .lo = std.hash.Wyhash.hash(0, image),
-            .hi = std.hash.Wyhash.hash(0x9e3779b97f4a7c15, image),
-        };
+        var h: ImageHash = .{};
+        std.crypto.hash.sha2.Sha256.hash(image, &h.digest, .{});
+        return h;
     }
 
     fn eql(a: ImageHash, b: ImageHash) bool {
-        return a.lo == b.lo and a.hi == b.hi;
+        return std.mem.eql(u8, &a.digest, &b.digest);
     }
 };
 

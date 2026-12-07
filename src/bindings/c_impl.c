@@ -42,10 +42,12 @@ void AIL_debug_printf(const char* fmt, ...) {
 }
 
 char* AIL_sprintf(char* buf, const char* fmt, ...) {
+    if (!buf || !fmt) return buf;
     va_list args;
     va_start(args, fmt);
-    vsnprintf(buf, AIL_SPRINTF_MAX, fmt, args);
+    int written = vsnprintf(buf, AIL_SPRINTF_MAX, fmt, args);
     va_end(args);
+    if (written < 0) buf[0] = '\0';
     return buf;
 }
 

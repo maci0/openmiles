@@ -579,11 +579,20 @@ pub fn AIL_mem_write(mem: ?*anyopaque, src: ?*anyopaque, n: i32) callconv(.winap
     // calls stays amortized O(n) rather than reallocating-and-copying on every
     // call (O(n^2)). The valid byte count is tracked separately in `m.len`, so
     // the slack capacity past `m.len` is never read back.
-    if (m.owns and m.pos + want > m.buf.len) {
-        const new_cap = @max(m.pos + want, m.buf.len *| 2);
-        if (openmiles.global_allocator.realloc(m.buf, new_cap)) |nb| {
-            m.buf = nb;
-        } else |_| {}
+    if (m.owns and m.pos +| want > m.buf.len) {
+        // Cap owned growth at the same bound readWholeFile applies to a file
+        // image: the count is game-supplied, and an unbounded doubling realloc
+        // turns one write call into an arbitrary allocation (input.zig caps
+        // its ring the same way). Past the cap the write truncates below and
+        // flags the error, exactly as a failed realloc already did.
+        const capped_want = @min(m.pos +| want, @as(usize, @intCast(openmiles.max_file_load_bytes)));
+        const new_cap = @max(capped_want, m.buf.len *| 2);
+        const new_cap_capped = @min(new_cap, @as(usize, @intCast(openmiles.max_file_load_bytes)));
+        if (new_cap_capped > m.buf.len) {
+            if (openmiles.global_allocator.realloc(m.buf, new_cap_capped)) |nb| {
+                m.buf = nb;
+            } else |_| {}
+        }
     }
     const room = if (m.pos < m.buf.len) m.buf.len - m.pos else 0;
     const take = @min(want, room);
