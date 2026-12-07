@@ -640,6 +640,6 @@ comptime {
 /// anything else. The same spelling the RIB_* entry points use for their
 /// `entry_type` argument, so a module that passes 1 for an attribute and a
 /// module that passes anything else for a function agree.
-fn entryTypeFromWire(value: u32) RIB_ENTRY_TYPE {
+pub fn entryTypeFromWire(value: u32) RIB_ENTRY_TYPE {
     return if (value == @backingInt(RIB_ENTRY_TYPE.RIB_ATTRIBUTE)) .RIB_ATTRIBUTE else .RIB_FUNCTION;
 }

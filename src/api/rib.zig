@@ -664,7 +664,7 @@ pub fn RIB_free_provider_library(provider_opt: ?*Provider) callconv(.c) void {
 }
 pub fn RIB_request_interface_entry(provider_opt: ?*Provider, name: [*:0]const u8, entry_type: u32, entry_name: [*:0]const u8, token: ?*usize) callconv(.c) i32 {
     const provider = provider_opt orelse return 0;
-    const want: openmiles.RIB_ENTRY_TYPE = if (entry_type == 1) .RIB_ATTRIBUTE else .RIB_FUNCTION;
+    const want: openmiles.RIB_ENTRY_TYPE = openmiles.entryTypeFromWire(entry_type);
     for (provider.interfaces.items) |iface| {
         if (!std.mem.eql(u8, iface.name, std.mem.span(name))) continue;
         if (iface.tokenForType(std.mem.span(entry_name), want)) |tok| {
@@ -680,7 +680,7 @@ pub fn RIB_request_interface_entry(provider_opt: ?*Provider, name: [*:0]const u8
 pub fn RIB_enumerate_interface(provider_opt: ?*Provider, name: [*:0]const u8, entry_type: u32, next: *?*anyopaque, dest: *openmiles.RIB_INTERFACE_ENTRY) callconv(.c) i32 {
     const provider = provider_opt orelse return 0;
     const iface_name = std.mem.span(name);
-    const want: openmiles.RIB_ENTRY_TYPE = if (entry_type == 1) .RIB_ATTRIBUTE else .RIB_FUNCTION;
+    const want: openmiles.RIB_ENTRY_TYPE = openmiles.entryTypeFromWire(entry_type);
     for (provider.interfaces.items) |iface| {
         if (!std.mem.eql(u8, iface.name, iface_name)) continue;
         // The cursor counts entries of the requested type, and `order` is

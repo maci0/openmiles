@@ -2344,3 +2344,7 @@ pub fn destroyMidiDriver(driver: *MidiDriver) void {
 // Test entry points live in test_root.zig (the test build's root module), which
 // imports this file as the shared "openmiles" module so tests and the C-ABI api
 // wrappers reference one set of types.
+
+// Declared past every line docs/THREAT_MODEL.md anchors into this file, so
+// adding it moves no anchor.
+pub const entryTypeFromWire = rib_mod.entryTypeFromWire;

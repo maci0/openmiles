@@ -353,7 +353,8 @@ pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque,
     // inline as it is visited, so a game draining the walk pays one pass
     // per call in total, not one expiry sweep plus one candidate scan.
     const now = openmiles.getMsCount64();
-    const filter: u64 = if (status == 0) 0xffffffff else @intCast(@as(u32, @bitCast(status)));
+    // matchFilter reads filter 0 as "every status", the SDK's spelling here.
+    const filter: u64 = @intCast(@as(u32, @bitCast(status)));
     // The cursor carries the instance_id of the last entry handed out, not
     // its position: a positional cursor would stop naming the same entry
     // the moment the list is compacted under the caller's feet (the
@@ -377,9 +378,8 @@ pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque,
     var found: ?*ev.SoundInstance = null;
     for (ev.g_instances.items) |inst| {
         ev.expireInstanceAt(inst, now);
+        if (!ev.matchFilter(inst, labels, filter)) continue;
         if (inst.instance_id <= after_id) continue;
-        if ((@as(u64, @intCast(inst.status)) & filter) == 0) continue;
-        if (!ev.labelMatch(inst.labels, labels)) continue;
         found = inst;
         break;
     }
