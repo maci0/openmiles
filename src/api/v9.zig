@@ -116,15 +116,21 @@ pub fn AIL_file_size_info(filename: ?*anyopaque, caller: ?*anyopaque, line: u32)
     const fname = filename orelse return 0;
     return @bitCast(openmiles.ailFileSize(@ptrCast(fname)));
 }
-pub fn AIL_find_environment_preset(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.winapi) ?*anyopaque {
-    _ = a0;
-    _ = a1;
-    return null;
+// Find-by-name over a bank's asset tables into the asset's data bytes, the
+// same lookup AIL_get_event_contents / MilesFindEvent run for events
+// (Bank.assetData). A null bank or name, or a name the table does not carry,
+// reports null.
+fn findBankAsset(bank_opt: ?*anyopaque, name_opt: ?*anyopaque, kind: openmiles.soundbank.AssetKind) ?*anyopaque {
+    const bank: *openmiles.Bank = @ptrCast(@alignCast(bank_opt orelse return null));
+    const name_p = name_opt orelse return null;
+    const name = std.mem.span(@as([*:0]const u8, @ptrCast(name_p)));
+    return @ptrCast(@constCast(bank.assetData(kind, name) orelse return null));
 }
-pub fn AIL_find_sound_preset(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.winapi) ?*anyopaque {
-    _ = a0;
-    _ = a1;
-    return null;
+pub fn AIL_find_environment_preset(bank: ?*anyopaque, name: ?*anyopaque) callconv(.winapi) ?*anyopaque {
+    return findBankAsset(bank, name, .environments);
+}
+pub fn AIL_find_sound_preset(bank: ?*anyopaque, name: ?*anyopaque) callconv(.winapi) ?*anyopaque {
+    return findBankAsset(bank, name, .presets);
 }
 pub fn AIL_get_soundbank_name(bank: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     const b: *openmiles.Bank = @ptrCast(@alignCast(bank orelse return null));

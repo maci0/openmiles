@@ -473,17 +473,20 @@ pub fn AIL_background_CPU_percent() callconv(.winapi) i32 {
 
 // --- v7 subsystems with no engine equivalent -------------------------------
 // Output-filter providers and pipeline-stage processors return defaults so v7
-// titles link and run.
+// titles link and run. The processor queries are the read half of the
+// AIL_set_*_processor setters (api/digital.zig), which store the callback
+// per stage and return the previous one; these hand the stored one back,
+// clamped to a stage the same way the setters clamp theirs.
 
 pub fn AIL_sample_processor(s_opt: ?*Sample, pipeline_stage: i32) callconv(.winapi) ?*anyopaque {
-    _ = s_opt;
-    _ = pipeline_stage;
-    return null;
+    const s = s_opt orelse return null;
+    const idx: usize = @intCast(@min(@max(pipeline_stage, 0), 1));
+    return @ptrFromInt(s.sample_processors[idx]);
 }
 pub fn AIL_digital_driver_processor(dig_opt: ?*DigitalDriver, pipeline_stage: i32) callconv(.winapi) ?*anyopaque {
-    _ = dig_opt;
-    _ = pipeline_stage;
-    return null;
+    const driver = dig_opt orelse return null;
+    const idx: usize = @intCast(@min(@max(pipeline_stage, 0), 1));
+    return @ptrFromInt(driver.driver_processors[idx]);
 }
 pub fn AIL_sample_stage_attribute(s_opt: ?*Sample, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     _ = s_opt;
