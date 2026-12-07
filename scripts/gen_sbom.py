@@ -421,7 +421,13 @@ TARBALL_TOOLS = (
 def makefile_pins():
     text = MAKEFILE.read_text(encoding="utf-8")
     pins = {}
-    for name in ("UV_VERSION", "UV_SHA256", "SHELLCHECK_VERSION", "SHELLCHECK_SHA256"):
+    for name in (
+        "UV_VERSION",
+        "UV_SHA256",
+        "SHELLCHECK_VERSION",
+        "SHELLCHECK_SHA256",
+        "ZIG_LINUX_SHA256",
+    ):
         m = re.search(rf"^{name} := (\S+)\s*$", text, re.MULTILINE)
         if not m:
             sys.exit(f"error: Makefile pins no {name}; cannot inventory the tarball tools")
@@ -465,20 +471,22 @@ ZON_ZIG_VERSION_RE = re.compile(r'^\s*\.minimum_zig_version\s*=\s*"([^"]*)"', re
 
 
 def zig_component():
-    """One component for the pinned Zig toolchain, with no digest claimed.
+    """One component for the pinned Zig toolchain, with the digest CI verifies.
 
-    Zig is fetched by goto-bus-stop/setup-zig, which resolves and downloads
-    the compiler tarball itself: no workflow hashes those bytes, so there is
-    no verified digest to record here, and inventing one from a local install
-    would put an unverified value in the inventory as if CI had checked it.
-    The version is the build.zig.zon pin every workflow reads, recorded so a
-    scanner sees the compiler surface; the absent hash is the honest part.
+    Both workflows download the Zig release archive for the build.zig.zon
+    version and hash it (sha256sum -c) against the Makefile's
+    ZIG_LINUX_SHA256 before extraction, the same way uv's and shellcheck's
+    are checked. The linux digest is recorded here because the release job
+    builds on Linux; the windows digest gates the CI windows leg the same
+    way and stays a Makefile pin check-pins holds to the workflows.
     """
     match = ZON_ZIG_VERSION_RE.search(ZON.read_text(encoding="utf-8"))
     if not match:
         sys.exit(f"error: no .minimum_zig_version in {ZON.relative_to(ROOT)}")
     version = match.group(1)
-    return {
+    pins = makefile_pins()
+    digest = pins.get("ZIG_LINUX_SHA256", "")
+    component = {
         "type": "application",
         "bom-ref": f"pkg:generic/zig@{version}",
         "name": "zig",
@@ -488,6 +496,9 @@ def zig_component():
         "externalReferences": [{"type": "distribution", "url": "https://ziglang.org/download/"}],
         "properties": [{"name": "openmiles:shipped-in-release", "value": "false"}],
     }
+    if re.fullmatch(r"[0-9a-f]{64}", digest):
+        component["hashes"] = [{"alg": "SHA-256", "content": digest}]
+    return component
 
 
 def document():

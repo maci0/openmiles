@@ -87,6 +87,8 @@ PINS = (
     "OBJDUMP_VERSION",
     "PYTHON_VERSION",
     "ZIP_VERSION",
+    "ZIG_LINUX_SHA256",
+    "ZIG_WINDOWS_SHA256",
 )
 
 # scripts/requirements-tools.txt pins ruff and yamllint (and yamllint's
@@ -124,10 +126,14 @@ DERIVED_PINS = (
             if name not in ("OBJDUMP_VERSION", "ZIP_VERSION", "REQUIREMENTS_SHA256")
         ),
     ),
-    (RELEASE_YML, tuple(name for name in PINS if name != "REQUIREMENTS_SHA256")),
+    (
+        RELEASE_YML,
+        tuple(name for name in PINS if name not in ("REQUIREMENTS_SHA256", "ZIG_WINDOWS_SHA256")),
+    ),
 )  # ci.yml reads neither OBJDUMP_VERSION nor ZIP_VERSION (it never packages
 # or smoke-tests the shipped PE) nor REQUIREMENTS_SHA256 (no workflow installs
-# pefile; the parity sweep does, by hand); both read PYTHON_VERSION
+# pefile; the parity sweep does, by hand); both read PYTHON_VERSION, and
+# release.yml reads no ZIG_WINDOWS_SHA256 (it builds on Linux only).
 
 # Workflows that build the tree, so each has to take its zig from build.zig.zon
 # rather than repeating it.
@@ -194,10 +200,13 @@ def makefile_zig(makefile, floor):
 def zig_workflow_problems(path, text):
     """Report every way a workflow that builds the tree drifts off build.zig.zon.
 
-    A literal `version:` on setup-zig builds with a compiler nobody audited,
-    and it is invisible: that workflow is happy with the tree it built. A
-    cache key not built from the same step output restores a cache produced
-    by a different compiler.
+    A literal version builds with a compiler nobody audited, and it is
+    invisible: that workflow is happy with the tree it built. A cache key not
+    built from the same step output restores a cache produced by a different
+    compiler. The compiler download itself is held to the same standard as
+    uv's and shellcheck's: a sha256sum -c against the Makefile's ZIG_*_SHA256
+    before extraction, with no setup-zig resolver in between (a resolver
+    would download unverified bytes the pin never named).
     """
     label = path.relative_to(ROOT)
     bad = []
@@ -208,6 +217,7 @@ def zig_workflow_problems(path, text):
         if "steps.zig.outputs.version" not in m.group(1):
             print(f"{label} DRIFT     setup-zig version is a literal, not the pinned one")
             bad.append("ZIG_VERSION setup step")
+    bad.extend(zig_download_problems(path, text))
     # Only the Zig global-cache step's key is held to the pin: a second
     # cache (uv wheels, keyed on its requirements file) is a different
     # cache with a different key, and demanding the zig version in it
@@ -227,6 +237,43 @@ def zig_workflow_problems(path, text):
     elif re.search(r"zig-\d+\.\d+", text):
         print(f"{label} DRIFT     a literal zig version sits outside build.zig.zon")
         bad.append("ZIG_VERSION literal")
+    return bad
+
+
+def zig_download_problems(path, text):
+    """Report a workflow that unpacks the Zig archive unverified.
+
+    Both workflows download the release archive for the build.zig.zon
+    version and hash it against the Makefile ZIG digests before
+    extraction, the same way uv and shellcheck are checked. A
+    setup-zig resolver in between would download unverified bytes the
+    pin never named, so its presence is reported rather than the hash
+    checks being judged around it.
+    """
+    label = path.relative_to(ROOT)
+    bad = []
+    if "goto-bus-stop/setup-zig" in text:
+        print(
+            f"{label} UNVERIFIED  installs Zig through setup-zig, which downloads "
+            "the compiler without a sha256sum -c check against ZIG_*_SHA256"
+        )
+        return ["ZIG_SHA256 source"]
+    for var, marker, extractor in (
+        ("ZIG_LINUX_SHA256", "zig.tar.xz", "tar -xJf"),
+        ("ZIG_WINDOWS_SHA256", "zig.zip", "unzip"),
+    ):
+        if f"s/^{var} := " not in text:
+            continue
+        dl_at = text.find(marker)
+        vfy_at = text.find("sha256sum -c", dl_at) if dl_at >= 0 else -1
+        ex_at = text.find(extractor, dl_at) if dl_at >= 0 else -1
+        if dl_at < 0 or ex_at < 0 or vfy_at < 0 or not (dl_at < vfy_at < ex_at):
+            names = "windows" if var == "ZIG_WINDOWS_SHA256" else "linux"
+            print(
+                f"{label} UNVERIFIED  unpacks the Zig {names} archive "
+                "without a sha256sum -c check before it"
+            )
+            bad.append(f"{var} verify order")
     return bad
 
 

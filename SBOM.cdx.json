@@ -750,6 +750,12 @@
           "name": "openmiles:shipped-in-release",
           "value": "false"
         }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
+        }
       ]
     },
     {
@@ -865,35 +871,6 @@
         {
           "name": "openmiles:action-owner",
           "value": "actions"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:github/goto-bus-stop/setup-zig@2.2.1",
-      "name": "setup-zig",
-      "version": "2.2.1",
-      "purl": "pkg:github/goto-bus-stop/setup-zig@2.2.1",
-      "hashes": [
-        {
-          "alg": "SHA-1",
-          "content": "abea47f85e598557f500fa1fd2ab7464fcb39406"
-        }
-      ],
-      "externalReferences": [
-        {
-          "type": "vcs",
-          "url": "https://github.com/goto-bus-stop/setup-zig/commit/abea47f85e598557f500fa1fd2ab7464fcb39406"
-        }
-      ],
-      "properties": [
-        {
-          "name": "openmiles:shipped-in-release",
-          "value": "false"
-        },
-        {
-          "name": "openmiles:action-owner",
-          "value": "goto-bus-stop"
         }
       ]
     },

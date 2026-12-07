@@ -301,6 +301,20 @@ SHELLCHECK_SHA256 := 700324c6dd0ebea0117591c6cc9d7350d9c7c5c287acbad7630fa17b1d4
 # itself unverified. Bump it with UV_VERSION, from the new release's asset.
 UV_SHA256 := 23bf5552d220e0842b65c862097b2ebaeba0064b74eda5e565e77fd25969d8c8
 
+# The SHA-256 digests of the Zig release archives named by the
+# .minimum_zig_version pin in build.zig.zon, as listed in Zig's official
+# download/index.json and verified by downloading and hashing the assets
+# (zig-x86_64-linux-<ver>.tar.xz and zig-x86_64-windows-<ver>.zip). Zig is
+# the compiler that produces the shipped DLL, so its bytes are hashed
+# (sha256sum -c) before extraction in both workflows, the same way uv's
+# and shellcheck's are: a version pin alone does not say which bytes ran,
+# and goto-bus-stop/setup-zig resolving and downloading the compiler
+# tarball itself left the one tool that compiles the tree unverified.
+# Bump with a .minimum_zig_version bump, from the new release's index.json
+# entries for the x86_64-linux and x86_64-windows assets.
+ZIG_LINUX_SHA256 := 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+ZIG_WINDOWS_SHA256 := b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e
+
 # The SHA-256 of scripts/requirements-tools.txt, which pins ruff and yamllint
 # with every artifact hash, transitives included. The pins gate holds it to
 # the file, and both workflows hash the file against it before installing

@@ -179,10 +179,30 @@ jobs:
           [ -n "$v" ] || { echo "no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
+      # Hash-verified download, not setup-zig: the compiler that produces
+      # the shipped DLL is hashed (sha256sum -c) against the Makefile's
+      # ZIG_LINUX_SHA256 before extraction, the same way uv and shellcheck
+      # are, so a substituted or truncated compiler tarball fails the
+      # install instead of running unverified. The digest pin moves with
+      # the build.zig.zon version (check-pins holds this workflow to
+      # reading it from the Makefile).
       - name: Setup Zig
-        uses: goto-bus-stop/setup-zig@abea47f85e598557f500fa1fd2ab7464fcb39406  # v2.2.1
-        with:
-          version: ${{ steps.zig.outputs.version }}
+        env:
+          ZIG_VERSION: ${{ steps.zig.outputs.version }}
+        run: |
+          set -euo pipefail
+          version="$ZIG_VERSION"
+          [ -n "$version" ] || { echo "no Zig version from build.zig.zon" >&2; exit 1; }
+          sha256=$(sed -n 's/^ZIG_LINUX_SHA256 := //p' Makefile)
+          [ -n "$sha256" ] || { echo "no ZIG_LINUX_SHA256 in the Makefile" >&2; exit 1; }
+          url="https://ziglang.org/download/${version}/zig-x86_64-linux-${version}.tar.xz"
+          curl -fsSL --retry 3 --retry-connrefused --proto '=https' \
+            -o "$RUNNER_TEMP/zig.tar.xz" "$url"
+          printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          rm -rf "$RUNNER_TEMP/zig-dist"
+          mkdir -p "$RUNNER_TEMP/zig-dist"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig-dist" --strip-components=1
+          echo "$RUNNER_TEMP/zig-dist" >> "$GITHUB_PATH"
 
       - name: Cache Zig global cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
