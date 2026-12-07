@@ -375,14 +375,28 @@ pub const LimiterNode = extern struct {
         return lo + (clip_table[idx + 1] - lo) * frac;
     }
 
+    /// 1/(1-knee) as a comptime constant: softClip's per-sample divide by
+    /// (1-knee) becomes a multiply by its exact reciprocal literal. The
+    /// literal is the f32 nearest 10/3, so over computed here can differ by
+    /// 1 ulp from the divide form; tanhClip's interpolation already differs
+    /// from libm tanh by far more (test bounds 1e-5), and nothing compares
+    /// this curve bit-for-bit.
+    const inv_span: f32 = 1.0 / (1.0 - knee);
+
     /// ma_node_init zeroes the node allocation; this one has no state to restore.
     pub fn postInit(_: *LimiterNode) void {}
     pub fn softClip(x: f32) f32 {
+        // One test covers both: NaN fails both comparisons and falls
+        // through, exactly as the knee test plus the explicit NaN guard did.
         if (x >= -knee and x <= knee) return x;
-        if (!(x == x)) return x; // NaN passes through, as before
         const a = @abs(x);
-        const over = (a - knee) / (1.0 - knee);
+        const over = (a - knee) * inv_span;
         const shaped = knee + (1.0 - knee) * tanhClip(over);
+        // `x < 0` is false for NaN, so NaN returns shaped = knee + span *
+        // tanhClip(NaN). tanhClip passes NaN through (`!(over <= clip_max)`
+        // with over NaN, and `over > clip_max` false), so shaped is NaN and
+        // the result is NaN without a sign -- the same non-finite value the
+        // explicit guard returned (x itself, NaN).
         return if (x < 0) -shaped else shaped;
     }
     fn process(_: ?*ma.ma_node, ppIn: [*c][*c]const f32, pInCount: [*c]u32, ppOut: [*c][*c]f32, pOutCount: [*c]u32) callconv(.c) void {
@@ -860,9 +874,12 @@ pub const DigitalDriver = struct {
     /// (or compares against 0x7FFF / -0x8000), a hard clip with no soft knee.
     /// NaN becomes silence, not full scale.
     pub fn clipToFullScale(x: f32) f32 {
-        if (x > 1.0) return 1.0;
-        if (x < -1.0) return -1.0;
-        return if (x == x) x else 0.0;
+        // The clamp is branchless; the guard tests the input, because Zig's
+        // @min/@max resolve a NaN operand to the other operand (so a NaN
+        // input would clamp to a bound), while the branched form mapped
+        // NaN to silence. Finite x and +/-Inf clamp identically either way.
+        const clamped = @max(-1.0, @min(1.0, x));
+        return if (x == x) clamped else 0.0;
     }
 
     /// Engine onProcess hook: fires once per mixed block on the audio thread.
