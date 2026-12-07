@@ -241,12 +241,10 @@ pub fn AIL_us_count64() callconv(.winapi) u64 {
     return openmiles.getUsCount64();
 }
 
-// =============================================================================
 // v9 advanced subsystems. The bus mixer, sample groups and the system-state
 // stack run on the driver below. The event command queue has no engine
 // equivalent yet, so its calls link with the SDK-correct signatures (exact
 // stdcall stack sizes) and return safe defaults.
-// =============================================================================
 const DigitalDriver = openmiles.DigitalDriver;
 
 // --- Bus mixer / limiter ---

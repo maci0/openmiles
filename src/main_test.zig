@@ -6264,9 +6264,7 @@ test "Sequence setVolume boundary values" {
     try testing.expectEqual(@as(i32, 0), seq.getVolume());
 }
 
-// ---------------------------------------------------------------------------
-// DLS/XMI container split-join (AIL_find_DLS / AIL_extract_DLS / AIL_merge_*)
-// ---------------------------------------------------------------------------
+// DLS/XMI container split-join (AIL_find_DLS / AIL_extract_DLS / AIL_merge_*).
 
 // Minimal but well-formed XMIDI image: FORM/XDIR group followed by CAT /XMID.
 const test_xmi = [_]u8{
@@ -6347,9 +6345,7 @@ test "AIL_list_DLS reads a lying header for the size but not past the scan windo
     try testing.expect(std.mem.indexOf(u8, text, "0 instrument") != null);
 }
 
-// ---------------------------------------------------------------------------
-// Double-buffered streaming source (AIL_load_sample_buffer ping-pong)
-// ---------------------------------------------------------------------------
+// Double-buffered streaming source (AIL_load_sample_buffer ping-pong).
 
 const StreamTestCtx = struct {
     eob_count: u32 = 0,

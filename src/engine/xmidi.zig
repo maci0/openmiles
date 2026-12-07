@@ -1,14 +1,11 @@
 const std = @import("std");
 
-// ---------------------------------------------------------------------------
-// XMIDI → Standard MIDI (SMF) converter
-// ---------------------------------------------------------------------------
-// XMIDI is an IFF-based format: FORM/XDIR → CAT /XMID → repeated FORM/XMID
-// blocks, each containing an EVNT chunk with MIDI-like events.
-// Key difference from SMF: every Note-On is followed by a VLQ "note duration"
-// field (ticks until note-off); explicit Note-Off events are rare but possible in the
-// EVNT data.  Delta times are VLQ-encoded tick counts (PPQ = 120).
-// ---------------------------------------------------------------------------
+// XMIDI → Standard MIDI (SMF) converter. XMIDI is an IFF-based format:
+// FORM/XDIR → CAT /XMID → repeated FORM/XMID blocks, each containing an EVNT
+// chunk with MIDI-like events. Key difference from SMF: every Note-On is
+// followed by a VLQ "note duration" field (ticks until note-off); explicit
+// Note-Off events are rare but possible in the EVNT data. Delta times are
+// VLQ-encoded tick counts (PPQ = 120).
 
 /// Scan an SMF byte slice for the first time signature meta event (0xFF 0x58)
 /// and return how many quarter-note beats one measure of it holds, which is the

@@ -2601,7 +2601,7 @@ test "fuzz: ASI compress/decompress round trip" {
     try std.testing.fuzz(&ctx, fuzzAsiRoundTripOne, .{ .corpus = &asi_corpus });
 }
 
-// --- Target 11: the SMF time-signature reader --------------------------------
+// --- Target 12: the SMF time-signature reader --------------------------------
 //
 // `parseSmfBeatsPerMeasure` walks the first track of a Standard MIDI File to
 // find its first time signature meta event, and the unit it returns is the one
@@ -2815,7 +2815,7 @@ test "fuzz: SMF time-signature reader" {
     try std.testing.fuzz(&ctx, fuzzSmfTimeSignatureOne, .{ .corpus = &smf_corpus });
 }
 
-// --- Target 12: the MIDI / XMIDI listing export --------------------------------
+// --- Target 13: the MIDI / XMIDI listing export --------------------------------
 //
 // AIL_list_MIDI takes an image and a size from the C caller, reads the header
 // fields out of it, and hands back a malloc'd C string the caller prints and

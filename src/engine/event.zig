@@ -143,9 +143,7 @@ pub const EVENT_STEP_INFO = extern struct {
     u: StepUnion = undefined,
 };
 
-// ---------------------------------------------------------------------------
-// Constructor (byte-faithful write side)
-// ---------------------------------------------------------------------------
+// Constructor (byte-faithful write side).
 // Arguments to addStartSound; the wire order is the one it writes, not this one.
 pub const StartSoundArgs = struct {
     soundname: ?*const anyopaque,
@@ -474,9 +472,7 @@ pub const EventConstruct = struct {
     }
 };
 
-// ---------------------------------------------------------------------------
-// Decoder (faithful read side)
-// ---------------------------------------------------------------------------
+// Decoder (faithful read side).
 const Decoder = struct {
     p: [*]const u8, // cursor into the event string
     wp: [*]u8, // write cursor (caller buffer, after the struct)
