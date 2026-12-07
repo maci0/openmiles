@@ -14,7 +14,7 @@ const std = @import("std");
 const root = @import("../root.zig");
 
 // MILESEVENT_ENQUEUE_* flags (mss.h).
-const ENQUEUE_FREE_EVENT: i32 = 0x2;
+pub const ENQUEUE_FREE_EVENT: i32 = 0x2;
 
 // MILESEVENTSOUNDSTATUS bitmask (mss.h).
 pub const STATUS_PENDING: i32 = 0x1;

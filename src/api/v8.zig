@@ -329,14 +329,14 @@ fn suffixIgnoreCase(s: []const u8, suf: []const u8) bool {
 pub fn AIL_file_type_named(data: ?*anyopaque, filename: ?[*:0]const u8, size: u32) callconv(.winapi) i32 {
     if (filename) |fp| {
         const name = std.mem.span(fp);
-        if (suffixIgnoreCase(name, ".v12")) return 17; // AILFILETYPE_V12_VOICE
-        if (suffixIgnoreCase(name, ".v24")) return 18; // AILFILETYPE_V24_VOICE
-        if (suffixIgnoreCase(name, ".v29")) return 19; // AILFILETYPE_V29_VOICE
-        if (suffixIgnoreCase(name, ".speex8")) return 21; // AILFILETYPE_S8_VOICE
-        if (suffixIgnoreCase(name, ".speex16")) return 22; // AILFILETYPE_S16_VOICE
-        if (suffixIgnoreCase(name, ".speex32")) return 23; // AILFILETYPE_S32_VOICE
+        if (suffixIgnoreCase(name, ".v12")) return @backingInt(openmiles.FileType.v12_voice);
+        if (suffixIgnoreCase(name, ".v24")) return @backingInt(openmiles.FileType.v24_voice);
+        if (suffixIgnoreCase(name, ".v29")) return @backingInt(openmiles.FileType.v29_voice);
+        if (suffixIgnoreCase(name, ".speex8")) return @backingInt(openmiles.FileType.s8_voice);
+        if (suffixIgnoreCase(name, ".speex16")) return @backingInt(openmiles.FileType.s16_voice);
+        if (suffixIgnoreCase(name, ".speex32")) return @backingInt(openmiles.FileType.s32_voice);
     }
-    const d = data orelse return 0;
+    const d = data orelse return @backingInt(openmiles.FileType.unknown);
     return openmiles.detectFileType(d, size);
 }
 pub fn AIL_filter_property(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a3: ?*anyopaque, a4: ?*anyopaque) callconv(.winapi) i32 {
@@ -873,7 +873,7 @@ pub const SPK_MAX_INDEX = speaker_mod.SPK_MAX_INDEX;
 pub const SPK_X = speaker_mod.SPK_X;
 pub const output_speaker_index = speaker_mod.output_speaker_index;
 fn speakerRow(s: *Sample) *const [SPK_MAX_INDEX + 1]i8 {
-    const logical = @min(@as(usize, ma.ma_engine_get_channels(&s.driver.engine)), 9);
+    const logical = @min(@as(usize, ma.ma_engine_get_channels(&s.driver.engine)), speaker_mod.max_logical_channels);
     return &output_speaker_index[logical];
 }
 pub fn AIL_set_sample_speaker_scale_factors(s_opt: ?*Sample, dest_speaker_indexes: ?[*]const i32, levels: ?[*]const f32, n_levels: i32) callconv(.winapi) void {

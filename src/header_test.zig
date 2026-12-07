@@ -84,7 +84,7 @@ fn headerDefine(comptime name: []const u8) ?i32 {
             if (rest.len >= 2 and rest[0] == '(' and rest[rest.len - 1] == ')') {
                 rest = std.mem.trim(u8, rest[1 .. rest.len - 1], " \t\r");
             }
-            break :blk std.fmt.parseInt(i32, rest, 10) catch null;
+            break :blk std.fmt.parseInt(i32, rest, 0) catch null;
         }
         break :blk null;
     };
@@ -231,4 +231,54 @@ test "mss.h status/format constants match the engine enums" {
     } else {
         try testing.expectEqual(@as(i32, @intCast(openmiles.dig_f_using_asi_mask)), headerDefine("DIG_F_USING_ASI").?);
     }
+    try testing.expectEqual(@as(i32, @intCast(openmiles.miles_events.STATUS_PENDING)), headerDefine("MILESEVENTSOUNDSTATUS_PENDING").?);
+    try testing.expectEqual(@as(i32, @intCast(openmiles.miles_events.STATUS_PLAYING)), headerDefine("MILESEVENTSOUNDSTATUS_PLAYING").?);
+    try testing.expectEqual(@as(i32, @intCast(openmiles.miles_events.STATUS_COMPLETE)), headerDefine("MILESEVENTSOUNDSTATUS_COMPLETE").?);
+    try testing.expectEqual(@as(i32, @intCast(openmiles.miles_events.ENQUEUE_FREE_EVENT)), headerDefine("MILESEVENT_ENQUEUE_FREE_EVENT").?);
+    try testing.expectEqual(@as(i32, @intCast(openmiles.SEEK_SET)), headerDefine("SEEK_SET").?);
+    try testing.expectEqual(@as(i32, @intCast(openmiles.SEEK_CUR)), headerDefine("SEEK_CUR").?);
+    try testing.expectEqual(@as(i32, @intCast(openmiles.SEEK_END)), headerDefine("SEEK_END").?);
+}
+
+test "openmiles.FileType carries exactly the AILFILETYPE_* set mss.h declares" {
+    // A code added to the header's block without an engine variant (or the
+    // reverse) makes that classifier arm a bare literal again, so both
+    // directions fail here. UNKNOWN is variant and declare alike (0).
+    const info = @typeInfo(openmiles.FileType).@"enum";
+    comptime var named = 0;
+    inline for (info.field_names) |name| {
+        named += 1;
+        try testing.expect(aILFileTypeComptime(name) != null);
+    }
+    // field_names holds only the named variants (the `_` marker is not a
+    // field), so the counts compare directly.
+    try testing.expectEqual(file_type_constants.len, named);
+}
+
+fn aILFileTypeComptime(comptime name: []const u8) ?i32 {
+    return comptime blk: {
+        const upper = [_]u8{};
+        _ = upper;
+        for (file_type_constants.items[0..file_type_constants.len]) |c| {
+            if (fileTypeNameMatches(name, c.name)) break :blk c.value;
+        }
+        break :blk null;
+    };
+}
+
+fn fileTypeNameMatches(comptime variant: []const u8, header_name: []const u8) bool {
+    // Variant spellings are lowercase file-type words (mpeg_l3, v12_voice);
+    // the header spells AILFILETYPE_MPEG_L3_AUDIO. Fold and compare the
+    // variant as a prefix of the header name, with the MPEG/VOICE suffix
+    // the header adds beyond the variant's own tail.
+    comptime var up: [32]u8 = undefined;
+    comptime var n: usize = 0;
+    for (variant) |ch| {
+        up[n] = std.ascii.toUpper(ch);
+        n += 1;
+    }
+    if (header_name.len < n) return false;
+    if (!std.mem.eql(u8, header_name[0..n], up[0..n])) return false;
+    const rest = header_name[n..];
+    return std.mem.eql(u8, rest, "") or std.mem.eql(u8, rest, "_AUDIO") or std.mem.eql(u8, rest, "_WAV");
 }

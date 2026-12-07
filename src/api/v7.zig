@@ -520,9 +520,9 @@ pub fn AIL_enumerate_sample_stage_attributes(s_opt: ?*Sample, next: *?*anyopaque
     return 0;
 }
 // Logical output channels the routing tables cover: the widest DirectSound
-// speaker config, and the edge of the [9][9] channel-level matrix and of the
-// 18-entry speaker order rows below.
-const max_logical_channels = 9;
+// speaker config (speaker.max_logical_channels), the edge of the channel-level
+// matrix and of the speaker-order rows below.
+const max_logical_channels = speaker.max_logical_channels;
 
 // Number of source channels carried by the sample (S->n_channels).
 fn sampleSourceChannels(s: *Sample) u32 {
@@ -682,13 +682,13 @@ pub fn AIL_set_speaker_configuration(dig_opt: ?*DigitalDriver, array: ?*anyopaqu
 }
 // output_speaker_order[m][channel] = the MSS_SPEAKER for output channel in an
 // m-channel config (wavefile.cpp). Only the first m entries are valid (-1 fill).
-fn ord(comptime prefix: []const i32) [18]i32 {
-    var r: [18]i32 = @splat(-1);
+fn ord(comptime prefix: []const i32) [speaker.spk_count]i32 {
+    var r: [speaker.spk_count]i32 = @splat(-1);
     for (prefix, 0..) |v, i| r[i] = v;
     return r;
 }
 // FL=0 FR=1 FC=2 LFE=3 BL=4 BR=5 BC=8 SL=9 SR=10
-pub const output_speaker_order = [10][18]i32{
+pub const output_speaker_order = [max_logical_channels + 1][speaker.spk_count]i32{
     ord(&.{}),                          ord(&.{0}),                            ord(&.{ 0, 1 }),             ord(&.{ 0, 1, 8 }),
     ord(&.{ 0, 1, 4, 5 }),              ord(&.{ 0, 1, 2, 4, 5 }),              ord(&.{ 0, 1, 2, 3, 4, 5 }), ord(&.{ 0, 1, 2, 3, 4, 5, 8 }),
     ord(&.{ 0, 1, 2, 3, 4, 5, 9, 10 }), ord(&.{ 0, 1, 2, 3, 4, 5, 8, 9, 10 }),

@@ -14,31 +14,47 @@ pub const streaming_sentinel_size: usize = 16 * 1024 * 1024;
 /// readWholeFile's 256 MiB load cap: no legitimate image can be larger.
 pub const max_declared_image_size: usize = 256 * 1024 * 1024;
 
+/// The flat size `detectImageClass` reports, for callers that only need a
+/// byte count (0 = unrecognized, the sentinel = streaming). One sniffing
+/// walk decides both shapes, so a format added to one cannot be missed by
+/// the other.
 pub fn detectAudioSize(raw: [*]const u8) usize {
-    if (raw[0] == 'R' and raw[1] == 'I' and raw[2] == 'F' and raw[3] == 'F') {
-        const body = std.mem.readInt(u32, raw[4..8], .little);
-        return @min(@as(usize, body) +| 8, max_declared_image_size);
-    }
-    if (raw[0] == 'F' and raw[1] == 'O' and raw[2] == 'R' and raw[3] == 'M') {
-        const body = std.mem.readInt(u32, raw[4..8], .big);
-        return @min(@as(usize, body) +| 8, max_declared_image_size);
-    }
-    if (raw[0] == 'M' and raw[1] == 'T' and raw[2] == 'h' and raw[3] == 'd') {
-        return detectMidiSize(raw);
-    }
-    if (raw[0] == 'O' and raw[1] == 'g' and raw[2] == 'g' and raw[3] == 'S') {
-        return streaming_sentinel_size;
-    }
-    if ((raw[0] == 0xFF and (raw[1] & 0xE0) == 0xE0) or
-        (raw[0] == 'I' and raw[1] == 'D' and raw[2] == '3'))
-    {
-        return streaming_sentinel_size;
-    }
-    if (raw[0] == 'f' and raw[1] == 'L' and raw[2] == 'a' and raw[3] == 'C') {
-        return streaming_sentinel_size;
-    }
-    return 0;
+    return switch (detectImageClass(raw) orelse return 0) {
+        .sized => |n| n,
+        .streaming => streaming_sentinel_size,
+    };
 }
+
+/// The AILFILETYPE_* codes `detectFileType` returns (src/mss.h), named once
+/// here so a return site cannot drift from the header by a mistyped literal:
+/// 7, 8 and 14 exist in no MSS numbering, and header_test.zig holds this set
+/// against the header's declares. WAV format tags (1, 0x0011, ...) are a
+/// different constant space and stay raw numbers at their switch.
+pub const FileType = enum(i32) {
+    unknown = 0, // AILFILETYPE_UNKNOWN
+    pcm_wav = 1, // AILFILETYPE_PCM_WAV
+    adpcm_wav = 2, // AILFILETYPE_ADPCM_WAV
+    other_wav = 3, // AILFILETYPE_OTHER_WAV
+    voc = 4, // AILFILETYPE_VOC
+    midi = 5, // AILFILETYPE_MIDI
+    xmidi = 6, // AILFILETYPE_XMIDI
+    dls = 9, // AILFILETYPE_DLS
+    mls = 10, // AILFILETYPE_MLS
+    mpeg_l1 = 11, // AILFILETYPE_MPEG_L1_AUDIO
+    mpeg_l2 = 12, // AILFILETYPE_MPEG_L2_AUDIO
+    mpeg_l3 = 13, // AILFILETYPE_MPEG_L3_AUDIO
+    xbox_adpcm_wav = 15, // AILFILETYPE_XBOX_ADPCM_WAV
+    ogg_vorbis = 16, // AILFILETYPE_OGG_VORBIS
+    v12_voice = 17, // AILFILETYPE_V12_VOICE
+    v24_voice = 18, // AILFILETYPE_V24_VOICE
+    v29_voice = 19, // AILFILETYPE_V29_VOICE
+    ogg_speex = 20, // AILFILETYPE_OGG_SPEEX
+    s8_voice = 21, // AILFILETYPE_S8_VOICE
+    s16_voice = 22, // AILFILETYPE_S16_VOICE
+    s32_voice = 23, // AILFILETYPE_S32_VOICE
+    binka = 24, // AILFILETYPE_BINKA
+    _,
+};
 
 /// Unknown-size class of a header-detected image: `sized` images carry a
 /// trustworthy header extent, `streaming` ones only the sentinel bound.
@@ -109,14 +125,14 @@ fn eqi(buf: []const u8, off: usize, lit: []const u8) bool {
 
 // MPEG audio detection: ID3v2 skip then a frame-sync scan, ported from
 // AIL_API_file_type (miscutil.cpp). Returns the MPEG layer file type or null.
-fn detectMpeg(in: []const u8) ?i32 {
+fn detectMpeg(in: []const u8) ?FileType {
     var s = in;
     if (s.len >= 10 and root.mp3.isId3v2(s.ptr)) {
         const skip: u32 = 10 + (@as(u32, s[9]) | (@as(u32, s[8]) << 7) | (@as(u32, s[7]) << 14) | (@as(u32, s[6]) << 21));
         if (skip < s.len) s = s[skip..] else return null;
     }
     const lim = @min(s.len, root.max_file_header_size); // AIL_MAX_FILE_HEADER_SIZE (4096 pre-7.0, else 8192)
-    var ftype: i32 = 0;
+    var ftype: FileType = .unknown;
     var p: usize = 0;
     while (p + 4 <= lim) {
         const w16: u16 = @as(u16, s[p]) | (@as(u16, s[p + 1]) << 8); // LE read
@@ -124,9 +140,9 @@ fn detectMpeg(in: []const u8) ?i32 {
             const w32: u32 = @as(u32, s[p]) | (@as(u32, s[p + 1]) << 8) | (@as(u32, s[p + 2]) << 16) | (@as(u32, s[p + 3]) << 24);
             if (w32 != 0xFFFFFFFF and ((w32 >> 18) & 0x3f) != 0x3F) {
                 switch ((w16 >> 9) & 3) {
-                    1 => return 13, // MPEG_L3_AUDIO
-                    2 => ftype = 12, // MPEG_L2_AUDIO
-                    3 => ftype = 11, // MPEG_L1_AUDIO
+                    1 => return .mpeg_l3,
+                    2 => ftype = .mpeg_l2,
+                    3 => ftype = .mpeg_l1,
                     else => {},
                 }
             }
@@ -134,7 +150,7 @@ fn detectMpeg(in: []const u8) ?i32 {
         }
         p += 1;
     }
-    return if (ftype != 0) ftype else null;
+    return if (ftype != .unknown) ftype else null;
 }
 
 /// Classify a media buffer into an AILFILETYPE_* code (AIL_file_type core,
@@ -143,7 +159,7 @@ fn detectMpeg(in: []const u8) ?i32 {
 /// layers 11-13. Pure byte inspection; the api/file.zig export is a thin ABI
 /// wrapper over this.
 pub fn detectFileType(data: *anyopaque, len: u32) i32 {
-    if (len < 8) return 0; // AILFILETYPE_UNKNOWN (SDK: data==0 || size<8)
+    if (len < 8) return @backingInt(FileType.unknown); // AILFILETYPE_UNKNOWN (SDK: data==0 || size<8)
     const buf = @as([*]const u8, @ptrCast(@alignCast(data)))[0..@intCast(len)];
     const AILSOUNDINFO = root.AILSOUNDINFO;
 
@@ -153,12 +169,12 @@ pub fn detectFileType(data: *anyopaque, len: u32) i32 {
     var mp3_len: usize = buf.len;
     if (wavInfoBounded(buf.ptr, buf.len, &si) != 0) {
         switch (si.format) {
-            1 => return 1, // PCM_WAV (EXTENSIBLE PCM is reported as 1 by WAV_info)
-            0x0011 => return if (si.bits == 4) 2 else 3, // ADPCM_WAV / OTHER_WAV
-            0x0069 => return if (si.bits == 4) 15 else 3, // XBOX_ADPCM_WAV / OTHER_WAV
-            0x77 => return 17, // V12_VOICE
-            0x74 => return 18, // V24_VOICE
-            0x75 => return 19, // V29_VOICE
+            1 => return @backingInt(FileType.pcm_wav), // EXTENSIBLE PCM is reported as 1 by WAV_info
+            0x0011 => return @backingInt(if (si.bits == 4) FileType.adpcm_wav else FileType.other_wav),
+            0x0069 => return @backingInt(if (si.bits == 4) FileType.xbox_adpcm_wav else FileType.other_wav),
+            0x77 => return @backingInt(FileType.v12_voice),
+            0x74 => return @backingInt(FileType.v24_voice),
+            0x75 => return @backingInt(FileType.v29_voice),
             85 => { // MPEG wrapped in a WAV: scan the data chunk as MP3 below
                 const base = @intFromPtr(si.data_ptr) -% @intFromPtr(data);
                 if (base < buf.len) {
@@ -166,29 +182,29 @@ pub fn detectFileType(data: *anyopaque, len: u32) i32 {
                     mp3_len = @min(@as(usize, si.data_len), buf.len - base);
                 }
             },
-            else => return 3, // OTHER_WAV (no ASI provider registry to consult)
+            else => return @backingInt(FileType.other_wav), // no ASI provider registry to consult
         }
     } else {
         // 2. Non-WAV container magic (SDK uses case-insensitive compares).
-        if (eq(buf, 0, "1FCB")) return 24; // BINKA (*(S32*)data == 'BCF1' on LE)
+        if (eq(buf, 0, "1FCB")) return @backingInt(FileType.binka); // (*(S32*)data == 'BCF1' on LE)
         if (eqi(buf, 0, "OggS")) {
             const ogg_lim = @min(buf.len, 128);
             var i: usize = 0;
             while (i + 5 <= ogg_lim) : (i += 1) {
-                if (eqi(buf, i, "Speex")) return 20; // OGG_SPEEX
+                if (eqi(buf, i, "Speex")) return @backingInt(FileType.ogg_speex);
             }
-            return 16; // OGG_VORBIS
+            return @backingInt(FileType.ogg_vorbis);
         }
-        if (eqi(buf, 0, "Creative")) return 4; // VOC
-        if (eqi(buf, 0, "FORM") and eqi(buf, 8, "XDIR")) return 6; // XMIDI
+        if (eqi(buf, 0, "Creative")) return @backingInt(FileType.voc);
+        if (eqi(buf, 0, "FORM") and eqi(buf, 8, "XDIR")) return @backingInt(FileType.xmidi);
         if (eq(buf, 0, "RIFF")) {
-            if (eq(buf, 8, "DLS ")) return 9; // DLS
-            if (eq(buf, 8, "MLS ")) return 10; // MLS
+            if (eq(buf, 8, "DLS ")) return @backingInt(FileType.dls);
+            if (eq(buf, 8, "MLS ")) return @backingInt(FileType.mls);
         }
     }
 
     // 3. MPEG audio (also reached for an MPEG-in-WAV after unwrapping).
-    if (detectMpeg(buf[mp3_off .. mp3_off + mp3_len])) |t| return t;
+    if (detectMpeg(buf[mp3_off .. mp3_off + mp3_len])) |t| return @backingInt(t);
 
     // 4. Last resort: scan the whole image for an 'MThd' header -> MIDI.
     // Unbounded by design (the caller hands us the whole image), so the
@@ -203,10 +219,10 @@ pub fn detectFileType(data: *anyopaque, len: u32) i32 {
         const next_low = std.mem.indexOfScalarPos(u8, buf, mi, 'm') orelse std.math.maxInt(usize);
         const next = @min(next_up, next_low);
         if (next == std.math.maxInt(usize)) break;
-        if (eqi(buf, next, "MThd")) return 5; // MIDI
+        if (eqi(buf, next, "MThd")) return @backingInt(FileType.midi);
         mi = next + 1;
     }
-    return 0; // AILFILETYPE_UNKNOWN
+    return @backingInt(FileType.unknown);
 }
 
 /// WAV header inspector bounded to `max_len` bytes of `raw`. Chunk-walk reads

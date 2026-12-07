@@ -139,6 +139,7 @@ pub const detectImageClass = audio_detect.detectImageClass;
 pub const DetectedImage = audio_detect.DetectedImage;
 pub const detectMidiSize = audio_detect.detectMidiSize;
 pub const detectFileType = audio_detect.detectFileType;
+pub const FileType = audio_detect.FileType;
 pub const wavInfoBounded = audio_detect.wavInfoBounded;
 
 pub const dls_container = @import("engine/dls_container.zig");
@@ -438,6 +439,7 @@ pub fn clearFileError() void {
 // width as a pointer). open RETURNS the file length and fills *FileHandle;
 // seek takes (handle, offset, type) where type is 0=SET, 1=CUR, 2=END.
 pub const SEEK_SET: u32 = 0;
+pub const SEEK_CUR: u32 = 1;
 pub const SEEK_END: u32 = 2;
 
 pub const FileCallbacks = struct {
