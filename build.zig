@@ -48,7 +48,21 @@ fn parseMssVersion(s: []const u8) ?u16 {
 /// fatal (the pinned-Zig gate does, projectVersion does not).
 fn zonField(b: *std.Build, marker: []const u8) []const u8 {
     const io = b.graph.io;
-    const zon = std.Io.Dir.cwd().readFileAlloc(io, "build.zig.zon", b.allocator, .limited(64 * 1024)) catch return "";
+    // Read this package's zon via b.root, not the cwd: as a dependency the
+    // cwd is the consumer's root, whose .version/.minimum_zig_version are
+    // the consumer's, so the pin gate would enforce the consumer's pin
+    // (or pass vacuously) and build_options.version would name the
+    // consumer's release. b.root is this package's Cache.Path (build root
+    // for a direct build, the fetched tree for a dependency); its handle
+    // plus sub_path is exactly what Path.openFile joins. Track the file
+    // so a cached configuration cannot go stale when the zon changes.
+    b.dependOnFileContents(b.path("build.zig.zon"));
+    var sub_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    var sub: []const u8 = "build.zig.zon";
+    if (b.root.sub_path.len != 0) {
+        sub = std.fmt.bufPrint(&sub_buf, "{s}/build.zig.zon", .{b.root.sub_path}) catch return "";
+    }
+    const zon = b.root.root_dir.handle.readFileAlloc(io, sub, b.allocator, .limited(64 * 1024)) catch return "";
     const at = std.mem.indexOf(u8, zon, marker) orelse return "";
     const rest = zon[at + marker.len ..];
     const open = std.mem.indexOfScalar(u8, rest, '"') orelse return "";
@@ -94,7 +108,17 @@ const max_test_scan_bytes: usize = 16 * 1024 * 1024;
 /// the compiled test list, so a rejected filter never costs a build.
 fn anyTestNameContains(b: *std.Build, filter: []const u8) bool {
     const io = b.graph.io;
-    var dir = std.Io.Dir.cwd().openDir(io, "src", .{ .iterate = true }) catch return false;
+    // Same package-root rule as zonField: under a consumer the cwd is the
+    // consumer's root, and a walk of its src/ would answer the filter
+    // question about the wrong tree. Track it so a cached configuration
+    // cannot carry a verdict computed over a tree that has since changed.
+    b.dependOnDirectoryContents(b.path("src"));
+    var sub_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    var sub: []const u8 = "src";
+    if (b.root.sub_path.len != 0) {
+        sub = std.fmt.bufPrint(&sub_buf, "{s}/src", .{b.root.sub_path}) catch return false;
+    }
+    var dir = b.root.root_dir.handle.openDir(io, sub, .{ .iterate = true }) catch return false;
     defer dir.close(io);
     var walker = dir.walk(b.allocator) catch return false;
     defer walker.deinit();
@@ -860,8 +884,11 @@ pub fn build(b: *std.Build) void {
     // your own"), so skip the install when it is absent instead of failing the
     // build on machines without the fixtures (e.g. CI). Say which of the two
     // happened: the install tree differs, and a silently fixture-less build
-    // reads as a passing one.
-    if (std.Io.Dir.cwd().access(b.graph.io, "test_media", .{})) |_| {
+    // reads as a passing one. Track the package root contents so a cached
+    // configuration cannot keep the fixture-less shape after test_media/
+    // appears (or keep installing it after it is removed).
+    b.dependOnDirectoryContents(b.path("."));
+    if (b.root.access(b.graph.io, "test_media", .{})) |_| {
         const install_media = b.addInstallDirectory(.{
             .source_dir = b.path("test_media"),
             .install_dir = .bin,

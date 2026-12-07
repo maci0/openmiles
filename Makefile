@@ -17,8 +17,13 @@ PYTHON := $(shell command -v python3 2>/dev/null || command -v python 2>/dev/nul
 # across runs (scripts/gen_sbom.py imports check_vendored; set/dict order leaks
 # into messages and any generated output otherwise), and DONTWRITEBYTECODE
 # keeps the tree clean of __pycache__ written next to the checked-in gates.
+# LC_ALL=C/TZ=UTC pin sort order and any formatted dates in gate/build output
+# so a run under a different locale or timezone compares identically
+# (reproducible-builds.org practice); a command-line assignment still wins.
 export PYTHONHASHSEED = 0
 export PYTHONDONTWRITEBYTECODE = 1
+export LC_ALL := C
+export TZ := UTC
 
 # The pinned linters live in .venv-tools (see `make setup-tools`); put that
 # venv's bin on PATH for recipe shells only when it exists, so a contributor
@@ -520,7 +525,7 @@ setup-tools:
 	@command -v uv >/dev/null 2>&1 || { echo "error: uv $(UV_VERSION) not found on PATH; see CONTRIBUTING.md Setup" >&2; exit 1; }
 	@v=`uv --version | cut -d' ' -f2`; [ "$$v" = "$(UV_VERSION)" ] || { echo "error: uv $(UV_VERSION) required, found $$v; the .venv-tools tree is pinned to it (see UV_VERSION); see CONTRIBUTING.md Setup" >&2; exit 1; }
 	uv venv .venv-tools --python $(PYTHON_VERSION) --no-python-downloads --clear
-	VIRTUAL_ENV=.venv-tools uv pip install --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
+	VIRTUAL_ENV=.venv-tools uv pip install --require-hashes --index-strategy unsafe-best-match --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
 	@echo "tools ready in .venv-tools (ruff, yamllint; .venv-tools/bin, or .venv-tools/Scripts on Windows); make lint finds them automatically"
 
 clean:
