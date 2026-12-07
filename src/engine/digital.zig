@@ -1083,55 +1083,47 @@ pub const SamplePcmFormat = struct {
     bits: u16,
 };
 
-/// Source bytes-per-frame (channels * bits/8) parsed from a WAV/RIFF header,
-/// or null if the data is not a WAV we can read a `fmt ` chunk from. Walks the
-/// chunk list like AIL_WAV_info; used to give AIL_sample_granularity the SDK's
-/// source-format basis instead of miniaudio's decoded frame size.
-fn wavSourceBytesPerFrame(data: []const u8) ?u32 {
-    if (data.len < 44) return null;
-    if (!std.mem.eql(u8, data[0..4], "RIFF") or !std.mem.eql(u8, data[8..12], "WAVE")) return null;
+/// The two source-format facts a WAV load derives from its `fmt ` chunk:
+/// bytes-per-frame (`AIL_sample_granularity`'s basis) and, for IMA ADPCM, the
+/// block size and frames per block a byte position converts through. One walk
+/// for both: a loader that asked each helper separately re-walked the chunk
+/// list and re-read the same six fmt bytes for every sample loaded. `bpf` is
+/// null exactly where the old per-frame helper answered null (not a WAV, no
+/// readable fmt, a zero channel or bit count); `adpcm` is null for any other
+/// format or a block no larger than its per-channel headers.
+const WavSourceFormat = struct { bpf: ?u32, adpcm: ?[2]u32 };
+
+fn wavSourceFormat(data: []const u8) WavSourceFormat {
+    var out: WavSourceFormat = .{ .bpf = null, .adpcm = null };
+    if (data.len < 44) return out;
+    if (!std.mem.eql(u8, data[0..4], "RIFF") or !std.mem.eql(u8, data[8..12], "WAVE")) return out;
     var off: usize = 12;
     while (off + 8 <= data.len) {
         const tag = data[off .. off + 4];
         const csize = std.mem.readInt(u32, data[off + 4 .. off + 8][0..4], .little);
         off += 8;
         if (std.mem.eql(u8, tag, "fmt ") and csize >= 16 and off + 16 <= data.len) {
+            const format_tag = std.mem.readInt(u16, data[off .. off + 2][0..2], .little);
             const channels = std.mem.readInt(u16, data[off + 2 .. off + 4][0..2], .little);
             const bits = std.mem.readInt(u16, data[off + 14 .. off + 16][0..2], .little);
-            if (channels == 0 or bits == 0) return null;
-            return @as(u32, channels) * (@as(u32, bits) / 8);
+            if (channels != 0 and bits != 0) {
+                out.bpf = @as(u32, channels) * (@as(u32, bits) / 8);
+            }
+            if (format_tag == 0x11 and channels != 0) {
+                const block_align: u32 = std.mem.readInt(u16, data[off + 12 .. off + 14][0..2], .little);
+                if (block_align > 4 * @as(u32, channels)) {
+                    // 4 header bytes per channel (the first sample among them), then
+                    // two 4-bit samples per byte.
+                    out.adpcm = .{ block_align, (block_align - 4 * @as(u32, channels)) * 2 / @as(u32, channels) + 1 };
+                }
+            }
+            return out;
         }
         const next = off +| csize +| (csize & 1);
-        if (next <= off) return null;
+        if (next <= off) return out;
         off = next;
     }
-    return null;
-}
-
-/// An IMA ADPCM WAV's block size in bytes and frames per block, from its fmt
-/// chunk; null for any other format.
-fn wavAdpcmBlocks(data: []const u8) ?[2]u32 {
-    if (data.len < 44) return null;
-    if (!std.mem.eql(u8, data[0..4], "RIFF") or !std.mem.eql(u8, data[8..12], "WAVE")) return null;
-    var off: usize = 12;
-    while (off + 8 <= data.len) {
-        const tag = data[off .. off + 4];
-        const csize = std.mem.readInt(u32, data[off + 4 .. off + 8][0..4], .little);
-        off += 8;
-        if (std.mem.eql(u8, tag, "fmt ") and csize >= 16 and off + 16 <= data.len) {
-            if (std.mem.readInt(u16, data[off .. off + 2][0..2], .little) != 0x11) return null;
-            const channels: u32 = std.mem.readInt(u16, data[off + 2 .. off + 4][0..2], .little);
-            const block_align: u32 = std.mem.readInt(u16, data[off + 12 .. off + 14][0..2], .little);
-            if (channels == 0 or block_align <= 4 * channels) return null;
-            // 4 header bytes per channel (the first sample among them), then
-            // two 4-bit samples per byte.
-            return .{ block_align, (block_align - 4 * channels) * 2 / channels + 1 };
-        }
-        const next = off +| csize +| (csize & 1);
-        if (next <= off) return null;
-        off = next;
-    }
-    return null;
+    return out;
 }
 
 /// The rate AIL_init_sample seeds a fresh sample with, before any file is
@@ -1476,8 +1468,9 @@ pub const Sample = struct {
         // source frame size in place would make AIL_sample_granularity report
         // the old file's bytes-per-frame (loadFromBoundedPointer clears it for
         // the same reason).
-        self.src_bpf = wavSourceBytesPerFrame(data) orelse 0;
-        self.setAdpcmBlocks(data);
+        const src_fmt = wavSourceFormat(data);
+        self.src_bpf = src_fmt.bpf orelse 0;
+        self.setAdpcmBlocks(src_fmt);
         self.finishDecoderLoad(decoder);
 
         log("Sample.loadFromOwnedMemory success: s={*}, vol={d}, pan={d}, pitch={d}, loop={d}\n", .{ self, self.volume, self.pan, self.pitch, self.loop_count });
@@ -1578,7 +1571,7 @@ pub const Sample = struct {
         // source-format hint left by a previous load (loadFromMemory would
         // recompute it; there is no WAV header to parse here).
         self.src_bpf = 0;
-        self.setAdpcmBlocks(&.{});
+        self.setAdpcmBlocks(wavSourceFormat(&.{}));
         self.finishDecoderLoad(decoder);
 
         log("Sample.loadFromBoundedPointer success: s={*}, vol={d}, pan={d}, pitch={d}, loop={d}\n", .{ self, self.volume, self.pan, self.pitch, self.loop_count });
@@ -1610,8 +1603,9 @@ pub const Sample = struct {
             return error.SoundInitFailed;
         }
         self.owned_buffer = owned_copy;
-        self.src_bpf = wavSourceBytesPerFrame(internal_data) orelse 0;
-        self.setAdpcmBlocks(internal_data);
+        const src_fmt = wavSourceFormat(internal_data);
+        self.src_bpf = src_fmt.bpf orelse 0;
+        self.setAdpcmBlocks(src_fmt);
         self.finishDecoderLoad(decoder);
 
         log("Sample.loadFromMemory success: s={*}, vol={d}, pan={d}, pitch={d}, loop={d}\n", .{ self, self.volume, self.pan, self.pitch, self.loop_count });
@@ -2333,8 +2327,8 @@ pub const Sample = struct {
         applyLoopBlock(self, start_bytes, end_bytes);
     }
 
-    fn setAdpcmBlocks(self: *Sample, data: []const u8) void {
-        const blocks = wavAdpcmBlocks(data) orelse [2]u32{ 0, 0 };
+    fn setAdpcmBlocks(self: *Sample, src_fmt: WavSourceFormat) void {
+        const blocks = src_fmt.adpcm orelse [2]u32{ 0, 0 };
         self.src_adpcm_block_align = blocks[0];
         self.src_adpcm_frames_per_block = blocks[1];
     }

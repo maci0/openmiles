@@ -446,7 +446,12 @@ pub const MidiDriver = struct {
         self.clearSoundfontSource();
         self.soundfont_path = path_z;
         self.soundfont_refs = 1;
-        self.captureSoundfontSize(filename);
+        // The image just read in full is the size AIL_DLS_get_info reports, so
+        // record it instead of re-opening and re-stat'ing the same file for a
+        // number the read already produced. `image.len` is the read count the
+        // loader accepted, already within the file cap readWholeFile enforces;
+        // the u32 clamp is the only step a stat length would have needed.
+        self.soundfont_size_bytes = @intCast(@min(image.len, @as(usize, std.math.maxInt(u32))));
     }
 
     /// Load a DLS/SF2 image, or hand back the bank already loaded from this
@@ -479,27 +484,10 @@ pub const MidiDriver = struct {
         self.adoptSoundfontImage(data, size);
         self.soundfont_refs = 1;
         // `size` is already u32, so it is the record verbatim; the u64 clamp
-        // belongs to captureSoundfontSize, where the length comes off the file.
+        // The length is already in hand here; the file path records the same
+        // number from the image it read.
         self.soundfont_size_bytes = size;
         return bank;
-    }
-
-    /// Record the on-disk size of the bank just loaded, for AIL_DLS_get_info.
-    /// A file that cannot be opened or sized leaves the reported size at 0;
-    /// that is what the game sees, so the reason is named rather than left for
-    /// the operator to compare against a value of 0 that looks like an empty
-    /// bank.
-    fn captureSoundfontSize(self: *MidiDriver, filename: []const u8) void {
-        const f = fs_compat.openFile(io, filename, .{}) catch |err| {
-            log("captureSoundfontSize: cannot open '{s}' ({any}); AIL_DLS_get_info reports 0 for it\n", .{ filename, err });
-            return;
-        };
-        defer f.close(io);
-        const len = f.length(io) catch |err| {
-            log("captureSoundfontSize: cannot size '{s}' ({any}); AIL_DLS_get_info reports 0 for it\n", .{ filename, err });
-            return;
-        };
-        self.soundfont_size_bytes = @intCast(@min(len, std.math.maxInt(u32)));
     }
 
     /// Take the output rate from the open playback device, if it has one. An

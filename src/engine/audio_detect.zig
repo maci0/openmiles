@@ -156,12 +156,19 @@ pub fn detectFileType(data: *anyopaque, len: u32) i32 {
 
     // 4. Last resort: scan the whole image for an 'MThd' header -> MIDI.
     // Unbounded by design (the caller hands us the whole image), so the
-    // per-offset cost is what matters: only 'm' or 'M' can open 'MThd', and
-    // folding that byte is a single or-compare, where eqi at every offset is a
-    // four-byte ascii case fold.
-    var i: usize = 0;
-    while (i + 4 <= buf.len) : (i += 1) {
-        if ((buf[i] | 0x20) == 'm' and eqi(buf, i, "MThd")) return 5; // MIDI
+    // per-offset cost is what matters: only 'm' or 'M' can open 'MThd', so the
+    // search resumes at the next candidate byte in either case instead of
+    // testing one offset at a time, and the four-byte case fold runs only at
+    // a candidate. Two resumes, one per case: folding each byte to test one
+    // case is the per-offset cost this replaces.
+    var mi: usize = 0;
+    while (true) {
+        const next_up = std.mem.indexOfScalarPos(u8, buf, mi, 'M') orelse std.math.maxInt(usize);
+        const next_low = std.mem.indexOfScalarPos(u8, buf, mi, 'm') orelse std.math.maxInt(usize);
+        const next = @min(next_up, next_low);
+        if (next == std.math.maxInt(usize)) break;
+        if (eqi(buf, next, "MThd")) return 5; // MIDI
+        mi = next + 1;
     }
     return 0; // AILFILETYPE_UNKNOWN
 }

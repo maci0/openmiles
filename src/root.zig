@@ -523,6 +523,24 @@ pub fn fileCallbackReadAll(allocator: std.mem.Allocator, filename: [*:0]const u8
     return buf;
 }
 
+/// If file callbacks are set, open the file via the game's VFS, read it all
+/// into a freshly malloc'd buffer, and close it. The buffer is C-owned (free
+/// with `std.c.free`), and the read lands in it directly: the allocator-buffer
+/// form above would make a caller that hands out a malloc'd copy allocate the
+/// whole file twice and memcpy it once per read.
+pub fn fileCallbackReadAllMalloc(filename: [*:0]const u8) ![]u8 {
+    const opened = try openVfsSized(filename);
+    defer opened.close_fn(opened.handle);
+
+    const raw: [*]u8 = @ptrCast(std.c.malloc(opened.size) orelse return error.OutOfMemory);
+    const bytes_read = opened.read_fn(opened.handle, raw, opened.size);
+    if (bytes_read != opened.size) {
+        std.c.free(raw);
+        return error.ReadFailed;
+    }
+    return raw[0..opened.size];
+}
+
 /// Read the whole VFS file into a caller buffer with room for its full length
 /// (the same capacity contract the direct path reads into `dest` under) and
 /// close it. Returns the byte count read. No allocation: the buffer is the
@@ -604,7 +622,10 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
             };
             return d;
         }
-        const buf = fileCallbackReadAll(global_allocator, filename) catch |err| {
+        // Straight into the malloc'd buffer the caller frees, not through a
+        // second whole-file allocation and a memcpy: one allocation and one
+        // read per call.
+        const buf = fileCallbackReadAllMalloc(filename) catch |err| {
             // Name the real failure mode: a blanket "not found" would send an
             // operator chasing a missing file when the VFS read or its
             // allocation actually failed.
@@ -615,13 +636,7 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
             });
             return null;
         };
-        defer global_allocator.free(buf);
-        const out: [*]u8 = @ptrCast(std.c.malloc(buf.len) orelse {
-            setFileError("Out of memory");
-            return null;
-        });
-        @memcpy(out[0..buf.len], buf);
-        return out;
+        return @ptrCast(buf.ptr);
     }
     const path = std.mem.span(filename);
     const file = fs_compat.openFile(io, path, .{}) catch |err| {
