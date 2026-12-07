@@ -698,7 +698,12 @@ pub fn build(b: *std.Build) void {
     // test and native_rib_test). It comes from the `test` step below and
     // from the install_harness step `make harnesses` runs. Compiling it
     // here still happens through those steps, never on a plain build.
-    harness_step.dependOn(&install_mock.step);
+    // The harnesses step only compiles it (mock_asi.step, not the install
+    // step): this step is documented and used as compile-only, so depending
+    // on install_mock here would write bin/plugins/mock.asi into whatever
+    // --prefix the caller named, where a later `make harnesses` or test run
+    // could read a stale copy this step was never asked to place.
+    harness_step.dependOn(&mock_asi.step);
     // The plugin-loading test reads zig-out/bin/plugins/mock.asi from disk. A
     // cross-compile (-Dtarget=x86-windows) installs a PE image under that same
     // path, so the test step must re-install its own-target copy first or the

@@ -47,9 +47,6 @@ from pathlib import Path
 PROG = "check_test_collection.py"
 ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_TEST_BINARIES = 2  # test_root.zig + engine_test_root.zig
-# A filtered subset lists one test; a real root lists hundreds. Below this a
-# listing is a subset and must not claim a root.
-MIN_LISTED_TESTS = 10
 TEST_DECL = re.compile(r'^\s*test\s+"([^"]*)"', re.MULTILINE)
 # Terminal-mode test runner, one line per test on stderr:
 #   12/559 utils.wide.test.ascii round trip...OK
@@ -206,43 +203,29 @@ def pick_test_binaries():
         and os.access(p, os.X_OK)
     ]
     candidates.sort(key=lambda p: p.stat().st_size, reverse=True)
-    seen_sizes: set[int] = set()
-    distinct = []
-    for p in candidates:
-        if p.stat().st_size not in seen_sizes:
-            distinct.append(p)
-            seen_sizes.add(p.stat().st_size)
+    # Classify without running: a test binary carries the fully-qualified
+    # names of its tests as strings (the runner prints them), so one byte
+    # search per candidate picks the pair. Running every cached candidate
+    # instead re-ran the suite once per superseded build in the cache --
+    # 85 distinct sizes here, each run seconds to ~11s -- which made this
+    # gate slower the longer the cache lived. The largest binary carrying
+    # a root's marker wins: a cache hit rewrites nothing, and a stale
+    # larger build could only outrank a shrunk current one, in which case
+    # the current tests are a subset of the picked binary's and the
+    # declared-vs-collected comparison below still runs against it. The
+    # picked pair is still executed by collected_names, so a binary whose
+    # embedded names print nothing fails there, not here.
+    markers = (b"main_test.test.", b"engine.digital.test.")
     picked: list[Path] = []
-    picked_roots: set[str] = set()
-    # Distinct sizes only: superseded builds of the main root differ
-    # in size by KiB, so the engine binary (half the size) sits far
-    # down the size order. Scan until both roots are found; each
-    # run is seconds and the scan stops at the engine root.
-    for p in distinct:
-        proc2 = subprocess.run(  # noqa: S603
-            [str(p)],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=600,
-            check=False,
-        )
-        found = RAN_LINE.findall(proc2.stdout + proc2.stderr)
-        if not found:
+    picked_markers: set[bytes] = set()
+    for p in candidates:
+        data = p.read_bytes()
+        hit = next((m for m in markers if m in data and m not in picked_markers), None)
+        if hit is None:
             continue
-        roots_seen = {
-            "engine"
-            if f.startswith("engine.")
-            else "main"
-            if f.startswith("main_test.")
-            else "other"
-            for f in found
-        }
-        for r in roots_seen:
-            if r != "other" and r not in picked_roots and len(found) > MIN_LISTED_TESTS:
-                picked.append(p)
-                picked_roots.add(r)
-        if len(picked_roots) >= EXPECTED_TEST_BINARIES:
+        picked.append(p)
+        picked_markers.add(hit)
+        if len(picked_markers) >= EXPECTED_TEST_BINARIES:
             break
     return picked
 
