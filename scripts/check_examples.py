@@ -54,8 +54,14 @@ VERSION_RE = re.compile(r"^\s*#\s*define\s+OPENMILES_MSS_VERSION\s+(\d+)", re.MU
 
 # The warning set build.zig compiles C with, and the one check_header.py
 # compiles the header under, so a snippet that passes here is the same
-# translation unit a consumer's build would accept.
+# translation unit a consumer's build would accept. -O2 travels with
+# _FORTIFY_SOURCE=2 at the foot of the list: build.zig passes that define
+# only outside Debug because glibc's features.h #warnings (promoted by
+# -Werror) when it is defined at -O0, so an unoptimized compile here fails
+# a snippet including a libc header on a gnu target while passing on musl.
+# These gates compile only; they do not run the object.
 CFLAGS = [
+    "-O2",
     "-c",
     "-std=c99",
     "-Wall",

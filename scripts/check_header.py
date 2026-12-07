@@ -619,11 +619,18 @@ def compile_problems():
 # The warning set is the one c_flags carries in build.zig, so a construct the
 # build would reject fails here too. A copy, not a source of truth: build.zig
 # owns the list, and scripts/check_toolchain_pins.py asserts the two agree.
+# -O2 travels with _FORTIFY_SOURCE=2 below: build.zig passes that define only
+# outside Debug because glibc's features.h #warnings (promoted by -Werror)
+# when it is defined at -O0, so an unoptimized compile here fails every
+# translation unit that includes a libc header on a gnu target while passing
+# on musl. -O2 is the mode that define belongs to; this gate compiles only,
+# it does not run the object.
 def compile_header(zig, tu, out_dir):
     return subprocess.run(  # noqa: S603
         [
             zig,
             "cc",
+            "-O2",
             "-c",
             "-std=c99",
             "-Wall",
