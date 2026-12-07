@@ -26,11 +26,21 @@ Reported per problem:
              footer compare link points past the next release
   STALE      `.version` still names the last tagged release while
              `## [Unreleased]` is non-empty: bump `.version`, move the notes
-             under `## [<version>]`, and regenerate the SBOM in one commit
+             under `## [<version>]`, and regenerate the SBOM in one commit;
+             or `.version`'s section was cut (the commit that introduced its
+             heading) and a consumer-facing change landed after it with no
+             later CHANGELOG.md entry: the section is frozen, so the change
+             belongs under `## [Unreleased]` of the next version
 
 The Unreleased-vs-tagged check needs `git`: the last `v*` tag reachable from
 HEAD names the shipped version. Where git has no such tag (a tree with no
-history), only the static checks run, and the script says so.
+history), only the static checks run, and the script says so. The post-cut
+check is also git-based: it finds the commit that introduced
+`## [<version>]` and requires a CHANGELOG.md commit at or after the newest
+consumer-facing (driver API/header/bindings) commit past that cut, so a
+section cannot be frozen and then quietly outrun by the code it claims to
+describe. A section that exists only in the working tree (not yet committed)
+has no cut commit and the check passes it by construction.
 """
 
 import argparse
@@ -62,6 +72,21 @@ ZON_VERSION_RE = re.compile(r'^\s*\.version\s*=\s*"([^"]*)"', re.MULTILINE)
 SECTION_RE = re.compile(r"^## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$", re.MULTILINE)
 LINK_RE = re.compile(r"^\[([^\]]+)\]:\s*(\S+)\s*$", re.MULTILINE)
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+
+# Paths a consumer of a release can observe: the exported driver surface, the
+# header games compile against, the C bindings, and the build script that
+# decides what a plain `zig build` installs. A change under one of these
+# after its release section was cut is a changelog fact, not a detail a
+# maintainer can fold in silently.
+CONSUMER_PATHS = (
+    "build.zig",
+    "src/api",
+    "src/bindings",
+    "src/engine",
+    "src/mss.h",
+    "src/rib",
+    "src/root.zig",
+)
 
 
 def parse_version(text: str) -> tuple[int, int, int] | None:
@@ -216,6 +241,63 @@ def sbom_problems(version: str) -> list[str]:
     return problems
 
 
+def _git(*args: str) -> str | None:
+    git = shutil.which("git")
+    if git is None:
+        return None
+    try:
+        # S603: fixed argv, no shell; nothing from file content reaches it.
+        out = subprocess.run(  # noqa: S603
+            [git, *args],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def post_cut_problems(version: str) -> list[str]:
+    cut = _git(
+        "log", "--reverse", "--format=%H", "-S", f"## [{version}]", "--", "CHANGELOG.md"
+    )
+    if not cut:
+        return []  # section uncommitted or no history: nothing past a cut yet
+    cut = cut.splitlines()[0]
+    latest_consumer = _git("log", "-1", "--format=%H", f"{cut}..HEAD", "--", *CONSUMER_PATHS)
+    if not latest_consumer:
+        return []
+    latest_notes = _git("log", "-1", "--format=%H", f"{cut}..HEAD", "--", "CHANGELOG.md") or cut
+    git = shutil.which("git")
+    covered = False
+    if git is not None:
+        try:
+            covered = (
+                subprocess.run(  # noqa: S603
+                    [git, "merge-base", "--is-ancestor", latest_consumer, latest_notes],
+                    cwd=ROOT,
+                    check=False,
+                    timeout=30,
+                ).returncode
+                == 0
+            )
+        except (OSError, subprocess.SubprocessError):
+            covered = False
+    if covered:
+        return []
+    return [
+        (
+            f"STALE      CHANGELOG.md section [{version}] was cut in {cut[:12]} but "
+            f"consumer-facing commit {latest_consumer[:12]} landed after it with no "
+            "later CHANGELOG.md entry; record it under ## [Unreleased] of the next "
+            "version (and bump .version) instead of extending the cut section"
+        )
+    ]
+
+
 def tagged_problems(version: str, secs) -> list[str]:
     bodies = {name: body for name, _, body in secs}
     unreleased_filled = "Unreleased" in bodies and body_has_entries(bodies["Unreleased"])
@@ -270,6 +352,7 @@ def main() -> int:
     problems += link_problems(text, secs)
     problems += sbom_problems(version)
     problems += tagged_problems(version, secs)
+    problems += post_cut_problems(version)
 
     for problem in problems:
         print(problem)

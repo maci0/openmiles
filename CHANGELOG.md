@@ -45,6 +45,50 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-07
+
+### Added
+
+- v7 filter properties (`-Dmss-version` 7/8/9 builds): `AIL_filter_property`
+  and `AIL_sample_stage_property` (plus its v7 6-argument form) now answer
+  over the sample's attached filter instead of returning failure for every
+  call, and `AIL_enumerate_filter_properties`,
+  `AIL_enumerate_filter_sample_properties`, and
+  `AIL_enumerate_sample_stage_properties` now fill `RIB_INTERFACE_ENTRY`
+  records (Cutoff/Order, `RIB_FLOAT` subtype) instead of name pointers.
+  `RIB_load_static_provider_library` now loads a statically linked provider
+  (`RIB_Main` called under the loading-provider context, the provider adopted
+  into the application registry) instead of always returning null.
+  Migration: callers compiled against the previous stub behaviour need no
+  change; a caller that passed a name pointer to the property enumerators
+  must now pass a `RIB_INTERFACE_ENTRY` as `mss.h` declares.
+
+### Fixed
+
+- Non-finite inputs no longer poison stored state: 3D position/cone angles,
+  playback-rate factor, master volume, listener/sample positions, vector
+  normalization, and 5.1/volume-pan stores keep the previous value (or the
+  clamped fallback) per axis instead of storing NaN/Inf that every later
+  getter handed back. Finite values are unchanged.
+- Stream-buffer, soundfont, sample-load, and effect lifecycle: a rejected
+  repeat stream-buffer submission no longer tears down the live stream;
+  displaced soundfonts are queued instead of dropped; 3D state set before a
+  sample load is re-applied to the new voice; tempo (BPM) rounding, cone
+  Inf guards, and f64 position math replace truncated f32 position math;
+  voice start/stop and effect reattach failures are logged with the sample
+  state left unchanged instead of reporting a started/paused voice that
+  never moved; memory writes are capped at the shared image cap and plugin
+  image identity is SHA-256 (a crafted non-cryptographic hash collision could
+  previously hand back the wrong module); `AIL_sprintf` tolerates a null
+  buffer/format; millisecond positions round to nearest instead of
+  truncating; `bytesPerFrame` never reports zero before a load.
+- `AIL_file_callbacks` (v9) and `MilesSetSoundStartOffset` now install/apply
+  instead of discarding their arguments, and `AIL_background_CPU_percent`
+  reports the primary digital driver's load instead of always 0.
+- Harness and gate scripts answer `--version` (naming the project version
+  from `build.zig.zon`) and exit 141 rather than printing a traceback when
+  their stdout pipe closes early.
+
 ## [0.8.0] - 2026-12-07
 
 ### Changed
@@ -1574,7 +1618,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/maci0/openmiles/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/maci0/openmiles/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/maci0/openmiles/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/maci0/openmiles/compare/v0.5.0...v0.6.0
