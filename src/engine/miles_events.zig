@@ -495,12 +495,22 @@ pub fn destroyInstance(inst: *SoundInstance) void {
 // Create a tracked instance for a start-sound step. soundname is taken up to the
 // first ':'; its duration is resolved from the loaded-bank container.
 pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []const u8, user_buffer: ?*anyopaque, ubl: i32) u64 {
-    reapCompletedInstances();
+    // No reapCompletedInstances() walk here: enqueueing N start-sound steps
+    // re-walked every live instance per creation (O(n^2) per event). COMPLETE
+    // entries are reaped by the poll sweeps (MilesGetEventSystemState and
+    // siblings) and the hard cap below bounds the list regardless, so the
+    // per-create walk bought nothing but quadratic time.
     enforceLimits(labels_in); // evict to make room under each labelled cap
     // Bound the list itself (see max_tracked_instances): evict oldest first.
     // g_instances is id-ordered, so the head is the oldest tracked instance.
-    while (g_instances.items.len >= max_tracked_instances) {
-        destroyInstance(g_instances.orderedRemove(0));
+    if (g_instances.items.len >= max_tracked_instances) {
+        // One compaction, not orderedRemove(0) per excess entry (each shifting
+        // the whole list): evict the whole excess head in one pass.
+        const excess = g_instances.items.len - max_tracked_instances + 1;
+        for (g_instances.items[0..excess]) |inst| destroyInstance(inst);
+        const keep = g_instances.items.len - excess;
+        @memmove(g_instances.items[0..keep], g_instances.items[excess..][0..keep]);
+        g_instances.shrinkRetainingCapacity(keep);
     }
     const cut = std.mem.indexOfScalar(u8, soundname_full, ':') orelse soundname_full.len;
     const sound = soundname_full[0..cut];

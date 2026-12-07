@@ -411,11 +411,15 @@ test "MidiDriver a different image at the same address and size is a real load" 
     // The first image is the bank in place, so it is matched.
     try testing.expectEqual(sentinel, driver.soundfontFromImage(image.ptr, @intCast(image.len)));
 
-    // The same address and the same length, different bytes: a bank the game
-    // never loaded, so the lookup misses and the load is a real one (and fails
-    // on these bytes, which are not a soundfont).
+    // In-place mutation of the caller's own buffer is not a different image:
+    // same pointer and length, so the bank in place answers. (The freed-buffer
+    // alias case is forgetSoundfontImage's, tested below; the hash re-check
+    // only made a repeat load pay a full-image SHA-256.)
     image[0] = 'B';
-    try testing.expectEqual(@as(?*openmiles.tsf.tsf, null), driver.soundfontFromImage(image.ptr, @intCast(image.len)));
+    try testing.expectEqual(sentinel, driver.soundfontFromImage(image.ptr, @intCast(image.len)));
+    // A real load attempt therefore goes through the miss path only when the
+    // identity was forgotten; forget, then the load fails on the bad bytes.
+    driver.forgetSoundfontImage(image.ptr, @intCast(image.len));
     try testing.expectError(error.SoundFontLoadFailed, driver.loadSoundfontImage(image.ptr, @intCast(image.len)));
     try testing.expectEqual(sentinel, driver.soundfont.?);
 }

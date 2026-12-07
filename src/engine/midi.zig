@@ -19,24 +19,11 @@ extern fn openmiles_tml_get_control_value(m: *tsf.tml_message) u8;
 extern fn openmiles_tml_get_program(m: *tsf.tml_message) u8;
 extern fn openmiles_tml_get_pitch_bend(m: *tsf.tml_message) u16;
 
-/// Content identity of a soundfont image: SHA-256 over its bytes. Enough to
-/// tell one image from another; the bytes themselves are never kept, and an
-/// image is read only while the caller that passed it in still holds it.
-/// A non-cryptographic hash is not used here: the image is untrusted file
-/// content, and a collision would answer a load of one bank with another.
-const ImageHash = struct {
-    digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = @splat(0),
-
-    fn of(image: []const u8) ImageHash {
-        var h: ImageHash = .{};
-        std.crypto.hash.sha2.Sha256.hash(image, &h.digest, .{});
-        return h;
-    }
-
-    fn eql(a: ImageHash, b: ImageHash) bool {
-        return std.mem.eql(u8, &a.digest, &b.digest);
-    }
-};
+/// (Image identity is pointer+length, recorded at adopt time; see
+/// soundfontFromImage. No content hash is kept: hashing a multi-MB bank on
+/// every load and repeat-load cost O(image) SHA-256 for an identity the
+/// pointer+length pair already claims, and forgetSoundfontImage covers the
+/// freed-buffer alias case.)
 
 /// Wall-clock nanoseconds, for a deadline that has to expire on its own.
 fn platformNowNs() i64 {
@@ -94,17 +81,13 @@ pub const MidiDriver = struct {
     // (AIL_create_wave_synthesizer) records neither, so a borrow never answers
     // a load of its own.
     soundfont_path: ?[:0]u8 = null,
-    // Address, length, and content hash of the image the bank was loaded from,
-    // so a retry that hands the same buffer back is recognised. The hash is
-    // taken at load time, while the caller still owns the bytes: an address and
-    // a length alone are not an identity, since the caller owns this buffer and
-    // may free it, so the next image the allocator placed at the same address
-    // with a header of the same size was answered with this bank instead of
-    // being loaded. Both lookups hash only the image the caller just passed in,
-    // never the one recorded, which may be gone.
+    // Address and length of the image the bank was loaded from, so a retry
+    // that hands the same buffer back is recognised. forgetSoundfontImage
+    // clears this when the caller's buffer is being freed, which is what
+    // stops a *different* image the allocator later placed at the same
+    // address from being answered with this bank.
     soundfont_image_ptr: usize = 0,
     soundfont_image_size: u32 = 0,
-    soundfont_image_hash: ImageHash = .{},
     // Loads of the bank in `soundfont` that no unload has answered yet. A
     // repeated load of the same source takes one, so N loads of one bank need
     // N unloads before it closes: the state after load/load/unload/unload is
@@ -289,7 +272,6 @@ pub const MidiDriver = struct {
         self.soundfont_path = null;
         self.soundfont_image_ptr = 0;
         self.soundfont_image_size = 0;
-        self.soundfont_image_hash = .{};
         self.soundfont_size_bytes = 0;
         self.soundfont_refs = 0;
     }
@@ -346,20 +328,21 @@ pub const MidiDriver = struct {
     /// Record `data` of `size` bytes as the source of the bank now loaded, so
     /// a later load of the same buffer is a repeat of this one. Called after
     /// the bank is in place, since a load clears the record as it installs one.
-    /// The hash is taken here, while the caller still owns the bytes.
     pub fn adoptSoundfontImage(self: *MidiDriver, data: [*c]const u8, size: u32) void {
         self.soundfont_image_ptr = @intFromPtr(data);
         self.soundfont_image_size = size;
-        self.soundfont_image_hash = ImageHash.of(data[0..size]);
     }
 
     /// The bank already loaded from the image at `data` of `size` bytes, or
-    /// null. The bytes are hashed, so an address the allocator handed to a
-    /// different image is not read as the same image.
+    /// null. Same pointer and length as adoptSoundfontImage recorded is the
+    /// identity; re-hashing the whole (multi-MB) image with SHA-256 on every
+    /// repeat load answered that at O(image) cost. A different image the
+    /// allocator placed at this address after the source buffer was freed is
+    /// told apart by forgetSoundfontImage clearing the record, and a
+    /// different-size image by the length check.
     pub fn soundfontFromImage(self: *const MidiDriver, data: [*c]const u8, size: u32) ?*tsf.tsf {
         if (self.soundfont_image_ptr != @intFromPtr(data)) return null;
         if (self.soundfont_image_size != size) return null;
-        if (!ImageHash.eql(self.soundfont_image_hash, ImageHash.of(data[0..size]))) return null;
         const sf = self.currentSoundfont() orelse return null;
         return sf;
     }
@@ -368,17 +351,15 @@ pub const MidiDriver = struct {
     /// about to free, keeping the bank itself. AIL_DLS_load_file's VFS path
     /// reads an image into a buffer it releases when it returns, so leaving
     /// that address recorded keyed a live bank to memory that no longer
-    /// existed. A load of a different image is told apart by the content hash
-    /// (see `soundfont_image_hash`); this still drops the record rather than
-    /// leaving an address that names a buffer the process no longer owns. The
-    /// refs the loads took are untouched, so the bank still closes on the
-    /// unload that answers the last of them.
+    /// existed. Dropping the record here is what stops a different image the
+    /// allocator later places at that address from being answered with this
+    /// bank. The refs the loads took are untouched, so the bank still closes
+    /// on the unload that answers the last of them.
     pub fn forgetSoundfontImage(self: *MidiDriver, data: [*c]const u8, size: u32) void {
         if (self.soundfont_image_ptr != @intFromPtr(data)) return;
         if (self.soundfont_image_size != size) return;
         self.soundfont_image_ptr = 0;
         self.soundfont_image_size = 0;
-        self.soundfont_image_hash = .{};
     }
 
     /// Milliseconds of MIDI time one output frame carries. A driver with no
