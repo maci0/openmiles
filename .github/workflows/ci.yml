@@ -111,6 +111,21 @@ jobs:
           uv tool install "yamllint==${version}"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      - name: Install shellcheck
+        if: matrix.os == 'ubuntu-24.04'
+        # The pinned binary, not the runner image's floating one: shellcheck is
+        # the fourth analyzer in `make lint`, and check-host-tools refuses any
+        # other version, so CI has to install the Makefile pin like the others.
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^SHELLCHECK_VERSION := //p' Makefile)
+          [ -n "$version" ] || { echo "no SHELLCHECK_VERSION in the Makefile" >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/shellcheck"
+          url="https://github.com/koalaman/shellcheck/releases/download/v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
+          curl -fsSL "$url" | tar -xJ -C "$RUNNER_TEMP/shellcheck" --strip-components=1
+          install -m 0755 "$RUNNER_TEMP/shellcheck/shellcheck" "$HOME/.local/bin/shellcheck"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
       - name: Lint (zig fmt + ruff + shellcheck + yamllint + C header parity, same rules as `make lint`)
         if: matrix.os == 'ubuntu-24.04'
         run: make lint

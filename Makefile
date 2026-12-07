@@ -169,6 +169,12 @@ YAMLLINT_VERSION := 1.38.0
 # both workflows read it, the same way they read the two linters above.
 UV_VERSION := 0.12.19
 
+# shellcheck is the fourth analyzer in the lint gate, and the only one that
+# arrived unpinned from the runner image, so its version drifted with the
+# image rather than with a deliberate bump. Pinned like ruff/yamllint above;
+# check-host-tools refuses any other version, and both workflows install it.
+SHELLCHECK_VERSION := 0.9.0
+
 # The Zig pin lives in build.zig.zon and the ruff, yamllint, and uv pins here;
 # ci.yml and release.yml read all four from here rather than repeating them,
 # and check-pins fails a workflow that types one of its own.
@@ -222,7 +228,8 @@ check-yaml:
 	yamllint .github
 
 check-host-tools:
-	@command -v shellcheck >/dev/null 2>&1 || { echo "error: shellcheck not found on PATH; 'make lint' shellchecks scripts/*.sh and the workflow run blocks" >&2; exit 1; }
+	@command -v shellcheck >/dev/null 2>&1 || { echo "error: shellcheck $(SHELLCHECK_VERSION) not found on PATH; 'make lint' shellchecks scripts/*.sh and the workflow run blocks" >&2; exit 1; }
+	@v=`shellcheck --version | sed -n 's/^version: //p'`; [ "$$v" = "$(SHELLCHECK_VERSION)" ] || { echo "error: shellcheck $(SHELLCHECK_VERSION) required, found $$v; install the pinned shellcheck binary (versioned download in .github/workflows/ci.yml)" >&2; exit 1; }
 	@command -v yamllint >/dev/null 2>&1 || { echo "error: yamllint $(YAMLLINT_VERSION) not found on PATH; 'make lint' checks .github with it, uv tool install yamllint==$(YAMLLINT_VERSION)" >&2; exit 1; }
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
 
@@ -307,7 +314,7 @@ help:
 	@echo "  check-yaml          assert yamllint on PATH is the pinned version, then lint .github"
 	@echo "  check-interpreter   assert a Python 3 interpreter is named python3 or python"
 	@echo "  check-parity-tools  assert pefile is importable (only make parity needs it)"
-	@echo "  check-pins          assert the zig, uv, ruff, and yamllint pins agree across the tree, no workflow repeats one, the C warning set matches c_flags, and the interpreter meets ruff.toml's floor"
+	@echo "  check-pins          assert the zig, uv, ruff, yamllint, and shellcheck pins agree across the tree, no workflow repeats one, the C warning set matches c_flags, and the interpreter meets ruff.toml's floor"
 	@echo ""
 	@echo "These targets take no arguments, so 'make check-header --help' is make's own"
 	@echo "help and the check does not run. The Python gates behind them print their own"

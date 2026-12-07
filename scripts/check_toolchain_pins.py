@@ -67,7 +67,7 @@ RUFF_TOML = ROOT / "ruff.toml"
 # Makefile variables that name a tool version. Each is a literal here and
 # nowhere else: both workflows that install these tools read them out of the
 # Makefile, and this script is what holds them to that.
-PINS = ("UV_VERSION", "RUFF_VERSION", "YAMLLINT_VERSION")
+PINS = ("UV_VERSION", "RUFF_VERSION", "YAMLLINT_VERSION", "SHELLCHECK_VERSION")
 
 # The workflows that install the pinned linters, each of which has to take every
 # pin out of the Makefile rather than repeating it. A literal in either is a
@@ -340,7 +340,8 @@ def main():
 
     print(
         f"toolchain pins agree: zig {zig}, uv {pins['UV_VERSION']}, "
-        f"ruff {pins['RUFF_VERSION']}, yamllint {pins['YAMLLINT_VERSION']}"
+        f"ruff {pins['RUFF_VERSION']}, yamllint {pins['YAMLLINT_VERSION']}, "
+        f"shellcheck {pins['SHELLCHECK_VERSION']}"
     )
     return 0
 
