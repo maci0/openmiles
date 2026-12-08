@@ -52,8 +52,10 @@ are not the shipped sweep: `scripts/check_all_versions.sh` diffs the swept
 builds (`3`, `4`, `5`, `6.1`, `6.5`, `7`, `8`, `9`) against its own `REF_ENTRIES`
 list (3.6a, 4.0g, 5.0b, 6.1d, 6.5h, 7.0k, 8.0e, 9.1d; see Tooling above) and reports
 0 missing / 0 decoration mismatch for each. The live verdict is that
-script's output, not this table — in particular the v6 row (a 6.0 mainline
-binary) and the 5.0m/5.0r row name references the shipped sweep does not use.
+script's output, not this table. In particular the v6 row (a 6.0 mainline
+binary) and the 5.0m/5.0r row name references the shipped sweep does not use,
+and the v4 row and the v4 result below were diffed against the `4.0h-mss32.dll`
+file, which is 5.0h.
 
 Against a representative mainline DLL for each major version the export tables
 matched exactly (0 missing, 0 decoration mismatch) in those runs:
