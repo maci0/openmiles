@@ -2101,16 +2101,39 @@ pub fn randomNameBytes(buf: []u8) !void {
 
 // --- Startup time ---
 
-var startup_ns: i64 = 0;
+var startup_ns_lo: std.atomic.Value(u32) = .init(0);
+var startup_ns_hi: std.atomic.Value(u32) = .init(0);
+var startup_ns_seqlock: std.atomic.Value(u32) = .init(0);
 var startup_ns_mutex: std.Io.Mutex = .init;
 var startup_ns_ready: bool = false;
+
+fn loadStartupNs() i64 {
+    while (true) {
+        const seq1 = startup_ns_seqlock.load(.acquire);
+        if (seq1 & 1 != 0) continue;
+        const lo = startup_ns_lo.load(.acquire);
+        const hi = startup_ns_hi.load(.acquire);
+        if (startup_ns_seqlock.load(.acquire) == seq1) {
+            const bits: u64 = (@as(u64, hi) << 32) | lo;
+            return @bitCast(bits);
+        }
+    }
+}
+
+fn storeStartupNs(value: i64) void {
+    _ = startup_ns_seqlock.fetchAdd(1, .acq_rel);
+    const bits: u64 = @bitCast(value);
+    startup_ns_lo.store(@truncate(bits), .release);
+    startup_ns_hi.store(@truncate(bits >> 32), .release);
+    _ = startup_ns_seqlock.fetchAdd(1, .release);
+}
 
 pub fn ensureStartupTime() void {
     if (@atomicLoad(bool, &startup_ns_ready, .acquire)) return;
     startup_ns_mutex.lockUncancelable(io);
     defer startup_ns_mutex.unlock(io);
     if (!startup_ns_ready) {
-        startup_ns = nowNs();
+        storeStartupNs(nowNs());
         @atomicStore(bool, &startup_ns_ready, true, .release);
     }
 }
@@ -2122,7 +2145,7 @@ pub fn useVirtualClock(start_ns: i64) void {
     clock.installVirtual(start_ns);
     startup_ns_mutex.lockUncancelable(io);
     defer startup_ns_mutex.unlock(io);
-    startup_ns = nowNs();
+    storeStartupNs(nowNs());
     @atomicStore(bool, &startup_ns_ready, true, .release);
 }
 
@@ -2132,19 +2155,17 @@ pub fn useRealClock() void {
     clock.restoreReal();
     startup_ns_mutex.lockUncancelable(io);
     defer startup_ns_mutex.unlock(io);
-    startup_ns = 0;
+    storeStartupNs(0);
     @atomicStore(bool, &startup_ns_ready, false, .release);
 }
 
 fn elapsedNs() u64 {
     ensureStartupTime();
-    // Snapshot the base under the mutex, the argument Clock.nowNs makes for
-    // virtual_ns: startup_ns is a plain i64 and the 32-bit target has no
-    // 64-bit atomics, so an unlocked read tears against useVirtualClock
-    // rewriting it. ensureStartupTime only orders the ready flag, not this.
-    startup_ns_mutex.lockUncancelable(io);
-    const base = startup_ns;
-    startup_ns_mutex.unlock(io);
+    // Seqlock snapshot, not a mutex: getMsCount/getUsCount are per-frame
+    // polls, and locking here paid an uncontended mutex on every call plus
+    // serialized concurrent pollers. The base changes only when a clock is
+    // installed or restored, so a torn pair is retried rather than locked.
+    const base = loadStartupNs();
     return @intCast(@max(0, nowNs() - base));
 }
 

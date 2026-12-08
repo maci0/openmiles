@@ -5694,6 +5694,24 @@ test "real clock restored after a virtual-clock run" {
     try testing.expect(openmiles.getMsCount() < 60_000);
 }
 
+test "elapsed counters re-base exactly on a second virtual install" {
+    // The startup base is a seqlock pair of 32-bit halves: a torn read across
+    // a rebase would read a base near the torn mix and report a wildly wrong
+    // elapsed. Installing twice pins that the stored base is whole each time.
+    openmiles.useVirtualClock(1_000_000);
+    defer openmiles.useRealClock();
+    try testing.expectEqual(@as(u64, 0), openmiles.getMsCount64());
+    openmiles.clock.advance(2 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(u64, 2), openmiles.getMsCount64());
+    try testing.expectEqual(@as(u64, 2000), openmiles.getUsCount64());
+
+    openmiles.useVirtualClock(5_000_000);
+    try testing.expectEqual(@as(u64, 0), openmiles.getMsCount64());
+    openmiles.clock.advance(3 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(u64, 3), openmiles.getMsCount64());
+    try testing.expectEqual(@as(u32, 3000), openmiles.getUsCount());
+}
+
 test "simulation seed replays invented names, and production entropy does not" {
     // The seed is the second half of a replayable run: the virtual clock fixes
     // the time, this fixes the one name the run invents (the temporary file an

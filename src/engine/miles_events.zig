@@ -391,45 +391,12 @@ fn instanceHasLabel(inst: *const SoundInstance, label: []const u8) bool {
 }
 // Evict the oldest instances carrying `label` until a slot is free under `lim`
 // (a cap of 0 evicts every one of them).
-fn evictOldestWithLabel(label: []const u8, lim: u32) void {
-    const cap: usize = lim;
-    // Count the matches before gathering them. Every start-sound step runs this
-    // for each of its labels, and the ordinary case is a list already under the
-    // cap, which evicts nothing: growing and releasing a list of every match to
-    // discover that cost one allocation and two passes over the instances per
-    // label per step, for a decision the count alone settles.
-    var matched: usize = 0;
-    for (g_instances.items) |inst| {
-        if (instanceHasLabel(inst, label)) matched += 1;
-    }
-    if (matched < cap) return;
-    // Now the list is over the cap and the gather is the work: reserve against
-    // the count just taken rather than the whole instance list, which is
-    // larger whenever any instance carries a different label.
-    var matches: std.ArrayListUnmanaged(*SoundInstance) = .empty;
-    defer matches.deinit(root.global_allocator);
-    matches.ensureTotalCapacity(root.global_allocator, matched) catch |err| {
-        root.log("MilesEvents: reserving {d} matches for label '{s}' failed ({any}); the gather grows on demand\n", .{ matched, label, err });
-    };
-    for (g_instances.items) |inst| {
-        if (!instanceHasLabel(inst, label)) continue;
-        // A scan that cannot finish leaves the cap unenforced and the new sound
-        // pushes the instance count past it, so say the limit was not applied
-        // rather than let the caller read a bounded count as a true one.
-        matches.append(root.global_allocator, inst) catch |err| {
-            root.setLastErrorFmt("Cannot enforce the concurrent-sound limit for label '{s}' ({any})", .{ label, err });
-            return;
-        };
-    }
-    // g_instances is id-ordered, so the gather is too: victims are its head.
-    // One slot short of the cap is enough room for the sound being added; a cap
-    // of 0 has no slot, so it evicts all matches.
-    const victims = matches.items[0..@min(matches.items.len, matches.items.len - cap + 1)];
-    // Compact the array in one pass, testing the mark rather than the victim's
-    // identity (membership by value was an O(N·V) victim scan per instance).
-    // The write cursor never passes the read cursor, so the in-place
-    // compaction is safe and keeps the survivors id-ordered.
-    for (victims) |victim| victim.evict_mark = true;
+fn compactEvictMarked() void {
+    // One pass testing the mark rather than the victim's identity (membership
+    // by value was an O(N·V) victim scan per instance). The write cursor
+    // never passes the read cursor, so the in-place compaction is safe and
+    // keeps the survivors id-ordered. This pass reads only the mark, never
+    // re-tokenizes labels.
     var w: usize = 0;
     for (g_instances.items) |inst| {
         if (inst.evict_mark) {
@@ -440,6 +407,70 @@ fn evictOldestWithLabel(label: []const u8, lim: u32) void {
         w += 1;
     }
     g_instances.shrinkRetainingCapacity(w);
+}
+
+fn evictOldestWithLabel(label: []const u8, lim: u32) void {
+    const cap: usize = lim;
+    // Evict the oldest matches until one slot is free under the cap for the
+    // sound being added: victims are the first `matched - cap + 1` matches
+    // (all of them when cap <= 1, nothing when matched < cap). Equivalently
+    // a match is a victim iff at least cap-1 matches follow it, so a scan
+    // that keeps the last cap-1 matches in a ring marks each match the ring
+    // pushes out, in one label scan and no allocation. That replaces the
+    // count-then-gather form, which tokenized every instance's labels twice
+    // and allocated a match list whenever the cap was reached -- the steady
+    // state of a game continuously playing capped sounds, where every
+    // start-sound step evicts one.
+    if (cap <= 1) {
+        var any = false;
+        for (g_instances.items) |inst| {
+            if (!instanceHasLabel(inst, label)) continue;
+            inst.evict_mark = true;
+            any = true;
+        }
+        if (any) compactEvictMarked();
+        return;
+    }
+    const ring_cap = cap - 1;
+    if (ring_cap <= 64) {
+        var ring: [64]*SoundInstance = undefined;
+        var ring_len: usize = 0;
+        var ring_head: usize = 0;
+        var any = false;
+        for (g_instances.items) |inst| {
+            if (!instanceHasLabel(inst, label)) continue;
+            if (ring_len < ring_cap) {
+                ring[ring_head + ring_len] = inst;
+                ring_len += 1;
+            } else {
+                // The ring's oldest now has cap-1 matches behind it, so it
+                // is a victim whatever the final count turns out to be.
+                ring[ring_head].evict_mark = true;
+                any = true;
+                ring[ring_head] = inst;
+                ring_head += 1;
+                if (ring_head == ring_cap) ring_head = 0;
+            }
+        }
+        if (any) compactEvictMarked();
+        return;
+    }
+    // A cap past the stack ring: count first (the under-cap case allocates
+    // nothing and scans once), then mark the victim prefix on a second scan
+    // instead of gathering it into a list.
+    var matched: usize = 0;
+    for (g_instances.items) |inst| {
+        if (instanceHasLabel(inst, label)) matched += 1;
+    }
+    if (matched < cap) return;
+    var victims_left = matched - cap + 1;
+    for (g_instances.items) |inst| {
+        if (victims_left == 0) break;
+        if (!instanceHasLabel(inst, label)) continue;
+        inst.evict_mark = true;
+        victims_left -= 1;
+    }
+    compactEvictMarked();
 }
 // Make room under each limited label of a new sound before it is added.
 fn enforceLimits(labels_in: []const u8) void {
