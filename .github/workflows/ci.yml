@@ -276,6 +276,7 @@ jobs:
       # prefix hit reports it too, so name that shape instead of implying
       # the exact key matched.
       - name: Report cache reuse
+        if: ${{ !cancelled() }}
         shell: bash
         # Through env:, as Install Zig reads its version: the gate that
         # shellchecks run: blocks reads ${{ }} as shell, so the expressions
@@ -440,7 +441,7 @@ jobs:
       # there), and a green Windows leg otherwise reads as if the full gate
       # had run on it. The Ubuntu leg runs all of them above.
       - name: Report skipped steps
-        if: matrix.os == 'windows-2025'
+        if: ${{ matrix.os == 'windows-2025' && !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail

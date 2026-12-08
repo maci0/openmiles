@@ -259,6 +259,7 @@ jobs:
       # reports it too, so name that shape instead of implying the exact
       # key matched.
       - name: Report cache reuse
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           ZIG_CACHE_HIT: ${{ steps.cache-zig.outputs.cache-hit }}
@@ -431,7 +432,12 @@ jobs:
         # except the ReleaseFast-only wall-clock test, which asserts here
         # rather than skips (as `make test-shipped` filters it out).
         run: |
-          sh scripts/print_test_skips.sh | grep -v "a swap whose bank" || true
+          set -euo pipefail
+          # Capture first: a bare pipeline with `|| true` masks a failing
+          # probe, so a shipped-mode green would state no skips at all.
+          # The grep exit is the only one tolerated (all lines filtered).
+          notes=$(sh scripts/print_test_skips.sh)
+          printf '%s\n' "$notes" | grep -v "a swap whose bank" || true
           zig build test -Doptimize=ReleaseFast --summary all
 
       - name: Cross-compile Windows DLL

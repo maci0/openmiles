@@ -135,8 +135,12 @@ def reloc_arch_problems(notes: str) -> list[str]:
 # filter it out rather than state a skip that did not happen. Held by
 # substring so a workflow dropping the shipped-mode grep -v fails here
 # instead of reprinting the false note on the release that ships:
-# release.yml runs zig directly, so its own line must filter; ci.yml
+# release.yml runs zig directly, so its own run block must filter (the
+# grep line itself, or capture-then-grep in the same block); ci.yml
 # delegates to `make test-shipped`, whose recipe carries the filter.
+# A bare `print_test_skips.sh | grep -v ... || true` in one line also
+# fails here: its `|| true` masks a failing probe, so a green shipped
+# run would state no skips at all.
 SHIPPED_ONLY_TEST = "a swap whose bank"
 SHIPPED_WORKFLOWS = (ROOT / ".github/workflows/release.yml",)
 
@@ -152,11 +156,23 @@ def shipped_mode_problems() -> list[str]:
             continue
         if "zig build test -Doptimize=ReleaseFast" not in text:
             continue
-        filtered = any(
-            "print_test_skips" in ln and "grep -v" in ln and SHIPPED_ONLY_TEST in ln
-            for ln in text.splitlines()
+        lines = text.splitlines()
+        # Capture-then-filter (notes=$(...); grep -v ... $notes) or the
+        # one-liner both name the filter; the one-liner is refused below
+        # when its `|| true` would also mask a failing probe.
+        filtered = (
+            any("grep -v" in ln and SHIPPED_ONLY_TEST in ln for ln in lines)
+            and "print_test_skips" in text
         )
-        if not filtered:
+        masked = any("print_test_skips" in ln and "|" in ln and "|| true" in ln for ln in lines)
+        if masked:
+            problems.append(
+                f"MODE     shipped-mode tests in {path.relative_to(ROOT)} pipe "
+                "print_test_skips.sh through grep with '|| true'; a failing "
+                "probe would be masked and the green run would state no skips. "
+                "Capture the notes first, then grep them"
+            )
+        elif not filtered:
             problems.append(
                 f"MODE     shipped-mode tests in {path.relative_to(ROOT)} never "
                 f"filter '{SHIPPED_ONLY_TEST}...' from the skip notes; a "

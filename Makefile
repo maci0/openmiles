@@ -164,7 +164,8 @@ test-shipped: check-toolchain check-interpreter
 	  printf '%s\n' "$$out"; \
 	  exit $$rc; \
 	else \
-	  sh scripts/print_test_skips.sh | grep -v "a swap whose bank" || true; \
+	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
+	  printf '%s\n' "$$notes" | grep -v "a swap whose bank" || true; \
 	  zig build test -Doptimize=ReleaseFast --summary all; \
 	fi
 
