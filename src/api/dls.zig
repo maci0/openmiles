@@ -457,18 +457,25 @@ pub fn AIL_list_DLS(dls: ?*const anyopaque, lst: ?*?*anyopaque, lst_size: ?*u32,
     return 1;
 }
 
-// MSS 4.0 forms (4.0g export table; argument roles read from its code): the
-// 5.0 parameters in the same order, minus compress's compression extension
-// and callback, extract's and filter's callback, and list's title.
+/// AIL_compress_DLS(dls, mls, mlssize), the MSS 4.0 form (@12): no
+/// compression extension or callback. 4.0g's code writes the buffer through
+/// the second argument and the size through the third.
 pub fn AIL_compress_DLS_v4(dls: ?*const anyopaque, mls: ?*?*anyopaque, mlssize: ?*u32) callconv(.winapi) i32 {
     return AIL_compress_DLS(dls, "", mls, mlssize, null);
 }
+/// AIL_extract_DLS without the callback, the MSS 4.0 form (@24). 4.0g's
+/// arity is one slot short of 5.0's; the slot is taken to be the trailing
+/// callback, the slot compress and list also lack in 4.0.
 pub fn AIL_extract_DLS_v4(src: ?*const anyopaque, src_len: u32, xmi_out: ?*?*anyopaque, xmi_len: ?*u32, dls_out: ?*?*anyopaque, dls_len: ?*u32) callconv(.winapi) i32 {
     return AIL_extract_DLS(src, src_len, xmi_out, xmi_len, dls_out, dls_len, null);
 }
+/// AIL_filter_DLS_with_XMI without the callback, the MSS 4.0 form (@20),
+/// inferred the same way as AIL_extract_DLS_v4.
 pub fn AIL_filter_DLS_with_XMI_v4(xmi: ?*const anyopaque, dls: ?*const anyopaque, dlsout: ?*?*anyopaque, dlssize: ?*u32, flags: i32) callconv(.winapi) i32 {
     return AIL_filter_DLS_with_XMI(xmi, dls, dlsout, dlssize, flags, null);
 }
+/// AIL_list_DLS(dls, lst, lst_size, flags), the MSS 4.0 form (@16): no
+/// title. 4.0g's code tests bit 0 of the fourth argument, so it is flags.
 pub fn AIL_list_DLS_v4(dls: ?*const anyopaque, lst: ?*?*anyopaque, lst_size: ?*u32, flags: i32) callconv(.winapi) i32 {
     return AIL_list_DLS(dls, lst, lst_size, flags, null);
 }

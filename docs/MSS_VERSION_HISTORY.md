@@ -38,8 +38,8 @@ This version is the most common target for legacy game mods and wrappers (e.g., 
 
 - **Filter System:** Introduced `AIL_open_filter` and `AIL_filter_attribute`. Allowed real-time DSP effects.
 - **ASI (Audio Stream Interface):** A plugin system for compressed formats. `AIL_open_stream` started supporting MP3 and early Bink Audio via ASI providers.
-- **RIB (RAD Interface Broker):** The backend for loading providers (`.flt`, `.asi`, `.m3d`).
-- **3D Audio:** `AIL_set_3D_position` and early EAX support.
+- **RIB (RAD Interface Broker):** The backend for loading providers (`.flt`, `.asi`, `.m3d`), present since 5.0.
+- **3D Audio:** `AIL_set_3D_position` (present since 5.0) and early EAX support.
 
 ## 3. Console Transition Era (v7.x)
 

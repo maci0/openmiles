@@ -56,10 +56,10 @@ All notable changes to OpenMiles are recorded here. The format follows
   missing, 0 extra). It no longer exports the 12 cdecl `RIB_*` functions
   or `AIL_3D_sample_distances@20` / `AIL_set_3D_sample_distances@20`,
   which no 4.0 DLL has (RIB and the 3D sample API arrived in 5.0), and
-  `mss.h` no longer declares those `RIB_*` prototypes at v4, so a C
-  caller fails at compile time rather than link time. Migration: a caller
-  using them from a v4 build uses `-Dmss-version=5`, which still exports
-  and declares them.
+  `mss.h` no longer declares the five `RIB_*` prototypes it carried at
+  v4, so a C caller fails at compile time rather than link time.
+  Migration: a caller using them from a v4 build uses `-Dmss-version=5`,
+  which still exports and declares them.
 - v3 and v4 builds no longer load plugin DLLs (`.asi`, `.m3d`, `.flt`)
   from the working directory at `AIL_startup` or from the redist
   directory: RIB first ships in 5.0, and the 3.6a, 4.0b and 4.0g DLLs

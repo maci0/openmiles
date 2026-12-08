@@ -576,8 +576,9 @@ pub fn AIL_mem_printc(mem: ?*anyopaque, c: i32) callconv(.winapi) i32 {
 }
 // Variadic, so implemented in C (src/bindings/c_impl.c, as AIL_sprintf) and
 // exported by a /EXPORT: directive in main.zig. It formats there and appends
-// through openmiles_mem_write_fn, a C global MemStream.create points at
-// memWriteC, so the C object links into binaries without this module.
+// through openmiles_mem_write_fn, a C function-pointer global that
+// MemStream.create sets to memWriteC. C calls a pointer rather than a Zig
+// symbol so the C object also links into binaries without this module.
 pub extern fn AIL_mem_printf(mem: ?*anyopaque, fmt: ?[*:0]const u8, ...) callconv(.c) i32;
 const MemWriteFn = fn (?*anyopaque, ?*const anyopaque, i32) callconv(.c) i32;
 extern var openmiles_mem_write_fn: ?*const MemWriteFn;

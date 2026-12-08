@@ -344,6 +344,13 @@ jobs:
         # unfiltered branch, which prints the skip notes itself.
         run: make test-shipped
 
+      - name: Run Tests (mss-version 4)
+        if: matrix.os == 'ubuntu-24.04'
+        # The steps above build the default v9 surface, so nothing else runs
+        # the pre-5.0 branches: the plugin-scan gates below
+        # first_plugin_version and the 4.0 export forms.
+        run: zig build test -Dmss-version=4 --summary all
+
       - name: Collect every declared test
         if: matrix.os == 'ubuntu-24.04'
         # Tests are collected by import in two test roots; a file nothing

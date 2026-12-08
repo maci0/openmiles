@@ -2548,6 +2548,10 @@ test "an application scan of a directory the driver already scanned loads no sec
     openmiles.setRedistDirectory(dir_name);
     if (openmiles.mss_version < openmiles.first_plugin_version) {
         try testing.expectEqual(@as(usize, 0), driver.providers.items.len);
+        // Nor does opening a driver with the directory already set.
+        openmiles.closeDigitalDriver(driver);
+        const reopened = openmiles.openDigitalDriver(44100, 16, 2) orelse return error.NoDriver;
+        try testing.expectEqual(@as(usize, 0), reopened.providers.items.len);
         return;
     }
     try testing.expectEqual(@as(usize, 1), driver.providers.items.len);

@@ -450,7 +450,7 @@ behaviour, not linkability.
 | `AIL_decompress_ASI` | 🟢 Implemented | Decodes to 16-bit PCM at the source's channels and rate via miniaudio, writes as WAV |
 
 ## Input API
-*(Appeared in MSS v5+, from 5.0g)*
+*(Appeared in MSS v6+; 5.0g..5.0r had `AIL_input_open`/`AIL_input_close`, which no build exports)*
 | Function | Status | Notes |
 |----------|--------|-------|
 | `AIL_close_input` | 🟢 Implemented | Stops and frees miniaudio capture device |

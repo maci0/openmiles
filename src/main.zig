@@ -168,7 +168,8 @@ comptime {
             .{ .name = "AIL_set_3D_velocity", .stack_size = 20, .ver = 50, .ver_max = 66 },
             .{ .name = "AIL_set_3D_orientation", .stack_size = 28, .ver = 50, .ver_max = 66 },
             // v6+ simplified the distances calls to 3 args (@12); v5 used the
-            // wider 5-arg (@20) form, plus a float_distances @20 pair.
+            // wider 5-arg (@20) form; 5.0m..5.0r add a float_distances @20 pair
+            // (in never_export: 5.0b, the v5 surface, lacks it).
             .{ .name = "AIL_set_3D_sample_distances", .stack_size = 12, .ver = 60, .ver_max = 69 },
             .{ .name = "AIL_set_3D_sample_distances", .stack_size = 20, .ver = 50, .ver_max = 59, .symbol = "AIL_set_3D_sample_distances_v5" },
             .{ .name = "AIL_set_3D_sample_float_distances", .stack_size = 20, .ver = 50, .ver_max = 59, .symbol = "AIL_set_3D_sample_float_distances_v5" },
@@ -904,16 +905,18 @@ comptime {
             "AIL_quick_stop",
             "AIL_DLS_unload_file",
             "AIL_pause_sequence",
-            "AIL_3D_sample_float_distances",
-            "AIL_set_3D_sample_float_distances",
             "AIL_open_stream_by_sample",
             "AIL_open_stream_ex",
             "AIL_start_sample_at",
             "AIL_get_DirectSound3D_info",
-            // Real 5.0g..5.0r exports, but absent from 5.0b, the surface the
-            // v5 build reproduces (see the input rows in the table).
+            // Real later-5.0 exports (input 5.0g..5.0r, float distances
+            // 5.0m..5.0r), absent from 5.0b, the surface the v5 build
+            // reproduces. Their table rows carry the 5.0g+ arity, so
+            // dropping a name here exports it from the v5 build.
             "AIL_input_open",
             "AIL_input_close",
+            "AIL_3D_sample_float_distances",
+            "AIL_set_3D_sample_float_distances",
             // The v6 "resource library" and sample-attribute persistence names,
             // and the filter/stage *_attribute / *_preference spellings: none
             // appear in any reference DLL or SDK header (the real DSP-property

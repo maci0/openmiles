@@ -55,7 +55,7 @@ char* AIL_sprintf(char* buf, const char* fmt, ...) {
 // every memory-stream create, so it is set before a live stream can reach
 // AIL_mem_printf; a pointer rather than a symbol, so this object links into
 // test binaries that do not include v8.zig.
-int (*openmiles_mem_write_fn)(void* mem, const void* src, int n) = 0;
+__attribute__((visibility("hidden"))) int (*openmiles_mem_write_fn)(void* mem, const void* src, int n) = 0;
 
 // Formats into a stack buffer capped at the AIL_sprintf ceiling (4096) and
 // appends the result to the memory stream. A null stream or format, an empty

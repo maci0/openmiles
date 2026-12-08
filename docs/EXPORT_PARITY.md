@@ -140,12 +140,15 @@ EXTRA breaks down into two very different groups:
    fewer — and forcing EXTRA to 0 against one sub-version would *reduce* fidelity
    to the others.
 
-2. **Truly spurious (in no Miles DLL or SDK header).** `never_export` in
-   `src/main.zig` lists 36 such names: 11 first-generation mistakes, 13
-   wrong-name duplicates (a real Miles export exists under a different name,
-   which is also emitted, so MISSING stays 0), and 12 v6 "resource library",
+2. **Never emitted.** `never_export` in `src/main.zig` lists 36 names. 32 are
+   in no Miles DLL or SDK header: 11 first-generation mistakes, 9 wrong-name
+   duplicates (a real Miles export exists under a different name, which is
+   also emitted, so MISSING stays 0), and 12 v6 "resource library",
    sample-attribute-persistence, and `*_attribute`/`*_preference` spellings the
-   real DSP-property surface never used. Their implementations stay callable
+   real DSP-property surface never used. The other 4 are real later-5.0
+   exports absent from 5.0b, the v5 build's reference: `AIL_input_open` and
+   `AIL_input_close` (5.0g..5.0r) and the `*_3D_sample_float_distances` pair
+   (5.0m..5.0r). Their implementations stay callable
    from the Zig tests, which link the module directly. A C harness that
    resolves one of these names by name through `GetProcAddress` no longer finds
    it. The harnesses that still name a `never_export` entry load it with
