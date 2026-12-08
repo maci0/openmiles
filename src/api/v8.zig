@@ -730,12 +730,7 @@ pub fn AIL_open_soundbank(filename: ?*anyopaque, name: ?*anyopaque) callconv(.wi
     }
     return @ptrCast(bank);
 }
-pub fn AIL_output_filter_driver_property(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a3: ?*anyopaque, a4: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
-    _ = a2;
-    _ = a3;
-    _ = a4;
+pub fn AIL_output_filter_driver_property(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     // No output-filter driver is opened in this build (AIL_digital_output_filter
     // returns null and its property enumeration is empty), so no property can
     // be answered: RIB_NOT_FOUND, like AIL_filter_property/sample_stage_property
@@ -743,12 +738,7 @@ pub fn AIL_output_filter_driver_property(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?
     // RIB_NOERR (0) would report a set that never happened as success.
     return RIB_NOT_FOUND;
 }
-pub fn AIL_platform_property(a0: ?*anyopaque, a1: i32, a2: ?*anyopaque, a3: ?*anyopaque, a4: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
-    _ = a2;
-    _ = a3;
-    _ = a4;
+pub fn AIL_platform_property(_: ?*anyopaque, _: i32, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     // Same contract: no platform property is registered in this build, so
     // every name is not-found rather than a silent success.
     return RIB_NOT_FOUND;
@@ -814,12 +804,7 @@ pub fn AIL_sample_loop_block(s_opt: ?*Sample, loop_start: ?*i32, loop_end: ?*i32
     // SDK (AIL_API_sample_loop_block) returns orig_loop_count, not a found-flag.
     return s.loop_count;
 }
-pub fn AIL_sample_output_levels(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a3: ?*anyopaque, a4: i32) callconv(.winapi) f32 {
-    _ = a0;
-    _ = a1;
-    _ = a2;
-    _ = a3;
-    _ = a4;
+pub fn AIL_sample_output_levels(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: i32) callconv(.winapi) f32 {
     return 0;
 }
 pub fn AIL_sample_playback_delay(s_opt: ?*Sample) callconv(.winapi) i32 {

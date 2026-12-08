@@ -35,7 +35,7 @@ import re
 import sys
 from pathlib import Path
 
-from gate_common import ROOT, version_scan
+from gate_common import ROOT, main_guard, version_scan
 from gate_common import zig_unescape as unescape
 
 PROG = "check_test_skips.py"
@@ -280,8 +280,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except BrokenPipeError:
-        sys.stdout = None  # type: ignore[assignment]
-        sys.exit(141)
+    main_guard(PROG, main)

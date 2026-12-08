@@ -252,13 +252,7 @@ pub fn AIL_DLS_get_reverb_levels(driver_opt: ?*MidiDriver, dry_level: ?*f32, wet
 // libname is the DLS/SF2 *file name* to load; mdi/dig are the MIDI/digital
 // drivers the device renders through. Our HDLSDEVICE is a MidiDriver with the
 // named library loaded as its soundfont.
-pub fn AIL_DLS_open(mdi_opt: ?*MidiDriver, dig_opt: ?*DigitalDriver, libname: ?[*:0]const u8, flags: u32, rate: u32, bits: i32, channels: i32) callconv(.winapi) ?*openmiles.MidiDriver {
-    _ = mdi_opt;
-    _ = dig_opt;
-    _ = flags;
-    _ = rate;
-    _ = bits;
-    _ = channels;
+pub fn AIL_DLS_open(_: ?*MidiDriver, _: ?*DigitalDriver, libname: ?[*:0]const u8, _: u32, _: u32, _: i32, _: i32) callconv(.winapi) ?*openmiles.MidiDriver {
     // MidiDriver.init publishes itself as last_midi_driver; keep the previous
     // one so the failure path below can put it back instead of leaving the
     // process with no "current" MIDI driver at all.

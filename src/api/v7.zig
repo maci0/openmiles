@@ -740,40 +740,24 @@ pub fn AIL_set_speaker_reverb_levels(dig_opt: ?*DigitalDriver, wet_array: ?*cons
 // untouched. The signature grew across versions: v7 @56 (14 args), v8+ @68
 // (adds listener up-vector + doppler velocity/shift).
 pub fn AIL_calculate_3D_channel_levels(
-    dig: ?*DigitalDriver,
-    channel_levels: ?*f32,
-    speaker_array: ?*anyopaque,
-    src_pos: ?*anyopaque,
-    src_face: ?*anyopaque,
-    src_up: ?*anyopaque,
-    src_inner_angle: f32,
-    src_outer_angle: f32,
-    src_outer_volume: f32,
-    src_max_dist: f32,
-    src_min_dist: f32,
-    listen_pos: ?*anyopaque,
-    listen_face: ?*anyopaque,
-    listen_up: ?*anyopaque,
-    rolloff_factor: f32,
-    doppler_velocity: ?*anyopaque,
+    _: ?*DigitalDriver,
+    _: ?*f32,
+    _: ?*anyopaque,
+    _: ?*anyopaque,
+    _: ?*anyopaque,
+    _: ?*anyopaque,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: f32,
+    _: ?*anyopaque,
+    _: ?*anyopaque,
+    _: ?*anyopaque,
+    _: f32,
+    _: ?*anyopaque,
     doppler_shift: ?*f32,
 ) callconv(.winapi) i32 {
-    _ = dig;
-    _ = channel_levels;
-    _ = speaker_array;
-    _ = src_pos;
-    _ = src_face;
-    _ = src_up;
-    _ = src_inner_angle;
-    _ = src_outer_angle;
-    _ = src_outer_volume;
-    _ = src_max_dist;
-    _ = src_min_dist;
-    _ = listen_pos;
-    _ = listen_face;
-    _ = listen_up;
-    _ = rolloff_factor;
-    _ = doppler_velocity;
     if (doppler_shift) |p| p.* = 1.0; // no pitch shift
     return 0;
 }
@@ -863,9 +847,10 @@ pub fn AIL_enumerate_MP3_frames(inspection_state: ?*anyopaque) callconv(.winapi)
 pub fn RIB_load_static_provider_library(main_fn: ?*anyopaque, description: [*:0]const u8) callconv(.winapi) ?*anyopaque {
     const fn_ptr = main_fn orelse return null;
     const rib_main: openmiles.RIB_Main_ptr = @ptrCast(@alignCast(fn_ptr));
+    const fail_msg = "Failed to load static provider library";
     const provider = openmiles.Provider.init(openmiles.global_allocator) catch |err| {
         log("RIB_load_static_provider_library: allocation failed ({any})\n", .{err});
-        openmiles.setLastError("Failed to load static provider library");
+        openmiles.setLastError(fail_msg);
         return null;
     };
     var owned = true;
@@ -873,7 +858,7 @@ pub fn RIB_load_static_provider_library(main_fn: ?*anyopaque, description: [*:0]
     // The provider's name is the caller's description; the static entry point
     // has no library path to take a basename from.
     const name = openmiles.global_allocator.dupeSentinel(u8, std.mem.span(description), 0) catch {
-        openmiles.setLastError("Failed to load static provider library");
+        openmiles.setLastError(fail_msg);
         return null;
     };
     openmiles.global_allocator.free(provider.name);
@@ -881,7 +866,7 @@ pub fn RIB_load_static_provider_library(main_fn: ?*anyopaque, description: [*:0]
     const status = openmiles.callStaticRibMain(provider, rib_main, 1);
     if (status == 0) {
         log("RIB_load_static_provider_library: RIB_Main for '{s}' reported failure (returned 0)\n", .{std.mem.span(description)});
-        openmiles.setLastError("Failed to load static provider library");
+        openmiles.setLastError(fail_msg);
         return null;
     }
     // Adopt into the application registry so enumeration and interface
@@ -890,7 +875,7 @@ pub fn RIB_load_static_provider_library(main_fn: ?*anyopaque, description: [*:0]
     // over or the failure path would free it twice.
     owned = false;
     if (!openmiles.adoptPlugin(provider, null)) {
-        openmiles.setLastError("Failed to load static provider library");
+        openmiles.setLastError(fail_msg);
         return null;
     }
     return @ptrCast(provider);

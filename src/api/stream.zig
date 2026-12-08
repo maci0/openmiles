@@ -21,11 +21,7 @@ pub fn AIL_open_stream_ex(driver_opt: ?*DigitalDriver, filename_opt: ?[*:0]const
 // @16 arity is kept so internal and test callers resolve the symbol, backed by
 // a stub that reports failure (null HSTREAM); the entry is never emitted as a
 // PE export.
-pub fn AIL_open_stream_by_sample(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a3: i32) callconv(.winapi) ?*Sample {
-    _ = a0;
-    _ = a1;
-    _ = a2;
-    _ = a3;
+pub fn AIL_open_stream_by_sample(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: i32) callconv(.winapi) ?*Sample {
     return null;
 }
 pub fn AIL_open_stream(driver_opt: ?*DigitalDriver, filename_opt: ?[*:0]const u8, stream_mem: i32) callconv(.winapi) ?*Sample {

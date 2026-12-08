@@ -385,14 +385,7 @@ pub fn AIL_system_state_level(dig: ?*DigitalDriver) callconv(.winapi) u8 {
     // the u8 this reports and never has to be clamped down.
     return @intCast(d.system_state_stack.items.len);
 }
-pub fn AIL_set_async_callbacks(read: ?*anyopaque, cancel: ?*anyopaque, status: ?*anyopaque, a3: ?*anyopaque, a4: ?*anyopaque, a5: ?*anyopaque, a6: ?*anyopaque) callconv(.winapi) void {
-    _ = read;
-    _ = cancel;
-    _ = status;
-    _ = a3;
-    _ = a4;
-    _ = a5;
-    _ = a6;
+pub fn AIL_set_async_callbacks(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) void {
 }
 
 // --- Synchronized sample groups ---
@@ -522,11 +515,7 @@ pub fn AIL_enqueue_event_position(token: ?*i32, x: f32, y: f32, z: f32) callconv
     _ = z;
     return if (token) |t| t.* else 0;
 }
-pub fn AIL_enqueue_event_velocity(token: ?*i32, vx: f32, vy: f32, vz: f32, mag: f32) callconv(.winapi) i32 {
-    _ = vx;
-    _ = vy;
-    _ = vz;
-    _ = mag;
+pub fn AIL_enqueue_event_velocity(token: ?*i32, _: f32, _: f32, _: f32, _: f32) callconv(.winapi) i32 {
     return if (token) |t| t.* else 0;
 }
 pub fn AIL_event_system_command_queue_remaining() callconv(.winapi) u32 {

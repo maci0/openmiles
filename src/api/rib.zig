@@ -751,12 +751,7 @@ pub fn RIB_type_string(data: ?*const anyopaque, subtype: u32) callconv(.c) [*:0]
 // MIX_RIB_MAIN(HPROVIDER, U32 up_down, RIB_ALLOC*, RIB_REGISTER*, RIB_UNREGISTER*)
 // is the DLL's own ASI mixer provider entry point. The miniaudio mixer is wired
 // directly rather than through the RIB ASI path, so this reports success.
-pub fn MIX_RIB_MAIN(provider: ?*Provider, up_down: u32, rib_alloc: ?*anyopaque, rib_reg: ?*anyopaque, rib_unreg: ?*anyopaque) callconv(.winapi) i32 {
-    _ = provider;
-    _ = up_down;
-    _ = rib_alloc;
-    _ = rib_reg;
-    _ = rib_unreg;
+pub fn MIX_RIB_MAIN(_: ?*Provider, _: u32, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     return 1;
 }
 // 6.5 through v8 ASI mixer entry: MIX_RIB_MAIN(HPROVIDER, U32 up_down)@8. v9

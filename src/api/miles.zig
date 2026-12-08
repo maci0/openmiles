@@ -257,11 +257,7 @@ pub fn MilesClearEventQueue() callconv(.winapi) void {
     ev.g_instances.clearRetainingCapacity();
 }
 
-pub fn MilesStartSoundInstance(bank: ?*anyopaque, sound_name: ?[*:0]const u8, loop_count: u32, stream: i32, labels: ?[*:0]const u8, user_buffer: ?*anyopaque, user_buffer_len: i32, user_buffer_flags: i32) callconv(.winapi) u64 {
-    _ = loop_count;
-    _ = stream;
-    _ = user_buffer_flags;
-    _ = bank;
+pub fn MilesStartSoundInstance(_: ?*anyopaque, sound_name: ?[*:0]const u8, _: u32, _: i32, labels: ?[*:0]const u8, user_buffer: ?*anyopaque, user_buffer_len: i32, _: i32) callconv(.winapi) u64 {
     const nm = sound_name orelse return 0;
     const lbl: []const u8 = if (labels) |p| std.mem.span(p) else "";
     // The id and the instance it names are one allocation of state: taking the
