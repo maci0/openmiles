@@ -383,12 +383,14 @@ def zig_struct_fields(text, name):
     """Return {cutoff: [field, ...]} for the version-branched Zig extern struct `name`.
 
     utils/soundinfo.zig spells the two MSS layouts as
-    `pub const X = if (@import("build_options").mss_version >= 80) extern struct { ... } else extern struct { ... };`
+    `pub const X = if (@import("build_options").mss_version >= 80)
+    extern struct { ... } else extern struct { ... };`
     so the branch condition and the fields of each side are both recoverable,
     and the field order is what the ABI is made of. The key is the version from
     which that branch applies, so a caller can pick the layout a build uses.
     """
-    branch = r' = if \((?:mss_version|@import\("build_options"\)\.mss_version) >= (\d+)\) extern struct \{(.*?)\}'
+    version = r'(?:mss_version|@import\("build_options"\)\.mss_version)'
+    branch = r" = if \(" + version + r" >= (\d+)\) extern struct \{(.*?)\}"
     pattern = r"pub const " + re.escape(name) + branch + r"\s*else extern struct \{(.*?)\};"
     m = re.search(pattern, text, re.DOTALL)
     if not m:
@@ -455,7 +457,12 @@ def layout_problems(header):
     """
     zig = zig_struct_fields(SOUNDINFO_ZIG.read_text(encoding="utf-8"), "AILSOUNDINFO")
     if zig is None:
-        return ["LAYOUT    the version-branched AILSOUNDINFO struct was not found in src/utils/soundinfo.zig"]
+        return [
+            (
+                "LAYOUT    the version-branched AILSOUNDINFO struct was not found"
+                " in src/utils/soundinfo.zig"
+            )
+        ]
     cutoff = max(k for k in zig)
 
     problems = []

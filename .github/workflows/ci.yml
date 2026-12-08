@@ -246,8 +246,8 @@ jobs:
           sha256=$(sed -n 's/^SHELLCHECK_SHA256 := //p' Makefile)
           [ -n "$sha256" ] || { echo "no SHELLCHECK_SHA256 in the Makefile" >&2; exit 1; }
           mkdir -p "$RUNNER_TEMP/shellcheck"
-          url="https://github.com/koalaman/shellcheck/releases/download/\
-            v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
+          base=https://github.com/koalaman/shellcheck/releases/download
+          url="$base/v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
           curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 \
             --proto '=https' --proto-redir '=https' \
             -o "$RUNNER_TEMP/shellcheck.tar.xz" "$url"
