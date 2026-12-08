@@ -859,6 +859,13 @@ fn hasForbiddenCodepoint(name: []const u8) bool {
 /// target differs from the name a reviewer reads.
 pub fn isSafeWritePath(path: []const u8) bool {
     if (path.len == 0) return false;
+    if (path[0] == '~') return false;
+    // A UNC path ("\\server\share\out.wav", "//server/share/out.wav") names a
+    // remote host, not a directory the caller is writing its own output into:
+    // a truncating create there overwrites a file on a machine the name only
+    // appears to be local to, and the same spelling is refused for a plugin
+    // load below for the identical reason.
+    if (path.len >= 2 and ((path[0] == '\\' and path[1] == '\\') or (path[0] == '/' and path[1] == '/'))) return false;
     if (std.mem.indexOf(u8, path, "..") != null) return false;
     if (hasForbiddenCodepoint(path)) return false;
     const last_sep = std.mem.lastIndexOfAny(u8, path, "/\\") orelse path.len;
@@ -873,6 +880,13 @@ pub fn isSafeWritePath(path: []const u8) bool {
 
 pub fn isSafeProviderLibraryPath(path: []const u8) bool {
     if (path.len == 0) return false;
+    // A "~" first component ("~/plugins/decoder.asi", "~root/plugins/...") is
+    // expanded by shells and some path APIs to a home directory this gate
+    // never named; under a loader or shell that expands it, the module loaded
+    // is not the file the written path spells. No plugin legitimately lives
+    // under a tilde component, so refuse it rather than depend on the host
+    // not expanding it.
+    if (path[0] == '~') return false;
     // Forbidden codepoints anywhere (directory components included, not just
     // the basename `isSafePluginFilename` checks): a U+202E in a directory
     // component reverses the rendered path exactly as one in the basename does.

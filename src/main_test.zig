@@ -2086,6 +2086,8 @@ test "isSafeProviderLibraryPath gates a direct load the way a scan does" {
         "\\\\server\\share\\decoder.asi", // UNC: anchored to an unnamed host
         "//server/share/decoder.asi", // UNC spelling with forward slashes
         "plugins\u{202e}/decoder.asi", // bidi control in a directory component
+        "~/plugins/decoder.asi", // tilde expansion names a home this gate never named
+        "~root/plugins/decoder.asi",
         "",
     }) |p| {
         testing.expect(!openmiles.isSafeProviderLibraryPath(p)) catch |err| {
@@ -4260,6 +4262,9 @@ test "isSafeWritePath refuses device, stream, and stripped spellings the '..' ch
         "out.wav.",
         "sub\u{202e}dir/out.wav",
         "../out.wav",
+        "\\\\server\\share\\out.wav",
+        "//server/share/out.wav",
+        "~/out.wav",
         "",
     }) |p| {
         try testing.expect(!openmiles.isSafeWritePath(p));
