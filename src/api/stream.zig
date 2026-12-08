@@ -342,8 +342,8 @@ pub fn AIL_stream_info(s_opt: ?*Sample, datarate: ?*i32, sndtype: ?*i32, length:
         // described its streams as twice (or half) the data they actually
         // carried, and a caller sizing a buffer from datarate over- or
         // under-ran by that factor.
-        const engine_rate = s.driver.getSampleRate();
-        const engine_ch = s.driver.getChannels();
+        const engine_rate = s.driver.engine_sample_rate;
+        const engine_ch = s.driver.engine_channels;
         const rate: u64 = if (engine_rate > 0) engine_rate else 44100;
         const ch: u64 = if (engine_ch > 0) @intCast(engine_ch) else 2;
         if (datarate) |p| p.* = @intCast(@min(rate *| ch *| 2, std.math.maxInt(i32)));
@@ -434,7 +434,7 @@ pub fn AIL_stream_low_pass_cut_off(s_opt: ?*Sample) callconv(.winapi) f32 {
     // 1.0 = fully open (no filtering) is the MSS default, returned for a null
     // handle too — consistent with AIL_sample_low_pass_cut_off (wavefile.cpp).
     const s = s_opt orelse return 1.0;
-    return s.getLowPassNormalized();
+    return s.low_pass_cutoff_norm;
 }
 
 test "handle stream accepts only a disk file handle value" {

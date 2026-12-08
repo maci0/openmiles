@@ -200,20 +200,6 @@ pub const Fault = struct {
 
 pub var fault: ?*const Fault = null;
 
-/// Fail the open of `path` if the installed schedule says so.
-fn checkOpenFault(path: []const u8) ?anyerror {
-    const f = fault orelse return null;
-    const hook = f.open orelse return null;
-    return hook(path);
-}
-
-/// Fail the removal of `path` if the installed schedule says so.
-fn checkRemoveFault(path: []const u8) ?anyerror {
-    const f = fault orelse return null;
-    const hook = f.remove orelse return null;
-    return hook(path);
-}
-
 /// Bytes a whole-file read of `path` should ask for, after any injected
 /// truncation. `len` when no fault is installed.
 pub fn readLength(path: []const u8, len: usize) usize {
@@ -248,7 +234,7 @@ pub fn writeAll(io: std.Io, file: std.Io.File, path: []const u8, bytes: []const 
 }
 
 pub fn openFile(io: std.Io, path: []const u8, options: std.Io.Dir.OpenFileOptions) !std.Io.File {
-    if (checkOpenFault(path)) |err| return err;
+    if (fault) |f| if (f.open) |hook| if (hook(path)) |err| return err;
     const absolute = std.fs.path.isAbsolute(path);
     return (if (absolute) std.Io.Dir.openFileAbsolute(io, path, options) else std.Io.Dir.cwd().openFile(io, path, options)) catch |err| {
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -270,7 +256,7 @@ fn reportRetryFailure(original: []const u8, first: anyerror, resolved: []const u
 }
 
 pub fn openDir(io: std.Io, path: []const u8, options: std.Io.Dir.OpenOptions) !std.Io.Dir {
-    if (checkOpenFault(path)) |err| return err;
+    if (fault) |f| if (f.open) |hook| if (hook(path)) |err| return err;
     const absolute = std.fs.path.isAbsolute(path);
     return (if (absolute) std.Io.Dir.openDirAbsolute(io, path, options) else std.Io.Dir.cwd().openDir(io, path, options)) catch |err| {
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -283,7 +269,7 @@ pub fn openDir(io: std.Io, path: []const u8, options: std.Io.Dir.OpenOptions) !s
 }
 
 pub fn createFile(io: std.Io, path: []const u8, flags: std.Io.Dir.CreateFileOptions) !std.Io.File {
-    if (checkOpenFault(path)) |err| return err;
+    if (fault) |f| if (f.open) |hook| if (hook(path)) |err| return err;
     if (std.fs.path.isAbsolute(path)) {
         return std.Io.Dir.createFileAbsolute(io, path, flags);
     }
@@ -355,7 +341,7 @@ fn createRegularOverwrite(io: std.Io, path: []const u8, first_err: anyerror) !st
 }
 
 pub fn createFileAbsolute(io: std.Io, path: []const u8, flags: std.Io.Dir.CreateFileOptions) !std.Io.File {
-    if (checkOpenFault(path)) |err| return err;
+    if (fault) |f| if (f.open) |hook| if (hook(path)) |err| return err;
     // Same case-insensitive retry as createFile: an exclusive create against a
     // differently-cased spelling of an existing file still reports
     // PathAlreadyExists, so the retry cannot manufacture a name that the
@@ -380,12 +366,12 @@ pub fn createFileAbsolute(io: std.Io, path: []const u8, flags: std.Io.Dir.Create
 /// create under that same name made, which the retry in `createFile` above
 /// already guarantees the write side of.
 pub fn deleteFile(io: std.Io, path: []const u8) !void {
-    if (checkRemoveFault(path)) |err| return err;
+    if (fault) |f| if (f.remove) |hook| if (hook(path)) |err| return err;
     const absolute = std.fs.path.isAbsolute(path);
     return (if (absolute) std.Io.Dir.deleteFileAbsolute(io, path) else std.Io.Dir.cwd().deleteFile(io, path)) catch |err| {
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved = retryPath(path, &resolved_buf) orelse return err;
-        if (checkRemoveFault(resolved)) |fault_err| return fault_err;
+        if (fault) |f| if (f.remove) |hook| if (hook(resolved)) |fault_err| return fault_err;
         return (if (absolute) std.Io.Dir.deleteFileAbsolute(io, resolved) else std.Io.Dir.cwd().deleteFile(io, resolved)) catch |retry_err| {
             reportRetryFailure(path, err, resolved, retry_err);
             return retry_err;

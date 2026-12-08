@@ -615,8 +615,8 @@ pub fn AIL_digital_latency(driver_opt: ?*DigitalDriver) callconv(.winapi) u32 {
 // string receives a short human-readable driver description.
 pub fn AIL_digital_configuration(driver_opt: ?*DigitalDriver, rate: ?*i32, format: ?*i32, string: ?[*]u8) callconv(.winapi) void {
     const driver = driver_opt orelse return;
-    if (rate) |p| p.* = @intCast(driver.getSampleRate());
-    if (format) |p| p.* = @intCast(@as(u32, @backingInt(if (driver.getChannels() >= 2) openmiles.DigFormat.stereo_16 else openmiles.DigFormat.mono_16)));
+    if (rate) |p| p.* = @intCast(driver.engine_sample_rate);
+    if (format) |p| p.* = @intCast(@as(u32, @backingInt(if (driver.engine_channels >= 2) openmiles.DigFormat.stereo_16 else openmiles.DigFormat.mono_16)));
     if (string) |buf| {
         // The SDK call carries no buffer size, so the write is unbounded.
         const name = "OpenMiles (miniaudio)";

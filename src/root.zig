@@ -1969,24 +1969,6 @@ pub const Clock = struct {
         return self.virtual_enabled.load(.acquire);
     }
 
-    /// Replace the platform clock with one the caller drives. Tests and
-    /// simulation only: the library always starts on the real clock, and
-    /// production code never calls this. Install before starting a timer,
-    /// whose thread loop would otherwise spin on a deadline no wall time
-    /// reaches.
-    pub fn installVirtual(self: *Clock, start_ns: i64) void {
-        self.virtual_mutex.lockUncancelable(io);
-        self.virtual_ns = start_ns;
-        self.virtual_mutex.unlock(io);
-        self.virtual_enabled.store(true, .release);
-    }
-
-    /// Back to the platform clock. Virtual time is kept, not discarded, so a
-    /// test that restores the clock can still read where it left off.
-    pub fn restoreReal(self: *Clock) void {
-        self.virtual_enabled.store(false, .release);
-    }
-
     /// Move virtual time forward by `ns`. Never moves it backwards: a negative
     /// step would push `nowNs` below the epoch, where every elapsed counter
     /// clamps to 0 and a rewound run reads as a stalled one.
@@ -2143,7 +2125,15 @@ pub fn ensureStartupTime() void {
 /// AIL_ms_count and friends read from the simulated epoch rather than from
 /// the wall time the process happened to start at.
 pub fn useVirtualClock(start_ns: i64) void {
-    clock.installVirtual(start_ns);
+    // Replace the platform clock with one the caller drives. Tests and
+    // simulation only: the library always starts on the real clock, and
+    // production code never calls this. Install before starting a timer,
+    // whose thread loop would otherwise spin on a deadline no wall time
+    // reaches.
+    clock.virtual_mutex.lockUncancelable(io);
+    clock.virtual_ns = start_ns;
+    clock.virtual_mutex.unlock(io);
+    clock.virtual_enabled.store(true, .release);
     startup_ns_mutex.lockUncancelable(io);
     defer startup_ns_mutex.unlock(io);
     storeStartupNs(nowNs());
@@ -2153,7 +2143,9 @@ pub fn useVirtualClock(start_ns: i64) void {
 /// Restore the platform clock and drop the elapsed-counter base, so the next
 /// count starts from the new clock.
 pub fn useRealClock() void {
-    clock.restoreReal();
+    // Back to the platform clock. Virtual time is kept, not discarded, so a
+    // test that restores the clock can still read where it left off.
+    clock.virtual_enabled.store(false, .release);
     startup_ns_mutex.lockUncancelable(io);
     defer startup_ns_mutex.unlock(io);
     storeStartupNs(0);

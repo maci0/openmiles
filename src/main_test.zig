@@ -6351,13 +6351,13 @@ test "DigitalDriver listener direction roundtrip" {
     try testing.expectEqual(@as(f32, -1.0), dir.z);
 }
 
-test "DigitalDriver getSampleRate and getChannels match init" {
+test "DigitalDriver engine rate and channels match init" {
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
     defer driver.deinit();
 
-    try testing.expectEqual(@as(u32, 44100), driver.getSampleRate());
-    try testing.expectEqual(@as(u32, 2), driver.getChannels());
+    try testing.expectEqual(@as(u32, 44100), driver.engine_sample_rate);
+    try testing.expectEqual(@as(u32, 2), driver.engine_channels);
 }
 
 test "Sample getPosition returns 0 when uninitialized" {
@@ -11345,7 +11345,7 @@ test "the mix is clipped to full scale, hard, as Miles 6 saturates it" {
 test "mixDispatch clips using the cached engine channel count" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
-    try testing.expectEqual(drv.getChannels(), drv.engine_channels);
+    try testing.expectEqual(@as(u32, 2), drv.engine_channels);
     var block = [4]f32{ 2.0, -2.0, 2.0, -2.0 };
     openmiles.DigitalDriver.mixDispatch(@ptrCast(drv), &block, 1);
     try testing.expectEqual(@as(f32, 1.0), block[0]);

@@ -391,7 +391,7 @@ pub fn engineTimeFrames(self: *DigitalDriver) u64 {
     // own state word and returns the origin in force either way.
     const base: i64 = self.virtual_base_ns.read() orelse self.virtual_base_ns.capture(root.nowNs());
     const elapsed_ns: i64 = @max(0, root.nowNs() - base);
-    const rate: i96 = self.getSampleRate();
+    const rate: i96 = self.engine_sample_rate;
     if (rate == 0) return 0;
     const frames: i96 = @divTrunc(@as(i96, elapsed_ns) * rate, std.time.ns_per_s);
     return @intCast(@max(0, frames));
@@ -509,9 +509,6 @@ pub const CompressorNode = extern struct {
     const ratio: f32 = 4.0;
     const attack: f32 = 0.25; // per-sample smoothing toward a lower gain
     const release: f32 = 0.0015; // slower recovery
-    pub fn postInit(node: *CompressorNode) void {
-        node.env = 1.0; // unity gain
-    }
     pub fn process(node: ?*ma.ma_node, ppIn: [*c][*c]const f32, pInCount: [*c]u32, ppOut: [*c][*c]f32, pOutCount: [*c]u32) callconv(.c) void {
         const self: *CompressorNode = @ptrCast(@alignCast(node.?));
         const n = @min(pInCount.*, pOutCount.*);
@@ -596,7 +593,6 @@ pub const MixBus = struct {
             self.driver.allocator.destroy(node);
             return;
         }
-        if (@hasDecl(Node, "postInit")) Node.postInit(node); // ma_node_init zeroed the allocation
         // A bus that never reaches the endpoint is silent, so a failed attach
         // says so rather than leaving the node initialized and unwired.
         const attach_endpoint = ma.ma_node_attach_output_bus(@ptrCast(node), 0, ma.ma_engine_get_endpoint(eng), 0);
@@ -807,7 +803,7 @@ pub const DigitalDriver = struct {
     engine_channels: u32 = 2,
     // Engine sample rate captured at the same moment, for the same reason:
     // ma_engine_get_sample_rate is a pointer chase through the device with a
-    // fallback recompute, and the per-call readers (getSampleRate,
+    // fallback recompute, and the per-call readers (rate reads below,
     // setVolumePanF's channel test, reverb's node rebuild, low-pass) ran it
     // on every call. The engine's rate is fixed at init, never changed.
     engine_sample_rate: u32 = 44100,
@@ -1264,13 +1260,6 @@ pub const DigitalDriver = struct {
         return fromMSS(ma.ma_engine_listener_get_world_up(&self.engine, 0));
     }
 
-    pub fn getSampleRate(self: *DigitalDriver) u32 {
-        return self.engine_sample_rate;
-    }
-
-    pub fn getChannels(self: *DigitalDriver) u32 {
-        return self.engine_channels;
-    }
 };
 
 pub const SamplePcmFormat = struct {
@@ -2137,7 +2126,7 @@ pub const Sample = struct {
                 self.scheduled_start_frames = mixDelayToFrames(
                     engineTimeFrames(self.driver),
                     self.v9_playback_delay,
-                    self.driver.getSampleRate(),
+                    self.driver.engine_sample_rate,
                 );
                 ma.ma_sound_set_start_time_in_pcm_frames(&self.sound, self.scheduled_start_frames);
             }
@@ -2163,7 +2152,7 @@ pub const Sample = struct {
     /// AIL_schedule_start_sample: begin playback at an absolute point on the
     /// engine clock, given in mixer milliseconds.
     pub fn setScheduledStartMs(self: *Sample, mix_ms: u64) void {
-        self.scheduled_start_frames = mixTimeMsToFrames(mix_ms, self.driver.getSampleRate());
+        self.scheduled_start_frames = mixTimeMsToFrames(mix_ms, self.driver.engine_sample_rate);
         if (self.is_initialized) ma.ma_sound_set_start_time_in_pcm_frames(&self.sound, self.scheduled_start_frames);
     }
 
@@ -2626,11 +2615,6 @@ pub const Sample = struct {
         const rate = self.driver.engine_sample_rate;
         const nyquist = @as(f64, @floatFromInt(rate)) / 2.0;
         f.setCutoff(@as(f64, eff) * nyquist);
-    }
-
-    /// Return the normalized 0..1 low-pass cutoff the app set (MSS default 1.0).
-    pub fn getLowPassNormalized(self: *const Sample) f32 {
-        return self.low_pass_cutoff_norm;
     }
 
     pub fn setLoopCount(self: *Sample, count: i32) void {

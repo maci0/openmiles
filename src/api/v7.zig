@@ -232,7 +232,7 @@ pub fn AIL_sample_low_pass_cut_off(s_opt: ?*Sample, channel: i32) callconv(.wina
     // SDK (wavefile.cpp) returns 1.0 (fully open / no filtering) for a null
     // handle and whenever no low-pass is active — never 0.
     const s = s_opt orelse return 1.0;
-    return s.getLowPassNormalized();
+    return s.low_pass_cutoff_norm;
 }
 pub fn AIL_set_sample_reverb_levels(s_opt: ?*Sample, dry_level: f32, wet_level: f32) callconv(.winapi) void {
     const s = s_opt orelse return;
@@ -551,7 +551,7 @@ fn defaultChannelLevel(s: *Sample, dest: usize, src: usize) f32 {
 // the engine's count cannot change for its life, and re-reading it through
 // miniaudio per call only repeated the same pointer chase.
 fn logicalChannels(driver: *DigitalDriver) usize {
-    return @min(@as(usize, driver.getChannels()), max_logical_channels);
+    return @min(@as(usize, driver.engine_channels), max_logical_channels);
 }
 pub fn AIL_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, dst: ?*const anyopaque, levels: ?*f32, n_levels: i32) callconv(.winapi) void {
     const s = s_opt orelse return;

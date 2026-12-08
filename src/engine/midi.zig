@@ -315,15 +315,6 @@ pub const MidiDriver = struct {
         self.soundfont_refs = 0;
     }
 
-    /// The bank already loaded from `path`, or null. A load that finds one
-    /// keeps it: the handle the earlier load returned is still the live bank.
-    pub fn soundfontFromPath(self: *const MidiDriver, path: []const u8) ?*tsf.tsf {
-        const p = self.soundfont_path orelse return null;
-        if (!std.mem.eql(u8, p, path)) return null;
-        const sf = self.currentSoundfont() orelse return null;
-        return sf;
-    }
-
     /// The bank already loaded from `filename`, resolved the way loadSoundfont
     /// records a path, or null. A load that reaches the driver over the file
     /// callbacks carries no image identity: the buffer it read the bytes into
@@ -340,7 +331,11 @@ pub const MidiDriver = struct {
         // is what the resolver returns for them anyway.
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved = fs_compat.maybeResolveCaseInsensitivePath(filename, &resolved_buf) orelse filename;
-        return self.soundfontFromPath(resolved);
+        // The bank already loaded from `resolved`, or null. A load that finds
+        // one keeps it: the handle the earlier load returned is still live.
+        const p = self.soundfont_path orelse return null;
+        if (!std.mem.eql(u8, p, resolved)) return null;
+        return self.currentSoundfont();
     }
 
     /// The bank `filename` names if the driver already has it, taking a
@@ -615,7 +610,8 @@ pub const MidiDriver = struct {
 
     pub fn loadSoundfont(self: *MidiDriver, filename: []const u8) !void {
         const path_z = try fs_compat.dupeResolvedPathZ(self.allocator, filename);
-        if (self.soundfontFromPath(path_z)) |_| {
+        const already = if (self.soundfont_path) |p| std.mem.eql(u8, p, path_z) and self.currentSoundfont() != null else false;
+        if (already) {
             // The same file is already loaded. Keep the bank: replacing it
             // closed the handle the first load returned while the game was
             // still holding it, so every repeat of the load cost one dangling
@@ -728,7 +724,7 @@ pub const MidiDriver = struct {
             // The digital driver caches its engine rate at init (see
             // DigitalDriver.engine_sample_rate); reading it back here is
             // the same value miniaudio would recompute through the device.
-            const rate = dig.getSampleRate();
+            const rate = dig.engine_sample_rate;
             if (rate > 0) self.sample_rate = rate;
         }
     }
