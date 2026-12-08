@@ -945,13 +945,13 @@ pub fn AIL_set_sample_51_volume_levels(s_opt: ?*Sample, f_left: f32, f_right: f3
     // garbage level pair came out at full volume, the failure the 2D
     // AIL_set_sample_volume_levels path already guards against.
     const peak: f32 = @max(f_left, f_right);
-    s.setVolume(@intFromFloat(openmiles.clampUnitOr(peak, 0.0) * 127.0));
+    s.setVolume(openmiles.unitToMidi127(openmiles.clampUnitOr(peak, 0.0)));
     const sum = f_left + f_right;
     if (sum > openmiles.mss_epsilon) {
         // Two infinite levels sum to Inf and their ratio is NaN, which clamp()
         // would hand to setPan as the upper bound: garbage in, hard right.
         const balance = f_right / sum;
-        s.setPan(@intFromFloat(openmiles.clampUnitOr(balance, 0.5) * 127.0));
+        s.setPan(openmiles.unitToMidi127(openmiles.clampUnitOr(balance, 0.5)));
     }
 
     // Store the reconstructed save_* (the F32 getter returns volume = save_volume^(6/10)).
@@ -959,8 +959,8 @@ pub fn AIL_set_sample_51_volume_levels(s_opt: ?*Sample, f_left: f32, f_right: f3
     // the engine played the clamped peak above.
     s.save_pan_f = openmiles.clampUnitOr(save_pan, 0.5);
     s.save_vol_f = if (std.math.isFinite(save_volume)) std.math.pow(f32, @max(save_volume, 0.0), 6.0 / 10.0) else openmiles.clampUnitOr(peak, 0.0);
-    s.original_pan = @intFromFloat(s.save_pan_f * 127.0);
-    s.original_volume = @intFromFloat(openmiles.clampUnitOr(s.save_vol_f, 0.0) * 127.0);
+    s.original_pan = openmiles.unitToMidi127(s.save_pan_f);
+    s.original_volume = openmiles.unitToMidi127(openmiles.clampUnitOr(s.save_vol_f, 0.0));
     s.v51_fb_pan = openmiles.clampUnitOr(save_fb_pan, 0.5);
     s.v51_center_level = center_ratio;
     s.v51_sub_level = sub_ratio;
@@ -993,8 +993,8 @@ pub fn AIL_set_sample_51_volume_pan(s_opt: ?*Sample, volume: f32, pan: f32, fb_p
     const cl = if (std.math.isFinite(center_level)) center_level else s.v51_center_level;
     const sl = if (std.math.isFinite(sub_level)) sub_level else s.v51_sub_level;
     s.setVolumePanF(volume, pan);
-    s.original_volume = @intFromFloat(v * 127.0);
-    s.original_pan = @intFromFloat(p * 127.0);
+    s.original_volume = openmiles.unitToMidi127(v);
+    s.original_pan = openmiles.unitToMidi127(p);
     s.v51_fb_pan = fb;
     s.v51_center_level = cl;
     s.v51_sub_level = sl;

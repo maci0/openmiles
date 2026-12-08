@@ -429,7 +429,7 @@ pub fn AIL_redbook_set_volume_level(hand: ?*Redbook, volume: f32) callconv(.wina
     const old = @as(f32, @floatFromInt(rb.volume)) / 127.0;
     // NaN fails safe to silence; clamp() alone maps NaN to full volume.
     const cv = openmiles.clampUnitOr(volume, 0.0);
-    rb.volume = @intFromFloat(cv * 127.0);
+    rb.volume = @intCast(openmiles.unitToMidi127(cv));
     return old;
 }
 pub fn AIL_redbook_volume_level(hand: ?*Redbook) callconv(.winapi) f32 {

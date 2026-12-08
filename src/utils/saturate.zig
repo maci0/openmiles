@@ -27,6 +27,16 @@ pub fn satU32(v: f64) u32 {
     return @intFromFloat(v);
 }
 
+/// Unit float (0..1) -> MIDI 0..127 step, rounded to nearest. Truncation put
+/// a stored 0.5 at 63, one step below the 64 the S32 setter's centre uses,
+/// and made set-then-get through the two domains drift by a step. The
+/// caller clamps first (clampUnitOr), so the product is in [0,127] and
+/// satI32 only guards the conversion; NaN maps to 0 here, so callers apply
+/// their fallback before calling.
+pub fn unitToMidi127(v: f32) i32 {
+    return satI32(@round(@as(f64, v) * 127.0));
+}
+
 /// Saturating float -> u64 (NaN/negative -> 0, overflow -> clamped). Guards the
 /// `@intFromFloat` panic when external callers pass negative/huge positions.
 pub fn satU64(v: f64) u64 {
@@ -74,4 +84,13 @@ test "satU64 clamps non-finite and out-of-range, truncates in-range" {
     try testing.expectEqual(@as(u64, 0), satU64(0.9));
     try testing.expectEqual(@as(u64, 1) << 63, satU64(9223372036854775808.0));
     try testing.expectEqual(@as(u64, 12_345_678), satU64(12_345_678.9));
+}
+
+test "unitToMidi127 rounds to nearest, endpoints exact" {
+    try testing.expectEqual(@as(i32, 0), unitToMidi127(0.0));
+    try testing.expectEqual(@as(i32, 127), unitToMidi127(1.0));
+    try testing.expectEqual(@as(i32, 64), unitToMidi127(0.5));
+    try testing.expectEqual(@as(i32, 32), unitToMidi127(0.25));
+    try testing.expectEqual(@as(i32, 95), unitToMidi127(0.75));
+    try testing.expectEqual(@as(i32, 0), unitToMidi127(std.math.nan(f32)));
 }

@@ -99,9 +99,19 @@ pub fn wrapAdpcmInWav(alloc: std.mem.Allocator, adpcm: []const u8, block_size: u
 
 pub fn buildWavFromPcm(allocator: std.mem.Allocator, pcm_data: []const u8, channels: u16, sample_rate: u32, bits: u16) ![]u8 {
     if (pcm_data.len > std.math.maxInt(u32) - 44) return error.InvalidParam;
-    // Header fields only — saturate rather than panic on absurd rate/channels.
-    const byte_rate: u32 = sample_rate *| @as(u32, channels) *| (@as(u32, bits) / 8);
-    const block_align: u16 = channels *| (bits / 8);
+    // Reject parameters no whole-byte PCM header can represent exactly:
+    // zero channels or a sub-byte non-multiple-of-8 bit depth would write a
+    // block_align/byte_rate that understates the frame size (bits/8 floors),
+    // and a channel count whose frame size overflows the u16 block_align
+    // field would saturate there while byte_rate saturates at u32, so the
+    // two header fields would disagree. Callers that clamped first keep
+    // working; fuzz inputs that overflow now error instead of emitting an
+    // internally inconsistent WAV.
+    if (channels == 0 or bits == 0 or bits % 8 != 0) return error.InvalidParam;
+    const bytes_per_sample: u32 = @as(u32, bits) / 8;
+    if (@as(u32, channels) *| bytes_per_sample > std.math.maxInt(u16)) return error.InvalidParam;
+    const byte_rate: u32 = sample_rate *| @as(u32, channels) *| bytes_per_sample;
+    const block_align: u16 = @intCast(@as(u32, channels) * bytes_per_sample);
     const data_len: u32 = @intCast(pcm_data.len);
     const riff_size: u32 = 36 + data_len;
     const total_size = 8 + riff_size;

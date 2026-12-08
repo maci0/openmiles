@@ -204,13 +204,13 @@ test "coverage: digital.zig exports" {
     try testing.expectEqual(@as(i32, -1), dg.AIL_sample_loop_count(null));
     try testing.expectEqual(@as(u32, 0), dg.AIL_sample_position(null));
     try testing.expectEqual(@as(u32, 0), dg.AIL_sample_user_data(null, 0));
-    // F32 volume/pan form: 0.5/0.25 land on the i32 getters as 63/31
-    // (truncation of 0.5*127 / 0.25*127), proving the float setter reaches
+    // F32 volume/pan form: 0.5/0.25 land on the i32 getters as 64/32
+    // (nearest-step rounding of 0.5*127 / 0.25*127), proving the float setter reaches
     // the same stored fields instead of a side table.
     dg.AIL_set_sample_volume_pan(s, 0.5, 0.0);
-    try testing.expectEqual(@as(i32, 63), dg.AIL_sample_volume(s));
+    try testing.expectEqual(@as(i32, 64), dg.AIL_sample_volume(s));
     dg.AIL_set_sample_volume_pan(s, 0.0, 0.25);
-    try testing.expectEqual(@as(i32, 31), dg.AIL_sample_pan(s));
+    try testing.expectEqual(@as(i32, 32), dg.AIL_sample_pan(s));
     dg.AIL_sample_ms_position(s, &i32o, &i32o);
     dg.AIL_set_sample_user_data(s, 0, 0xABCD);
     try testing.expectEqual(@as(u32, 0xABCD), dg.AIL_sample_user_data(s, 0));
@@ -736,14 +736,14 @@ test "coverage: redbook.zig exports" {
 test "coverage: timer.zig exports" {
     const t = tm.AIL_register_timer(dummyTimerCb) orelse return error.NoTimer;
     const tt: *openmiles.Timer = @ptrCast(@alignCast(t));
-    // Period conversions pinned exactly: frequency 60 Hz -> 1e6/60 us,
-    // period verbatim, PIT divisor 1 -> 1e6/1193180 us (truncates to 0, then
-    // the engine floor of 1 us applies). A swapped conversion (e.g. freq
+    // Period conversions pinned exactly: frequency 60 Hz -> 16666.67 us
+    // rounded to 16667 us, period verbatim, PIT divisor 1 -> 0.838 us
+    // rounded to 1 us (the engine floor). A swapped conversion (e.g. freq
     // treated as period) passed the discard version.
     tm.AIL_set_timer_frequency(tt, 60);
-    try testing.expectEqual(@as(u32, 1_000_000 / 60), tt.getPeriodUs());
+    try testing.expectEqual(@as(u32, 16667), tt.getPeriodUs());
     tm.AIL_set_timer_frequency(tt, 0);
-    try testing.expectEqual(@as(u32, 1_000_000 / 60), tt.getPeriodUs());
+    try testing.expectEqual(@as(u32, 16667), tt.getPeriodUs());
     tm.AIL_set_timer_period(tt, 16000);
     try testing.expectEqual(@as(u32, 16000), tt.getPeriodUs());
     tm.AIL_set_timer_period(tt, 0);
@@ -1398,10 +1398,10 @@ test "coverage: v7.zig unified exports" {
     const hh = rb.AIL_redbook_open(0) orelse return error.NoRedbook;
     defer rb.AIL_redbook_close(hh);
     // set_volume_level returns the PREVIOUS level: default 127/127 = 1.0,
-    // then the just-set 0.5 (stored quantized to 63/127).
+    // then the just-set 0.5 (stored quantized to 64/127).
     try testing.expectApproxEqAbs(@as(f32, 1.0), v7.AIL_redbook_set_volume_level(hh, 0.5), 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 63.0 / 127.0), v7.AIL_redbook_volume_level(hh), 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 63.0 / 127.0), v7.AIL_redbook_set_volume_level(hh, 0.5), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 64.0 / 127.0), v7.AIL_redbook_volume_level(hh), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 64.0 / 127.0), v7.AIL_redbook_set_volume_level(hh, 0.5), 1e-6);
     try testing.expectEqual(@as(f32, 0), v7.AIL_redbook_volume_level(null));
     try testing.expectEqual(@as(f32, 0), v7.AIL_redbook_set_volume_level(null, 0.5));
     v7.AIL_quick_set_low_pass_cut_off(s, 0, 0.25);

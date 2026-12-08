@@ -832,6 +832,25 @@ test "buildWavFromPcm produces valid RIFF header" {
     try testing.expectEqualSlices(u8, &pcm, wav[44..48]);
 }
 
+test "buildWavFromPcm rejects parameters no PCM header can represent exactly" {
+    // Non-whole-byte depths floored bits/8 (20 bits -> 2 bytes), zero
+    // channels wrote block_align 0, and a channel count whose frame size
+    // overflows the u16 block_align field saturated that field while
+    // byte_rate saturated at u32, so the header disagreed with itself.
+    const allocator = testing.allocator;
+    const pcm = [_]u8{ 0, 0, 0, 0 };
+    try testing.expectError(error.InvalidParam, openmiles.buildWavFromPcm(allocator, &pcm, 1, 22050, 20));
+    try testing.expectError(error.InvalidParam, openmiles.buildWavFromPcm(allocator, &pcm, 1, 22050, 12));
+    try testing.expectError(error.InvalidParam, openmiles.buildWavFromPcm(allocator, &pcm, 1, 22050, 0));
+    try testing.expectError(error.InvalidParam, openmiles.buildWavFromPcm(allocator, &pcm, 0, 22050, 16));
+    // 32768 channels * 2 bytes = 65536, one past the u16 block_align.
+    try testing.expectError(error.InvalidParam, openmiles.buildWavFromPcm(allocator, &pcm, 32768, 22050, 16));
+    // The largest representable frame still builds: 32767 * 2 = 65534.
+    const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 32767, 22050, 16);
+    defer allocator.free(wav);
+    try testing.expectEqual(@as(u16, 65534), std.mem.readInt(u16, wav[32..34], .little));
+}
+
 test "xmidiBareToSmf produces valid SMF with note-on and synthetic note-off" {
     const allocator = testing.allocator;
     // Minimal bare FORM/XMID with one Note-On (ch0, note 60, vel 100, dur 120 ticks)
@@ -5308,22 +5327,29 @@ test "AIL_set_timer_frequency/period/divisor convert to the right period (SDK)" 
     const timer = try openmiles.Timer.init(testing.allocator, dummy_cb);
     defer timer.deinit();
 
-    // frequency: SDK genericmss.cpp -> set_timer_period(1000000 / hertz).
+    // frequency: rounded to the nearest microsecond, not truncated:
+    // 1000000/60 = 16666.67 us, so 60 Hz is 16667 us (truncation to 16666
+    // made the effective rate 60.00024 Hz, fast on every period).
     api_timer.AIL_set_timer_frequency(timer, 1000); // 1000 Hz -> 1000 us
     try testing.expectEqual(@as(u32, 1000), timer.getPeriodUs());
-    api_timer.AIL_set_timer_frequency(timer, 60); // 60 Hz -> 16666 us
-    try testing.expectEqual(@as(u32, 16666), timer.getPeriodUs());
+    api_timer.AIL_set_timer_frequency(timer, 60); // 60 Hz -> 16666.67 us -> 16667 us
+    try testing.expectEqual(@as(u32, 16667), timer.getPeriodUs());
 
     // period: microseconds verbatim.
     api_timer.AIL_set_timer_period(timer, 4000);
     try testing.expectEqual(@as(u32, 4000), timer.getPeriodUs());
 
-    // divisor: legacy 8254 PIT, period = divisor / 1193180 s. 1193 ticks ~ 999 us.
+    // divisor: legacy 8254 PIT, period = divisor / 1193180 s, rounded to
+    // nearest us. 1193 ticks = 999.83 us -> 1000 us (truncation gave 999).
     api_timer.AIL_set_timer_divisor(timer, 1193);
-    try testing.expectEqual(@as(u32, 1193 * 1_000_000 / 1_193_180), timer.getPeriodUs());
-    // Divisor 0 means 65536 (full PIT reload) ~ 54925 us.
+    try testing.expectEqual(@as(u32, (1193 * 1_000_000 + 1_193_180 / 2) / 1_193_180), timer.getPeriodUs());
+    // Divisor 0 means 65536 (full PIT reload) = 54925.75 us -> 54926 us.
     api_timer.AIL_set_timer_divisor(timer, 0);
-    try testing.expectEqual(@as(u32, 65536 * 1_000_000 / 1_193_180), timer.getPeriodUs());
+    try testing.expectEqual(@as(u32, (65536 * 1_000_000 + 1_193_180 / 2) / 1_193_180), timer.getPeriodUs());
+    // Divisor 1 is 0.838 us: rounds to 1 us, the same floor truncation hit
+    // only via the clamp after computing 0.
+    api_timer.AIL_set_timer_divisor(timer, 1);
+    try testing.expectEqual(@as(u32, 1), timer.getPeriodUs());
 
     // A rate above 1 MHz (and a zero period) truncate to a 0 us period, which
     // would leave the run loop with an empty sleep slice; the floor keeps the
@@ -7280,9 +7306,9 @@ test "AIL_quick_set_volume: S32 0..127 form vs F32 0..1 form (version split)" {
     api_quick.AIL_quick_set_volume(s, 64, 127);
     try testing.expectEqual(@as(i32, 64), s.original_volume);
     // F32 form (6.2+, the quick_set_volume_f32 backing): volume/extravol are 0..1.
-    // 0.5 * 1.0 -> 0.5*127 = 63.
+    // 0.5 * 1.0 -> 0.5*127 = 63.5, rounded to 64.
     api_quick.AIL_quick_set_volume_f32(s, 0.5, 1.0);
-    try testing.expectEqual(@as(i32, 63), s.original_volume);
+    try testing.expectEqual(@as(i32, 64), s.original_volume);
     // F32 clamps to 0..1, so an out-of-range 2.0 saturates to full (127) -- NOT
     // the bit-reinterpreted garbage the S32 path would produce for a float.
     api_quick.AIL_quick_set_volume_f32(s, 2.0, 1.0);
@@ -7970,8 +7996,8 @@ test "infinite volume levels fail safe to centre, not hard right" {
     defer s.deinit();
 
     s.setVolumeLevels(std.math.inf(f32), std.math.inf(f32));
-    // 0.5 * 127 truncates to 63, the same centre the pan=0.5 float setter stores.
-    try testing.expectEqual(@as(i32, 63), dg.AIL_sample_pan(s));
+    // 0.5 * 127 = 63.5 rounds to 64, the centre the S32 setter uses.
+    try testing.expectEqual(@as(i32, 64), dg.AIL_sample_pan(s));
 
     // A finite pair still balances the usual way.
     s.setVolumeLevels(1.0, 0.0);
@@ -10176,7 +10202,7 @@ test "set_sample_volume_pan maps F32 0..1 to the engine volume/pan scale" {
     try testing.expectEqual(@as(i32, 0), s.original_volume);
     try testing.expectApproxEqAbs(@as(f32, -1.0), s.pan, 0.02);
     dg.AIL_set_sample_volume_pan(s, 0.5, 1.0); // half, hard right
-    try testing.expectEqual(@as(i32, 63), s.original_volume);
+    try testing.expectEqual(@as(i32, 64), s.original_volume);
     try testing.expectApproxEqAbs(@as(f32, 1.0), s.pan, 0.02);
 }
 
@@ -10203,7 +10229,7 @@ test "volume/pan match the exact MSS curve (gain = volume^(10/6))" {
     // AIL_sample_pan must still report the 0..127 pan the app set, not the
     // internal balance-panner value (regression guard for the curve change).
     s.setVolumePanF(1.0, 0.25);
-    try testing.expectEqual(@as(i32, 31), dg.AIL_sample_pan(s)); // 0.25*127
+    try testing.expectEqual(@as(i32, 32), dg.AIL_sample_pan(s)); // 0.25*127 = 31.75, rounded
     dg.AIL_set_sample_pan(s, 100);
     try testing.expectEqual(@as(i32, 100), dg.AIL_sample_pan(s));
 

@@ -40,6 +40,7 @@ pub const removeAt = @import("utils/list.zig").removeAt;
 pub const satI32 = @import("utils/saturate.zig").satI32;
 pub const satU32 = @import("utils/saturate.zig").satU32;
 pub const satU64 = @import("utils/saturate.zig").satU64;
+pub const unitToMidi127 = @import("utils/saturate.zig").unitToMidi127;
 /// The load-size ceiling, defined in utils/limits.zig so pure engine files
 /// can name it without importing this hub; re-exported here (see the old
 /// definition site further down, now removed). The speaker tables likewise

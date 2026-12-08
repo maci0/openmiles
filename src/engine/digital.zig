@@ -2305,8 +2305,8 @@ pub const Sample = struct {
         // bound (@min/@max skip NaN), i.e. garbage input -> full volume.
         const v = root.clampUnitOr(volume, 0.0);
         const p = root.clampUnitOr(pan, 0.5);
-        self.original_volume = @intFromFloat(v * 127.0);
-        self.original_pan = @intFromFloat(p * 127.0);
+        self.original_volume = root.unitToMidi127(v);
+        self.original_pan = root.unitToMidi127(p);
         // SDK AIL_API_set_sample_volume_pan stores save_volume = pow(volume,10/6)
         // and save_pan = pan VERBATIM (no clamp); the getter returns
         // pow(save_volume,6/10) == volume (for volume>=0) and save_pan as-is.
@@ -2396,7 +2396,7 @@ pub const Sample = struct {
         // setVolumePanF applies for the same reason.
         const peak = @max(left, right);
         const vol = root.clampUnitOr(peak, 0.0);
-        self.setVolume(@intFromFloat(vol * 127.0));
+        self.setVolume(root.unitToMidi127(vol)); // rounded: 0.5 -> 64, not truncated 63
         const sum = left + right;
         if (sum > root.mss_epsilon) {
             // Two infinite levels sum to Inf and their ratio is NaN, which
@@ -2404,7 +2404,7 @@ pub const Sample = struct {
             // right. Centre is the neutral answer setVolumePanF uses for the
             // same input.
             const balance = right / sum;
-            self.setPan(@intFromFloat(root.clampUnitOr(balance, 0.5) * 127.0));
+            self.setPan(root.unitToMidi127(root.clampUnitOr(balance, 0.5)));
         }
         // setVolume/setPan clobbered save_*; overwrite with the exact reconstruction.
         // A non-finite save_volume (an Inf level) would store Inf here and the
@@ -2415,8 +2415,8 @@ pub const Sample = struct {
         // The 0..127 getters read original_*; the float getters read save_*.
         // Both views of one setting must move together, as the 5.1 twin does.
         // save_* are already unit-clamped above, so no NaN can reach these.
-        self.original_pan = @intFromFloat(self.save_pan_f * 127.0);
-        self.original_volume = @intFromFloat(root.clampUnitOr(self.save_vol_f, 0.0) * 127.0);
+        self.original_pan = root.unitToMidi127(self.save_pan_f);
+        self.original_volume = root.unitToMidi127(root.clampUnitOr(self.save_vol_f, 0.0));
     }
 
     /// The 6.5/6.6 dry/wet reverb pair (AIL_set_sample_reverb_levels and its

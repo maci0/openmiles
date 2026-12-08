@@ -195,7 +195,7 @@ pub fn AIL_quick_set_volume_f32(s_opt: ?*Sample, volume: f32, extravol: f32) cal
     // volume entry points already avoid.
     const v = openmiles.clampUnitOr(volume, 0.0) *
         openmiles.clampUnitOr(extravol, 0.0);
-    s.setVolume(@intFromFloat(v * 127.0));
+    s.setVolume(openmiles.unitToMidi127(v));
 }
 pub fn AIL_quick_set_speed(s_opt: ?*Sample, rate: i32) callconv(.winapi) void {
     const s = s_opt orelse return;
