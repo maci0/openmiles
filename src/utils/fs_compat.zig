@@ -335,8 +335,19 @@ fn createRegularOverwrite(io: std.Io, path: []const u8, first_err: anyerror) !st
     const tmp = std.fmt.bufPrint(&tmp_buf, "{s}.omtmp{d}", .{ path, @intFromPtr(&tmp_buf) }) catch return error.NameTooLong;
     const tmpf = createFile(io, tmp, .{ .exclusive = true }) catch |e| return e;
     tmpf.close(io);
-    std.Io.Dir.cwd().deleteFile(io, tmp) catch {};
+    // The temp neighbour must survive until the rename: deleting it first
+    // made every overwrite of an existing regular file fail at rename
+    // (ENOENT) after the create had already reported PathAlreadyExists.
+    // Clean it up only on the error paths after its creation; a successful
+    // rename moves it onto `path`, so the flag disarms the cleanup.
+    var renamed = false;
+    errdefer if (!renamed) {
+        std.Io.Dir.cwd().deleteFile(io, tmp) catch |del_err| {
+            log("fs_compat: cannot remove temp neighbour '{s}' after a failed overwrite of '{s}' ({any}); it stays on disk\n", .{ tmp, path, del_err });
+        };
+    };
     try std.Io.Dir.cwd().rename(tmp, std.Io.Dir.cwd(), path, io);
+    renamed = true;
     return createFile(io, path, .{});
 }
 
@@ -511,4 +522,25 @@ test "createFileTruncating refuses a pre-planted symlink and leaves its target i
     const plain = try std.fmt.bufPrint(&plain_buf, "{s}{c}plain.wav", .{ dir_path, std.fs.path.sep });
     const f = try createFileTruncating(io, plain);
     f.close(io);
+}
+
+test "createFileTruncating truncates an existing regular file" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const seed = try tmp.dir.createFile(io, "save.wav", .{});
+    try seed.writeStreamingAll(io, "old-bytes");
+    seed.close(io);
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(io, &dir_buf);
+    const dir_path = dir_buf[0..dir_len];
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "{s}{c}save.wav", .{ dir_path, std.fs.path.sep });
+    const f = try createFileTruncating(io, path);
+    try f.writeStreamingAll(io, "new");
+    f.close(io);
+    const back = try tmp.dir.readFileAlloc(io, "save.wav", testing.allocator, .unlimited);
+    defer testing.allocator.free(back);
+    try testing.expectEqualSlices(u8, "new", back);
 }

@@ -2179,8 +2179,14 @@ pub const Sample = struct {
         if (self.is_initialized) {
             // SDK stop_sample does NOT rewind -- it stops in place so that
             // AIL_resume_sample continues from the stop point. (A subsequent
-            // AIL_start_sample is what rewinds to the beginning.)
-            _ = ma.ma_sound_stop(&self.sound);
+            // AIL_start_sample is what rewinds to the beginning.) A failed
+            // stop leaves the voice playing: reporting SMP_STOPPED would lie
+            // the same way pause() refuses to record a failed stop.
+            const stop_result = ma.ma_sound_stop(&self.sound);
+            if (stop_result != ma.MA_SUCCESS) {
+                log("Sample.stop: ma_sound_stop failed ({d}: {s}); the sample keeps playing and stays SMP_PLAYING\n", .{ stop_result, root.maResultDescription(stop_result) });
+                return;
+            }
         }
         self.is_done.store(false, .release);
         self.is_paused = false;
@@ -2194,7 +2200,13 @@ pub const Sample = struct {
         // a later AIL_start_sample is what rewinds).
         const already_done = self.status() == .done;
         if (self.is_initialized) {
-            _ = ma.ma_sound_stop(&self.sound);
+            // Marking DONE (and firing EOS) on a voice that is still playing
+            // would report the end of a sound the operator can still hear.
+            const stop_result = ma.ma_sound_stop(&self.sound);
+            if (stop_result != ma.MA_SUCCESS) {
+                log("Sample.end: ma_sound_stop failed ({d}: {s}); the sample is not marked done and keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
+                return;
+            }
         }
         self.is_done.store(true, .release);
         if (already_done) return;
@@ -2952,7 +2964,11 @@ pub const Sample3D = struct {
         // from the stop point. (A later AIL_start_3D_sample is what rewinds.)
         if (self.status() != .playing) return;
         if (self.is_initialized) {
-            _ = ma.ma_sound_stop(&self.sound);
+            const stop_result = ma.ma_sound_stop(&self.sound);
+            if (stop_result != ma.MA_SUCCESS) {
+                log("Sample3D.stop: ma_sound_stop failed ({d}: {s}); the sample keeps playing and stays SMP_PLAYING\n", .{ stop_result, root.maResultDescription(stop_result) });
+                return;
+            }
         }
         self.is_done.store(false, .release);
         self.is_paused = false;
@@ -2965,7 +2981,11 @@ pub const Sample3D = struct {
         // done. No rewind (a later AIL_start_3D_sample is what rewinds).
         const already_done = self.status() == .done;
         if (self.is_initialized) {
-            _ = ma.ma_sound_stop(&self.sound);
+            const stop_result = ma.ma_sound_stop(&self.sound);
+            if (stop_result != ma.MA_SUCCESS) {
+                log("Sample3D.end: ma_sound_stop failed ({d}: {s}); the sample is not marked done and keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
+                return;
+            }
         }
         self.is_done.store(true, .release);
         if (already_done) return;

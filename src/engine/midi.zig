@@ -1627,7 +1627,16 @@ pub const Sequence = struct {
     pub fn stop(self: *Sequence) void {
         self.state_mutex.lockUncancelable(io);
         defer self.state_mutex.unlock(io);
-        if (self.is_initialized) _ = ma.ma_sound_stop(&self.sound);
+        if (self.is_initialized) {
+            // A failed stop leaves the voice playing: clearing is_playing and
+            // rewinding would report SEQ_STOPPED over audible playback, the
+            // same lie pause() refuses on this handle.
+            const stop_result = ma.ma_sound_stop(&self.sound);
+            if (stop_result != ma.MA_SUCCESS) {
+                log("Sequence.stop: ma_sound_stop failed ({d}: {s}); the sequence keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
+                return;
+            }
+        }
         self.is_playing.store(false, .release);
         self.is_paused = false;
         self.is_done.store(false, .release);
