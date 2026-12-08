@@ -465,7 +465,7 @@ pub fn AIL_compress_DLS_v4(dls: ?*const anyopaque, mls: ?*?*anyopaque, mlssize: 
 }
 /// AIL_extract_DLS without the callback, the MSS 4.0 form (@24). 4.0g's
 /// arity is one slot short of 5.0's; the slot is taken to be the trailing
-/// callback, the slot compress and list also lack in 4.0.
+/// callback, which compress also lacks in 4.0.
 pub fn AIL_extract_DLS_v4(src: ?*const anyopaque, src_len: u32, xmi_out: ?*?*anyopaque, xmi_len: ?*u32, dls_out: ?*?*anyopaque, dls_len: ?*u32) callconv(.winapi) i32 {
     return AIL_extract_DLS(src, src_len, xmi_out, xmi_len, dls_out, dls_len, null);
 }

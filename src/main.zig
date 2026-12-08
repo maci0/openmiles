@@ -46,11 +46,11 @@ comptime {
             // changeover, so the 8.0+ `_std` entries below are stdcall. The
             // AIL_* surface is __stdcall apart from the v8 AIL_debug/
             // debug_log/indent/sys_debug helpers, the v9
-            // MilesEventSetAuditionFunctions and the variadic AIL_mem_printf
-            // (an /EXPORT: directive, not a row). The RIB provider-management
-            // calls stay stdcall in every version, so `cdecl` is set per
-            // target rather than derived from the name. When set, emit the bare
-            // name and the backing fn must be callconv(.c).
+            // MilesEventSetAuditionFunctions and the variadic AIL_sprintf/
+            // AIL_debug_printf/AIL_mem_printf (/EXPORT: directives, not rows).
+            // The RIB provider-management calls stay stdcall in every
+            // version, so `cdecl` is set per target rather than derived from
+            // the name. When set, emit the bare name and the backing fn must be callconv(.c).
             cdecl: bool = false,
         };
         const targets = [_]Target{

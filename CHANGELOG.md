@@ -102,6 +102,9 @@ All notable changes to OpenMiles are recorded here. The format follows
 - `mss.h` names the two extra v5 `AIL_set_3D_sample_distances` arguments
   `unknown3` and `unknown4` instead of `cone_inner` and `cone_outer`: no
   SDK documents their meaning and the implementation ignores them.
+- Docs date ASI compression to 5.0 and the exported input API to 6.x,
+  and `docs/API_STATUS.md` no longer says all 36 `never_export` names are
+  absent from every Miles table: 4 are later-5.0 exports.
 
 ## [0.10.25] - 2026-12-08
 
