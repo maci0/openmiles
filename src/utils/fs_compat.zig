@@ -542,7 +542,6 @@ test "createFileTruncating refuses a pre-planted symlink and leaves its target i
 }
 
 test "createFileTruncating truncates an existing regular file" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const io = std.Io.Threaded.global_single_threaded.io();

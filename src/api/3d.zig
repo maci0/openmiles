@@ -721,10 +721,10 @@ pub fn AIL_3D_velocity(obj: *anyopaque, x: ?*f32, y: ?*f32, z: ?*f32) callconv(.
     }
 }
 // NOTE: this is the v6+ 3-arg ABI (`_AIL_3D_sample_distances@12`, matching the
-// 6.1 and combined SDK headers). The 4.0/5.0 mss32.dll exports a wider
+// 6.1 and combined SDK headers). The 5.0 mss32.dll exports a wider
 // `@20` (5-arg) variant — and 5.0 adds `AIL_3D_sample_float_distances@20` — whose
 // two extra parameters are not documented by any available SDK header. The @20
-// import is satisfied by the _v4/_v5 wrappers above, which forward the known
+// import is satisfied by the _v5 wrappers above, which forward the known
 // max/min and drop the two undocumented slots.
 pub fn AIL_3D_sample_distances(s_opt: ?*openmiles.Sample3D, max_dist: ?*f32, min_dist: ?*f32) callconv(.winapi) void {
     const sample = s_opt orelse return;

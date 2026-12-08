@@ -60,6 +60,11 @@ All notable changes to OpenMiles are recorded here. The format follows
   caller fails at compile time rather than link time. Migration: a caller
   using them from a v4 build uses `-Dmss-version=5`, which still exports
   and declares them.
+- v3 and v4 builds no longer load plugin DLLs (`.asi`, `.m3d`, `.flt`)
+  from the working directory at `AIL_startup` or from the redist
+  directory: RIB first ships in 5.0, and the 3.6a, 4.0b and 4.0g DLLs
+  contain no RIB symbol or plugin-extension string. Migration: a v3 or v4
+  deployment that relied on such a plugin builds with `-Dmss-version=5`.
 
 ### Fixed
 
@@ -83,7 +88,8 @@ All notable changes to OpenMiles are recorded here. The format follows
 - The parity sweep builds under `zig-out/parity` instead of `TMPDIR`.
 - The release smoke test's stripped-DLL check reads `objdump -h` from a
   here-string: piped into `grep -q` under `pipefail`, an early match
-  could SIGPIPE the writer and let an unstripped DLL pass.
+  could SIGPIPE the writer, letting an unstripped DLL pass the debug-section
+  test or failing a stripped one on the `.buildid` test.
 - The x86_64-windows test build compiles again: `AIL_mem_printf` took its
   variadic arguments through Zig's `std.lang.VaList`, which Zig 0.17.1
   refuses on that target. It is now C in `src/bindings/c_impl.c`, as

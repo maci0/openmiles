@@ -2543,8 +2543,13 @@ test "an application scan of a directory the driver already scanned loads no sec
     openmiles.setLastDigitalDriver(null);
     const driver = openmiles.openDigitalDriver(44100, 16, 2) orelse return error.NoDriver;
 
-    // The driver's scan is what puts the module in the driver's list.
+    // The driver's scan is what puts the module in the driver's list. Below
+    // 5.0 (no RIB) the directory is never scanned, so nothing loads.
     openmiles.setRedistDirectory(dir_name);
+    if (openmiles.mss_version < openmiles.first_plugin_version) {
+        try testing.expectEqual(@as(usize, 0), driver.providers.items.len);
+        return;
+    }
     try testing.expectEqual(@as(usize, 1), driver.providers.items.len);
     const providers_before = openmiles.getProviderCount();
 

@@ -51,6 +51,10 @@ pub const speaker = @import("utils/speaker.zig");
 
 /// Target MSS version (major*10+minor, e.g. 66 = 6.6), selected via -Dmss-version.
 pub const mss_version: u16 = @import("build_options").mss_version;
+/// First MSS version with RIB, and so with external plugins (.asi, .m3d,
+/// .flt): the 3.6a, 4.0b and 4.0g DLLs contain no RIB symbol or plugin
+/// extension string, so builds below it never scan for plugin DLLs.
+pub const first_plugin_version: u16 = 50;
 pub const DynLib = @import("utils/dynlib.zig").DynLib;
 
 pub const ma = @import("ma_c");
@@ -1694,7 +1698,7 @@ pub fn setRedistDirectory(path: []const u8) void {
     // The same directory set again is the same set of plugins: rescanning it
     // would load a second copy of every .asi into a driver that already has
     // them, so the reload only happens when the directory actually changed.
-    if (unchanged) return;
+    if (unchanged or mss_version < first_plugin_version) return;
     const driver = lastDigitalDriver() orelse return;
     const scan_path = global_allocator.dupe(u8, path) catch |err| {
         log("setRedistDirectory: cannot copy the path ({any}); '{s}' was not rescanned\n", .{ err, path });
@@ -2200,6 +2204,7 @@ pub fn startup() void {
     // Scan for external plugins (.asi, .m3d, .flt) — games may ship
     // proprietary codecs that we don't replace yet. These supplement (not
     // replace) the built-in provider.
+    if (mss_version < first_plugin_version) return;
     log("startup: scanning CWD for external plugins\n", .{});
     const n = loadApplicationProviders(".");
     if (n > 0) log("startup: loaded {d} external plugin(s) from CWD\n", .{n});
@@ -2258,6 +2263,7 @@ pub fn openDigitalDriver(frequency: u32, bits: i32, channels: i32) ?*DigitalDriv
     // reaches this device; without it every AIL_open_digital_driver built
     // another miniaudio engine and left it running past AIL_shutdown.
     last_digital_driver.store(driver, .release);
+    if (mss_version < first_plugin_version) return driver;
     const rd = getRedistDirectoryCopy(global_allocator) catch |err| {
         log("openDigitalDriver: cannot snapshot the redist directory ({any}); no plugins were scanned\n", .{err});
         return driver;

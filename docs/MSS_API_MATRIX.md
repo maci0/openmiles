@@ -54,7 +54,7 @@ This matrix tracks the availability of major API groups across different histori
 |:---|:---:|:---:|:---:|:---:|:---:|:---|
 | `MDI_` Prefix Functions | v2 | 🟢 | 🟢 | ⚪ | 🔴 None | Aliases not yet exported |
 | XMIDI Branching | v2 | 🟢 | 🟢 | 🟢 | 🟢 Full | Tempo fade, position seek with channel state replay |
-| DLS / SF2 Loading | v5 | 🔴 | 🔴 | 🟢 | 🟢 Full | Dropped after v7 |
+| DLS / SF2 Loading | v4 | 🔴 | 🔴 | 🟢 | 🟢 Full | Dropped after v7 |
 
 ## 5. RIB (RAD Interface Broker)
 | Function Group | Intro | AIL v2 | MSS v3 | MSS 6.6 | OpenMiles | Notes |

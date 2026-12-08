@@ -878,10 +878,10 @@ comptime {
             "controller_value",  "branch_index",       "wave_synthesizer",
             "map_sequence",      "true_sequence",
         };
-        // Export names that appear in NO reference DLL (3.6a..9.1d) and nowhere in
-        // the 9.3b SDK (headers + source). These table entries were mistakes: no
-        // real Miles release ever exported them, so they must not appear in any
-        // version's export table. Their implementations remain callable internally
+        // Export names no build emits. Most appear in NO reference DLL (3.6a..9.1d)
+        // and nowhere in the 9.3b SDK (headers + source): table mistakes no real
+        // Miles release exported. The group marked below is real but absent from
+        // the release its build reproduces. Implementations remain callable internally
         // and from tests; they are simply never emitted as PE exports.
         const never_export = [_][]const u8{
             "AIL_pause_sample",
@@ -896,10 +896,9 @@ comptime {
             "AIL_set_mem_callbacks",
             "AIL_set_timer_user_data",
             // Wrong-name duplicates: a real Miles export exists under a different
-            // name (open_XMIDI_driver, quick_halt, DLS_unload, open_input/
-            // close_input/get_input_info, ...). We already export the correct
-            // names (parity MISSING stays 0); these aliases are emitted by no
-            // real release.
+            // name (open_XMIDI_driver, quick_halt, DLS_unload, ...). We already
+            // export the correct names (parity MISSING stays 0); these aliases
+            // are emitted by no real release.
             "AIL_open_midi_driver",
             "AIL_close_midi_driver",
             "AIL_quick_stop",

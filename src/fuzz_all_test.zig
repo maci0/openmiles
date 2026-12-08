@@ -194,6 +194,7 @@ test "fuzz: invoke every export with adversarial inputs" {
             _ = api_digital.AIL_compress_ADPCM(&info, &ppnn, &uo);
             _ = api_rib.AIL_compress_ASI(&info, rstr, &pp, &uo, null);
             _ = api_dls.AIL_compress_DLS(null, rstr, &pp, &uo, null);
+            _ = api_dls.AIL_compress_DLS_v4(null, &pp, &uo);
             _ = api_v9.AIL_configure_logging(scp, scp, ri);
             _ = api_midi.AIL_controller_value(hq, ri, ri);
             _ = api_v8.AIL_create_event();
@@ -255,6 +256,7 @@ test "fuzz: invoke every export with adversarial inputs" {
             _ = api_v8.AIL_enumerate_sound_assets(null, null, null);
             _ = api_v8.AIL_enumerate_sound_presets(null, null, null, null);
             _ = api_dls.AIL_extract_DLS(null, rsz, &pp, &uo, &pp, &uo, null);
+            _ = api_dls.AIL_extract_DLS_v4(null, rsz, &pp, &uo, &pp, &uo);
             api_v9.AIL_file_callbacks(null, null, null, null);
             _ = api_file.AIL_file_error();
             _ = api_v9.AIL_file_read_info(null, null, null, ru);
@@ -265,6 +267,7 @@ test "fuzz: invoke every export with adversarial inputs" {
             _ = api_v8.AIL_file_type_named(scp, rstr, rsz); // exercise the suffix-match path
             api_dls.AIL_filter_DLS_attribute(hm, rstr, scp);
             _ = api_dls.AIL_filter_DLS_with_XMI(null, null, &pp, &uo, ri, null);
+            _ = api_dls.AIL_filter_DLS_with_XMI_v4(null, null, &pp, &uo, ri);
             _ = api_v8.AIL_filter_property(null, null, null, null, null);
             api_filter.AIL_filter_sample_attribute(hs, rstr, scp);
             api_stream.AIL_filter_stream_attribute(hs, rstr, scp);
@@ -287,6 +290,7 @@ test "fuzz: invoke every export with adversarial inputs" {
             api_v7.AIL_inspect_MP3(null, null, rszi);
             _ = api_digital.AIL_last_error();
             _ = api_dls.AIL_list_DLS(null, &pp, &uo, ri, rstr);
+            _ = api_dls.AIL_list_DLS_v4(null, &pp, &uo, ri);
             _ = api_midi.AIL_list_MIDI(null, rsz, &pp, &uo, ri);
             api_v7.AIL_listener_3D_orientation(hd, &fo, &fo, &fo, &fo, &fo, &fo);
             api_v7.AIL_listener_3D_position(hd, &fo, &fo, &fo);
@@ -861,7 +865,7 @@ test "fuzz: invoke every export with adversarial inputs" {
             // input device open/close
             if (api_input.AIL_open_input(scp)) |inp| api_input.AIL_close_input(inp);
             if (api_input.AIL_input_open(scp, rz, rz)) |inp| api_input.AIL_close_input(inp);
-            // v4/v5 wide-ABI distance variants
+            // v5 wide-ABI distance variants
             api_3d.AIL_set_3D_sample_distances_v5(@ptrCast(h3), rf, rf, rf, rf);
             api_3d.AIL_set_3D_sample_float_distances_v5(@ptrCast(h3), rf, rf, rf, rf);
             {
