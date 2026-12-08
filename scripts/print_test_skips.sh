@@ -23,6 +23,9 @@
 #   * AIL_open_stream reads a RIFF file at an open handle's position
 #     (Windows) (src/main_test.zig) - skips unless the test target OS is
 #     Windows. On the Windows CI leg it runs; elsewhere it is named here.
+#   * openLog refuses a pre-planted symlink (src/utils/logger.zig) -
+#     skips on Windows, where creating a symlink needs a privilege the
+#     test does not take; it runs on every POSIX leg.
 #   * a swap whose bank is still rendering returns instead of waiting
 #       forever (src/engine/midi.zig) - its wall-clock bound asserts only
 #     in ReleaseFast, the shipped mode; Debug and ReleaseSafe skip it, so
@@ -173,6 +176,10 @@ esac
 
 if [ "$is_windows" -eq 0 ]; then
 printf '%s\n' "note: 'AIL_open_stream reads a RIFF file at an open handle's position (Windows)' skipped: test target OS is not Windows (runs on the Windows CI leg)"
+fi
+
+if [ "$is_windows" -eq 1 ]; then
+printf '%s\n' "note: 'openLog refuses a pre-planted symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 fi
 
 # Engine-binary skips (src/utils/dynlib.zig).

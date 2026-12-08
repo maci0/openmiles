@@ -161,15 +161,47 @@ else
     .fromMode(0o600);
 
 fn openLog(path: []const u8) ?std.Io.File {
+    // The log path can name a shared directory (the default lands in the
+    // process cwd). A pre-planted symlink or non-regular file there would
+    // receive appends meant for the log — arbitrary-file append as the game
+    // user — so refuse anything already present that is not a regular file,
+    // checked without following links, and re-check the opened handle.
+    // Failures here leave the process console-only, never appended elsewhere.
+    if (std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false })) |st| {
+        if (st.kind != .file and st.kind != .unknown) {
+            var buf: [max_log_path_bytes]u8 = undefined;
+            std.debug.print("openmiles: refusing to append to '{s}': not a regular file\n", .{scrubbedCopy(&buf, path)});
+            return null;
+        }
+    } else |err| switch (err) {
+        error.FileNotFound => {},
+        else => {
+            var buf: [max_log_path_bytes]u8 = undefined;
+            std.debug.print("openmiles: cannot stat '{s}' for appending: {t}\n", .{ scrubbedCopy(&buf, path), err });
+            return null;
+        },
+    }
     const opened = if (std.fs.path.isAbsolute(path))
         std.Io.Dir.createFileAbsolute(io, path, .{ .truncate = false, .permissions = log_file_permissions })
     else
         std.Io.Dir.cwd().createFile(io, path, .{ .truncate = false, .permissions = log_file_permissions });
-    return opened catch |err| {
+    const file = opened catch |err| {
         var buf: [max_log_path_bytes]u8 = undefined;
         std.debug.print("openmiles: cannot open '{s}' for appending: {t}\n", .{ scrubbedCopy(&buf, path), err });
         return null;
     };
+    if (file.stat(io)) |st| {
+        if (st.kind != .file and st.kind != .unknown) {
+            var buf: [max_log_path_bytes]u8 = undefined;
+            std.debug.print("openmiles: refusing to append to '{s}': not a regular file\n", .{scrubbedCopy(&buf, path)});
+            file.close(io);
+            return null;
+        }
+    } else |_| {
+        file.close(io);
+        return null;
+    }
+    return file;
 }
 
 fn applyDebugEnvValue(value: []const u8) void {
@@ -473,6 +505,9 @@ fn neutralizeCodepoint(cp: u21) bool {
     if (cp >= bidi_isolate_first and cp <= bidi_isolate_last) return true;
     // ZERO WIDTH SPACE / NON-JOINER / JOINER, WORD JOINER, BOM.
     if (cp == 0x200b or cp == 0x200c or cp == 0x200d or cp == 0x2060 or cp == 0xfeff) return true;
+    // LRM/RLM and Arabic letter mark: bidi controls like the overrides above,
+    // so a name carrying one renders differently from the bytes the log holds.
+    if (cp == 0x200e or cp == 0x200f or cp == 0x061c) return true;
     return false;
 }
 
@@ -1000,6 +1035,10 @@ test "invisible formatting characters in a name are neutralized" {
     var name = "invoice\u{202E}fdp.exe\u{200B}ini".*;
     const out = &name;
     try testing.expectEqualStrings("invoice.fdp.exe.ini", out[0..sanitizeText(&name)]);
+    // LRM/RLM and the Arabic letter mark are bidi controls of the same kind.
+    var marks = "a\u{200E}b\u{200F}c\u{061C}d".*;
+    const marks_out = &marks;
+    try testing.expectEqualStrings("a.b.c.d", marks_out[0..sanitizeText(&marks)]);
 }
 
 test "non-ascii text in a name survives the scrub" {
@@ -1023,4 +1062,27 @@ test "a byte that is not a character is kept as it came in" {
     var name = [_]u8{ 'a', 0xff, 'b' };
     try testing.expectEqual(@as(usize, 3), sanitizeText(&name));
     try testing.expectEqualSlices(u8, &.{ 'a', 0xff, 'b' }, &name);
+}
+
+test "openLog refuses a pre-planted symlink" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const t_io = std.Io.Threaded.global_single_threaded.io();
+    const victim = try tmp.dir.createFile(t_io, "victim.txt", .{});
+    victim.close(t_io);
+    try tmp.dir.symLink(t_io, "victim.txt", "planted.log", .{});
+    // The helper opens relative to the process cwd, not the tmp dir, so point
+    // it inside the tmp dir by its real path and check the target stayed empty.
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(t_io, &dir_buf);
+    const dir_path = dir_buf[0..dir_len];
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const planted = try std.fmt.bufPrint(&path_buf, "{s}{c}planted.log", .{ dir_path, std.fs.path.sep });
+    try testing.expect(openLog(planted) == null);
+    try testing.expectEqual(@as(u64, 0), (try tmp.dir.statFile(t_io, "victim.txt", .{})).size);
+    var plain_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const plain_path = try std.fmt.bufPrint(&plain_buf, "{s}{c}plain.log", .{ dir_path, std.fs.path.sep });
+    const plain = openLog(plain_path) orelse return error.Unexpected;
+    plain.close(t_io);
 }

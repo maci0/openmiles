@@ -840,7 +840,7 @@ fn hasForbiddenCodepoint(name: []const u8) bool {
         if (cp < 0x20 or cp == 0x7f or (cp >= 0x80 and cp <= 0x9f)) return true;
         if (cp >= 0x202a and cp <= 0x202e) return true;
         if (cp >= 0x2066 and cp <= 0x2069) return true;
-        if (cp == 0x200e or cp == 0x200f) return true;
+        if (cp == 0x200e or cp == 0x200f or cp == 0x061c) return true;
         if (cp == 0x200b or cp == 0x200c or cp == 0x200d or cp == 0x2060 or cp == 0xfeff) return true;
     }
     return false;
@@ -851,8 +851,9 @@ fn hasForbiddenCodepoint(name: []const u8) bool {
 /// level/save strings, so a name that resolves to something other than the
 /// file it appears to name is the same confused-deputy write the `..`
 /// refusal already guards: a `..` anywhere, a forbidden codepoint anywhere,
-/// or a final component that is a DOS device, an NTFS stream (`name:stream`),
-/// or carries a trailing dot or space the filesystem strips before storing.
+/// or a final component that is a DOS device, an NTFS stream (`name:stream`)
+/// in any component, or a component carrying a trailing dot or space the
+/// filesystem strips before storing or resolving the next one.
 /// An absolute path is accepted: the SDK contract is that the game names
 /// where its output goes, and the threat model records the truncating create
 /// itself as accepted risk; what is refused is only a spelling whose on-disk
@@ -868,11 +869,25 @@ pub fn isSafeWritePath(path: []const u8) bool {
     if (path.len >= 2 and ((path[0] == '\\' and path[1] == '\\') or (path[0] == '/' and path[1] == '/'))) return false;
     if (std.mem.indexOf(u8, path, "..") != null) return false;
     if (hasForbiddenCodepoint(path)) return false;
+    // A colon in any component but the drive prefix opens an NTFS named
+    // stream on that component ("sub:stream/out.wav"), and a component
+    // ending in a dot or space is stripped by the filesystem before the
+    // next one resolves ("dir /out.wav"): the truncating create then lands
+    // on a file the written path does not name, in a directory component
+    // exactly as in the basename. Mirrors the provider gate below.
+    {
+        var rest = path;
+        if (rest.len >= 2 and rest[1] == ':' and std.ascii.isAlphabetic(rest[0])) rest = rest[2..];
+        if (std.mem.indexOfScalar(u8, rest, ':') != null) return false;
+        var it = std.mem.splitAny(u8, path, "/\\");
+        while (it.next()) |component| {
+            if (component.len == 0) continue;
+            if (component[component.len - 1] == '.' or component[component.len - 1] == ' ') return false;
+        }
+    }
     const last_sep = std.mem.lastIndexOfAny(u8, path, "/\\") orelse path.len;
     const base = if (last_sep < path.len) path[last_sep + 1 ..] else path;
     if (base.len == 0) return false;
-    if (base[base.len - 1] == '.' or base[base.len - 1] == ' ') return false;
-    if (std.mem.indexOfScalar(u8, base, ':') != null) return false;
     const stem_end = std.mem.indexOfScalar(u8, base, '.') orelse base.len;
     if (isDosDeviceName(base[0..stem_end])) return false;
     return true;

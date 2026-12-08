@@ -341,7 +341,12 @@ fn sweepOrphanTempImages(dir: []const u8) void {
                 log("AIL_open_ASI_provider: orphaned temp image '{s}' in '{s}' not swept ({any}); it stays on disk\n", .{ entry.name, dir, err });
                 continue;
             };
-        openmiles.fs_compat.deleteFile(io, path) catch |err| {
+        // Delete through the opened directory handle, not by re-resolving
+        // `path`: a swap between the iterate check above and a path-based
+        // unlink names the victim file instead. The dirfd-relative delete
+        // removes the entry this handle enumerated, in the directory it
+        // opened.
+        d.deleteFile(io, entry.name) catch |err| {
             log("AIL_open_ASI_provider: orphaned temp image '{s}' remains ({any})\n", .{ path, err });
         };
     }
