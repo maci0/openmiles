@@ -48,6 +48,16 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.25] - 2026-12-08
+
+### Fixed
+
+- The release smoke test no longer reports a present export as missing:
+  it piped the `objdump -p` dump into `grep -q`, which exits on its first
+  match, so the writer took SIGPIPE and `pipefail` failed the check.
+  v0.10.24 was tagged but its release run failed at that step and
+  published nothing; this release carries its fixes and those of v0.10.23.
+
 ## [0.10.24] - 2026-12-08
 
 ### Fixed
@@ -2296,7 +2306,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.24...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.25...HEAD
+[0.10.25]: https://github.com/maci0/openmiles/compare/v0.10.24...v0.10.25
 [0.10.24]: https://github.com/maci0/openmiles/compare/v0.10.23...v0.10.24
 [0.10.23]: https://github.com/maci0/openmiles/compare/v0.10.22...v0.10.23
 [0.10.22]: https://github.com/maci0/openmiles/compare/v0.10.21...v0.10.22
