@@ -389,6 +389,15 @@ test "coverage: 3d.zig exports" {
     var max_samples: i32 = 1;
     td.AIL_3D_provider_attribute(dp, "Maximum supported samples", @ptrCast(&max_samples));
     try testing.expectEqual(@as(i32, 64), max_samples);
+    // Single source: setting DIG_MIXER_CHANNELS moves the reported cap.
+    {
+        const pref_num: u32 = if (openmiles.mss_version >= 90) 3 else @backingInt(openmiles.Pref.DIG_MIXER_CHANNELS);
+        _ = openmiles.setPreference(pref_num, 17);
+        defer _ = openmiles.setPreference(pref_num, 64);
+        var v2: i32 = -1;
+        td.AIL_3D_provider_attribute(dp, "Maximum supported samples", @ptrCast(&v2));
+        try testing.expectEqual(@as(i32, 17), v2);
+    }
     var eax_env: i32 = 0;
     td.AIL_3D_provider_attribute(dp, "EAX environment selection", @ptrCast(&eax_env));
     try testing.expectEqual(@as(i32, -1), eax_env);

@@ -1602,11 +1602,11 @@ pub const Sample = struct {
     // load (enable3D, set_sample_3D_distances/cone, volume falloff graph)
     // must land here or it is dropped on the NO_SPATIALIZATION sound.
     fn applyS3DState(self: *Sample) void {
-        const vol_n = self.falloff_count[@backingInt(FalloffKind.volume)];
+        const vol_n = self.falloff_count[@intFromEnum(FalloffKind.volume)];
         var near = self.s3d_min_dist;
         var far = self.s3d_max_dist;
         if (vol_n > 0) {
-            const pts = &self.falloff_graph[@backingInt(FalloffKind.volume)];
+            const pts = &self.falloff_graph[@intFromEnum(FalloffKind.volume)];
             const gn = pts[0].x;
             const gf = pts[vol_n - 1].x;
             // isFinite, not just not-NaN: an infinite endpoint passes
@@ -2081,7 +2081,7 @@ pub const Sample = struct {
     /// 0 clears the graph; otherwise the points are copied in verbatim.
     pub fn setFalloff(self: *Sample, kind: FalloffKind, graph: ?[*]const FalloffGraphPoint, pointcount: i32) void {
         if (pointcount < 0 or pointcount > max_falloff_points) return;
-        const idx = @backingInt(kind);
+        const idx = @intFromEnum(kind);
         const n: u8 = @intCast(pointcount);
         self.falloff_count[idx] = n;
         if (n > 0) {

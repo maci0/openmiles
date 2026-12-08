@@ -1841,21 +1841,21 @@ var preferences: [512]i32 = init: {
         p[36] = 32768; // DLS_ADPCM_TO_ASI_THRESHOLD
     } else {
         // MSS 3.x..8.x layout (Pref enum) + that era's DEFAULT_* values.
-        p[@backingInt(Pref.DIG_RESAMPLING_TOLERANCE)] = 131;
-        p[@backingInt(Pref.DIG_MIXER_CHANNELS)] = 64;
-        p[@backingInt(Pref.DIG_DEFAULT_VOLUME)] = 127;
-        p[@backingInt(Pref.MDI_SERVICE_RATE)] = 120;
-        p[@backingInt(Pref.MDI_SEQUENCES)] = 8;
-        p[@backingInt(Pref.MDI_DEFAULT_VOLUME)] = 127;
-        p[@backingInt(Pref.MDI_QUANT_ADVANCE)] = 1;
-        p[@backingInt(Pref.MDI_ALLOW_LOOP_BRANCHING)] = 0;
-        p[@backingInt(Pref.MDI_DEFAULT_BEND_RANGE)] = 2;
-        p[@backingInt(Pref.MDI_DOUBLE_NOTE_OFF)] = 0;
-        p[@backingInt(Pref.MDI_SYSEX_BUFFER_SIZE)] = 1536;
-        p[@backingInt(Pref.DIG_OUTPUT_BUFFER_SIZE)] = 49152;
-        p[@backingInt(Pref.AIL_MM_PERIOD)] = 5;
-        p[@backingInt(Pref.DIG_ENABLE_RESAMPLE_FILTER)] = 1;
-        p[@backingInt(Pref.DIG_DECODE_BUFFER_SIZE)] = 2048;
+        p[@intFromEnum(Pref.DIG_RESAMPLING_TOLERANCE)] = 131;
+        p[@intFromEnum(Pref.DIG_MIXER_CHANNELS)] = 64;
+        p[@intFromEnum(Pref.DIG_DEFAULT_VOLUME)] = 127;
+        p[@intFromEnum(Pref.MDI_SERVICE_RATE)] = 120;
+        p[@intFromEnum(Pref.MDI_SEQUENCES)] = 8;
+        p[@intFromEnum(Pref.MDI_DEFAULT_VOLUME)] = 127;
+        p[@intFromEnum(Pref.MDI_QUANT_ADVANCE)] = 1;
+        p[@intFromEnum(Pref.MDI_ALLOW_LOOP_BRANCHING)] = 0;
+        p[@intFromEnum(Pref.MDI_DEFAULT_BEND_RANGE)] = 2;
+        p[@intFromEnum(Pref.MDI_DOUBLE_NOTE_OFF)] = 0;
+        p[@intFromEnum(Pref.MDI_SYSEX_BUFFER_SIZE)] = 1536;
+        p[@intFromEnum(Pref.DIG_OUTPUT_BUFFER_SIZE)] = 49152;
+        p[@intFromEnum(Pref.AIL_MM_PERIOD)] = 5;
+        p[@intFromEnum(Pref.DIG_ENABLE_RESAMPLE_FILTER)] = 1;
+        p[@intFromEnum(Pref.DIG_DECODE_BUFFER_SIZE)] = 2048;
     }
     break :init p;
 };
