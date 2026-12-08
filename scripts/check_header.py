@@ -42,6 +42,9 @@ PROG = "check_header.py"
 MAIN_ZIG = ROOT / "src" / "main.zig"
 MSS_H = ROOT / "src" / "mss.h"
 ROOT_ZIG = ROOT / "src" / "root.zig"
+# AILSOUNDINFO's definition lives in the utils leaf (root re-exports it), so
+# the layout gate reads the struct there, not in the hub.
+SOUNDINFO_ZIG = ROOT / "src" / "utils" / "soundinfo.zig"
 
 # Every value -Dmss-version accepts, encoded as major*10+minor. The list
 # mss.h validates OPENMILES_MSS_VERSION against, so a version added to one and
@@ -379,13 +382,13 @@ def decl_problems(version, decl, exports, never_export, rets):
 def zig_struct_fields(text, name):
     """Return {cutoff: [field, ...]} for the version-branched Zig extern struct `name`.
 
-    root.zig spells the two MSS layouts as
-    `pub const X = if (mss_version >= 80) extern struct { ... } else extern struct { ... };`
+    utils/soundinfo.zig spells the two MSS layouts as
+    `pub const X = if (@import("build_options").mss_version >= 80) extern struct { ... } else extern struct { ... };`
     so the branch condition and the fields of each side are both recoverable,
     and the field order is what the ABI is made of. The key is the version from
     which that branch applies, so a caller can pick the layout a build uses.
     """
-    branch = r" = if \(mss_version >= (\d+)\) extern struct \{(.*?)\}"
+    branch = r' = if \((?:mss_version|@import\("build_options"\)\.mss_version) >= (\d+)\) extern struct \{(.*?)\}'
     pattern = r"pub const " + re.escape(name) + branch + r"\s*else extern struct \{(.*?)\};"
     m = re.search(pattern, text, re.DOTALL)
     if not m:
@@ -442,7 +445,7 @@ def live_header_lines(text, version):
 
 
 def layout_problems(header):
-    """Field-order agreement between AILSOUNDINFO in root.zig and in mss.h.
+    """Field-order agreement between AILSOUNDINFO in utils/soundinfo.zig and in mss.h.
 
     AILSOUNDINFO crosses the boundary by pointer (AIL_set_sample_info,
     AIL_compress_ADPCM, AIL_decompress_ADPCM), so the DLL reads the caller's
@@ -450,9 +453,9 @@ def layout_problems(header):
     misread at runtime with no link-time or compile-time signal anywhere else,
     and the v8/v9 layout really does differ from the v3-v7 one.
     """
-    zig = zig_struct_fields(ROOT_ZIG.read_text(encoding="utf-8"), "AILSOUNDINFO")
+    zig = zig_struct_fields(SOUNDINFO_ZIG.read_text(encoding="utf-8"), "AILSOUNDINFO")
     if zig is None:
-        return ["LAYOUT    the version-branched AILSOUNDINFO struct was not found in src/root.zig"]
+        return ["LAYOUT    the version-branched AILSOUNDINFO struct was not found in src/utils/soundinfo.zig"]
     cutoff = max(k for k in zig)
 
     problems = []

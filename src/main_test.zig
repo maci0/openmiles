@@ -22,12 +22,33 @@
 //!
 //! Related files: fuzz_test.zig and fuzz_native_test.zig (random/adversarial
 //! input, crash-only), api_coverage_test.zig (every export reached once),
-//! tests/rib_test.zig (registry ordering), engine_test_root.zig (test blocks inside
+//! rib_test.zig (registry ordering), engine_test_root.zig (test blocks inside
 //! the engine modules themselves).
 
 const std = @import("std");
 const testing = std.testing;
 const openmiles = @import("openmiles");
+
+// Every C-ABI module the tests below drive, imported once at the top — the
+// same one-import-per-module list fuzz_all_test.zig keeps. (This file used
+// to alias the same modules again mid-file as api_v8b/api_v7b/api_dls_t/…
+// where a later section first needed them; the early sections then reached
+// for names declared thousands of lines below.)
+const api_3d = @import("api/3d.zig");
+const api_digital = @import("api/digital.zig");
+const api_dls = @import("api/dls.zig");
+const api_file = @import("api/file.zig");
+const api_filter = @import("api/filter.zig");
+const api_midi = @import("api/midi.zig");
+const api_miles = @import("api/miles.zig");
+const api_quick = @import("api/quick.zig");
+const api_redbook = @import("api/redbook.zig");
+const api_stream = @import("api/stream.zig");
+const api_timer = @import("api/timer.zig");
+const api_v7 = @import("api/v7.zig");
+const api_v8 = @import("api/v8.zig");
+const api_v9 = @import("api/v9.zig");
+const dg = api_digital;
 
 /// The mock plugin the build installs for the plugin-loading tests, spelled
 /// with the host separator so the same tests resolve on Windows, where a
@@ -1421,7 +1442,6 @@ test "getRedistDirectoryCopy hands back an owned copy that outlives a rewrite" {
 }
 
 test "AIL_set_redist_directory returns the stored directory pointer (SDK char*)" {
-    const api_digital = @import("api/digital.zig");
     defer openmiles.setRedistDirectory("");
     const ret = api_digital.AIL_set_redist_directory("/opt/miles");
     try testing.expectEqualStrings("/opt/miles", std.mem.span(ret));
@@ -3170,7 +3190,6 @@ test "AIL_set_sample_file loads a whole image and reports failure on garbage" {
     // The C entry point games call to hand a sample its audio: 1 on success, 0
     // on a load that failed (with AIL_last_error naming it). Nothing asserted it
     // before, so a regression to "always return 1" or "always 0" was invisible.
-    const api_digital = @import("api/digital.zig");
     const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer driver.deinit();
 
@@ -3506,7 +3525,6 @@ test "AIL_quick_load_mem owns its image, so AIL_quick_copy duplicates the audio"
 }
 
 test "AIL_startup returns an incrementing use count (SDK refcount)" {
-    const api_digital = @import("api/digital.zig");
     // Order-independent: each call bumps the use count by 1 and returns the new
     // value. (openmiles.startup() itself is idempotent, so this is safe to repeat.)
     const c1 = api_digital.AIL_startup();
@@ -3525,7 +3543,6 @@ test "concurrent startups leave exactly one startup provider" {
     // winner. Each thread reading the provider back after its own call is what
     // exposes that: on the racing build the two disagree, because one of them
     // is reading a provider the other has already replaced.
-    const api_digital = @import("api/digital.zig");
     // The count is process-global and earlier tests left uses outstanding, so
     // drain it to get the engine down, then put a startup back at the end: the
     // state the suite expects to inherit.
@@ -3568,7 +3585,6 @@ test "concurrent startups leave exactly one startup provider" {
 }
 
 test "AIL_shutdown holds the engine up until the last use count is released" {
-    const api_digital = @import("api/digital.zig");
     // Two startups and two shutdowns, in the order a game that nests the Quick
     // API inside the standard one calls them, must leave what one startup and
     // one shutdown leaves: the engine is up after the first shutdown, and the
@@ -3822,24 +3838,24 @@ test "AIL_set/sample_speaker_scale_factors round-trip via the channel map (SDK)"
     // Stereo map: FRONT_LEFT(0)->ch0, FRONT_RIGHT(1)->ch1, others unmapped.
     const idx = [_]i32{ 0, 1, 4 }; // FL, FR, BACK_LEFT(unmapped in stereo)
     const set_lv = [_]f32{ 0.25, 0.75, 0.9 };
-    api_v8b.AIL_set_sample_speaker_scale_factors(s, &idx, &set_lv, 3);
+    api_v8.AIL_set_sample_speaker_scale_factors(s, &idx, &set_lv, 3);
     // The mapped channels store their levels; the unmapped one is dropped.
     try testing.expect(@abs(s.speaker_levels[0] - 0.25) < 0.0001);
     try testing.expect(@abs(s.speaker_levels[1] - 0.75) < 0.0001);
     // Read back via the inverse mapping.
     var out = [_]f32{ -1, -1, -1 };
-    api_v8b.AIL_sample_speaker_scale_factors(s, &idx, &out, 3);
+    api_v8.AIL_sample_speaker_scale_factors(s, &idx, &out, 3);
     try testing.expect(@abs(out[0] - 0.25) < 0.0001 and @abs(out[1] - 0.75) < 0.0001);
     try testing.expectEqual(@as(f32, 0), out[2]); // BACK_LEFT unmapped -> 0, not caller's stale -1
     // Null/zero guards: no crash, and the levels the last real call stored are
     // still the ones the getter reports. Reading them back is the assertion; a
     // setter that wrote speaker_levels[] on a null sample or a zero count would
     // leave these at 0.25/0.75 otherwise unnoticed.
-    api_v8b.AIL_set_sample_speaker_scale_factors(null, &idx, &set_lv, 3);
-    api_v8b.AIL_set_sample_speaker_scale_factors(s, null, &set_lv, 3);
-    api_v8b.AIL_set_sample_speaker_scale_factors(s, &idx, &set_lv, 0);
+    api_v8.AIL_set_sample_speaker_scale_factors(null, &idx, &set_lv, 3);
+    api_v8.AIL_set_sample_speaker_scale_factors(s, null, &set_lv, 3);
+    api_v8.AIL_set_sample_speaker_scale_factors(s, &idx, &set_lv, 0);
     out = .{ -1, -1, -1 };
-    api_v8b.AIL_sample_speaker_scale_factors(s, &idx, &out, 3);
+    api_v8.AIL_sample_speaker_scale_factors(s, &idx, &out, 3);
     try testing.expect(@abs(out[0] - 0.25) < 0.0001 and @abs(out[1] - 0.75) < 0.0001);
 }
 
@@ -3872,7 +3888,7 @@ test "AIL_set/speaker_reverb_levels round-trip; AIL_get_marker_list reports empt
     // Null driver -> 0.
     try testing.expectEqual(@as(i32, 0), api_v7.AIL_speaker_reverb_levels(null, &wet, &dry, &idx));
     // No marker list modelled: returns 0 (null handle).
-    try testing.expectEqual(@as(isize, 0), api_v8b.AIL_get_marker_list(null, null));
+    try testing.expectEqual(@as(isize, 0), api_v8.AIL_get_marker_list(null, null));
 }
 
 test "AIL_register_falloff_function_callback returns the sample's prior callback" {
@@ -3883,11 +3899,11 @@ test "AIL_register_falloff_function_callback returns the sample's prior callback
     const cb1: *anyopaque = @ptrFromInt(0xBEEF);
     const cb2: *anyopaque = @ptrFromInt(0xCAFE);
     // Fresh sample: no callback installed -> first call returns null.
-    try testing.expectEqual(@as(?*anyopaque, null), api_v8b.AIL_register_falloff_function_callback(s, cb1));
-    try testing.expectEqual(@as(?*anyopaque, cb1), api_v8b.AIL_register_falloff_function_callback(s, cb2));
-    try testing.expectEqual(@as(?*anyopaque, cb2), api_v8b.AIL_register_falloff_function_callback(s, null));
+    try testing.expectEqual(@as(?*anyopaque, null), api_v8.AIL_register_falloff_function_callback(s, cb1));
+    try testing.expectEqual(@as(?*anyopaque, cb1), api_v8.AIL_register_falloff_function_callback(s, cb2));
+    try testing.expectEqual(@as(?*anyopaque, cb2), api_v8.AIL_register_falloff_function_callback(s, null));
     // Null sample returns 0 (SDK guard).
-    try testing.expectEqual(@as(?*anyopaque, null), api_v8b.AIL_register_falloff_function_callback(null, cb1));
+    try testing.expectEqual(@as(?*anyopaque, null), api_v8.AIL_register_falloff_function_callback(null, cb1));
 }
 
 test "AIL_configure_logging returns the previous trace callback (SDK)" {
@@ -3913,7 +3929,6 @@ test "AIL_mem_use_malloc/free return the previously installed callback (SDK)" {
 }
 
 test "AIL_set_timer_user stores new and returns the previous value (SDK)" {
-    const api_timer = @import("api/timer.zig");
     const t = api_timer.AIL_register_timer(noopTimerCb) orelse return error.NoTimer;
     const tt: *openmiles.Timer = @ptrCast(@alignCast(t));
     defer api_timer.AIL_release_timer_handle(tt);
@@ -4526,7 +4541,6 @@ test "AIL_WAV_info clamps a data chunk longer than the image (no over-read)" {
 }
 
 test "AIL_load_sample_buffer returns the resolved slot (-1 on bad input) (SDK)" {
-    const api_digital = @import("api/digital.zig");
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
     const s = try openmiles.Sample.init(drv);
@@ -4563,7 +4577,6 @@ test "AIL_load_sample_buffer: a rejected repeat leaves the stream live (SDK)" {
     // ring and the ma_sound it feeds are already built and live: the refusal
     // must not tear the stream source down underneath them, or the accepted
     // buffer in slot 0 never plays and its EOB never fires.
-    const api_digital = @import("api/digital.zig");
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
     const s = try openmiles.Sample.init(drv);
@@ -4642,14 +4655,14 @@ test "AIL_set/sample_buffer_count validates [2,8] and round-trips" {
     const s = try openmiles.Sample.init(drv);
     defer s.deinit();
     // Default after init -> 2 (SDK AIL_init_sample calls set_sample_buffer_count(S,2)).
-    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_sample_buffer_count(s));
+    try testing.expectEqual(@as(i32, 2), api_v8.AIL_sample_buffer_count(s));
     // Valid count -> stored, setter returns 1.
-    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_set_sample_buffer_count(s, 4));
-    try testing.expectEqual(@as(i32, 4), api_v8b.AIL_sample_buffer_count(s));
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_set_sample_buffer_count(s, 4));
+    try testing.expectEqual(@as(i32, 4), api_v8.AIL_sample_buffer_count(s));
     // Out-of-range -> rejected (0), count unchanged.
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_set_sample_buffer_count(s, 1));
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_set_sample_buffer_count(s, 9));
-    try testing.expectEqual(@as(i32, 4), api_v8b.AIL_sample_buffer_count(s));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_set_sample_buffer_count(s, 1));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_set_sample_buffer_count(s, 9));
+    try testing.expectEqual(@as(i32, 4), api_v8.AIL_sample_buffer_count(s));
 }
 
 test "AIL_stream_filled_percent is 1.0 for a loaded (preloaded) stream" {
@@ -4674,7 +4687,7 @@ test "v8 AIL_sample_buffer_available follows the ring, not just an active stream
 
     // A sample with no stream behind it has no ring to offer, and a null
     // handle is the SDK's -1 sentinel.
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_sample_buffer_available(s));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_sample_buffer_available(s));
 
     // An active stream is not on its own the answer: mss.h says 1 only when a
     // slot is actually free to refill, so an active-but-full ring must read 0.
@@ -4684,7 +4697,7 @@ test "v8 AIL_sample_buffer_available follows the ring, not just an active stream
         s.stream_src.deinit();
         s.stream_active = false;
     }
-    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_sample_buffer_available(s));
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_sample_buffer_available(s));
 
     const chunk = [_]u8{ 0, 0 }; // 1 frame, 16-bit mono
     for (0..2) |_| {
@@ -4692,7 +4705,7 @@ test "v8 AIL_sample_buffer_available follows the ring, not just an active stream
         try testing.expect(slot >= 0);
         try testing.expect(s.stream_src.loadBuffer(@intCast(slot), &chunk, chunk.len));
     }
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_sample_buffer_available(s));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_sample_buffer_available(s));
 }
 
 test "AIL_file_type_named delegates to file_type, special-cases voice suffixes" {
@@ -4701,18 +4714,18 @@ test "AIL_file_type_named delegates to file_type, special-cases voice suffixes" 
     const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 1, 8000, 16);
     defer allocator.free(wav);
     // No special suffix -> delegates to AIL_file_type(data) -> PCM_WAV (1).
-    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_file_type_named(@ptrCast(wav.ptr), "sound.wav", @intCast(wav.len)));
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_file_type_named(@ptrCast(wav.ptr), "sound.wav", @intCast(wav.len)));
     // All six voice suffixes (case-insensitive) short-circuit, ignoring the data.
-    try testing.expectEqual(@as(i32, 17), api_v8b.AIL_file_type_named(@ptrCast(wav.ptr), "voice.v12", @intCast(wav.len)));
-    try testing.expectEqual(@as(i32, 18), api_v8b.AIL_file_type_named(@ptrCast(wav.ptr), "voice.V24", @intCast(wav.len)));
-    try testing.expectEqual(@as(i32, 19), api_v8b.AIL_file_type_named(@ptrCast(wav.ptr), "voice.v29", @intCast(wav.len)));
-    try testing.expectEqual(@as(i32, 21), api_v8b.AIL_file_type_named(@ptrCast(wav.ptr), "v.Speex8", @intCast(wav.len)));
-    try testing.expectEqual(@as(i32, 22), api_v8b.AIL_file_type_named(@ptrCast(wav.ptr), "v.speex16", @intCast(wav.len)));
-    try testing.expectEqual(@as(i32, 23), api_v8b.AIL_file_type_named(@ptrCast(wav.ptr), "v.SPEEX32", @intCast(wav.len)));
+    try testing.expectEqual(@as(i32, 17), api_v8.AIL_file_type_named(@ptrCast(wav.ptr), "voice.v12", @intCast(wav.len)));
+    try testing.expectEqual(@as(i32, 18), api_v8.AIL_file_type_named(@ptrCast(wav.ptr), "voice.V24", @intCast(wav.len)));
+    try testing.expectEqual(@as(i32, 19), api_v8.AIL_file_type_named(@ptrCast(wav.ptr), "voice.v29", @intCast(wav.len)));
+    try testing.expectEqual(@as(i32, 21), api_v8.AIL_file_type_named(@ptrCast(wav.ptr), "v.Speex8", @intCast(wav.len)));
+    try testing.expectEqual(@as(i32, 22), api_v8.AIL_file_type_named(@ptrCast(wav.ptr), "v.speex16", @intCast(wav.len)));
+    try testing.expectEqual(@as(i32, 23), api_v8.AIL_file_type_named(@ptrCast(wav.ptr), "v.SPEEX32", @intCast(wav.len)));
     // .speex16 must not be shadowed by the .speex8/.speex32 checks (distinct suffixes).
-    try testing.expectEqual(@as(i32, 22), api_v8b.AIL_file_type_named(null, "track.speex16", 0));
+    try testing.expectEqual(@as(i32, 22), api_v8.AIL_file_type_named(null, "track.speex16", 0));
     // Null data, no special suffix -> 0 (UNKNOWN).
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_file_type_named(null, "x.bin", 0));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_file_type_named(null, "x.bin", 0));
 }
 
 test "AIL_sample_loaded_len reports remaining unplayed bytes" {
@@ -4826,7 +4839,7 @@ test "AIL_set_sample_info channel_mask round-trips via channel_count" {
     info.channel_mask = 0x3; // explicit FL|FR
     try testing.expectEqual(@as(i32, 1), api_v7.AIL_set_sample_info(s, &info)); // SDK: 1 on success
     var mask: u32 = 0;
-    _ = api_v8b.AIL_sample_channel_count(s, &mask);
+    _ = api_v8.AIL_sample_channel_count(s, &mask);
     try testing.expectEqual(@as(u32, 0x3), mask);
     // Null sample returns 0 (SDK guard).
     try testing.expectEqual(@as(i32, 0), api_v7.AIL_set_sample_info(null, &info));
@@ -5320,7 +5333,6 @@ test "Timer setPeriodUs and setUserData" {
 }
 
 test "AIL_set_timer_frequency/period/divisor convert to the right period (SDK)" {
-    const api_timer = @import("api/timer.zig");
     const dummy_cb = struct {
         fn cb(_: u32) callconv(.winapi) void {}
     }.cb;
@@ -6205,19 +6217,19 @@ test "loop_block setter: -2 keeps current offset, start>end swaps (SDK)" {
     var ls: i32 = 0;
     var le: i32 = 0;
     dg.AIL_set_sample_loop_block(s, 100, 200);
-    _ = api_v8b.AIL_sample_loop_block(s, &ls, &le);
+    _ = api_v8.AIL_sample_loop_block(s, &ls, &le);
     try testing.expectEqual(@as(i32, 100), ls);
     try testing.expectEqual(@as(i32, 200), le);
 
     // -2 start keeps the current start (100); end updates to 400.
     dg.AIL_set_sample_loop_block(s, -2, 400);
-    _ = api_v8b.AIL_sample_loop_block(s, &ls, &le);
+    _ = api_v8.AIL_sample_loop_block(s, &ls, &le);
     try testing.expectEqual(@as(i32, 100), ls);
     try testing.expectEqual(@as(i32, 400), le);
 
     // start > end -> swapped.
     dg.AIL_set_sample_loop_block(s, 600, 300);
-    _ = api_v8b.AIL_sample_loop_block(s, &ls, &le);
+    _ = api_v8.AIL_sample_loop_block(s, &ls, &le);
     try testing.expectEqual(@as(i32, 300), ls);
     try testing.expectEqual(@as(i32, 600), le);
 }
@@ -7289,12 +7301,6 @@ test "StreamSource a repeated submit into a live slot keeps the first buffer" {
 }
 
 // --- MSS v8/v9 implemented utilities ----------------------------------------
-const api_v8 = @import("api/v8.zig");
-const api_v9 = @import("api/v9.zig");
-const dg = @import("api/digital.zig");
-const api_file = @import("api/file.zig");
-const api_quick = @import("api/quick.zig");
-const api_redbook = @import("api/redbook.zig");
 
 test "AIL_quick_set_volume: S32 0..127 form vs F32 0..1 form (version split)" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
@@ -7555,12 +7561,6 @@ test "v9 sample groups operate on samples by id" {
     api_v9.AIL_stop_sample_group(drv, 1234, 0);
     try testing.expectEqual(@as(i32, 9), api_v9.AIL_sample_id(a));
 }
-
-const api_v7 = @import("api/v7.zig");
-const api_stream = @import("api/stream.zig");
-const api_3d = @import("api/3d.zig");
-const api_dls = @import("api/dls.zig");
-const api_midi = @import("api/midi.zig");
 
 test "AIL_open_stream_by_sample (never_export internal) is a safe null stub" {
     // Undocumented, never in any header or reference DLL; no behavior to
@@ -8424,14 +8424,13 @@ test "v9 bus allocation is bounded; freeing reopens the slots" {
     try testing.expectEqual(@as(usize, 1), drv.buses.items.len);
 }
 
-const api_v8b = @import("api/v8.zig");
 test "v8 sample channel_count and loop_block report real state" {
     const s = try loadedSample(testing.allocator, 128, 1, 8000); // mono
     const drv = s.driver;
     defer drv.deinit();
     defer s.deinit();
     var mask: u32 = 0;
-    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_sample_channel_count(s, &mask)); // mono
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_sample_channel_count(s, &mask)); // mono
     // SDK: standard WAVs report channel_mask = ~0U ("default mapping"), not a
     // pre-resolved speaker mask.
     try testing.expectEqual(~@as(u32, 0), mask);
@@ -8439,18 +8438,18 @@ test "v8 sample channel_count and loop_block report real state" {
     // (orig_loop_count, default 1 -- the SDK returns the count, not a found-flag).
     var ls: i32 = -1;
     var le: i32 = -1;
-    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_sample_loop_block(s, &ls, &le));
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_sample_loop_block(s, &ls, &le));
     try testing.expectEqual(@as(i32, 0), ls);
     try testing.expectEqual(@as(i32, 0), le);
     // After AIL_set_sample_loop_count(3), loop_block returns the original 3,
     // while AIL_sample_loop_count returns the (pre-play) remaining, also 3.
     dg.AIL_set_sample_loop_count(s, 3);
-    try testing.expectEqual(@as(i32, 3), api_v8b.AIL_sample_loop_block(s, null, null));
+    try testing.expectEqual(@as(i32, 3), api_v8.AIL_sample_loop_block(s, null, null));
     try testing.expectEqual(@as(i32, 3), dg.AIL_sample_loop_count(s));
     // SDK null guards: AIL_API_sample_loop_count and AIL_API_sample_buffer_available
     // both return -1 on a null handle (NOT 0).
     try testing.expectEqual(@as(i32, -1), dg.AIL_sample_loop_count(null));
-    try testing.expectEqual(@as(i32, -1), api_v8b.AIL_sample_buffer_available(null));
+    try testing.expectEqual(@as(i32, -1), api_v8.AIL_sample_buffer_available(null));
 }
 
 test "v8 5.1 volume levels round-trip and volume_pan channel order" {
@@ -8459,14 +8458,14 @@ test "v8 5.1 volume levels round-trip and volume_pan channel order" {
     const s = try openmiles.Sample.init(drv);
     defer s.deinit();
     // SDK channel order: f_left, f_right, b_left, b_right, center, sub.
-    api_v8b.AIL_set_sample_51_volume_levels(s, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6);
+    api_v8.AIL_set_sample_51_volume_levels(s, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6);
     var f_left: f32 = 0;
     var f_right: f32 = 0;
     var b_left: f32 = 0;
     var b_right: f32 = 0;
     var center: f32 = 0;
     var sub: f32 = 0;
-    api_v8b.AIL_sample_51_volume_levels(s, &f_left, &f_right, &b_left, &b_right, &center, &sub);
+    api_v8.AIL_sample_51_volume_levels(s, &f_left, &f_right, &b_left, &b_right, &center, &sub);
     try testing.expect(@abs(f_left - 0.1) < 0.001 and @abs(f_right - 0.2) < 0.001);
     try testing.expect(@abs(b_left - 0.3) < 0.001 and @abs(b_right - 0.4) < 0.001);
     try testing.expect(@abs(center - 0.5) < 0.001 and @abs(sub - 0.6) < 0.001);
@@ -8475,8 +8474,8 @@ test "v8 5.1 volume levels round-trip and volume_pan channel order" {
     // order: with pan=fb_pan=0.5 and volume=1, center/sub carry their levels
     // (1.0) while the four corners get left*front etc. -- center must NOT land
     // in a back-channel slot (the bug this guards against).
-    api_v8b.AIL_set_sample_51_volume_pan(s, 1.0, 0.5, 0.5, 1.0, 1.0);
-    api_v8b.AIL_sample_51_volume_levels(s, &f_left, &f_right, &b_left, &b_right, &center, &sub);
+    api_v8.AIL_set_sample_51_volume_pan(s, 1.0, 0.5, 0.5, 1.0, 1.0);
+    api_v8.AIL_sample_51_volume_levels(s, &f_left, &f_right, &b_left, &b_right, &center, &sub);
     try testing.expectEqual(@as(f32, 1.0), center); // sv*center_level = 1
     try testing.expectEqual(@as(f32, 1.0), sub); // sv*sub_level = 1
     const corner = 0.812252196 * 0.812252196; // (left=front)*front
@@ -8550,23 +8549,23 @@ test "v8 WAV cue markers parse from cue/labl chunks" {
     std.mem.writeInt(u32, buf.items[riff_size_pos..][0..4], @intCast(buf.items.len - 8), .little);
 
     const img: *const anyopaque = @ptrCast(buf.items.ptr);
-    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_WAV_marker_count(img));
+    try testing.expectEqual(@as(i32, 2), api_v8.AIL_WAV_marker_count(img));
     var name: ?[*:0]const u8 = null;
-    try testing.expectEqual(@as(i32, 100), api_v8b.AIL_WAV_marker_by_index(img, 0, &name));
+    try testing.expectEqual(@as(i32, 100), api_v8.AIL_WAV_marker_by_index(img, 0, &name));
     try testing.expect(name != null);
     try testing.expectEqualStrings("start", std.mem.span(name.?));
     // Second marker: the 24-byte stride must land on cue point 1 and its label.
-    try testing.expectEqual(@as(i32, 500), api_v8b.AIL_WAV_marker_by_index(img, 1, &name));
+    try testing.expectEqual(@as(i32, 500), api_v8.AIL_WAV_marker_by_index(img, 1, &name));
     try testing.expectEqualStrings("end", std.mem.span(name.?));
     // Out-of-range and negative indices return -1 (SDK guard).
-    try testing.expectEqual(@as(i32, -1), api_v8b.AIL_WAV_marker_by_index(img, 2, &name));
-    try testing.expectEqual(@as(i32, -1), api_v8b.AIL_WAV_marker_by_index(img, -1, &name));
-    try testing.expectEqual(@as(i32, 100), api_v8b.AIL_WAV_marker_by_name(img, "start"));
-    try testing.expectEqual(@as(i32, 500), api_v8b.AIL_WAV_marker_by_name(img, "end"));
-    try testing.expectEqual(@as(i32, -1), api_v8b.AIL_WAV_marker_by_name(img, "nope"));
+    try testing.expectEqual(@as(i32, -1), api_v8.AIL_WAV_marker_by_index(img, 2, &name));
+    try testing.expectEqual(@as(i32, -1), api_v8.AIL_WAV_marker_by_index(img, -1, &name));
+    try testing.expectEqual(@as(i32, 100), api_v8.AIL_WAV_marker_by_name(img, "start"));
+    try testing.expectEqual(@as(i32, 500), api_v8.AIL_WAV_marker_by_name(img, "end"));
+    try testing.expectEqual(@as(i32, -1), api_v8.AIL_WAV_marker_by_name(img, "nope"));
     // Null-image guards.
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_WAV_marker_count(null));
-    try testing.expectEqual(@as(i32, -1), api_v8b.AIL_WAV_marker_by_name(null, "start"));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_WAV_marker_count(null));
+    try testing.expectEqual(@as(i32, -1), api_v8.AIL_WAV_marker_by_name(null, "start"));
 }
 
 test "v9 bus limiter: soft-clip math + attach/detach lifecycle" {
@@ -8685,8 +8684,8 @@ test "v8 playback delay + MMX available" {
     defer drv.deinit();
     const s = try openmiles.Sample.init(drv);
     defer s.deinit();
-    api_v8b.AIL_set_sample_playback_delay(s, 250);
-    try testing.expectEqual(@as(i32, 250), api_v8b.AIL_sample_playback_delay(s));
+    api_v8.AIL_set_sample_playback_delay(s, 250);
+    try testing.expectEqual(@as(i32, 250), api_v8.AIL_sample_playback_delay(s));
     try testing.expectEqual(@as(i32, 1), dg.AIL_MMX_available());
 }
 
@@ -8705,7 +8704,7 @@ test "playback delay holds the voice until the delay elapses on the engine clock
     try testing.expectEqual(@as(u64, 0), s.scheduled_start_frames);
 
     // 250 ms at 44100 is 11025 frames past the engine clock's reading at start.
-    api_v8b.AIL_set_sample_playback_delay(s, 250);
+    api_v8.AIL_set_sample_playback_delay(s, 250);
     dg.AIL_start_sample(s);
     const delayed: u64 = 11025;
     try testing.expect(s.scheduled_start_frames >= delayed);
@@ -8714,12 +8713,12 @@ test "playback delay holds the voice until the delay elapses on the engine clock
     // The delay is an attribute, so it applies to every start until cleared.
     dg.AIL_start_sample(s);
     try testing.expect(s.scheduled_start_frames >= delayed);
-    api_v8b.AIL_set_sample_playback_delay(s, 0);
+    api_v8.AIL_set_sample_playback_delay(s, 0);
     dg.AIL_start_sample(s);
     try testing.expectEqual(@as(u64, 0), s.scheduled_start_frames);
 
     // An absolute AIL_schedule_start_sample still wins over the relative delay.
-    api_v8b.AIL_set_sample_playback_delay(s, 250);
+    api_v8.AIL_set_sample_playback_delay(s, 250);
     api_v9.AIL_schedule_start_sample(s, 500);
     try testing.expectEqual(
         @as(u64, 22050),
@@ -8727,7 +8726,6 @@ test "playback delay holds the voice until the delay elapses on the engine clock
     );
 }
 
-const api_v7b = @import("api/v7.zig");
 test "MP3 inspector parses real Layer III frames" {
     // Two MPEG-1 Layer III frames, 128 kbps, 44100 Hz, stereo (header FF FB 90 00).
     // frame size = 144*128000/44100 = 417 bytes each.
@@ -8740,19 +8738,19 @@ test "MP3 inspector parses real Layer III frames" {
         img[base + 3] = 0x00;
     }
     var es: openmiles.mp3.MP3_INFO = undefined;
-    api_v7b.AIL_inspect_MP3(&es, &img, img.len); // void in the SDK; success is shown by enumerate below
+    api_v7.AIL_inspect_MP3(&es, &img, img.len); // void in the SDK; success is shown by enumerate below
     // First frame.
-    try testing.expectEqual(@as(i32, 1), api_v7b.AIL_enumerate_MP3_frames(&es));
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_enumerate_MP3_frames(&es));
     try testing.expectEqual(@as(i32, 44100), es.sample_rate);
     try testing.expectEqual(@as(i32, 128000), es.bit_rate);
     try testing.expectEqual(@as(i32, 2), es.channels_per_sample);
     try testing.expectEqual(@as(i32, 1152), es.samples_per_frame);
     try testing.expectEqual(@as(i32, 0), es.byte_offset);
     // Second frame at offset 417.
-    try testing.expectEqual(@as(i32, 1), api_v7b.AIL_enumerate_MP3_frames(&es));
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_enumerate_MP3_frames(&es));
     try testing.expectEqual(@as(i32, frame_size), es.byte_offset);
     // End.
-    try testing.expectEqual(@as(i32, 0), api_v7b.AIL_enumerate_MP3_frames(&es));
+    try testing.expectEqual(@as(i32, 0), api_v7.AIL_enumerate_MP3_frames(&es));
 }
 
 // A free-format header (bitrate_index 0) computes to a zero-byte frame. It used
@@ -8770,9 +8768,9 @@ test "MP3 inspector refuses an image_size past the load bound" {
     img[2] = 0x90;
     var es: openmiles.mp3.MP3_INFO = undefined;
     const huge: i32 = @intCast(openmiles.max_file_load_bytes + 1);
-    api_v7b.AIL_inspect_MP3(&es, &img, huge);
+    api_v7.AIL_inspect_MP3(&es, &img, huge);
     try testing.expectEqual(@as(i32, 0), es.MP3_image_size);
-    try testing.expectEqual(@as(i32, 0), api_v7b.AIL_enumerate_MP3_frames(&es));
+    try testing.expectEqual(@as(i32, 0), api_v7.AIL_enumerate_MP3_frames(&es));
 }
 
 test "MP3 inspector skips a free-format zero-length frame instead of looping" {
@@ -8788,13 +8786,13 @@ test "MP3 inspector skips a free-format zero-length frame instead of looping" {
     img[417 + 2] = 0x00; // bitrate_index 0 → free format
     img[421 + 2] = 0x00;
     var es: openmiles.mp3.MP3_INFO = undefined;
-    api_v7b.AIL_inspect_MP3(&es, &img, img.len);
+    api_v7.AIL_inspect_MP3(&es, &img, img.len);
 
-    try testing.expectEqual(@as(i32, 1), api_v7b.AIL_enumerate_MP3_frames(&es));
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_enumerate_MP3_frames(&es));
     try testing.expectEqual(@as(i32, 0), es.byte_offset);
     try testing.expectEqual(@as(i32, 128000), es.bit_rate);
     // The two free-format headers are not frames; the scan runs off the end.
-    try testing.expectEqual(@as(i32, 0), api_v7b.AIL_enumerate_MP3_frames(&es));
+    try testing.expectEqual(@as(i32, 0), api_v7.AIL_enumerate_MP3_frames(&es));
 }
 
 test "MP3 bitrate/sample-rate tables match the MPEG Layer III spec" {
@@ -8828,8 +8826,8 @@ test "MP3 inspector: mono channel mode and 192 kbps bitrate index" {
         img[base + 3] = 0xC0;
     }
     var es: openmiles.mp3.MP3_INFO = undefined;
-    api_v7b.AIL_inspect_MP3(&es, &img, img.len); // void in the SDK; success is shown by enumerate below
-    try testing.expectEqual(@as(i32, 1), api_v7b.AIL_enumerate_MP3_frames(&es));
+    api_v7.AIL_inspect_MP3(&es, &img, img.len); // void in the SDK; success is shown by enumerate below
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_enumerate_MP3_frames(&es));
     try testing.expectEqual(@as(i32, 44100), es.sample_rate);
     try testing.expectEqual(@as(i32, 192000), es.bit_rate);
     try testing.expectEqual(@as(i32, 1), es.channels_per_sample); // mono
@@ -8851,8 +8849,8 @@ test "MP3 inspector: MPEG-2 Layer III is 576 samples/frame at the lower rates" {
         img[base + 3] = 0x00;
     }
     var es: openmiles.mp3.MP3_INFO = undefined;
-    api_v7b.AIL_inspect_MP3(&es, &img, img.len); // void in the SDK; success is shown by enumerate below
-    try testing.expectEqual(@as(i32, 1), api_v7b.AIL_enumerate_MP3_frames(&es));
+    api_v7.AIL_inspect_MP3(&es, &img, img.len); // void in the SDK; success is shown by enumerate below
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_enumerate_MP3_frames(&es));
     try testing.expectEqual(@as(i32, 22050), es.sample_rate);
     try testing.expectEqual(@as(i32, 64000), es.bit_rate);
     try testing.expectEqual(@as(i32, 2), es.channels_per_sample); // stereo
@@ -8860,11 +8858,11 @@ test "MP3 inspector: MPEG-2 Layer III is 576 samples/frame at the lower rates" {
 }
 
 test "event constructor + decoder round-trip (byte-faithful text)" {
-    const ev = api_v8b.AIL_create_event() orelse return error.NoEvent;
+    const ev = api_v8.AIL_create_event() orelse return error.NoEvent;
     _ = api_v9.AIL_add_clear_state_event_step(ev);
-    _ = api_v8b.AIL_add_comment_event_step(ev, "hello");
+    _ = api_v8.AIL_add_comment_event_step(ev, "hello");
     _ = api_v9.AIL_add_exec_event_event_step(ev, "boom");
-    const str = api_v8b.AIL_close_event(ev) orelse return error.NoStr;
+    const str = api_v8.AIL_close_event(ev) orelse return error.NoStr;
     defer std.c.free(str);
     // Byte-exact Miles text.
     try testing.expectEqualStrings("9;4;<;4;hello;=;boom;", std.mem.span(@as([*:0]const u8, @ptrCast(str))));
@@ -8873,20 +8871,20 @@ test "event constructor + decoder round-trip (byte-faithful text)" {
     var sp: ?*openmiles.event.EVENT_STEP_INFO = null;
     var cur: ?*const anyopaque = @ptrCast(str);
     // clear_state
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expectEqual(@backingInt(openmiles.event.StepType.clear_state), sp.?.type);
     // comment "hello"
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expectEqual(@backingInt(openmiles.event.StepType.comment), sp.?.type);
     const c = sp.?.u.comment.comment;
     try testing.expectEqualStrings("hello", c.str.?[0..@intCast(c.len)]);
     // exec_event "boom"
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expectEqual(@backingInt(openmiles.event.StepType.exec_event), sp.?.type);
     const e2 = sp.?.u.exec.eventname;
     try testing.expectEqualStrings("boom", e2.str.?[0..@intCast(e2.len)]);
     // end
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expect(cur == null);
 }
 
@@ -8913,9 +8911,6 @@ test "event decoder bounds the version-header chain" {
     try testing.expect(openmiles.event.nextStep(chained.ptr, &step, &buf) == null);
 }
 
-const api_dls_t = @import("api/dls.zig");
-const api_timer_t = @import("api/timer.zig");
-
 test "DLS unload C-ABI variants free a loaded soundfont" {
     // The soundfont fixture is gitignored ("provide your own"). A machine
     // without it cannot run the body, and returning plainly would report this
@@ -8928,12 +8923,12 @@ test "DLS unload C-ABI variants free a loaded soundfont" {
     defer hm.deinit();
     // Each unload variant frees the bank, so reload a fresh one before the next.
     inline for (.{
-        api_dls_t.AIL_DLS_unload,
-        api_dls_t.AIL_DLS_unload_file,
-        api_dls_t.DLSClose,
-        api_dls_t.DLSUnloadFile,
+        api_dls.AIL_DLS_unload,
+        api_dls.AIL_DLS_unload_file,
+        api_dls.DLSClose,
+        api_dls.DLSUnloadFile,
     }) |unloadFn| {
-        const bank = api_dls_t.AIL_DLS_load_file(hm, sf2_path_buf.ptr, 0) orelse return error.SoundfontFixtureMissing;
+        const bank = api_dls.AIL_DLS_load_file(hm, sf2_path_buf.ptr, 0) orelse return error.SoundfontFixtureMissing;
         try testing.expect(hm.soundfont != null);
         unloadFn(hm, bank);
         try testing.expect(hm.soundfont == null);
@@ -8947,60 +8942,58 @@ test "release_all_timers frees registered timers and registration still works" {
     // or poisoned the registry so the next register returned a stale handle.
     // Pin the registry contents: exactly the new timer after register,
     // empty after the bulk release, and usable again afterwards.
-    api_timer_t.AIL_release_all_timers();
+    api_timer.AIL_release_all_timers();
     try testing.expectEqual(@as(usize, 0), openmiles.global_timers.items.len);
 
-    const h1 = api_timer_t.AIL_register_timer(noopTimerCb);
+    const h1 = api_timer.AIL_register_timer(noopTimerCb);
     try testing.expect(h1 != null);
     try testing.expectEqual(@as(usize, 1), openmiles.global_timers.items.len);
     try testing.expectEqual(@intFromPtr(h1.?), @intFromPtr(openmiles.global_timers.items[0]));
 
-    api_timer_t.AIL_release_all_timers();
+    api_timer.AIL_release_all_timers();
     try testing.expectEqual(@as(usize, 0), openmiles.global_timers.items.len);
 
     // Registry usable again after a bulk release.
-    const h2 = api_timer_t.AIL_register_timer(noopTimerCb);
+    const h2 = api_timer.AIL_register_timer(noopTimerCb);
     try testing.expect(h2 != null);
     try testing.expectEqual(@as(usize, 1), openmiles.global_timers.items.len);
     try testing.expectEqual(@intFromPtr(h2.?), @intFromPtr(openmiles.global_timers.items[0]));
-    api_timer_t.AIL_release_all_timers();
+    api_timer.AIL_release_all_timers();
     try testing.expectEqual(@as(usize, 0), openmiles.global_timers.items.len);
 }
 
-const api_miles_t = @import("api/miles.zig");
-
 test "Miles event-system variables roundtrip on default and named systems" {
-    const sys = api_miles_t.MilesStartupEventSystem(null, 0, null, 0);
-    defer api_miles_t.MilesShutdownEventSystem();
+    const sys = api_miles.MilesStartupEventSystem(null, 0, null, 0);
+    defer api_miles.MilesShutdownEventSystem();
     try testing.expect(sys != null);
 
-    api_miles_t.MilesSetVarI(0, "hp", 42); // default system == context 0
-    api_miles_t.MilesSetVarF(0, "vol", 0.5);
+    api_miles.MilesSetVarI(0, "hp", 42); // default system == context 0
+    api_miles.MilesSetVarF(0, "vol", 0.5);
     var iv: i32 = 0;
     var fv: f32 = 0;
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesGetVarI(0, "hp", &iv));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesGetVarI(0, "hp", &iv));
     try testing.expectEqual(@as(i32, 42), iv);
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesGetVarF(0, "vol", &fv));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesGetVarF(0, "vol", &fv));
     try testing.expectEqual(@as(f32, 0.5), fv);
 
     // type mismatch and unknown name both report "not found"
-    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesGetVarF(0, "hp", &fv));
-    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesGetVarI(0, "missing", &iv));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesGetVarF(0, "hp", &fv));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesGetVarI(0, "missing", &iv));
 
     // case-insensitive update of an existing var (AIL_stricmp semantics)
-    api_miles_t.MilesSetVarI(0, "HP", 7);
-    _ = api_miles_t.MilesGetVarI(0, "hp", &iv);
+    api_miles.MilesSetVarI(0, "HP", 7);
+    _ = api_miles.MilesGetVarI(0, "hp", &iv);
     try testing.expectEqual(@as(i32, 7), iv);
 
     // a second system has an independent variable namespace
-    const sys2 = api_miles_t.MilesAddEventSystem(null);
+    const sys2 = api_miles.MilesAddEventSystem(null);
     try testing.expect(sys2 != null);
-    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesGetVarI(@intFromPtr(sys2.?), "hp", &iv));
-    api_miles_t.MilesSetVarI(@intFromPtr(sys2.?), "hp", 99);
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesGetVarI(@intFromPtr(sys2.?), "hp", &iv));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesGetVarI(@intFromPtr(sys2.?), "hp", &iv));
+    api_miles.MilesSetVarI(@intFromPtr(sys2.?), "hp", 99);
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesGetVarI(@intFromPtr(sys2.?), "hp", &iv));
     try testing.expectEqual(@as(i32, 99), iv);
     // default system unchanged by the named-system write
-    _ = api_miles_t.MilesGetVarI(0, "hp", &iv);
+    _ = api_miles.MilesGetVarI(0, "hp", &iv);
     try testing.expectEqual(@as(i32, 7), iv);
 }
 
@@ -9015,40 +9008,40 @@ test "Miles label limits take a repeated label once and leak no name" {
     defer openmiles.global_allocator = saved;
     // Registered after the allocator swap, so the instances the eviction walk
     // allocates are freed while testing.allocator is still installed.
-    api_miles_t.MilesShutdownEventSystem();
-    defer api_miles_t.MilesShutdownEventSystem();
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
 
-    _ = api_miles_t.MilesSetSoundLabelLimits(null, "music 2:sfx 1:MUSIC 5:music 7");
+    _ = api_miles.MilesSetSoundLabelLimits(null, "music 2:sfx 1:MUSIC 5:music 7");
     // Resetting empties the map, and with it every name the string carried.
-    _ = api_miles_t.MilesSetSoundLabelLimits(null, "");
+    _ = api_miles.MilesSetSoundLabelLimits(null, "");
     // The v8 entry point reaches the same map.
-    _ = api_miles_t.MilesSetSoundLabelLimits_v8("music 3:music 3");
-    _ = api_miles_t.MilesSetSoundLabelLimits_v8("");
+    _ = api_miles.MilesSetSoundLabelLimits_v8("music 3:music 3");
+    _ = api_miles.MilesSetSoundLabelLimits_v8("");
 
     // The one entry is observable through what the cap does at start time: a
     // repeat is one entry with the last count winning, whether the repeat
     // differs in case or only in spelling. "music 2:music 1" caps at 1, so the
     // second start evicts the first; a map that kept both counts (2 and 1) or
     // the earlier one would leave two instances alive.
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesSetSoundLabelLimits(null, "music 2:music 1"));
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("dup1"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("dup2"), 0, 0, cstr2("music"), null, 0, 0);
-    var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, "music 2:music 1"));
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("dup1"), 0, 0, cstr2("music"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("dup2"), 0, 0, cstr2("music"), null, 0, 0);
+    var info: api_miles.MILESEVENTSOUNDINFO = undefined;
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
     var count: i32 = 0;
-    while (api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)) == 1) count += 1;
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)) == 1) count += 1;
     try testing.expectEqual(@as(i32, 1), count);
 
     // The same repeat written in a different case collapses the same way, and a
     // cap of 0 is a real value: it evicts every instance carrying the label
     // before the new one is added, so the survivor is the new sound alone. A
     // map that kept the earlier count (2) would have left dup2 alive beside it.
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesSetSoundLabelLimits(null, "MUSIC 2:music 0"));
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("dup3"), 0, 0, cstr2("music"), null, 0, 0);
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, "MUSIC 2:music 0"));
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("dup3"), 0, 0, cstr2("music"), null, 0, 0);
     nx = @ptrFromInt(std.math.maxInt(usize));
     count = 0;
     var seen_dup2 = false;
-    while (api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)) == 1) {
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)) == 1) {
         count += 1;
         if (std.mem.eql(u8, std.mem.span(info.UsedSound.?), "dup2")) seen_dup2 = true;
     }
@@ -9056,7 +9049,7 @@ test "Miles label limits take a repeated label once and leak no name" {
     try testing.expect(!seen_dup2);
     // The map is a process global the next test would inherit, so hand back an
     // empty one rather than a live cap on a common label.
-    _ = api_miles_t.MilesSetSoundLabelLimits(null, "");
+    _ = api_miles.MilesSetSoundLabelLimits(null, "");
 }
 
 // bufPrint leaves the buffer unterminated; the AIL_* calls take C strings.
@@ -9071,8 +9064,8 @@ test "Miles event variables hold a long name and many entries" {
     // buffer, so a name longer than that buffer has to be found on the heap
     // and still match case-insensitively, and a table with many entries has to
     // return the right one for each of them.
-    const sys = api_miles_t.MilesStartupEventSystem(null, 0, null, 0);
-    defer api_miles_t.MilesShutdownEventSystem();
+    const sys = api_miles.MilesStartupEventSystem(null, 0, null, 0);
+    defer api_miles.MilesShutdownEventSystem();
     try testing.expect(sys != null);
 
     // A name past the 128-byte stack buffer the key probe holds it in, so the
@@ -9083,41 +9076,41 @@ test "Miles event variables hold a long name and many entries" {
     long_buf[long_name.len] = 0;
     const long_z: [:0]const u8 = long_buf[0..long_name.len :0];
 
-    api_miles_t.MilesSetVarI(0, long_z, 5);
+    api_miles.MilesSetVarI(0, long_z, 5);
     var iv: i32 = 0;
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesGetVarI(0, long_z, &iv));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesGetVarI(0, long_z, &iv));
     try testing.expectEqual(@as(i32, 5), iv);
 
     var up_buf: [long_name.len + 1]u8 = undefined;
     for (long_name, 0..) |c, i| up_buf[i] = std.ascii.toUpper(c);
     up_buf[long_name.len] = 0;
     const upper: [:0]const u8 = up_buf[0..long_name.len :0];
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesGetVarI(0, upper, &iv));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesGetVarI(0, upper, &iv));
 
     var buf: [32]u8 = undefined;
     for (0..64) |n| {
         const name = zprint(&buf, "v{d}", .{n});
-        api_miles_t.MilesSetVarI(0, name, @intCast(n));
+        api_miles.MilesSetVarI(0, name, @intCast(n));
     }
     for (0..64) |n| {
         const name = zprint(&buf, "V{d}", .{n});
-        try testing.expectEqual(@as(i32, 1), api_miles_t.MilesGetVarI(0, name, &iv));
+        try testing.expectEqual(@as(i32, 1), api_miles.MilesGetVarI(0, name, &iv));
         try testing.expectEqual(@as(i32, @intCast(n)), iv);
     }
 }
 
 test "Miles empty-state queries return documented empty values" {
-    const sys = api_miles_t.MilesStartupEventSystem(null, 256, null, 0);
+    const sys = api_miles.MilesStartupEventSystem(null, 256, null, 0);
     try testing.expect(sys != null);
-    defer api_miles_t.MilesShutdownEventSystem();
-    var state: api_miles_t.MILESEVENTSTATE = undefined;
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    defer api_miles.MilesShutdownEventSystem();
+    var state: api_miles.MILESEVENTSTATE = undefined;
+    api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(@as(i32, 256), state.CommandBufferSize);
     try testing.expectEqual(@as(i32, 0), state.PlayingSoundCount);
     try testing.expectEqual(@as(i32, 0), state.LoadedBankCount);
-    try testing.expectEqual(@as(u64, 0), api_miles_t.MilesEnqueueEvent(null, null, 0, 0, 0));
-    try testing.expect(api_miles_t.MilesFindEvent(null, "x") == null);
-    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesGetEventLength("x"));
+    try testing.expectEqual(@as(u64, 0), api_miles.MilesEnqueueEvent(null, null, 0, 0, 0));
+    try testing.expect(api_miles.MilesFindEvent(null, "x") == null);
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesGetEventLength("x"));
 }
 
 test "Miles event system frees all systems and variables (no leaks)" {
@@ -9126,34 +9119,34 @@ test "Miles event system frees all systems and variables (no leaks)" {
     openmiles.global_allocator = testing.allocator;
     defer openmiles.global_allocator = saved;
 
-    const root_sys = api_miles_t.MilesStartupEventSystem(null, 0, null, 0);
+    const root_sys = api_miles.MilesStartupEventSystem(null, 0, null, 0);
     try testing.expect(root_sys != null);
     // many vars on the default system, plus several extra systems each with vars
     var n: i32 = 0;
     while (n < 32) : (n += 1) {
         var buf: [16]u8 = undefined;
         const name = std.fmt.bufPrintSentinel(&buf, "var{d}", .{n}, 0) catch unreachable;
-        api_miles_t.MilesSetVarI(0, name, n);
-        api_miles_t.MilesSetVarF(0, name, @floatFromInt(n)); // overwrite path
+        api_miles.MilesSetVarI(0, name, n);
+        api_miles.MilesSetVarF(0, name, @floatFromInt(n)); // overwrite path
     }
     var k: i32 = 0;
     var added: usize = 0;
     while (k < 8) : (k += 1) {
-        const sys = api_miles_t.MilesAddEventSystem(null) orelse return error.NoEventSystem;
+        const sys = api_miles.MilesAddEventSystem(null) orelse return error.NoEventSystem;
         added += 1;
-        api_miles_t.MilesSetVarI(@intFromPtr(sys), "hp", k);
+        api_miles.MilesSetVarI(@intFromPtr(sys), "hp", k);
         var hv: i32 = -1;
-        try testing.expectEqual(@as(i32, 1), api_miles_t.MilesGetVarI(@intFromPtr(sys), "hp", &hv));
+        try testing.expectEqual(@as(i32, 1), api_miles.MilesGetVarI(@intFromPtr(sys), "hp", &hv));
         try testing.expectEqual(k, hv);
     }
     try testing.expectEqual(@as(usize, 8), added);
     // Sound instances live in a list that grows its own backing array, so
     // starting one is what makes the list an allocation shutdown has to free.
     // Without this the leak check below never sees the list at all.
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("leakcheck"), 0, 0, cstr2("sfx"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("leakcheck"), 0, 0, cstr2("sfx"), null, 0, 0);
     // Shutdown must free every system, its variable list, and the instance
     // list's storage; if it leaks, the test allocator flags it at teardown.
-    api_miles_t.MilesShutdownEventSystem();
+    api_miles.MilesShutdownEventSystem();
 }
 
 test "a restarted event system starts with empty registries" {
@@ -9162,20 +9155,20 @@ test "a restarted event system starts with empty registries" {
     // allocated across the shutdown and handed the new run the previous
     // session entries; the restarted system must see none of them.
     const ev = openmiles.miles_events;
-    api_miles_t.MilesShutdownEventSystem();
-    defer api_miles_t.MilesShutdownEventSystem();
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
 
-    _ = api_miles_t.MilesSetSoundLabelLimits(null, "music 1");
+    _ = api_miles.MilesSetSoundLabelLimits(null, "music 1");
     // cacheAdd/persistAdd are private to the engine module, exercised here
     // through the public clears the shutdown performs instead.
     try testing.expectEqual(@as(usize, 0), ev.g_persists.items.len);
 
-    api_miles_t.MilesShutdownEventSystem();
-    const sys = api_miles_t.MilesStartupEventSystem(null, 0, null, 0);
+    api_miles.MilesShutdownEventSystem();
+    const sys = api_miles.MilesStartupEventSystem(null, 0, null, 0);
     try testing.expect(sys != null);
     try testing.expectEqual(@as(usize, 0), ev.g_persists.items.len);
-    var st: api_miles_t.MILESEVENTSTATE = undefined;
-    api_miles_t.MilesGetEventSystemState(null, &st);
+    var st: api_miles.MILESEVENTSTATE = undefined;
+    api_miles.MilesGetEventSystemState(null, &st);
     try testing.expectEqual(@as(i32, 0), st.PersistCount);
 }
 
@@ -9184,16 +9177,16 @@ fn cstr(s: [*:0]const u8) ?*anyopaque {
 }
 
 test "ramp event step encodes byte-faithfully and round-trips" {
-    const ev = api_v8b.AIL_create_event() orelse return error.NoEvent;
+    const ev = api_v8.AIL_create_event() orelse return error.NoEvent;
     _ = api_v9.AIL_add_ramp_event_step(ev, cstr("vol"), cstr("music"), 2.5, cstr("0.8"), 3, 1, 2);
-    const str = api_v8b.AIL_close_event(ev) orelse return error.NoStr;
+    const str = api_v8.AIL_close_event(ev) orelse return error.NoStr;
     defer std.c.free(str);
     try testing.expectEqualStrings("9;4;:;vol;music;2.500000;0.8;3;1;2;", std.mem.span(@as([*:0]const u8, @ptrCast(str))));
 
     var buf: [512]u8 align(8) = undefined;
     var sp: ?*openmiles.event.EVENT_STEP_INFO = null;
     var cur: ?*const anyopaque = @ptrCast(str);
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expectEqual(@backingInt(openmiles.event.StepType.ramp), sp.?.type);
     const r = sp.?.u.ramp;
     try testing.expectEqualStrings("vol", r.name.str.?[0..@intCast(r.name.len)]);
@@ -9203,23 +9196,23 @@ test "ramp event step encodes byte-faithfully and round-trips" {
     try testing.expectEqual(@as(u8, 3), r.type);
     try testing.expectEqual(@as(u8, 1), r.apply_to_new);
     try testing.expectEqual(@as(u8, 2), r.interpolate_type);
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expect(cur == null);
 }
 
 test "control_sounds and start_sound steps round-trip all fields" {
-    const ev = api_v8b.AIL_create_event() orelse return error.NoEvent;
+    const ev = api_v8.AIL_create_event() orelse return error.NoEvent;
     // control: labels, ms, me, pos, preset, presetapply=4, fadeout=1.5, loopcount=7, type=5
-    _ = api_v8b.AIL_add_control_sounds_event_step(ev, cstr("amb"), cstr("a"), cstr("b"), cstr("p"), cstr("pre"), 4, 1.5, 7, 5);
+    _ = api_v8.AIL_add_control_sounds_event_step(ev, cstr("amb"), cstr("a"), cstr("b"), cstr("p"), cstr("pre"), 4, 1.5, 7, 5);
     // start_sound: full field set
-    _ = api_v8b.AIL_add_start_sound_event_step(ev, cstr("snd"), cstr("pst"), 1, cstr("evt"), cstr("ms"), cstr("me"), cstr("sv"), cstr("vi"), cstr("lbl"), 1, 0, 100, 200, 5, 3, cstr("off"), 0.1, 0.9, 0.5, 1.5, 0.25, 2, 1);
-    const str = api_v8b.AIL_close_event(ev) orelse return error.NoStr;
+    _ = api_v8.AIL_add_start_sound_event_step(ev, cstr("snd"), cstr("pst"), 1, cstr("evt"), cstr("ms"), cstr("me"), cstr("sv"), cstr("vi"), cstr("lbl"), 1, 0, 100, 200, 5, 3, cstr("off"), 0.1, 0.9, 0.5, 1.5, 0.25, 2, 1);
+    const str = api_v8.AIL_close_event(ev) orelse return error.NoStr;
     defer std.c.free(str);
 
     var buf: [1024]u8 align(8) = undefined;
     var sp: ?*openmiles.event.EVENT_STEP_INFO = null;
     var cur: ?*const anyopaque = @ptrCast(str);
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expectEqual(@backingInt(openmiles.event.StepType.control_sounds), sp.?.type);
     const c = sp.?.u.control;
     try testing.expectEqualStrings("amb", c.labels.str.?[0..@intCast(c.labels.len)]);
@@ -9229,7 +9222,7 @@ test "control_sounds and start_sound steps round-trip all fields" {
     try testing.expectApproxEqAbs(@as(f32, 1.5), c.fadeouttime, 0.0001);
     try testing.expectEqual(@as(u8, 4), c.presetapplytype);
 
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expectEqual(@backingInt(openmiles.event.StepType.start_sound), sp.?.type);
     const s = sp.?.u.start;
     try testing.expectEqualStrings("snd", s.soundname.str.?[0..@intCast(s.soundname.len)]);
@@ -9245,25 +9238,25 @@ test "control_sounds and start_sound steps round-trip all fields" {
     try testing.expectEqual(@as(u8, 2), s.evictiontype);
     try testing.expectEqual(@as(u8, 1), s.selecttype);
 
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expect(cur == null);
 }
 
 test "set_lfo, enable_limit and move_var steps round-trip" {
-    const ev = api_v8b.AIL_create_event() orelse return error.NoEvent;
+    const ev = api_v8.AIL_create_event() orelse return error.NoEvent;
     _ = api_v9.AIL_add_set_lfo_event_step(ev, cstr("lvol"), cstr("0.5"), cstr("0.3"), cstr("2.0"), 1, 0, 2, 200, 1);
     _ = api_v9.AIL_add_enable_limit_event_step(ev, cstr("mylimit"));
     var times = [_]f32{ 1.0, 2.0 };
     var interps = [_]i32{ 2, 3 };
     var values = [_]f32{ 0.0, 0.5, 1.0 };
     _ = api_v9.AIL_add_move_var_event_step(ev, cstr("hp"), &times, &interps, &values);
-    const str = api_v8b.AIL_close_event(ev) orelse return error.NoStr;
+    const str = api_v8.AIL_close_event(ev) orelse return error.NoStr;
     defer std.c.free(str);
 
     var buf: [512]u8 align(8) = undefined;
     var sp: ?*openmiles.event.EVENT_STEP_INFO = null;
     var cur: ?*const anyopaque = @ptrCast(str);
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expectEqual(@backingInt(openmiles.event.StepType.set_lfo), sp.?.type);
     const l = sp.?.u.setlfo;
     try testing.expectEqualStrings("lvol", l.name.str.?[0..@intCast(l.name.len)]);
@@ -9274,12 +9267,12 @@ test "set_lfo, enable_limit and move_var steps round-trip" {
     try testing.expectEqual(@as(i32, 200), l.dutycycle);
     try testing.expectEqual(@as(i32, 1), l.islfo);
 
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expectEqual(@backingInt(openmiles.event.StepType.enable_limit), sp.?.type);
     const el = sp.?.u.enablelimit.limitname;
     try testing.expectEqualStrings("mylimit", el.str.?[0..@intCast(el.len)]);
 
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expectEqual(@backingInt(openmiles.event.StepType.move_var), sp.?.type);
     const mv = sp.?.u.movevar;
     try testing.expectEqualStrings("hp", mv.name.str.?[0..@intCast(mv.name.len)]);
@@ -9289,12 +9282,12 @@ test "set_lfo, enable_limit and move_var steps round-trip" {
     try testing.expectEqual(@as(i32, 3), mv.interp_types[1]);
     try testing.expectApproxEqAbs(@as(f32, 0.5), mv.values[1], 0.0001);
 
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expect(cur == null);
 }
 
 test "set_blend step round-trips name, count and per-sound curves" {
-    const ev = api_v8b.AIL_create_event() orelse return error.NoEvent;
+    const ev = api_v8.AIL_create_event() orelse return error.NoEvent;
     var in_min = [_]f32{ 0.1, 0.2 };
     var in_max = [_]f32{ 0.9, 1.0 };
     var out_min = [_]f32{ 0.0, 0.1 };
@@ -9302,13 +9295,13 @@ test "set_blend step round-trips name, count and per-sound curves" {
     var min_p = [_]f32{ -1.0, -0.5 };
     var max_p = [_]f32{ 1.0, 0.5 };
     _ = api_v9.AIL_add_setblend_event_step(ev, cstr("blend1"), 2, &in_min, &in_max, &out_min, &out_max, &min_p, &max_p);
-    const str = api_v8b.AIL_close_event(ev) orelse return error.NoStr;
+    const str = api_v8.AIL_close_event(ev) orelse return error.NoStr;
     defer std.c.free(str);
 
     var buf: [1024]u8 align(8) = undefined;
     var sp: ?*openmiles.event.EVENT_STEP_INFO = null;
     var cur: ?*const anyopaque = @ptrCast(str);
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expectEqual(@backingInt(openmiles.event.StepType.set_blend), sp.?.type);
     const b = sp.?.u.blend;
     try testing.expectEqualStrings("blend1", b.name.str.?[0..@intCast(b.name.len)]);
@@ -9317,19 +9310,19 @@ test "set_blend step round-trips name, count and per-sound curves" {
     try testing.expectApproxEqAbs(@as(f32, 1.0), b.inmax[1], 0.0001);
     try testing.expectApproxEqAbs(@as(f32, -0.5), b.minp[1], 0.0001);
     try testing.expectApproxEqAbs(@as(f32, 0.5), b.maxp[1], 0.0001);
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expect(cur == null);
 }
 
 test "cache_sounds step splits the colon-separated sound list into namelist" {
-    const ev = api_v8b.AIL_create_event() orelse return error.NoEvent;
-    _ = api_v8b.AIL_add_cache_sounds_event_step(ev, cstr("bank"), cstr("a:bee:cee"));
-    const str = api_v8b.AIL_close_event(ev) orelse return error.NoStr;
+    const ev = api_v8.AIL_create_event() orelse return error.NoEvent;
+    _ = api_v8.AIL_add_cache_sounds_event_step(ev, cstr("bank"), cstr("a:bee:cee"));
+    const str = api_v8.AIL_close_event(ev) orelse return error.NoStr;
     defer std.c.free(str);
     var buf: [512]u8 align(8) = undefined;
     var sp: ?*openmiles.event.EVENT_STEP_INFO = null;
     var cur: ?*const anyopaque = @ptrCast(str);
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expectEqual(@backingInt(openmiles.event.StepType.cache_sounds), sp.?.type);
     const ld = sp.?.u.load;
     try testing.expectEqualStrings("bank", ld.lib.str.?[0..@intCast(ld.lib.len)]);
@@ -9338,7 +9331,7 @@ test "cache_sounds step splits the colon-separated sound list into namelist" {
     try testing.expectEqualStrings("a", std.mem.span(@as([*:0]const u8, @ptrCast(list[0].?))));
     try testing.expectEqualStrings("bee", std.mem.span(@as([*:0]const u8, @ptrCast(list[1].?))));
     try testing.expectEqualStrings("cee", std.mem.span(@as([*:0]const u8, @ptrCast(list[2].?))));
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expect(cur == null);
 }
 
@@ -9410,25 +9403,25 @@ test "MilesFindEvent and MilesReleaseSoundBank operate on a loaded bank" {
     // fuzzed; this test covers the C-ABI query/release on a directly-loaded bank.
     const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "syn.mbnk", img[0..n]);
     const bptr: ?*anyopaque = @ptrCast(bank);
-    const ev = api_miles_t.MilesFindEvent(bptr, "boom") orelse return error.NoEvent;
+    const ev = api_miles.MilesFindEvent(bptr, "boom") orelse return error.NoEvent;
     try testing.expectEqualStrings("9;4;<;", std.mem.span(@as([*:0]const u8, @ptrCast(ev))));
-    try testing.expect(api_miles_t.MilesFindEvent(bptr, "nope") == null);
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesReleaseSoundBank(bptr));
+    try testing.expect(api_miles.MilesFindEvent(bptr, "nope") == null);
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesReleaseSoundBank(bptr));
 }
 
 test "MilesGetEventSystemState reports the live loaded-bank count" {
     var img: [128]u8 = undefined;
     const n = buildEventBank(&img);
-    var state: api_miles_t.MILESEVENTSTATE = undefined;
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    var state: api_miles.MILESEVENTSTATE = undefined;
+    api_miles.MilesGetEventSystemState(null, &state);
     const base = state.LoadedBankCount; // order-independent baseline
     const b1 = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "a.mbnk", img[0..n]);
     const b2 = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "b.mbnk", img[0..n]);
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(base + 2, state.LoadedBankCount);
     b1.deinit();
     b2.deinit();
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(base, state.LoadedBankCount);
 }
 
@@ -9458,14 +9451,14 @@ test "the bank name check compares over the field, not the caller's length" {
             // The name the field spells, in a spelling the field is one byte
             // too short for, opens the bank.
             const want: [:0]const u8 = "caf\u{00e9}";
-            const bank = api_v8b.AIL_open_soundbank(@ptrCast(path_z.ptr), @ptrCast(@constCast(want.ptr))) orelse return error.OpenFailed;
+            const bank = api_v8.AIL_open_soundbank(@ptrCast(path_z.ptr), @ptrCast(@constCast(want.ptr))) orelse return error.OpenFailed;
             try testing.expectEqual(before + 1, openmiles.soundbank.loadedCount());
-            api_v8b.AIL_close_soundbank(bank);
+            api_v8.AIL_close_soundbank(bank);
 
             // A name the field cannot spell is still a mismatch, in the byte
             // where the two first differ.
             const other: [:0]const u8 = "musi";
-            try testing.expect(api_v8b.AIL_open_soundbank(@ptrCast(path_z.ptr), @ptrCast(@constCast(other.ptr))) == null);
+            try testing.expect(api_v8.AIL_open_soundbank(@ptrCast(path_z.ptr), @ptrCast(@constCast(other.ptr))) == null);
             try testing.expectEqual(before, openmiles.soundbank.loadedCount());
         }
     };
@@ -9493,20 +9486,20 @@ test "opening the same soundbank file twice loads one bank" {
     defer openmiles.global_allocator.free(path_z);
 
     const before = openmiles.soundbank.loadedCount();
-    const first = api_v8b.AIL_open_soundbank(@ptrCast(path_z.ptr), null) orelse return error.OpenFailed;
-    const second = api_v8b.AIL_open_soundbank(@ptrCast(path_z.ptr), null) orelse return error.OpenFailed;
+    const first = api_v8.AIL_open_soundbank(@ptrCast(path_z.ptr), null) orelse return error.OpenFailed;
+    const second = api_v8.AIL_open_soundbank(@ptrCast(path_z.ptr), null) orelse return error.OpenFailed;
     try testing.expectEqual(@intFromPtr(first), @intFromPtr(second));
     try testing.expectEqual(before + 1, openmiles.soundbank.loadedCount());
 
     // The event is resolvable through either handle, and the first close leaves
     // it resolvable: the second open is still open.
-    const ev = api_miles_t.MilesFindEvent(first, "boom") orelse return error.NoEvent;
+    const ev = api_miles.MilesFindEvent(first, "boom") orelse return error.NoEvent;
     try testing.expectEqualStrings("9;4;<;", std.mem.span(@as([*:0]const u8, @ptrCast(ev))));
-    api_v8b.AIL_close_soundbank(first);
+    api_v8.AIL_close_soundbank(first);
     try testing.expectEqual(before + 1, openmiles.soundbank.loadedCount());
-    try testing.expect(api_miles_t.MilesFindEvent(second, "boom") != null);
+    try testing.expect(api_miles.MilesFindEvent(second, "boom") != null);
 
-    api_v8b.AIL_close_soundbank(second);
+    api_v8.AIL_close_soundbank(second);
     try testing.expectEqual(before, openmiles.soundbank.loadedCount());
 }
 
@@ -9517,9 +9510,9 @@ test "AIL_get_event_contents returns the event bytecode pointer" {
     defer bank.deinit();
     const bptr: ?*anyopaque = @ptrCast(bank);
     var ev: ?[*]const u8 = null;
-    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_get_event_contents(bptr, cstr("boom"), @ptrCast(&ev)));
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_get_event_contents(bptr, cstr("boom"), @ptrCast(&ev)));
     try testing.expectEqualStrings("9;4;<;", std.mem.span(@as([*:0]const u8, @ptrCast(ev.?))));
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_get_event_contents(bptr, cstr("nope"), @ptrCast(&ev)));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_get_event_contents(bptr, cstr("nope"), @ptrCast(&ev)));
     try testing.expect(ev == null);
 }
 
@@ -9546,10 +9539,10 @@ test "AIL_sound_asset_filename formats *<bank><sound> and returns DataLen" {
     const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "guns.mbnk", img[0..@intCast(total)]);
     defer bank.deinit();
     var out: [128]u8 = undefined;
-    const dl = api_v8b.AIL_sound_asset_filename_v8(@ptrCast(bank), cstr("shot"), @ptrCast(&out));
+    const dl = api_v8.AIL_sound_asset_filename_v8(@ptrCast(bank), cstr("shot"), @ptrCast(&out));
     try testing.expectEqual(@as(i32, 12345), dl);
     try testing.expectEqualStrings("*guns.mbnkshot.wav", std.mem.span(@as([*:0]const u8, @ptrCast(&out))));
-    try testing.expectEqual(@as(i32, -1), api_v8b.AIL_sound_asset_filename_v8(@ptrCast(bank), cstr("nope"), @ptrCast(&out)));
+    try testing.expectEqual(@as(i32, -1), api_v8.AIL_sound_asset_filename_v8(@ptrCast(bank), cstr("nope"), @ptrCast(&out)));
 }
 
 test "AIL_sound_asset_info copies MILESBANKSOUNDINFO and returns buffer requirement" {
@@ -9590,9 +9583,9 @@ test "AIL_sound_asset_info copies MILESBANKSOUNDINFO and returns buffer requirem
 
 test "MilesGetEventLength resolves first start-sound duration via the container" {
     // Build a start-sound event that references sound "boom".
-    const ev = api_v8b.AIL_create_event() orelse return error.NoEvent;
-    _ = api_v8b.AIL_add_start_sound_event_step(ev, cstr("boom:0:"), null, 0, null, null, null, null, null, null, 0, 0, 0, 0, 0, 0, null, 0, 0, 0, 0, 0, 0, 0);
-    const estr = api_v8b.AIL_close_event(ev) orelse return error.NoStr;
+    const ev = api_v8.AIL_create_event() orelse return error.NoEvent;
+    _ = api_v8.AIL_add_start_sound_event_step(ev, cstr("boom:0:"), null, 0, null, null, null, null, null, null, 0, 0, 0, 0, 0, 0, null, 0, 0, 0, 0, 0, 0, 0);
+    const estr = api_v8.AIL_close_event(ev) orelse return error.NoStr;
     defer std.c.free(estr);
     const etext = std.mem.span(@as([*:0]const u8, @ptrCast(estr)));
     const elen = etext.len + 1;
@@ -9620,8 +9613,8 @@ test "MilesGetEventLength resolves first start-sound duration via the container"
 
     const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "fx.mbnk", img[0..344]);
     defer bank.deinit();
-    try testing.expectEqual(@as(i32, 4500), api_miles_t.MilesGetEventLength(cstr2("evt")));
-    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesGetEventLength(cstr2("missing")));
+    try testing.expectEqual(@as(i32, 4500), api_miles.MilesGetEventLength(cstr2("evt")));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesGetEventLength(cstr2("missing")));
 }
 
 fn cstr2(s: [*:0]const u8) [*:0]const u8 {
@@ -9629,7 +9622,7 @@ fn cstr2(s: [*:0]const u8) [*:0]const u8 {
 }
 
 test "Miles sound instance lifecycle: enqueue, enumerate, process, stop" {
-    _ = api_miles_t.MilesStopSoundInstances(null, 0); // clear any leftover
+    _ = api_miles.MilesStopSoundInstances(null, 0); // clear any leftover
 
     // Bank with sound "boom" of 4500 ms.
     var img: [200]u8 = undefined;
@@ -9648,28 +9641,28 @@ test "Miles sound instance lifecycle: enqueue, enumerate, process, stop" {
     defer bank.deinit();
 
     // A start-sound event referencing "boom".
-    const ev = api_v8b.AIL_create_event() orelse return error.NoEvent;
-    _ = api_v8b.AIL_add_start_sound_event_step(ev, cstr("boom:0:"), null, 0, null, null, null, null, null, null, 0, 0, 0, 0, 0, 0, null, 0, 0, 0, 0, 0, 0, 0);
-    const estr = api_v8b.AIL_close_event(ev) orelse return error.NoStr;
-    const qid = api_miles_t.MilesEnqueueEvent(@ptrCast(estr), null, 0, 0x2, 0); // FREE_EVENT
-    defer _ = api_miles_t.MilesStopSoundInstances(null, 0);
+    const ev = api_v8.AIL_create_event() orelse return error.NoEvent;
+    _ = api_v8.AIL_add_start_sound_event_step(ev, cstr("boom:0:"), null, 0, null, null, null, null, null, null, 0, 0, 0, 0, 0, 0, null, 0, 0, 0, 0, 0, 0, 0);
+    const estr = api_v8.AIL_close_event(ev) orelse return error.NoStr;
+    const qid = api_miles.MilesEnqueueEvent(@ptrCast(estr), null, 0, 0x2, 0); // FREE_EVENT
+    defer _ = api_miles.MilesStopSoundInstances(null, 0);
     try testing.expect(qid != 0);
 
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize)); // MSS_FIRST
-    var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0x1, null, 0, @ptrCast(&info)));
+    var info: api_miles.MILESEVENTSOUNDINFO = undefined;
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0x1, null, 0, @ptrCast(&info)));
     try testing.expectEqualStrings("boom", std.mem.span(info.UsedSound.?));
     try testing.expectEqual(@as(i32, 0x1), info.Status); // PENDING
-    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0x1, null, 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumerateSoundInstances(null, &nx, 0x1, null, 0, @ptrCast(&info)));
 
-    _ = api_miles_t.MilesBeginEventQueueProcessing();
-    var state: api_miles_t.MILESEVENTSTATE = undefined;
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    _ = api_miles.MilesBeginEventQueueProcessing();
+    var state: api_miles.MILESEVENTSTATE = undefined;
+    api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(@as(i32, 1), state.PlayingSoundCount);
 
-    try testing.expectEqual(@as(u64, 1), api_miles_t.MilesStopSoundInstances(null, 0));
+    try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances(null, 0));
     nx = @ptrFromInt(std.math.maxInt(usize));
-    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
 }
 
 test "Miles stop by label stops only matching instances" {
@@ -9677,8 +9670,8 @@ test "Miles stop by label stops only matching instances" {
     // instance's own label buffer as the query. The snapshot in
     // MilesStopSoundInstances must keep that query alive across the destroy
     // that frees it, so a second instance with a different label survives.
-    _ = api_miles_t.MilesStopSoundInstances(null, 0);
-    api_miles_t.MilesClearEventQueue();
+    _ = api_miles.MilesStopSoundInstances(null, 0);
+    api_miles.MilesClearEventQueue();
 
     var img: [200]u8 = undefined;
     @memset(&img, 0);
@@ -9698,117 +9691,117 @@ test "Miles stop by label stops only matching instances" {
     // Instances carry the label they were started with; the stop query below
     // is matched against labels, so both instances share the label "grp"
     // and a third carries a different one that must survive.
-    try testing.expect(api_miles_t.MilesStartSoundInstance(null, cstr2("boom"), 0, 0, cstr2("grp"), null, 0, 0) != 0);
-    try testing.expect(api_miles_t.MilesStartSoundInstance(null, cstr2("boom"), 0, 0, cstr2("grp"), null, 0, 0) != 0);
-    try testing.expect(api_miles_t.MilesStartSoundInstance(null, cstr2("boom"), 0, 0, cstr2("other"), null, 0, 0) != 0);
-    defer _ = api_miles_t.MilesStopSoundInstances(null, 0);
+    try testing.expect(api_miles.MilesStartSoundInstance(null, cstr2("boom"), 0, 0, cstr2("grp"), null, 0, 0) != 0);
+    try testing.expect(api_miles.MilesStartSoundInstance(null, cstr2("boom"), 0, 0, cstr2("grp"), null, 0, 0) != 0);
+    try testing.expect(api_miles.MilesStartSoundInstance(null, cstr2("boom"), 0, 0, cstr2("other"), null, 0, 0) != 0);
+    defer _ = api_miles.MilesStopSoundInstances(null, 0);
 
     // Stop by the label the first instance carries: the snapshot must keep
     // the query text alive across the destroy of its owner, so the second
     // "grp" instance still matches while "other" survives. Before the
     // snapshot, the first destroy zeroed the caller's query buffer and
     // every later instance matched an empty query and was stopped too.
-    try testing.expectEqual(@as(u64, 2), api_miles_t.MilesStopSoundInstances(cstr2("grp"), 0));
+    try testing.expectEqual(@as(u64, 2), api_miles.MilesStopSoundInstances(cstr2("grp"), 0));
     // Pause/resume by label report the touched count on the survivor.
-    try testing.expectEqual(@as(u64, 1), api_miles_t.MilesPauseSoundInstances(cstr2("other"), 0));
-    try testing.expectEqual(@as(u64, 1), api_miles_t.MilesResumeSoundInstances(cstr2("other"), 0));
-    try testing.expectEqual(@as(u64, 1), api_miles_t.MilesStopSoundInstances(null, 0));
+    try testing.expectEqual(@as(u64, 1), api_miles.MilesPauseSoundInstances(cstr2("other"), 0));
+    try testing.expectEqual(@as(u64, 1), api_miles.MilesResumeSoundInstances(cstr2("other"), 0));
+    try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances(null, 0));
 }
 
 test "cache_sounds/purge_sounds events update LoadedSoundCount" {
-    _ = api_miles_t.MilesStopSoundInstances(null, 0);
-    api_miles_t.MilesClearEventQueue();
-    api_miles_t.MilesShutdownEventSystem(); // clears the cache set
+    _ = api_miles.MilesStopSoundInstances(null, 0);
+    api_miles.MilesClearEventQueue();
+    api_miles.MilesShutdownEventSystem(); // clears the cache set
 
-    var state: api_miles_t.MILESEVENTSTATE = undefined;
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    var state: api_miles.MILESEVENTSTATE = undefined;
+    api_miles.MilesGetEventSystemState(null, &state);
     const base = state.LoadedSoundCount;
 
     // Cache three sounds.
-    const ev = api_v8b.AIL_create_event() orelse return error.NoEvent;
-    _ = api_v8b.AIL_add_cache_sounds_event_step(ev, cstr("lib"), cstr("a:bee:cee"));
-    const e1 = api_v8b.AIL_close_event(ev) orelse return error.NoStr;
-    _ = api_miles_t.MilesEnqueueEvent(@ptrCast(e1), null, 0, 0x2, 0);
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    const ev = api_v8.AIL_create_event() orelse return error.NoEvent;
+    _ = api_v8.AIL_add_cache_sounds_event_step(ev, cstr("lib"), cstr("a:bee:cee"));
+    const e1 = api_v8.AIL_close_event(ev) orelse return error.NoStr;
+    _ = api_miles.MilesEnqueueEvent(@ptrCast(e1), null, 0, 0x2, 0);
+    api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(base + 3, state.LoadedSoundCount);
 
     // Duplicate cache is deduped.
-    const ev2 = api_v8b.AIL_create_event() orelse return error.NoEvent;
-    _ = api_v8b.AIL_add_cache_sounds_event_step(ev2, cstr("lib"), cstr("a:bee"));
-    const e2 = api_v8b.AIL_close_event(ev2) orelse return error.NoStr;
-    _ = api_miles_t.MilesEnqueueEvent(@ptrCast(e2), null, 0, 0x2, 0);
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    const ev2 = api_v8.AIL_create_event() orelse return error.NoEvent;
+    _ = api_v8.AIL_add_cache_sounds_event_step(ev2, cstr("lib"), cstr("a:bee"));
+    const e2 = api_v8.AIL_close_event(ev2) orelse return error.NoStr;
+    _ = api_miles.MilesEnqueueEvent(@ptrCast(e2), null, 0, 0x2, 0);
+    api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(base + 3, state.LoadedSoundCount);
 
     // So is the same name in another case: the container resolves sound names
     // case-insensitively, so "BEE" is the sound already cached as "bee".
-    const ev2b = api_v8b.AIL_create_event() orelse return error.NoEvent;
-    _ = api_v8b.AIL_add_cache_sounds_event_step(ev2b, cstr("lib"), cstr("BEE:a"));
-    const e2b = api_v8b.AIL_close_event(ev2b) orelse return error.NoStr;
-    _ = api_miles_t.MilesEnqueueEvent(@ptrCast(e2b), null, 0, 0x2, 0);
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    const ev2b = api_v8.AIL_create_event() orelse return error.NoEvent;
+    _ = api_v8.AIL_add_cache_sounds_event_step(ev2b, cstr("lib"), cstr("BEE:a"));
+    const e2b = api_v8.AIL_close_event(ev2b) orelse return error.NoStr;
+    _ = api_miles.MilesEnqueueEvent(@ptrCast(e2b), null, 0, 0x2, 0);
+    api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(base + 3, state.LoadedSoundCount);
 
     // Purge two.
-    const ev3 = api_v8b.AIL_create_event() orelse return error.NoEvent;
-    _ = api_v8b.AIL_add_uncache_sounds_event_step(ev3, cstr("lib"), cstr("a:cee"));
-    const e3 = api_v8b.AIL_close_event(ev3) orelse return error.NoStr;
-    _ = api_miles_t.MilesEnqueueEvent(@ptrCast(e3), null, 0, 0x2, 0);
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    const ev3 = api_v8.AIL_create_event() orelse return error.NoEvent;
+    _ = api_v8.AIL_add_uncache_sounds_event_step(ev3, cstr("lib"), cstr("a:cee"));
+    const e3 = api_v8.AIL_close_event(ev3) orelse return error.NoStr;
+    _ = api_miles.MilesEnqueueEvent(@ptrCast(e3), null, 0, 0x2, 0);
+    api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(base + 1, state.LoadedSoundCount);
 
     // A purge that differs only in case still evicts the cached sound.
-    const ev4 = api_v8b.AIL_create_event() orelse return error.NoEvent;
-    _ = api_v8b.AIL_add_uncache_sounds_event_step(ev4, cstr("lib"), cstr("BEE"));
-    const e4 = api_v8b.AIL_close_event(ev4) orelse return error.NoStr;
-    _ = api_miles_t.MilesEnqueueEvent(@ptrCast(e4), null, 0, 0x2, 0);
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    const ev4 = api_v8.AIL_create_event() orelse return error.NoEvent;
+    _ = api_v8.AIL_add_uncache_sounds_event_step(ev4, cstr("lib"), cstr("BEE"));
+    const e4 = api_v8.AIL_close_event(ev4) orelse return error.NoStr;
+    _ = api_miles.MilesEnqueueEvent(@ptrCast(e4), null, 0, 0x2, 0);
+    api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(base, state.LoadedSoundCount);
 
-    api_miles_t.MilesShutdownEventSystem();
+    api_miles.MilesShutdownEventSystem();
 }
 
 test "persist events populate PersistCount and MilesEnumeratePresetPersists" {
-    api_miles_t.MilesShutdownEventSystem(); // clear persists/cache/instances
+    api_miles.MilesShutdownEventSystem(); // clear persists/cache/instances
 
-    const ev = api_v8b.AIL_create_event() orelse return error.NoEvent;
+    const ev = api_v8.AIL_create_event() orelse return error.NoEvent;
     // persist(preset, name, labels, isdynamic): the persist's identity is "name".
-    _ = api_v8b.AIL_add_persist_preset_event_step(ev, cstr("preset_a"), cstr("save1"), cstr(""), 0);
-    const e1 = api_v8b.AIL_close_event(ev) orelse return error.NoStr;
-    _ = api_miles_t.MilesEnqueueEvent(@ptrCast(e1), null, 0, 0x2, 0);
+    _ = api_v8.AIL_add_persist_preset_event_step(ev, cstr("preset_a"), cstr("save1"), cstr(""), 0);
+    const e1 = api_v8.AIL_close_event(ev) orelse return error.NoStr;
+    _ = api_miles.MilesEnqueueEvent(@ptrCast(e1), null, 0, 0x2, 0);
 
-    var state: api_miles_t.MILESEVENTSTATE = undefined;
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    var state: api_miles.MILESEVENTSTATE = undefined;
+    api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(@as(i32, 1), state.PersistCount);
 
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
     var name: ?[*:0]const u8 = null;
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesEnumeratePresetPersists(null, &nx, &name));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumeratePresetPersists(null, &nx, &name));
     try testing.expectEqualStrings("save1", std.mem.span(name.?));
-    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesEnumeratePresetPersists(null, &nx, &name));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumeratePresetPersists(null, &nx, &name));
 
     // Re-persisting the same name is deduped.
-    const ev2 = api_v8b.AIL_create_event() orelse return error.NoEvent;
-    _ = api_v8b.AIL_add_persist_preset_event_step(ev2, cstr("preset_b"), cstr("save1"), cstr(""), 0);
-    const e2 = api_v8b.AIL_close_event(ev2) orelse return error.NoStr;
-    _ = api_miles_t.MilesEnqueueEvent(@ptrCast(e2), null, 0, 0x2, 0);
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    const ev2 = api_v8.AIL_create_event() orelse return error.NoEvent;
+    _ = api_v8.AIL_add_persist_preset_event_step(ev2, cstr("preset_b"), cstr("save1"), cstr(""), 0);
+    const e2 = api_v8.AIL_close_event(ev2) orelse return error.NoStr;
+    _ = api_miles.MilesEnqueueEvent(@ptrCast(e2), null, 0, 0x2, 0);
+    api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(@as(i32, 1), state.PersistCount);
 
     // And so is the same name in another case: the persist registry is keyed
     // the way every other name registry here is, so "SAVE1" is the persist
     // already stored as "save1" rather than a second one.
-    const ev3 = api_v8b.AIL_create_event() orelse return error.NoEvent;
-    _ = api_v8b.AIL_add_persist_preset_event_step(ev3, cstr("preset_c"), cstr("SAVE1"), cstr(""), 0);
-    const e3 = api_v8b.AIL_close_event(ev3) orelse return error.NoStr;
-    _ = api_miles_t.MilesEnqueueEvent(@ptrCast(e3), null, 0, 0x2, 0);
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    const ev3 = api_v8.AIL_create_event() orelse return error.NoEvent;
+    _ = api_v8.AIL_add_persist_preset_event_step(ev3, cstr("preset_c"), cstr("SAVE1"), cstr(""), 0);
+    const e3 = api_v8.AIL_close_event(ev3) orelse return error.NoStr;
+    _ = api_miles.MilesEnqueueEvent(@ptrCast(e3), null, 0, 0x2, 0);
+    api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(@as(i32, 1), state.PersistCount);
     nx = @ptrFromInt(std.math.maxInt(usize));
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesEnumeratePresetPersists(null, &nx, &name));
-    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesEnumeratePresetPersists(null, &nx, &name));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumeratePresetPersists(null, &nx, &name));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumeratePresetPersists(null, &nx, &name));
 
-    api_miles_t.MilesShutdownEventSystem();
+    api_miles.MilesShutdownEventSystem();
 }
 
 test "Miles enumerate resumes past the cursor after the handed-out instance is stopped" {
@@ -9817,71 +9810,71 @@ test "Miles enumerate resumes past the cursor after the handed-out instance is s
     // resume must name the next match past the cursor id -- not repeat the
     // stopped entry, not skip the following one -- however the list
     // compacted in between, and a cursor past every live id ends the walk.
-    api_miles_t.MilesShutdownEventSystem();
-    defer api_miles_t.MilesShutdownEventSystem();
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
 
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("e_a"), 0, 0, cstr2("walkA"), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("e_b"), 0, 0, cstr2("walkB"), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("e_c"), 0, 0, cstr2("walkB"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("e_a"), 0, 0, cstr2("walkA"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("e_b"), 0, 0, cstr2("walkB"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("e_c"), 0, 0, cstr2("walkB"), null, 0, 0);
 
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize)); // MSS_FIRST
-    var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
+    var info: api_miles.MILESEVENTSOUNDINFO = undefined;
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
     try testing.expectEqualStrings("e_a", std.mem.span(info.UsedSound.?));
 
     // Stop the entry just handed out, then resume from its cursor.
-    try testing.expectEqual(@as(u64, 1), api_miles_t.MilesStopSoundInstances(cstr2("walkA"), 0));
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances(cstr2("walkA"), 0));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
     try testing.expectEqualStrings("e_b", std.mem.span(info.UsedSound.?));
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
     try testing.expectEqualStrings("e_c", std.mem.span(info.UsedSound.?));
-    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
 
     // A cursor past every live id ends the walk.
     nx = @ptrFromInt(std.math.maxInt(usize) - 1);
-    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
 }
 
 test "Miles sound instances filter by label query" {
-    api_miles_t.MilesShutdownEventSystem();
+    api_miles.MilesShutdownEventSystem();
     // Two start-sound instances with different labels.
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("music_a"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("sfx_a"), 0, 0, cstr2("sfx,gun"), null, 0, 0);
-    defer api_miles_t.MilesShutdownEventSystem();
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("music_a"), 0, 0, cstr2("music"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("sfx_a"), 0, 0, cstr2("sfx,gun"), null, 0, 0);
+    defer api_miles.MilesShutdownEventSystem();
 
     // Enumerate by label "music" -> only the music instance.
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
-    var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)));
+    var info: api_miles.MILESEVENTSOUNDINFO = undefined;
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)));
     try testing.expectEqualStrings("music_a", std.mem.span(info.UsedSound.?));
-    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)));
 
     // Glob: "gu*" matches the "gun" label.
     nx = @ptrFromInt(std.math.maxInt(usize));
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("gu*"), 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("gu*"), 0, @ptrCast(&info)));
 
     // Stop only "sfx" -> one removed, music remains.
-    try testing.expectEqual(@as(u64, 1), api_miles_t.MilesStopSoundInstances(cstr2("sfx"), 0));
+    try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances(cstr2("sfx"), 0));
     nx = @ptrFromInt(std.math.maxInt(usize));
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
     try testing.expectEqualStrings("music_a", std.mem.span(info.UsedSound.?));
 }
 
 test "MilesSetSoundLabelLimits caps concurrent sounds per label (evicts oldest)" {
-    api_miles_t.MilesShutdownEventSystem();
-    defer api_miles_t.MilesShutdownEventSystem();
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesSetSoundLabelLimits(null, cstr2("music 2:sfx 4")));
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, cstr2("music 2:sfx 4")));
 
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("m1"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("m2"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("m3"), 0, 0, cstr2("music"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("m1"), 0, 0, cstr2("music"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("m2"), 0, 0, cstr2("music"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("m3"), 0, 0, cstr2("music"), null, 0, 0);
 
     // Only 2 "music" instances survive; the oldest (m1) was evicted.
     var count: i32 = 0;
     var seen_m1 = false;
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
-    var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
-    while (api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)) == 1) {
+    var info: api_miles.MILESEVENTSOUNDINFO = undefined;
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)) == 1) {
         count += 1;
         if (std.mem.eql(u8, std.mem.span(info.UsedSound.?), "m1")) seen_m1 = true;
     }
@@ -9889,41 +9882,41 @@ test "MilesSetSoundLabelLimits caps concurrent sounds per label (evicts oldest)"
     try testing.expect(!seen_m1);
 
     // sfx limit of 4 leaves a single sfx untouched.
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("s1"), 0, 0, cstr2("sfx"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("s1"), 0, 0, cstr2("sfx"), null, 0, 0);
     nx = @ptrFromInt(std.math.maxInt(usize));
     var sfx: i32 = 0;
-    while (api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("sfx"), 0, @ptrCast(&info)) == 1) sfx += 1;
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("sfx"), 0, @ptrCast(&info)) == 1) sfx += 1;
     try testing.expectEqual(@as(i32, 1), sfx);
 }
 
 test "label wildcard '?' spans a whole multi-byte character" {
-    api_miles_t.MilesShutdownEventSystem();
-    defer api_miles_t.MilesShutdownEventSystem();
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
 
     // "caf\u{00E9}" is five bytes and four characters. A '?' is one character, so
     // "caf?" must match it and "caf" alone must not.
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("m1"), 0, 0, cstr2("caf\u{00E9}"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("m1"), 0, 0, cstr2("caf\u{00E9}"), null, 0, 0);
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
-    var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("caf?"), 0, @ptrCast(&info)));
+    var info: api_miles.MILESEVENTSOUNDINFO = undefined;
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("caf?"), 0, @ptrCast(&info)));
     nx = @ptrFromInt(std.math.maxInt(usize));
-    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("caf"), 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("caf"), 0, @ptrCast(&info)));
 }
 
 test "label limits evict the oldest instances by id after the list is shuffled" {
-    api_miles_t.MilesShutdownEventSystem();
-    defer api_miles_t.MilesShutdownEventSystem();
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesSetSoundLabelLimits(null, cstr2("music 2")));
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, cstr2("music 2")));
 
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("m1"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("m2"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("x1"), 0, 0, cstr2("other"), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("m3"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("m4"), 0, 0, cstr2("music"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("m1"), 0, 0, cstr2("music"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("m2"), 0, 0, cstr2("music"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("x1"), 0, 0, cstr2("other"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("m3"), 0, 0, cstr2("music"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("m4"), 0, 0, cstr2("music"), null, 0, 0);
     // Stopping the middle entry moves the last one into its slot, so the list
     // order no longer tracks instance_id.
-    try testing.expectEqual(@as(u64, 1), api_miles_t.MilesStopSoundInstances(cstr2("other"), 0));
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("m5"), 0, 0, cstr2("music"), null, 0, 0);
+    try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances(cstr2("other"), 0));
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("m5"), 0, 0, cstr2("music"), null, 0, 0);
 
     // Cap 2 over 4 music instances: the three oldest by id (m1, m2, m3) go.
     var seen_m1 = false;
@@ -9932,9 +9925,9 @@ test "label limits evict the oldest instances by id after the list is shuffled" 
     var seen_m4 = false;
     var seen_m5 = false;
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
-    var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
+    var info: api_miles.MILESEVENTSOUNDINFO = undefined;
     var count: i32 = 0;
-    while (api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)) == 1) {
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)) == 1) {
         count += 1;
         const used = std.mem.span(info.UsedSound.?);
         if (std.mem.eql(u8, used, "m1")) seen_m1 = true;
@@ -9952,45 +9945,45 @@ test "label limits evict the oldest instances by id after the list is shuffled" 
 
     // A cap of 0 evicts every existing instance carrying the label before the new
     // one is added, so only the sound just started survives.
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesSetSoundLabelLimits(null, cstr2("music 0")));
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("m6"), 0, 0, cstr2("music"), null, 0, 0);
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, cstr2("music 0")));
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("m6"), 0, 0, cstr2("music"), null, 0, 0);
     nx = @ptrFromInt(std.math.maxInt(usize));
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)));
     try testing.expectEqualStrings("m6", std.mem.span(info.UsedSound.?));
 }
 
 test "zero-duration instances complete on processing instead of accumulating" {
-    api_miles_t.MilesShutdownEventSystem();
-    defer api_miles_t.MilesShutdownEventSystem();
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
 
     // No bank is loaded, so both sounds resolve to duration 0. Before queue
     // processing they are tracked (PENDING); Begin+Complete must reap them
     // rather than leave them PLAYING forever (unbounded per-event growth).
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("unknown_a"), 0, 0, cstr2(""), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("unknown_b"), 0, 0, cstr2(""), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("unknown_a"), 0, 0, cstr2(""), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("unknown_b"), 0, 0, cstr2(""), null, 0, 0);
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
-    var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
+    var info: api_miles.MILESEVENTSOUNDINFO = undefined;
     var pending: i32 = 0;
-    while (api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0x1, null, 0, @ptrCast(&info)) == 1) pending += 1;
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0x1, null, 0, @ptrCast(&info)) == 1) pending += 1;
     try testing.expectEqual(@as(i32, 2), pending); // PENDING before processing
 
-    _ = api_miles_t.MilesBeginEventQueueProcessing();
-    _ = api_miles_t.MilesCompleteEventQueueProcessing();
+    _ = api_miles.MilesBeginEventQueueProcessing();
+    _ = api_miles.MilesCompleteEventQueueProcessing();
 
     nx = @ptrFromInt(std.math.maxInt(usize));
-    try testing.expectEqual(@as(i32, 0), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
-    var state: api_miles_t.MILESEVENTSTATE = undefined;
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
+    var state: api_miles.MILESEVENTSTATE = undefined;
+    api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(@as(i32, 0), state.PlayingSoundCount);
 }
 
 test "completing the queue keeps survivors in id order" {
-    api_miles_t.MilesShutdownEventSystem();
-    defer api_miles_t.MilesShutdownEventSystem();
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("keep_a"), 0, 0, cstr2(""), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("drop_b"), 0, 0, cstr2(""), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("keep_c"), 0, 0, cstr2(""), null, 0, 0);
-    _ = api_miles_t.MilesBeginEventQueueProcessing();
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("keep_a"), 0, 0, cstr2(""), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("drop_b"), 0, 0, cstr2(""), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("keep_c"), 0, 0, cstr2(""), null, 0, 0);
+    _ = api_miles.MilesBeginEventQueueProcessing();
     // Expire only the middle instance (zero duration: elapsed 0 >= 0 completes
     // it on the next expiry visit); survivors keep long durations. The
     // in-place compaction must leave them in creation (id) order.
@@ -9998,7 +9991,7 @@ test "completing the queue keeps survivors in id order" {
     ev.g_instances.items[0].duration_ms = std.math.maxInt(u32);
     ev.g_instances.items[1].duration_ms = 0;
     ev.g_instances.items[2].duration_ms = std.math.maxInt(u32);
-    _ = api_miles_t.MilesCompleteEventQueueProcessing();
+    _ = api_miles.MilesCompleteEventQueueProcessing();
     try testing.expectEqual(@as(usize, 2), ev.g_instances.items.len);
     try testing.expectEqualStrings("keep_a", ev.g_instances.items[0].sound_name);
     try testing.expectEqualStrings("keep_c", ev.g_instances.items[1].sound_name);
@@ -10006,8 +9999,8 @@ test "completing the queue keeps survivors in id order" {
 }
 
 test "pending instances are bounded and finished ones are reaped on poll" {
-    api_miles_t.MilesShutdownEventSystem();
-    defer api_miles_t.MilesShutdownEventSystem();
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
 
     // PENDING instances never expire on their own, so starting sounds in a
     // loop without queue processing must stay at the tracked-instances cap
@@ -10016,27 +10009,27 @@ test "pending instances are bounded and finished ones are reaped on poll" {
     var buf: [32]u8 = undefined;
     var i: usize = 0;
     while (i < cap + 16) : (i += 1) {
-        _ = api_miles_t.MilesStartSoundInstance(null, zprint(&buf, "bound{d}", .{i}), 0, 0, cstr2(""), null, 0, 0);
+        _ = api_miles.MilesStartSoundInstance(null, zprint(&buf, "bound{d}", .{i}), 0, 0, cstr2(""), null, 0, 0);
     }
     try testing.expectEqual(cap, openmiles.miles_events.g_instances.items.len);
 
     // A poll that expires a PLAYING instance to COMPLETE reaps it in the same
     // pass, so a game that only reads system state still releases it.
-    _ = api_miles_t.MilesBeginEventQueueProcessing();
-    var state: api_miles_t.MILESEVENTSTATE = undefined;
-    api_miles_t.MilesGetEventSystemState(null, &state);
+    _ = api_miles.MilesBeginEventQueueProcessing();
+    var state: api_miles.MILESEVENTSTATE = undefined;
+    api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(@as(i32, 0), state.PlayingSoundCount);
     try testing.expectEqual(@as(usize, 0), openmiles.miles_events.g_instances.items.len);
 }
 
 test "an instance enumeration walk survives stopping instances mid-walk" {
-    api_miles_t.MilesShutdownEventSystem();
-    defer api_miles_t.MilesShutdownEventSystem();
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
 
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("a"), 0, 0, cstr2("grp,a"), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("b"), 0, 0, cstr2("grp,b"), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("c"), 0, 0, cstr2("grp,c"), null, 0, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("d"), 0, 0, cstr2("grp,d"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("a"), 0, 0, cstr2("grp,a"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("b"), 0, 0, cstr2("grp,b"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("c"), 0, 0, cstr2("grp,c"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("d"), 0, 0, cstr2("grp,d"), null, 0, 0);
 
     // The documented MSS pattern: enumerate, act on what came back, keep
     // walking. Stopping an entry compacts the list under the cursor, so a
@@ -10046,18 +10039,18 @@ test "an instance enumeration walk survives stopping instances mid-walk" {
     var seen: usize = 0;
     var seen_c = false;
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
-    var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
-    while (api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("grp"), 0, @ptrCast(&info)) == 1) {
+    var info: api_miles.MILESEVENTSOUNDINFO = undefined;
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("grp"), 0, @ptrCast(&info)) == 1) {
         seen += 1;
         const used = std.mem.span(info.UsedSound.?);
         if (std.mem.eql(u8, used, "c")) seen_c = true;
-        try testing.expectEqual(@as(u64, 1), api_miles_t.MilesStopSoundInstances(cstr2(used), 0));
+        try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances(cstr2(used), 0));
     }
     try testing.expectEqual(@as(usize, 4), seen);
     try testing.expect(seen_c);
 
     // Everything the walk acted on is gone.
-    try testing.expectEqual(@as(u64, 0), api_miles_t.MilesStopSoundInstances(cstr2("grp"), 0));
+    try testing.expectEqual(@as(u64, 0), api_miles.MilesStopSoundInstances(cstr2("grp"), 0));
 }
 
 test "container resolves bank-prefixed sound names (Container_GetSound)" {
@@ -10111,11 +10104,11 @@ test "soundbank rejects lying u32 sound offsets without overflowing" {
 }
 
 test "MilesTextDumpEventSystem reports system/instance/persist counts" {
-    api_miles_t.MilesShutdownEventSystem();
-    defer api_miles_t.MilesShutdownEventSystem();
-    _ = api_miles_t.MilesStartupEventSystem(null, 0, null, 0);
-    _ = api_miles_t.MilesStartSoundInstance(null, cstr2("a"), 0, 0, cstr2(""), null, 0, 0);
-    const dump = api_miles_t.MilesTextDumpEventSystem() orelse return error.NoDump;
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
+    _ = api_miles.MilesStartupEventSystem(null, 0, null, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("a"), 0, 0, cstr2(""), null, 0, 0);
+    const dump = api_miles.MilesTextDumpEventSystem() orelse return error.NoDump;
     defer std.c.free(dump);
     const text = std.mem.span(@as([*:0]const u8, @ptrCast(dump)));
     try testing.expect(std.mem.indexOf(u8, text, "Event System Count: 1") != null);
@@ -10123,13 +10116,13 @@ test "MilesTextDumpEventSystem reports system/instance/persist counts" {
 }
 
 test "MilesEnqueueEventByName resolves the event from the container and enqueues it" {
-    api_miles_t.MilesShutdownEventSystem();
-    defer api_miles_t.MilesShutdownEventSystem();
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
 
     // Build a start-sound event referencing "boom" and store it in a bank under "evt".
-    const ev = api_v8b.AIL_create_event() orelse return error.NoEvent;
-    _ = api_v8b.AIL_add_start_sound_event_step(ev, cstr("boom:0:"), null, 0, null, null, null, null, null, cstr("ambient"), 0, 0, 0, 0, 0, 0, null, 0, 0, 0, 0, 0, 0, 0);
-    const estr = api_v8b.AIL_close_event(ev) orelse return error.NoStr;
+    const ev = api_v8.AIL_create_event() orelse return error.NoEvent;
+    _ = api_v8.AIL_add_start_sound_event_step(ev, cstr("boom:0:"), null, 0, null, null, null, null, null, cstr("ambient"), 0, 0, 0, 0, 0, 0, null, 0, 0, 0, 0, 0, 0, 0);
+    const estr = api_v8.AIL_close_event(ev) orelse return error.NoStr;
     defer std.c.free(estr);
     const etext = std.mem.span(@as([*:0]const u8, @ptrCast(estr)));
     const elen = etext.len + 1;
@@ -10156,25 +10149,25 @@ test "MilesEnqueueEventByName resolves the event from the container and enqueues
     defer bank.deinit();
 
     // Enqueue by name -> creates a "boom" instance with the event's labels.
-    try testing.expect(api_miles_t.MilesEnqueueEventByName(cstr2("evt")) != 0);
-    try testing.expectEqual(@as(u64, 0), api_miles_t.MilesEnqueueEventByName(cstr2("nope")));
+    try testing.expect(api_miles.MilesEnqueueEventByName(cstr2("evt")) != 0);
+    try testing.expectEqual(@as(u64, 0), api_miles.MilesEnqueueEventByName(cstr2("nope")));
 
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
-    var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
-    try testing.expectEqual(@as(i32, 1), api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("ambient"), 0, @ptrCast(&info)));
+    var info: api_miles.MILESEVENTSOUNDINFO = undefined;
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("ambient"), 0, @ptrCast(&info)));
     try testing.expectEqualStrings("boom", std.mem.span(info.UsedSound.?));
 }
 
 test "cache_sounds namelist handles a trailing colon without a wild slot" {
-    const ev = api_v8b.AIL_create_event() orelse return error.NoEvent;
+    const ev = api_v8.AIL_create_event() orelse return error.NoEvent;
     // Trailing-colon list: counts 3 entries but writes only "a","b".
-    _ = api_v8b.AIL_add_cache_sounds_event_step(ev, cstr("lib"), cstr("a:b:"));
-    const str = api_v8b.AIL_close_event(ev) orelse return error.NoStr;
+    _ = api_v8.AIL_add_cache_sounds_event_step(ev, cstr("lib"), cstr("a:b:"));
+    const str = api_v8.AIL_close_event(ev) orelse return error.NoStr;
     defer std.c.free(str);
     var buf: [512]u8 align(8) = undefined;
     var sp: ?*openmiles.event.EVENT_STEP_INFO = null;
     var cur: ?*const anyopaque = @ptrCast(str);
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expectEqual(@backingInt(openmiles.event.StepType.cache_sounds), sp.?.type);
     const ld = sp.?.u.load;
     const list = ld.namelist.?;
@@ -10186,7 +10179,7 @@ test "cache_sounds namelist handles a trailing colon without a wild slot" {
     // guard that would drop this check if the count ever moved.
     try testing.expectEqual(@as(i32, 3), ld.namecount);
     try testing.expect(list[2] == null);
-    cur = api_v8b.AIL_next_event_step(cur, &sp, &buf, buf.len);
+    cur = api_v8.AIL_next_event_step(cur, &sp, &buf, buf.len);
     try testing.expect(cur == null);
 }
 
@@ -10775,9 +10768,9 @@ test "concurrent Miles starts, drains and queries lose no instance" { // A game'
     // arithmetic, not timing: every started instance must be reachable in the
     // walk, so a torn length, a lost growth or a duplicated id shows up as a
     // count below the number of starts.
-    _ = api_miles_t.MilesStartupEventSystem(null, 256, null, 0);
-    defer api_miles_t.MilesShutdownEventSystem();
-    api_miles_t.MilesClearEventQueue();
+    _ = api_miles.MilesStartupEventSystem(null, 256, null, 0);
+    defer api_miles.MilesShutdownEventSystem();
+    api_miles.MilesClearEventQueue();
 
     const thread_count = 4;
     const per_thread = 250;
@@ -10798,7 +10791,7 @@ test "concurrent Miles starts, drains and queries lose no instance" { // A game'
                 const nm = std.fmt.bufPrintSentinel(&buf, "s{d}_{d}", .{ slot, i }, 0) catch unreachable;
                 var lb: [32]u8 = undefined;
                 const label = std.fmt.bufPrintSentinel(&lb, "w{d}", .{slot}, 0) catch unreachable;
-                _ = api_miles_t.MilesStartSoundInstance(null, nm, 0, 0, label, null, 0, 0);
+                _ = api_miles.MilesStartSoundInstance(null, nm, 0, 0, label, null, 0, 0);
             }
         }
 
@@ -10808,11 +10801,11 @@ test "concurrent Miles starts, drains and queries lose no instance" { // A game'
             while (gate.load(.acquire) < thread_count and spins < 100_000_000) : (spins += 1) std.atomic.spinLoopHint();
             var i: usize = 0;
             while (i < per_thread) : (i += 1) {
-                var st: api_miles_t.MILESEVENTSTATE = undefined;
-                api_miles_t.MilesGetEventSystemState(null, &st);
+                var st: api_miles.MILESEVENTSTATE = undefined;
+                api_miles.MilesGetEventSystemState(null, &st);
                 var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
-                var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
-                _ = api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info));
+                var info: api_miles.MILESEVENTSOUNDINFO = undefined;
+                _ = api_miles.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info));
             }
         }
     };
@@ -10827,8 +10820,8 @@ test "concurrent Miles starts, drains and queries lose no instance" { // A game'
     // second unreachable and the count fall short.
     var seen: usize = 0;
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
-    var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
-    while (api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)) == 1) {
+    var info: api_miles.MILESEVENTSOUNDINFO = undefined;
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)) == 1) {
         seen += 1;
         if (seen > thread_count * per_thread) return error.TooManyInstances;
     }
@@ -10846,9 +10839,9 @@ test "perf: enumerating instances is linear, not quadratic" {
     // grows with N. Assert only the count and order here; timing is
     // measured by the benchmark that drove this fix.
     const ev = openmiles.miles_events;
-    api_miles_t.MilesShutdownEventSystem();
-    defer api_miles_t.MilesShutdownEventSystem();
-    _ = api_miles_t.MilesStartupEventSystem(null, 0, null, 0);
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
+    _ = api_miles.MilesStartupEventSystem(null, 0, null, 0);
     const N: usize = 300;
     var buf: [32]u8 = undefined;
     var lbuf: [32]u8 = undefined;
@@ -10857,7 +10850,7 @@ test "perf: enumerating instances is linear, not quadratic" {
         // A distinct label per instance, so the stop below can name the
         // head entry alone instead of every instance sharing one label.
         const lbl = std.fmt.bufPrintSentinel(&lbuf, "w{d}", .{i}, 0) catch unreachable;
-        _ = api_miles_t.MilesStartSoundInstance(null, nm, 0, 0, lbl, null, 0, 0);
+        _ = api_miles.MilesStartSoundInstance(null, nm, 0, 0, lbl, null, 0, 0);
     }
     try testing.expectEqual(N, ev.g_instances.items.len);
     // List stays in instance_id order (append order), so enumeration is a
@@ -10869,16 +10862,16 @@ test "perf: enumerating instances is linear, not quadratic" {
     // slot: ordered removal keeps the survivors ascending, which is what
     // the forward scan relies on. (A swapRemove here would leave the last
     // id first and break both the order assertion and the walk below.)
-    try testing.expectEqual(@as(u64, 1), api_miles_t.MilesStopSoundInstances("w0", 0));
+    try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances("w0", 0));
     try testing.expectEqual(N - 1, ev.g_instances.items.len);
     for (ev.g_instances.items[0 .. ev.g_instances.items.len - 1], ev.g_instances.items[1..]) |a, b| {
         try testing.expect(a.instance_id < b.instance_id);
     }
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
-    var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
+    var info: api_miles.MILESEVENTSOUNDINFO = undefined;
     var seen: usize = 0;
     var prev: u64 = 0;
-    while (api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)) == 1) {
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)) == 1) {
         seen += 1;
         try testing.expect(info.InstanceID > prev);
         prev = info.InstanceID;
@@ -10890,12 +10883,10 @@ test "perf: enumerating instances is linear, not quadratic" {
 fn milesLiveInstanceCount() usize {
     var n: usize = 0;
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
-    var info: api_miles_t.MILESEVENTSOUNDINFO = undefined;
-    while (api_miles_t.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)) == 1) n += 1;
+    var info: api_miles.MILESEVENTSOUNDINFO = undefined;
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)) == 1) n += 1;
     return n;
 }
-
-const api_filter = @import("api/filter.zig");
 
 // A f32 out-param for the filter attribute calls, which take a void* the
 // wrapper retypes; the test reads the value back through the same type.
@@ -11456,7 +11447,7 @@ test "AIL_filter_property sets, reads before/after, and clamps like the 6.x attr
     var newv: f32 = 1000.0;
     var before: f32 = -1;
     var after: f32 = -1;
-    const rc = api_v8b.AIL_filter_property(prov, @ptrCast(@constCast("Cutoff")), @ptrCast(&before), @ptrCast(&newv), @ptrCast(&after));
+    const rc = api_v8.AIL_filter_property(prov, @ptrCast(@constCast("Cutoff")), @ptrCast(&before), @ptrCast(&newv), @ptrCast(&after));
     try testing.expectEqual(@as(i32, 0), rc);
     try testing.expectEqual(@as(f32, 22050.0), before);
     try testing.expectEqual(@as(f32, 1000.0), after);
@@ -11466,14 +11457,14 @@ test "AIL_filter_property sets, reads before/after, and clamps like the 6.x attr
     // current value and nothing changes.
     before = -1;
     after = -1;
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_filter_property(prov, @ptrCast(@constCast("Cutoff")), @ptrCast(&before), null, @ptrCast(&after)));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_filter_property(prov, @ptrCast(@constCast("Cutoff")), @ptrCast(&before), null, @ptrCast(&after)));
     try testing.expectEqual(@as(f32, 1000.0), before);
     try testing.expectEqual(@as(f32, 1000.0), after);
 
     // An out-of-range request is clamped to the bound the 6.x setter
     // enforces (Nyquist), and after reports the bound, not the request.
     newv = 1.0e9;
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_filter_property(prov, @ptrCast(@constCast("Cutoff")), null, @ptrCast(&newv), @ptrCast(&after)));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_filter_property(prov, @ptrCast(@constCast("Cutoff")), null, @ptrCast(&newv), @ptrCast(&after)));
     try testing.expectEqual(@as(f32, 22050.0), after);
     try testing.expectEqual(@as(f32, 22050.0), filterAttr(filter.handle, "Cutoff"));
 
@@ -11481,7 +11472,7 @@ test "AIL_filter_property sets, reads before/after, and clamps like the 6.x attr
     newv = 500.0;
     before = -1;
     after = -1;
-    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_filter_property(prov, @ptrCast(@constCast("Resonance")), @ptrCast(&before), @ptrCast(&newv), @ptrCast(&after)));
+    try testing.expectEqual(@as(i32, 2), api_v8.AIL_filter_property(prov, @ptrCast(@constCast("Resonance")), @ptrCast(&before), @ptrCast(&newv), @ptrCast(&after)));
     try testing.expectEqual(@as(f32, -1.0), before);
     try testing.expectEqual(@as(f32, -1.0), after);
     try testing.expectEqual(@as(f32, 22050.0), filterAttr(filter.handle, "Cutoff"));
@@ -11489,9 +11480,9 @@ test "AIL_filter_property sets, reads before/after, and clamps like the 6.x attr
     // A provider with no opened filter (and a null handle) likewise miss.
     const other = try openmiles.Provider.init(allocator);
     defer other.deinit();
-    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_filter_property(@ptrCast(other), @ptrCast(@constCast("Cutoff")), null, null, null));
-    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_filter_property(null, @ptrCast(@constCast("Cutoff")), null, null, null));
-    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_filter_property(prov, null, null, null, null));
+    try testing.expectEqual(@as(i32, 2), api_v8.AIL_filter_property(@ptrCast(other), @ptrCast(@constCast("Cutoff")), null, null, null));
+    try testing.expectEqual(@as(i32, 2), api_v8.AIL_filter_property(null, @ptrCast(@constCast("Cutoff")), null, null, null));
+    try testing.expectEqual(@as(i32, 2), api_v8.AIL_filter_property(prov, null, null, null, null));
 }
 
 test "AIL_sample_stage_property routes filter stages to the sample's attached filter only" {
@@ -11519,7 +11510,7 @@ test "AIL_sample_stage_property routes filter stages to the sample's attached fi
     var newv: f32 = 3.0;
     var before: f32 = -1;
     var after: f32 = -1;
-    const rc = api_v8b.AIL_sample_stage_property(s, 1, @ptrCast(@constCast("Order")), -1, @ptrCast(&before), @ptrCast(&newv), @ptrCast(&after));
+    const rc = api_v8.AIL_sample_stage_property(s, 1, @ptrCast(@constCast("Order")), -1, @ptrCast(&before), @ptrCast(&newv), @ptrCast(&after));
     try testing.expectEqual(@as(i32, 0), rc);
     try testing.expectEqual(@as(f32, 2.0), before);
     try testing.expectEqual(@as(f32, 3.0), after);
@@ -11529,7 +11520,7 @@ test "AIL_sample_stage_property routes filter stages to the sample's attached fi
 
     // The v7 6-arg spelling (no after slot) sets the same state.
     newv = 2.0;
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_sample_stage_property_v7(s, 8, @ptrCast(@constCast("Order")), -1, null, @ptrCast(&newv)));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_sample_stage_property_v7(s, 8, @ptrCast(@constCast("Order")), -1, null, @ptrCast(&newv)));
     api_filter.AIL_filter_sample_attribute(s, "Order", @ptrCast(&readback));
     try testing.expectEqual(@as(f32, 2.0), readback);
 
@@ -11538,9 +11529,9 @@ test "AIL_sample_stage_property routes filter stages to the sample's attached fi
     newv = 4.0;
     before = -1;
     after = -1;
-    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_sample_stage_property(s, 0, @ptrCast(@constCast("Order")), -1, @ptrCast(&before), @ptrCast(&newv), @ptrCast(&after)));
-    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_sample_stage_property(s, 9, @ptrCast(@constCast("Order")), -1, null, @ptrCast(&newv), null));
-    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_sample_stage_property(s, 10, @ptrCast(@constCast("Order")), -1, null, @ptrCast(&newv), null));
+    try testing.expectEqual(@as(i32, 2), api_v8.AIL_sample_stage_property(s, 0, @ptrCast(@constCast("Order")), -1, @ptrCast(&before), @ptrCast(&newv), @ptrCast(&after)));
+    try testing.expectEqual(@as(i32, 2), api_v8.AIL_sample_stage_property(s, 9, @ptrCast(@constCast("Order")), -1, null, @ptrCast(&newv), null));
+    try testing.expectEqual(@as(i32, 2), api_v8.AIL_sample_stage_property(s, 10, @ptrCast(@constCast("Order")), -1, null, @ptrCast(&newv), null));
     try testing.expectEqual(@as(f32, -1.0), before);
     try testing.expectEqual(@as(f32, -1.0), after);
     api_filter.AIL_filter_sample_attribute(s, "Order", @ptrCast(&readback));
@@ -11549,8 +11540,8 @@ test "AIL_sample_stage_property routes filter stages to the sample's attached fi
     // A sample with no filter attached misses on every stage.
     const bare = try openmiles.Sample.init(driver);
     defer bare.deinit();
-    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_sample_stage_property(bare, 1, @ptrCast(@constCast("Cutoff")), -1, null, null, @ptrCast(&after)));
-    try testing.expectEqual(@as(i32, 2), api_v8b.AIL_sample_stage_property(null, 1, @ptrCast(@constCast("Cutoff")), -1, null, null, null));
+    try testing.expectEqual(@as(i32, 2), api_v8.AIL_sample_stage_property(bare, 1, @ptrCast(@constCast("Cutoff")), -1, null, null, @ptrCast(&after)));
+    try testing.expectEqual(@as(i32, 2), api_v8.AIL_sample_stage_property(null, 1, @ptrCast(@constCast("Cutoff")), -1, null, null, null));
 }
 
 test "filter property enumeration fills RIB entries with name, token, and FLOAT subtype" {
@@ -11563,26 +11554,26 @@ test "filter property enumeration fills RIB entries with name, token, and FLOAT 
 
     var next: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize)); // MSS_FIRST
     var entry: openmiles.RIB_INTERFACE_ENTRY = undefined;
-    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_enumerate_filter_properties(prov, &next, &entry));
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_enumerate_filter_properties(prov, &next, &entry));
     try testing.expectEqualStrings("Cutoff", std.mem.span(entry.name));
     try testing.expectEqual(@as(usize, 0), entry.token);
     try testing.expectEqual(@as(u32, 3), entry.subtype); // RIB_FLOAT
-    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_enumerate_filter_properties(prov, &next, &entry));
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_enumerate_filter_properties(prov, &next, &entry));
     try testing.expectEqualStrings("Order", std.mem.span(entry.name));
     try testing.expectEqual(@as(usize, 1), entry.token);
     try testing.expectEqual(@as(u32, 3), entry.subtype);
     // Exhaustion clears the cursor, like the 6.x walk.
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_enumerate_filter_properties(prov, &next, &entry));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_enumerate_filter_properties(prov, &next, &entry));
     try testing.expectEqual(@as(?*anyopaque, null), next);
 
     // The sample enumerator walks the same built-in table.
     next = null; // null also starts the walk
-    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_enumerate_filter_sample_properties(prov, &next, &entry));
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_enumerate_filter_sample_properties(prov, &next, &entry));
     try testing.expectEqualStrings("Cutoff", std.mem.span(entry.name));
 
     // A null provider or dest exhausts without touching the cursor slot
     // the other argument would need.
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_enumerate_filter_properties(null, &next, &entry));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_enumerate_filter_properties(null, &next, &entry));
 }
 
 test "sample stage property enumeration walks the attached filter table on filter stages only" {
@@ -11606,19 +11597,19 @@ test "sample stage property enumeration walks the attached filter table on filte
 
     var next: ?*anyopaque = null;
     var entry: openmiles.RIB_INTERFACE_ENTRY = undefined;
-    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_enumerate_sample_stage_properties(s, 1, &next, &entry));
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_enumerate_sample_stage_properties(s, 1, &next, &entry));
     try testing.expectEqualStrings("Cutoff", std.mem.span(entry.name));
-    try testing.expectEqual(@as(i32, 1), api_v8b.AIL_enumerate_sample_stage_properties(s, 1, &next, &entry));
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_enumerate_sample_stage_properties(s, 1, &next, &entry));
     try testing.expectEqualStrings("Order", std.mem.span(entry.name));
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_enumerate_sample_stage_properties(s, 1, &next, &entry));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_enumerate_sample_stage_properties(s, 1, &next, &entry));
     try testing.expectEqual(@as(?*anyopaque, null), next);
 
     // Decoder/merge/output stages and a filterless sample walk nothing.
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_enumerate_sample_stage_properties(s, 0, &next, &entry));
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_enumerate_sample_stage_properties(s, 9, &next, &entry));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_enumerate_sample_stage_properties(s, 0, &next, &entry));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_enumerate_sample_stage_properties(s, 9, &next, &entry));
     const bare = try openmiles.Sample.init(driver);
     defer bare.deinit();
-    try testing.expectEqual(@as(i32, 0), api_v8b.AIL_enumerate_sample_stage_properties(bare, 1, &next, &entry));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_enumerate_sample_stage_properties(bare, 1, &next, &entry));
 }
 
 test "AIL_file_type PCM tag at non-8/16-bit widths is OTHER_WAV, not PCM_WAV" {

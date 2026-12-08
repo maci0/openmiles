@@ -7,8 +7,10 @@
 //! fields into the caller's scratch buffer (after the struct) as the SDK does.
 
 const std = @import("std");
-const root = @import("../root.zig");
-const log = root.log;
+// Leaf import, not the root hub: this file needs nothing from root's shared
+// state, and root imports it — taking `log` from utils/logger.zig directly
+// keeps the edge one-way (the limits.zig/speaker.zig pattern in root.zig).
+const log = @import("../utils/logger.zig").log;
 
 /// Step-type enum (values as the SDK's mss.h defines them); the on-wire char is value + '0'.
 pub const StepType = enum(i32) {

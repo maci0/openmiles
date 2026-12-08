@@ -218,6 +218,15 @@ pub fn writeLength(path: []const u8, len: usize) usize {
     return @min(want, len);
 }
 
+/// The error an installed `open` fault names for `path`, or null when the
+/// schedule lets the open proceed. One spelling for every verb that opens,
+/// so a schedule cannot fail one route to a file and pass another.
+fn checkOpenFault(path: []const u8) ?anyerror {
+    const f = fault orelse return null;
+    const hook = f.open orelse return null;
+    return hook(path);
+}
+
 /// Write `bytes` to `file` in full, or to the length an installed schedule
 /// names for `path`. `file` must be positioned at the write offset. Returns
 /// the number of bytes stored, so the caller can tell a short write from a
@@ -345,6 +354,9 @@ fn createRegularOverwrite(io: std.Io, path: []const u8, first_err: anyerror) !st
     // (ENOENT) after the create had already reported PathAlreadyExists.
     // Clean it up only on the error paths after its creation; a successful
     // rename moves it onto `path`, so the flag disarms the cleanup.
+    // Rename the empty neighbour over `path` (replacing the name itself,
+    // never following it): the exclusive create above proved the name is
+    // a regular file or absent, so no link target can be redirected onto.
     var renamed = false;
     errdefer if (!renamed) {
         std.Io.Dir.cwd().deleteFile(io, tmp) catch |del_err| {

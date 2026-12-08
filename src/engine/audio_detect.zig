@@ -4,7 +4,12 @@
 //! api/ modules through the openmiles facade so no api file imports another.
 
 const std = @import("std");
-const root = @import("../root.zig");
+// Leaf imports, not the root hub: this file needs only the scan bound, the
+// AILSOUNDINFO layout and the file-load ceiling — all utils leaves — so it
+// does not pull root's mutable shared state (or root's import of this file)
+// into a pure byte-sniffing module. The api/ modules still reach it through
+// the openmiles facade.
+const soundinfo = @import("../utils/soundinfo.zig");
 const limits = @import("../utils/limits.zig");
 const mp3 = @import("mp3.zig");
 const audio_encoding = @import("audio_encoding.zig");
@@ -135,7 +140,7 @@ fn detectMpeg(in: []const u8) ?FileType {
         const skip = mp3.id3v2TotalLen(s.ptr);
         if (skip > 0 and @as(usize, @intCast(skip)) < s.len) s = s[@intCast(skip)..] else return null;
     }
-    const lim = @min(s.len, root.max_file_header_size); // AIL_MAX_FILE_HEADER_SIZE (4096 pre-7.0, else 8192)
+    const lim = @min(s.len, soundinfo.max_file_header_size); // AIL_MAX_FILE_HEADER_SIZE (4096 pre-7.0, else 8192)
     var ftype: FileType = .unknown;
     var p: usize = 0;
     while (p + 4 <= lim) {
@@ -165,7 +170,7 @@ fn detectMpeg(in: []const u8) ?FileType {
 pub fn detectFileType(data: *anyopaque, len: u32) i32 {
     if (len < 8) return @backingInt(FileType.unknown); // AILFILETYPE_UNKNOWN (SDK: data==0 || size<8)
     const buf = @as([*]const u8, @ptrCast(@alignCast(data)))[0..@intCast(len)];
-    const AILSOUNDINFO = root.AILSOUNDINFO;
+    const AILSOUNDINFO = soundinfo.AILSOUNDINFO;
 
     // 1. WAV: classify via the robust AIL_WAV_info parser (needs a data chunk).
     var si: AILSOUNDINFO = .{};
@@ -248,7 +253,7 @@ pub fn wavInfoBounded(raw: [*]const u8, max_len: usize, info: *anyopaque) i32 {
     if (max_len < 12) return 0;
     if (raw[0] != 'R' or raw[1] != 'I' or raw[2] != 'F' or raw[3] != 'F') return 0;
     if (raw[8] != 'W' or raw[9] != 'A' or raw[10] != 'V' or raw[11] != 'E') return 0;
-    const out: *root.AILSOUNDINFO = @ptrCast(@alignCast(info));
+    const out: *soundinfo.AILSOUNDINFO = @ptrCast(@alignCast(info));
     // Use the RIFF chunk size to determine the file end boundary, clamped to the
     // known buffer length so a lying RIFF size cannot read past the allocation.
     // The add saturates: riff_body is a file-controlled u32, and on the 32-bit
@@ -325,14 +330,14 @@ pub fn wavInfoBounded(raw: [*]const u8, max_len: usize, info: *anyopaque) i32 {
     out.channels = num_channels;
     out.block_size = block_align;
     out.initial_ptr = data_ptr;
-    if (@hasField(root.AILSOUNDINFO, "channel_mask")) out.channel_mask = ~@as(u32, 0);
+    if (@hasField(soundinfo.AILSOUNDINFO, "channel_mask")) out.channel_mask = ~@as(u32, 0);
     if (audio_format == 0xFFFE) {
         // WAVEFORMATEXTENSIBLE: the SDK only accepts a 16-bit PCM subformat whose
         // block alignment is channels*2, reports it as plain WAVE_FORMAT_PCM, and
         // carries the file's dwChannelMask. Anything else is rejected (return 0).
         if (ext_cbsize < 22 or !ext_subformat_pcm or block_align != num_channels *| 2) return 0;
         out.format = 1; // WAVE_FORMAT_PCM
-        if (@hasField(root.AILSOUNDINFO, "channel_mask")) out.channel_mask = ext_channel_mask;
+        if (@hasField(soundinfo.AILSOUNDINFO, "channel_mask")) out.channel_mask = ext_channel_mask;
     }
     if (audio_format == 0x0011 and bits_per_sample == 4) {
         // IMA ADPCM: use the fact chunk's sample count if present, else derive
