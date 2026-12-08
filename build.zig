@@ -103,10 +103,13 @@ fn runningZigVersion(b: *std.Build) []const u8 {
 /// than failing the configure step over a read limit.
 const max_test_scan_bytes: usize = 16 * 1024 * 1024;
 
-/// True when a `test "name"` in the sources under src/ contains `filter`. The
-/// same shape the test runner matches, read from the sources rather than from
-/// the compiled test list, so a rejected filter never costs a build.
-fn anyTestNameContains(b: *std.Build, filter: []const u8) bool {
+/// The number of `test "name"` declarations under src/ whose name contains
+/// `filter`, and whether the one named `want` (may be null) is among them.
+/// The scan walks the whole tree instead of stopping at the first hit,
+/// because whether the filter names only `want` is a question about every
+/// name it matches. Same shape the runner matches, read from sources
+/// rather than the compiled list, so a rejected filter never costs a build.
+fn testNameMatch(b: *std.Build, filter: []const u8, want: ?[]const u8) struct { count: usize, want_matched: bool } {
     const io = b.graph.io;
     // Same package-root rule as zonField: under a consumer the cwd is the
     // consumer's root, and a walk of its src/ would answer the filter
@@ -115,20 +118,22 @@ fn anyTestNameContains(b: *std.Build, filter: []const u8) bool {
     b.dependOnDirectoryContents(b.path("src"));
     var sub: []const u8 = "src";
     if (b.root.sub_path.len != 0) {
-        sub = std.fs.path.join(b.allocator, &.{ b.root.sub_path, "src" }) catch return false;
+        sub = std.fs.path.join(b.allocator, &.{ b.root.sub_path, "src" }) catch return .{ .count = 0, .want_matched = false };
     }
     defer if (sub.ptr != "src".ptr) b.allocator.free(sub);
-    var dir = b.root.root_dir.handle.openDir(io, sub, .{ .iterate = true }) catch return false;
+    var dir = b.root.root_dir.handle.openDir(io, sub, .{ .iterate = true }) catch return .{ .count = 0, .want_matched = false };
     defer dir.close(io);
     var walker = dir.walk(b.allocator) catch |err| {
         std.debug.print("error: cannot walk src/ to check -Dtest-filter: {t}\n", .{err});
-        return false;
+        return .{ .count = 0, .want_matched = false };
     };
     defer walker.deinit();
     var unreadable = false;
+    var count: usize = 0;
+    var want_matched = false;
     while (walker.next(io) catch |err| {
         std.debug.print("error: cannot walk src/ to check -Dtest-filter: {t}\n", .{err});
-        return false;
+        return .{ .count = 0, .want_matched = false };
     }) |entry| {
         if (entry.kind != .file or !std.mem.endsWith(u8, entry.basename, ".zig")) continue;
         // Read through the entry's own directory handle: entry.path is
@@ -144,28 +149,35 @@ fn anyTestNameContains(b: *std.Build, filter: []const u8) bool {
             }
         };
         defer b.allocator.free(src);
-        if (sourceHasTestName(src, filter)) return true;
+        countTestNames(src, filter, want, &count, &want_matched);
     }
     if (unreadable) {
         std.debug.print("error: -Dtest-filter scan left a source unread: refusing to report no match over an incomplete scan\n", .{});
         std.process.exit(2);
     }
-    return false;
+    return .{ .count = count, .want_matched = want_matched };
 }
 
-/// Match `test "name"` declarations in Zig source. Only the literal form is
-/// read, which is the only one the tree uses; a name built at comptime from
-/// pieces is invisible here, and a filter naming it is reported as unmatched.
-fn sourceHasTestName(src: []const u8, filter: []const u8) bool {
+/// Count the `test "name"` declarations in one source whose name contains
+/// `filter`, noting whether the one named `want` is among them. Only the
+/// literal form is read, which is the only one the tree uses; a name built
+/// at comptime from pieces is invisible here, and a filter naming it is
+/// reported as unmatched.
+fn countTestNames(src: []const u8, filter: []const u8, want: ?[]const u8, count: *usize, want_matched: *bool) void {
     const decl = "test \"";
     var pos: usize = 0;
     while (std.mem.indexOfPos(u8, src, pos, decl)) |at| {
         const start = at + decl.len;
-        const end = std.mem.indexOfScalarPos(u8, src, start, '"') orelse return false;
-        if (std.mem.indexOf(u8, src[start..end], filter) != null) return true;
+        const end = std.mem.indexOfScalarPos(u8, src, start, '"') orelse return;
+        const name = src[start..end];
+        if (std.mem.indexOf(u8, name, filter) != null) {
+            count.* += 1;
+            if (want) |w| {
+                if (std.mem.eql(u8, name, w)) want_matched.* = true;
+            }
+        }
         pos = end + 1;
     }
-    return false;
 }
 
 const OpenmilesModule = struct {
@@ -519,7 +531,11 @@ pub fn build(b: *std.Build) void {
             std.debug.print("       run without -Dtest-filter to run the whole suite\n", .{});
             std.process.exit(2);
         }
-        if (!anyTestNameContains(b, f)) {
+        // One scan answers both filter questions: no match at all, and
+        // whether the filter names only the shipped-mode wall-clock test.
+        const swap_test = "a swap whose bank is still rendering returns instead of waiting forever";
+        const match = testNameMatch(b, f, swap_test);
+        if (match.count == 0) {
             std.debug.print("error: no test name in src/ contains '{s}'\n", .{f});
             std.debug.print("       run without -Dtest-filter to run the whole suite\n", .{});
             std.process.exit(2);
@@ -530,7 +546,13 @@ pub fn build(b: *std.Build) void {
         // with nothing run: refuse here, on the raw zig path every caller
         // shares, and name the shipped route. An unfiltered run leaves it
         // out and prints the skip note (scripts/print_test_skips.sh).
-        if (std.mem.indexOf(u8, f, "a swap whose bank") != null and build_optimize != .fast) {
+        // Refuse when this filter's only match is that test: a substring
+        // shorter than the old needle ("swap whose bank", "waiting
+        // forever") names it alone just as surely, while a broad filter
+        // ("bank") also runs real tests and keeps its skip note; the
+        // superstring spelling (the whole name plus more) matches it
+        // alone too, unless it also contains another declared name.
+        if (match.want_matched and match.count == 1 and build_optimize != .fast) {
             std.debug.print("error: 'a swap whose bank...' asserts its wall-clock bound only in the shipped ReleaseFast mode and skips in {s}; run: zig build test -Doptimize=ReleaseFast -Dtest-filter=\"{s}\"\n", .{ @tagName(build_optimize), f });
             std.process.exit(2);
         }

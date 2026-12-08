@@ -115,13 +115,14 @@ build: check-toolchain
 # One test asserts a wall-clock bound that only holds in the shipped
 # ReleaseFast mode (src/engine/midi.zig, "a swap whose bank ..."), and
 # skips in every other mode. Asked for by name through the single-test
-# loop it must not pass with nothing run, so the Debug (`test`) and
-# sanitizer recipes refuse that filter outright and name the shipped
-# route; the unfiltered run leaves it out and the skip note above says
-# so (the shipped recipe below drops that note, since there the test
-# runs). The guard cannot live in build.zig: a plain `zig build test` is
-# how CI runs the gate, and refusing an unfiltered Debug run over one
-# test's mode would break it.
+# loop it must not pass with nothing run, so build.zig refuses a filter
+# whose only match is that test (any substring naming it alone, not
+# only ones containing "a swap whose bank") and names the shipped
+# route; the Debug (`test`) and sanitizer recipes keep the identical
+# refusal for the full needle so `make test` names `make test-shipped`
+# rather than a raw zig line. The unfiltered run leaves it out and the
+# skip note above says so (the shipped recipe below drops that note,
+# since there the test runs).
 #
 # The summary's skipped count names none of the tests behind it, so the
 # unfiltered run names every conditional skip that fires in this

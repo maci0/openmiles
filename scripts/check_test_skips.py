@@ -142,7 +142,44 @@ def reloc_arch_problems(notes: str) -> list[str]:
 # fails here: its `|| true` masks a failing probe, so a green shipped
 # run would state no skips at all.
 SHIPPED_ONLY_TEST = "a swap whose bank"
+SHIPPED_ONLY_FULL = "a swap whose bank is still rendering returns instead of waiting forever"
+# A filter shorter than SHIPPED_ONLY_TEST still names only this test
+# ("swap whose bank", "waiting forever"); the single-test refusal must
+# match those too, not only filters containing the needle.
+SHIPPED_ONLY_SUBSTRINGS = ("swap whose bank", "waiting forever")
 SHIPPED_WORKFLOWS = (ROOT / ".github/workflows/release.yml",)
+
+
+def shipped_filter_problems() -> list[str]:
+    """MODE problems when the Debug refusal only covers the long needle."""
+    problems: list[str] = []
+    try:
+        build = (ROOT / "build.zig").read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return [f"MODE     cannot read build.zig: {exc}"]
+    # The refusal keys on the match count, so a substring of the test
+    # name naming it alone is refused however short the filter is.
+    if "testNameMatch" not in build or "match.count == 1" not in build:
+        problems.append(
+            "MODE     build.zig refuses the ReleaseFast-only test by needle "
+            "substring, so a shorter filter naming only it ('swap whose "
+            "bank', 'waiting forever') passes in Debug with only a skip; "
+            "key the refusal on the filter's match count instead"
+        )
+    # The Makefile early refusal is only a nicer message for the full
+    # needle; build.zig carries every other spelling.
+    try:
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        problems.append(f"MODE     cannot read Makefile: {exc}")
+        return problems
+    if f'*"{SHIPPED_ONLY_TEST}"*' not in makefile:
+        problems.append(
+            f"MODE     Makefile lost its '{SHIPPED_ONLY_TEST}...' early "
+            "refusal; build.zig still refuses, but `make test` would name "
+            "a raw zig line instead of the shipped route"
+        )
+    return problems
 
 
 def shipped_mode_problems() -> list[str]:
@@ -287,6 +324,7 @@ def main(argv: list[str] | None = None) -> int:
         problems += stale_problems(notes, declared)
         problems += reloc_arch_problems(notes)
         problems += shipped_mode_problems()
+        problems += shipped_filter_problems()
 
     for problem in problems:
         print(problem)
