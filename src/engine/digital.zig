@@ -8,6 +8,33 @@ const fs_compat = root.fs_compat;
 const io = root.io;
 
 const deg2rad = root.deg2rad;
+/// Finite-degree -> radian saturation for a cone angle. Any angle past
+/// ~3.4e38 degrees is already >= 180 degrees many times over at every
+/// miniaudio comparison, so saturating at 1.0e6 degrees (far beyond the
+/// 360-degree full cone) preserves the audible cone while keeping
+/// `deg * deg2rad` finite: 3.4e38 * pi/180 overflows f32 to +Inf, which
+/// ma_sound_set_cone then stores and whose cos() compares false in the
+/// spatializer (full-volume cone for a huge input, a 0-degree cone for
+/// the symmetric negative). Non-finite input is the caller's keep-previous
+/// case and never reaches here; the finite guard is belt-and-braces.
+pub fn coneRadFromDeg(deg: f32) f32 {
+    if (!std.math.isFinite(deg)) return 360.0 * deg2rad;
+    return std.math.clamp(deg, -1.0e6, 1.0e6) * deg2rad;
+}
+/// Saturate an already-radians cone angle the same way, for Sample3D's
+/// radian-native fields: no degree round-trip (rad/deg2rad overflows f32
+/// for a huge stored rad and would fall into the guard above).
+pub fn satConeRad(rad: f32) f32 {
+    if (!std.math.isFinite(rad)) return 360.0 * deg2rad;
+    return std.math.clamp(rad, -1.0e6 * deg2rad, 1.0e6 * deg2rad);
+}
+/// Inverse of coneRadFromDeg for the 3D getter: finite by construction
+/// (2*pi rad -> 360 deg), but a stored radian value is external state, so
+/// saturate it the same way rather than handing back Inf/NaN degrees.
+pub fn coneDegFromRad(rad: f32) f32 {
+    if (!std.math.isFinite(rad)) return 360.0;
+    return std.math.clamp(rad / deg2rad, -1.0e6, 1.0e6);
+}
 const audio_detect = @import("audio_detect.zig");
 const audio_encoding = @import("audio_encoding.zig");
 const buildWavFromPcm = audio_encoding.buildWavFromPcm;
@@ -1560,7 +1587,7 @@ pub const Sample = struct {
         ma.ma_sound_set_position(&self.sound, self.s3d_pos[0], self.s3d_pos[1], -self.s3d_pos[2]);
         ma.ma_sound_set_velocity(&self.sound, self.s3d_vel[0], self.s3d_vel[1], -self.s3d_vel[2]);
         ma.ma_sound_set_direction(&self.sound, self.s3d_face[0], self.s3d_face[1], -self.s3d_face[2]);
-        ma.ma_sound_set_cone(&self.sound, self.s3d_cone_inner_deg * deg2rad, self.s3d_cone_outer_deg * deg2rad, root.clampUnit(self.s3d_cone_outer_vol));
+        ma.ma_sound_set_cone(&self.sound, coneRadFromDeg(self.s3d_cone_inner_deg), coneRadFromDeg(self.s3d_cone_outer_deg), root.clampUnit(self.s3d_cone_outer_vol));
         ma.ma_sound_set_spatialization_enabled(&self.sound, if (self.is_3D != 0) ma.MA_TRUE else ma.MA_FALSE);
     }
 
@@ -2353,7 +2380,10 @@ pub const Sample = struct {
     /// afterwards so the getter still reads what the app wrote.
     pub fn setReverbLevels(self: *Sample, dry_level: f32, wet_level: f32) void {
         self.reverb_dry_level = dry_level;
-        self.setReverb(self.reverb_room_type, std.math.clamp(wet_level, 0.0, 1.0), if (self.reverb_reflect_time > 0) self.reverb_reflect_time else default_reverb_reflect_time);
+        // NaN wet is 0, not clamp()'s upper bound (full wet): a NaN level
+        // would otherwise come out at maximum wet send. The stored field
+        // keeps the verbatim value for the getter, as before.
+        self.setReverb(self.reverb_room_type, root.clampUnitOr(wet_level, 0.0), if (self.reverb_reflect_time > 0) self.reverb_reflect_time else default_reverb_reflect_time);
         self.reverb_level = wet_level; // verbatim for the getter (engine used the clamped value)
     }
 
@@ -2379,9 +2409,12 @@ pub const Sample = struct {
         const max_delay: u64 = @as(u64, sample_rate);
         const delay_frames: u32 = @intCast(@max(@as(u64, 1), @min(satU64(@floatCast(reflect_time * @as(f32, @floatFromInt(sample_rate)))), max_delay)));
         // Map room_type to decay: higher room_type = longer decay tail.
-        // Clamp below too: a negative decay inverts the feedback phase
-        // (clamp() also bounds NaN to 0.95 instead of passing it through).
-        const decay: f32 = std.math.clamp(room_type * 0.15, 0.0, 0.95);
+        // Clamp below too: a negative decay inverts the feedback phase.
+        // NaN decay is 0 (dry-ish echo), never the clamp's upper bound:
+        // std.math.clamp maps NaN to hi (0.95), so a NaN room_type would
+        // otherwise build the longest possible feedback tail. +Inf still
+        // clamps to 0.95, -Inf to 0.
+        const decay: f32 = if (std.math.isNan(room_type)) 0.0 else std.math.clamp(room_type * 0.15, 0.0, 0.95);
 
         // miniaudio's delay node takes its delay at creation and has no runtime
         // setter, so a node that already exists cannot absorb a new
@@ -2394,7 +2427,9 @@ pub const Sample = struct {
         // The stored level is unclamped so the getter reports what was set, but
         // the node gain is a unity-scaled mix: a level above 1 (or an Inf) would
         // make the wet path louder than the dry one it is mixed against.
-        const wet: f32 = std.math.clamp(level, 0.0, 1.0);
+        // NaN wet is 0 (no wet send), never clamp()'s upper bound of 1.
+        const wet: f32 = root.clampUnitOr(level, 0.0);
+        const dry: f32 = root.clampUnitOr(self.reverb_dry_level, 1.0);
         const rebuild_delay = self.reverb_node != null and self.reverb_delay_frames != delay_frames;
         if (rebuild_delay) {
             self.removeReverb();
@@ -2406,7 +2441,7 @@ pub const Sample = struct {
             if (self.reverb_node != null) {
                 const surviving = self.reverb_node.?;
                 ma.ma_delay_node_set_wet(surviving, wet);
-                ma.ma_delay_node_set_dry(surviving, std.math.clamp(self.reverb_dry_level, 0.0, 1.0));
+                ma.ma_delay_node_set_dry(surviving, dry);
                 ma.ma_delay_node_set_decay(surviving, decay);
                 return;
             }
@@ -2417,7 +2452,7 @@ pub const Sample = struct {
             // Drive the node dry from the independently-stored dry level (set via
             // AIL_set_sample_reverb_levels; SDK default 1.0) so that control
             // actually reaches the audio, instead of a fixed wet-derived value.
-            ma.ma_delay_node_set_dry(node, std.math.clamp(self.reverb_dry_level, 0.0, 1.0));
+            ma.ma_delay_node_set_dry(node, dry);
             ma.ma_delay_node_set_decay(node, decay);
         } else {
             const node = self.driver.allocator.create(ma.ma_delay_node) catch |err| {
@@ -2453,7 +2488,7 @@ pub const Sample = struct {
                 return;
             }
             ma.ma_delay_node_set_wet(node, wet);
-            ma.ma_delay_node_set_dry(node, std.math.clamp(self.reverb_dry_level, 0.0, 1.0));
+            ma.ma_delay_node_set_dry(node, dry);
             self.reverb_node = node;
             self.reverb_delay_frames = delay_frames;
         }
@@ -2937,7 +2972,7 @@ pub const Sample3D = struct {
 
     pub fn applyCone(self: *Sample3D) void {
         if (self.is_initialized) {
-            ma.ma_sound_set_cone(&self.sound, self.cone_inner_rad, self.cone_outer_rad, self.cone_outer_volume);
+            ma.ma_sound_set_cone(&self.sound, satConeRad(self.cone_inner_rad), satConeRad(self.cone_outer_rad), self.cone_outer_volume);
         }
     }
 

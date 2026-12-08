@@ -2987,6 +2987,77 @@ test "Sample setReverb and getReverb roundtrip" {
     try testing.expectEqual(@as(f32, 0.3), rev.reflect_time);
 }
 
+test "Sample setReverb NaN room type builds no feedback tail" {
+    // std.math.clamp maps NaN to its upper bound, so a NaN room_type used to
+    // become decay 0.95 (the longest tail) instead of no tail. The stored
+    // fields still round-trip verbatim; only the node decay changes.
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+
+    const sample = try openmiles.Sample.init(driver);
+    defer sample.deinit();
+
+    const wav = try zeroWav(allocator);
+    defer allocator.free(wav);
+    try sample.loadFromMemory(wav, true);
+    sample.setReverb(std.math.nan(f32), 0.7, 0.3);
+    try testing.expect(sample.reverb_node != null);
+    try testing.expectEqual(@as(f32, 0.0), openmiles.ma.ma_delay_node_get_decay(sample.reverb_node.?));
+}
+
+test "huge finite cone angles saturate instead of overflowing to Inf" {
+    // 3.4e38 deg * pi/180 overflows f32 to +Inf; the spatializer's cos(Inf)
+    // compares false everywhere (full volume for +huge, 0-degree cone for
+    // -huge). Saturation keeps both finite and audible-equivalent.
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const s = try openmiles.Sample3D.init(drv);
+    defer s.deinit();
+    const wav = try zeroWav(testing.allocator);
+    defer testing.allocator.free(wav);
+    try s.loadFromMemory(wav, true);
+
+    api_3d.AIL_set_3D_sample_cone(@ptrCast(s), std.math.floatMax(f32), -std.math.floatMax(f32), 127);
+    try testing.expect(std.math.isFinite(s.cone_inner_rad));
+    try testing.expect(std.math.isFinite(s.cone_outer_rad));
+    var inner: f32 = 0;
+    var outer: f32 = 0;
+    var gain: i32 = 0;
+    api_3d.AIL_3D_sample_cone(@ptrCast(s), &inner, &outer, &gain);
+    try testing.expect(std.math.isFinite(inner));
+    try testing.expect(std.math.isFinite(outer));
+    try testing.expect(inner > 0);
+    try testing.expect(outer < 0);
+
+    // The v7 degree-native twin gets the same saturation at the ma boundary.
+    const s2 = try openmiles.Sample.init(drv);
+    defer s2.deinit();
+    api_v7.AIL_set_sample_3D_cone(s2, std.math.floatMax(f32), 90.0, 1.0);
+    try testing.expect(std.math.isFinite(openmiles.coneRadFromDeg(s2.s3d_cone_inner_deg)));
+}
+
+test "DLS filter preference keeps the previous value on non-finite input" {
+    const driver = try openmiles.MidiDriver.init(testing.allocator);
+    defer driver.deinit();
+
+    var cutoff: f32 = 0.5;
+    api_dls.AIL_set_filter_DLS_preference(driver, "cutoff", @ptrCast(&cutoff));
+    var back: f32 = 0;
+    api_dls.AIL_filter_DLS_attribute(driver, "cutoff", @ptrCast(&back));
+    try testing.expectEqual(@as(f32, 0.5), back);
+
+    var nan_val: f32 = std.math.nan(f32);
+    api_dls.AIL_set_filter_DLS_preference(driver, "cutoff", @ptrCast(&nan_val));
+    var inf_val: f32 = std.math.inf(f32);
+    api_dls.AIL_set_filter_DLS_preference(driver, "compression", @ptrCast(&inf_val));
+    api_dls.AIL_filter_DLS_attribute(driver, "cutoff", @ptrCast(&back));
+    try testing.expectEqual(@as(f32, 0.5), back);
+    var comp: f32 = -1;
+    api_dls.AIL_filter_DLS_attribute(driver, "compression", @ptrCast(&comp));
+    try testing.expectEqual(@as(f32, 0.0), comp);
+}
+
 test "re-initing a reverbed sample clears the reflection time" {
     // AIL_init_sample on a recycled handle clears the dry/wet/room-type state;
     // the reflection time is the delay the dropped node was built with, and

@@ -78,10 +78,13 @@ pub fn AIL_DLS_unload_file(driver_opt: ?*MidiDriver, bank: *anyopaque) callconv(
 fn setDlsFilterPref(driver: *MidiDriver, name: [*:0]const u8, val: *anyopaque) void {
     const name_slice = std.mem.span(name);
     const v: *const f32 = @ptrCast(@alignCast(val));
+    // A non-finite preference has no filter meaning and would hand back
+    // verbatim forever; keep the current value per axis, as the cone and
+    // distance setters do. Finite out-of-range values still store verbatim.
     if (std.ascii.eqlIgnoreCase(name_slice, "cutoff")) {
-        driver.dls_filter_pref_cutoff = v.*;
+        if (std.math.isFinite(v.*)) driver.dls_filter_pref_cutoff = v.*;
     } else if (std.ascii.eqlIgnoreCase(name_slice, "compression")) {
-        driver.dls_filter_pref_compression = v.*;
+        if (std.math.isFinite(v.*)) driver.dls_filter_pref_compression = v.*;
     }
 }
 pub fn AIL_set_filter_DLS_preference(driver_opt: ?*MidiDriver, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {

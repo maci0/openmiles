@@ -268,14 +268,12 @@ pub fn AIL_set_3D_sample_loop_block(s: ?*anyopaque, loop_start: i32, loop_end: i
 pub fn AIL_set_3D_sample_cone(s: ?*anyopaque, inner_angle: f32, outer_angle: f32, outer_volume: i32) callconv(.winapi) void {
     const p = s orelse return;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    // A non-finite angle keeps the stored (omnidirectional) cone: the
-    // arithmetic below would store NaN/Inf, applyCone would hand it to the
-    // spatializer (whose `angle < 2*pi` cutoff test a NaN fails and an Inf
-    // passes as "no attenuation" by luck), and the getter would hand it back
-    // to the app. Same fail-safe the v7 cone setter and the volume entry
-    // points use (isFinite, not just isNan).
-    if (std.math.isFinite(inner_angle)) sample.cone_inner_rad = inner_angle * openmiles.deg2rad;
-    if (std.math.isFinite(outer_angle)) sample.cone_outer_rad = outer_angle * openmiles.deg2rad;
+    // A non-finite angle keeps the stored (omnidirectional) cone. A finite
+    // but huge angle saturates in applyCone (helpers in engine/digital.zig):
+    // storing deg*deg2rad verbatim here would overflow f32 to +Inf for
+    // deg > ~1.9e40 and poison the getter the same way.
+    if (std.math.isFinite(inner_angle)) sample.cone_inner_rad = openmiles.satConeRad(inner_angle * openmiles.deg2rad);
+    if (std.math.isFinite(outer_angle)) sample.cone_outer_rad = openmiles.satConeRad(outer_angle * openmiles.deg2rad);
     const clamped: f32 = @floatFromInt(@min(@max(outer_volume, 0), 127));
     sample.cone_outer_volume = clamped / 127.0;
     sample.applyCone();
@@ -284,8 +282,8 @@ pub fn AIL_set_3D_sample_cone(s: ?*anyopaque, inner_angle: f32, outer_angle: f32
 pub fn AIL_3D_sample_cone(s: ?*anyopaque, inner_angle: ?*f32, outer_angle: ?*f32, outer_volume: ?*i32) callconv(.winapi) void {
     const p = s orelse return;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    if (inner_angle) |a| a.* = sample.cone_inner_rad / openmiles.deg2rad;
-    if (outer_angle) |a| a.* = sample.cone_outer_rad / openmiles.deg2rad;
+    if (inner_angle) |a| a.* = openmiles.coneDegFromRad(sample.cone_inner_rad);
+    if (outer_angle) |a| a.* = openmiles.coneDegFromRad(sample.cone_outer_rad);
     if (outer_volume) |a| a.* = openmiles.satI32(sample.cone_outer_volume * 127.0 + 0.5);
 }
 pub fn AIL_set_3D_sample_effects_level(s: ?*anyopaque, effects_level: f32) callconv(.winapi) void {
@@ -381,11 +379,11 @@ pub fn AIL_set_3D_sample_preference(s: ?*anyopaque, name: [*:0]const u8, val: *a
         sample.setMinMaxDistance(sample.min_distance, v.*);
     } else if (std.mem.eql(u8, n, "Cone inner angle")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
-        if (std.math.isFinite(v.*)) sample.cone_inner_rad = v.* * openmiles.deg2rad;
+        if (std.math.isFinite(v.*)) sample.cone_inner_rad = openmiles.satConeRad(v.* * openmiles.deg2rad);
         sample.applyCone();
     } else if (std.mem.eql(u8, n, "Cone outer angle")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
-        if (std.math.isFinite(v.*)) sample.cone_outer_rad = v.* * openmiles.deg2rad;
+        if (std.math.isFinite(v.*)) sample.cone_outer_rad = openmiles.satConeRad(v.* * openmiles.deg2rad);
         sample.applyCone();
     } else if (std.mem.eql(u8, n, "Cone outer volume")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
@@ -441,10 +439,10 @@ pub fn AIL_3D_sample_attribute(s: ?*anyopaque, name: [*:0]const u8, val: *anyopa
         v.* = if (sample.is_initialized) openmiles.ma.ma_sound_get_max_distance(&sample.sound) else sample.max_distance;
     } else if (std.mem.eql(u8, n, "Cone inner angle")) {
         const v: *f32 = @ptrCast(@alignCast(val));
-        v.* = sample.cone_inner_rad / openmiles.deg2rad;
+        v.* = openmiles.coneDegFromRad(sample.cone_inner_rad);
     } else if (std.mem.eql(u8, n, "Cone outer angle")) {
         const v: *f32 = @ptrCast(@alignCast(val));
-        v.* = sample.cone_outer_rad / openmiles.deg2rad;
+        v.* = openmiles.coneDegFromRad(sample.cone_outer_rad);
     } else if (std.mem.eql(u8, n, "Cone outer volume")) {
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = sample.cone_outer_volume;

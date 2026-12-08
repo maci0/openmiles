@@ -123,7 +123,7 @@ pub fn AIL_set_sample_3D_cone(obj: ?*Sample, inner_angle: f32, outer_angle: f32,
     s.s3d_cone_inner_deg = ia;
     s.s3d_cone_outer_deg = oa;
     s.s3d_cone_outer_vol = ov;
-    if (s.is_initialized) ma.ma_sound_set_cone(&s.sound, ia * openmiles.deg2rad, oa * openmiles.deg2rad, openmiles.clampUnit(ov));
+    if (s.is_initialized) ma.ma_sound_set_cone(&s.sound, openmiles.coneRadFromDeg(ia), openmiles.coneRadFromDeg(oa), openmiles.clampUnit(ov));
 }
 pub fn AIL_set_sample_3D_distances(obj: ?*Sample, max_dist: f32, min_dist: f32, auto_3D_wet_atten: i32) callconv(.winapi) void {
     const s = obj orelse return;
