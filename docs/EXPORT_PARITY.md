@@ -16,13 +16,13 @@ version. The sweep writes the report to stdout and everything about the run to
 stderr, so piping stdout into a reader still yields a well-formed table.
 
 Reference DLLs are not committed (`references/` is gitignored). The canonical
-per-version set the sweep uses is the `REF` map in
+per-version set the sweep uses is the `REF_ENTRIES` list in
 `scripts/check_all_versions.sh`: 3.6a, 4.0g, 5.0b, 6.1d, 6.5h, 7.0k, 8.0e,
 9.1d. Other point releases appear in the historical notes below, where a
 different DLL was diffed against. A DLL circulating as `4.0h-mss32.dll` is
 byte-identical to 5.0h (its version resource says `5.0h`), so it is not a
-4.0 reference; 4.0g is. 4.0d and 4.0e match it; 4.0b differs only in lacking
-`AIL_stream_ms_position` and `AIL_set_stream_ms_position`.
+4.0 reference; 4.0g is. 4.0d and 4.0e export the same as 4.0g; 4.0b
+differs only in lacking `AIL_stream_ms_position` and `AIL_set_stream_ms_position`.
 
 ## Status
 
@@ -49,8 +49,8 @@ export targets. (No .DEF file needed — Zig emits the bare name for cdecl.)
 
 These rows record past sweeps against the mainline DLLs named below. They
 are not the shipped sweep: `scripts/check_all_versions.sh` diffs the swept
-builds (`3`, `4`, `5`, `6.1`, `6.5`, `7`, `8`, `9`) against its own `REF`
-map (5.0b, 6.1d, 6.5h, 7.0k, 8.0e, 9.1d, …; see Tooling above) and reports
+builds (`3`, `4`, `5`, `6.1`, `6.5`, `7`, `8`, `9`) against its own `REF_ENTRIES`
+list (5.0b, 6.1d, 6.5h, 7.0k, 8.0e, 9.1d, …; see Tooling above) and reports
 0 missing / 0 decoration mismatch for each. The live verdict is that
 script's output, not this table — in particular the v6 row (a 6.0 mainline
 binary) and the 5.0m/5.0r row name references the shipped sweep does not use.
@@ -181,7 +181,7 @@ range exports the symbol) and re-verified in that run: **all of v4-v9 stayed
 byte-exact (0 missing, 0 mismatch)**. That run dropped EXTRA sharply (v7
 148→46, v8 243→128, v9 280→159); those figures describe the run, not the
 current table — the live EXTRA count comes from `scripts/check_all_versions.sh`
-against its `REF` references.
+against its `REF_ENTRIES` references.
 
 **Remaining EXTRA is sub-version variance:**
 

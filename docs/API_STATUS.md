@@ -16,8 +16,8 @@ there, via `make harnesses`; see `CONTRIBUTING.md`.) The status
 below describes *behaviour* — whether a function does real work, has known
 limitations, or is a compatibility stub.
 
-**A listed function is not necessarily callable.** 36 of the names below
-are never exported: 32 appear in no Miles export table and 4 are later-5.0
+**A listed function is not necessarily callable.** 36 names are never
+exported: 32 appear in no Miles export table and 4 are later-5.0
 exports that 5.0b, the v5 reference, lacks (see `docs/EXPORT_PARITY.md`).
 `never_export` in `src/main.zig` suppresses them from every emitted export table (`AIL_open_midi_driver`, `AIL_close_midi_driver`,
 `AIL_pause_sample`, `AIL_pause_sequence`, `AIL_set_timer_user_data`,

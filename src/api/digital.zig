@@ -1002,8 +1002,8 @@ pub fn AIL_set_error(msg: ?[*:0]const u8) callconv(.winapi) void {
     };
     openmiles.setLastError(std.mem.span(m));
 }
-// AIL_debug_printf and AIL_sprintf are implemented in C (src/bindings/c_impl.c)
-// to avoid Zig stage2_llvm miscompilation of C varargs on Windows.
+// AIL_debug_printf, AIL_sprintf and AIL_mem_printf are C (src/bindings/c_impl.c):
+// Zig's LLVM backend refuses C varargs (std.lang.VaList) on x86_64-windows.
 
 pub fn AIL_WAV_info(data: *anyopaque, info: *anyopaque) callconv(.winapi) i32 {
     // Size-less SDK ABI: the caller passes a bare pointer and guarantees the
