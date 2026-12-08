@@ -376,9 +376,10 @@ The output DLL is at `zig-out/bin/mss32.dll`.
 ## Versioning and compatibility
 
 `0.1.0` is the first tagged release. While the version is `0.x`, SemVer
-promises nothing: a minor bump may carry a behavioural change, so pin by the
-`-Dmss-version` you build and check the changelog section for the tag you
-upgrade to.
+promises nothing: a minor **or patch** bump may carry a behavioural change
+(0.10.16 shipped a Zig-API break in a patch), so pin by the `-Dmss-version`
+you build and check the changelog **Breaking** section for the tag you
+upgrade to; do not infer safety from the bump digit.
 
 The export table, not the version number, is the compatibility contract. A
 release that holds the export counts its `-Dmss-version` values are swept

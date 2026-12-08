@@ -36,12 +36,15 @@ All notable changes to OpenMiles are recorded here. The format follows
   export table, and `scripts/check_versions.py` fails if a `-Dmss-version`
   value is neither swept nor listed as unswept with a reason.
 - The first tagged release decides the stability promise. While the version is
-  `0.x`, SemVer promises nothing: a minor bump may carry a behavioural break,
-  and the export table, not the version number, is the compatibility contract a
-  consumer checks (`make check-header`, `make check-versions`). Reaching `1.0`
-  means every `-Dmss-version` surface, and the struct layouts `mss.h` declares,
-  are stable from there, and any later change to one is a major bump with a
-  Breaking section naming the version it affects.
+  `0.x`, SemVer promises nothing: a minor **or patch** bump may carry a
+  behavioural break (0.10.16 shipped a Zig-API break in a patch), and the
+  export table, not the version number, is the compatibility contract a
+  consumer checks (`make check-header`, `make check-versions`). A break of
+  either kind is named in its release's **Breaking** section with a migration
+  (before/after or replacement) rather than inferred from the bump digit.
+  Reaching `1.0` means every `-Dmss-version` surface, and the struct layouts
+  `mss.h` declares, are stable from there, and any later change to one is a
+  major bump with a Breaking section naming the version it affects.
 
 ## [Unreleased]
 
@@ -711,13 +714,13 @@ All notable changes to OpenMiles are recorded here. The format follows
   and name-index reservation, ASI decompression reserve) now log with
   context instead of failing or continuing silently.
 
-## [0.6.0] - 2026-12-08
+## [0.6.0] - 2026-12-07
 
 ### Changed
 
 - Updated toolchain and codebase to Zig 0.17.1 (`build.zig.zon`, `build.zig`, `Makefile`, `README.md`, `CONTRIBUTING.md`, `docs/THREAT_MODEL.md`, and Zig sources/tests).
 
-## [0.5.0] - 2026-12-08
+## [0.5.0] - 2026-12-07
 
 Miles 6 compatibility fixes for LithTech games (NOLF, Aliens versus Predator 2, Primal Hunt): sample user-data retention, pre-6.5 volume/pan curves, Win32 handle streaming, resampler low-pass filtering, IMA ADPCM loop block offsets, native-rate ASI decoding, mixer full-scale clipping, and 3D provider attribute queries.
 

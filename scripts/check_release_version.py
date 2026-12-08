@@ -85,6 +85,12 @@ CONSUMER_PATHS = (
     "src/mss.h",
     "src/rib",
     "src/root.zig",
+    # Since 0.10.16 `openmiles.speaker` (src/utils/speaker.zig) and the leaf
+    # limits it now homes (src/utils/limits.zig) are consumer-facing Zig API,
+    # so a post-cut change there is a changelog fact too. Apply the same rule
+    # to the rest of src/utils/: missing a future move there would silently
+    # re-open the hole this entry closes.
+    "src/utils",
 )
 
 
@@ -157,6 +163,23 @@ def last_tagged_version() -> tuple[str | None, bool]:
     return (tag[1:] if tag.startswith("v") else None), True
 
 
+def date_order_problem(released) -> list[str]:
+    # Sections are newest-first, so dates must not increase down the file:
+    # an older release dated after a newer one (a local-timezone date on one
+    # entry, UTC on the next) misleads a consumer dating an upgrade or a
+    # regression window, and no other check reads the dates at all.
+    dates = [date for _, date in released if date]
+    if dates == sorted(dates, reverse=True):
+        return []
+    return [
+        (
+            "CONFLICT   CHANGELOG.md release dates are not non-increasing in "
+            "descending version order; date every section in the same timezone "
+            "convention (the tagged commit's UTC date)"
+        )
+    ]
+
+
 def section_problems(secs, version: str) -> list[str]:
     problems = []
     names = [name for name, _, _ in secs]
@@ -182,6 +205,7 @@ def section_problems(secs, version: str) -> list[str]:
         problems.append(
             "CONFLICT   CHANGELOG.md released sections are not in descending version order"
         )
+    problems += date_order_problem(released)
     unreleased_filled = "Unreleased" in bodies and body_has_entries(bodies["Unreleased"])
     if version not in names:
         problems.append(
