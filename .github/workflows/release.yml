@@ -344,7 +344,7 @@ jobs:
           python_version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
           [ -n "$python_version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
           # uv's wheel cache under RUNNER_TEMP (wiped with the runner):
-          # restored by the Cache uv step below, so a warm run reinstalls
+          # restored by the Cache uv step above, so a warm run reinstalls
           # the same hash-pinned wheels without re-downloading them.
           # UV_CACHE_DIR only: a plain export of VIRTUAL_ENV would leak
           # into later steps' python3 choice.

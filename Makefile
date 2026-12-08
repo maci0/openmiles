@@ -284,7 +284,7 @@ check-tests-collected: check-interpreter
 # other additions through.
 check-install-set: check-toolchain
 	@prefix=$$(mktemp -d); trap 'rm -rf "$$prefix"' EXIT; \
-	zig build --prefix "$$prefix" >/dev/null 2>&1 || { echo "error: native install build failed" >&2; exit 1; }; \
+	if ! zig build --prefix "$$prefix" >/dev/null; then echo "error: native install build failed (see zig output above)" >&2; exit 1; fi; \
 	installed=$$(find "$$prefix" -type f | sed "s|^$$prefix/||" | LC_ALL=C sort); \
 	want=$$(printf 'include/mss.h\nlib/libmss32.so\n'); \
 	if [ "$$installed" != "$$want" ]; then echo "error: native install set mismatch (expected: include/mss.h, lib/libmss32.so)" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; fi; \
