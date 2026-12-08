@@ -571,9 +571,20 @@ pub fn AIL_mem_printc(mem: ?*anyopaque, c: i32) callconv(.winapi) i32 {
     var ch: [1]u8 = .{@truncate(@as(u32, @bitCast(c)))};
     return AIL_mem_write(mem, &ch, 1);
 }
-pub fn AIL_mem_printf(mem: ?*anyopaque, fmt: ?*anyopaque) callconv(.c) i32 {
-    // Variadic formatting is not bridged; write the format string verbatim.
-    return AIL_mem_prints(mem, fmt);
+// C varargs bridge (src/bindings/c_impl.c, same pattern as AIL_sprintf):
+// formatting a variadic call happens in C; Zig receives the formatted bytes.
+extern fn openmiles_vformat_dup(fmt: [*:0]const u8, ap: *std.lang.VaList, out_len: *usize) ?[*:0]u8;
+
+pub fn AIL_mem_printf(mem: ?*anyopaque, fmt: ?*anyopaque, ...) callconv(.c) i32 {
+    const m = mem orelse return 0;
+    const f = fmt orelse return 0;
+    var ap = @cVaStart();
+    defer @cVaEnd(&ap);
+    var out_len: usize = 0;
+    const buf = openmiles_vformat_dup(@ptrCast(f), &ap, &out_len) orelse return 0;
+    defer std.c.free(buf);
+    if (out_len == 0) return 0;
+    return AIL_mem_write(m, buf, @intCast(out_len));
 }
 pub fn AIL_mem_prints(mem: ?*anyopaque, str: ?*anyopaque) callconv(.winapi) i32 {
     const sp = str orelse return 0;

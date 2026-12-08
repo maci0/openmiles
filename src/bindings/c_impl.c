@@ -51,6 +51,23 @@ char* AIL_sprintf(char* buf, const char* fmt, ...) {
     return buf;
 }
 
+// Variadic formatting bridge for the Zig AIL_mem_printf: formats into a
+// fresh malloc'd buffer with vsnprintf and hands it to Zig along with its
+// length. The buffer is capped at the AIL_sprintf ceiling (4096): a longer
+// formatted result reports failure (NULL) rather than allocating unboundedly
+// or truncating mid-conversion. Returns NULL on any failure. The ap pointer
+// is dereferenced the same way vsnprintf does. Caller frees.
+char* openmiles_vformat_dup(const char* fmt, va_list* ap, unsigned long* out_len) {
+    char stack_buf[AIL_SPRINTF_MAX];
+    int written = vsnprintf(stack_buf, sizeof(stack_buf), fmt, *ap);
+    if (written < 0 || written >= (int)sizeof(stack_buf)) return NULL;
+    char* dup = (char*)malloc((size_t)written + 1);
+    if (!dup) return NULL;
+    memcpy(dup, stack_buf, (size_t)written + 1);
+    *out_len = (unsigned long)written;
+    return dup;
+}
+
 // Backing symbol for the undocumented `stream_background` export that leaked
 // into the MSS 6.1-6.6 export tables (see the drectve block in main.zig). It
 // is exported under a version-specific name to byte-match the reference export
