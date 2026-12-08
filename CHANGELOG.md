@@ -48,6 +48,29 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.19] - 2026-12-08
+
+### Fixed
+
+- `AIL_mem_printf` formats its variadic arguments instead of writing the
+  format string verbatim: the C varargs bridge (`openmiles_vformat_dup`)
+  formats into a capped buffer and the formatted bytes are written, so
+  `AIL_mem_printf(m, "x=%d", 42)` stores `x=42` and returns its length.
+  A null stream or format writes nothing and reports 0, and a formatted
+  result past the 4096-byte ceiling reports failure rather than
+  truncating mid-conversion. No export-table change; a format with no
+  conversion specifiers is written unchanged as before.
+
+### Changed
+
+- Per-frame audio loops hoist invariant conversions out of the hot path
+  (the limiter processes both channels per frame iteration, and the
+  MIDI sequence converts the chunk length once per chunk), with the
+  same samples, order, and values. No exported behaviour change.
+- The native install-set gate now surfaces the `zig build` output on
+  failure instead of swallowing it, and a stale cache comment in the
+  release workflow is corrected. No consumer-facing change.
+
 ## [0.10.18] - 2026-12-07
 
 ### Fixed
@@ -2162,7 +2185,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.18...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.19...HEAD
+[0.10.19]: https://github.com/maci0/openmiles/compare/v0.10.18...v0.10.19
 [0.10.18]: https://github.com/maci0/openmiles/compare/v0.10.17...v0.10.18
 [0.10.17]: https://github.com/maci0/openmiles/compare/v0.10.16...v0.10.17
 [0.10.16]: https://github.com/maci0/openmiles/compare/v0.10.15...v0.10.16
