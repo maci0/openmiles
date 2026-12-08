@@ -130,6 +130,41 @@ def reloc_arch_problems(notes: str) -> list[str]:
     return problems
 
 
+# The ReleaseFast-only wall-clock test: its note is unconditional in the
+# script (the unfiltered runs are Debug), and a shipped-mode run must
+# filter it out rather than state a skip that did not happen. Held by
+# substring so a workflow dropping the shipped-mode grep -v fails here
+# instead of reprinting the false note on the release that ships:
+# release.yml runs zig directly, so its own line must filter; ci.yml
+# delegates to `make test-shipped`, whose recipe carries the filter.
+SHIPPED_ONLY_TEST = "a swap whose bank"
+SHIPPED_WORKFLOWS = (ROOT / ".github/workflows/release.yml",)
+
+
+def shipped_mode_problems() -> list[str]:
+    """MODE problems when a shipped-mode run prints the Debug-only note."""
+    problems: list[str] = []
+    for path in SHIPPED_WORKFLOWS:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            problems.append(f"MODE     cannot read {path.relative_to(ROOT)}: {exc}")
+            continue
+        if "zig build test -Doptimize=ReleaseFast" not in text:
+            continue
+        filtered = any(
+            "print_test_skips" in ln and "grep -v" in ln and SHIPPED_ONLY_TEST in ln
+            for ln in text.splitlines()
+        )
+        if not filtered:
+            problems.append(
+                f"MODE     shipped-mode tests in {path.relative_to(ROOT)} never "
+                f"filter '{SHIPPED_ONLY_TEST}...' from the skip notes; a "
+                "ReleaseFast run would state a skip that did not happen"
+            )
+    return problems
+
+
 def problems_for(sites: list[tuple[str, int, str]], notes: str) -> tuple[list[str], set[str]]:
     """UNNAMED problems for sites the notes never name, and the named set."""
     problems = []
@@ -235,6 +270,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.files:
         problems += stale_problems(notes, declared)
         problems += reloc_arch_problems(notes)
+        problems += shipped_mode_problems()
 
     for problem in problems:
         print(problem)

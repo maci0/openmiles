@@ -427,9 +427,11 @@ jobs:
         # The tag publishes from this job with no merge gate in between, so
         # the suite runs in the mode that ships here too: Debug keeps the
         # safety checks whose absence is the shipped DLL's behaviour. Skip
-        # notes as in the test step above, so this run states its own gaps.
+        # notes as in the test step above, so this run states its own gaps,
+        # except the ReleaseFast-only wall-clock test, which asserts here
+        # rather than skips (as `make test-shipped` filters it out).
         run: |
-          sh scripts/print_test_skips.sh
+          sh scripts/print_test_skips.sh | grep -v "a swap whose bank" || true
           zig build test -Doptimize=ReleaseFast --summary all
 
       - name: Cross-compile Windows DLL
