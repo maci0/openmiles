@@ -99,9 +99,9 @@ documented here.
 > recorded here, which predate the current export table: the default v9 build
 > now emits 393 distinct exports (`zig objdump --exports` on
 > `zig build -Dtarget=x86-windows -Doptimize=ReleaseFast`), not the 635
-> those tables carry. Those 393 are the 392 names the `src/main.zig` table
-> emits plus the one the build adds outside it: `AIL_sprintf` (a `/EXPORT:`
-> directive). Treat
+> those tables carry. Those 393 are the 391 names the `src/main.zig` table
+> emits plus the two the build adds outside it: `AIL_sprintf` and
+> `AIL_mem_printf` (`/EXPORT:` directives for the variadics). Treat
 > them as the record of a past run, not the current count. The live count comes
 > from the built DLL or from `scripts/check_all_versions.sh`; the load-bearing
 > claim is the MISSING/DECORATION diff, not the export total. The v6 row's

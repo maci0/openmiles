@@ -25,8 +25,8 @@ int openmiles_tsf_channel_note_count(tsf* f, int channel) {
     return count;
 }
 
-// AIL_debug_printf and AIL_sprintf: implemented in C to avoid Zig stage2_llvm
-// miscompilation of C varargs on Windows.
+// AIL_debug_printf, AIL_sprintf and AIL_mem_printf: implemented in C because
+// Zig's LLVM backend refuses C varargs (std.lang.VaList) on x86_64-windows.
 #include <stdio.h>
 #include <stdarg.h>
 
@@ -51,21 +51,26 @@ char* AIL_sprintf(char* buf, const char* fmt, ...) {
     return buf;
 }
 
-// Variadic formatting bridge for the Zig AIL_mem_printf: formats into a
-// fresh malloc'd buffer with vsnprintf and hands it to Zig along with its
-// length. The buffer is capped at the AIL_sprintf ceiling (4096): a longer
-// formatted result reports failure (NULL) rather than allocating unboundedly
-// or truncating mid-conversion. Returns NULL on any failure. The ap pointer
-// is dereferenced the same way vsnprintf does. Caller frees.
-char* openmiles_vformat_dup(const char* fmt, va_list* ap, unsigned long* out_len) {
-    char stack_buf[AIL_SPRINTF_MAX];
-    int written = vsnprintf(stack_buf, sizeof(stack_buf), fmt, *ap);
-    if (written < 0 || written >= (int)sizeof(stack_buf)) return NULL;
-    char* dup = (char*)malloc((size_t)written + 1);
-    if (!dup) return NULL;
-    memcpy(dup, stack_buf, (size_t)written + 1);
-    *out_len = (unsigned long)written;
-    return dup;
+// AIL_mem_write behind a C calling convention. src/api/v8.zig stores it on
+// every memory-stream create, so it is set before a live stream can reach
+// AIL_mem_printf; a pointer rather than a symbol, so this object links into
+// test binaries that do not include v8.zig.
+int (*openmiles_mem_write_fn)(void* mem, const void* src, int n) = 0;
+
+// Formats into a stack buffer capped at the AIL_sprintf ceiling (4096) and
+// appends the result to the memory stream. A null stream or format, an empty
+// result, or one that does not fit writes nothing and returns 0, rather than
+// truncating mid-conversion. Returns the bytes written.
+int AIL_mem_printf(void* mem, const char* fmt, ...) {
+    int (*write)(void*, const void*, int) = __atomic_load_n(&openmiles_mem_write_fn, __ATOMIC_ACQUIRE);
+    if (!mem || !fmt || !write) return 0;
+    char buf[AIL_SPRINTF_MAX];
+    va_list args;
+    va_start(args, fmt);
+    int written = vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    if (written <= 0 || written >= (int)sizeof(buf)) return 0;
+    return write(mem, buf, written);
 }
 
 // Backing symbol for the undocumented `stream_background` export that leaked

@@ -48,6 +48,18 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The x86_64-windows test build compiles again: `AIL_mem_printf` took its
+  variadic arguments through Zig's `std.lang.VaList`, which Zig 0.17.1
+  refuses on that target. It is now C in `src/bindings/c_impl.c`, as
+  `AIL_sprintf` is, exported by a `/EXPORT:` directive; the v8 and v9
+  export tables are unchanged and its behaviour (4096-byte ceiling, 0 for
+  a null stream or format, empty or overlong output) is the same.
+- The provider-path test no longer expects `/games/miles/filter.m3d` to
+  be accepted on Windows, where it is root-relative and the code refuses
+  it.
+
 ## [0.10.25] - 2026-12-08
 
 ### Fixed

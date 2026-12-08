@@ -664,7 +664,6 @@ comptime {
             .{ .name = "AIL_mem_open", .stack_size = 8, .ver = 80 },
             .{ .name = "AIL_mem_pos", .stack_size = 4, .ver = 80 },
             .{ .name = "AIL_mem_printc", .stack_size = 8, .ver = 80 },
-            .{ .name = "AIL_mem_printf", .stack_size = 8, .ver = 80, .cdecl = true },
             .{ .name = "AIL_mem_prints", .stack_size = 8, .ver = 80 },
             .{ .name = "AIL_mem_read", .stack_size = 12, .ver = 80 },
             .{ .name = "AIL_mem_seek", .stack_size = 8, .ver = 80 },
@@ -956,11 +955,15 @@ comptime {
         // so we use the bare name (without leading underscore) as the symbol.
         // AIL_sprintf was introduced in 5.0 (3.6a exports neither it nor
         // AIL_debug_printf); AIL_debug_printf runs 5.0..8.0 and is gone by 9.1d.
+        // AIL_mem_printf arrives with the rest of the AIL_mem_* family in 8.0.
         if (openmiles.mss_version >= 50) {
             asm (".section .drectve\n .ascii \" /EXPORT:AIL_sprintf=AIL_sprintf\"\n .text\n");
         }
         if (openmiles.mss_version >= 50 and openmiles.mss_version <= 80) {
             asm (".section .drectve\n .ascii \" /EXPORT:AIL_debug_printf=AIL_debug_printf\"\n .text\n");
+        }
+        if (openmiles.mss_version >= 80) {
+            asm (".section .drectve\n .ascii \" /EXPORT:AIL_mem_printf=AIL_mem_printf\"\n .text\n");
         }
         // `stream_background`: an undocumented internal symbol that leaked into
         // the 6.1-6.6 export tables. Its decoration varies *within* a minor

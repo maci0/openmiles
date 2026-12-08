@@ -688,7 +688,7 @@ graph TD
         DLL --> Engine["src/engine/<br/>Zig engine layer<br/>Sample, Sequence, DigitalDriver, Filter"]
         DLL --> RIB["src/rib/<br/>RIB provider system"]
         DLL --> Utils["src/utils/<br/>Logging, filesystem compat"]
-        DLL --> Bindings["src/bindings/<br/>C implementations<br/>(AIL_debug_printf, AIL_sprintf)"]
+        DLL --> Bindings["src/bindings/<br/>C implementations<br/>(AIL_debug_printf, AIL_sprintf,<br/>AIL_mem_printf)"]
     end
 
     Engine --> MA["miniaudio.h<br/>Audio output, decoding, mixing, 3D"]

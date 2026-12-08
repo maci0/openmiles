@@ -106,6 +106,9 @@ const MemStream = struct {
             return null;
         };
         m.* = .{ .buf = self_buf, .len = length, .owns = owns, .writable = writable };
+        // Every stream AIL_mem_printf can be handed comes from here, so the C
+        // side's writer is set before it can be called with a live stream.
+        @atomicStore(?*const MemWriteFn, &openmiles_mem_write_fn, &memWriteC, .release);
         return m;
     }
 };
@@ -571,20 +574,15 @@ pub fn AIL_mem_printc(mem: ?*anyopaque, c: i32) callconv(.winapi) i32 {
     var ch: [1]u8 = .{@truncate(@as(u32, @bitCast(c)))};
     return AIL_mem_write(mem, &ch, 1);
 }
-// C varargs bridge (src/bindings/c_impl.c, same pattern as AIL_sprintf):
-// formatting a variadic call happens in C; Zig receives the formatted bytes.
-extern fn openmiles_vformat_dup(fmt: [*:0]const u8, ap: *std.lang.VaList, out_len: *usize) ?[*:0]u8;
-
-pub fn AIL_mem_printf(mem: ?*anyopaque, fmt: ?*anyopaque, ...) callconv(.c) i32 {
-    const m = mem orelse return 0;
-    const f = fmt orelse return 0;
-    var ap = @cVaStart();
-    defer @cVaEnd(&ap);
-    var out_len: usize = 0;
-    const buf = openmiles_vformat_dup(@ptrCast(f), &ap, &out_len) orelse return 0;
-    defer std.c.free(buf);
-    if (out_len == 0) return 0;
-    return AIL_mem_write(m, buf, @intCast(out_len));
+// Variadic, so implemented in C (src/bindings/c_impl.c, as AIL_sprintf) and
+// exported by a /EXPORT: directive in main.zig. It formats there and appends
+// through openmiles_mem_write_fn, a C global MemStream.create points at
+// memWriteC, so the C object links into binaries without this module.
+pub extern fn AIL_mem_printf(mem: ?*anyopaque, fmt: ?[*:0]const u8, ...) callconv(.c) i32;
+const MemWriteFn = fn (?*anyopaque, ?*const anyopaque, i32) callconv(.c) i32;
+extern var openmiles_mem_write_fn: ?*const MemWriteFn;
+fn memWriteC(mem: ?*anyopaque, src: ?*const anyopaque, n: i32) callconv(.c) i32 {
+    return AIL_mem_write(mem, @constCast(src), n);
 }
 pub fn AIL_mem_prints(mem: ?*anyopaque, str: ?*anyopaque) callconv(.winapi) i32 {
     const sp = str orelse return 0;

@@ -2095,7 +2095,6 @@ test "isSafeProviderLibraryPath gates a direct load the way a scan does" {
         "C:\\Games\\Miles\\decoder.asi",
         "plugins/decoder.asi",
         "plugins\\reverb.flt",
-        "/games/miles/filter.m3d",
         "C:/Games/DECODER.ASI",
     }) |p| {
         testing.expect(openmiles.isSafeProviderLibraryPath(p)) catch |err| {
@@ -2103,6 +2102,9 @@ test "isSafeProviderLibraryPath gates a direct load the way a scan does" {
             return err;
         };
     }
+    // POSIX-absolute on a POSIX host; on Windows the same spelling is
+    // root-relative, its drive picked by the working directory.
+    try testing.expectEqual(@import("builtin").os.tag != .windows, openmiles.isSafeProviderLibraryPath("/games/miles/filter.m3d"));
     for ([_][]const u8{
         "decoder.asi", // bare name: OS search order decides
         ".\\decoder.asi", // dot-relative: working directory decides
