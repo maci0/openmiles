@@ -48,6 +48,36 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.21] - 2026-12-08
+
+### Fixed
+
+- Silent seeking, cursor, and read failures are now surfaced instead of
+  swallowed: a failed sample seek or cursor query logs the miniaudio
+  result and reports position 0 (or keeps the current position) rather
+  than returning a stale cursor as if it were current, loop-range and
+  master-volume failures log instead of applying silently, a malformed
+  event version field is named before the step is refused, and a
+  truncated or unreadable file image is refused with the failing read
+  named rather than decoded as garbage.
+- Lying caller lengths are refused before they are trusted: an MP3 image
+  size or a mix destination size past the load bound (`max_file_load_bytes`)
+  is rejected up front instead of licensing a read or write toward
+  gigabytes past the caller's buffer.
+- Shipped-mode skip notes are no longer masked: the release workflow
+  states the steps the Windows leg did not run instead of letting a
+  green leg read as a full gate run.
+
+### Changed
+
+- The elapsed clock snapshot is a seqlock instead of a mutex, so the
+  per-frame `getMsCount`/`getUsCount` polls no longer pay an uncontended
+  lock and serialize concurrent pollers; a torn pair is retried rather
+  than locked. Concurrent-sound label eviction is a single scan with a
+  bounded ring instead of a count-then-gather that tokenized every
+  instance's labels twice and allocated on the steady-state path. No
+  exported behaviour change.
+
 ## [0.10.20] - 2026-12-08
 
 ### Fixed
@@ -2235,7 +2265,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.20...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.21...HEAD
+[0.10.21]: https://github.com/maci0/openmiles/compare/v0.10.20...v0.10.21
 [0.10.20]: https://github.com/maci0/openmiles/compare/v0.10.19...v0.10.20
 [0.10.19]: https://github.com/maci0/openmiles/compare/v0.10.18...v0.10.19
 [0.10.18]: https://github.com/maci0/openmiles/compare/v0.10.17...v0.10.18

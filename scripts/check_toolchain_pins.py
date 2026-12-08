@@ -41,6 +41,10 @@ So this reads the pins back out of each file and compares them, reporting:
   UNVERIFIED  a workflow installs a downloaded tarball without hashing it
               against the Makefile's SHELLCHECK_SHA256 first, or fetches
               Zig without hashing it against the Makefile's ZIG_*_SHA256
+  UNPINNED  a workflow step references a GitHub Action at a mutable ref
+              (@v4, @main) rather than a 40-hex commit SHA with its
+              '# vX.Y.Z' tag comment, or pins one action inconsistently
+              across the workflows
 """
 
 import argparse
@@ -874,6 +878,54 @@ def download_transport_problems():
     return bad
 
 
+ACTION_REF_RE = re.compile(
+    r"^\s*-?\s*uses:\s*(?P<path>[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@(?P<ref>\S+)"
+    r"(?:\s+#\s*(?P<version>v\d+\.\d+\.\d+)\s*)?$",
+    re.MULTILINE,
+)
+
+
+def action_pin_problems():
+    """Report a workflow action referenced at a mutable ref.
+
+    Every `uses:` in both workflows is currently a 40-hex SHA with a
+    '# vX.Y.Z' tag comment -- the form Dependabot bumps and gen_sbom.py
+    records -- but nothing in `make lint` held that form until now: the
+    SBOM generator rejects a floating ref only when it regenerates, and
+    `check-sbom` is not part of `make lint`, so a retyped `@v4` merged
+    green and the first failure was a stale SBOM weeks later. Holding
+    the form here, beside the download-transport rule, keeps the supply
+    chain pin in the gate pair that runs on every merge and release.
+    An action pinned differently in the two workflows is the same
+    drift: one SHA is not the bytes the other ran.
+    """
+    bad = []
+    seen = {}
+    for path in (CI_YML, RELEASE_YML):
+        text = read(path)
+        if text is None:
+            bad.append(f"{path.name} missing")
+            continue
+        for m in ACTION_REF_RE.finditer(text):
+            name, ref, version = m.group("path"), m.group("ref"), m.group("version")
+            if not re.fullmatch(r"[0-9a-f]{40}", ref) or version is None:
+                print(
+                    f"{path.relative_to(ROOT)} UNPINNED  action {name!r} is referenced "
+                    f"at {ref!r}; pin it to a 40-hex commit SHA with a '# vX.Y.Z' "
+                    "tag comment, the form Dependabot bumps and gen_sbom.py records"
+                )
+                bad.append(f"{path.name} action {name}")
+                continue
+            prior = seen.setdefault(name, (ref, version))
+            if prior != (ref, version):
+                print(
+                    f"{path.relative_to(ROOT)} DRIFT     action {name!r} is pinned "
+                    f"inconsistently: {prior[0]} ({prior[1]}) vs {ref} ({version})"
+                )
+                bad.append(f"action {name}")
+    return bad
+
+
 def zig_digest_shape_problems(pins):
     """Report a Zig digest pin that is not a SHA-256 hex digest."""
     bad = []
@@ -943,6 +995,7 @@ def main():
     problems.extend(c_flag_problems())
     problems.extend(readme_zig_problems(floor))
     problems.extend(download_transport_problems())
+    problems.extend(action_pin_problems())
     problems.extend(zig_digest_shape_problems(pins))
     problems.extend(readme_lint_problems(pins))
     problems.extend(contributing_problems(floor, pins))

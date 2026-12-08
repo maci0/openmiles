@@ -649,8 +649,8 @@ jobs:
       # Created as a draft, then published. A direct publish made the
       # release live before this step could run; as a draft the assets are
       # already in place when the publish step flips it, and a failed
-      # publish leaves a draft a re-run can still retire, not a live release
-      # whose assets never landed.
+      # publish leaves a draft the cleanup step below retires, not a live
+      # release whose assets never landed.
       - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3  # v3.0.4
         with:
@@ -668,8 +668,33 @@ jobs:
           draft: true
 
       - name: Publish GitHub Release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh release edit "${TAG}" --draft=false
+
+      # Retire the draft this run created when the publish did not land.
+      # A failed publish otherwise strands an unpublished draft on the
+      # tag, and the next run can only proceed by recognising and
+      # deleting it. Runs on failure only, and only before a successful
+      # publish: a publish that landed is live and immutable, never
+      # cleanup fodder. A failure to read the flag (or to delete) is
+      # reported but does not replace the original failure, so the log
+      # still names the step that actually broke.
+      - name: Remove unpublished draft on failure
+        if: ${{ failure() && steps.publish.outcome != 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          json=$(gh release view "${TAG}" --json isDraft 2>/dev/null || true)
+          is_draft=$(printf '%s' "$json" | sed -n 's/.*"isDraft":[[:space:]]*\(true\|false\).*/\1/p')
+          if [ "$is_draft" = "true" ]; then
+            echo "removing unpublished draft release ${TAG} left by this failed run"
+            gh release delete "${TAG}" --yes || \
+              echo "warning: could not delete draft release ${TAG}; a re-run will retire it" >&2
+          else
+            echo "no unpublished draft for ${TAG} to remove (isDraft=${is_draft:-unreadable})"
+          fi
