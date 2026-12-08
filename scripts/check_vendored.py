@@ -165,6 +165,46 @@ def header_version(path):
     return match.group(1) if match else None
 
 
+# The decoder versions bundled inside miniaudio.h as ma_dr_* sections
+# (dr_wav / dr_flac / dr_mp3): gen_sbom.py inventories each from these
+# macros, so a swap that moved one without the inventory following is
+# the drift entry_problems exists to catch, one level down.
+NESTED_VERSION_MACROS = {
+    "MA_DR_WAV": (
+        "MA_DR_WAV_VERSION_MAJOR",
+        "MA_DR_WAV_VERSION_MINOR",
+        "MA_DR_WAV_VERSION_REVISION",
+    ),
+    "MA_DR_FLAC": (
+        "MA_DR_FLAC_VERSION_MAJOR",
+        "MA_DR_FLAC_VERSION_MINOR",
+        "MA_DR_FLAC_VERSION_REVISION",
+    ),
+    "MA_DR_MP3": (
+        "MA_DR_MP3_VERSION_MAJOR",
+        "MA_DR_MP3_VERSION_MINOR",
+        "MA_DR_MP3_VERSION_REVISION",
+    ),
+}
+
+
+def nested_versions(path):
+    """The bundled dr_* versions a header states in its own bytes, by prefix."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    stated = {}
+    for prefix, macros in NESTED_VERSION_MACROS.items():
+        parts = []
+        for macro in macros:
+            m = re.search(rf"^#define\s+{macro}\s+(\d+)\s*$", text, re.MULTILINE)
+            if m is None:
+                parts = []
+                break
+            parts.append(m.group(1))
+        if parts:
+            stated[prefix] = ".".join(parts)
+    return stated
+
+
 class Entry(NamedTuple):
     """What deps/README.md claims about one file in deps/."""
 
@@ -271,6 +311,22 @@ def entry_problems(name, entry):
             findings.append(
                 f"{name} VERSION  {readme} claims {entry.version!r}, the file states {stated}"
             )
+    if name == "miniaudio.h":
+        # The bundled dr_* decoders have no deps/README.md section of
+        # their own and no version a reader typed to disagree with, so
+        # these macros are the only record check_vendored can hold
+        # them to: gen_sbom.py reads the same macros into the shipped
+        # inventory, and a header swap that bumps one must regenerate
+        # the SBOM rather than pass with the inventory naming the
+        # superseded release. Absence is the loud failure: a header
+        # that stops stating a bundled version cannot be inventoried.
+        stated_nested = nested_versions(DEPS / name)
+        for prefix in NESTED_VERSION_MACROS:
+            if prefix not in stated_nested:
+                findings.append(
+                    f"{name} NESTED-UNREADABLE  states no {prefix} version triple, so the "
+                    f"bundled decoder gen_sbom.py inventories from that prefix is unchecked"
+                )
     return findings
 
 

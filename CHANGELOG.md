@@ -48,6 +48,17 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.22] - 2026-12-08
+
+### Fixed
+
+- Symlink-redirected writes, plugin loads, and handle streams are now
+  refused: a pre-planted symlink at a whole-file write target, at a
+  plugin load path, or at a stream handle's name is rejected without
+  following it, so the trusted directory stays the boundary the load
+  vetted. Also records the dependency-audit SBOM, installer, and cache
+  findings fixed alongside (see `SBOM.cdx.json`, `CONTRIBUTING.md`).
+
 ## [0.10.21] - 2026-12-08
 
 ### Fixed
@@ -2265,7 +2276,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.21...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.22...HEAD
+[0.10.22]: https://github.com/maci0/openmiles/compare/v0.10.21...v0.10.22
 [0.10.21]: https://github.com/maci0/openmiles/compare/v0.10.20...v0.10.21
 [0.10.20]: https://github.com/maci0/openmiles/compare/v0.10.19...v0.10.20
 [0.10.19]: https://github.com/maci0/openmiles/compare/v0.10.18...v0.10.19

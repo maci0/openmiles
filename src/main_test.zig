@@ -8341,7 +8341,7 @@ test "v9 set_sample_3D_volume_falloff maps graph range to distance attenuation" 
     try testing.expect(@abs(openmiles.ma.ma_sound_get_min_distance(&s.sound) - 2.0) < 0.01);
     try testing.expect(@abs(openmiles.ma.ma_sound_get_max_distance(&s.sound) - 50.0) < 0.01);
     // The graph is stored verbatim on the sample (mirrors HSAMPLE.S3D).
-    try testing.expectEqual(@as(u8, 2), s.falloff_count[@intFromEnum(openmiles.FalloffKind.volume)]);
+    try testing.expectEqual(@as(u8, 2), s.falloff_count[@backingInt(openmiles.FalloffKind.volume)]);
 }
 
 test "v9 volume_falloff with a non-finite far point keeps the stored distances" {
@@ -8376,19 +8376,19 @@ test "v9 falloff setters store all four graphs and honor the SDK pointcount guar
     api_v9.AIL_set_sample_3D_exclusion_falloff(s, &graph, 3);
     api_v9.AIL_set_sample_3D_lowpass_falloff(s, &graph, 4);
     api_v9.AIL_set_sample_3D_spread_falloff(s, &graph, 5);
-    try testing.expectEqual(@as(u8, 3), s.falloff_count[@intFromEnum(openmiles.FalloffKind.exclusion)]);
-    try testing.expectEqual(@as(u8, 4), s.falloff_count[@intFromEnum(openmiles.FalloffKind.lowpass)]);
-    try testing.expectEqual(@as(u8, 5), s.falloff_count[@intFromEnum(openmiles.FalloffKind.spread)]);
-    try testing.expect(s.falloff_graph[@intFromEnum(openmiles.FalloffKind.lowpass)][2].x == 9.0);
+    try testing.expectEqual(@as(u8, 3), s.falloff_count[@backingInt(openmiles.FalloffKind.exclusion)]);
+    try testing.expectEqual(@as(u8, 4), s.falloff_count[@backingInt(openmiles.FalloffKind.lowpass)]);
+    try testing.expectEqual(@as(u8, 5), s.falloff_count[@backingInt(openmiles.FalloffKind.spread)]);
+    try testing.expect(s.falloff_graph[@backingInt(openmiles.FalloffKind.lowpass)][2].x == 9.0);
     // pointcount > MILES_MAX_FALLOFF_GRAPH_POINTS (5) is rejected: count unchanged.
     api_v9.AIL_set_sample_3D_lowpass_falloff(s, &graph, 6);
-    try testing.expectEqual(@as(u8, 4), s.falloff_count[@intFromEnum(openmiles.FalloffKind.lowpass)]);
+    try testing.expectEqual(@as(u8, 4), s.falloff_count[@backingInt(openmiles.FalloffKind.lowpass)]);
     // pointcount 0 clears the graph.
     api_v9.AIL_set_sample_3D_spread_falloff(s, &graph, 0);
-    try testing.expectEqual(@as(u8, 0), s.falloff_count[@intFromEnum(openmiles.FalloffKind.spread)]);
+    try testing.expectEqual(@as(u8, 0), s.falloff_count[@backingInt(openmiles.FalloffKind.spread)]);
     // A null graph with a positive count is a safe no-op (count cleared, no crash).
     api_v9.AIL_set_sample_3D_exclusion_falloff(s, null, 2);
-    try testing.expectEqual(@as(u8, 0), s.falloff_count[@intFromEnum(openmiles.FalloffKind.exclusion)]);
+    try testing.expectEqual(@as(u8, 0), s.falloff_count[@backingInt(openmiles.FalloffKind.exclusion)]);
 }
 
 test "v9 bus mixer allocates, routes samples, and frees" {

@@ -622,7 +622,82 @@ def zig_component():
 # leaf until a manifest names a parent for it.
 DEPENDS_ON = {
     "yamllint": ("pyyaml", "pathspec"),
+    "miniaudio": ("dr_wav", "dr_flac", "dr_mp3"),
 }
+
+
+# Nested third-party code inside the vendored miniaudio single header:
+# dr_wav / dr_flac / dr_mp3 ship inside deps/miniaudio.h as renamed
+# ma_dr_* sections, each stating its own version triple and MIT-0 grant
+# in its banner, and the header digest in deps/SHA256SUMS already pins
+# their bytes. The decoder backends miniaudio registers reach them, so
+# the bytes in the DLL are theirs; the stb_vorbis wrapper is compiled
+# out (no STB_VORBIS_INCLUDE_STB_VORBIS_H anywhere in build.zig or
+# c_impl.c), so no vorbis component is recorded. Versions are read from
+# the macros in the header itself (fail if absent) rather than typed
+# here, so a header swap cannot leave the inventory naming the
+# superseded release. The parent digest carries the integrity, there
+# is no per-part digest to record.
+#
+# (name, version macro prefix, license, upstream url, purpose)
+NESTED_IN_MINIAUDIO = (
+    (
+        "dr_wav",
+        "MA_DR_WAV",
+        "MIT-0",
+        "https://github.com/mackron/dr_libs",
+        "Bundled WAV decoder inside miniaudio.h",
+    ),
+    (
+        "dr_flac",
+        "MA_DR_FLAC",
+        "MIT-0",
+        "https://github.com/mackron/dr_libs",
+        "Bundled FLAC decoder inside miniaudio.h",
+    ),
+    (
+        "dr_mp3",
+        "MA_DR_MP3",
+        "MIT-0",
+        "https://github.com/mackron/dr_libs",
+        "Bundled MP3 decoder inside miniaudio.h",
+    ),
+)
+
+
+def nested_components():
+    """One component per dr_* decoder bundled inside deps/miniaudio.h."""
+    text = (DEPS / "miniaudio.h").read_text(encoding="utf-8", errors="replace")
+    components = []
+    for name, prefix, license_id, url, purpose in NESTED_IN_MINIAUDIO:
+        parts = []
+        for suffix in ("MAJOR", "MINOR", "REVISION"):
+            m = re.search(rf"^#define\s+{prefix}_VERSION_{suffix}\s+(\d+)\s*$", text, re.MULTILINE)
+            if m is None:
+                sys.exit(
+                    f"error: deps/miniaudio.h states no {prefix}_VERSION_{suffix}; "
+                    f"cannot inventory bundled {name}"
+                )
+            parts.append(m.group(1))
+        version = ".".join(parts)
+        components.append(
+            {
+                "type": "library",
+                "bom-ref": f"pkg:generic/{name}@{version}",
+                "name": name,
+                "version": version,
+                "scope": "required",
+                "description": purpose,
+                "purl": f"pkg:generic/{name}@{version}",
+                "licenses": [{"license": {"id": license_id}}],
+                "externalReferences": [{"type": "website", "url": url}],
+                "properties": [
+                    {"name": "openmiles:file", "value": f"{DEPS.name}/miniaudio.h"},
+                    {"name": "openmiles:shipped-in-release", "value": "true"},
+                ],
+            }
+        )
+    return components
 
 
 def dependency_graph(root_ref, components):
@@ -667,6 +742,7 @@ def document():
     recorded, _ = read_sums()
     components = (
         vendored_components(recorded)
+        + nested_components()
         + pip_components()
         + tarball_components()
         + system_tool_components()

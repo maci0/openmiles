@@ -5,9 +5,9 @@
   "metadata": {
     "component": {
       "type": "library",
-      "bom-ref": "pkg:generic/openmiles@0.10.21",
+      "bom-ref": "pkg:generic/openmiles@0.10.22",
       "name": "openmiles",
-      "version": "0.10.21",
+      "version": "0.10.22",
       "description": "OpenMiles: a reimplementation of the Miles Sound System audio API",
       "licenses": [
         {
@@ -138,6 +138,102 @@
         {
           "name": "openmiles:file",
           "value": "deps/tml.h"
+        },
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/dr_wav@0.14.5",
+      "name": "dr_wav",
+      "version": "0.14.5",
+      "scope": "required",
+      "description": "Bundled WAV decoder inside miniaudio.h",
+      "purl": "pkg:generic/dr_wav@0.14.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT-0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/mackron/dr_libs"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:file",
+          "value": "deps/miniaudio.h"
+        },
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/dr_flac@0.13.3",
+      "name": "dr_flac",
+      "version": "0.13.3",
+      "scope": "required",
+      "description": "Bundled FLAC decoder inside miniaudio.h",
+      "purl": "pkg:generic/dr_flac@0.13.3",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT-0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/mackron/dr_libs"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:file",
+          "value": "deps/miniaudio.h"
+        },
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/dr_mp3@0.7.3",
+      "name": "dr_mp3",
+      "version": "0.7.3",
+      "scope": "required",
+      "description": "Bundled MP3 decoder inside miniaudio.h",
+      "purl": "pkg:generic/dr_mp3@0.7.3",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT-0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/mackron/dr_libs"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:file",
+          "value": "deps/miniaudio.h"
         },
         {
           "name": "openmiles:shipped-in-release",
@@ -1089,16 +1185,23 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:generic/openmiles@0.10.21",
+      "ref": "pkg:generic/openmiles@0.10.22",
       "dependsOn": [
         "pkg:generic/miniaudio@0.11.25",
         "pkg:generic/TinySoundFont@0.9",
-        "pkg:generic/TinyMidiLoader@0.7"
+        "pkg:generic/TinyMidiLoader@0.7",
+        "pkg:generic/dr_wav@0.14.5",
+        "pkg:generic/dr_flac@0.13.3",
+        "pkg:generic/dr_mp3@0.7.3"
       ]
     },
     {
       "ref": "pkg:generic/miniaudio@0.11.25",
-      "dependsOn": []
+      "dependsOn": [
+        "pkg:generic/dr_wav@0.14.5",
+        "pkg:generic/dr_flac@0.13.3",
+        "pkg:generic/dr_mp3@0.7.3"
+      ]
     },
     {
       "ref": "pkg:generic/TinySoundFont@0.9",
@@ -1106,6 +1209,18 @@
     },
     {
       "ref": "pkg:generic/TinyMidiLoader@0.7",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:generic/dr_wav@0.14.5",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:generic/dr_flac@0.13.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:generic/dr_mp3@0.7.3",
       "dependsOn": []
     },
     {

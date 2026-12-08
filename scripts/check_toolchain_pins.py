@@ -534,6 +534,18 @@ def contributing_problems(floor, pins):
     text = read(CONTRIBUTING)
     if text is None:
         return ["CONTRIBUTING.md missing"]
+    # The uv row must name the hash-verified tarball it prescribes, not
+    # the docs install page: the Makefile pins UV_SHA256 for that
+    # tarball and both workflows verify it, while the /install.sh that
+    # page offers is an unverified fetch-and-execute. A row that stops
+    # naming UV_SHA256 sends the contributor down the unverified path.
+    uv_row = next((ln for ln in text.splitlines() if ln.startswith("| uv |")), "")
+    if "UV_SHA256" not in uv_row:
+        print(
+            "CONTRIBUTING.md UNVERIFIED  the uv row does not name the UV_SHA256-verified "
+            "tarball; the docs install script it offers is never itself verified"
+        )
+        bad.append("CONTRIBUTING uv install")
     expected = {
         "Zig": floor,
         "uv": pins.get("UV_VERSION"),

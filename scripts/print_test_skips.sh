@@ -26,6 +26,12 @@
 #   * openLog refuses a pre-planted symlink (src/utils/logger.zig) -
 #     skips on Windows, where creating a symlink needs a privilege the
 #     test does not take; it runs on every POSIX leg.
+#   * load refuses a path whose final component is a symlink
+#     (src/rib/provider.zig) and createFileTruncating refuses a
+#     pre-planted symlink and leaves its target intact
+#     (src/utils/fs_compat.zig) - both skip on Windows, where creating
+#     a symlink needs a privilege the tests do not take; they run on
+#     every POSIX leg.
 #   * a swap whose bank is still rendering returns instead of waiting
 #       forever (src/engine/midi.zig) - its wall-clock bound asserts only
 #     in ReleaseFast, the shipped mode; Debug and ReleaseSafe skip it, so
@@ -186,6 +192,8 @@ fi
 
 if [ "$is_windows" -eq 1 ]; then
 printf '%s\n' "note: 'openLog refuses a pre-planted symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
+printf '%s\n' "note: 'load refuses a path whose final component is a symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
+printf '%s\n' "note: 'createFileTruncating refuses a pre-planted symlink and leaves its target intact' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 fi
 
 # Engine-binary skips (src/utils/dynlib.zig).

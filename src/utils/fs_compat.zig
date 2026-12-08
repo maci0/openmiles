@@ -314,7 +314,7 @@ pub fn createFile(io: std.Io, path: []const u8, flags: std.Io.Dir.CreateFileOpti
 /// has over that name. On Windows the rename also replaces the link, and
 /// the no-follow stat reports a reparse point as `sym_link` there too.
 pub fn createFileTruncating(io: std.Io, path: []const u8) !std.Io.File {
-    if (checkOpenFault(path)) |err| return err;
+    if (fault) |f| if (f.open) |hook| if (hook(path)) |err| return err;
     return createFile(io, path, .{ .exclusive = true }) catch |first_err| createRegularOverwrite(io, path, first_err);
 }
 
@@ -333,6 +333,11 @@ fn createRegularOverwrite(io: std.Io, path: []const u8, first_err: anyerror) !st
     if (st.kind != .file and st.kind != .unknown) return error.PathAlreadyExists;
     var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
     const tmp = std.fmt.bufPrint(&tmp_buf, "{s}.omtmp{d}", .{ path, @intFromPtr(&tmp_buf) }) catch return error.NameTooLong;
+    // The neighbour must still exist when it is renamed: deleting it
+    // first (to close the handle) leaves the rename source missing on
+    // POSIX, so every regular-file overwrite failed instead of
+    // replacing. Close, rename the empty neighbour over path, then
+    // open the replaced file truncating.
     const tmpf = createFile(io, tmp, .{ .exclusive = true }) catch |e| return e;
     tmpf.close(io);
     // The temp neighbour must survive until the rename: deleting it first

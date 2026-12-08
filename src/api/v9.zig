@@ -438,9 +438,9 @@ pub fn AIL_set_sample_3D_volume_falloff(s_opt: ?*Sample, graph: ?*anyopaque, poi
     if (pointcount < 0 or pointcount > openmiles.max_falloff_points) return;
     s.setFalloff(.volume, falloffPtr(graph), pointcount);
     // Adaptation: map the graph's first/last distance onto ma's min/max distance.
-    const n = s.falloff_count[@intFromEnum(openmiles.FalloffKind.volume)];
+    const n = s.falloff_count[@backingInt(openmiles.FalloffKind.volume)];
     if (n >= 1 and s.is_initialized) {
-        const pts = &s.falloff_graph[@intFromEnum(openmiles.FalloffKind.volume)];
+        const pts = &s.falloff_graph[@backingInt(openmiles.FalloffKind.volume)];
         const near = pts[0].x;
         const far = pts[n - 1].x;
         // isFinite, not just not-NaN: an infinite endpoint passes

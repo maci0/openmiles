@@ -230,7 +230,13 @@ jobs:
           # read-only CI run wrote. Zig trusts a cache object by its
           # content-hash name without re-verifying its bytes, so a
           # shared key would let a tampered CI entry flow into the
-          # attested release build.
+          # attested release build. Residual exposure, recorded rather
+          # than closed: a poisoned entry saved under this job's own
+          # release- prefix (a compromised earlier release run, or any
+          # write-capable job on this branch) still restores here
+          # unverified, and actions/cache restores by prefix newest
+          # match. The attestation proves which workflow and commit
+          # built the assets, not that every cache byte was honest.
           key: release-${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-${{ hashFiles('build.zig.zon') }}
           restore-keys: |
             release-${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-
