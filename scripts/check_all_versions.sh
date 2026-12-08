@@ -187,13 +187,13 @@ skipped=()
 # tmpfs, and a relative template also avoids a TMPDIR carrying backslashes
 # (a Windows-exported `C:\...` reaching Git Bash). The script runs from the
 # project root (the cd above). Same for the errfile below.
+trap 'rm -f "${errfile:-}"; rm -rf "${out_prefix:-}"' EXIT
 mkdir -p zig-out/parity || exit 1
 out_prefix=$(mktemp -d zig-out/parity/sweep.XXXXXX) || exit 1
 dll="$out_prefix/bin/mss32.dll"
 # One scratch file for the checker's stderr, cleared per version so a message
 # is never attributed to the version after it.
 errfile=$(mktemp zig-out/parity/err.XXXXXX) || exit 1
-trap 'rm -f "$errfile"; rm -rf "$out_prefix"' EXIT
 for ver in "${VERSIONS[@]}"; do
   ref=$(entry_for "$ver" "${REF_ENTRIES[@]}")
   if [ ! -f "$ref" ]; then

@@ -45,8 +45,9 @@ comptime {
             // __cdecl (undecorated: no leading `_`, no `@N`) up to v7; v8 is the
             // changeover, so the 8.0+ `_std` entries below are stdcall. The
             // AIL_* surface is __stdcall apart from the v8 AIL_debug/
-            // debug_log/indent/mem_printf/sys_debug helpers (and the v9
-            // MilesEventSetAuditionFunctions). The RIB provider-management
+            // debug_log/indent/sys_debug helpers, the v9
+            // MilesEventSetAuditionFunctions and the variadic AIL_mem_printf
+            // (an /EXPORT: directive, not a row). The RIB provider-management
             // calls stay stdcall in every version, so `cdecl` is set per
             // target rather than derived from the name. When set, emit the bare
             // name and the backing fn must be callconv(.c).
@@ -911,7 +912,7 @@ comptime {
             "AIL_get_DirectSound3D_info",
             // Real later-5.0 exports (input 5.0g..5.0r, float distances
             // 5.0m..5.0r), absent from 5.0b, the surface the v5 build
-            // reproduces. Their table rows carry the 5.0g+ arity, so
+            // reproduces. Their table rows carry the later-5.0 arity, so
             // dropping a name here exports it from the v5 build.
             "AIL_input_open",
             "AIL_input_close",

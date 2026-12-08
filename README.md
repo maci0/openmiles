@@ -315,7 +315,7 @@ arities).
 | 3 | Core, Digital, Sample, Streaming, MIDI, Redbook, Timer | 0 |
 | 4 | DLS API, millisecond positions, ADPCM, WAV and file-type probes, MIDI→XMI | 0 |
 | 5 | RIB/ASI plugin system + ASI compression, 3D audio | 0 |
-| 6.1 | Filter API maturity | 0 |
+| 6.1 | Filter API maturity, Input API | 0 |
 | 6.5 | Low-pass cutoff controls, per-stream level and exclusion calls | 0 |
 | 7 | Unified 2D/3D sample API, master/speaker reverb, DSP stages | 0 |
 | 8 | Event system, soundbanks, channel levels, in-memory I/O | 0 |
