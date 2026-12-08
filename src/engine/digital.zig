@@ -2074,6 +2074,11 @@ pub const Sample = struct {
         self.was_stopped = false;
         self.has_played = true;
         self.scheduled_start_frames = 0;
+        // The reported schedule goes with the voice schedule above: a plain
+        // start after AIL_schedule_start_sample otherwise left
+        // AIL_sample_schedule_time reporting a start the voice no longer
+        // waits for. AIL_schedule_start_sample sets it again right after.
+        self.v9_schedule_time = 0;
         if (self.is_initialized) {
             applyLoopCount(&self.sound, self.loop_count);
             // A start is immediate unless AIL_schedule_start_sample re-schedules

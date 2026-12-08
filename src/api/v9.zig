@@ -385,8 +385,7 @@ pub fn AIL_system_state_level(dig: ?*DigitalDriver) callconv(.winapi) u8 {
     // the u8 this reports and never has to be clamped down.
     return @intCast(d.system_state_stack.items.len);
 }
-pub fn AIL_set_async_callbacks(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) void {
-}
+pub fn AIL_set_async_callbacks(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) void {}
 
 // --- Synchronized sample groups ---
 // Sample groups act on every HSAMPLE whose id matches; the matched samples are

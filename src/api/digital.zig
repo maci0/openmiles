@@ -626,8 +626,7 @@ pub fn AIL_digital_configuration(driver_opt: ?*DigitalDriver, rate: ?*i32, forma
 }
 // Legacy 3.x exports. The DirectSound-specific ones have no meaning on the
 // miniaudio backend (no DirectSound buffers/DS3D), so they report "unsupported".
-pub fn AIL_get_DirectSound3D_info(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: u32) callconv(.winapi) void {
-}
+pub fn AIL_get_DirectSound3D_info(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: u32) callconv(.winapi) void {}
 pub fn AIL_set_direct_buffer_control(s_opt: ?*Sample, command: u32) callconv(.winapi) i32 {
     _ = s_opt;
     _ = command;

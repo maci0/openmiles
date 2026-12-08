@@ -1543,7 +1543,18 @@ pub const Sequence = struct {
         // here a reused handle reports the old file's beat/measure and
         // remaining loops until it is started again.
         self.loops_remaining = self.loop_count;
+        // A user tempo set on the predecessor file (AIL_set_sequence_tempo) is
+        // file state like the beat clock above, not a handle preference like
+        // volume/loop_count: keeping it made recalcTempoRatio apply the old
+        // file's ratio to this one and AIL_sequence_tempo report it. Clearing
+        // it (0 = follow the file) alongside the fade it drove restores both.
+        self.user_bpm = 0;
+        self.tempo_ratio = 1.0;
         self.tempo_fade_active = false;
+        self.tempo_fade_start_ratio = 1.0;
+        self.tempo_fade_target_ratio = 1.0;
+        self.tempo_fade_elapsed_ms = 0;
+        self.tempo_fade_duration_ms = 0;
         self.xmidi_loop_depth = 0;
         self.resyncBeatClockAt(0);
     }
