@@ -8,8 +8,8 @@
 | **2.x** | ~1992 | Protected Mode AIL. Introduced `DIG_` and `MDI_` prefixes. | DOS (Protected Mode) |
 | **3.x** | Mid 90s | Transition from DOS to Windows. Split headers (`AIL.H`, `DIG.H`). First "Miles Sound System". | DOS, Win 3.1, Win 95 |
 | **4.x** | Late 90s | Unified into `MSS.H`. | Win 95/98 |
-| **5.x** | ~1999 | Introduction of RIB (RAD Interface Broker) and the 3D provider API. DirectSound refinement. EAX support expanded. | Win 98/2000 |
-| **6.x** | ~2002 | **Mainstream Standard.** Digital Filter system, ASI (Audio Stream Interface). | Win XP, PS2, Xbox |
+| **5.x** | ~1999 | Introduction of RIB (RAD Interface Broker), ASI (Audio Stream Interface) and the 3D provider API. DirectSound refinement. EAX support expanded. | Win 98/2000 |
+| **6.x** | ~2002 | **Mainstream Standard.** Digital Filter system. | Win XP, PS2, Xbox |
 | **7.x** | ~2006 | Console optimization. Header cleanup (removed system includes). | Xbox 360, PS3, Wii |
 | **8.x** | ~2010 | **Modern Miles.** Event System, Soundbanks, Ogg Vorbis, Win64. | Win 7, iOS, Android |
 | **9.x** | ~2013 | Miles Studio integration. High-level authoring focus. | PS4, Xbox One |
@@ -37,7 +37,7 @@ Focus was on low-level hardware abstraction (Sound Blaster, AdLib) and early Win
 This version is the most common target for legacy game mods and wrappers (e.g., GTA III, Vice City, early CoD).
 
 - **Filter System:** Introduced `AIL_open_filter` and `AIL_filter_attribute`. Allowed real-time DSP effects.
-- **ASI (Audio Stream Interface):** A plugin system for compressed formats. `AIL_open_stream` started supporting MP3 and early Bink Audio via ASI providers.
+- **ASI (Audio Stream Interface):** A plugin system for compressed formats, present since 5.0. `AIL_open_stream` started supporting MP3 and early Bink Audio via ASI providers.
 - **RIB (RAD Interface Broker):** The backend for loading providers (`.flt`, `.asi`, `.m3d`), present since 5.0.
 - **3D Audio:** `AIL_set_3D_position` (present since 5.0) and early EAX support.
 

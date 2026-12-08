@@ -646,10 +646,10 @@ void        MSS_CALLBACK AIL_set_3D_position(H3DPOBJECT obj, F32 x, F32 y, F32 z
 void        MSS_CALLBACK AIL_set_3D_velocity(H3DPOBJECT obj, F32 x, F32 y, F32 z, F32 factor);
 void        MSS_CALLBACK AIL_set_3D_orientation(H3DPOBJECT obj, F32 front_x, F32 front_y, F32 front_z, F32 up_x, F32 up_y, F32 up_z);
 S32         MSS_CALLBACK AIL_enumerate_3D_providers(HMSSENUM* next, HPROVIDER* dest, char** name);
-/* v5 has two extra F32 arguments; the arity is part of the stdcall
- * decoration, so each range needs its own declaration. */
+/* v5 has two extra F32 arguments of undocumented meaning; the arity is
+ * part of the stdcall decoration, so each range needs its own declaration. */
 #if MSS_BEFORE(60)
-void        MSS_CALLBACK AIL_set_3D_sample_distances(H3DSAMPLE S, F32 max_dist, F32 min_dist, F32 cone_inner, F32 cone_outer);
+void        MSS_CALLBACK AIL_set_3D_sample_distances(H3DSAMPLE S, F32 max_dist, F32 min_dist, F32 unknown3, F32 unknown4);
 #else
 void        MSS_CALLBACK AIL_set_3D_sample_distances(H3DSAMPLE S, F32 max_dist, F32 min_dist);
 #endif

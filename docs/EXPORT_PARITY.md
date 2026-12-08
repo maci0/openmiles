@@ -21,7 +21,7 @@ per-version set the sweep uses is the `REF` map in
 9.1d. Other point releases appear in the historical notes below, where a
 different DLL was diffed against. A DLL circulating as `4.0h-mss32.dll` is
 byte-identical to 5.0h (its version resource says `5.0h`), so it is not a
-4.0 reference; 4.0g is, and 4.0b..4.0e differ from it only in 4.0b lacking
+4.0 reference; 4.0g is. 4.0d and 4.0e match it; 4.0b differs only in lacking
 `AIL_stream_ms_position` and `AIL_set_stream_ms_position`.
 
 ## Status
