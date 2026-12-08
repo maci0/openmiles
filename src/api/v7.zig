@@ -838,6 +838,14 @@ pub fn AIL_inspect_MP3(inspection_state: ?*anyopaque, mp3_image: ?*anyopaque, im
         es.* = .{};
         return;
     }
+    // Same lying-length refusal as every other caller-sized image
+    // (AIL_file_type, AIL_decompress_ASI): past the load bound the size is a
+    // claim over a shorter buffer, and enumerateFrames slices ptr[0..bytes_left]
+    // from it, reading up to gigabytes past the caller's allocation.
+    if (@as(u64, @intCast(image_size)) > openmiles.max_file_load_bytes) {
+        es.* = .{};
+        return;
+    }
     openmiles.mp3.inspect(es, img, image_size);
 }
 pub fn AIL_enumerate_MP3_frames(inspection_state: ?*anyopaque) callconv(.winapi) i32 {

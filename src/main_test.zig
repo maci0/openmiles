@@ -4959,6 +4959,11 @@ test "AIL_process_digital_audio mixes PCM sources into the dest buffer" {
     try testing.expectEqual(@as(i32, 0), dg.AIL_process_digital_audio(null, 8, 8000, 1, 2, @ptrCast(&srcs)));
     try testing.expectEqual(@as(i32, 0), dg.AIL_process_digital_audio(@ptrCast(&dest), 8, 8000, 1, 0, @ptrCast(&srcs)));
     try testing.expectEqual(@as(i32, 0), dg.AIL_process_digital_audio(@ptrCast(&dest), 8, 0, 1, 2, @ptrCast(&srcs)));
+    // A dest_size past the load bound is a lying length: refuse, and leave
+    // dest untouched (the mix would otherwise write toward gigabytes).
+    const huge: i32 = @intCast(openmiles.max_file_load_bytes + 1);
+    try testing.expectEqual(@as(i32, 0), dg.AIL_process_digital_audio(@ptrCast(&dest), huge, 8000, 1, 2, @ptrCast(&srcs)));
+    try testing.expectEqual(@as(i16, 110), dest[0]);
 }
 
 test "AIL_process_digital_audio frees a decode buffer of a source that runs out mid-mix" {
@@ -8729,6 +8734,21 @@ test "MP3 inspector parses real Layer III frames" {
 // cursor nor the remaining-byte count: AIL_enumerate_MP3_frames returned 1
 // forever on the same header, so the app's `while (AIL_enumerate_MP3_frames(&s))`
 // loop never terminated. The enumerator must skip past it and reach the end.
+test "MP3 inspector refuses an image_size past the load bound" {
+    // enumerateFrames slices ptr[0..bytes_left] from the inspected size, so
+    // a size past max_file_load_bytes is a lying length over a shorter
+    // buffer: the state stays zeroed and no frame is reported.
+    var img: [16]u8 = @splat(0);
+    img[0] = 0xFF;
+    img[1] = 0xFB;
+    img[2] = 0x90;
+    var es: openmiles.mp3.MP3_INFO = undefined;
+    const huge: i32 = @intCast(openmiles.max_file_load_bytes + 1);
+    api_v7b.AIL_inspect_MP3(&es, &img, huge);
+    try testing.expectEqual(@as(i32, 0), es.MP3_image_size);
+    try testing.expectEqual(@as(i32, 0), api_v7b.AIL_enumerate_MP3_frames(&es));
+}
+
 test "MP3 inspector skips a free-format zero-length frame instead of looping" {
     // A valid 128 kbps frame (FF FB 90 00, 417 bytes) followed by two free-format
     // headers (bitrate_index 0) that no tabulated bitrate can size.

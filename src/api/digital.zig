@@ -773,6 +773,10 @@ const max_mix_operations: usize = 256;
 // contract matches the SDK.
 pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u32, dest_format: u32, num_srcs: i32, src: ?*anyopaque) callconv(.winapi) i32 {
     if (dest == null or src == null or num_srcs <= 0 or dest_rate == 0 or dest_size <= 0) return 0;
+    // dest_size is the write bound below: past the load bound it is a lying
+    // length over a shorter caller buffer (every source extent carries the
+    // same refusal), so refuse before any frame is mixed into dest.
+    if (@as(u64, @intCast(dest_size)) > openmiles.max_file_load_bytes) return 0;
     const n: usize = @min(@as(usize, @intCast(num_srcs)), max_mix_operations);
     const srcs: [*]const openmiles.AILMIXINFO = @ptrCast(@alignCast(src.?));
 
