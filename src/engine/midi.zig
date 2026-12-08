@@ -1325,13 +1325,17 @@ pub const Sequence = struct {
                         },
                         tsf.TML_SET_TEMPO => {
                             self.applyTempoEvent(msg);
+                            // Only a tempo event (via applyTempoEvent) rewrites
+                            // tempo_ratio between renders: advanceTempoFade runs
+                            // after a render, never here, and no other switch arm
+                            // touches tempo fields. Refresh the clamped product
+                            // so this next chunk divides by it, instead of
+                            // recomputing the invariant product per event.
+                            msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
                         },
                         else => {},
                     }
                     if (!xmidi_jumped) self.current_msg = msg.*.next;
-                    // TML_SET_TEMPO above rewrites tempo_ratio (applyTempoEvent);
-                    // refresh the clamped product so this chunk divides by it.
-                    msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
                     continue;
                 }
                 // Account for tempo_ratio: when playing faster, fewer frames elapse per ms of MIDI time.

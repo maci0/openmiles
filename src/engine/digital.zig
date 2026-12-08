@@ -526,7 +526,21 @@ pub const CompressorNode = extern struct {
         while (f < n) : (f += 1) {
             const l = in[f * 2];
             const r = in[f * 2 + 1];
+            // Quiet-or-NaN frame at unity envelope: target = 1, coef = release,
+            // env += (1 - env) * release is still an update unless env == 1,
+            // where it adds exactly 0.0 * release = +0.0 (env stays +1.0;
+            // 1.0 + 0.0 == 1.0) and l * 1.0 == l bit for bit, -0.0 * 1.0 == -0.0
+            // included. @max absorbs a NaN operand (NaN peak reads as the other
+            // channel), so no per-sample isFinite check is owed here beyond the
+            // peak test the block already made. Silence between peaks is the
+            // common case on a bus, and it need not pay the envelope smoothing
+            // or the two unity multiplies per frame.
             const peak = @max(@abs(l), @abs(r));
+            if (env == 1.0 and !(peak > threshold)) {
+                out[f * 2] = l;
+                out[f * 2 + 1] = r;
+                continue;
+            }
             var target: f32 = 1.0;
             // A non-finite peak (Inf from a crafted stream) made the target
             // Inf/Inf = NaN, and one NaN step pinned env at NaN forever after.
@@ -2225,19 +2239,14 @@ pub const Sample = struct {
     pub fn status(self: *Sample) SampleStatus {
         if (self.is_done.load(.acquire)) return .done;
         if (self.is_paused) return .playing; // MSS: paused samples report SMP_PLAYING
-        if (self.is_initialized) {
-            if (ma.ma_sound_is_playing(&self.sound) != 0) return .playing;
-            // Not playing and not explicitly stopped: at_end reads .done, which
-            // is also the fallthrough below, so the at-end call only changed
-            // the answer for a stopped voice that had reached the end — and
-            // there .stopped is the correct report (stop() sets was_stopped
-            // after clearing is_done). Gating on !was_stopped keeps every
-            // status and drops the at-end load from the per-frame
-            // active-sample walk (CPU-percent polls walk every handle).
-            if (!self.was_stopped and ma.ma_sound_at_end(&self.sound) != 0) return .done;
-        }
+        if (self.is_initialized and ma.ma_sound_is_playing(&self.sound) != 0) return .playing;
         // Never played, or finished playing -> SMP_DONE; only after an explicit
         // AIL_stop_sample -> SMP_STOPPED (the SDK inits samples to SMP_DONE).
+        // The ma_sound_at_end probe the not-playing branch used to make only
+        // ever returned .done here -- the same value this fallthrough returns
+        // for every !was_stopped voice, playing-at-end included -- so it was
+        // dead work on every non-playing handle in the per-frame
+        // active-sample/CPU-percent walk, which visits every handle.
         return if (self.was_stopped) .stopped else .done;
     }
 
@@ -2993,13 +3002,12 @@ pub const Sample3D = struct {
         if (self.is_done.load(.acquire)) return .done;
         // Paused 3D samples report SMP_STOPPED (8), unlike 2D where paused reports SMP_PLAYING (4).
         if (self.is_paused) return .stopped;
-        if (self.is_initialized) {
-            if (ma.ma_sound_is_playing(&self.sound) != 0) return .playing;
-            // Same gate as Sample.status: not playing + not stopped reads
-            // .done either way, and a stopped voice keeps .stopped.
-            if (!self.was_stopped and ma.ma_sound_at_end(&self.sound) != 0) return .done;
-        }
+        if (self.is_initialized and ma.ma_sound_is_playing(&self.sound) != 0) return .playing;
         // Never played / finished -> SMP_DONE; only explicit stop -> SMP_STOPPED.
+        // Same dead at-end probe as Sample.status: its .done matched this
+        // fallthrough for every !was_stopped voice, so dropping it changes
+        // no status and removes a miniaudio walk from every non-playing
+        // handle the active-sample poll visits.
         return if (self.was_stopped) .stopped else .done;
     }
 
