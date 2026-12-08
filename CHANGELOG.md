@@ -48,6 +48,17 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.23] - 2026-12-08
+
+### Fixed
+
+- `AIL_controller_value` now reads back the value a controller was set
+  with: CC 7 and CC 11 cube-root tsf's stored gain before rescaling (CC 7
+  set to 64 read back as 16), and CC 7, 11 and 10 round to nearest instead
+  of truncating (centre pan 64 read back as 63).
+- `AIL_3D_sample_cone` clamps the reported outer volume to 0..127: an
+  out-of-range cone volume (3.0 or -1.0) came back as 381 or -126.
+
 ## [0.10.22] - 2026-12-08
 
 ### Fixed
@@ -2276,7 +2287,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.22...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.23...HEAD
+[0.10.23]: https://github.com/maci0/openmiles/compare/v0.10.22...v0.10.23
 [0.10.22]: https://github.com/maci0/openmiles/compare/v0.10.21...v0.10.22
 [0.10.21]: https://github.com/maci0/openmiles/compare/v0.10.20...v0.10.21
 [0.10.20]: https://github.com/maci0/openmiles/compare/v0.10.19...v0.10.20
