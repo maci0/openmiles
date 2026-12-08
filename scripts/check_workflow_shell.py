@@ -479,7 +479,12 @@ def main() -> int:
         return 1
     # S603: a fixed argv list with no shell, running the shellcheck resolved above.
     have_sc = subprocess.run(  # noqa: S603
-        [shellcheck, "--version"], capture_output=True, text=True, timeout=60, check=False
+        [shellcheck, "--version"],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
     ).stdout
     have_m = re.search(r"^version: (\S+)$", have_sc, re.MULTILINE)
     have_ver = have_m.group(1) if have_m else ""

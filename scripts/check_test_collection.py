@@ -121,7 +121,12 @@ def checked_zig():
         sys.exit(1)
     # S603: a fixed argv list with no shell, running the zig resolved above.
     have_zig = subprocess.run(  # noqa: S603
-        [zig, "version"], capture_output=True, text=True, timeout=60, check=False
+        [zig, "version"],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
     ).stdout.strip()
     if have_zig != want_m.group(1):
         print(
@@ -148,7 +153,11 @@ def build_test_binaries():
         [zig, "build", "test-binaries", "--summary", "all"],
         cwd=ROOT,
         capture_output=True,
-        text=True,
+        # UTF-8 whatever the console code page is, as in check_header.py:
+        # this output is printed on failure, and a Windows run on a legacy
+        # code page would otherwise fail to decode it first.
+        encoding="utf-8",
+        errors="replace",
         timeout=1800,
         check=False,
         env=deterministic_env(),

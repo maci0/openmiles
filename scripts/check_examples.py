@@ -164,7 +164,12 @@ def main():
         sys.exit(1)
     # S603: a fixed argv list with no shell, running the zig resolved above.
     have_zig = subprocess.run(  # noqa: S603
-        [zig, "version"], capture_output=True, text=True, timeout=60, check=False
+        [zig, "version"],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
     ).stdout.strip()
     if have_zig != want_zig.group(1):
         print(

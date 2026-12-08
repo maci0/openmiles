@@ -144,7 +144,10 @@ def last_tagged_version() -> tuple[str | None, bool]:
             [git, "describe", "--tags", "--abbrev=0", "--match=v*"],
             cwd=ROOT,
             capture_output=True,
-            text=True,
+            # UTF-8 whatever the console code page is; a Windows run on a
+            # legacy code page would otherwise decode with cp1252.
+            encoding="utf-8",
+            errors="replace",
             check=False,
             timeout=30,
         )
@@ -307,7 +310,8 @@ def _git(*args: str) -> str | None:
             [git, *args],
             cwd=ROOT,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
             timeout=30,
         )
