@@ -98,7 +98,7 @@ Update checklist:
 5. Check the **License** field against the project license before anything
    else, because every other step passes on a header the project is not
    allowed to ship. The vendored headers are compiled into the DLL, so their
-   grant travels inside a distribution made under GPL-3.0-only.
+   grant travels inside a distribution made under GPL-2.0-or-later.
    `scripts/gen_sbom.py` holds the ids that license can carry in
    `GPL_COMPATIBLE` and rejects anything else, so a header arriving under a
    non-commercial or source-available term fails the gate with the license

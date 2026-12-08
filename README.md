@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/maci0/openmiles/actions"><img src="https://github.com/maci0/openmiles/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License: GPL-3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue.svg" alt="License: GPL-2.0-or-later"></a>
   <a href="https://ziglang.org"><img src="https://img.shields.io/badge/built%20with-Zig%200.17.1-f7a41d.svg" alt="Built with Zig"></a>
 </p>
 
@@ -772,6 +772,7 @@ tell what third-party code the DLL carries without cloning this repository.
 
 ## License
 
-This project is licensed under the [GNU General Public License v3.0](LICENSE).
+This project is licensed under the [GNU General Public License v2.0](LICENSE)
+or, at your option, any later version (`GPL-2.0-or-later`).
 
 OpenMiles is a clean-room reimplementation. It does not contain any code from the original Miles Sound System by RAD Game Tools.

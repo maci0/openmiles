@@ -66,6 +66,15 @@ All notable changes to OpenMiles are recorded here. The format follows
   contain no RIB symbol or plugin-extension string. Migration: a v3 or v4
   deployment that relied on such a plugin builds with `-Dmss-version=5`.
 
+### Changed
+
+- Relicensed from GPL-3.0-only to GPL-2.0-or-later (issue #14), with the
+  agreement of every contributor. `LICENSE` is the verbatim GPLv2 text.
+  Code from GPLv2-only projects can now be combined with OpenMiles, and a
+  recipient may still take it under GPLv3. A vendored header now has to be
+  redistributable under GPLv2 as well, so `scripts/gen_sbom.py` no longer
+  accepts Apache-2.0.
+
 ### Fixed
 
 - The v4 build exports what 4.0 had: 31 `AIL_*` functions previously

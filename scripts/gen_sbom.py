@@ -19,7 +19,7 @@ check_vendored.py.
 
 A vendored license is also checked against the project license, not just
 recorded. Those headers are compiled into the shipped DLL, so a grant the
-project cannot redistribute under GPL-3.0-only is a compliance failure, and
+project cannot redistribute under GPL-2.0-or-later is a compliance failure, and
 without this check it would reach the inventory looking like any other entry.
 
 The output is byte-identical for identical inputs: no timestamp, no serial
@@ -56,7 +56,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 # asserted against LICENSE below rather than trusted here, so a relicensing
 # shows up as a failing gate instead of a stale id in the SBOM.
 SPEC_VERSION = "1.6"
-PROJECT_LICENSE = "GPL-3.0-only"
+PROJECT_LICENSE = "GPL-2.0-or-later"
 PROJECT_LICENSE_BANNER = "GNU GENERAL PUBLIC LICENSE"
 
 # deps/README.md writes licenses the way the upstream projects do, which is not
@@ -69,7 +69,7 @@ PROJECT_LICENSE_BANNER = "GNU GENERAL PUBLIC LICENSE"
 # project can redistribute and the ones it cannot. The incompatible ones are
 # listed deliberately: they are real licenses that turn up in the wild, and
 # naming them here is what lets GPL_COMPATIBLE below reject one with "not one
-# GPL-3.0-only can redistribute" rather than the misleading "neither an SPDX id
+# GPL-2.0-or-later can redistribute" rather than the misleading "neither an SPDX id
 # nor a known grant name", which sends a maintainer hunting a typo in a file
 # that has none.
 KNOWN_NON_SPDX = {
@@ -98,7 +98,8 @@ SPDX_IDS = {
     "Zlib",
 }
 
-# The ids out of the ones above that GPL-3.0-only can carry. The vendored
+# The ids out of the ones above that GPL-2.0-or-later can carry, under both
+# GPLv2 and GPLv3 (a recipient may pick either). The vendored
 # headers are compiled into the shipped DLL and redistributed under the project
 # license, so the grant has to be one the project can pass on: a non-commercial
 # or source-available term is not redistributable at all, and a permissive id
@@ -108,11 +109,11 @@ SPDX_IDS = {
 # An id outside this set stops the build rather than reaching the inventory.
 # Adding one is a deliberate act: check it against the project license first,
 # the way PIP_LICENSES below is checked. The test is one-directional on purpose.
-# GPL-2.0-only is absent because the compatibility does not run the other way:
-# the combined work cannot be distributed under GPL-3.0-only.
+# Apache-2.0 is absent because GPLv2 cannot carry its patent and
+# indemnification terms. GPL-2.0-only is absent because the combined work
+# would lose the "or later" grant.
 GPL_COMPATIBLE = {
     "0BSD",
-    "Apache-2.0",
     "Artistic-2.0",
     "BSD-2-Clause",
     "BSD-3-Clause",
@@ -265,7 +266,7 @@ def spdx_ids(declared, where):
 
 
 def check_redistributable(ids, where):
-    """Fail unless every grant is one the project can redistribute under GPL-3.0.
+    """Fail unless every grant is one the project can redistribute under PROJECT_LICENSE.
 
     The vocabulary check in spdx_ids only says the id resolves; this says the
     grant is passable on. A header vendored under a term the project license

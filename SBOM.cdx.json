@@ -12,7 +12,7 @@
       "licenses": [
         {
           "license": {
-            "id": "GPL-3.0-only"
+            "id": "GPL-2.0-or-later"
           }
         }
       ]
