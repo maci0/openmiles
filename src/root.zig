@@ -618,17 +618,29 @@ pub fn readWholeFile(path: []const u8) ![]u8 {
         zbuf[path.len] = 0;
         return fileCallbackReadAll(global_allocator, @ptrCast(&zbuf));
     }
-    const f = fs_compat.openFile(io, path, .{}) catch |err| return if (err == error.FileNotFound) error.FileNotFound else error.FileOpenFailed;
+    const f = fs_compat.openFile(io, path, .{}) catch |err| switch (err) {
+        error.FileNotFound => return error.FileNotFound,
+        else => return error.FileOpenFailed,
+    };
     defer f.close(io);
-    const sz = f.length(io) catch return error.UnknownSize;
+    const sz = f.length(io) catch |err| {
+        log("readWholeFile: cannot stat '{s}' ({any})\n", .{ path, err });
+        return error.UnknownSize;
+    };
     if (sz == 0 or sz > max_file_load_bytes) return error.BadSize;
     const buf = try global_allocator.alloc(u8, @intCast(sz));
     errdefer global_allocator.free(buf);
     // A truncated read stops short of the size stat reported, which is the
     // shape of a write that never finished; the length check below rejects it.
     const read_len = fs_compat.readLength(path, buf.len);
-    const n = f.readPositionalAll(io, buf[0..read_len], 0) catch return error.ReadFailed;
-    if (n < buf.len) return error.ReadFailed;
+    const n = f.readPositionalAll(io, buf[0..read_len], 0) catch |err| {
+        log("readWholeFile: cannot read '{s}' ({any})\n", .{ path, err });
+        return error.ReadFailed;
+    };
+    if (n < buf.len) {
+        log("readWholeFile: '{s}' ended after {d} of {d} bytes; refusing the truncated image\n", .{ path, n, buf.len });
+        return error.ReadFailed;
+    }
     return buf;
 }
 

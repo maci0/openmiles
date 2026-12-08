@@ -813,7 +813,10 @@ pub fn AIL_request_EOB_ASI_reset(s_opt: ?*Sample, buff_num: u32, new_stream_posi
         // argument inert.
         const bpf = @as(u64, s.bytesPerFrame());
         const frame: u64 = if (new_stream_position > 0) @as(u64, @intCast(new_stream_position)) / @max(bpf, 1) else 0;
-        _ = openmiles.ma.ma_sound_seek_to_pcm_frame(&s.sound, frame);
+        const seek_result = openmiles.ma.ma_sound_seek_to_pcm_frame(&s.sound, frame);
+        if (seek_result != openmiles.ma.MA_SUCCESS) {
+            log("AIL_request_EOB_ASI_reset: seek to stream position {d} (frame {d}) failed ({d}: {s}); playback continues from the current position\n", .{ new_stream_position, frame, seek_result, openmiles.maResultDescription(seek_result) });
+        }
         s.is_done.store(false, .release);
     }
 }
@@ -917,7 +920,10 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
     // ensureTotalCapacity commits the claimed extent up front (bomb);
     // the loop's cap bounds only appends, never the reservation. Output: s16.
     var length_frames: u64 = 0;
-    _ = openmiles.ma.ma_decoder_get_length_in_pcm_frames(&decoder, &length_frames);
+    const length_result = openmiles.ma.ma_decoder_get_length_in_pcm_frames(&decoder, &length_frames);
+    if (length_result != openmiles.ma.MA_SUCCESS) {
+        log("AIL_decompress_ASI: measuring the decoded length failed ({d}: {s}); the decode grows on demand\n", .{ length_result, openmiles.maResultDescription(length_result) });
+    }
     if (length_frames > 0) {
         const hint: u64 = @min(@min(length_frames *| @as(u64, pcm_bytes_per_frame), std.math.maxInt(usize)), openmiles.max_file_load_bytes);
         all_pcm.ensureTotalCapacity(openmiles.global_allocator, @intCast(hint)) catch |err| {

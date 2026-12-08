@@ -701,7 +701,11 @@ fn nextStepDepth(event_string: [*:0]const u8, step: *EVENT_STEP_INFO, scratch: [
         .version => {
             if (version_headers >= max_version_headers) return null;
             if (!d.stepTypeSep()) return null;
-            const ver = std.fmt.parseInt(i32, d.fieldText(), 10) catch -1;
+            const ver_text = d.fieldText();
+            const ver = std.fmt.parseInt(i32, ver_text, 10) catch |err| {
+                log("event decoder: version field '{s}' does not parse ({any}); the step is refused\n", .{ ver_text, err });
+                return null;
+            };
             if (ver != CURRENT_EVENT_VERSION) return null;
             if (d.p[0] == 0 or d.p[0] == '\r' or d.p[0] == '\n') return null;
             return nextStepDepth(@ptrCast(d.p), step, scratch, version_headers + 1);

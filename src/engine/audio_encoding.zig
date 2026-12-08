@@ -294,7 +294,10 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
     // ensureTotalCapacity commits the claimed extent up front (bomb);
     // the loop's cap bounds only appends, never the reservation.
     var length_frames: u64 = 0;
-    _ = root.ma.ma_decoder_get_length_in_pcm_frames(&decoder, &length_frames);
+    const length_result = root.ma.ma_decoder_get_length_in_pcm_frames(&decoder, &length_frames);
+    if (length_result != root.ma.MA_SUCCESS) {
+        log("decodeWavToPcm: measuring the decoded length failed ({d}: {s}); the decode grows on demand\n", .{ length_result, root.maResultDescription(length_result) });
+    }
     if (length_frames > 0) {
         const hint: u64 = @min(@min(length_frames *| @as(u64, channels), std.math.maxInt(usize)), root.max_file_load_bytes / 2);
         list.ensureTotalCapacity(allocator, @intCast(hint)) catch |err| {

@@ -208,24 +208,42 @@ fn applyLoopBlock(self: anytype, start_bytes: i32, end_bytes: i32) void {
             root.log("Sample: loop block ({d}..{d} bytes) is empty at {d} bytes per frame; the sample plays without a loop\n", .{ start_bytes, end_bytes, bpf });
             self.loop_end_frame = 0;
             if (self.decoder) |d| {
-                _ = ma.ma_data_source_set_range_in_pcm_frames(d, 0, std.math.maxInt(u64));
-                _ = ma.ma_data_source_set_loop_point_in_pcm_frames(d, 0, std.math.maxInt(u64));
+                const range_result = ma.ma_data_source_set_range_in_pcm_frames(d, 0, std.math.maxInt(u64));
+                if (range_result != ma.MA_SUCCESS) {
+                    root.log("Sample: clearing the loop range failed ({d}: {s}); the previous range stands\n", .{ range_result, root.maResultDescription(range_result) });
+                }
+                const loop_result = ma.ma_data_source_set_loop_point_in_pcm_frames(d, 0, std.math.maxInt(u64));
+                if (loop_result != ma.MA_SUCCESS) {
+                    root.log("Sample: clearing the loop point failed ({d}: {s}); the previous loop point stands\n", .{ loop_result, root.maResultDescription(loop_result) });
+                }
             }
             return;
         }
         self.loop_end_frame = end_frame;
         if (self.decoder) |d| {
-            _ = ma.ma_data_source_set_range_in_pcm_frames(d, 0, self.loop_end_frame);
+            const range_result = ma.ma_data_source_set_range_in_pcm_frames(d, 0, self.loop_end_frame);
+            if (range_result != ma.MA_SUCCESS) {
+                root.log("Sample: setting the loop range to {d} frames failed ({d}: {s}); the previous range stands\n", .{ self.loop_end_frame, range_result, root.maResultDescription(range_result) });
+            }
             // An infinite loop count is miniaudio's own, and it seeks to the
             // data source's loop point, which defaults to frame 0. Without this
             // the pre-roll before loop_start_frame is replayed on every pass.
-            _ = ma.ma_data_source_set_loop_point_in_pcm_frames(d, self.loop_start_frame, self.loop_end_frame);
+            const loop_result = ma.ma_data_source_set_loop_point_in_pcm_frames(d, self.loop_start_frame, self.loop_end_frame);
+            if (loop_result != ma.MA_SUCCESS) {
+                root.log("Sample: setting the loop point {d}..{d} failed ({d}: {s}); an infinite loop restarts at frame 0\n", .{ self.loop_start_frame, self.loop_end_frame, loop_result, root.maResultDescription(loop_result) });
+            }
         }
     } else {
         self.loop_end_frame = 0;
         if (self.decoder) |d| {
-            _ = ma.ma_data_source_set_range_in_pcm_frames(d, 0, std.math.maxInt(u64));
-            _ = ma.ma_data_source_set_loop_point_in_pcm_frames(d, 0, std.math.maxInt(u64));
+            const range_result = ma.ma_data_source_set_range_in_pcm_frames(d, 0, std.math.maxInt(u64));
+            if (range_result != ma.MA_SUCCESS) {
+                root.log("Sample: clearing the loop range failed ({d}: {s}); the previous range stands\n", .{ range_result, root.maResultDescription(range_result) });
+            }
+            const loop_result = ma.ma_data_source_set_loop_point_in_pcm_frames(d, 0, std.math.maxInt(u64));
+            if (loop_result != ma.MA_SUCCESS) {
+                root.log("Sample: clearing the loop point failed ({d}: {s}); the previous loop point stands\n", .{ loop_result, root.maResultDescription(loop_result) });
+            }
         }
     }
 }
@@ -240,7 +258,11 @@ const no_rate_factor: f32 = 1.0;
 fn bytePosition(self: anytype) u32 {
     if (!self.is_initialized) return 0;
     var cursor: u64 = 0;
-    _ = ma.ma_sound_get_cursor_in_pcm_frames(&self.sound, &cursor);
+    const cursor_result = ma.ma_sound_get_cursor_in_pcm_frames(&self.sound, &cursor);
+    if (cursor_result != ma.MA_SUCCESS) {
+        log("sample position query failed ({d}: {s}); reporting 0\n", .{ cursor_result, root.maResultDescription(cursor_result) });
+        return 0;
+    }
     const bpf = self.bytesPerFrame();
     // Saturating multiply, as in Sample3D.getLength: the clamp after the fact
     // does not protect the multiply, which panics in a checked build when the
@@ -254,7 +276,10 @@ fn seekBytePosition(self: anytype, pos: u32) void {
     if (!self.is_initialized) return;
     const bpf = self.bytesPerFrame();
     const frame: u64 = if (bpf > 0) (@as(u64, pos) + bpf / 2) / bpf else 0;
-    _ = ma.ma_sound_seek_to_pcm_frame(&self.sound, frame);
+    const seek_result = ma.ma_sound_seek_to_pcm_frame(&self.sound, frame);
+    if (seek_result != ma.MA_SUCCESS) {
+        log("sample seek to byte {d} (frame {d}) failed ({d}: {s}); playback position is unchanged\n", .{ pos, frame, seek_result, root.maResultDescription(seek_result) });
+    }
 }
 
 /// Millisecond position, shared by both sample types. The SDK's datarate is the
@@ -268,7 +293,11 @@ fn msPosition(self: anytype, rate_factor: f32) Sample.MsPosition {
     if (self.is_initialized) {
         if (self.decoder) |decoder| {
             var cursor: u64 = 0;
-            _ = ma.ma_sound_get_cursor_in_pcm_frames(&self.sound, &cursor);
+            const cursor_result = ma.ma_sound_get_cursor_in_pcm_frames(&self.sound, &cursor);
+            if (cursor_result != ma.MA_SUCCESS) {
+                log("sample ms position query failed ({d}: {s}); reporting 0\n", .{ cursor_result, root.maResultDescription(cursor_result) });
+                return pos;
+            }
             const native = @as(f64, @floatFromInt(decoder.outputSampleRate));
             const base: f64 = if (self.target_rate) |tr| @as(f64, tr) else native;
             const effective = base * @as(f64, rate_factor);
@@ -297,7 +326,10 @@ fn seekMsPosition(self: anytype, ms: i32, rate_factor: f32) void {
     const base: f64 = if (self.target_rate) |tr| @as(f64, tr) else native;
     const effective = base * @as(f64, rate_factor);
     const frame = satU64(@round(@as(f64, @floatFromInt(ms)) * effective / 1000.0));
-    _ = ma.ma_sound_seek_to_pcm_frame(&self.sound, frame);
+    const seek_result = ma.ma_sound_seek_to_pcm_frame(&self.sound, frame);
+    if (seek_result != ma.MA_SUCCESS) {
+        log("sample seek to {d} ms (frame {d}) failed ({d}: {s}); playback position is unchanged\n", .{ ms, frame, seek_result, root.maResultDescription(seek_result) });
+    }
 }
 
 /// Tear down a loaded sound and its backing allocations, shared by Sample
@@ -1088,7 +1120,10 @@ pub const DigitalDriver = struct {
         // A non-finite master volume would silence (or blast) every voice for
         // the driver's life; keep the current volume instead.
         if (!std.math.isFinite(volume)) return;
-        _ = ma.ma_engine_set_volume(&self.engine, volume);
+        const volume_result = ma.ma_engine_set_volume(&self.engine, volume);
+        if (volume_result != ma.MA_SUCCESS) {
+            log("DigitalDriver.setMasterVolume: setting master volume {d} failed ({d}: {s})\n", .{ volume, volume_result, root.maResultDescription(volume_result) });
+        }
     }
 
     pub fn getMasterVolume(self: *DigitalDriver) f32 {
@@ -1628,7 +1663,10 @@ pub const Sample = struct {
         _ = ma.ma_sound_set_end_callback(&self.sound, Sample.eosCallbackBridge, self);
         self.applyS3DState();
         if (self.loop_end_frame > 0) {
-            _ = ma.ma_data_source_set_range_in_pcm_frames(decoder, 0, self.loop_end_frame);
+            const range_result = ma.ma_data_source_set_range_in_pcm_frames(decoder, 0, self.loop_end_frame);
+            if (range_result != ma.MA_SUCCESS) {
+                log("Sample: setting the loop range to {d} frames on load failed ({d}: {s}); the sample plays its full length\n", .{ self.loop_end_frame, range_result, root.maResultDescription(range_result) });
+            }
         }
     }
 
@@ -1835,7 +1873,10 @@ pub const Sample = struct {
         // A short read means the file shrank or became unreadable mid-load; the
         // truncated image would decode as garbage (or fail confusingly inside
         // miniaudio), so refuse it like readWholeFile does.
-        if (n < size) return error.ReadFailed;
+        if (n < size) {
+            log("Sample.loadFromFile: '{s}' ended after {d} of {d} bytes; refusing the truncated image\n", .{ path, n, size });
+            return error.ReadFailed;
+        }
         // loadFromOwnedMemory takes ownership of buf directly, avoiding a redundant copy
         try self.loadFromOwnedMemory(buf);
     }
@@ -2789,7 +2830,10 @@ pub const Sample3D = struct {
         self.applyCone();
         ma.ma_sound_set_direction(&self.sound, self.orient_fx, self.orient_fy, -self.orient_fz);
         if (self.loop_end_frame > 0) {
-            _ = ma.ma_data_source_set_range_in_pcm_frames(decoder, 0, self.loop_end_frame);
+            const range_result = ma.ma_data_source_set_range_in_pcm_frames(decoder, 0, self.loop_end_frame);
+            if (range_result != ma.MA_SUCCESS) {
+                log("Sample3D: setting the loop range to {d} frames on load failed ({d}: {s}); the sample plays its full length\n", .{ self.loop_end_frame, range_result, root.maResultDescription(range_result) });
+            }
         }
     }
 

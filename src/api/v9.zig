@@ -181,7 +181,11 @@ pub fn AIL_sample_loaded_len(s_opt: ?*Sample) callconv(.winapi) i32 {
     const s = s_opt orelse return 0;
     if (!s.is_initialized) return 0;
     var cursor: u64 = 0;
-    _ = openmiles.ma.ma_sound_get_cursor_in_pcm_frames(&s.sound, &cursor);
+    const cursor_result = openmiles.ma.ma_sound_get_cursor_in_pcm_frames(&s.sound, &cursor);
+    if (cursor_result != openmiles.ma.MA_SUCCESS) {
+        log("AIL_sample_loaded_len: cursor query failed ({d}: {s}); reporting 0\n", .{ cursor_result, openmiles.maResultDescription(cursor_result) });
+        return 0;
+    }
     const total = s.cached_length_frames;
     const remaining: u64 = if (cursor < total) total - cursor else 0;
     const bpf: u64 = s.bytesPerFrame();
