@@ -3738,7 +3738,7 @@ test "AIL_set/sample_speaker_scale_factors round-trip via the channel map (SDK)"
     var out = [_]f32{ -1, -1, -1 };
     api_v8b.AIL_sample_speaker_scale_factors(s, &idx, &out, 3);
     try testing.expect(@abs(out[0] - 0.25) < 0.0001 and @abs(out[1] - 0.75) < 0.0001);
-    try testing.expectEqual(@as(f32, -1), out[2]); // BACK_LEFT unmapped -> left untouched
+    try testing.expectEqual(@as(f32, 0), out[2]); // BACK_LEFT unmapped -> 0, not caller's stale -1
     // Null/zero guards: no crash, and the levels the last real call stored are
     // still the ones the getter reports. Reading them back is the assertion; a
     // setter that wrote speaker_levels[] on a null sample or a zero count would

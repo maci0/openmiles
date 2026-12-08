@@ -845,9 +845,15 @@ pub fn AIL_sample_speaker_scale_factors(s_opt: ?*Sample, dest_speaker_indexes: ?
     var i: usize = 0;
     while (i < n_capped) : (i += 1) {
         const spk = dest[i];
-        if (spk < 0 or spk > SPK_MAX_INDEX) continue;
+        // Unmapped/invalid speakers read as 0, as the v7 channel-levels
+        // getter does for unmapped pairs: leaving the caller's slot untouched
+        // would hand back whatever the caller had there before.
+        if (spk < 0 or spk > SPK_MAX_INDEX) {
+            lv[i] = 0.0;
+            continue;
+        }
         const chan = row[@intCast(spk)];
-        if (chan != SPK_X) lv[i] = s.speaker_levels[@intCast(chan)];
+        lv[i] = if (chan != SPK_X) s.speaker_levels[@intCast(chan)] else 0.0;
     }
 }
 pub fn AIL_sample_stage_property(sample: ?*anyopaque, stage: i32, name_p: ?*anyopaque, channel: i32, before_value: ?*anyopaque, new_value: ?*anyopaque, after_value: ?*anyopaque) callconv(.winapi) i32 {

@@ -1235,7 +1235,10 @@ fn wavSourceFormat(data: []const u8) WavSourceFormat {
             const format_tag = std.mem.readInt(u16, data[off .. off + 2][0..2], .little);
             const channels = std.mem.readInt(u16, data[off + 2 .. off + 4][0..2], .little);
             const bits = std.mem.readInt(u16, data[off + 14 .. off + 16][0..2], .little);
-            if (channels != 0 and bits != 0) {
+            // Sub-byte bits (e.g. 4) floor to 0 bytes/sample: keep bpf null
+            // (the "no readable fmt" answer) rather than a present 0 that
+            // src_bpf then stores as a known frame size.
+            if (channels != 0 and bits >= 8) {
                 out.bpf = @as(u32, channels) * (@as(u32, bits) / 8);
             }
             if (format_tag == 0x11 and channels != 0) {
