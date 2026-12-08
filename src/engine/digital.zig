@@ -1273,7 +1273,6 @@ pub const DigitalDriver = struct {
     pub fn getListenerWorldUp(self: *DigitalDriver) ma.ma_vec3f {
         return fromMSS(ma.ma_engine_listener_get_world_up(&self.engine, 0));
     }
-
 };
 
 pub const SamplePcmFormat = struct {
