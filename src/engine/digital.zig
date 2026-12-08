@@ -8,22 +8,22 @@ const fs_compat = root.fs_compat;
 const io = root.io;
 
 const deg2rad = root.deg2rad;
-/// Finite-degree -> radian saturation for a cone angle. Any angle past
-/// ~3.4e38 degrees is already >= 180 degrees many times over at every
-/// miniaudio comparison, so saturating at 1.0e6 degrees (far beyond the
-/// 360-degree full cone) preserves the audible cone while keeping
-/// `deg * deg2rad` finite: 3.4e38 * pi/180 overflows f32 to +Inf, which
-/// ma_sound_set_cone then stores and whose cos() compares false in the
-/// spatializer (full-volume cone for a huge input, a 0-degree cone for
-/// the symmetric negative). Non-finite input is the caller's keep-previous
-/// case and never reaches here; the finite guard is belt-and-braces.
+/// Finite-degree -> radian saturation for a cone angle. An angle
+/// far past 360 degrees is a full cone at every miniaudio
+/// comparison, so saturating at 1.0e6 degrees preserves the
+/// audible cone while keeping the radian value handed to
+/// ma_sound_set_cone bounded; an unbounded angle (up to f32max
+/// degrees, ~5.9e36 rad -- the product itself stays finite)
+/// pushes cos() precision in the spatializer into noise
+/// (full-volume for a huge cone, a 0-degree cone when negated).
+/// Non-finite input is the caller's keep-previous case and
+/// never reaches here; the finite guard is belt-and-braces.
 pub fn coneRadFromDeg(deg: f32) f32 {
     if (!std.math.isFinite(deg)) return 360.0 * deg2rad;
     return std.math.clamp(deg, -1.0e6, 1.0e6) * deg2rad;
 }
-/// Saturate an already-radians cone angle the same way, for Sample3D's
-/// radian-native fields: no degree round-trip (rad/deg2rad overflows f32
-/// for a huge stored rad and would fall into the guard above).
+/// Saturate an already-radians cone angle the same way, for
+/// Sample3D's radian-native fields, so no degree round-trip is needed.
 pub fn satConeRad(rad: f32) f32 {
     if (!std.math.isFinite(rad)) return 360.0 * deg2rad;
     return std.math.clamp(rad, -1.0e6 * deg2rad, 1.0e6 * deg2rad);

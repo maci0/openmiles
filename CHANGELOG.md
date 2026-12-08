@@ -48,6 +48,56 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.20] - 2026-12-08
+
+### Fixed
+
+- Clearing stale state on reuse: loading a new file into a MIDI sequence
+  now clears the predecessor's user tempo (`AIL_set_sequence_tempo`) and
+  its tempo fade, so `recalcTempoRatio` no longer applies the old file's
+  ratio and `AIL_sequence_tempo` no longer reports it; a plain sample
+  start likewise clears the v9 schedule time, so
+  `AIL_sample_schedule_time` no longer reports a start the voice no
+  longer waits for after `AIL_schedule_start_sample`.
+- Cone angles, reverb, and DLS preferences fail safe on non-finite
+  input: a finite but huge cone angle saturates (`coneRadFromDeg` /
+  `satConeRad` / `coneDegFromRad`) to a bounded value instead of
+  storing ~1e38 degrees; a non-finite cone angle keeps the stored
+  cone. A NaN reverb room type builds decay 0 rather than `clamp`'s
+  upper bound 0.95 (the longest tail), and NaN wet/dry levels read as
+  0/1 instead of full wet/dry; non-finite DLS filter preferences keep
+  the current value per axis. Stored values the getters round-trip are
+  unchanged where they already were.
+- Partial whole-file writes no longer leave a file a later read can
+  take for complete: `AIL_file_write` and `AIL_WAV_file_write` remove
+  the partial file on a failed or short write (and log byte counts),
+  `RIB_load_provider_library` never returns the provider `adoptPlugin`
+  freed on its failure paths (a duplicate answers with the live module,
+  an untrackable load fails), and the orphan temp-image sweep deletes
+  through the opened directory handle instead of re-resolving the path.
+- Path gates refuse more spellings whose on-disk target differs from
+  the written name: `isSafeWritePath` now refuses UNC spellings
+  (`\\server\share\...`, `//server/share/...`), a leading `~`, an NTFS
+  named stream (`name:stream`) in any component, and a component
+  ending in a dot or space in any component (not only the basename);
+  `isSafeProviderLibraryPath` refuses a leading `~`; and the
+  forbidden-codepoint check adds U+061C (Arabic letter mark) beside
+  the bidi controls. The debug log refuses a pre-planted symlink or
+  non-regular file at `OPENMILES_LOG_PATH` (checked without following
+  links, and re-checked on the opened handle) and stays console-only
+  rather than appending through it.
+- Speaker and WAV-format edges: `AIL_sample_speaker_scale_factors`
+  writes 0 for an unmapped or invalid speaker slot instead of leaving
+  the caller's value untouched, and a sub-byte WAV `bits` field
+  (< 8) yields no `bpf` rather than a present 0 stored as a known
+  frame size.
+
+### Changed
+
+- Unused-parameter boilerplate in stubs (`_ = param;`) is dropped and
+  the test-skip gates share `main_guard` instead of duplicating the
+  `BrokenPipeError` handling. No exported behaviour change.
+
 ## [0.10.19] - 2026-12-08
 
 ### Fixed
@@ -2185,7 +2235,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.19...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.20...HEAD
+[0.10.20]: https://github.com/maci0/openmiles/compare/v0.10.19...v0.10.20
 [0.10.19]: https://github.com/maci0/openmiles/compare/v0.10.18...v0.10.19
 [0.10.18]: https://github.com/maci0/openmiles/compare/v0.10.17...v0.10.18
 [0.10.17]: https://github.com/maci0/openmiles/compare/v0.10.16...v0.10.17

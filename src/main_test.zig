@@ -3006,10 +3006,10 @@ test "Sample setReverb NaN room type builds no feedback tail" {
     try testing.expectEqual(@as(f32, 0.0), openmiles.ma.ma_delay_node_get_decay(sample.reverb_node.?));
 }
 
-test "huge finite cone angles saturate instead of overflowing to Inf" {
-    // 3.4e38 deg * pi/180 overflows f32 to +Inf; the spatializer's cos(Inf)
-    // compares false everywhere (full volume for +huge, 0-degree cone for
-    // -huge). Saturation keeps both finite and audible-equivalent.
+test "huge finite cone angles saturate to a bounded value" {
+    // f32max degrees * pi/180 stays finite (~5.9e36 rad), but an angle
+    // that large is noise to the spatializer's cos(). Saturation keeps
+    // both signs bounded (1.0e6 degrees) and audible-equivalent.
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
     const s = try openmiles.Sample3D.init(drv);

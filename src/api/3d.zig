@@ -268,10 +268,10 @@ pub fn AIL_set_3D_sample_loop_block(s: ?*anyopaque, loop_start: i32, loop_end: i
 pub fn AIL_set_3D_sample_cone(s: ?*anyopaque, inner_angle: f32, outer_angle: f32, outer_volume: i32) callconv(.winapi) void {
     const p = s orelse return;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    // A non-finite angle keeps the stored (omnidirectional) cone. A finite
-    // but huge angle saturates in applyCone (helpers in engine/digital.zig):
-    // storing deg*deg2rad verbatim here would overflow f32 to +Inf for
-    // deg > ~1.9e40 and poison the getter the same way.
+    // A non-finite angle keeps the stored cone. A finite but huge angle
+    // saturates via satConeRad (engine/digital.zig) instead of storing
+    // deg*deg2rad verbatim, so the getter and the spatializer see a
+    // bounded value (1.0e6 degrees) rather than ~1e38.
     if (std.math.isFinite(inner_angle)) sample.cone_inner_rad = openmiles.satConeRad(inner_angle * openmiles.deg2rad);
     if (std.math.isFinite(outer_angle)) sample.cone_outer_rad = openmiles.satConeRad(outer_angle * openmiles.deg2rad);
     const clamped: f32 = @floatFromInt(@min(@max(outer_volume, 0), 127));
