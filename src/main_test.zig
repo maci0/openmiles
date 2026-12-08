@@ -11686,8 +11686,7 @@ test "AIL_size_processed_digital_audio requires 4 bits for the ADPCM count" {
 test "AIL_mem_printf formats its variadic arguments (not the format verbatim)" {
     const m = api_v8.AIL_mem_create() orelse return error.NoMem;
     defer _ = api_v8.AIL_mem_close(m, null, null);
-    const Fn = *const fn (?*anyopaque, [*:0]const u8, ...) callconv(.c) i32;
-    const f: Fn = @ptrCast(&api_v8.AIL_mem_printf);
+    const f = api_v8.AIL_mem_printf;
     const n = f(m, "x=%d s=%s f=%.2f", @as(c_int, 42), "hi", @as(f64, 1.5));
     try testing.expectEqual(@as(i32, 16), n);
     _ = api_v8.AIL_mem_seek(m, 0);
@@ -11696,10 +11695,15 @@ test "AIL_mem_printf formats its variadic arguments (not the format verbatim)" {
     try testing.expectEqual(@as(i32, 16), r);
     try testing.expectEqualSlices(u8, "x=42 s=hi f=1.50", dst[0..16]);
     // No conversion specifiers: the format goes in unchanged. A null
-    // stream or format writes nothing and reports 0.
+    // stream or format, or an empty result, writes nothing and reports 0.
     try testing.expectEqual(@as(i32, 5), f(m, "plain"));
     try testing.expectEqual(@as(i32, 0), f(null, "x=%d", @as(c_int, 1)));
-    const null_fmt: ?[*:0]const u8 = null;
-    const f_null: *const fn (?*anyopaque, ?[*:0]const u8, ...) callconv(.c) i32 = @ptrCast(&api_v8.AIL_mem_printf);
-    try testing.expectEqual(@as(i32, 0), f_null(m, null_fmt));
+    try testing.expectEqual(@as(i32, 0), f(m, null));
+    try testing.expectEqual(@as(i32, 0), f(m, ""));
+    // The 4096-byte ceiling: 4095 formatted bytes fit beside the NUL; 4096
+    // are refused whole, not truncated, and the stream does not move.
+    try testing.expectEqual(@as(i32, 4095), f(m, "%*s", @as(c_int, 4095), ""));
+    const before = api_v8.AIL_mem_pos(m);
+    try testing.expectEqual(@as(i32, 0), f(m, "%*s", @as(c_int, 4096), ""));
+    try testing.expectEqual(before, api_v8.AIL_mem_pos(m));
 }

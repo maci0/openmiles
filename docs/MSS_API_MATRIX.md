@@ -38,7 +38,7 @@ This matrix tracks the availability of major API groups across different histori
 | Volume / Panning Control | v2 | 🟢 | 🟢 | 🟢 | 🟢 Full | |
 | Memory Image Loading | v3 | 🔴 | 🟢 | 🟢 | 🟢 Full | |
 | Streaming (File-based) | v3 | 🔴 | 🟢 | 🟢 | 🟢 Full | |
-| Input API | v4 | 🔴 | 🔴 | 🟢 | 🟢 Full | Recording via miniaudio capture device |
+| Input API | v5 (5.0g) | 🔴 | 🔴 | 🟢 | 🟢 Full | Recording via miniaudio capture device |
 | Compression API | v5 | 🔴 | 🔴 | 🟢 | 🟢 Full | IMA-ADPCM WAV encode via the bundled encoder, decode by wrapping the raw blocks in a WAV for miniaudio |
 | Filter API | v6 | 🔴 | 🔴 | 🟢 | 🟢 Full | Low-pass filter via miniaudio ma_lpf_node; real-time cutoff/order control |
 
@@ -59,7 +59,7 @@ This matrix tracks the availability of major API groups across different histori
 ## 5. RIB (RAD Interface Broker)
 | Function Group | Intro | AIL v2 | MSS v3 | MSS 6.6 | OpenMiles | Notes |
 |:---|:---:|:---:|:---:|:---:|:---:|:---|
-| Provider Infrastructure | v4 | 🔴 | 🔴 | 🟢 | 🟢 Full | |
+| Provider Infrastructure | v5 | 🔴 | 🔴 | 🟢 | 🟢 Full | |
 | Provider Enumeration | v5 | 🔴 | 🔴 | 🟢 | 🟢 Full | Real provider enumeration with interface matching |
 
 ---

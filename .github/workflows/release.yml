@@ -522,11 +522,14 @@ jobs:
             # .buildid carries the stripped directory; a CodeView record
             # would add a .debug section. Assert on the section names,
             # which objdump -h prints the same way across binutils.
-            if objdump -h "$dll" | grep -qE 'debug'; then
+            # Here-strings, not pipes: grep -q exits on its first match, and
+            # under pipefail the writer's SIGPIPE would invert the test.
+            sections=$(objdump -h "$dll")
+            if grep -qE 'debug' <<<"$sections"; then
               echo "DLL carries a debug section; not stripped"
               exit 1
             fi
-            if ! objdump -h "$dll" | grep -q '\.buildid'; then
+            if ! grep -q '\.buildid' <<<"$sections"; then
               echo "no .buildid section; Debug Directory does not match the stripped layout"
               exit 1
             fi

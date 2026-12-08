@@ -167,10 +167,10 @@ comptime {
             .{ .name = "AIL_set_3D_position", .stack_size = 16, .ver = 50, .ver_max = 66 },
             .{ .name = "AIL_set_3D_velocity", .stack_size = 20, .ver = 50, .ver_max = 66 },
             .{ .name = "AIL_set_3D_orientation", .stack_size = 28, .ver = 50, .ver_max = 66 },
-            // v6+ simplified the distances calls to 3 args (@12); v4/v5 used the
-            // wider 5-arg (@20) form (v5 also adds a float_distances @20 pair).
+            // v6+ simplified the distances calls to 3 args (@12); v5 used the
+            // wider 5-arg (@20) form, plus a float_distances @20 pair.
             .{ .name = "AIL_set_3D_sample_distances", .stack_size = 12, .ver = 60, .ver_max = 69 },
-            .{ .name = "AIL_set_3D_sample_distances", .stack_size = 20, .ver = 50, .ver_max = 59, .symbol = "AIL_set_3D_sample_distances_v4" },
+            .{ .name = "AIL_set_3D_sample_distances", .stack_size = 20, .ver = 50, .ver_max = 59, .symbol = "AIL_set_3D_sample_distances_v5" },
             .{ .name = "AIL_set_3D_sample_float_distances", .stack_size = 20, .ver = 50, .ver_max = 59, .symbol = "AIL_set_3D_sample_float_distances_v5" },
             .{ .name = "AIL_3D_sample_float_distances", .stack_size = 20, .ver = 50, .ver_max = 59, .symbol = "AIL_3D_sample_float_distances_v5" },
             .{ .name = "AIL_set_listener_3D_position", .stack_size = 16, .ver = 70 },
@@ -288,7 +288,7 @@ comptime {
             .{ .name = "AIL_start_sample_at", .stack_size = 8, .ver_max = 39 },
             .{ .name = "AIL_open_stream_ex", .stack_size = 16, .ver_max = 39 },
             .{ .name = "AIL_3D_sample_distances", .stack_size = 12, .ver = 60, .ver_max = 69 },
-            .{ .name = "AIL_3D_sample_distances", .stack_size = 20, .ver = 50, .ver_max = 59, .symbol = "AIL_3D_sample_distances_v4" },
+            .{ .name = "AIL_3D_sample_distances", .stack_size = 20, .ver = 50, .ver_max = 59, .symbol = "AIL_3D_sample_distances_v5" },
             // Sequence extras
             .{ .name = "AIL_sequence_ms_position", .stack_size = 12, .ver = 40, .ver_max = 70 },
             .{ .name = "AIL_set_sequence_ms_position", .stack_size = 8, .ver = 40, .ver_max = 70 },
@@ -459,10 +459,11 @@ comptime {
             .{ .name = "AIL_set_mem_callbacks", .stack_size = 8, .ver = 40 },
             .{ .name = "AIL_compress_ADPCM", .stack_size = 12, .ver = 40, .ver_max = 70 },
             .{ .name = "AIL_decompress_ADPCM", .stack_size = 12, .ver = 40 },
-            // v4/v5 used AIL_input_open@12 / AIL_input_close@4; v6 renamed them to
-            // the 1-arg AIL_open_input@4 / AIL_close_input@4.
-            .{ .name = "AIL_input_open", .stack_size = 12, .ver = 40, .ver_max = 59 },
-            .{ .name = "AIL_input_close", .stack_size = 4, .ver = 40, .ver_max = 59, .symbol = "AIL_close_input" },
+            // 5.0g..5.0r export AIL_input_open@12 / AIL_input_close@4; v6 renamed
+            // them to the 1-arg AIL_open_input@4 / AIL_close_input@4. 5.0b, the
+            // v5 build's surface, has neither, so both are in never_export.
+            .{ .name = "AIL_input_open", .stack_size = 12, .ver = 50, .ver_max = 59 },
+            .{ .name = "AIL_input_close", .stack_size = 4, .ver = 50, .ver_max = 59, .symbol = "AIL_close_input" },
             .{ .name = "AIL_open_input", .stack_size = 4, .ver = 60 },
             .{ .name = "AIL_close_input", .stack_size = 4, .ver = 60 },
             .{ .name = "AIL_set_input_state", .stack_size = 8, .ver = 60 },
@@ -903,8 +904,6 @@ comptime {
             "AIL_close_midi_driver",
             "AIL_quick_stop",
             "AIL_DLS_unload_file",
-            "AIL_input_open",
-            "AIL_input_close",
             "AIL_pause_sequence",
             "AIL_3D_sample_float_distances",
             "AIL_set_3D_sample_float_distances",
@@ -912,6 +911,10 @@ comptime {
             "AIL_open_stream_ex",
             "AIL_start_sample_at",
             "AIL_get_DirectSound3D_info",
+            // Real 5.0g..5.0r exports, but absent from 5.0b, the surface the
+            // v5 build reproduces (see the input rows in the table).
+            "AIL_input_open",
+            "AIL_input_close",
             // The v6 "resource library" and sample-attribute persistence names,
             // and the filter/stage *_attribute / *_preference spellings: none
             // appear in any reference DLL or SDK header (the real DSP-property
@@ -956,7 +959,9 @@ comptime {
         // They are NOT in the stdcall targets loop, so they need explicit /EXPORT renames so the
         // DLL export table contains the bare name (AIL_debug_printf) rather than _AIL_debug_printf.
         // The linker automatically prepends `_` to the symbol reference in /EXPORT:name=symbol,
-        // so we use the bare name (without leading underscore) as the symbol.
+        // so we use the bare name (without leading underscore) as the symbol. A table export's
+        // COFF symbol is `__NAME@N` (the table names it `_NAME`, stdcall adds another `_`), so
+        // an alias of one names `_NAME@N` and gets the second underscore the same way.
         // AIL_sprintf was introduced in 5.0 (3.6a exports neither it nor
         // AIL_debug_printf); AIL_debug_printf runs 5.0..8.0 and is gone by 9.1d.
         // AIL_mem_printf arrives with the rest of the AIL_mem_* family in 8.0.

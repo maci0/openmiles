@@ -306,7 +306,7 @@ release the export table mimics. `6` and `6.6` are the same build (both encode
 66); the other values are distinct. Each value reproduces that version's
 reference `mss32.dll` export table with **zero missing decorated exports** —
 including the per-version ABI quirks (functions whose stdcall arity changed
-across releases, e.g. `init_sample` `@4→@12→@8`, the v4/v5 5-arg 3D-distance
+across releases, e.g. `init_sample` `@4→@12→@8`, the v5 5-arg 3D-distance
 variants, the v7-only DSP-stage API, and the v8 vs v9 `Miles*` event-API
 arities).
 
@@ -350,8 +350,8 @@ routing those instances through the miniaudio mixer for actual audio output
 sounds are tracked and queryable but silent.
 
 The `.asi` plugin ABI (`RIB_INTERFACE_ENTRY` layout + ASI/RIB callback
-signatures) is stable across MSS v4–v9, so a plugin built for any v4+ release
-loads into any v4+ build; the loader is absent only from a v3 build.
+signatures) is stable across MSS v5–v9 (RIB first ships in 5.0), so a plugin
+built for any of those releases loads into any v5+ build.
 
 > **Note:** `zig build test` on an **aarch64** host is not supported, on any
 > operating system. Zig maps `callconv(.winapi)` to `aarch64_aapcs_win` by

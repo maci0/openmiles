@@ -84,7 +84,7 @@ behaviour, not linkability.
 | `AIL_serve` | 🟢 Implemented | Mixes on miniaudio's own audio thread; the call itself advances the sources that asked for automatic 3D dead reckoning by the time since the previous serve |
 
 ## RIB / ASI Plugin System
-*(v4 interface API; provider management, enumeration and the ASI codecs from v5+)*
+*(v5+: interface API, provider management, enumeration and the ASI codecs)*
 | Function | Status | Notes |
 |----------|--------|-------|
 | `AIL_request_EOB_ASI_reset` | 🟢 Implemented | |
@@ -450,7 +450,7 @@ behaviour, not linkability.
 | `AIL_decompress_ASI` | 🟢 Implemented | Decodes to 16-bit PCM at the source's channels and rate via miniaudio, writes as WAV |
 
 ## Input API
-*(Appeared in MSS v4+)*
+*(Appeared in MSS v5+, from 5.0g)*
 | Function | Status | Notes |
 |----------|--------|-------|
 | `AIL_close_input` | 🟢 Implemented | Stops and frees miniaudio capture device |
@@ -547,7 +547,7 @@ the one in `scripts/check_all_versions.sh` in step, and
 `scripts/check_header.py` still checks all three against the export table.
 
 Per-version arity differences are reproduced exactly (e.g. `AIL_init_sample`
-`@4→@12→@8`, the v4/v5 5-arg `AIL_3D_sample_distances@20`, the v7-only `@16`
+`@4→@12→@8`, the v5 5-arg `AIL_3D_sample_distances@20`, the v7-only `@16`
 DSP-stage API, `MIX_RIB_MAIN` `@8`/`@20`, and the v8-vs-v9 `Miles*` event-API
 arities) via per-version export aliases. Renames across a version boundary are
 reproduced the same way: 6.0 exports `AIL_input_info@4` and 6.1+ exports

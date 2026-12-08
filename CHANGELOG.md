@@ -55,23 +55,35 @@ All notable changes to OpenMiles are recorded here. The format follows
 - `-Dmss-version=4` now reproduces the 4.0g export table (213 exports, 0
   missing, 0 extra). It no longer exports the 12 cdecl `RIB_*` functions
   or `AIL_3D_sample_distances@20` / `AIL_set_3D_sample_distances@20`,
-  which no 4.0 DLL has (RIB and the 3D sample API arrived in 5.0).
-  Migration: a caller importing those from a v4 build uses
-  `-Dmss-version=5`, which still exports them.
+  which no 4.0 DLL has (RIB and the 3D sample API arrived in 5.0), and
+  `mss.h` no longer declares those `RIB_*` prototypes at v4, so a C
+  caller fails at compile time rather than link time. Migration: a caller
+  using them from a v4 build uses `-Dmss-version=5`, which still exports
+  and declares them.
 
 ### Fixed
 
-- The v4 build exports what 4.0 had: the DLS, `AIL_quick_*` millisecond,
-  `*_ms_position`, ADPCM, `AIL_WAV_info`, `AIL_file_type` and
-  `AIL_us_count` families (35 functions and 10 `DLS*` exports, previously
-  gated to 5.0), the 4.0 arities of `AIL_compress_DLS@12`,
+- The v4 build exports what 4.0 had: 31 `AIL_*` functions previously
+  gated to 5.0 (the `AIL_DLS_*` driver calls, `AIL_find_DLS`,
+  `AIL_merge_DLS_with_XMI`, `AIL_MIDI_to_XMI`, `AIL_list_MIDI`, the
+  `AIL_quick_*` millisecond calls, `AIL_quick_load_mem`, `AIL_quick_type`,
+  the sample, stream and sequence `*_ms_position` calls, the ADPCM calls,
+  `AIL_set_sample_adpcm_block_size`, `AIL_WAV_info`, `AIL_file_type`,
+  `AIL_redbook_open_drive`, `AIL_sample_granularity`,
+  `AIL_set_DirectSound_HWND` and `AIL_us_count`),
+  the 10 `DLS*` exports, the 4.0 arities of `AIL_compress_DLS@12`,
   `AIL_extract_DLS@24`, `AIL_filter_DLS_with_XMI@20` and
   `AIL_list_DLS@16`, and the undecorated `AIL_startup`, `AIL_shutdown`,
-  `AIL_get_preference` and `AIL_set_preference` aliases.
+  `AIL_get_preference` and `AIL_set_preference` aliases. `mss.h` declares
+  the ones it carries from v4.
 - The parity sweep diffs v4 against 4.0g. Its previous v4 reference,
-  `4.0h-mss32.dll`, is byte-identical to 5.0h, which hid the gap above
-  (135 missing against it, 45 against 4.0g).
+  `4.0h-mss32.dll`, is byte-identical to 5.0h, so v4 was never compared
+  with a 4.0 DLL: it failed against that file (135 missing) and was 45
+  short of 4.0g.
 - The parity sweep builds under `zig-out/parity` instead of `TMPDIR`.
+- The release smoke test's stripped-DLL check reads `objdump -h` from a
+  here-string: piped into `grep -q` under `pipefail`, an early match
+  could SIGPIPE the writer and let an unstripped DLL pass.
 - The x86_64-windows test build compiles again: `AIL_mem_printf` took its
   variadic arguments through Zig's `std.lang.VaList`, which Zig 0.17.1
   refuses on that target. It is now C in `src/bindings/c_impl.c`, as

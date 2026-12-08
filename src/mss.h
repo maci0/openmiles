@@ -606,8 +606,6 @@ void        MSS_RIB_CALL RIB_free_provider_handle(HPROVIDER provider);
 void        MSS_RIB_CALL RIB_register_interface(HPROVIDER provider, char const* name, S32 count, void const* entries);
 void        MSS_RIB_CALL RIB_unregister_interface(HPROVIDER provider, char const* name, S32 count, void const* entries);
 S32         MSS_RIB_CALL RIB_request_interface(HPROVIDER provider, char const* name, S32 count, void* entries);
-#endif
-#if MSS_AT_LEAST(50)
 #if MSS_BEFORE(62)
 HPROVIDER   MSS_CALLBACK RIB_provider_library_handle(void);
 #endif
@@ -648,7 +646,7 @@ void        MSS_CALLBACK AIL_set_3D_position(H3DPOBJECT obj, F32 x, F32 y, F32 z
 void        MSS_CALLBACK AIL_set_3D_velocity(H3DPOBJECT obj, F32 x, F32 y, F32 z, F32 factor);
 void        MSS_CALLBACK AIL_set_3D_orientation(H3DPOBJECT obj, F32 front_x, F32 front_y, F32 front_z, F32 up_x, F32 up_y, F32 up_z);
 S32         MSS_CALLBACK AIL_enumerate_3D_providers(HMSSENUM* next, HPROVIDER* dest, char** name);
-/* v4/v5 grew two extra F32 arguments; the arity is part of the stdcall
+/* v5 has two extra F32 arguments; the arity is part of the stdcall
  * decoration, so each range needs its own declaration. */
 #if MSS_BEFORE(60)
 void        MSS_CALLBACK AIL_set_3D_sample_distances(H3DSAMPLE S, F32 max_dist, F32 min_dist, F32 cone_inner, F32 cone_outer);

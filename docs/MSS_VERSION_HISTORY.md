@@ -7,8 +7,8 @@
 | **1.x** | Early 90s | First "Audio Interface Library" (AIL). | DOS (Real Mode) |
 | **2.x** | ~1992 | Protected Mode AIL. Introduced `DIG_` and `MDI_` prefixes. | DOS (Protected Mode) |
 | **3.x** | Mid 90s | Transition from DOS to Windows. Split headers (`AIL.H`, `DIG.H`). First "Miles Sound System". | DOS, Win 3.1, Win 95 |
-| **4.x** | Late 90s | Unified into `MSS.H`. Introduction of RIB (RAD Interface Broker). | Win 95/98 |
-| **5.x** | ~1999 | DirectSound refinement. EAX support expanded. | Win 98/2000 |
+| **4.x** | Late 90s | Unified into `MSS.H`. | Win 95/98 |
+| **5.x** | ~1999 | Introduction of RIB (RAD Interface Broker) and the 3D provider API. DirectSound refinement. EAX support expanded. | Win 98/2000 |
 | **6.x** | ~2002 | **Mainstream Standard.** Digital Filter system, ASI (Audio Stream Interface). | Win XP, PS2, Xbox |
 | **7.x** | ~2006 | Console optimization. Header cleanup (removed system includes). | Xbox 360, PS3, Wii |
 | **8.x** | ~2010 | **Modern Miles.** Event System, Soundbanks, Ogg Vorbis, Win64. | Win 7, iOS, Android |
