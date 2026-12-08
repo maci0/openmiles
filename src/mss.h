@@ -493,7 +493,7 @@ void       MSS_CALLBACK AIL_set_sample_volume_pan(HSAMPLE S, S32 volume, S32 pan
 void       MSS_CALLBACK AIL_set_sample_playback_rate(HSAMPLE S, S32 rate);
 void       MSS_CALLBACK AIL_set_sample_loop_count(HSAMPLE S, S32 count);
 S32        MSS_CALLBACK AIL_sample_loop_count(HSAMPLE S);
-#if MSS_AT_LEAST(50)
+#if MSS_AT_LEAST(40)
 void       MSS_CALLBACK AIL_sample_ms_position(HSAMPLE S, S32* total_ms, S32* current_ms);
 void       MSS_CALLBACK AIL_set_sample_ms_position(HSAMPLE S, S32 ms);
 #endif
@@ -519,7 +519,7 @@ S32        MSS_CALLBACK AIL_stream_playback_rate(HSTREAM stream);
 #endif
 void       MSS_CALLBACK AIL_set_stream_loop_count(HSTREAM stream, S32 count);
 S32        MSS_CALLBACK AIL_stream_loop_count(HSTREAM stream);
-#if MSS_AT_LEAST(50)
+#if MSS_AT_LEAST(40)
 void       MSS_CALLBACK AIL_set_stream_ms_position(HSTREAM stream, S32 ms);
 void       MSS_CALLBACK AIL_stream_ms_position(HSTREAM stream, S32* total_ms, S32* current_ms);
 #endif
@@ -592,12 +592,12 @@ void        MSS_CALLBACK AIL_set_sequence_loop_count(HSEQUENCE S, S32 loop_count
 void        MSS_CALLBACK AIL_branch_index(HSEQUENCE S, U32 marker_number);
 #endif
 
-#if MSS_AT_LEAST(50) && MSS_BEFORE(71)
+#if MSS_AT_LEAST(40) && MSS_BEFORE(71)
 HDLSBANK    MSS_CALLBACK AIL_DLS_load_file(HDLSDRIVER driver, char const* filename, U32 flags);
 #endif
 
 // RIB functions
-#if MSS_AT_LEAST(40)
+#if MSS_AT_LEAST(50)
 // S32, not long: the exported symbol takes a 4-byte stack slot on every
 // version and target (the SDK spells it long, which is 32-bit under LLP64 but
 // 64-bit under LP64, so a long prototype miscompiles a 64-bit caller).
@@ -995,7 +995,7 @@ void        MSS_CALLBACK AIL_stop_all_timers(void);
 void        MSS_CALLBACK AIL_quick_startup(S32 use_digital, S32 use_MIDI, U32 output_rate, S32 output_bits, S32 output_channels);
 void        MSS_CALLBACK AIL_quick_shutdown(void);
 HSAMPLE     MSS_CALLBACK AIL_quick_load(char const* filename);
-#if MSS_AT_LEAST(50)
+#if MSS_AT_LEAST(40)
 HSAMPLE     MSS_CALLBACK AIL_quick_load_mem(void const* buffer, U32 size);
 #endif
 HSAMPLE     MSS_CALLBACK AIL_quick_copy(HSAMPLE S);
@@ -1015,7 +1015,7 @@ void        MSS_CALLBACK AIL_quick_set_volume(HSAMPLE S, S32 volume, S32 extravo
  * (see Sample Management above): the loaded file's own rate plays at its own
  * pitch, and a rate of 0 or less leaves the current rate alone. */
 void        MSS_CALLBACK AIL_quick_set_speed(HSAMPLE S, S32 rate);
-#if MSS_AT_LEAST(50)
+#if MSS_AT_LEAST(40)
 S32         MSS_CALLBACK AIL_quick_ms_length(HSAMPLE S);
 S32         MSS_CALLBACK AIL_quick_ms_position(HSAMPLE S);
 void        MSS_CALLBACK AIL_quick_set_ms_position(HSAMPLE S, S32 ms);
@@ -1069,7 +1069,7 @@ char*      MSS_CALLBACK AIL_file_error(void);
 void*      MSS_CALLBACK AIL_file_read(char const* filename, void* dest);
 U32        MSS_CALLBACK AIL_file_size(char const* filename);
 S32        MSS_CALLBACK AIL_file_write(char const* filename, void const* data, U32 len);
-#if MSS_AT_LEAST(50)
+#if MSS_AT_LEAST(40)
 /* Returns one of the AILFILETYPE_* codes above, so the result can be named
  * rather than compared against a bare number. */
 S32        MSS_CALLBACK AIL_file_type(void const* data, U32 size);

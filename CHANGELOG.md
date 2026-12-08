@@ -48,8 +48,30 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.26] - 2026-12-08
+
+### Breaking
+
+- `-Dmss-version=4` now reproduces the 4.0g export table (213 exports, 0
+  missing, 0 extra). It no longer exports the 12 cdecl `RIB_*` functions
+  or `AIL_3D_sample_distances@20` / `AIL_set_3D_sample_distances@20`,
+  which no 4.0 DLL has (RIB and the 3D sample API arrived in 5.0).
+  Migration: a caller importing those from a v4 build uses
+  `-Dmss-version=5`, which still exports them.
+
 ### Fixed
 
+- The v4 build exports what 4.0 had: the DLS, `AIL_quick_*` millisecond,
+  `*_ms_position`, ADPCM, `AIL_WAV_info`, `AIL_file_type` and
+  `AIL_us_count` families (35 functions and 10 `DLS*` exports, previously
+  gated to 5.0), the 4.0 arities of `AIL_compress_DLS@12`,
+  `AIL_extract_DLS@24`, `AIL_filter_DLS_with_XMI@20` and
+  `AIL_list_DLS@16`, and the undecorated `AIL_startup`, `AIL_shutdown`,
+  `AIL_get_preference` and `AIL_set_preference` aliases.
+- The parity sweep diffs v4 against 4.0g. Its previous v4 reference,
+  `4.0h-mss32.dll`, is byte-identical to 5.0h, which hid the gap above
+  (135 missing against it, 45 against 4.0g).
+- The parity sweep builds under `zig-out/parity` instead of `TMPDIR`.
 - The x86_64-windows test build compiles again: `AIL_mem_printf` took its
   variadic arguments through Zig's `std.lang.VaList`, which Zig 0.17.1
   refuses on that target. It is now C in `src/bindings/c_impl.c`, as
@@ -2318,7 +2340,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.25...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.26...HEAD
+[0.10.26]: https://github.com/maci0/openmiles/compare/v0.10.25...v0.10.26
 [0.10.25]: https://github.com/maci0/openmiles/compare/v0.10.24...v0.10.25
 [0.10.24]: https://github.com/maci0/openmiles/compare/v0.10.23...v0.10.24
 [0.10.23]: https://github.com/maci0/openmiles/compare/v0.10.22...v0.10.23

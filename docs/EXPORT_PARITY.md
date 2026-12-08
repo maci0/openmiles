@@ -17,9 +17,12 @@ stderr, so piping stdout into a reader still yields a well-formed table.
 
 Reference DLLs are not committed (`references/` is gitignored). The canonical
 per-version set the sweep uses is the `REF` map in
-`scripts/check_all_versions.sh`: 3.6a, 4.0h, 5.0b, 6.1d, 6.5h, 7.0k, 8.0e,
+`scripts/check_all_versions.sh`: 3.6a, 4.0g, 5.0b, 6.1d, 6.5h, 7.0k, 8.0e,
 9.1d. Other point releases appear in the historical notes below, where a
-different DLL was diffed against.
+different DLL was diffed against. A DLL circulating as `4.0h-mss32.dll` is
+byte-identical to 5.0h (its version resource says `5.0h`), so it is not a
+4.0 reference; 4.0g is, and 4.0b..4.0e differ from it only in 4.0b lacking
+`AIL_stream_ms_position` and `AIL_set_stream_ms_position`.
 
 ## Status
 

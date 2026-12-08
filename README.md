@@ -327,7 +327,7 @@ and no 6.0 or 6.6 binary is committed. `src/mss.h` is still checked against the
 export table for both, by `scripts/check_header.py`.
 
 `scripts/check_all_versions.sh` reproduces the zero-missing diff per major
-version against the reference DLLs listed in that script (3.6a, 4.0h, 5.0b,
+version against the reference DLLs listed in that script (3.6a, 4.0g, 5.0b,
 6.1d, 6.5h, 7.0k, 8.0e, 9.1d). Those references are proprietary Miles binaries
 and are not committed; drop them under `references/` to run the sweep. Its
 verdict, not this table, is the parity claim: 0 missing and 0 decoration

@@ -457,6 +457,22 @@ pub fn AIL_list_DLS(dls: ?*const anyopaque, lst: ?*?*anyopaque, lst_size: ?*u32,
     return 1;
 }
 
+// MSS 4.0 forms (4.0g export table; argument roles read from its code): the
+// 5.0 parameters in the same order, minus compress's compression extension
+// and callback, extract's and filter's callback, and list's title.
+pub fn AIL_compress_DLS_v4(dls: ?*const anyopaque, mls: ?*?*anyopaque, mlssize: ?*u32) callconv(.winapi) i32 {
+    return AIL_compress_DLS(dls, "", mls, mlssize, null);
+}
+pub fn AIL_extract_DLS_v4(src: ?*const anyopaque, src_len: u32, xmi_out: ?*?*anyopaque, xmi_len: ?*u32, dls_out: ?*?*anyopaque, dls_len: ?*u32) callconv(.winapi) i32 {
+    return AIL_extract_DLS(src, src_len, xmi_out, xmi_len, dls_out, dls_len, null);
+}
+pub fn AIL_filter_DLS_with_XMI_v4(xmi: ?*const anyopaque, dls: ?*const anyopaque, dlsout: ?*?*anyopaque, dlssize: ?*u32, flags: i32) callconv(.winapi) i32 {
+    return AIL_filter_DLS_with_XMI(xmi, dls, dlsout, dlssize, flags, null);
+}
+pub fn AIL_list_DLS_v4(dls: ?*const anyopaque, lst: ?*?*anyopaque, lst_size: ?*u32, flags: i32) callconv(.winapi) i32 {
+    return AIL_list_DLS(dls, lst, lst_size, flags, null);
+}
+
 /// AIL_merge_DLS_with_XMI(xmi, dls, mss, msssize)
 /// Concatenate an XMI image and a DLS bank into a single merged image (the
 /// format AIL_find_DLS/AIL_extract_DLS split). Output is C-allocated; free with

@@ -139,7 +139,7 @@ have=$(zig version)
 # the format it reads; no entry may contain a '|'.
 REF_ENTRIES=(
   '3|references/MSS-3.x/3.6a-mss32.dll'
-  '4|references/MSS-4.x/4.0h-mss32.dll'
+  '4|references/MSS-4.x/4.0g-Mss32.dll'
   '5|references/MSS-5.x/5.0b-mss32.DLL'
   '6.1|references/MSS-6.1/6.1d-mss32.dll'
   '6.5|references/MSS-6.5/6.5h-mss32.dll'
@@ -183,15 +183,16 @@ skipped=()
 # A fresh directory per sweep, so the installed set below is exactly what
 # this sweep's build graph installed and nothing a previous sweep left
 # behind: comparing a reused prefix would pass on leftovers.
-# No template argument to mktemp: `${TMPDIR:-/tmp}/om-parity.XXXXXX` breaks
-# when TMPDIR carries backslashes (a Windows Python/launcher-exported
-# `C:\...` value reaching a Git Bash shell), and bare `mktemp -d` already
-# honours TMPDIR inside the tool. Same for the errfile below.
-out_prefix=$(mktemp -d)
+# Under zig-out/parity (gitignored, disk-backed), not TMPDIR: /tmp is often
+# tmpfs, and a relative template also avoids a TMPDIR carrying backslashes
+# (a Windows-exported `C:\...` reaching Git Bash). The script runs from the
+# project root (the cd above). Same for the errfile below.
+mkdir -p zig-out/parity || exit 1
+out_prefix=$(mktemp -d zig-out/parity/sweep.XXXXXX) || exit 1
 dll="$out_prefix/bin/mss32.dll"
 # One scratch file for the checker's stderr, cleared per version so a message
 # is never attributed to the version after it.
-errfile=$(mktemp)
+errfile=$(mktemp zig-out/parity/err.XXXXXX) || exit 1
 trap 'rm -f "$errfile"; rm -rf "$out_prefix"' EXIT
 for ver in "${VERSIONS[@]}"; do
   ref=$(entry_for "$ver" "${REF_ENTRIES[@]}")

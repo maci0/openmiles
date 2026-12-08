@@ -36,7 +36,7 @@ to set both.
 | 3a | `RIB_load_static_provider_library` invokes a caller-supplied `RIB_Main` function pointer as plugin code (`src/api/v7.zig:874 callStaticRibMain`) | game to DLL | Code execution as the game user, from a function pointer a data-controlled call can name; no path gate applies | Partial by ABI: caller is in-process and trusted for memory safety, but the entry bypasses the `RIB_load_provider_library` path gate entirely; adopted as a provider (`src/api/v7.zig:855 RIB_load_static_provider_library`) so it is then called back like a file-loaded plugin |
 | 4 | A plugin image parsed by the ELF fixup on a Linux build with no libc, or with static musl (`src/utils/dynlib.zig:28 needs_elf_fixup`, `src/utils/dynlib.zig:125 applyElfFixups`) | file to process | Crash, in-process memory corruption | Partial: wrong-class/wrong-endian images refused before any walk (`src/utils/dynlib.zig:155 native_class`, `src/utils/dynlib.zig:160 native_data`); program header table, dynamic-section walk, and `DT_RELA` slots bounded in `u64`/image space (`src/utils/dynlib.zig:84 programHeaderTableFits`, `src/utils/dynlib.zig:185 dyn_entries`) |
 | 5 | `AIL_WAV_file_write` / `AIL_file_write` create or truncate a game-named path | game to DLL, DLL to disk | Overwrite of any file the game user can write | Partial: oversized length and `..` refused (`src/api/digital.zig:1035 max_file_load_bytes`, `src/api/file.zig:41 max_file_load_bytes`); absolute caller path still truncates, no extension check (`src/api/digital.zig:1022 AIL_WAV_file_write`, `src/api/file.zig:31 AIL_file_write`) |
-| 5a | Audio capture device opened and sampled (`AIL_open_input` -> capture `ma_device_init`, `AIL_input_info` hands captured PCM to caller) | device/OS to process | Microphone audio captured into process memory and handed to caller; privacy boundary | Partial: ~1s ring bounds retention (`src/engine/input.zig:21 max_buffer_bytes`, `src/engine/input.zig:111 captureCallback`); no consent or indicator control in module, OS prompt only. Internal spellings `AIL_input_open`/`AIL_input_close` are never exported (`src/main.zig:881 never_export`) |
+| 5a | Audio capture device opened and sampled (`AIL_open_input` -> capture `ma_device_init`, `AIL_input_info` hands captured PCM to caller) | device/OS to process | Microphone audio captured into process memory and handed to caller; privacy boundary | Partial: ~1s ring bounds retention (`src/engine/input.zig:21 max_buffer_bytes`, `src/engine/input.zig:111 captureCallback`); no consent or indicator control in module, OS prompt only. Internal spellings `AIL_input_open`/`AIL_input_close` are never exported (`src/main.zig:885 never_export`) |
 | 6 | Malformed soundbank / event bytecode (`.BANK`) | file to process | Crash, in-process memory corruption, audio DoS | Partial: bounds chokepoint in `src/engine/soundbank.zig:293 rdU32`, step decode bounded in `src/engine/event.zig:492 copyString`) |
 | 7 | Malformed XMIDI / MIDI sequence | file to process | Crash, memory exhaustion | Partial: saturating cursor arithmetic, fixed loop stack (`src/engine/xmidi.zig:405 xmidiToSmf`, `src/engine/midi.zig:941 xmidi_loop_stack`), and a per-buffer jump budget (`src/engine/midi.zig:851 max_xmidi_jumps_per_buffer`) |
 | 8 | Malformed or oversized audio file (MP3/OGG/WAV/FLAC) | file to process | Crash, memory exhaustion | Partial: declared-size caps in `src/engine/audio_detect.zig:24 max_declared_image_size`, whole-file cap in `src/engine/digital.zig:1862 root.max_file_load_bytes`; the decode itself is delegated to miniaudio and TinySoundFont (`src/engine/digital.zig:1847 loadFromFile`) |
@@ -172,7 +172,7 @@ Audio capture is a device boundary, not a file one: `AIL_open_input`
 (`src/api/input.zig:38 AIL_set_input_state`) starts or stops it, and
 `AIL_input_info` (`src/api/input.zig:54 AIL_input_info`) returns the captured PCM
 count. The v4/v5 spellings `AIL_input_open`/`AIL_input_close` are internal only
-(`never_export` at `src/main.zig:881 never_export`), like `AIL_open_ASI_provider`.
+(`never_export` at `src/main.zig:885 never_export`), like `AIL_open_ASI_provider`.
 
 `AIL_register_timer` (`src/api/timer.zig:6 AIL_register_timer`) is the one
 concurrency boundary in the module: it spawns a module-owned thread
@@ -205,7 +205,7 @@ hostile file, download, or mod pack reaches.
 | Handle-named stream | `AIL_open_stream` (`src/api/stream.zig:30 AIL_open_stream`) -> `handleFromStreamName` (`src/api/stream.zig:139 handleFromStreamName`), `readRiffFromHandle` (`src/api/stream.zig:164 readRiffFromHandle`) | A filename of form two-or-four backslashes plus decimal is parsed as a raw Win32 handle integer and `ReadFile`d from its current position; handle stays caller's. Refused unless `GetFileType` reports a disk file, so a pipe/console/device handle value is not consumed as RIFF bytes. Bounded only by RIFF body check (`src/api/stream.zig:169 BadRiffSize`, 256 MiB). A handle-shaped name never reaches filesystem branch. |
 | In-memory decompress | `AIL_decompress_ASI` (`src/api/rib.zig:874 AIL_decompress_ASI`) -> `ma_decoder_init_memory` (`src/api/rib.zig:898 ma_decoder_init_memory`) | Length-carrying image decoded by vendored miniaudio to PCM WAV. Decoded output in `all_pcm` (`src/api/rib.zig:913 all_pcm`) is capped at the shared 256 MiB file-load bound, so a small compressed image cannot expand without limit; decoder length hint reservation capped at same bound (`src/api/rib.zig:928 hint`). Same hint cap on `decodeWavToPcm` path at half bound (`src/engine/audio_encoding.zig:303 hint`). |
 | ADPCM / ASI compress and decompress | `AIL_compress_ADPCM` (`src/api/digital.zig:1110 AIL_compress_ADPCM`), `AIL_decompress_ADPCM` (`src/api/digital.zig:1159 AIL_decompress_ADPCM`), `AIL_compress_ASI` (`src/api/rib.zig:843 AIL_compress_ASI`) | All three cap the declared source at 256 MiB before reading it (`src/api/digital.zig:1115 max_file_load_bytes`, `src/api/digital.zig:1169 max_file_load_bytes`, `src/api/rib.zig:850 max_file_load_bytes`); `AIL_decompress_ADPCM` also caps the samples-derived output. `AIL_compress_DLS` (`src/api/dls.zig:305 AIL_compress_DLS`) always fails and reads nothing. |
-| Legacy stream open | `AIL_open_stream_ex` (`src/api/stream.zig:13 AIL_open_stream_ex`) | v3-only spelling (in `never_export` at `src/main.zig:908 AIL_open_stream_ex`); forwards to `AIL_open_stream`, so same caps as Audio file row. `AIL_open_stream_by_sample` is likewise never exported and is a null stub. |
+| Legacy stream open | `AIL_open_stream_ex` (`src/api/stream.zig:13 AIL_open_stream_ex`) | v3-only spelling (in `never_export` at `src/main.zig:912 AIL_open_stream_ex`); forwards to `AIL_open_stream`, so same caps as Audio file row. `AIL_open_stream_by_sample` is likewise never exported and is a null stub. |
 | Redbook (CD) device | `AIL_redbook_open` (`src/api/redbook.zig:6 AIL_redbook_open`), `AIL_redbook_eject` (`src/api/redbook.zig:58 AIL_redbook_eject`) | Software emulation only: no drive is opened, `trackCount` is always 0 (`src/engine/redbook.zig:102 trackCount`), eject/retract are no-ops. No file, device, or network surface; `drive` index is logged and otherwise ignored. |
 | MP3 frame walk | `AIL_inspect_MP3` (`src/api/v7.zig:831 AIL_inspect_MP3`), `AIL_enumerate_MP3_frames` (`src/api/v7.zig:851 AIL_enumerate_MP3_frames`) | Frame walk bounded by image, not by a frame count (`src/engine/mp3.zig:196 enumerateFrames`). |
 
@@ -214,7 +214,7 @@ frame-count cap anywhere in the module; the per-allocation caps named here
 and in section 7 are the only bounds. The whole-file reads scale with the input. The 256 MiB
 cap is per allocation, not a process ceiling: `AIL_merge_DLS_with_XMI` sums two
 capped images but refuses a merged size past the bound, so its single `malloc`
-(`src/api/dls.zig:488 std.math.add`, `src/api/dls.zig:503 std.c.malloc`) stays
+(`src/api/dls.zig:504 std.math.add`, `src/api/dls.zig:519 std.c.malloc`) stays
 within it, and
 `AIL_file_read` holds one copy of the file at once
 (`src/root.zig:530 fileCallbackReadAllMalloc`). The one
@@ -317,7 +317,7 @@ fourth takes a function pointer directly and never touches a path.
    casts a caller-supplied pointer to `RIB_Main` and calls it
    (`src/api/v7.zig:874 callStaticRibMain`), then adopts the result as a
    provider. No path exists to gate: the pointer is the entry point. Exported
-   from v6.5 (`src/main.zig:610 RIB_load_static_provider_library`).
+   from v6.5 (`src/main.zig:614 RIB_load_static_provider_library`).
 
 Controls present, on both scans:
 
@@ -412,7 +412,7 @@ are closed.
 
 `AIL_open_ASI_provider` (`src/api/rib.zig:398 AIL_open_ASI_provider`) takes a PE
 image in memory, writes it to a temporary file, and loads it. It is in
-`never_export` (`src/main.zig:881 never_export`): no shipped build exports it
+`never_export` (`src/main.zig:885 never_export`): no shipped build exports it
 (no reference DLL or SDK header names it), so a game loading `mss32.dll` by
 name cannot reach it; only in-process callers/tests linking the symbol can.
 Modelled here because the temp-write surface matters if that filter is lifted.

@@ -530,7 +530,7 @@ reference `mss32.dll` (decorated stdcall names, via `scripts/check_exports.py`):
 | Build | Reference | Missing |
 |-------|-----------|---------|
 | v3 | 3.6a | 0 |
-| v4 | 4.0h | 0 |
+| v4 | 4.0g | 0 |
 | v5 | 5.0b | 0 |
 | v6.1 | 6.1d | 0 |
 | v6.5 | 6.5h | 0 |

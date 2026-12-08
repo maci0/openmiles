@@ -20,7 +20,7 @@ pub fn AIL_close_input(input_ptr: ?*openmiles.Input) callconv(.winapi) void {
     input.deinit();
 }
 // v4/v5 ABI: AIL_input_open(AIL_INPUT_INFO*, ?, ?)@12 — renamed to the 1-arg
-// AIL_open_input@4 in v6. The 4.0h disassembly shows three @12 slots (the info
+// AIL_open_input@4 in v6. The 5.0h disassembly shows three @12 slots (the info
 // struct plus two further values); we open the capture device the same way and
 // ignore the extra two. AIL_input_close@4 is the v4 spelling of AIL_close_input.
 pub fn AIL_input_open(info: ?*anyopaque, a1: usize, a2: usize) callconv(.winapi) ?*openmiles.Input {
