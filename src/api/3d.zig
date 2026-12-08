@@ -284,7 +284,12 @@ pub fn AIL_3D_sample_cone(s: ?*anyopaque, inner_angle: ?*f32, outer_angle: ?*f32
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
     if (inner_angle) |a| a.* = openmiles.coneDegFromRad(sample.cone_inner_rad);
     if (outer_angle) |a| a.* = openmiles.coneDegFromRad(sample.cone_outer_rad);
-    if (outer_volume) |a| a.* = openmiles.satI32(sample.cone_outer_volume * 127.0 + 0.5);
+    // Round to nearest through clampUnitOr + unitToMidi127 (the pair every
+    // other unit->127 path uses) instead of truncating after a hand-added
+    // 0.5: the +0.5 form handed back 381 for a cone volume of 3.0 and -126
+    // for -1.0, both reachable verbatim-finite writes through the attribute
+    // path, where the MSS 0..127 domain's answer is 127 and 0.
+    if (outer_volume) |a| a.* = openmiles.unitToMidi127(openmiles.clampUnitOr(sample.cone_outer_volume, 0.0));
 }
 pub fn AIL_set_3D_sample_effects_level(s: ?*anyopaque, effects_level: f32) callconv(.winapi) void {
     const p = s orelse return;

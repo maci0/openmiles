@@ -3076,6 +3076,52 @@ test "huge finite cone angles saturate to a bounded value" {
     try testing.expect(std.math.isFinite(openmiles.coneRadFromDeg(s2.s3d_cone_inner_deg)));
 }
 
+test "AIL_controller_value inverts the tsf volume cube and rounds pan to nearest" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+    var image: [4096]u8 = undefined;
+    const len = minimalSf2(&image, 0);
+    _ = try driver.loadSoundfontImage(image[0..len].ptr, @intCast(len));
+    const seq = try openmiles.Sequence.init(driver);
+    defer seq.deinit();
+    const mdi: ?*openmiles.MidiDriver = driver;
+
+    // CC 7 = 64: tsf stores ((8192/16383) * 1)^3 through its dB round trip, so
+    // the getter must cube-root before rescaling or it answers 16 for 64.
+    api_midi.AIL_send_channel_voice_message(mdi, seq, 0xB0, 7, 64);
+    try testing.expectEqual(@as(i32, 64), api_midi.AIL_controller_value(seq, 0, 7));
+    // CC 7 = 0 is the dB floor (-100 dB), not exactly 0 gain; it still reads 0.
+    api_midi.AIL_send_channel_voice_message(mdi, seq, 0xB0, 7, 0);
+    try testing.expectEqual(@as(i32, 0), api_midi.AIL_controller_value(seq, 0, 7));
+    // CC 10 = 64 (centre): 8192/16383 lands at scaled 63.50, which truncated
+    // to 63; rounded it reads back the 64 it was set with.
+    api_midi.AIL_send_channel_voice_message(mdi, seq, 0xB0, 10, 64);
+    try testing.expectEqual(@as(i32, 64), api_midi.AIL_controller_value(seq, 0, 10));
+    api_midi.AIL_send_channel_voice_message(mdi, seq, 0xB0, 10, 0);
+    try testing.expectEqual(@as(i32, 0), api_midi.AIL_controller_value(seq, 0, 10));
+}
+
+test "AIL_3D_sample_cone outer volume clamps to the 0..127 domain" {
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const s = try openmiles.Sample3D.init(drv);
+    defer s.deinit();
+    // The attribute path stores any finite cone volume verbatim, so 3.0 and
+    // -1.0 reach the getter: the 0..127 answer is the clamped endpoint, not
+    // 381 / -126 from scaling the raw float.
+    var cone_vol: i32 = -1;
+    s.cone_outer_volume = 3.0;
+    api_3d.AIL_3D_sample_cone(@ptrCast(s), null, null, &cone_vol);
+    try testing.expectEqual(@as(i32, 127), cone_vol);
+    s.cone_outer_volume = -1.0;
+    api_3d.AIL_3D_sample_cone(@ptrCast(s), null, null, &cone_vol);
+    try testing.expectEqual(@as(i32, 0), cone_vol);
+    s.cone_outer_volume = std.math.nan(f32);
+    api_3d.AIL_3D_sample_cone(@ptrCast(s), null, null, &cone_vol);
+    try testing.expectEqual(@as(i32, 0), cone_vol);
+}
+
 test "DLS filter preference keeps the previous value on non-finite input" {
     const driver = try openmiles.MidiDriver.init(testing.allocator);
     defer driver.deinit();

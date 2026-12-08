@@ -296,16 +296,28 @@ pub fn AIL_controller_value(seq_opt: ?*Sequence, channel: i32, controller: i32) 
     switch (controller) {
         0 => return tsf_mod.tsf_channel_get_preset_bank(sf, channel),
         7, 11 => {
+            // tsf stores the channel gain through gainToDecibels/decibelsToGain
+            // of the CC path's ((volume/16383) * (expression/16383))^3 law, so
+            // the gain this getter returns is a cube of the 0..1 CC value, not
+            // the value itself (CC 7 = 64 reads back as a 0.13 gain). Cube-root
+            // it before rescaling, or a set-then-read of the same controller
+            // reports 16 for 64. Rounding after the rescale matches
+            // unitToMidi127: 0.5 -> 64, not the truncated 63.
             const v = tsf_mod.tsf_channel_get_volume(sf, channel);
-            return openmiles.satI32(v * 127.0);
+            const linear: f32 = if (std.math.isFinite(v) and v > 0) std.math.pow(f32, v, 1.0 / 3.0) else if (v > 0) @as(f32, 1.0) else @as(f32, 0.0);
+            return openmiles.unitToMidi127(openmiles.clampUnitOr(linear, 0.0));
         },
         10 => {
             // tsf_channel_get_pan subtracts another 0.5 from the stored offset
             // (which is itself pan - 0.5), so pan - 1.0 comes back. That makes
             // a 0..1 float of (value / 127) recoverable; scaling by 64 instead
-            // halved every answer, and no pan above 64 was reachable.
+            // halved every answer, and no pan above 64 was reachable. Round to
+            // nearest like unitToMidi127 rather than truncating: centre pan
+            // (0.50003 from CC 64's 8192/16383) lands at 63.5 and read back 63
+            // before, one step below the 64 it was set with.
             const p = tsf_mod.tsf_channel_get_pan(sf, channel);
-            return openmiles.satI32(@min(127.0, @max(0.0, (p + 1.0) * 127.0)));
+            const unit = if (std.math.isFinite(p)) @min(1.0, @max(0.0, p + 1.0)) else 0.0;
+            return openmiles.unitToMidi127(unit);
         },
         else => return 0,
     }
