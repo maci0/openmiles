@@ -509,6 +509,16 @@ pub fn build(b: *std.Build) void {
     // zero-test run, so a typo would read as a pass.
     const test_filter = b.option([]const u8, "test-filter", "Only run tests whose name contains this substring");
     if (test_filter) |f| {
+        // An empty filter is a substring of every test name, so it would
+        // pass the match check below and run the whole suite behind a
+        // spelling that looks narrowed (`make test FILTER=` reaches zig
+        // the same way): refuse it as the typo it is, on the same exit 2
+        // as the no-match refusal below.
+        if (f.len == 0) {
+            std.debug.print("error: -Dtest-filter must not be empty\n", .{});
+            std.debug.print("       run without -Dtest-filter to run the whole suite\n", .{});
+            std.process.exit(2);
+        }
         if (!anyTestNameContains(b, f)) {
             std.debug.print("error: no test name in src/ contains '{s}'\n", .{f});
             std.debug.print("       run without -Dtest-filter to run the whole suite\n", .{});

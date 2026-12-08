@@ -74,9 +74,13 @@ pub fn main(init: std.process.Init) !u8 {
         printTo(std.Io.File.stdout(), "{s} {s}\n", .{ args[0], build_options.version });
         return 0;
     }
+    var seen_dashdash = false;
     for (args[1..]) |arg| {
-        if (std.mem.eql(u8, arg, "--")) continue;
-        if (std.mem.eql(u8, arg, "--version")) {
+        if (!seen_dashdash and std.mem.eql(u8, arg, "--")) {
+            seen_dashdash = true;
+            continue;
+        }
+        if (!seen_dashdash and std.mem.eql(u8, arg, "--version")) {
             printTo(std.Io.File.stderr(), "error: --version takes no other arguments\n", .{});
         } else {
             printTo(std.Io.File.stderr(), "error: unexpected argument: {s}\n", .{arg});

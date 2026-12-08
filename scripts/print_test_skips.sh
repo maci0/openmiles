@@ -89,6 +89,12 @@
 # whose left-hand failure a pipefail would be needed to catch.
 
 set -eu
+# Run from the tree root, as package_release.sh and check_all_versions.sh
+# do: the --version probe below reads build.zig.zon and the test_media/
+# probe names that path, both root-relative, so a direct invocation from
+# scripts/ answered --version with a sed error (exit 2, no usage) and
+# reported the soundfont skip against the wrong directory.
+cd "$(dirname "$0")/.." || exit 1
 # Pin collation and timezone for this process and every child, as
 # package_release.sh and the Makefile do: the notes are grepped by callers
 # (Makefile FILTER=..., CI), so a host locale changing `uname`/`grep`
