@@ -133,7 +133,7 @@ thread: `AIL_register_EOS_callback` (`src/api/digital.zig:206 AIL_register_EOS_c
 `AIL_register_prefix_callback` (`src/api/midi.zig:445 AIL_register_prefix_callback`),
 `AIL_register_trigger_callback` (`src/api/midi.zig:451 AIL_register_trigger_callback`),
 `AIL_register_timbre_callback` (`src/api/midi.zig:458 AIL_register_timbre_callback`),
-and `AIL_register_3D_EOS_callback` (`src/api/3d.zig:211 AIL_register_3D_EOS_callback`),
+and `AIL_register_3D_EOS_callback` (`src/api/3d.zig:213 AIL_register_3D_EOS_callback`),
 plus `AIL_register_EOF_callback` (`src/api/stream.zig:373 AIL_register_EOF_callback`), the stream spelling
 that swaps the same `eos_callback` slot. Three processor setters store a pointer
 the engine never calls back into: `AIL_set_stream_processor`

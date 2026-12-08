@@ -348,7 +348,8 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         # The steps above build the default v9 surface, so nothing else runs
         # the pre-5.0 plugin-scan gates (versions below first_plugin_version).
-        # The v4 export table is checked by the parity sweep, not here.
+        # The v4 export table is checked only by the local parity sweep
+        # (`make parity`, needs the uncommitted references/ DLLs).
         run: zig build test -Dmss-version=4 --summary all
 
       - name: Collect every declared test

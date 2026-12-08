@@ -87,12 +87,14 @@ pub fn AIL_set_3D_sample_distances(s: ?*anyopaque, max_dist: f32, min_dist: f32)
     sample.setMinMaxDistance(min_dist, max_dist);
 }
 // v5 ABI (4.0 has no 3D sample API): AIL_(set_)3D_sample_distances were
-// 5-arg (@20), plus a *_float_distances @20 pair. Disassembly of 5.0h confirms
+// 5-arg (@20); 5.0m..5.0r add a *_float_distances @20 pair, which no build
+// exports (never_export: 5.0b lacks it). Disassembly of 5.0h confirms
 // the H3DSAMPLE handle plus four trailing slots (the v6 max/min and two further
-// distance-model values whose meaning no available SDK documents). These
-// variants satisfy the @20 import, applying the known max/min in v6 argument
-// order and ignoring the extra two, so v5 games link and get approximately
-// correct distance falloff. The v6+ build exports the 3-arg (@12) form above.
+// distance-model values whose meaning no available SDK documents). The two
+// _distances_v5 variants satisfy the @20 imports, applying the known max/min
+// in v6 argument order and ignoring the extra two, so v5 games link and get
+// approximately correct distance falloff. The v6+ build exports the 3-arg
+// (@12) form above.
 pub fn AIL_set_3D_sample_distances_v5(s: ?*anyopaque, max_dist: f32, min_dist: f32, a3: f32, a4: f32) callconv(.winapi) void {
     _ = a3;
     _ = a4;
@@ -723,9 +725,10 @@ pub fn AIL_3D_velocity(obj: *anyopaque, x: ?*f32, y: ?*f32, z: ?*f32) callconv(.
 // NOTE: this is the v6+ 3-arg ABI (`_AIL_3D_sample_distances@12`, matching the
 // 6.1 and combined SDK headers). The 5.0 mss32.dll exports a wider `@20`
 // (5-arg) variant, and 5.0m..5.0r add `AIL_3D_sample_float_distances@20`; their
-// two extra parameters are not documented by any available SDK header. The @20
-// import is satisfied by the _v5 wrappers above, which forward the known
-// max/min and drop the two undocumented slots.
+// two extra parameters are not documented by any available SDK header. The
+// `AIL_3D_sample_distances@20` import is satisfied by
+// AIL_3D_sample_distances_v5 above, which forwards the known max/min and
+// drops the two undocumented slots.
 pub fn AIL_3D_sample_distances(s_opt: ?*openmiles.Sample3D, max_dist: ?*f32, min_dist: ?*f32) callconv(.winapi) void {
     const sample = s_opt orelse return;
     if (sample.is_initialized) {

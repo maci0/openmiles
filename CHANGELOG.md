@@ -105,6 +105,7 @@ All notable changes to OpenMiles are recorded here. The format follows
 - Docs date ASI compression to 5.0 and the exported input API to 6.x,
   and `docs/API_STATUS.md` no longer says all 36 `never_export` names are
   absent from every Miles table: 4 are later-5.0 exports.
+  `docs/EXPORT_PARITY.md` lists all eight sweep references.
 
 ## [0.10.25] - 2026-12-08
 
