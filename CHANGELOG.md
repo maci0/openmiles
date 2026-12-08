@@ -48,6 +48,15 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.24] - 2026-12-08
+
+### Fixed
+
+- The CI and release workflows can download shellcheck again: a line
+  continuation inside the quoted download URL kept the next line's indent,
+  so curl rejected the URL. v0.10.23 was tagged but its release run failed
+  at that step and published nothing; this release carries its fixes.
+
 ## [0.10.23] - 2026-12-08
 
 ### Fixed
@@ -2287,7 +2296,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.23...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.24...HEAD
+[0.10.24]: https://github.com/maci0/openmiles/compare/v0.10.23...v0.10.24
 [0.10.23]: https://github.com/maci0/openmiles/compare/v0.10.22...v0.10.23
 [0.10.22]: https://github.com/maci0/openmiles/compare/v0.10.21...v0.10.22
 [0.10.21]: https://github.com/maci0/openmiles/compare/v0.10.20...v0.10.21
