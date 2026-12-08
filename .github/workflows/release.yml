@@ -470,10 +470,10 @@ jobs:
           have=$(printf '%s\n' "$objdump_version_line" | grep -oE '[0-9]+\.[0-9]+' | head -1)
           [ "$have" = "$objdump_version" ] || { echo "objdump $objdump_version required, found $have" >&2; exit 1; }
           hdr=$(objdump -f "$dll")
-          printf '%s\n' "$hdr" | grep -q 'pei-i386' || { echo "not a 32-bit PE:"; echo "$hdr"; exit 1; }
+          grep -q 'pei-i386' <<<"$hdr" || { echo "not a 32-bit PE:"; echo "$hdr"; exit 1; }
           exports=$(objdump -p "$dll")
           for sym in AIL_startup AIL_shutdown AIL_open_stream AIL_set_sample_position AIL_start_sample; do
-            if ! printf '%s\n' "$exports" | grep -Eq "(^|[[:space:]_])${sym}@"; then
+            if ! grep -Eq "(^|[[:space:]_])${sym}@" <<<"$exports"; then
               echo "missing required export: $sym"; exit 1
             fi
           done
