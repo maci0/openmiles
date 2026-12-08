@@ -173,6 +173,23 @@ pub const Provider = struct {
         errdefer allocator.free(name);
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved_path = fs_compat.maybeResolveCaseInsensitivePath(path, &resolved_buf) orelse path;
+        // A plugin load executes the file it opens, so a symlink at the
+        // final component redirects execution to whatever the link names,
+        // outside the directory a scan vetted. Refuse it without following
+        // the link, before the loader sees the path. A stat that cannot
+        // answer (a missing file) falls through to the loader's own error,
+        // which names the path and the OS reason.
+        if (std.Io.Dir.cwd().statFile(root.io, resolved_path, .{ .follow_symlinks = false })) |st| {
+            if (st.kind == .sym_link) {
+                log("Provider.load: refusing plugin '{s}': final component is a symlink\n", .{resolved_path});
+                return error.PathAlreadyExists;
+            }
+        } else |stat_err| {
+            if (stat_err != error.FileNotFound) {
+                log("Provider.load: cannot stat plugin '{s}' ({any}); load refused\n", .{ resolved_path, stat_err });
+                return stat_err;
+            }
+        }
         const source = try allocator.dupeSentinel(u8, resolved_path, 0);
         errdefer allocator.free(source);
         self.* = .{
@@ -642,4 +659,25 @@ comptime {
 /// module that passes anything else for a function agree.
 pub fn entryTypeFromWire(value: u32) RIB_ENTRY_TYPE {
     return if (value == @backingInt(RIB_ENTRY_TYPE.RIB_ATTRIBUTE)) .RIB_ATTRIBUTE else .RIB_FUNCTION;
+}
+
+test "load refuses a path whose final component is a symlink" {
+    // A plugin load executes the file it opens. A symlink at the named
+    // path redirects that execution to whatever the link names, outside
+    // the directory the scan vetted, so the no-follow kind check refuses
+    // it before the loader sees the path. The target stays unloaded.
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const t_io = std.Io.Threaded.global_single_threaded.io();
+    const real = try tmp.dir.createFile(t_io, "real.asi", .{});
+    try real.writeStreamingAll(t_io, "not a PE image");
+    real.close(t_io);
+    try tmp.dir.symLink(t_io, "real.asi", "planted.asi", .{});
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(t_io, &dir_buf);
+    const dir_path = dir_buf[0..dir_len];
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const planted = try std.fmt.bufPrint(&path_buf, "{s}{c}planted.asi", .{ dir_path, std.fs.path.sep });
+    try std.testing.expectError(error.PathAlreadyExists, Provider.load(std.testing.allocator, planted));
 }

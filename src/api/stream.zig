@@ -78,6 +78,12 @@ pub fn AIL_open_stream(driver_opt: ?*DigitalDriver, filename_opt: ?[*:0]const u8
     }
     if (builtin.os.tag == .windows) {
         if (handleFromStreamName(file_str)) |h| {
+            if (!isDiskFileHandle(h)) {
+                log("AIL_open_stream: refusing handle stream: not a disk file handle\n", .{});
+                openmiles.setLastError("Failed to read stream from file handle");
+                s.deinit();
+                return null;
+            }
             log("AIL_open_stream: reading the open file handle {d}\n", .{@intFromPtr(h)});
             const buf = readRiffFromHandle(driver.allocator, h) catch |err| {
                 log("AIL_open_stream: reading the file handle failed ({any})\n", .{err});
@@ -113,7 +119,22 @@ pub fn AIL_open_stream(driver_opt: ?*DigitalDriver, filename_opt: ?[*:0]const u8
 // sound's offset in the archive.
 const win32 = if (builtin.os.tag == .windows) struct {
     extern "kernel32" fn ReadFile(hFile: ?*anyopaque, lpBuffer: [*]u8, nNumberOfBytesToRead: u32, lpNumberOfBytesRead: *u32, lpOverlapped: ?*anyopaque) callconv(.winapi) i32;
+    extern "kernel32" fn GetFileType(hFile: ?*anyopaque) callconv(.winapi) u32;
 } else struct {};
+
+/// FILE_TYPE_DISK (1) is the only handle type a handle-named stream may
+/// read: the name parses to a raw handle value, and a pipe, console, or
+/// device handle at that value would be consumed as RIFF bytes (a
+/// blocking read on a pipe, keystrokes on a console). GetFileType returns
+/// 0 on failure, which is FILE_TYPE_UNKNOWN and refused here too.
+fn isDiskFileType(file_type: u32) bool {
+    return file_type == 1;
+}
+
+fn isDiskFileHandle(h: ?*anyopaque) bool {
+    if (builtin.os.tag != .windows) return false;
+    return isDiskFileType(win32.GetFileType(h));
+}
 
 pub fn handleFromStreamName(name: []const u8) ?*anyopaque {
     // Two backslashes, or four: NOLF's LithTech engine writes "\\<n>", and
@@ -415,3 +436,17 @@ pub fn AIL_stream_low_pass_cut_off(s_opt: ?*Sample) callconv(.winapi) f32 {
     const s = s_opt orelse return 1.0;
     return s.getLowPassNormalized();
 }
+
+test "handle stream accepts only a disk file handle value" {
+    // The handle a stream name parses to is read with ReadFile. A pipe,
+    // console, or device handle at that value would be consumed as RIFF
+    // bytes (a blocking read on a pipe, a keystroke stream on a console),
+    // so only the disk-file type is accepted. FILE_TYPE_DISK is 1.
+    try testing.expect(isDiskFileType(1));
+    try testing.expect(!isDiskFileType(0));
+    try testing.expect(!isDiskFileType(2));
+    try testing.expect(!isDiskFileType(3));
+    try testing.expect(!isDiskFileType(4));
+}
+
+const testing = std.testing;

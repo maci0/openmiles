@@ -46,7 +46,7 @@ pub fn AIL_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32) callc
         openmiles.setFileError("Path contains '..' or names a device/stream");
         return 0;
     }
-    const file = fs_compat.createFile(io, path, .{}) catch |err| {
+    const file = fs_compat.createFileTruncating(io, path) catch |err| {
         // AIL_file_error() is the only channel this call has: a bare 0 with
         // "No error" behind it leaves the application with no way to tell a
         // missing directory from a full disk. Name the file and the reason.

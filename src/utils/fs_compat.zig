@@ -308,6 +308,52 @@ pub fn createFile(io: std.Io, path: []const u8, flags: std.Io.Dir.CreateFileOpti
 /// `isAbsolute` and would silently turn the first attempt into the second.
 /// It carries the same `open` fault, so a schedule that fails this path fails
 /// the attempt that would have created the file.
+/// Create or truncate `path` for a whole-file write, refusing a final
+/// component that is a symlink (or any non-regular file) instead of
+/// following it. The two whole-file write exports name their file from
+/// level/save strings, so a link planted at that name would redirect the
+/// truncating create onto its target with the game user's authority: the
+/// same confused-deputy write `isSafeWritePath` refuses for `..`, through
+/// the filesystem instead of the spelling. An existing regular file is
+/// truncated in place (the overwrite-the-save contract), and a missing
+/// name is created. The refusal error is `PathAlreadyExists`, which no
+/// caller here distinguishes from other create failures.
+///
+/// Atomicity: the exclusive create refuses a link or regular file alike,
+/// so a regular-file overwrite goes exclusive-create-temp, check the
+/// target is regular without following it, then rename over it. The
+/// rename replaces the link itself rather than its target, so even a
+/// link swapped in after the check cannot redirect the bytes; it is
+/// replaced, which is the directory-write authority the caller already
+/// has over that name. On Windows the rename also replaces the link, and
+/// the no-follow stat reports a reparse point as `sym_link` there too.
+pub fn createFileTruncating(io: std.Io, path: []const u8) !std.Io.File {
+    if (checkOpenFault(path)) |err| return err;
+    return createFile(io, path, .{ .exclusive = true }) catch |first_err| createRegularOverwrite(io, path, first_err);
+}
+
+/// The overwrite half of `createFileTruncating`: `path` exists, so only a
+/// no-follow stat showing a regular file may be replaced, by renaming an
+/// empty exclusive-created neighbour over it. The rename replaces the
+/// name itself, never a link target. Any other create failure (a missing
+/// directory, a permission refusal) is returned unchanged rather than
+/// masked as an existing file.
+fn createRegularOverwrite(io: std.Io, path: []const u8, first_err: anyerror) !std.Io.File {
+    if (first_err != error.PathAlreadyExists) return first_err;
+    // The name exists (or the create failed for another reason): only a
+    // no-follow stat showing a regular file may be overwritten, by rename.
+    // A symlink, directory, or missing name never reaches that rename.
+    const st = std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false }) catch |e| return e;
+    if (st.kind != .file and st.kind != .unknown) return error.PathAlreadyExists;
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = std.fmt.bufPrint(&tmp_buf, "{s}.omtmp{d}", .{ path, @intFromPtr(&tmp_buf) }) catch return error.NameTooLong;
+    const tmpf = createFile(io, tmp, .{ .exclusive = true }) catch |e| return e;
+    tmpf.close(io);
+    std.Io.Dir.cwd().deleteFile(io, tmp) catch {};
+    try std.Io.Dir.cwd().rename(tmp, std.Io.Dir.cwd(), path, io);
+    return createFile(io, path, .{});
+}
+
 pub fn createFileAbsolute(io: std.Io, path: []const u8, flags: std.Io.Dir.CreateFileOptions) !std.Io.File {
     if (checkOpenFault(path)) |err| return err;
     // Same case-insensitive retry as createFile: an exclusive create against a
@@ -450,4 +496,33 @@ test "pathEql folds separator and case on Windows only" {
     } else {
         try testing.expect(!pathEql("Plugins/Mock.asi", "plugins/mock.asi"));
     }
+}
+
+test "createFileTruncating refuses a pre-planted symlink and leaves its target intact" {
+    // The whole-file write exports create/truncate a name built from level
+    // or save strings. A symlink planted at that name (by whatever wrote the
+    // level) must not redirect the truncating create onto its target: that
+    // is the same confused-deputy write the '..' refusal guards, through
+    // the filesystem instead of the spelling. A plain new file still works.
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const victim = try tmp.dir.createFile(io, "victim.txt", .{});
+    try victim.writeStreamingAll(io, "precious");
+    victim.close(io);
+    try tmp.dir.symLink(io, "victim.txt", "planted.wav", .{});
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(io, &dir_buf);
+    const dir_path = dir_buf[0..dir_len];
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const planted = try std.fmt.bufPrint(&path_buf, "{s}{c}planted.wav", .{ dir_path, std.fs.path.sep });
+    try testing.expectError(error.PathAlreadyExists, createFileTruncating(io, planted));
+    const back = try tmp.dir.readFileAlloc(io, "victim.txt", testing.allocator, .unlimited);
+    defer testing.allocator.free(back);
+    try testing.expectEqualSlices(u8, "precious", back);
+    var plain_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const plain = try std.fmt.bufPrint(&plain_buf, "{s}{c}plain.wav", .{ dir_path, std.fs.path.sep });
+    const f = try createFileTruncating(io, plain);
+    f.close(io);
 }

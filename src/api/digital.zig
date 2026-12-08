@@ -1065,7 +1065,7 @@ pub fn AIL_WAV_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32, r
     };
     defer openmiles.global_allocator.free(wav);
     const io = openmiles.io;
-    const file = openmiles.fs_compat.createFile(io, out_path, .{}) catch |err| {
+    const file = openmiles.fs_compat.createFileTruncating(io, out_path) catch |err| {
         log("AIL_WAV_file_write: cannot create '{s}' ({any})\n", .{ out_path, err });
         openmiles.setFileErrorFmt("AIL_WAV_file_write: cannot create '{s}'", .{out_path});
         return 0;
