@@ -649,7 +649,14 @@ pub fn RIB_load_provider_library(path: [*:0]const u8) callconv(.c) ?*Provider {
     // with the winner; that winner carries this open's reference instead.
     p.file_refs = 1;
     if (openmiles.adoptPlugin(p, null)) return p;
-    return openmiles.findLoadedProviderByPath(span_path) orelse p;
+    // adoptPlugin freed `p` on its failure paths (duplicate or untrackable),
+    // so it must never be returned here: a duplicate is answered with the
+    // live module, and an untrackable load reports failure instead.
+    return openmiles.findLoadedProviderByPath(span_path) orelse {
+        log("RIB_load_provider_library: cannot track loaded provider for '{s}'; the load fails\n", .{span_path});
+        openmiles.setLastError("Failed to load provider library");
+        return null;
+    };
 }
 pub fn RIB_free_provider_library(provider_opt: ?*Provider) callconv(.c) void {
     const provider = provider_opt orelse return;

@@ -4224,6 +4224,22 @@ test "AIL_WAV_file_write reports a short write instead of a truncated file" {
     // succeeded would read the truncated image back as a complete file.
     try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write(path, @ptrCast(@constCast(&data)), data.len, 22050, 3));
     try testing.expect(api_file.AIL_file_error()[0] != 0);
+    // The partial file itself is removed, so a later read cannot take the
+    // prefix for a complete WAV.
+    std.Io.Dir.cwd().access(openmiles.io, path, .{}) catch |err| try testing.expectEqual(error.FileNotFound, err);
+    // AIL_file_write cleans up the same way.
+    const raw_path = "om_fileshort_test.bin";
+    defer std.Io.Dir.cwd().deleteFile(openmiles.io, raw_path) catch {};
+    const RawFaults = struct {
+        fn truncate(p: []const u8) ?usize {
+            if (!std.mem.endsWith(u8, p, "om_fileshort_test.bin")) return null;
+            return 4;
+        }
+    };
+    const raw_fault: openmiles.fs_compat.Fault = .{ .truncate_write = RawFaults.truncate };
+    openmiles.fs_compat.fault = &raw_fault;
+    try testing.expectEqual(@as(i32, 0), api_file.AIL_file_write(raw_path, @ptrCast(@constCast(&data)), data.len));
+    std.Io.Dir.cwd().access(openmiles.io, raw_path, .{}) catch |err| try testing.expectEqual(error.FileNotFound, err);
 }
 
 test "write exports refuse a lying length and a '..' name before touching the file" {

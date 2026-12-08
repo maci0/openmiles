@@ -1047,7 +1047,11 @@ pub const DigitalDriver = struct {
                 // Identity is re-checked under the lock that guards both plugin
                 // lists, so a scan running alongside this one that registered the
                 // same module in between is not answered with a second copy of it.
-                _ = root.adoptPlugin(p, &self.providers);
+                // adoptPlugin unloads + logs on its own failure; name the plugin
+                // here too, since the scan loop is the operator's context.
+                if (!root.adoptPlugin(p, &self.providers)) {
+                    log("loadAllAsi: plugin '{s}' was not adopted; its codecs are unavailable from this driver\n", .{name});
+                }
             }
         }
     }

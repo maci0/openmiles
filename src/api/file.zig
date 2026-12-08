@@ -54,23 +54,32 @@ pub fn AIL_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32) callc
         openmiles.setFileErrorFmt("Cannot create '{s}'", .{path});
         return 0;
     };
-    defer file.close(io);
     const buf: [*]const u8 = @ptrCast(@alignCast(data));
     // Through the compat shim, like every other whole-file write the engine
     // performs, so an injected truncate_write schedule can produce the short
     // write this reports rather than only a real disk failure.
     const written = fs_compat.writeAll(io, file, path, buf[0..len]) catch |err| {
-        log("AIL_file_write: writing {d} bytes to '{s}' failed ({any})\n", .{ len, path, err });
+        log("AIL_file_write: writing {d} bytes to '{s}' failed ({any}); the partial file is removed\n", .{ len, path, err });
+        file.close(io);
+        fs_compat.deleteFile(io, path) catch |del_err| {
+            log("AIL_file_write: cannot remove partial '{s}' ({any}); it stays on disk\n", .{ path, del_err });
+        };
         openmiles.setFileErrorFmt("Write of {d} bytes to '{s}' failed", .{ len, path });
         return 0;
     };
     // A short write is a failed write: the file on disk holds a prefix, and a
-    // caller told it succeeded would read a truncated image back.
+    // caller told it succeeded would read a truncated image back. Remove the
+    // prefix so a later read cannot take it for the complete file.
     if (written != len) {
-        log("AIL_file_write: wrote {d} of {d} bytes to '{s}'\n", .{ written, len, path });
+        log("AIL_file_write: wrote {d} of {d} bytes to '{s}'; the partial file is removed\n", .{ written, len, path });
+        file.close(io);
+        fs_compat.deleteFile(io, path) catch |del_err| {
+            log("AIL_file_write: cannot remove partial '{s}' ({any}); it stays on disk\n", .{ path, del_err });
+        };
         openmiles.setFileErrorFmt("Write of {d} bytes to '{s}' failed", .{ len, path });
         return 0;
     }
+    file.close(io);
     return 1;
 }
 // SDK arg order is (open, close, SEEK, READ) — not (open, close, read, seek).
