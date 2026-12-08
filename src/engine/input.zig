@@ -152,6 +152,16 @@ pub const Input = struct {
         self.buffer.clearRetainingCapacity();
         self.mutex.unlock(io);
         const bytes_per_frame = self.channels * (self.bits / 8);
-        return if (bytes_per_frame == 0) 0 else @as(u32, @intCast(self.snapshot.items.len)) / bytes_per_frame;
+        if (bytes_per_frame == 0) return 0;
+        // Divide in usize (floor division: a trailing partial frame counts as
+        // no frame, as in captureCallback's accounting) and saturate the
+        // result, instead of narrowing the byte count to u32 first: a ring
+        // past 4 GiB on the 64-bit target panicked in Debug / wrapped in
+        // ReleaseFast before the division could bring it back in range.
+        // `items.len` is already bounded by `max_buffer_bytes` (see init and
+        // captureCallback), so the saturation is belt-and-braces for a
+        // callback that outran a reconfigured device rate.
+        const frames = self.snapshot.items.len / bytes_per_frame;
+        return @intCast(@min(frames, std.math.maxInt(u32)));
     }
 };

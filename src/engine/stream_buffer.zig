@@ -152,13 +152,24 @@ pub const StreamSource = struct {
         return self.starved;
     }
 
+    /// Narrow a byte length for a u32 C out-param without the unchecked
+    /// `@intCast` this module used to carry at each site: `len` is the
+    /// app-supplied AIL_load_sample_buffer count with no size bound above
+    /// it, so on the 64-bit target a buffer past 4 GiB panicked in Debug and
+    /// wrapped in ReleaseFast. Saturating keeps the report finite; the
+    /// sibling AIL_sample_buffer_info already saturates its owned-buffer
+    /// length the same way, and this makes the drifted copies agree.
+    fn byteLenU32(bytes: usize) u32 {
+        return @intCast(@min(bytes, std.math.maxInt(u32)));
+    }
+
     pub fn bufferInfo(self: *StreamSource, pos0: *u32, len0: *u32, pos1: *u32, len1: *u32) void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        pos0.* = @intCast(self.slots[0].pos);
-        len0.* = @intCast(self.slots[0].len);
-        pos1.* = @intCast(self.slots[1].pos);
-        len1.* = @intCast(self.slots[1].len);
+        pos0.* = byteLenU32(self.slots[0].pos);
+        len0.* = byteLenU32(self.slots[0].len);
+        pos1.* = byteLenU32(self.slots[1].pos);
+        len1.* = byteLenU32(self.slots[1].len);
     }
 
     /// Play position and length held in one ring slot. A slot past the current
@@ -172,8 +183,8 @@ pub const StreamSource = struct {
             len.* = 0;
             return;
         }
-        pos.* = @intCast(self.slots[index].pos);
-        len.* = @intCast(self.slots[index].len);
+        pos.* = byteLenU32(self.slots[index].pos);
+        len.* = byteLenU32(self.slots[index].len);
     }
 
     // --- ma_data_source vtable ---------------------------------------------
@@ -251,7 +262,7 @@ pub const StreamSource = struct {
                 if (self.eob_hook != null and eob_n < eob_events.len) {
                     eob_events[eob_n] = .{
                         .idx = @intCast(self.current),
-                        .len = @intCast(slot.len),
+                        .len = byteLenU32(slot.len),
                         .addr = @ptrCast(@constCast(slot.data)),
                     };
                     eob_n += 1;

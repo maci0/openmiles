@@ -523,7 +523,9 @@ pub fn AIL_sample_buffer_info_old(s_opt: ?*Sample, pos0: ?*u32, len0: ?*u32, pos
         if (pos1) |p| p.* = p1;
         if (len1) |p| p.* = l1;
     } else if (s.owned_buffer) |buf| {
-        if (len0) |p| p.* = @intCast(buf.len);
+        // Same saturating narrowing as the v8+ form below: the two copies had
+        // drifted, this one panicking/wrapping past 4 GiB where that one clamps.
+        if (len0) |p| p.* = @intCast(@min(buf.len, std.math.maxInt(u32)));
     }
 }
 // v8+ form: S32 AIL_sample_buffer_info(HSAMPLE S, S32 buff_num, U32 *pos,

@@ -838,8 +838,12 @@ pub fn AIL_sample_speaker_scale_factors(s_opt: ?*Sample, dest_speaker_indexes: ?
     const lv = levels orelse return;
     if (n_levels <= 0) return;
     const row = speakerRow(s);
+    // Cap the walk at the speaker-slot width (spk_count entries): an uncapped
+    // `n_levels` reads dest/levels past any array a caller sized to the SDK's
+    // MSS_SPEAKER range, before the per-entry range check below can skip it.
+    const n_capped: usize = @min(@as(usize, @intCast(n_levels)), speaker_mod.spk_count);
     var i: usize = 0;
-    while (i < @as(usize, @intCast(n_levels))) : (i += 1) {
+    while (i < n_capped) : (i += 1) {
         const spk = dest[i];
         if (spk < 0 or spk > SPK_MAX_INDEX) continue;
         const chan = row[@intCast(spk)];
@@ -1064,8 +1068,12 @@ pub fn AIL_set_sample_speaker_scale_factors(s_opt: ?*Sample, dest_speaker_indexe
     const lv = levels orelse return;
     if (n_levels <= 0) return;
     const row = speakerRow(s);
+    // Cap the walk at the speaker-slot width (spk_count entries), as the
+    // getter above: an uncapped `n_levels` reads dest/levels past any array a
+    // caller sized to the SDK's MSS_SPEAKER range.
+    const n_capped: usize = @min(@as(usize, @intCast(n_levels)), speaker_mod.spk_count);
     var i: usize = 0;
-    while (i < @as(usize, @intCast(n_levels))) : (i += 1) {
+    while (i < n_capped) : (i += 1) {
         const spk = dest[i];
         if (spk < 0 or spk > SPK_MAX_INDEX) continue;
         const chan = row[@intCast(spk)];

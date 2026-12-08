@@ -560,8 +560,12 @@ pub fn AIL_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, dst: ?
     const lv: [*]f32 = @ptrCast(@alignCast(levels orelse return));
     if (n_levels <= 0) return;
     const row = speaker.output_speaker_index[logicalChannels(s.driver)];
+    // Cap the walk at the channel-matrix width: an uncapped count reads
+    // src_idx/dst_idx/levels past any array a caller sized to the SDK's
+    // speaker/channel range, before the per-entry range checks below can skip it.
+    const n_capped: usize = @min(@as(usize, @intCast(n_levels)), max_logical_channels);
     var i: usize = 0;
-    while (i < @as(usize, @intCast(n_levels))) : (i += 1) {
+    while (i < n_capped) : (i += 1) {
         const sc = srcChanOf(s, src_idx[i]);
         const dspk = dst_idx[i];
         const dc: i32 = if (dspk >= 0 and dspk <= speaker.SPK_MAX_INDEX) row[@intCast(dspk)] else -1;
@@ -592,8 +596,11 @@ pub fn AIL_set_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, ds
         s.user_channel_levels_set = true;
     }
     const row = speaker.output_speaker_index[logicalChannels(s.driver)];
+    // Cap as the getter above: an uncapped count reads src_idx/dst_idx/levels
+    // past any array a caller sized to the SDK's speaker/channel range.
+    const n_capped: usize = @min(@as(usize, @intCast(n_levels)), max_logical_channels);
     var i: usize = 0;
-    while (i < @as(usize, @intCast(n_levels))) : (i += 1) {
+    while (i < n_capped) : (i += 1) {
         const sc = srcChanOf(s, src_idx[i]);
         const dspk = dst_idx[i];
         const dc: i32 = if (dspk >= 0 and dspk <= speaker.SPK_MAX_INDEX) row[@intCast(dspk)] else -1;
