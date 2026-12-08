@@ -99,6 +99,9 @@ All notable changes to OpenMiles are recorded here. The format follows
 - The provider-path test no longer expects `/games/miles/filter.m3d` to
   be accepted on Windows, where it is root-relative and the code refuses
   it.
+- `mss.h` names the two extra v5 `AIL_set_3D_sample_distances` arguments
+  `unknown3` and `unknown4` instead of `cone_inner` and `cone_outer`: no
+  SDK documents their meaning and the implementation ignores them.
 
 ## [0.10.25] - 2026-12-08
 

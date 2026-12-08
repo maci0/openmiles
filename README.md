@@ -351,7 +351,8 @@ sounds are tracked and queryable but silent.
 
 The `.asi` plugin ABI (`RIB_INTERFACE_ENTRY` layout + ASI/RIB callback
 signatures) is stable across MSS v5–v9 (RIB first ships in 5.0), so a plugin
-built for any of those releases loads into any v5+ build.
+built for any of those releases loads into any v5+ build. v3 and v4 builds
+load no plugins.
 
 > **Note:** `zig build test` on an **aarch64** host is not supported, on any
 > operating system. Zig maps `callconv(.winapi)` to `aarch64_aapcs_win` by

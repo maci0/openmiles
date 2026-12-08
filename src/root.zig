@@ -1698,6 +1698,7 @@ pub fn setRedistDirectory(path: []const u8) void {
     // The same directory set again is the same set of plugins: rescanning it
     // would load a second copy of every .asi into a driver that already has
     // them, so the reload only happens when the directory actually changed.
+    // Below first_plugin_version the directory is recorded but never scanned.
     if (unchanged or mss_version < first_plugin_version) return;
     const driver = lastDigitalDriver() orelse return;
     const scan_path = global_allocator.dupe(u8, path) catch |err| {

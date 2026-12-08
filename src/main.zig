@@ -966,7 +966,8 @@ comptime {
         // an alias of one names `_NAME@N` and gets the second underscore the same way.
         // AIL_sprintf was introduced in 5.0 (3.6a exports neither it nor
         // AIL_debug_printf); AIL_debug_printf runs 5.0..8.0 and is gone by 9.1d.
-        // AIL_mem_printf arrives with the rest of the AIL_mem_* family in 8.0.
+        // AIL_mem_printf arrives with the other memory-stream calls
+        // (AIL_mem_open, AIL_mem_write, ...) in 8.0.
         if (openmiles.mss_version >= 50) {
             asm (".section .drectve\n .ascii \" /EXPORT:AIL_sprintf=AIL_sprintf\"\n .text\n");
         }

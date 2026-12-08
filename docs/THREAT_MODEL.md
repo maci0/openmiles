@@ -165,7 +165,7 @@ no buffer-length argument: it `vsnprintf`s into a fixed 4096-byte ceiling
 (`src/bindings/c_impl.c:38 AIL_SPRINTF_MAX`), so a caller with a smaller buffer
 is overrun past it; the ceiling bounds output length, not destination capacity.
 `AIL_debug_printf` (`src/bindings/c_impl.c:40 AIL_debug_printf`) is a no-op in
-every build. Both are exported only from MSS 5.0 on (`src/main.zig:971 AIL_sprintf`).
+every build. Both are exported only from MSS 5.0 on (`src/main.zig:972 AIL_sprintf`).
 `AIL_mem_printf` (`src/bindings/c_impl.c:64 AIL_mem_printf`), the third C
 varargs export, formats into a 4096-byte stack buffer and appends to the memory
 stream; longer output is refused whole, not truncated.
@@ -304,8 +304,8 @@ v4 build (`-Dmss-version` below `first_plugin_version`,
 2. `AIL_set_redist_directory` (`src/api/digital.zig:81 AIL_set_redist_directory`)
    records a game-supplied directory, and `loadAllAsi` scans it
    (`src/engine/digital.zig:1087 loadAllAsi`), called on a directory change
-   (`src/root.zig:1708 loadAllAsi`) and again when a digital driver opens
-   (`src/root.zig:2272 loadAllAsi`). The directory is not restricted to the game
+   (`src/root.zig:1709 loadAllAsi`) and again when a digital driver opens
+   (`src/root.zig:2273 loadAllAsi`). The directory is not restricted to the game
    directory: the game names any path, so a redist directory pointing at a
    download or per-user shared folder extends plugin execution to every plugin
    extension found there.
@@ -429,7 +429,7 @@ Controls present:
   `openmiles.randomNameBytes`, which draws from the run's seeded PRNG under a
   simulation and otherwise from `io.randomSecure`; failure to obtain entropy
   fails closed rather than falling back to a guessable name
-  (`src/root.zig:2048 randomNameBytes`, called from
+  (`src/root.zig:2049 randomNameBytes`, called from
   `src/api/rib.zig:447 randomNameBytes`).
 - The file is created with `.exclusive = true` (`src/api/rib.zig:471 exclusive`),
   so a planted name cannot be opened for overwrite and a race replacement loses.
