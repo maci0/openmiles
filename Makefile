@@ -305,7 +305,7 @@ update-sbom: check-interpreter
 # ruff checks the gate scripts too (ruff.toml pins the rule set): a gate that
 # crashes or stops reporting fails silently. Pinned like zig, so a newer local
 # ruff cannot turn the tree red against a green CI.
-RUFF_VERSION := 0.16.4
+RUFF_VERSION := 0.17.6
 
 # Same for yamllint over .github: workflow mistakes stay invisible until CI or
 # a release runs, and dependabot.yml decides CI's tool versions, so it is
@@ -390,7 +390,7 @@ ZIG_WINDOWS_SHA256 := b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec311
 # file, and both workflows check the file before installing, so a pin edited
 # without its digests (or the reverse) fails before any tool runs. Bump with
 # RUFF_VERSION/YAMLLINT_VERSION, from the regenerated file.
-TOOLS_REQUIREMENTS_SHA256 := 88c792c15952e0a87bc9c813c338a17fae2fe10c03b6afcb8fb1c5a4c2bd495e
+TOOLS_REQUIREMENTS_SHA256 := 4ef0a1d2895bad0ba6723cb67346557e04c57a27a970b0a8ea7004450bb889a8
 
 # SHA-256 of scripts/requirements.txt, which pins pefile with every artifact
 # hash. The pins gate holds it to the file, and check-parity-tools checks the

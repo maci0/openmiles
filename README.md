@@ -88,7 +88,7 @@ so missing imports cannot silently omit tests.
 `make lint` checks tool versions before running and names missing tools.
 Besides Zig it needs Python 3.12 (`PYTHON_VERSION` in the Makefile,
 `python3` or `python` on PATH),
-[ruff](https://docs.astral.sh/ruff/) 0.16.4,
+[ruff](https://docs.astral.sh/ruff/) 0.17.6,
 [yamllint](https://github.com/adrienverge/yamllint) 1.38.0 and
 [shellcheck](https://www.shellcheck.net/) 0.9.0 to lint `scripts/` and the
 workflows. `make setup-tools` uses `uv` to install the two Python linters in
