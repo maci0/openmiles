@@ -36,16 +36,15 @@ from gate_common import zig_unescape as unescape
 
 PROG = "filter_roots.py"
 
-# The two test roots build.zig drives, in run order, with the binary
-# name each is installed under by the test-binaries step.
+# build.zig's two test roots in run order, with each one's binary name from
+# the test-binaries step.
 ROOTS = (
     ("test_main", ROOT / "src" / "test_root.zig"),
     ("test_engine", ROOT / "src" / "engine_test_root.zig"),
 )
 IMPORT_RE = re.compile(r'@import\("([^"]+)"\)')
-# The only test-declaration shape the tree uses, read with its escapes
-# folded the way check_test_skips.py folds them: a filter is a plain
-# substring of the name the runner prints, backslashes and all.
+# The tree's only test-declaration shape, escapes folded as in
+# check_test_skips.py: a filter is a plain substring of the printed name.
 TEST_RE = re.compile(r'^\s*test\s+"((?:[^"\\]|\\.)*)"', re.MULTILINE)
 
 
@@ -62,12 +61,10 @@ def root_files(root_file: Path) -> list[Path]:
     """Files whose `test` blocks a root collects, read from the roots.
 
     test_root.zig imports its test files directly and walks
-    api_modules.zig (a file that is only a tuple of `@import`s) for the
-    C-ABI surface; engine_test_root.zig imports the engine/utils files
-    that carry inline tests, and those files name the shared hub
-    src/root.zig by path (`@import("../root.zig")`), so a test landing
-    in the hub runs in the engine binary. The result is deduplicated
-    by resolved path, so both roots naming the hub is harmless.
+    api_modules.zig (only a tuple of `@import`s) for the C-ABI surface;
+    engine_test_root.zig imports engine/utils files with inline tests,
+    which name the hub src/root.zig by path (`@import("../root.zig")`),
+    so hub tests run in the engine binary. Deduplicated by resolved path.
     """
     files: list[Path] = []
     seen: set[Path] = set()
@@ -87,17 +84,14 @@ def root_files(root_file: Path) -> list[Path]:
         add(path)
         listed.append(path.resolve())
     for path in listed:
-        # Only a list file (api_modules.zig: nothing beside its tuple
-        # of imports) is followed: a test file's own path imports name
-        # module siblings whose tests are not collected through it,
-        # and the shared hub is the one named sibling every engine
-        # file reaches by path, handled below.
+        # Follow only a list file (api_modules.zig): a test file's path
+        # imports name siblings whose tests it does not collect; the hub
+        # is handled below.
         if _is_list_file(path):
             for relative in _imports_of(path):
                 add(path.parent / relative)
-    # The shared hub src/root.zig, named by path from engine/utils
-    # files in the engine root's list (never from the test_root files,
-    # which reach it through the openmiles module by name).
+    # The hub src/root.zig, named by path from engine root files (test_root
+    # files reach it through the openmiles module by name).
     hub = (ROOT / "src" / "root.zig").resolve()
     for path in files[:]:
         if hub in {(path.parent / rel).resolve() for rel in _imports_of(path)}:

@@ -1,13 +1,12 @@
-//! Fuzz-all harness: invokes every exported function that accepts caller input
-//! in a multi-seed PRNG loop with adversarial scalars/strings/buffers + a pool
-//! of real handles, so each is both tested (called) and fuzzed (varied inputs).
-//! Buffer lengths are bounded to the real scratch, so any over-read/write is a
-//! genuine library bug rather than a harness contract violation.
+//! Fuzz-all harness: calls every exported function that accepts caller input
+//! in a multi-seed PRNG loop with adversarial scalars/strings/buffers and a
+//! pool of real handles. Buffer lengths are bounded to the real scratch, so an
+//! over-read/write is a library bug, not a harness contract violation.
 //!
-//! Out of scope here (covered by the ordered unit tests in main_test.zig and
-//! the C integration harnesses instead): AIL_startup and AIL_shutdown, which
-//! run once per process rather than per input. The handle pool below stands in
-//! for them, built from the same driver constructors the lifecycle calls use.
+//! Out of scope (covered by the ordered unit tests in main_test.zig and the C
+//! integration harnesses): AIL_startup and AIL_shutdown, which run once per
+//! process, not per input. The handle pool below stands in for them, built from
+//! the driver constructors the lifecycle calls use.
 const std = @import("std");
 const testing = std.testing;
 const openmiles = @import("openmiles");
@@ -37,9 +36,9 @@ test "fuzz: invoke every export with adversarial inputs" {
     const rand = prng.random();
     const advf = [_]f32{ std.math.nan(f32), std.math.inf(f32), -std.math.inf(f32), -1e30, -1, 0, 0.5, 1, 1e30 };
     const advi = [_]i32{ std.math.minInt(i32), -1, 0, 1, 127, 44100, std.math.maxInt(i32) };
-    // `try`, not `catch return`: a setup failure must fail this test, not
-    // report it passed having invoked nothing (bugs: OOM in DigitalDriver/
-    // MidiDriver init, wav build) would pass green forever.
+    // `try`, not `catch return`: a setup failure (OOM in DigitalDriver/
+    // MidiDriver init, wav build) must fail this test, not pass it green
+    // having invoked nothing.
     const hd = try openmiles.DigitalDriver.init(alloc, 44100, 16, 2);
     defer hd.deinit();
     const pcm: [64]u8 align(2) = @splat(0);
@@ -52,21 +51,19 @@ test "fuzz: invoke every export with adversarial inputs" {
     const ht_h = api_timer.AIL_register_timer(dummyTimerCb);
     const ht: ?*openmiles.Timer = if (ht_h) |t| @ptrCast(@alignCast(t)) else null;
     defer if (ht) |t| api_timer.AIL_release_timer_handle(t);
-    // Sweep several PRNG seeds so the adversarial input space is explored more
-    // broadly than a single fixed sequence would. Driver/timer handles above
-    // are set up once and reused across all rounds.
+    // Sweep several PRNG seeds to explore more input space than one sequence.
+    // The driver/timer handles above are reused across all rounds.
     //
-    // The loop runs on a virtual clock. The one export pair here that reaches
-    // the operating system is AIL_start_all_timers/AIL_start_timer: on the real
-    // clock each call spawns a thread, so 16 seeds x 200 rounds ask for 3200 of
-    // them. A thread's stack is committed from the process's commit charge, and
-    // Windows stops handing them out long before the loop ends: the spawn
-    // returns STATUS_COMMITMENT_LIMIT, the driver then cannot allocate either,
-    // and the test binary dies with no failing assertion to point at. Under a
-    // virtual clock no thread is spawned, and the whole start/stop state
-    // machine still runs on every iteration (see start()/stop() in
-    // engine/timer.zig). main_test keeps the real-thread timer tests, including
-    // the concurrent start/stop race, so the spawn path stays covered.
+    // The loop runs on a virtual clock. AIL_start_all_timers/AIL_start_timer,
+    // the only exports here that reach the OS, spawn a thread per call on the
+    // real clock: 16 seeds x 200 rounds = 3200. Thread stacks are committed
+    // from the process commit charge, which Windows exhausts long before the
+    // loop ends: the spawn returns STATUS_COMMITMENT_LIMIT, the driver cannot
+    // allocate either, and the binary dies with no failing assertion. A
+    // virtual clock spawns no thread and still runs the whole start/stop state
+    // machine each iteration (start()/stop() in engine/timer.zig). main_test
+    // keeps the real-thread timer tests, including the concurrent start/stop
+    // race, so the spawn path stays covered.
     openmiles.useVirtualClock(0);
     defer openmiles.useRealClock();
     const seeds = [_]u64{ 0xF0F0F0F0, 0x12345678, 0xDEADBEEF, 0xCAFEBABE, 0x00000000, 0xFFFFFFFFFFFFFFFF, 0x9E3779B9, 0x1, 0x5555AAAA, 0xC0FFEE, 0x0123456789ABCDEF, 0xA5A5A5A5A5A5A5A5, 0x7FFFFFFFFFFFFFFF, 0x8000000000000000, 0xB16B00B5, 0xD1CE5EED };
@@ -173,10 +170,10 @@ test "fuzz: invoke every export with adversarial inputs" {
             _ = api_v8.AIL_add_sound_limit_event_step(null, null, null);
             _ = api_v8.AIL_add_start_sound_event_step(null, null, null, ri, null, null, null, null, null, null, ru, ri, ri, ri, ri, ri, null, rf, rf, rf, rf, rf, ri, ri);
             _ = api_v8.AIL_add_uncache_sounds_event_step(null, null, null);
-            // Release immediately: Sample/Sequence.init append to the driver's lists, so
-            // discarding the handle here would leak ~2000 live objects across the sweep
-            // and skew every later count/scan. (The full alloc->release lifecycle is also
-            // exercised on throwaway handles further down.)
+            // Release immediately: Sample/Sequence.init append to the driver's lists,
+            // so a discarded handle would leak ~2000 live objects across the sweep and
+            // skew every later count/scan. (The alloc->release lifecycle also runs on
+            // throwaway handles further down.)
             if (api_3d.AIL_allocate_3D_sample_handle(hd)) |h| api_3d.AIL_release_3D_sample_handle(h);
             if (api_digital.AIL_allocate_sample_handle(hd)) |h| api_digital.AIL_release_sample_handle(h);
             if (api_midi.AIL_allocate_sequence_handle(hm)) |h| api_midi.AIL_release_sequence_handle(h);
@@ -301,12 +298,11 @@ test "fuzz: invoke every export with adversarial inputs" {
             api_digital.AIL_lock_mutex();
             api_midi.AIL_map_sequence_channel(hq, ri, ri);
             {
-                // Both of these are malloc, so the size is a request to the
-                // allocator and not the length of a buffer the harness holds:
-                // an unbounded one asks for up to 4 GiB, which Windows commits
-                // in full and the loop then walks away from, exhausting the
-                // process commit charge. Bounded to the scratch the harness
-                // has, and handed back through the matching free.
+                // Both are malloc: the size is an allocator request, not a
+                // harness buffer length. Unbounded, it asks for up to 4 GiB,
+                // which Windows commits in full, exhausting the process
+                // commit charge across the loop. Bounded to the harness
+                // scratch and handed back through the matching free.
                 const lock_size: u32 = @min(ru, g_scratch.len);
                 if (api_memory.AIL_mem_alloc_lock(lock_size)) |lk| api_memory.AIL_mem_free_lock(lk);
                 if (api_v9.AIL_mem_alloc_lock_info(lock_size, null, lock_size)) |lk| api_memory.AIL_mem_free_lock(lk);
@@ -509,14 +505,13 @@ test "fuzz: invoke every export with adversarial inputs" {
             api_v7.AIL_set_listener_relative_receiver_array(hd, scp, @min(@max(ri, 0), 32)); // memcpy path, bounded count
             api_memory.AIL_set_mem_callbacks(null, null);
             api_v7.AIL_set_output_filter_driver_preference(null, rstr, scp);
-            // The preference table and the redist directory are process globals
-            // that outlive this loop: restore both, or a later test in the same
-            // binary reads a random value as if it were the shipped default.
+            // The preference table and redist directory are process globals that
+            // outlive this loop: restore both, or a later test in this binary reads
+            // a random value as the shipped default.
             const old_pref = api_digital.AIL_set_preference(ru, ri);
             defer _ = api_digital.AIL_set_preference(ru, old_pref);
-            // A copy, not the borrowed slice: getRedistDirectory hands back the
-            // shared buffer, and the set below rewrites it, so the deferred
-            // restore would read back the value it just wrote.
+            // A copy: getRedistDirectory returns the shared buffer, which the set
+            // below rewrites, so a borrowed slice would restore the new value.
             var no_redist: [0]u8 = .{};
             const old_redist = openmiles.getRedistDirectoryCopy(openmiles.global_allocator) catch no_redist[0..];
             defer openmiles.global_allocator.free(old_redist);
@@ -651,9 +646,9 @@ test "fuzz: invoke every export with adversarial inputs" {
             api_v7.AIL_update_sample_3D_position(hs, rf);
             _ = api_digital.AIL_us_count();
             _ = api_v9.AIL_us_count64();
-            // waveOutOpen is a counted open of the driver this harness already
-            // has, so the matching waveOutClose balances it and the handle the
-            // next round's AIL_open_digital_driver gets back is still this one.
+            // waveOutOpen is a counted open of the harness's driver; the matching
+            // waveOutClose balances it, so next round's AIL_open_digital_driver
+            // still gets this handle back.
             _ = api_digital.AIL_waveOutOpen(&pd, &uo, ri, null);
             if (pd) |d| {
                 api_digital.AIL_waveOutClose(d);
@@ -690,11 +685,10 @@ test "fuzz: invoke every export with adversarial inputs" {
                 _ = api_rib.RIB_type_string(&tsv, ru);
             }
             api_rib.RIB_unregister_interface(prov, rstr, rszi, scp);
-            // Input validators that load/parse caller-supplied buffers. Buffer lengths
-            // are bounded to the real scratch (rsz <= 256, well inside g_scratch's
-            // 64 KiB) so any out-of-bounds read/write is a genuine library bug, not a
-            // harness contract violation. Filenames resolve to "" (scratch starts
-            // zeroed), so the file writers just fail to open rather than touching disk.
+            // Input validators that load/parse caller-supplied buffers. Lengths are
+            // bounded to the real scratch (rsz <= 256, inside g_scratch's 64 KiB), so
+            // an out-of-bounds access is a library bug. Filenames resolve to ""
+            // (scratch starts zeroed), so the file writers fail to open, not touch disk.
             var pfo: ?*f32 = null;
             var pco: ?*const anyopaque = null;
             _ = api_digital.AIL_set_sample_file(hs, scp, ri);
@@ -705,16 +699,16 @@ test "fuzz: invoke every export with adversarial inputs" {
             _ = api_3d.AIL_set_3D_sample_info(@as(?*anyopaque, @ptrCast(h3)), @as(?*anyopaque, &info));
             _ = api_digital.AIL_load_sample_buffer(hs, ri, scp, rsz);
             {
-                // Pass a real AILMIXINFO array with a count that matches its length so
-                // the multi-source loop stays in bounds (the SDK trusts num_srcs).
+                // A real AILMIXINFO array with a count matching its length keeps the
+                // multi-source loop in bounds (the SDK trusts num_srcs).
                 var mix = [_]openmiles.AILMIXINFO{ .{ .Info = info }, .{ .Info = info }, .{ .Info = info }, .{ .Info = info } };
                 const n: i32 = @min(@max(rszi, -1), 4);
                 _ = api_digital.AIL_size_processed_digital_audio(ru, ru, n, &mix);
             }
             {
-                // Valid AILMIXINFO sources pointing into the scratch with bounded lengths,
-                // a real dest buffer, and a count matching the array (the mixer trusts
-                // num_srcs and dereferences each source's data_ptr, like the SDK).
+                // Valid AILMIXINFO sources into the scratch with bounded lengths, a real
+                // dest buffer, and a count matching the array (the mixer, like the SDK,
+                // trusts num_srcs and dereferences each source's data_ptr).
                 var src_info = info; // info.data_ptr already -> scratch
                 src_info.data_len = rand.intRangeAtMost(u32, 0, 4096);
                 src_info.format = if ((ri & 1) != 0) @as(i32, 0x0011) else 1;
@@ -749,8 +743,8 @@ test "fuzz: invoke every export with adversarial inputs" {
             _ = api_dls.DLSLoadMemFile(hm, scp, ru);
             var rib_entry: openmiles.RIB_INTERFACE_ENTRY = undefined;
             _ = api_rib.RIB_enumerate_interface(prov, rstr, ru, &pp, &rib_entry);
-            // stdcall RIB variants (the v8.0j+/v9 decorated exports) — same logic,
-            // distinct symbols, so they must be exercised too.
+            // stdcall RIB variants (the v8.0j+/v9 decorated exports): same logic,
+            // distinct symbols.
             _ = api_rib.RIB_alloc_provider_handle_std(scp);
             _ = api_rib.RIB_error_std();
             _ = api_rib.RIB_find_file_provider_std(rstr, rstr, rstr);
@@ -942,8 +936,8 @@ test "fuzz: invoke every export with adversarial inputs" {
                     std.c.free(estr);
                 }
             }
-            // Decode adversarial (random, non-constructed) event strings: the step parser
-            // and the cache/purge namelist split must stay in-bounds on garbage input.
+            // Decode random, non-constructed event strings: the step parser and the
+            // cache/purge namelist split must stay in bounds on garbage.
             {
                 var ebuf: [600]u8 align(8) = undefined;
                 var eout: ?*openmiles.event.EVENT_STEP_INFO = null;
@@ -986,9 +980,9 @@ test "fuzz: invoke every export with adversarial inputs" {
                 api_miles.MilesSetSoundStartOffset(rz, ri, ri);
                 _ = api_miles.MilesSetSoundLabelLimits(msys, rstr);
                 _ = api_miles.MilesAddSoundBank(rstr, rstr);
-                // ReleaseSoundBank/FindEvent dereference and free the bank handle (the
-                // real DLL would too), so they take null here, not a garbage pointer;
-                // the live-handle path is covered by main_test soundbank tests.
+                // ReleaseSoundBank/FindEvent dereference and free the bank handle (as the
+                // real DLL does), so they take null, not garbage; main_test soundbank
+                // tests cover the live-handle path.
                 _ = api_miles.MilesReleaseSoundBank(null);
                 _ = api_miles.MilesFindEvent(null, rstr);
                 _ = api_miles.MilesGetEventLength(rstr);

@@ -6,9 +6,8 @@
 
 #define SMP_PLAYING 4
 
-/* The result of a check, so it belongs on stdout with the rest of the report:
- * this harness prints PASSED and FAILED alike and a caller reading a piped run
- * sees every check, not only the ones that broke. */
+/* Check results go to stdout with the report: PASSED and FAILED alike, so a
+ * piped run shows every check, not only failures. */
 #define TEST_ASSERT(cond, msg) \
     if (!(cond)) { \
         printf("FAILED: %s\n", msg); \
@@ -41,8 +40,8 @@ int play_test_main(int argc, char** argv) {
     if (test_parse_args(argc, argv, pos, 3, SYNOPSIS, NOTES, &code) < 0) {
         return code;
     }
-    /* Every positional is optional here, so the count is not read; what matters
-     * is that a fourth argument was rejected above. */
+    /* All positionals are optional, so the count is unused; a fourth argument
+     * was rejected above. */
 
     printf("--- OpenMiles Full API Suite ---\n");
 
@@ -112,7 +111,7 @@ int play_test_main(int argc, char** argv) {
     LOAD_FUNC_EX(AIL_allocate_sample_handle, 4);
     LOAD_FUNC_EX(AIL_release_sample_handle, 4);
     /* The v8+ table keeps the export name; AIL_init_sample_v8 is the internal
-     * Zig symbol the @8 entry is emitted from, and is never a PE export. */
+     * Zig symbol behind the @8 entry, never a PE export. */
     LOAD_FUNC_EX(AIL_init_sample, 8);
     LOAD_FUNC_EX(AIL_set_sample_file, 12);
     LOAD_FUNC_EX(AIL_start_sample, 4);
@@ -121,7 +120,7 @@ int play_test_main(int argc, char** argv) {
     LOAD_FUNC_EX(AIL_sample_status, 4);
     /* The sequence surface is v6.1-v7.0 via the XMIDI-spelled driver pair
      * (AIL_open_midi_driver / AIL_close_midi_driver are in no Miles export
-     * table), so section 4 runs only against a build that has it. */
+     * table); section 4 runs only where it exists. */
     LOAD_FUNC_OPT(AIL_open_XMIDI_driver, 4);
     LOAD_FUNC_OPT(AIL_close_XMIDI_driver, 4);
     LOAD_FUNC_OPT(AIL_allocate_sequence_handle, 4);
@@ -129,17 +128,17 @@ int play_test_main(int argc, char** argv) {
     LOAD_FUNC_OPT(AIL_init_sequence, 12);
     LOAD_FUNC_OPT(AIL_start_sequence, 4);
     LOAD_FUNC_OPT(AIL_DLS_load_file, 12);
-    /* The 3D sample handle surface stops at 6.6, and the quick API at 7.0, so
-     * sections 3 and 6 run only against a build that has them. */
+    /* The 3D sample handle surface stops at 6.6 and the quick API at 7.0;
+     * sections 3 and 6 run only where they exist. */
     LOAD_FUNC_OPT(AIL_allocate_3D_sample_handle, 4);
     LOAD_FUNC_OPT(AIL_release_3D_sample_handle, 4);
     LOAD_FUNC_OPT(AIL_set_3D_position, 16);
     LOAD_FUNC_EX(AIL_set_listener_3D_position, 16);
     LOAD_FUNC_EX(AIL_register_timer, 4);
     LOAD_FUNC_EX(AIL_set_timer_frequency, 8);
-    /* AIL_set_timer_user is the exported spelling and AIL_set_timer_user_data
-     * is in no Miles export table, so the user word the callback reads is set
-     * through the first where it exists and the second otherwise. */
+    /* AIL_set_timer_user is the exported spelling; AIL_set_timer_user_data is
+     * in no Miles export table. The callback's user word is set through the
+     * first where it exists, else the second. */
     LOAD_FUNC_OPT(AIL_set_timer_user_data, 8);
     LOAD_FUNC_EX(AIL_set_timer_user, 8);
     LOAD_FUNC_EX(AIL_start_timer, 4);
@@ -221,9 +220,8 @@ int play_test_main(int argc, char** argv) {
     volatile int timer_called = 0;
     void* T = p_AIL_register_timer(timer_cb);
     TEST_ASSERT(T != NULL, "Register Timer");
-    /* set_timer_user returns the previous word (0 on a fresh timer); a
-     * nonzero return here means the word was already set, i.e. failed to
-     * store below. */
+    /* set_timer_user returns the previous word (0 on a fresh timer); nonzero
+     * means it was already set, i.e. failed to store below. */
     TEST_ASSERT(p_AIL_set_timer_user(T, (unsigned int)(uintptr_t)&timer_called) == 0, "Set Timer User");
     p_AIL_set_timer_frequency(T, 100);
     p_AIL_start_timer(T);

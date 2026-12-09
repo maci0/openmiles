@@ -1,25 +1,24 @@
 //! UTF-8 <-> UTF-16 conversion for the Win32 wide ("W") entry points.
 //!
 //! The ANSI ("A") entry points transcode through the process ANSI code page
-//! (or, when no system code page is set, the process default), so any
-//! character outside it is replaced with '?'. A game directory, plugin path, or
-//! %TEMP% containing an accented, CJK, or Cyrillic character then fails to
-//! open. The W entry points take UTF-16 and need no such transliteration.
+//! (or the process default when no system code page is set), replacing any
+//! character outside it with '?', so a game directory, plugin path, or %TEMP%
+//! with an accented, CJK, or Cyrillic character fails to open. The W entry
+//! points take UTF-16 and need no transliteration.
 //!
-//! Both std converters index their output without a bounds check, so these
-//! wrappers validate the destination up front and fail rather than write past
-//! it. The bounds are worst case: one UTF-16 unit per UTF-8 byte, and one to
-//! three UTF-8 bytes per UTF-16 unit.
+//! Both std converters index their output unchecked, so these wrappers
+//! validate the destination first and fail rather than overrun it. Bounds are
+//! worst case: one UTF-16 unit per UTF-8 byte, one to three UTF-8 bytes per
+//! UTF-16 unit.
 
 const std = @import("std");
 
 pub const Error = error{ NoSpaceLeft, InvalidUtf8 } || std.unicode.Utf16LeToUtf8Error;
 
-/// Upper bound on the UTF-8 length of `wide`, terminator excluded: one unit is
-/// at most three bytes, and a surrogate pair is four bytes for two of them. A
-/// caller that sizes its UTF-8 destination from the *unit* count instead (a
-/// MAX_PATH-unit path into a MAX_PATH-byte buffer) loses every path carrying a
-/// character outside ASCII, so size it from this.
+/// Upper bound on the UTF-8 length of `wide`, terminator excluded: a unit is
+/// at most three bytes, a surrogate pair four bytes for two. Size UTF-8
+/// destinations from this: sizing by *unit* count (a MAX_PATH-unit path into a
+/// MAX_PATH-byte buffer) loses every path with a non-ASCII character.
 pub fn utf8LenBound(wide: []const u16) usize {
     return wide.len * 3;
 }
@@ -50,18 +49,16 @@ pub fn toUtf8(wide: []const u16, buf: []u8) Error![]const u8 {
     return buf[0..n];
 }
 
-/// Longest prefix of `s` that is at most `max` bytes and ends where a
-/// character ends, so a caller that has to cut a string to fit a fixed buffer
-/// stores text rather than a lead byte with its continuation bytes left
-/// behind. Used for the fixed error and path buffers the C surface hands out.
+/// Longest prefix of `s` of at most `max` bytes ending on a character
+/// boundary, so a string cut to fit a fixed buffer (the C surface's error and
+/// path buffers) never ends in a lead byte missing its continuation bytes.
 pub fn utf8Prefix(s: []const u8, max: usize) []const u8 {
     if (s.len <= max) return s;
     var n = max;
-    // The last byte kept is s[n - 1]; walk back over the continuation bytes to
-    // the byte its character starts with. A string that is not valid UTF-8 can
-    // hold a run of continuation bytes with no lead byte at all, and those are
-    // kept as they came in: the input was already broken and the caller's
-    // buffer is the wrong place to repair it.
+    // Walk back from s[n - 1] over continuation bytes to its lead byte. Invalid
+    // UTF-8 may hold continuation bytes with no lead byte; those are kept as
+    // is: the input was already broken and the caller's buffer is the wrong
+    // place to repair it.
     var start = n;
     while (start > 0 and s[start - 1] & 0xC0 == 0x80) start -= 1;
     if (start > 0) {
@@ -71,13 +68,12 @@ pub fn utf8Prefix(s: []const u8, max: usize) []const u8 {
     return s[0..n];
 }
 
-/// Longest prefix of `s` that is at most `max` bytes and is valid UTF-8 from
-/// the first byte: the same character-boundary cut `utf8Prefix` makes, and
-/// additionally the end of the last character before the first byte that is
-/// not one. For a caller that must hand the text to an API with no encoding
-/// fallback (OutputDebugStringW), where a single byte from a legacy code page
-/// would otherwise cost the whole string. Text after the cut is lost, so this
-/// belongs to a sink that can state the loss, not to one that stores the text.
+/// Longest prefix of `s` of at most `max` bytes that is valid UTF-8 from the
+/// first byte: `utf8Prefix`'s boundary cut, also stopping before the first
+/// byte that starts no valid character. For APIs with no encoding fallback
+/// (OutputDebugStringW), where one legacy code-page byte would cost the whole
+/// string. Text after the cut is lost, so use it only in a sink that can state
+/// the loss, never one that stores the text.
 pub fn utf8PrefixValid(s: []const u8, max: usize) []const u8 {
     const limit = @min(s.len, max);
     var n: usize = 0;
@@ -113,12 +109,12 @@ test "utf8Prefix keeps ascii whole" {
 
 test "utf8PrefixValid ends at the first byte that is not a character" {
     // The record the log exists for: a path spelled in a legacy code page, so
-    // the byte after the ASCII prefix is 0xE9 and no UTF-8 decoder accepts it.
+    // the byte after the ASCII prefix is 0xF6 and no UTF-8 decoder accepts it.
     try testing.expectEqualStrings("B", utf8PrefixValid("B\xF6se.asi", 32));
     try testing.expectEqualStrings("Bose ", utf8PrefixValid("Bose \xF6.asi", 32));
     try testing.expectEqualStrings("", utf8PrefixValid("\xF6se", 32));
-    // A character that starts inside the limit but ends past it is cut before
-    // it, not half, and a well-formed string is returned whole up to the limit.
+    // A character straddling the limit is cut before, not halved; a well-formed
+    // string is returned whole up to the limit.
     try testing.expectEqualStrings("ab", utf8PrefixValid("ab\u{00e9}c", 3));
     try testing.expectEqualStrings("ab\u{00e9}", utf8PrefixValid("ab\u{00e9}", 32));
     try testing.expectEqualStrings("Juegos/", utf8PrefixValid("Juegos/\u{00e9}.asi", 8));
@@ -143,8 +139,7 @@ test "ascii round trip" {
 test "non-ascii survives a round trip" {
     var wbuf: [64]u16 = undefined;
     var buf: [256]u8 = undefined;
-    // A path outside every legacy ANSI code page: the case the *A entry points
-    // mangle to '?'.
+    // Outside every legacy ANSI code page: what the *A entry points mangle to '?'.
     const path = "C:\\Juegos\\Aventura Épica\\mock.asi";
     const w = try toWide(path, &wbuf);
     try testing.expectEqualStrings(path, try toUtf8(w, &buf));
@@ -172,9 +167,8 @@ test "short destination fails instead of overrunning" {
 }
 
 test "toWide fits exactly one terminator and no less" {
-    // toWide needs buf.len >= utf8.len + 1 for the NUL: an off-by-one here
-    // either rejects a path that exactly fits or writes the terminator
-    // past the buffer. Pin both sides of the boundary.
+    // toWide needs buf.len >= utf8.len + 1 for the NUL; an off-by-one rejects
+    // an exact fit or writes the terminator past the buffer. Pin both sides.
     var exact: [4]u16 = undefined;
     const w = try toWide("abc", &exact); // 3 chars + NUL = 4 units
     try testing.expectEqual(@as(usize, 3), w.len);
@@ -187,10 +181,10 @@ test "toWide fits exactly one terminator and no less" {
     try testing.expectEqual(@as(u16, 0), empty[0]);
     var none: [0]u16 = undefined;
     try testing.expectError(error.NoSpaceLeft, toWide("", &none));
-    // The bound is worst-case (one unit per byte), so a 2-byte char in a
-    // 2-unit buffer is refused even though it needs only 1 unit + NUL:
-    // sizing by byte count is the documented contract, and a caller that
-    // sized by code points would be refused here rather than overrun.
+    // The bound is worst case (one unit per byte), so a 2-byte char in a
+    // 2-unit buffer is refused though it needs only 1 unit + NUL: sizing by
+    // byte count is the contract, and sizing by code points is refused, not
+    // overrun.
     var mb: [3]u16 = undefined;
     const mw = try toWide("\u{00e9}", &mb);
     try testing.expectEqual(@as(usize, 1), mw.len);
@@ -199,9 +193,8 @@ test "toWide fits exactly one terminator and no less" {
 }
 
 test "a buffer sized in UTF-16 units is not sized in UTF-8 bytes" {
-    // 100 units of two-byte characters need 300 bytes, not 100: a caller that
-    // sized the destination by unit count would see NoSpaceLeft here and drop
-    // the whole path rather than degrade it.
+    // 100 units of two-byte characters need 300 bytes, not 100: sizing by unit
+    // count would get NoSpaceLeft and drop the whole path.
     const units: [100]u16 = @splat(0x00E9); // 'é'
     var buf: [utf8LenBound(&units)]u8 = undefined;
     const utf8 = try toUtf8(&units, &buf);
@@ -211,25 +204,22 @@ test "a buffer sized in UTF-16 units is not sized in UTF-8 bytes" {
 
 test "fuzz: arbitrary bytes are refused or converted, never overrun" {
     // The *W entry points transcode file names and plugin paths the process
-    // did not author, so the input is arbitrary bytes: malformed sequences,
-    // overlong encodings, lone continuation bytes. Anything the converters
-    // refuse is a valid answer; what must never happen is a write past the
-    // destination or a partial result reported as a whole one.
+    // did not author: malformed sequences, overlong encodings, lone
+    // continuation bytes. Refusal is a valid answer; a write past the
+    // destination or a partial result reported as whole never is.
     var prng = std.Random.DefaultPrng.init(0xA17E);
     const rand = prng.random();
     const canary: u16 = 0x5A5A;
     var bytes: [96]u8 = undefined;
-    // Worst case in both directions for a 96-byte input: one UTF-16 unit per
-    // UTF-8 byte, and one to three UTF-8 bytes per unit.
+    // Worst case both ways for 96 input bytes (see the module doc bounds).
     var wbuf: [bytes.len + 2]u16 = undefined;
     var out: [bytes.len * 3 + 2]u8 = undefined;
     var i: usize = 0;
     while (i < 5000) : (i += 1) {
         const n = rand.intRangeAtMost(usize, 0, bytes.len);
         rand.bytes(bytes[0..n]);
-        // A NUL would end the wide string early and truncate the result; the
-        // converters document the input as NUL-free, so keep the fuzz bytes
-        // NUL-free too and let everything else through unfiltered.
+        // Input is documented NUL-free (a NUL truncates the wide string), so
+        // replace NULs and pass everything else unfiltered.
         for (bytes[0..n]) |*b| {
             if (b.* == 0) b.* = 0x01;
         }
@@ -240,18 +230,17 @@ test "fuzz: arbitrary bytes are refused or converted, never overrun" {
         try testing.expectEqual(@as(u16, 0), wbuf[w.len]);
         try testing.expectEqual(canary, wbuf[w.len + 1]);
 
-        // A destination too small for what the string needs is refused whole:
-        // a prefix written and returned would be a truncated path that still
-        // looked like a whole one.
+        // A too-small destination is refused whole: a returned prefix would be
+        // a truncated path that looks whole.
         if (n > 0) {
             const short = out[0..rand.intRangeAtMost(usize, 0, n - 1)];
             @memset(short, 0xCC);
             try testing.expectError(error.NoSpaceLeft, toUtf8(w, short));
             for (short) |b| try testing.expectEqual(@as(u8, 0xCC), b);
         }
-        // Malformed bytes decode lossily (the replacement character), so the
-        // only property left is that the result is a prefix-bounded string of
-        // well-formed UTF-8 and nothing was written past it.
+        // Malformed bytes decode lossily (replacement character), so the only
+        // property left: the result is bounded, well-formed UTF-8, and nothing
+        // was written past it.
         const back = try toUtf8(w, &out);
         try testing.expect(std.unicode.utf8ValidateSlice(back));
     }
@@ -276,18 +265,16 @@ test "fuzz: valid utf-8 survives the round trip whatever it contains" {
                 2 => rand.intRangeAtMost(u21, 0x800, 0xD7FF),
                 else => rand.intRangeAtMost(u21, 0xE000, 0x10FFFF),
             };
-            // utf8CodepointSequenceLength, not the ByteSequenceLength variant:
-            // that one takes a lead BYTE, so feeding it a code point reports
-            // the width of the low byte's lead pattern (0xE000 -> 1) and the
-            // space check below stops protecting utf8Encode.
+            // utf8CodepointSequenceLength, not ByteSequenceLength: that takes a
+            // lead BYTE, so a code point reports the low byte's width (0xE000
+            // -> 1) and the space check below stops protecting utf8Encode.
             const len: usize = std.unicode.utf8CodepointSequenceLength(cp) catch continue;
             if (k + len > n) break;
-            // utf8Encode writes at the START of its output slice, so encode into
-            // a scratch buffer and copy at k: handing it bytes[0..n] overwrote
-            // the code points already written, and handing it bytes[k..n]
-            // returned a length that had to be added to k by hand. Either way
-            // the string ended up a mix of the last code point and stale bytes
-            // (which is what surfaced as a surrogate-half encoding below).
+            // utf8Encode writes at the START of its output slice, so encode to
+            // scratch and copy at k. Passing bytes[0..n] overwrote earlier code
+            // points; bytes[k..n] needed its length added to k by hand. Either
+            // left a mix of the last code point and stale bytes (seen as a
+            // surrogate-half encoding below).
             var enc: [4]u8 = undefined;
             const written: usize = std.unicode.utf8Encode(cp, &enc) catch continue;
             @memcpy(bytes[k..][0..written], enc[0..written]);

@@ -1,12 +1,10 @@
-//! Test build root.
+//! Test build root. Pulls in the unit/fuzz test files, so their tests run, and
+//! every C-ABI api module, so the exported AIL_* / RIB_* wrappers compile and
+//! are reachable for fuzzing.
 //!
-//! Pulls in the unit/fuzz test files plus every C-ABI api module so that:
-//!   * the engine tests in main_test.zig / fuzz_test.zig run, and
-//!   * the exported AIL_* / RIB_* wrappers compile and are reachable for fuzzing.
-//!
-//! All of these import the shared "openmiles" module (src/root.zig), so the
-//! types they exchange are identical — unlike importing root.zig by path, which
-//! would create a second, incompatible module instance.
+//! All import the shared "openmiles" module (src/root.zig), so exchanged types
+//! are identical; importing root.zig by path would create a second,
+//! incompatible module instance.
 
 comptime {
     _ = @import("main_test.zig");
@@ -17,9 +15,8 @@ comptime {
     _ = @import("fuzz_all_test.zig");
     _ = @import("rib_test.zig");
 
-    // C-ABI surface — the same module list src/main.zig exports
-    // (api_modules.zig), so every export is part of the test binary and
-    // its logic is exercised.
+    // C-ABI surface: the module list src/main.zig exports (api_modules.zig),
+    // so every export is in the test binary and exercised.
     for (@import("api_modules.zig").api_modules) |m| {
         _ = m;
     }

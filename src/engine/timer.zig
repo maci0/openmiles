@@ -4,37 +4,33 @@ const std = @import("std");
 const root = @import("../root.zig");
 const io = root.io;
 
-/// Provides high-resolution periodic timer callbacks for applications, executing
-/// on a dedicated background thread. Under a virtual clock no thread is spawned
-/// and tick() fires the callback from the caller's thread instead.
+/// High-resolution periodic timer callbacks on a dedicated background thread.
+/// Under a virtual clock no thread is spawned; tick() fires the callback from
+/// the caller's thread.
 pub const Timer = struct {
     callback: *const fn (u32) callconv(.winapi) void,
     user_data: u32 = 0,
     period_us: u32 = 10000,
     is_running: bool = false,
     thread: ?std.Thread = null,
-    // OS id of the timer thread once run() enters (0 while unknown). Lets
-    // stop() detect a self-stop from inside the callback: joining the current
-    // thread from its own callback would deadlock, so the handle is left for
-    // deinit()/a later external stop to reap.
+    // OS id of the timer thread once run() enters (0 while unknown), so stop()
+    // detects a self-stop from the callback: joining the current thread would
+    // deadlock, so deinit() or a later external stop reaps the handle.
     thread_id: std.atomic.Value(std.Thread.Id) = .init(0),
-    // Set when deinit runs on the timer thread itself, i.e. from inside the
-    // callback. The run loop is still unwinding through this struct and writes
-    // to it again on the way out, so the destroy belongs to the loop, not to
-    // deinit. Clear on no path: a retiring timer never runs again.
+    // Set when deinit runs inside the callback on the timer thread. The run
+    // loop still writes this struct on the way out, so it, not deinit, does
+    // the destroy. Never cleared: a retiring timer never runs again.
     retiring: std.atomic.Value(bool) = .init(false),
-    // Serializes start/stop/deinit lifecycle transitions so concurrent
-    // AIL_start_timer/AIL_stop_timer calls from different game threads cannot
-    // both pass the is_running check (double spawn: two run loops firing the
-    // callback concurrently and one leaked thread handle) or race the
-    // self.thread handle read against the join. Never taken by the run loop;
-    // always acquired *after* global_timers_mutex when nested.
+    // Serializes start/stop/deinit so concurrent AIL_start_timer/AIL_stop_timer
+    // calls from different threads cannot both pass the is_running check (two
+    // run loops firing the callback, one leaked handle) or race the
+    // self.thread read against the join. Never taken by the run loop; always
+    // acquired *after* global_timers_mutex when nested.
     state_mutex: std.Io.Mutex = .init,
     allocator: std.mem.Allocator,
 
-    /// Shortest period the run loop can honor. A zero period leaves the sleep
-    /// slice empty, so the loop fires the callback back-to-back with no delay
-    /// and pins a core; callers that convert a rate to a period (hertz, PIT
+    /// Shortest period the run loop honors. A zero period fires the callback
+    /// back-to-back and pins a core; rate-to-period conversions (hertz, PIT
     /// divisor) truncate to 0 below this floor.
     pub const min_period_us: u32 = 1;
 
@@ -61,18 +57,16 @@ pub const Timer = struct {
     }
 
     pub fn deinit(self: *Timer) void {
-        // One hold of state_mutex across the whole teardown. Releasing it
-        // between the stop and the join (as stop() does) would let a
-        // concurrent AIL_start_timer spawn a fresh run loop onto a struct that
-        // is about to be destroyed, and would hand the join a loop whose
-        // is_running had been set true again. run() never takes state_mutex,
-        // so holding it across the join is safe.
+        // Hold state_mutex across the whole teardown. Releasing it between
+        // stop and join (as stop() does) would let a concurrent
+        // AIL_start_timer spawn a run loop onto a struct about to be destroyed
+        // and hand the join a loop with is_running true again. run() never
+        // takes state_mutex, so holding it across the join is safe.
         self.state_mutex.lockUncancelable(io);
         @atomicStore(bool, &self.is_running, false, .release);
         if (self.thread_id.load(.acquire) == std.Thread.getCurrentId()) {
-            // Deinit from inside the callback: this is the run loop's own
-            // thread, so it cannot be joined, and the loop touches this struct
-            // again on the way out. Hand it the destroy instead.
+            // Deinit inside the callback: the run loop's own thread cannot be
+            // joined and touches this struct on the way out, so it destroys.
             self.retiring.store(true, .release);
             self.state_mutex.unlock(io);
             self.unlinkFromGlobalList(false);
@@ -87,16 +81,14 @@ pub const Timer = struct {
     }
 
     /// Drop this timer from the global registry, and free it when `free_self`.
-    /// The free happens under the lock, and only once the thread is joined, so
-    /// a snapshot taken by startAllTimers/stopAllTimers under the same lock
-    /// cannot be left holding a freed pointer. (releaseAllTimers is the one
-    /// exception: it detaches the whole list first, then deinits each timer with
-    /// the lock released, since the join would deadlock against a run loop that
-    /// registers a timer. Shutdown is single-threaded by contract, so no
-    /// snapshot is in flight then.) A retiring timer is not freed here: its own
-    /// run loop still reads it and does the destroy on the way out. Taken after
-    /// state_mutex is released so the global->state nesting order those callers
-    /// use can never invert.
+    /// The free happens under the lock after the join, so a startAllTimers/
+    /// stopAllTimers snapshot under that lock never holds a freed pointer.
+    /// (Exception: releaseAllTimers detaches the list, then deinits each timer
+    /// unlocked, since the join would deadlock against a run loop registering
+    /// a timer; shutdown is single-threaded by contract, so no snapshot is in
+    /// flight.) A retiring timer is not freed here: its run loop still reads
+    /// it and destroys it on the way out. Taken after state_mutex is released
+    /// so the callers' global->state nesting order never inverts.
     fn unlinkFromGlobalList(self: *Timer, free_self: bool) void {
         root.global_timers_mutex.lockUncancelable(io);
         defer root.global_timers_mutex.unlock(io);
@@ -104,11 +96,10 @@ pub const Timer = struct {
         if (free_self) self.allocator.destroy(self);
     }
     pub fn start(self: *Timer) void {
-        // Starting from inside the run loop's own callback is a plain resume:
-        // the same loop keeps running once the callback returns, and joining it
-        // here would join the current thread. Checking before taking state_mutex
-        // also ensures the callback never blocks against an external start or
-        // stop that is waiting to join this thread.
+        // Starting inside the run loop's own callback is a plain resume: the
+        // loop continues once the callback returns, and joining would join the
+        // current thread. Checking before taking state_mutex keeps the
+        // callback from blocking on an external start/stop joining this thread.
         if (self.thread_id.load(.acquire) == std.Thread.getCurrentId()) {
             if (self.retiring.load(.acquire)) return;
             @atomicStore(bool, &self.is_running, true, .release);
@@ -120,10 +111,8 @@ pub const Timer = struct {
         if (@atomicLoad(bool, &self.is_running, .acquire)) return;
         if (self.thread) |stale| {
             // A self-stop leaves its run loop alive until the callback returns,
-            // with is_running cleared and the handle still owned here. Spawning
-            // over that handle would give two loops firing the callback
-            // concurrently and drop the old handle unjoined, so the old loop is
-            // retired first.
+            // is_running cleared, handle still owned here. Retire that loop
+            // first, or two loops fire the callback and the old handle leaks.
             @atomicStore(bool, &self.is_running, false, .release);
             stale.join();
             self.thread = null;
@@ -131,25 +120,23 @@ pub const Timer = struct {
         }
         @atomicStore(bool, &self.is_running, true, .release);
         self.thread_id.store(0, .release);
-        // No thread under a virtual clock: nothing advances time on its own, so
-        // the run loop would fire the callback as fast as the CPU allows. The
-        // timer still counts as running; tick() drives it one period at a time.
+        // No thread under a virtual clock: nothing advances time, so the run
+        // loop would spin. The timer still counts as running; tick() drives it
+        // one period at a time.
         if (root.clock.isVirtual()) return;
         self.thread = std.Thread.spawn(.{}, run, .{self}) catch |err| {
             @atomicStore(bool, &self.is_running, false, .release);
-            // A dead timer thread means the app's callbacks never fire; that
-            // must not fail silently (games poll via timer callbacks and would
-            // hang waiting for state that is never produced).
+            // A dead timer thread means callbacks never fire; games polling
+            // via timer callbacks would hang, so this must not fail silently.
             root.log("Timer.start: thread spawn failed ({any}); timer callbacks will not run\n", .{err});
             return;
         };
     }
 
     pub fn stop(self: *Timer) void {
-        // Self-stop from inside the callback: taking state_mutex here could
-        // deadlock against an external stop that is joining this very thread,
-        // and joining self is fatal anyway. Just clear the flag; the run loop
-        // exits once the callback returns, and deinit() reaps the handle.
+        // Self-stop inside the callback: state_mutex could deadlock against an
+        // external stop joining this thread, and self-join is fatal. Clear the
+        // flag; the loop exits after the callback and deinit() reaps the handle.
         if (self.thread_id.load(.acquire) == std.Thread.getCurrentId()) {
             @atomicStore(bool, &self.is_running, false, .release);
             return;
@@ -164,17 +151,16 @@ pub const Timer = struct {
         }
     }
 
-    /// Fire one period of the callback and move virtual time forward by one
-    /// period. How a timer runs while a virtual clock is installed: a test or
-    /// simulation calls this once per period it means to elapse, so the
-    /// callback sequence is a function of the step sequence alone. Does
-    /// nothing unless a virtual clock is installed and the timer is running.
+    /// Fire the callback once and advance virtual time one period. Under a
+    /// virtual clock a test or simulation calls this per period to elapse, so
+    /// callbacks depend on the step sequence alone. No-op unless a virtual
+    /// clock is installed and the timer is running.
     pub fn tick(self: *Timer) void {
         if (!root.clock.isVirtual()) return;
         if (!@atomicLoad(bool, &self.is_running, .acquire)) return;
-        // Identify this call as the run loop's own thread so a callback that
-        // releases the handle takes deinit's self-deinit branch (unlink, no
-        // destroy) instead of freeing the struct the loop reads on the way out.
+        // Mark this as the run loop's thread so a callback releasing the handle
+        // takes deinit's self-deinit branch (unlink, no destroy) instead of
+        // freeing the struct the loop reads on the way out.
         self.thread_id.store(std.Thread.getCurrentId(), .release);
         defer {
             self.thread_id.store(0, .release);
@@ -191,25 +177,21 @@ pub const Timer = struct {
         @atomicStore(u32, &self.user_data, data, .release);
     }
 
-    // Longest single sleep slice. The timer period can be set as high as
-    // ~71 minutes (maxInt(u32) us); sleeping that whole span in one call would
-    // make stop() block on join until it elapsed. Wake at least this often to
-    // re-check is_running so stop() stays responsive.
+    // Longest single sleep slice. Periods reach ~71 minutes (maxInt(u32) us),
+    // and stop() would block on join for all of it; waking this often to
+    // re-check is_running keeps stop() responsive.
     const max_slice_ns: i128 = 50 * std.time.ns_per_ms;
 
     fn run(self: *Timer) void {
         self.thread_id.store(std.Thread.getCurrentId(), .release);
-        // The id names a *live* run loop, so it is cleared on the way out. Left
-        // set after the loop exits it outlives the thread it identifies, and
-        // the OS recycles thread ids: a later unrelated thread that happened to
-        // get this one would compare equal in start() and take the self-resume
-        // branch, leaving the timer "running" with no loop to fire the callback.
-        // Clearing it also means an external stop() after the loop is gone never
-        // mistakes itself for the callback thread.
+        // The id names a *live* run loop, so it is cleared on exit. The OS
+        // recycles thread ids: a stale id could match an unrelated thread in
+        // start() (self-resume branch, timer "running" with no loop) or make
+        // an external stop() mistake itself for the callback thread.
         defer {
             self.thread_id.store(0, .release);
-            // A deinit that ran on this thread left the destroy to the loop:
-            // the callback's caller is still unwinding through this struct.
+            // A deinit on this thread left the destroy to the loop, which was
+            // still unwinding through this struct.
             if (self.retiring.load(.acquire)) self.allocator.destroy(self);
         }
         var next_ns: i128 = root.nowNs();
@@ -217,18 +199,16 @@ pub const Timer = struct {
             self.callback(self.getUserData());
             const period_ns: i128 = @as(i128, self.getPeriodUs()) * std.time.ns_per_us;
             next_ns += period_ns;
-            // A callback that overran its period leaves next_ns in the past, and
-            // every following iteration would then fire back-to-back with no
-            // sleep. Resync to now so a late callback delays one tick instead of
-            // spinning the loop.
+            // A callback overrunning its period leaves next_ns in the past, and
+            // later iterations would fire back-to-back. Resync to now so a late
+            // callback delays one tick instead of spinning.
             const after_cb: i128 = root.nowNs();
             if (next_ns < after_cb) next_ns = after_cb;
-            // Sleep toward next_ns in bounded slices, bailing out promptly once
-            // stop() clears is_running.
+            // Sleep toward next_ns in bounded slices; bail once stop() clears
+            // is_running.
             while (@atomicLoad(bool, &self.is_running, .acquire)) {
                 // A virtual clock installed under a running thread has no wall
-                // time left to wait on; exit rather than spin on a deadline that
-                // only moves when someone steps it.
+                // time to wait on; exit rather than spin on a stepped deadline.
                 if (root.clock.isVirtual()) return;
                 const now: i128 = root.nowNs();
                 const remaining = next_ns - now;

@@ -1,13 +1,12 @@
 //! Every C-ABI api module, in one list.
 //!
-//! `main.zig` walks this tuple to emit the PE export table, and
-//! `test_root.zig` walks it to pull every export into the test binary, so
-//! the two cannot drift: adding an api file is one entry here. This file
-//! deliberately lives outside the `openmiles` module (root.zig never
-//! imports it): each consumer imports it by path into its own module,
-//! which is what lets both walks share the list without a file belonging
-//! to two modules. The DLL root itself (`@This()` in main.zig) is not
-//! listed; main.zig prepends it.
+//! `main.zig` walks this tuple to emit the PE export table and
+//! `test_root.zig` to pull every export into the test binary, so the two
+//! cannot drift: a new api file is one entry here. The file lives outside
+//! the `openmiles` module (root.zig never imports it); each consumer
+//! imports it by path into its own module, so no file belongs to two
+//! modules. The DLL root (`@This()` in main.zig) is not listed; main.zig
+//! prepends it.
 
 pub const api_modules = .{
     @import("api/digital.zig"),

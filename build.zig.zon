@@ -1,24 +1,23 @@
 .{
     .name = .openmiles,
-    .version = "0.10.26",
+    .version = "0.10.27",
     .fingerprint = 0x9534407657751f71, // Changing this has security and trust implications.
     .minimum_zig_version = "0.17.1",
     .dependencies = .{},
     // What a consumer gets from `zig fetch`. The license travels with the
     // source: this package is GPL-2.0-or-later, and a fetched tree carrying
-    // deps/ (MIT, MIT-0, Zlib) with no LICENSE is a redistribution with no
-    // grant attached to it. The rest is what the shipped docs point at:
-    // deps/README.md names scripts/check_vendored.py, gen_sbom.py and
-    // `make check-vendored`, and README.md links docs/, CHANGELOG.md and
-    // SECURITY.md, so a package that omitted them would ship dangling
-    // references to files it does not contain.
+    // deps/ (MIT, MIT-0, Zlib) with no LICENSE is redistribution with no
+    // grant. The rest is what the shipped docs reference (deps/README.md
+    // names scripts/check_vendored.py, gen_sbom.py and `make check-vendored`;
+    // README.md links docs/, CHANGELOG.md and SECURITY.md), so omitting them
+    // would ship dangling references.
     //
-    // test_media/ is deliberately absent. It is gitignored ("provide your
-    // own") and never present in a clean checkout, while `zig fetch` of a
-    // local directory copies the working tree rather than the index: listing
-    // it swept whatever fixtures a developer had locally into the package.
-    // build.zig probes for it at build time and installs it when present, so
-    // a package without it builds and tests the same as a checkout without it.
+    // test_media/ is deliberately absent: it is gitignored ("provide your
+    // own") and never in a clean checkout, but `zig fetch` of a local
+    // directory copies the working tree, not the index, so listing it swept a
+    // developer's local fixtures into the package. build.zig installs it at
+    // build time only when present, so a package without it builds and tests
+    // the same as a checkout without it.
     .paths = .{
         "build.zig",
         "build.zig.zon",

@@ -1,9 +1,9 @@
 # Miles Sound System (MSS) Standard Plugins & Codecs
 
-MSS uses external providers for 3D audio, DSP filters, and compressed audio decoders. These files are typically found in the application directory or a `redist` folder.
+MSS uses external providers for 3D audio, DSP filters, and compressed audio decoders. These files typically sit in the application directory or a `redist` folder.
 
 ## 1. 3D Audio Providers (`.m3d`)
-These plugins implement the 3D spatialization logic. MSS typically ships with software fallbacks and hardware-specific wrappers.
+These plugins implement 3D spatialization. MSS typically ships software fallbacks and hardware-specific wrappers.
 
 | File | Provider Name | Description |
 |------|---------------|-------------|
@@ -51,14 +51,14 @@ ASI providers are decoders for compressed formats. They register with the RIB (R
 
 Every ASI plugin registers **two** interfaces with the RIB system:
 
-1. **`"ASI codec"`** — Identifies the plugin as an audio codec provider.
-2. **`"ASI stream"`** — Identifies streaming/playback capability; this is what games query.
+1. **`"ASI codec"`**: identifies the plugin as an audio codec provider.
+2. **`"ASI stream"`**: identifies streaming/playback capability; this is what games query.
 
-Games use `RIB_enumerate_providers("ASI stream", ...)` to check whether MP3/OGG/etc. streaming is available. If no provider with an `"ASI stream"` interface is found, the game silently skips background music.
+Games call `RIB_enumerate_providers("ASI stream", ...)` to check whether MP3/OGG/etc. streaming is available. If no provider with an `"ASI stream"` interface is found, the game silently skips background music.
 
 ### ASI Interface Entry Reference
 
-Each interface is an array of `RIB_INTERFACE_ENTRY` structs. The core entries that every ASI codec must provide:
+Each interface is an array of `RIB_INTERFACE_ENTRY` structs. The core entries every ASI codec must provide:
 
 | Entry Name | Type | Purpose |
 |-----------|------|---------|
@@ -83,7 +83,7 @@ OpenMiles registers a **7-entry simplified interface** covering the 5 core funct
 
 ### Stream Attribute Names
 
-When a game calls `ASI stream attribute(stream, name)`, the following attribute names are standard:
+Standard attribute names for `ASI stream attribute(stream, name)`:
 
 | Attribute Name | Returns | Description |
 |---------------|---------|-------------|
@@ -101,11 +101,11 @@ On consoles like PS2, Xbox, and Wii, providers often managed specific hardware D
 
 ### How It Works
 
-During `AIL_startup()`, OpenMiles registers a **built-in ASI provider** under both `"ASI codec"` and `"ASI stream"` interface names. This provider uses **miniaudio** for decoding instead of external `.asi` DLLs.
+During `AIL_startup()`, OpenMiles registers a **built-in ASI provider** under both `"ASI codec"` and `"ASI stream"` interface names. It decodes with **miniaudio** instead of external `.asi` DLLs.
 
-When a game queries `RIB_enumerate_providers("ASI stream", ...)`, it finds the built-in provider and proceeds to call `AIL_open_stream`, which decodes natively through miniaudio. No proprietary plugin files are needed for supported formats.
+A game querying `RIB_enumerate_providers("ASI stream", ...)` finds the built-in provider and calls `AIL_open_stream`, which decodes natively through miniaudio. Supported formats need no proprietary plugin files.
 
-External `.asi` files in the game directory are **also** scanned and loaded as a fallback, so games shipping proprietary codecs that OpenMiles doesn't cover can still use them.
+External `.asi` files in the game directory are **also** scanned and loaded as a fallback, so games shipping proprietary codecs OpenMiles does not cover can still use them.
 
 ### Coverage Matrix
 
@@ -130,14 +130,14 @@ External `.asi` files in the game directory are **also** scanned and loaded as a
 
 The built-in low-pass filter supports real-time cutoff frequency (20 Hz up to the driver rate's Nyquist) and order control via `AIL_filter_attribute`, on a filter opened with `AIL_open_filter`. `AIL_filter_attribute` is 6.x-only (`MSS_BEFORE(67)` in `src/mss.h`); the v7+ spelling `AIL_filter_property` (HFILTER's provider handle, name, before/new/after triplet) drives the same clamped set and reports `RIB_NOERR` (0), or `RIB_NOT_FOUND` (2) for an unknown property or a provider with no opened filter. `AIL_sample_stage_property` at a filter stage (`SP_FILTER_0..7`) does the same against the sample's attached filter, and the `AIL_enumerate_*_properties` walkers fill `RIB_INTERFACE_ENTRY` records (name, index token, `RIB_FLOAT` subtype) for Cutoff and Order. No build exports a way to attach a filter to a sample: the 6.x `AIL_set_sample_filter` and `AIL_set_filter_attribute` spellings are in `never_export`, since no Miles release emitted them; the exported setters are `AIL_set_filter_preference` (6.x) and the per-sample/stream preference spellings, which act on an attached filter an external caller cannot attach. Per-sample low-pass through the exported unified API (`AIL_set_sample_low_pass_cut_off`, v6.5+) stores the normalized cutoff and forwards it to the sample's attached filter when one exists; with no attachable filter an external caller gets the stored value, not filtered audio. `src/mss.h` says the same where it declares the filter API.
 
-Per-sample reverb (via `AIL_set_sample_reverb`/`AIL_set_stream_reverb`/`AIL_quick_set_reverb`) uses a `ma_delay_node` that maps `room_type`→decay, `level`→wet/dry mix, `reflect_time`→delay frames. This is independent of the Filter API.
+Per-sample reverb (via `AIL_set_sample_reverb`/`AIL_set_stream_reverb`/`AIL_quick_set_reverb`) uses a `ma_delay_node` that maps `room_type`→decay, `level`→wet/dry mix, `reflect_time`→delay frames. It is independent of the Filter API.
 
 ### What Would Be Needed for Full Replacement
 
 | Codec | Difficulty | Approach |
 |-------|-----------|----------|
-| **Voxware MetaVoice** | Hard | Proprietary codec with no open-source implementation. These plugins handle low-bitrate speech (1200-2900 bps). Few games rely on them heavily. The original `.asi` files can be used as a fallback. |
-| **Bink Audio** | Medium | RAD Game Tools' proprietary codec. An open-source Bink audio decoder exists in FFmpeg (`libavcodec/binkaudio.c`). Could be integrated via a lightweight decode wrapper. |
+| **Voxware MetaVoice** | Hard | Proprietary low-bitrate speech codec (1200-2900 bps) with no open-source implementation. Few games rely on it heavily; the original `.asi` files work as a fallback. |
+| **Bink Audio** | Medium | RAD Game Tools' proprietary codec. FFmpeg has an open-source Bink audio decoder (`libavcodec/binkaudio.c`) that a lightweight decode wrapper could integrate. |
 
 ### Architecture Diagram
 
@@ -152,4 +152,4 @@ graph TD
     D["miniaudio ma_engine<br/>WASAPI / PulseAudio / CoreAudio"]
 ```
 
-The RIB system (`"ASI stream"` registration) exists purely so the **game's own code** can verify codec support before calling `AIL_open_stream`. The actual decoding path in OpenMiles bypasses RIB entirely and goes straight through miniaudio.
+The RIB system (`"ASI stream"` registration) exists only so the **game's own code** can verify codec support before calling `AIL_open_stream`. OpenMiles decoding bypasses RIB entirely and goes straight through miniaudio.

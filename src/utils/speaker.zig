@@ -1,23 +1,21 @@
 //! Shared speaker routing tables for v7/v8.
 //!
-//! A leaf module: pure constant tables, no imports, no engine state. Both
-//! API versions map MSS_SPEAKER indices to driver channels via the same
-//! forward table, and v7's inverse order table lives beside it so the pair
-//! cannot drift apart; extracting them here breaks the v7 -> v8
-//! wrong-direction import. It sits in utils/ (with saturate/list) rather
-//! than engine/ because it is exactly that: a stateless table any layer may
-//! read, not a driver/codec/loader.
+//! Leaf module: pure constant tables, no imports, no engine state. Both API
+//! versions map MSS_SPEAKER indices to driver channels through the same
+//! forward table; v7's inverse order table sits beside it so the pair cannot
+//! drift. Living here removes the v7 -> v8 wrong-direction import. In utils/,
+//! not engine/: a stateless table any layer may read, not a driver/codec/loader.
 
-/// MSS_SPEAKER enum max index (MSS_SPEAKER enum: FL=0 .. TBR=17)
+/// MSS_SPEAKER enum max index (FL=0 .. TBR=17)
 pub const SPK_MAX_INDEX: usize = 17;
 pub const SPK_X: i8 = -1;
-/// Entries per speaker row (one per MSS_SPEAKER). The speaker-order rows
-/// below and every `[SPK_MAX_INDEX + 1]` bound read this, so renumbering the enum
-/// widens all of them together instead of leaving a stale 18 behind.
+/// Entries per speaker row (one per MSS_SPEAKER). The rows below and every
+/// `[SPK_MAX_INDEX + 1]` bound read this, so renumbering the enum widens them
+/// all together, leaving no stale 18.
 pub const spk_count: usize = SPK_MAX_INDEX + 1;
-/// Widest logical output config the routing tables cover (9-channel 8.1):
-/// the edge of the [9][9] channel-level matrix and of the per-sample
-/// speaker-level rows. v7/v8 cap engine channel counts here.
+/// Widest logical output config the routing tables cover (9-channel 8.1): the
+/// edge of the [9][9] channel-level matrix and the per-sample speaker-level
+/// rows. v7/v8 cap engine channel counts here.
 pub const max_logical_channels: usize = 9;
 
 /// output_speaker_index[logical_channels][MSS_SPEAKER] -> driver channel, or -1
@@ -37,9 +35,8 @@ pub const output_speaker_index = [max_logical_channels + 1][spk_count]i8{
 };
 
 /// output_speaker_order[m][channel] = the MSS_SPEAKER for output channel in an
-/// m-channel config (wavefile.cpp), derived as the exact inverse of
-/// `output_speaker_index` so the pair cannot drift. Only the first m entries
-/// are valid (-1 fill). FL=0 FR=1 FC=2 LFE=3 BL=4 BR=5 BC=8 SL=9 SR=10
+/// m-channel config (wavefile.cpp), the exact inverse of
+/// `output_speaker_index`. Only the first m entries are valid (-1 fill). FL=0 FR=1 FC=2 LFE=3 BL=4 BR=5 BC=8 SL=9 SR=10
 pub const output_speaker_order = blk: {
     var r: [max_logical_channels + 1][spk_count]i32 = @splat(@splat(-1));
     for (&r, output_speaker_index) |*inv, fwd| {

@@ -72,11 +72,10 @@ LINK_RE = re.compile(r"^\[([^\]]+)\]:\s*(\S+)\s*$", re.MULTILINE)
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 TEST_VERSION_FALLBACK_RE = re.compile(r'^#define TEST_VERSION "([^"]*)"', re.MULTILINE)
 
-# Paths a consumer of a release can observe: the exported driver surface, the
-# header games compile against, the C bindings, and the build script that
-# decides what a plain `zig build` installs. A change under one of these
-# after its release section was cut is a changelog fact, not a detail a
-# maintainer can fold in silently.
+# Paths a release consumer observes: the exported driver surface, the header
+# games compile against, the C bindings, and the build script deciding what a
+# plain `zig build` installs. A change here after its release section was cut
+# must be in the changelog, never folded in silently.
 CONSUMER_PATHS = (
     "build.zig",
     "src/api",
@@ -85,11 +84,10 @@ CONSUMER_PATHS = (
     "src/mss.h",
     "src/rib",
     "src/root.zig",
-    # Since 0.10.16 `openmiles.speaker` (src/utils/speaker.zig) and the leaf
-    # limits it now homes (src/utils/limits.zig) are consumer-facing Zig API,
-    # so a post-cut change there is a changelog fact too. Apply the same rule
-    # to the rest of src/utils/: missing a future move there would silently
-    # re-open the hole this entry closes.
+    # Since 0.10.16 `openmiles.speaker` (src/utils/speaker.zig) and its leaf
+    # limits (src/utils/limits.zig) are consumer-facing Zig API. All of
+    # src/utils/ is covered so a future move there cannot silently reopen
+    # the hole.
     "src/utils",
 )
 
@@ -129,32 +127,30 @@ def body_has_entries(body: str) -> bool:
 def last_tagged_version() -> tuple[str | None, bool]:
     """(tagged version, history_read).
 
-    ``history_read`` is False when git itself could not be read (absent,
-    exec failure, timeout). A successful `describe` that finds no tag
-    returns ``(None, True)``: readable history with no tag is a state the
-    static checks may pass on, unreadable history is not.
+    ``history_read`` is False when git could not be read (absent, exec
+    failure, timeout). A `describe` finding no tag returns ``(None, True)``:
+    static checks may pass on readable untagged history, not on unreadable.
     """
     git = shutil.which("git")
     if git is None:
         return None, False
     try:
-        # S603: a fixed argv list with no shell; `git` is resolved on PATH
-        # above, and nothing from file content reaches argv.
+        # S603: fixed argv, no shell, `git` resolved on PATH above; no file
+        # content reaches argv.
         out = subprocess.run(  # noqa: S603
             [git, "describe", "--tags", "--abbrev=0", "--match=v*"],
             cwd=ROOT,
             capture_output=True,
-            # UTF-8 whatever the console code page is; a Windows run on a
-            # legacy code page would otherwise decode with cp1252.
+            # UTF-8 whatever the console code page; a legacy Windows code
+            # page would otherwise decode with cp1252.
             encoding="utf-8",
             errors="replace",
             check=False,
             timeout=30,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        # A timeout or exec failure is not "no tag": skipping the tagged
-        # check would pass a stale .version on an unreadable tree. Report
-        # unread history so the caller fails closed on it.
+        # A timeout or exec failure is not "no tag" (that would pass a stale
+        # .version); report unread history so the caller fails closed.
         print(
             f"note: git describe failed ({exc}); tagged-version history unread",
             file=sys.stderr,
@@ -167,10 +163,10 @@ def last_tagged_version() -> tuple[str | None, bool]:
 
 
 def date_order_problem(released) -> list[str]:
-    # Sections are newest-first, so dates must not increase down the file:
-    # an older release dated after a newer one (a local-timezone date on one
-    # entry, UTC on the next) misleads a consumer dating an upgrade or a
-    # regression window, and no other check reads the dates at all.
+    # Sections are newest-first, so dates must not increase down the file. An
+    # older release dated after a newer one (local timezone on one entry, UTC
+    # on the next) misleads consumers dating an upgrade or regression window;
+    # no other check reads the dates.
     dates = [date for _, date in released if date]
     if dates == sorted(dates, reverse=True):
         return []
@@ -316,9 +312,8 @@ def _git(*args: str) -> str | None:
             timeout=30,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        # Same rule as the tag probe: a timed-out history read must not read
-        # as "no commits past the cut" (post_cut_problems already treats
-        # None as unread history and fails closed on it).
+        # As in the tag probe: a failed read is not "no commits past the cut";
+        # post_cut_problems fails closed on None.
         print(f"note: git {' '.join(args[:1])} failed ({exc}); history unread", file=sys.stderr)
         return None
     return out.stdout.strip() if out.returncode == 0 else None
@@ -327,12 +322,10 @@ def _git(*args: str) -> str | None:
 def post_cut_problems(version: str) -> list[str]:
     cut = _git("log", "--reverse", "--format=%H", "-S", f"## [{version}]", "--", "CHANGELOG.md")
     if cut is None:
-        # Unreadable history (no git, a failed or timed-out call) is not
-        # "no cut yet": returning [] here passes a STALE changelog on a
-        # checkout whose history simply could not be read, which is the
-        # shallow-checkout class ci.yml documents for this gate. Name the
-        # likely cause and the fix: on a `--depth 1` clone the cut commit is
-        # simply not in the history this reads, whether one was ever made.
+        # Unreadable history (no git, failed or timed-out call) is not "no cut
+        # yet": returning [] would pass a STALE changelog, the shallow-checkout
+        # class ci.yml documents for this gate. Name the likely cause and fix:
+        # a `--depth 1` clone lacks the cut commit whether or not one exists.
         shallow = _git("rev-parse", "--is-shallow-repository") == "true"
         remedy = (
             "this looks like a shallow clone (git fetch --unshallow, or re-clone "

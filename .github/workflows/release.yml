@@ -3,9 +3,8 @@ name: Release
 on:
   push:
     tags: ["v*"]
-  # Re-run a release for a tag that already exists, without deleting and
-  # re-pushing it. A failed run (runner outage, a flaky download) is otherwise
-  # only retryable by moving the tag.
+  # Re-run a release for an existing tag (after a runner outage or flaky
+  # download) without moving the tag.
   workflow_dispatch:
     inputs:
       tag:
@@ -15,13 +14,12 @@ on:
 
 concurrency:
   # Keyed on the tag, not the ref, so a manual re-run cannot race the push
-  # trigger for the same release.
+  # trigger.
   group: ${{ github.workflow }}-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
-# No job inherits a write token by default: the one job below declares the
-# write scopes it publishes with, so a future job that only builds cannot
-# silently gain them from the top level.
+# No default token scopes: the job declares its own write scopes, so a future
+# build-only job cannot inherit them.
 permissions: {}
 
 jobs:
@@ -29,28 +27,22 @@ jobs:
     name: Build Windows DLL
     permissions:
       contents: write
-      # Attestations for the release assets below: the publisher signs what it
-      # built, so a consumer verifies the archive against this workflow's build
-      # rather than trusting the SHA256SUMS file the same job wrote beside it.
+      # Attestations: a consumer verifies the assets against this workflow's
+      # build, not against SHA256SUMS the same job wrote.
       id-token: write
       attestations: write
-    # Pinned, not ubuntu-latest: a floating runner label drifts the OS and
-    # tools under the release build. Bump deliberately, as in ci.yml.
+    # Pinned, not ubuntu-latest: a floating label drifts the OS and tools.
+    # Bump deliberately, as in ci.yml.
     runs-on: ubuntu-24.04
-    # The job compiles the tree several times over: the test bundle (Debug
-    # and shipped mode), the shipped cross-compile, the reproducibility
-    # rebuild under a second path, and the C header parity compile. 15 minutes
-    # turned that budget into the first thing to break on a slow runner, and a
-    # job killed at the ceiling reports
-    # no failed step at all, only a timeout.
+    # The job compiles the tree several times (Debug and shipped-mode tests,
+    # the cross-compile, the reproducibility rebuild, the C header parity
+    # compile); at 15 minutes a slow runner timed out with no failed step.
     timeout-minutes: 30
     env:
-      # Deterministic gates on the direct-invocation path, matching the
-      # Makefile's exports: PYTHONHASHSEED=0 stabilises hash iteration in
-      # the gen_sbom import chain, LC_ALL/TZ pin collation and dates.
-      # `make lint` sets these itself; release.yml calls several gates
-      # directly (check_header.py, gen_sbom.py --check, check_vendored.py),
-      # so the job env is the only place they are pinned.
+      # The Makefile's deterministic exports (PYTHONHASHSEED=0 for the
+      # gen_sbom import chain's hash order, LC_ALL/TZ for collation and
+      # dates), for gates this job calls directly (check_header.py,
+      # gen_sbom.py --check, check_vendored.py) rather than via `make lint`.
       PYTHONHASHSEED: "0"
       PYTHONDONTWRITEBYTECODE: "1"
       LC_ALL: C
@@ -58,11 +50,9 @@ jobs:
       # The tag being released, on a push and on a manual re-run alike.
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
-      # TAG is a checkout ref and is spliced into shell words by every step
-      # below, and on a manual re-run it is whatever the dispatch input held. A
-      # git ref carries none of what a shell word does, so anything that is not
-      # v<major>.<minor>.<patch> is a typo or an attempt at one, and it is
-      # refused here, before the value selects a tree to build and publish.
+      # TAG selects the checkout and is spliced into shell words below; on a
+      # manual re-run it is the raw dispatch input. Refuse anything but
+      # v<major>.<minor>.<patch> before it selects a tree to publish.
       - name: Reject a tag that is not a version
         run: |
           set -euo pipefail
@@ -74,33 +64,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: ${{ env.TAG }}
-          # Nothing in this job pushes over git: the release is created with
-          # GH_TOKEN, and the rebuild step reads tracked paths with
-          # `git ls-files`. Leaving the job token in .git/config would hand every
-          # step in the job a credential none of them need.
+          # Nothing pushes over git (the release uses GH_TOKEN; the rebuild
+          # only runs `git ls-files`), so keep the token out of .git/config.
           persist-credentials: false
-          # Full history, not the depth-1 default: `make lint` below runs
-          # check_release_version.py, whose tagged-version and post-cut
-          # checks read git history (describe --tags, log -S, merge-base);
-          # a shallow tag checkout makes both pass by construction on
-          # the one job that publishes.
+          # Full history: `make lint` runs check_release_version.py, whose
+          # tagged-version and post-cut checks read git history (describe
+          # --tags, log -S, merge-base); a shallow checkout makes both pass
+          # by construction.
           fetch-depth: 0
 
-      # Pin SOURCE_DATE_EPOCH to the tagged commit time for every later step.
-      # package_release.sh defaults to `git log -1 --format=%ct`; on this tag
-      # checkout that is already the tagged commit, but stating it makes the
-      # archive stamp explicit and identical across the two packaging runs
-      # below (and to a local repackage of the same tag) even if HEAD moves.
+      # Pin SOURCE_DATE_EPOCH to the tagged commit time for later steps.
+      # package_release.sh would default to the same value here; pinning it
+      # keeps both packaging runs (and a local repackage of the tag)
+      # identical even if HEAD moves.
       - name: Pin SOURCE_DATE_EPOCH to the tagged commit
         run: |
           set -euo pipefail
           epoch=$(git log -1 --format=%ct)
           echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
 
-      # A release is only correct if the tag, the declared package version, and
-      # the changelog agree. build.zig.zon is the single source of truth: the tag
-      # must carry exactly the version declared there, so a release can never be
-      # published under a name the package does not claim.
+      # The tag must equal build.zig.zon's .version (the single source of
+      # truth), and CHANGELOG.md must have its section.
       - name: Verify tag matches build.zig.zon version
         run: |
           set -euo pipefail
@@ -121,44 +105,30 @@ jobs:
           fi
           echo "releasing ${declared}"
 
-      # A published version is immutable: the tag, the archive under it, and
-      # the checksum beside it are what a consumer has already pinned. This
-      # check runs on both triggers, not only the manual re-run. Publishing
-      # over a live release would replace bytes a consumer may have fetched
-      # and recorded against SHA256SUMS, and action-gh-release updates an
-      # existing release without complaint, so a live release stops the run
-      # here. Publish the fix as a new version instead.
+      # A published version is immutable: consumers may have pinned its
+      # archive and checksums, and action-gh-release would overwrite an
+      # existing release silently. On either trigger, a live release stops
+      # the run; publish the fix as a new version.
       #
-      # A draft is not published: nobody can fetch it, so nothing is pinned
-      # to its bytes. A run that failed after creating its draft (the
-      # publish flip below is the last step, and everything between the two
-      # is a place to die) would otherwise strand the tag: every retry
-      # found the leftover draft here and refused, and the only way out was
-      # deleting the draft by hand in the web UI -- the manual step the
-      # dispatch trigger exists to replace. So the draft is deleted and
-      # recreated by this run; the freshly built, attested archive replaces
-      # bytes no consumer has ever seen. The delete names the release only,
-      # never --cleanup-tag: the tag is the version record this workflow is
-      # releasing, and it stays. Concurrency is keyed on the tag above, so
-      # no other run is creating or flipping this release while it is
-      # deleted.
+      # A draft is unfetchable, so nothing is pinned to its bytes. A run
+      # that died after creating its draft would otherwise strand the tag
+      # (every retry refusing, until a manual delete in the web UI), so the
+      # draft is deleted and this run recreates it. The delete never passes
+      # --cleanup-tag: the tag stays. Concurrency is keyed on the tag, so no
+      # other run touches this release meanwhile.
       - name: Refuse to overwrite a published release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # gh exits non-zero for "no such release" and for API, auth and
-          # network failures alike. Treating every failure as "not published"
-          # would let a transient outage overwrite a live release below, so
-          # only the not-found wording means no release exists; any other
-          # failure refuses the run rather than guessing.
+          # network failures alike; only the not-found wording means no
+          # release exists, any other failure refuses the run.
           errfile="${RUNNER_TEMP:-/tmp}/gh-release-view.err"
           if gh release view "${TAG}" >/dev/null 2>"${errfile}"; then
-            # The release exists; only a live one is immutable. Read its
-            # draft flag rather than guessing from the step that made it,
-            # and refuse on any answer this parse cannot read (an API
-            # change, a truncated reply): guessing "draft" here would
-            # delete a published release.
+            # Only a live release is immutable. Read the draft flag and
+            # refuse on any unparseable answer (API change, truncated
+            # reply): guessing "draft" would delete a published release.
             json=$(gh release view "${TAG}" --json isDraft)
             is_draft=$(printf '%s' "$json" | sed -n 's/.*"isDraft":[[:space:]]*\(true\|false\).*/\1/p')
             if [ "$is_draft" != "true" ]; then
@@ -176,8 +146,8 @@ jobs:
           fi
           echo "no published release for ${TAG}"
 
-      # build.zig.zon declares the toolchain once; CI and the Makefile read the
-      # same field, so a Zig bump cannot land in one place and miss the others.
+      # build.zig.zon declares the toolchain once; CI and the Makefile read
+      # the same field.
       - name: Read pinned Zig version
         id: zig
         run: |
@@ -186,13 +156,12 @@ jobs:
           [ -n "$v" ] || { echo "no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
-      # Hash-verified download, not a resolver action: the compiler that produces
-      # the shipped DLL is hashed (sha256sum -c) against the Makefile's
-      # ZIG_LINUX_SHA256 before extraction, the same way uv and shellcheck
-      # are, so a substituted or truncated compiler tarball fails the
-      # install instead of running unverified. The digest pin moves with
-      # the build.zig.zon version (check-pins holds this workflow to
-      # reading it from the Makefile).
+      # Hash-verified download, not a resolver action: the compiler is
+      # checked (sha256sum -c) against the Makefile's ZIG_LINUX_SHA256
+      # before extraction, like uv and shellcheck, so a substituted or
+      # truncated tarball fails the install. The digest moves with the
+      # build.zig.zon version (check-pins requires reading it from the
+      # Makefile).
       - name: Install Zig
         env:
           ZIG_VERSION: ${{ steps.zig.outputs.version }}
@@ -219,37 +188,26 @@ jobs:
           path: |
             ~/.cache/zig
             ~/.local/share/zig
-          # The toolchain version is part of the key, and the restore prefix
-          # keeps it too: a Zig bump invalidates the cache instead of
-          # restoring another version's global cache, while a build.zig.zon
-          # edit (which rarely changes the toolchain) still hits the cache.
-          # The release- prefix scopes this job's entries apart from
-          # ci.yml's: this job publishes and attests with write and
-          # id-token permissions ci.yml never holds, so it must restore
-          # only entries its own prior runs saved, never an entry a
-          # read-only CI run wrote. Zig trusts a cache object by its
-          # content-hash name without re-verifying its bytes, so a
-          # shared key would let a tampered CI entry flow into the
-          # attested release build. Residual exposure, recorded rather
-          # than closed: a poisoned entry saved under this job's own
-          # release- prefix (a compromised earlier release run, or any
-          # write-capable job on this branch) still restores here
-          # unverified, and actions/cache restores by prefix newest
-          # match. The attestation proves which workflow and commit
-          # built the assets, not that every cache byte was honest.
+          # The Zig version is in the key and the restore prefix: a Zig bump
+          # misses, a build.zig.zon edit alone still hits.
+          # The release- prefix keeps this job (which holds write and
+          # id-token permissions ci.yml lacks) from restoring entries a
+          # read-only CI run wrote: Zig trusts a cache object by its
+          # content-hash name without re-verifying, so a tampered CI entry
+          # would flow into the attested build. Residual exposure, not
+          # closed: a poisoned entry saved under release- (a compromised
+          # earlier release run, or any write-capable job on this branch)
+          # still restores unverified, newest prefix match first. The
+          # attestation proves which workflow and commit built the assets,
+          # not that every cache byte was honest.
           key: release-${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-${{ hashFiles('build.zig.zon') }}
           restore-keys: |
             release-${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-
 
-      # uv's wheel cache, restored into the RUNNER_TEMP/uv-cache the
-      # Install-the-pinned-linters step sets UV_CACHE_DIR to. Keyed on the
-      # tools file digest the Makefile records, so a tools bump misses
-      # instead of restoring wheels for pins it no longer names; the
-      # restore prefix keeps the file's own hash, so an edited
-      # requirements file still hits wheels the new pins verify by hash on
-      # install anyway. Scoped with the same release- prefix as the Zig
-      # cache above, for the same reason: this publishing job restores
-      # only entries its own prior runs saved.
+      # uv's wheel cache, at the RUNNER_TEMP/uv-cache the linter install
+      # step sets UV_CACHE_DIR to. Keyed on the tools file hash; the restore
+      # prefix lets an edited file still hit, since uv verifies each wheel
+      # by hash on install. release- prefix as for the Zig cache above.
       - name: Cache uv wheels
         id: cache-uv
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -259,11 +217,8 @@ jobs:
           restore-keys: |
             release-${{ runner.os }}-uv-
 
-      # Name the reuse in the log, as ci.yml does: a cache that silently
-      # never hits reads exactly like a warm one until the job time is
-      # noticed. `cache-hit` is the exact key; a restore-keys prefix hit
-      # reports it too, so name that shape instead of implying the exact
-      # key matched.
+      # Log cache reuse, as in ci.yml: `cache-hit` is true only for the
+      # exact key, so a miss may still have restored by prefix.
       - name: Report cache reuse
         if: ${{ !cancelled() }}
         shell: bash
@@ -283,29 +238,19 @@ jobs:
             echo "cache reuse: uv wheel cache miss (exact key); restore-keys prefix may still have restored"
           fi
 
-      # A tag is published from this job with no merge gate in between, so the
-      # analyzer set `make lint` runs has to run here too: a release cut from a
-      # commit the CI gate refused, or re-run after one of the linters moved,
-      # would otherwise publish a tree the merge gate says is not shippable.
-      # shellcheck is installed pinned from the Makefile, below, as in ci.yml,
-      # and arrives verified the same way, in this job and in ci.yml.
-      # The runner image ships no uv, and ~/.local/bin is not on its PATH.
-      # Installing uv and running it has to be two steps, exactly as in ci.yml:
-      # GITHUB_PATH only reaches the steps after the one that writes it, so a
-      # single step that installs uv and then calls it in the same shell fails
-      # with exit 127 on a runner image that does not already list
-      # ~/.local/bin. The tarball is hash-checked against UV_SHA256 in the
-      # Makefile before extraction, like shellcheck below. This job is the one
-      # that publishes, so it cannot be the one that discovers the difference
-      # on a release day.
+      # No merge gate sits between a tag and its publish, so `make lint`'s
+      # analyzers run here too, installed pinned from the Makefile as in
+      # ci.yml: otherwise a commit CI refused, or a re-run after a linter
+      # moved, could publish.
+      # The runner image ships no uv and lacks ~/.local/bin on PATH. Install
+      # and use are separate steps, as in ci.yml: GITHUB_PATH reaches only
+      # later steps, so a single step would fail with exit 127. The tarball
+      # is checked against the Makefile's UV_SHA256 before extraction.
       - name: Install uv
         run: |
           set -euo pipefail
-          # The empty-check ci.yml has, and for the same reason: a sed that
-          # matched nothing leaves an empty version for the download URL,
-          # which names neither the Makefile nor the field that has to change.
-          # This is the job that publishes, so it is the one that must not
-          # discover it on a release day.
+          # Empty-check as in ci.yml: a sed that matched nothing would yield
+          # a download URL error naming neither the Makefile nor the field.
           version=$(sed -n 's/^UV_VERSION := //p' Makefile)
           [ -n "$version" ] || { echo "no UV_VERSION in the Makefile" >&2; exit 1; }
           sha256=$(sed -n 's/^UV_SHA256 := //p' Makefile)
@@ -324,10 +269,8 @@ jobs:
         run: |
           set -euo pipefail
           # Hash-pinned through scripts/requirements-tools.txt, whose digest
-          # the Makefile records and check-pins holds to the file: the pins
-          # gate reads both versions from there, and uv is in the same set,
-          # so a version typed into one workflow is a version the other
-          # never sees.
+          # the Makefile records and check-pins holds to the file; versions
+          # (uv's too) come from the Makefile, never typed per workflow.
           ruff_version=$(sed -n 's/^RUFF_VERSION := //p' Makefile)
           yamllint_version=$(sed -n 's/^YAMLLINT_VERSION := //p' Makefile)
           [ -n "$ruff_version" ] || { echo "no RUFF_VERSION in the Makefile" >&2; exit 1; }
@@ -339,22 +282,16 @@ jobs:
           tools_sha256=$(sed -n 's/^TOOLS_REQUIREMENTS_SHA256 := //p' Makefile)
           [ -n "$tools_sha256" ] || { echo "no TOOLS_REQUIREMENTS_SHA256 in the Makefile" >&2; exit 1; }
           printf '%s  %s\n' "$tools_sha256" scripts/requirements-tools.txt | sha256sum -c -
-          # No shellcheck-py here: that PyPI name is a stale wrapper around a
-          # 2023 binary, and the very next step installs the hash-verified
-          # upstream binary over ~/.local/bin/shellcheck anyway. Installing
-          # it first only adds an unverified download that is immediately
-          # discarded; ci.yml never installed it.
-          # A venv plus `uv pip --require-hashes`, not `uv tool install`:
-          # the tool command verifies none of the hashes in a
-          # --with-requirements file, so a stripped or wrong digest would
-          # install unchecked bytes. uv pip refuses a hash mismatch.
+          # No shellcheck-py: that PyPI wrapper ships a stale 2023 binary,
+          # and the next step installs the hash-verified upstream binary.
+          # A venv plus `uv pip --require-hashes`, not `uv tool install`,
+          # which verifies no hashes in a --with-requirements file; uv pip
+          # refuses a mismatch.
           python_version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
           [ -n "$python_version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
-          # uv's wheel cache under RUNNER_TEMP (wiped with the runner):
-          # restored by the Cache uv step above, so a warm run reinstalls
-          # the same hash-pinned wheels without re-downloading them.
-          # UV_CACHE_DIR only: a plain export of VIRTUAL_ENV would leak
-          # into later steps' python3 choice.
+          # Wheel cache under RUNNER_TEMP, restored by the Cache uv step.
+          # Only UV_CACHE_DIR is exported: an exported VIRTUAL_ENV would
+          # leak into later steps' python3 choice.
           export UV_CACHE_DIR="$RUNNER_TEMP/uv-cache"
           uv venv --no-config "$RUNNER_TEMP/tools-venv" --python "$python_version" --no-python-downloads
           VIRTUAL_ENV="$RUNNER_TEMP/tools-venv" uv pip install --no-config --require-hashes \
@@ -364,9 +301,8 @@ jobs:
           ln -sf "$RUNNER_TEMP/tools-venv/bin/yamllint" "$HOME/.local/bin/yamllint"
 
       - name: Install shellcheck
-        # The pinned binary, not the runner image's floating one, for the same
-        # reason as the linters above: check-host-tools refuses any other
-        # version, so the release job installs the Makefile pin too.
+        # The Makefile pin, not the image's floating binary: check-host-tools
+        # refuses any other version.
         run: |
           set -euo pipefail
           version=$(sed -n 's/^SHELLCHECK_VERSION := //p' Makefile)
@@ -384,10 +320,8 @@ jobs:
           install -m 0755 "$RUNNER_TEMP/shellcheck/shellcheck" "$HOME/.local/bin/shellcheck"
 
       - name: Verify pinned Python
-        # The gate interpreter is pinned to a minor in the Makefile, like the
-        # analyzers above: `make lint` refuses any other minor, so CI asserts
-        # the runner's interpreter is that minor here by name rather than
-        # letting the lint step fail on a mismatch it cannot attribute.
+        # `make lint` refuses any Python minor but the Makefile's
+        # PYTHON_VERSION; assert it here so a mismatch fails by name.
         run: |
           set -euo pipefail
           version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
@@ -399,49 +333,40 @@ jobs:
         run: make lint
 
       - name: Run Tests
-        # --summary all is what `make test` asks for, and the reason is in the
-        # Makefile: zig 0.17.1 prints a "failed command: ... --listen=-" line after
-        # a test artifact writes to stderr and still exits 0, so an unannotated
-        # run ends on a line that reads as a failure and the "N/N tests passed"
-        # line that settles it never appears. The skip notes are ci.yml's for
-        # the same reason: the summary's skipped count names none of them, so
-        # a release run states which tests it did not run (the absent
-        # soundfont fixture, the Miles 6.0/6.1 measurements the default build
-        # skips, the Windows-only stream test) instead of shipping a count.
+        # --summary all as in `make test` (reason in the Makefile: zig
+        # 0.17.1 prints a "failed command: ... --listen=-" line after a test
+        # writes to stderr and exits 0; "N/N tests passed" settles it). Skip
+        # notes as in ci.yml, so the log names the tests not run (the absent
+        # soundfont fixture, the Miles 6.0/6.1 measurements the default
+        # build skips, the Windows-only stream test), not just a count.
         run: |
           sh scripts/print_test_skips.sh
           zig build test --summary all
 
-      # deps/ is vendored upstream source, not a package-manager download, so
-      # nothing else in the tree records which bytes went into the DLL. A header
-      # edited in place after review would otherwise ship unnoticed.
+      # deps/ is vendored upstream source with no package manager recording
+      # its bytes; a header edited after review would ship unnoticed.
       - name: Verify vendored dependencies
         run: ./scripts/check_vendored.py
 
-      # The SBOM travels in the release archive, so it has to describe the tree
-      # the tag carries: regenerating it here is the only way to know it is not
-      # an inventory left over from an earlier set of headers.
+      # The SBOM ships in the archive, so it must describe the tagged tree,
+      # not an earlier set of headers.
       - name: Verify the SBOM matches the tree
         run: ./scripts/gen_sbom.py --check
 
-      # The published DLL is a drop-in for the C surface src/mss.h declares, so
-      # the export table is checked against that header here too, not only on
-      # the merge that produced the tag.
+      # The DLL is a drop-in for src/mss.h's C surface; recheck the export
+      # table against it at release, not only at merge.
       - name: Verify C header matches the export table
         run: ./scripts/check_header.py
 
       - name: Run Tests (shipped mode)
-        # The tag publishes from this job with no merge gate in between, so
-        # the suite runs in the mode that ships here too: Debug keeps the
-        # safety checks whose absence is the shipped DLL's behaviour. Skip
-        # notes as in the test step above, so this run states its own gaps,
-        # except the ReleaseFast-only wall-clock test, which asserts here
-        # rather than skips (as `make test-shipped` filters it out).
+        # No merge gate before publish, so the suite runs in the shipped
+        # mode too: Debug keeps safety checks the shipped DLL lacks. Skip
+        # notes as above, minus the ReleaseFast-only wall-clock test, which
+        # runs here (as `make test-shipped` filters it).
         run: |
           set -euo pipefail
-          # Capture first: a bare pipeline with `|| true` masks a failing
-          # probe, so a shipped-mode green would state no skips at all.
-          # The grep exit is the only one tolerated (all lines filtered).
+          # Capture first: `|| true` on a bare pipeline would mask a failing
+          # probe. Only grep's exit (all lines filtered) is tolerated.
           notes=$(sh scripts/print_test_skips.sh)
           printf '%s\n' "$notes" | grep -v "a swap whose bank" || true
           zig build test -Doptimize=ReleaseFast --summary all
@@ -449,21 +374,18 @@ jobs:
       - name: Cross-compile Windows DLL
         run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
 
-      # The shipped artifact is a drop-in mss32.dll: a game that cannot resolve
-      # an import it links against fails to start. Check the built DLL itself
-      # (not the source table) is 32-bit PE and still exports the core entry
-      # points a game links before any of them is published, and carries the
-      # ASLR and DEP bits the build gets from the linker without asking.
+      # A game that cannot resolve an import fails to start. Before publish,
+      # check the built DLL itself (not the source table) is 32-bit PE,
+      # exports the core entry points, and carries the ASLR and DEP bits the
+      # linker sets unasked.
       - name: Smoke-test the built DLL
         run: |
           set -euo pipefail
           dll=zig-out/bin/mss32.dll
           test -s "$dll" || { echo "missing or empty $dll"; exit 1; }
-          # objdump parses the PE this step gates on, so its version is part
-          # of the verification: an unpinned binutils could read the header
-          # fields differently and pass an image the pinned one rejects.
-          # Pin the exact build the runner image ships today; bump here and
-          # in the Makefile's OBJDUMP_VERSION together (check-pins enforces).
+          # objdump's version is part of the verification: another binutils
+          # could read the header differently. Pinned to the image's current
+          # build via the Makefile's OBJDUMP_VERSION (check-pins enforces).
           objdump_version=$(sed -n 's/^OBJDUMP_VERSION := //p' Makefile)
           [ -n "$objdump_version" ] || { echo "no OBJDUMP_VERSION in the Makefile" >&2; exit 1; }
           objdump_version_line=$(objdump --version | head -1)
@@ -477,12 +399,9 @@ jobs:
               echo "missing required export: $sym"; exit 1
             fi
           done
-          # DllCharacteristics is where ASLR and DEP live in a PE, and LLD sets
-          # both without being asked. Nothing in the build asks for them, so
-          # a Zig or LLD bump that stops setting them would ship a DLL loading
-          # at a fixed address with an executable stack and say nothing. Read
-          # the field rather than grepping the whole dump: DllCharacteristics
-          # and SizeOfStackReserve both sit on the same line of it.
+          # ASLR and DEP live in DllCharacteristics; LLD sets both unasked, so
+          # a Zig or LLD bump that stopped would ship silently. Parse the
+          # field, not the whole dump (SizeOfStackReserve shares its line).
           chars=$(objdump -p "$dll" | sed -n 's/^[[:space:]]*DllCharacteristics[[:space:]]*\([0-9a-fA-F]*\).*/\1/p')
           [ -n "$chars" ] || { echo "no DllCharacteristics in $dll"; exit 1; }
           flags=$((16#$chars))
@@ -493,37 +412,28 @@ jobs:
             fi
           done
           echo "DllCharacteristics $chars: DYNAMIC_BASE, NX_COMPAT"
-          # Control Flow Guard (GUARD_CF, 0x4000) is the third PE hardening
-          # bit. Zig 0.17.1 has no build option for it, so the shipped DLL
-          # deliberately carries no GUARD_CF: assert the absence, so a
-          # toolchain bump that starts setting it (or drops a bit above)
-          # fails here to be reviewed rather than shipping silently either
-          # way. See build.zig.
+          # Zig 0.17.1 has no option for Control Flow Guard (GUARD_CF,
+          # 0x4000), so assert its absence: a toolchain bump that starts
+          # setting it fails here for review. See build.zig.
           if [ $((flags & 0x4000)) -ne 0 ]; then
             printf 'DllCharacteristics %s has GUARD_CF set (unexpected: no build option)\n' "$chars" >&2
             exit 1
           fi
           echo "no GUARD_CF (Zig 0.17.1 has no build option for it)"
-          # The shipped DLL is stripped (build.zig), which is what drops the
-          # CodeView/PDB record whose GUID is derived from the compile
-          # directory. Zig/LLD still emit a Debug Directory entry pointing
-          # at a .buildid section (an all-zero record apart from the
-          # content-hash timestamp), so entry 6 is non-zero even stripped.
-          # The property that matters is "no CodeView (type 2) record": read
-          # the directory entry's section with objdump -h and the record's
-          # type word, and refuse either an unstripped image or an entry
-          # that no longer maps where the header says. package_release.sh
-          # asserts the same from the bytes.
+          # Stripping (build.zig) drops the CodeView/PDB record, whose GUID
+          # derives from the compile directory. Zig/LLD still emit Debug
+          # Directory entry 6 pointing at a .buildid section (all zero but
+          # the content-hash timestamp). Require no CodeView (type 2) record:
+          # refuse a debug section or a missing .buildid (objdump -h).
+          # package_release.sh asserts the same from the bytes.
           dbg=$(printf '%s\n' "$exports" | grep -E '^Entry 6 ' || true)
           [ -n "$dbg" ] || { echo "no Debug Directory entry in $dll"; exit 1; }
           dbg_rva=$(printf '%s\n' "$dbg" | awk '{print $2}')
           dbg_sz=$(printf '%s\n' "$dbg" | awk '{print $3}')
           if [ "$dbg_rva" != "00000000" ] && [ "$dbg_sz" != "00000000" ]; then
-            # .buildid carries the stripped directory; a CodeView record
-            # would add a .debug section. Assert on the section names,
-            # which objdump -h prints the same way across binutils.
-            # Here-strings, not pipes: grep -q exits on its first match, and
-            # under pipefail the writer's SIGPIPE would invert the test.
+            # A CodeView record would add a .debug section; section names
+            # print the same across binutils. Here-strings, not pipes: grep
+            # -q exits early, and under pipefail SIGPIPE inverts the test.
             sections=$(objdump -h "$dll")
             if grep -qE 'debug' <<<"$sections"; then
               echo "DLL carries a debug section; not stripped"
@@ -536,45 +446,34 @@ jobs:
           fi
           echo "no CodeView/debug section (stripped)"
 
-      # The archive check below re-packages the DLL that is already on disk, so
-      # it proves zip determinism and nothing about the compile. This step is
-      # the one that proves the compile: a pristine copy of the tag is built
-      # again under a different absolute path, timezone and locale, and the two
-      # DLLs have to match byte for byte. A path, a clock or a collation that
-      # leaked into the image shows up here and nowhere else.
+      # Compile reproducibility (the archive check below only re-zips the
+      # same DLL): rebuild a pristine copy of the tag under a different
+      # path, timezone and locale; the DLLs must match byte for byte.
       - name: Verify the DLL rebuilds identically
         run: |
           set -euo pipefail
           mirror="$RUNNER_TEMP/rebuild"
           rm -rf "$mirror"; mkdir -p "$mirror"
-          # git ls-files, not a cp of the checkout: the working tree holds
-          # zig-out/ and .zig-cache/, and shipping either into the mirror would
-          # compare a fresh build against a cached one.
+          # git ls-files, not cp: keeps zig-out/ and .zig-cache/ out.
           git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$mirror"
-          # The global cache stays warm on purpose: it is content addressed, so
-          # a hit is a legitimate reproduction, and a cold one would spend the
-          # job's whole timeout rebuilding libc. The local cache is the
-          # working tree's, and this mirror has none.
+          # The global cache stays warm: it is content addressed, and a cold
+          # one would spend the job's timeout rebuilding libc. The mirror has
+          # no local cache.
           cd "$mirror"
           TZ=Asia/Tokyo LC_ALL=C.UTF-8 zig build \
             -Dtarget=x86-windows -Doptimize=ReleaseFast
           cmp "$mirror/zig-out/bin/mss32.dll" "$GITHUB_WORKSPACE/zig-out/bin/mss32.dll"
           echo "mss32.dll is byte-identical from a second path, timezone and locale"
 
-      # deps/README.md, deps/SHA256SUMS, and SBOM.cdx.json travel with the DLL:
-      # the project license covers redistribution of the vendored headers under
-      # their own terms, and a consumer who wants to trace that grant back to an
-      # upstream release needs the attribution and the digests, not just this
-      # repository's URL. The checksums are written from the packaging script's
-      # own entry list, so they name exactly the files the archive holds. Those
-      # name the entries *inside* the archive, so the script also writes the
-      # digest of the archive itself beside it; the release attaches both.
-      # zip writes the archive bytes, so its version is part of the
-      # reproducibility claim below: a different Info-ZIP build can emit
-      # different bytes for the same staged entries. Assert the Makefile
-      # pin here, before the first packaging run, so a runner-image bump
-      # fails named rather than as a cmp mismatch between two runs that
-      # happened to share a tool. package_release.sh asserts the same pin.
+      # deps/README.md, deps/SHA256SUMS and SBOM.cdx.json ship with the DLL so
+      # a consumer can trace the vendored headers' redistribution grant to an
+      # upstream release. The checksums come from the packager's entry list
+      # (exactly the archive's entries); it also writes the archive's own
+      # digest beside it, and the release attaches both.
+      # A different Info-ZIP build can emit different bytes for the same
+      # entries, so assert the Makefile pin before the first packaging run:
+      # a runner-image bump fails by name, not as a cmp mismatch.
+      # package_release.sh asserts the same pin.
       - name: Verify pinned zip
         run: |
           set -euo pipefail
@@ -590,40 +489,31 @@ jobs:
       - name: Verify the archive is reproducible
         run: |
           set -euo pipefail
-          # Packaged a second time and compared byte for byte. The archive must
-          # depend on the staged entries and their epoch alone, so anything the
-          # packaging host contributes (a timezone reaching the MS-DOS entry
-          # timestamps, a locale reordering a sort, a filesystem directory
-          # order rather than the explicit entry list) shows up as a diff here.
-          # package_release.sh exports TZ=UTC and LC_ALL=C for itself and every
-          # child it spawns, so a caller cannot reintroduce host dependence by
-          # exporting its own; the step that does vary the timezone and locale
-          # is the rebuild above, which wraps zig build rather than the script.
-          # The script cd's to the repository root itself, so the output path
-          # has to be absolute to land outside the tree.
+          # Package again and compare byte for byte: the archive must depend
+          # only on the staged entries and their epoch, so host input (a
+          # timezone in MS-DOS entry timestamps, a locale reordering a sort,
+          # filesystem directory order) shows as a diff. package_release.sh
+          # exports TZ=UTC and LC_ALL=C for itself and its children, so
+          # callers cannot override them; the rebuild above varies TZ and
+          # locale for zig build. The script cd's to the repository root, so
+          # the output path must be absolute to land outside the tree.
           ./scripts/package_release.sh "$RUNNER_TEMP/repeat.zip"
           cmp "openmiles-${TAG}-win32.zip" "$RUNNER_TEMP/repeat.zip"
-          # Same bytes, same digest: the .sha256 the packaging step wrote is
-          # proved to describe the archive rather than a different one. Only
-          # the digest field is compared, the file name in it being the name
-          # the two runs happened to write.
+          # Same digest proves the packaged .sha256 describes the archive.
+          # Only the digest field is compared; the file names differ.
           digest1=$(cut -d' ' -f1 "openmiles-${TAG}-win32.zip.sha256")
           digest2=$(cut -d' ' -f1 "$RUNNER_TEMP/repeat.zip.sha256")
           test "$digest1" = "$digest2"
           rm "$RUNNER_TEMP/repeat.zip" "$RUNNER_TEMP/repeat.zip.sha256"
 
-      # The release body a consumer reads is the curated `## [<version>]`
-      # section the tag check above already required, not the commit list
-      # GitHub generates: a generated body names commits and never says which
-      # export table changed or what a consumer has to do about it.
+      # The release body is the curated `## [<version>]` section the tag
+      # check required, not GitHub's generated commit list, which never says
+      # which export table changed or what a consumer must do.
       - name: Build the release notes from the changelog section
         run: |
           set -euo pipefail
-          # The changelog heading names the version, not the tag, so the 'v' the
-          # tag carries is stripped here exactly as the tag check above strips
-          # it. The heading also carries its release date ("## [0.1.0] - ..."),
-          # so the section is matched on its prefix rather than on the whole
-          # line, which is why the version alone used to extract an empty body.
+          # The heading names the version without the tag's 'v', and carries
+          # a date ("## [0.1.0] - ..."), so match on its prefix.
           version="${TAG#v}"
           mkdir -p release
           awk -v heading="## [${version}]" '
@@ -637,16 +527,12 @@ jobs:
           fi
           head -1 release/NOTES.md
 
-      # Publisher attestation over every release asset, signed by this
-      # workflow OIDC identity, before anything is visible. The SHA256SUMS
-      # files beside the archive are written by the same job that built it,
-      # so they prove consistency, not origin; the attestation binds each
-      # asset digest to the tag and the build that produced it, verifiable
-      # with `gh attestation verify`. Attesting only the zip left the two
-      # checksum files unverifiable, attesting after the publish step left
-      # a window where the live release carried no attestation a consumer
-      # could verify, and a failed attestation then stranded that same live
-      # release behind the immutability check above.
+      # Attest every asset with this workflow's OIDC identity before
+      # anything is visible. The checksum files prove consistency, not
+      # origin; the attestation binds each asset digest to the tag and build
+      # (`gh attestation verify`). All three assets are attested, before
+      # publish, so no live release lacks an attestation and a failed one
+      # cannot strand a live release behind the immutability check.
       - name: Attest release assets
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2.4.0
         with:
@@ -655,24 +541,20 @@ jobs:
             openmiles-${{ env.TAG }}-win32.zip.sha256
             release/SHA256SUMS
 
-      # Created as a draft, then published. A direct publish made the
-      # release live before this step could run; as a draft the assets are
-      # already in place when the publish step flips it, and a failed
-      # publish leaves a draft the cleanup step below retires, not a live
-      # release whose assets never landed.
+      # Created as a draft so the assets are in place before the publish
+      # flip; a failed publish leaves a draft the cleanup step retires, not
+      # a live release missing assets.
       - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3  # v3.0.4
         with:
-          # Named explicitly: on a manual re-run github.ref is the branch the
-          # workflow was dispatched from, not the tag being released.
+          # Explicit: on a manual re-run github.ref is the dispatch branch.
           tag_name: ${{ env.TAG }}
           files: |
             openmiles-${{ env.TAG }}-win32.zip
             openmiles-${{ env.TAG }}-win32.zip.sha256
             release/SHA256SUMS
           body_path: release/NOTES.md
-          # A release published with no assets is a silent failure: the action
-          # skips a glob that matched nothing and reports success.
+          # The action otherwise skips an unmatched glob and reports success.
           fail_on_unmatched_files: true
           draft: true
 
@@ -684,14 +566,10 @@ jobs:
           set -euo pipefail
           gh release edit "${TAG}" --draft=false
 
-      # Retire the draft this run created when the publish did not land.
-      # A failed publish otherwise strands an unpublished draft on the
-      # tag, and the next run can only proceed by recognising and
-      # deleting it. Runs on failure only, and only before a successful
-      # publish: a publish that landed is live and immutable, never
-      # cleanup fodder. A failure to read the flag (or to delete) is
-      # reported but does not replace the original failure, so the log
-      # still names the step that actually broke.
+      # On failure before a successful publish, delete this run's draft so
+      # it does not strand the tag; a landed publish is live and immutable.
+      # A failure to read the flag or delete is reported without masking
+      # the original failure.
       - name: Remove unpublished draft on failure
         if: ${{ failure() && steps.publish.outcome != 'success' }}
         env:

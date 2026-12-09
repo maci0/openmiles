@@ -9,9 +9,8 @@ fn nowMs() i64 {
 }
 
 // REDBOOK_* codes as src/mss.h defines them: STOPPED=0, PLAYING=1, PAUSED=2.
-// The ERROR code (3) is only ever returned by the API wrapper, for a null
-// handle; it is not a state a live Redbook can be in, so it is not an enum
-// variant here.
+// ERROR (3) is returned only by the API wrapper for a null handle, never a
+// live Redbook state, so it is not an enum variant.
 pub const RedbookStatus = enum(u32) {
     stopped = 0,
     playing = 1,
@@ -24,18 +23,16 @@ pub const redbook_status_error: u32 = 3;
 /// Software Redbook (CD audio) emulation.
 ///
 /// Modern systems rarely have CD drives, so OpenMiles emulates a Redbook
-/// handle that tracks play/pause state and track positions without doing
-/// actual audio. Games that check tracks or request playback proceed
-/// normally; games that wait for audio feedback see a present but silent
-/// drive.
+/// handle tracking play/pause state and positions without audio. Games that
+/// check tracks or request playback proceed normally; games waiting for audio
+/// see a present but silent drive.
 pub const Redbook = struct {
     allocator: std.mem.Allocator,
     /// The disc has no tracks, so the current track is always 0; playback
     /// position is a disc offset in ms, not a track index.
     current_track: u32 = 0,
-    /// Disc offset AIL_redbook_play was given, in ms. AIL_redbook_position
-    /// counts from it, so playing from 30 s into the disc reports 30 s rather
-    /// than restarting at zero.
+    /// Disc offset (ms) given to AIL_redbook_play. AIL_redbook_position counts
+    /// from it: playing from 30 s reports 30 s, not zero.
     start_offset_ms: u32 = 0,
     track_end: u32 = 0,
     status: RedbookStatus = .stopped,
@@ -100,8 +97,8 @@ pub const Redbook = struct {
     }
 
     pub fn trackCount(_: *const Redbook) u32 {
-        // No physical disc — most games gracefully handle 0 tracks by falling
-        // back to internal music. Returning 0 is the honest answer.
+        // No physical disc: most games handle 0 tracks by falling back to
+        // internal music.
         return 0;
     }
 };

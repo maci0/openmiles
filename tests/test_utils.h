@@ -6,38 +6,32 @@
 #include <string.h>
 
 #ifdef _WIN32
-/* MSVC stdcall decoration: a leading underscore plus the @<argbytes> suffix,
- * e.g. _AIL_startup@0 — matches the real mss32.dll export names. */
+/* MSVC stdcall decoration: leading underscore plus @<argbytes>, e.g.
+ * _AIL_startup@0, matching the real mss32.dll export names. */
 #define MSS_DECORATE(name, bytes) "_" #name "@" #bytes
 #else
 #define MSS_DECORATE(name, bytes) #name
 #endif
 
-/* The version every harness names: the project's, so `--version` here means
- * the same thing it means on the Python gates in scripts/ rather than each
- * harness inventing a number of its own. build.zig.zon carries it once and
- * build.zig passes it to the C compiles as -DTEST_VERSION=... (see
- * cFlagsFor's callers in build.zig); this fallback exists only for a compile
- * that did not go through build.zig, and `make check-release-version`
- * holds the release version itself against the copy build.zig injects. */
+/* Every harness reports the project version, as the scripts/ gates do.
+ * build.zig.zon holds it once; build.zig passes -DTEST_VERSION=... to the C
+ * compiles (see cFlagsFor's callers). This fallback is only for compiles
+ * outside build.zig; `make check-release-version` checks the release version
+ * against the copy build.zig injects. */
 #ifndef TEST_VERSION
-#define TEST_VERSION "0.10.26"
+#define TEST_VERSION "0.10.27"
 #endif
 
-/* Every harness in this directory answers its command line the same way, so
- * the four do not each invent a spelling: -h and --help print the usage on
- * stdout and exit 0, --version prints "<prog> <version>" on stdout and exits
- * 0, a mistyped flag or a surplus positional prints the usage on stderr and
- * exits 2, and the run's own results go to stdout while the diagnostics that
- * stop the run go to stderr. The split matters to anyone piping the output:
- * a report read from stdout is never interleaved with the reason a run could
- * not finish.
+/* All four harnesses share one CLI: -h/--help prints usage on stdout, exit 0;
+ * --version prints "<prog> <version>" on stdout, exit 0; a mistyped flag or
+ * surplus positional prints usage on stderr, exit 2. Results go to stdout,
+ * run-stopping diagnostics to stderr, so a piped report never interleaves
+ * with the reason a run could not finish.
  *
- * `notes` may be NULL for a harness with nothing to say past its synopsis. */
+ * `notes` may be NULL for a harness with nothing past its synopsis. */
 static void test_usage(FILE* out, const char* prog, const char* synopsis,
                        const char* notes) {
-    /* A harness that takes no arguments has an empty synopsis, and the
-     * separator with it, so the usage line does not end in a stray space. */
+    /* An empty synopsis drops the separator too: no trailing space. */
     if (*synopsis) {
         fprintf(out, "Usage: %s %s\n", prog, synopsis);
     } else {
@@ -50,22 +44,20 @@ static void test_usage(FILE* out, const char* prog, const char* synopsis,
             "\nExit status: 0 the run completed, 1 a check failed, 2 bad invocation.\n");
 }
 
-/* Splits the command line into at most `cap` positionals, in order. Returns the
- * number it found, or -1 when the harness must stop instead: the reason has
- * already been reported and the code to exit with is in *exit_code, 0 for help
- * and 2 for a bad invocation.
+/* Splits the command line into at most `cap` positionals, in order. Returns
+ * their count, or -1 when the harness must stop: the reason is already
+ * reported and *exit_code holds 0 for help, 2 for a bad invocation.
  *
- * A lone "-" is a positional, not a flag, so a file named "-" still reaches the
- * harness. "--" ends option parsing: tokens after it are positionals even when
- * they start with '-', so a file named "--help" still reaches the harness. */
+ * A lone "-" is a positional, not a flag. "--" ends option parsing: later
+ * tokens are positionals even when they start with '-' (a file named "--help"
+ * still reaches the harness). */
 static int test_parse_args(int argc, char** argv, char** pos, int cap,
                            const char* synopsis, const char* notes,
                            int* exit_code) {
-    /* -h/--help wins from any position, even after an excess positional:
-     * with cap == 0 (rib_test) the loop below rejects the first positional
-     * before it can reach a later --help, so scan for help first. --version
-     * answers only as the sole argument, mirroring native_rib_test: a stray
-     * token beside it is a bad invocation, not a version line. */
+    /* -h/--help wins from any position, even after an excess positional, so
+     * scan for it first (with cap == 0, rib_test, the loop below would reject
+     * the first positional). --version answers only as the sole argument, as
+     * in native_rib_test; a stray token beside it is a bad invocation. */
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--") == 0) break;
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
@@ -117,22 +109,19 @@ static int test_parse_args(int argc, char** argv, char** pos, int cap,
         return 1; \
     }
 
-/* A name this build may not export. Some of the surface a harness names is
- * gone from a given export table: the sequence and XMIDI driver entry points
- * are v6.1-v7.0 only, and AIL_ASI_provider_attribute and
- * AIL_set_timer_user_data are in no Miles export table at all, so the DLL never
- * provides them (src/main.zig lists them as never_export, and src/mss.h says
- * so). Loading one of those as required fails the whole run over a function the
- * build never claimed, so it loads optionally and the caller skips or narrows
- * what needs it. */
+/* A name this build may not export: the sequence and XMIDI driver entry
+ * points are v6.1-v7.0 only, and AIL_ASI_provider_attribute and
+ * AIL_set_timer_user_data are in no Miles export table, so the DLL never
+ * provides them (never_export in src/main.zig; noted in src/mss.h). Requiring
+ * one would fail the run over a function the build never claimed, so the
+ * caller skips or narrows what needs it. */
 #define LOAD_FUNC_OPT(name, bytes) \
     p_##name = (t_##name)GetProcAddress(mss, #name); \
     if (!p_##name) p_##name = (t_##name)GetProcAddress(mss, MSS_DECORATE(name, bytes)); \
     if (!p_##name) printf("Not exported by this build, skipping what needs it: %s\n", #name);
 
-/* These mirror the declarations in src/mss.h, which is what a consumer
- * compiles against; a divergence here hides a header defect from the harness
- * that is supposed to exercise it. */
+/* Mirrors src/mss.h, what consumers compile against; a divergence hides a
+ * header defect from the harness meant to exercise it. */
 typedef int (__stdcall *t_AIL_startup)(void);
 typedef void (__stdcall *t_AIL_shutdown)(void);
 typedef void (__stdcall *t_AIL_set_redist_directory)(const char*);
@@ -167,8 +156,8 @@ typedef void (__stdcall *t_AIL_close_XMIDI_driver)(void*);
 typedef void* (__stdcall *t_AIL_allocate_sequence_handle)(void*);
 typedef void (__stdcall *t_AIL_release_sequence_handle)(void*);
 /* Returns 1 on success, 0 on a null handle or unusable MIDI data
- * (src/api/midi.zig AIL_init_sequence); the void spelling let callers
- * discard a failed load and start an empty sequence. */
+ * (src/api/midi.zig AIL_init_sequence); a void return would let callers
+ * ignore a failed load and start an empty sequence. */
 typedef int (__stdcall *t_AIL_init_sequence)(void*, const void*, int);
 typedef void (__stdcall *t_AIL_start_sequence)(void*);
 typedef void (__stdcall *t_AIL_stop_sequence)(void*);

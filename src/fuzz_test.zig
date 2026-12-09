@@ -2,10 +2,10 @@
 //!
 //! Each test drives an API or parser with thousands of pseudo-random and
 //! adversarial inputs (truncated headers, lying length fields, huge/zero sizes)
-//! using a fixed-seed PRNG so failures reproduce. Run in a build with safety
-//! checks on (the default, or -Dsanitize), where an out-of-bounds access,
-//! integer overflow, or unreachable is a panic: a green run then means every
-//! fuzzed surface handled the garbage without UB.
+//! from a fixed-seed PRNG so failures reproduce. With safety checks on (the
+//! default, or -Dsanitize), out-of-bounds access, integer overflow and
+//! unreachable panic, so a green run means every fuzzed surface handled the
+//! garbage without UB.
 //!
 //! Pure parsers (slice-bounded) and the streaming source are fuzzed directly;
 //! the C-ABI sample/sequence entry points are fuzzed against a device-less
@@ -14,7 +14,7 @@
 const std = @import("std");
 const testing = std.testing;
 const openmiles = @import("openmiles");
-// C-ABI export modules — reachable now that the test build shares the openmiles
+// C-ABI export modules, reachable because the test build shares the openmiles
 // module with the api wrappers (see test_root.zig).
 const api_digital = @import("api/digital.zig");
 const api_memory = @import("api/memory.zig");
@@ -176,9 +176,9 @@ test "lying chunk sizes do not overflow the cursor" {
         [_]u8{ 'X', 'M', 'I', 'D' };
     try testing.expectEqual(@as(usize, 0), openmiles.dls_container.xmiImageSizePtr(@ptrCast(&cat_huge)));
 
-    // Pointer SMF walker: a non-MTrk first chunk means the header did not
-    // measure an image, so it answers 0 like smfImageSize, not the header
-    // extent. Two tracks declared; first chunk name is wrong.
+    // Pointer SMF walker: a non-MTrk first chunk measures no image, so it
+    // answers 0 like smfImageSize, not the header extent. Two tracks declared;
+    // first chunk name is wrong.
     var bad_track = [_]u8{
         'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 1, 0, 2, 0x01, 0xE0, //
         'X', 'X', 'X', 'X', 0, 0, 0, 4, 1, 2, 3, 4,
@@ -335,10 +335,9 @@ test "fuzz AIL_next_event_step with tight output buffers (scratch bounds)" {
     const rand = prng.random();
     const ssz = @sizeOf(openmiles.event.EVENT_STEP_INFO);
 
-    // Adversarial NUL-terminated "event strings" plus output buffers sized from
-    // exactly ssz (zero scratch) to ssz+32 (tiny scratch). Buffers are allocated
-    // at the exact reported size so any write past `wlimit` is a real overrun the
-    // test allocator catches.
+    // Adversarial NUL-terminated "event strings" with output buffers of ssz
+    // (zero scratch) to ssz+32 (tiny scratch), allocated at the exact reported
+    // size so a write past `wlimit` is an overrun the test allocator catches.
     var i: usize = 0;
     while (i < ITERS) : (i += 1) {
         var ev: [128]u8 = undefined;
@@ -373,9 +372,9 @@ test "fuzz AIL_mem_* in-memory IO with adversarial sizes/positions" {
         const mem = api_v8.AIL_mem_create() orelse continue;
         var ops: usize = 0;
         while (ops < 8) : (ops += 1) {
-            // read/write counts are src/dst capacities — bound to scratch (a
-            // larger value would be the harness lying about its own buffer);
-            // -1/0 still exercise the early-out branches.
+            // read/write counts are src/dst capacities, bound to scratch (more
+            // would be the harness lying about its own buffer); -1/0 exercise
+            // the early-out branches.
             const cap_n = rand.intRangeAtMost(i32, -1, @intCast(scratch.len));
             // seek positions are fully adversarial: the impl must clamp them.
             const seek_n = adv_i32[rand.intRangeLessThan(usize, 0, adv_i32.len)];
@@ -407,8 +406,8 @@ test "fuzz AIL_mem_* in-memory IO with adversarial sizes/positions" {
     rand.bytes(&view);
     var j: usize = 0;
     while (j < ITERS) : (j += 1) {
-        // Size must not exceed the real buffer (AIL_mem_open trusts it); the
-        // adversarial part is the seek/read positions our code has to clamp.
+        // Size stays within the real buffer (AIL_mem_open trusts it); the
+        // seek/read positions, which our code must clamp, are adversarial.
         const sz: i32 = @intCast(rand.intRangeAtMost(usize, 0, view.len));
         const mem = api_v8.AIL_mem_open(&view, sz) orelse continue;
         _ = api_v8.AIL_mem_seek(mem, adv_i32[rand.intRangeLessThan(usize, 0, adv_i32.len)]);
@@ -734,7 +733,7 @@ test "fuzz AIL_set_3D_sample_info with adversarial AILSOUNDINFO" {
             .data_ptr = &buf,
             .data_len = len,
             .rate = if (rand.boolean()) 44100 else rand.int(u32),
-            .bits = rand.int(i32), // adversarial — was @intCast'd to u16 unguarded
+            .bits = rand.int(i32), // adversarial; was @intCast'd to u16 unguarded
             .channels = rand.int(i32), // adversarial
             .samples = rand.int(u32),
             .block_size = rand.int(u32),
@@ -975,13 +974,13 @@ test "fuzz MP3 inspect + enumerateFrames with random and mutated frame data" {
         }
 
         var es: openmiles.mp3.MP3_INFO = .{};
-        // image_size is i32 in the SDK ABI; pass adversarial sizes too, but the
-        // pointer must stay valid so only feed sizes within the real buffer.
+        // image_size is i32 in the SDK ABI; adversarial sizes stay within the
+        // real buffer so the pointer stays valid.
         const sz: i32 = if (rand.boolean()) @intCast(data.len) else rand.intRangeAtMost(i32, 0, @intCast(data.len));
         if (sz <= 0) continue;
         openmiles.mp3.inspect(&es, @ptrCast(data.ptr), sz);
-        // Walk every frame; each call strictly advances ptr/bytes_left so this
-        // always terminates, but cap it as a watchdog against any regression.
+        // Walk every frame. Each call strictly advances ptr/bytes_left, so this
+        // terminates; the cap is a watchdog against regressions.
         var frames: usize = 0;
         while (frames < 100_000 and openmiles.mp3.enumerateFrames(&es) != 0) : (frames += 1) {}
     }
@@ -989,7 +988,7 @@ test "fuzz MP3 inspect + enumerateFrames with random and mutated frame data" {
 
 test "fuzz detectAudioSize/detectMidiSize with adversarial headers" {
     // These walk a raw, length-less pointer up to streaming_sentinel_size, so the
-    // backing buffer must be at least that large to keep every read in bounds.
+    // backing buffer must be at least that large.
     const cap: usize = 16 * 1024 * 1024;
     const region = try testing.allocator.alloc(u8, cap + 16);
     defer testing.allocator.free(region);
@@ -1017,18 +1016,17 @@ test "fuzz detectAudioSize/detectMidiSize with adversarial headers" {
 
 // --- Miles label grammar ------------------------------------------------------
 
-/// A NUL-terminated string drawn from the bytes the Miles label grammar
-/// actually sees: the '*' and '?' glob metacharacters, the ':' ',' and
-/// whitespace separators that split a limits entry and a label list, digits
-/// (a cap count), ASCII case pairs (matching is case-insensitive), and
-/// multi-byte UTF-8 lead/continuation bytes ('?' matches one character, which
-/// is more than one byte).
+/// A NUL-terminated string drawn from the bytes the Miles label grammar sees:
+/// '*' and '?' globs, the ':' ',' and whitespace separators of a limits entry
+/// and a label list, digits (a cap count), ASCII case pairs (matching is
+/// case-insensitive), and multi-byte UTF-8 lead/continuation bytes ('?'
+/// matches one character, which is more than one byte).
 fn randLabelStr(rand: std.Random, buf: []u8) [:0]const u8 {
     const alphabet = "*?:, \t019aAbB\xC3\xA9\x80\xFF";
     const n = rand.intRangeAtMost(usize, 1, buf.len - 2);
-    // A label list of nothing but separators carries no label at all, so the
-    // tail is always anchored by one: the '*' assertion below is about
-    // matching, not about a list that tokenizes to nothing.
+    // A list of only separators carries no label, so a label always leads:
+    // the '*' assertion below tests matching, not a list that tokenizes to
+    // nothing.
     buf[0] = 'x';
     for (buf[1..n]) |*b| b.* = alphabet[rand.intRangeAtMost(usize, 0, alphabet.len - 1)];
     buf[n] = 0;
@@ -1057,13 +1055,13 @@ test "fuzz Miles label caps, glob queries, and instance eviction" {
 
     var i: usize = 0;
     while (i < 500) : (i += 1) {
-        // A cap table parsed from a fuzzed "label count:label count" string:
-        // missing counts, empty entries, overflow, and embedded NUL-free
-        // garbage all have to leave the table and the instances consistent.
+        // A cap table from a fuzzed "label count:label count" string: missing
+        // counts, empty entries, overflow, and NUL-free garbage must leave the
+        // table and the instances consistent.
         _ = api_miles.MilesSetSoundLabelLimits(null, randLabelStr(rand, &sbuf).ptr);
-        // Starts and stops interleave. A stop swap-removes, so the instance
-        // array's order drifts away from the instance-id order a cap eviction
-        // sorts by, which is where a stale index would corrupt the array.
+        // Starts and stops interleave. A stop swap-removes, so array order
+        // drifts from the instance-id order a cap eviction sorts by, where a
+        // stale index would corrupt the array.
         const n = rand.intRangeAtMost(usize, 1, 6);
         var k: usize = 0;
         while (k < n) : (k += 1) {
@@ -1073,20 +1071,19 @@ test "fuzz Miles label caps, glob queries, and instance eviction" {
             if (rand.boolean()) _ = api_miles.MilesStopSoundInstances(labels.ptr, 0);
         }
 
-        // A pause/suspend count and an enumeration walk are two public entry
-        // points onto the same predicate; they must report the same instances.
+        // A pause/suspend count and an enumeration walk share one predicate;
+        // they must report the same instances.
         const query = randLabelStr(rand, &qbuf);
         const paused = api_miles.MilesPauseSoundInstances(query.ptr, 0);
         try testing.expectEqual(paused, countMilesInstances(query.ptr));
         try testing.expectEqual(paused, api_miles.MilesResumeSoundInstances(query.ptr, 0));
-        // '*' is the universal query: it globs onto every non-empty label.
-        // The harness only ever starts instances with a non-empty label.
+        // '*' globs onto every non-empty label, and the harness starts
+        // instances only with non-empty labels.
         try testing.expectEqual(countMilesInstances(null), countMilesInstances("*"));
     }
 
-    // A cap is an upper bound, so starting under one must never leave more
-    // instances carrying the capped label than the cap allows, however the
-    // array was shuffled by earlier stops.
+    // Starting under a cap never leaves more instances with the capped label
+    // than the cap, however earlier stops shuffled the array.
     _ = api_miles.MilesSetSoundLabelLimits(null, "music 2:sfx 1");
     const cap: u64 = 2;
     i = 0;
@@ -1094,8 +1091,8 @@ test "fuzz Miles label caps, glob queries, and instance eviction" {
         const labels = if (rand.boolean()) "music,amb" else "music";
         _ = api_miles.MilesStartSoundInstance(null, "sfx_0", 0, 0, labels.ptr, null, 0, 0);
         try testing.expect(countMilesInstances("music") <= cap);
-        // A stop on an unrelated query shuffles the array without changing the
-        // count, so the next eviction sees an order it did not record.
+        // A stop on an unrelated query shuffles the array without changing
+        // the count, so the next eviction sees an order it did not record.
         _ = api_miles.MilesStopSoundInstances("amb", 0);
     }
     try testing.expectEqual(countMilesInstances(null), api_miles.MilesStopSoundInstances(null, 0));
@@ -1111,17 +1108,16 @@ test "fuzz: a cap evicted from a shuffled list keeps the newest instances" {
     _ = api_miles.MilesStartSoundInstance(null, "s1", 0, 0, "music,one", null, 0, 0);
     _ = api_miles.MilesStartSoundInstance(null, "s2", 0, 0, "music,two", null, 0, 0);
     _ = api_miles.MilesStartSoundInstance(null, "s3", 0, 0, "music,three", null, 0, 0);
-    // Stopping the first entry moves the last one into its slot, so the list
-    // order (s3, s2) no longer tracks instance_id: the eviction that follows
-    // sorts the matches by id and used to then remove them by the index it
-    // recorded, which by the second removal named a slot past the end.
+    // Stopping the first entry moves the last into its slot, so list order
+    // (s3, s2) no longer tracks instance_id. The eviction sorts matches by id;
+    // removing them by recorded index named a slot past the end on the second
+    // removal.
     try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances("one", 0));
     _ = api_miles.MilesSetSoundLabelLimits(null, "music 1");
     _ = api_miles.MilesStartSoundInstance(null, "s4", 0, 0, "music,four", null, 0, 0);
 
     try testing.expectEqual(@as(u64, 1), countMilesInstances("music"));
-    // Both capped instances go, so the sound just started is the only one left
-    // and the list holds nothing but it.
+    // Both capped instances go; only the sound just started remains.
     try testing.expectEqual(@as(u64, 1), countMilesInstances(null));
     var next: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
     var info: api_miles.MILESEVENTSOUNDINFO = undefined;

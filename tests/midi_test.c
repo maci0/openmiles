@@ -49,11 +49,10 @@ int play_test_main(int argc, char** argv) {
     LOAD_FUNC_EX(AIL_shutdown, 0);
     LOAD_FUNC_EX(AIL_open_digital_driver, 16);
     LOAD_FUNC_EX(AIL_close_digital_driver, 4);
-    /* The whole sequence surface this test drives is v6.1-v7.0: an 8.0 or 9.0
-     * build exports none of it (AIL_open_midi_driver / AIL_close_midi_driver
-     * are in no Miles export table under any version; the XMIDI-spelled pair
-     * is the exported one, and only to 7.0). So this is a skip on a later
-     * build, not a failure. */
+    /* This test's sequence surface is v6.1-v7.0; 8.0 and 9.0 export none of
+     * it (AIL_open_midi_driver / AIL_close_midi_driver are in no Miles export
+     * table; the XMIDI-spelled pair is exported, only to 7.0). A later build
+     * skips, not fails. */
     LOAD_FUNC_OPT(AIL_open_XMIDI_driver, 4);
     LOAD_FUNC_OPT(AIL_close_XMIDI_driver, 4);
     LOAD_FUNC_OPT(AIL_allocate_sequence_handle, 4);

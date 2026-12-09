@@ -1,9 +1,8 @@
-//! MSS v8 additive API. The faithfully-implementable pieces are real here —
-//! in-memory I/O (AIL_mem_*), case-insensitive string compares, float-to-ascii,
-//! 5.1 volumes mapped to the engine, sample 3D/rate helpers, and the soundbank /
-//! event / preset layer. Applying a preset to a live sound still returns a
-//! default: a bank preset is not decoded into engine parameters.
-//! Signatures from the MSS 9.x SDK mss.h.
+//! MSS v8 additive API. Real: in-memory I/O (AIL_mem_*), case-insensitive
+//! string compares, float-to-ascii, 5.1 volumes mapped to the engine, sample
+//! 3D/rate helpers, and the soundbank / event / preset layer. Applying a preset
+//! to a live sound returns a default: bank presets are not decoded into engine
+//! parameters. Signatures from the MSS 9.x SDK mss.h.
 const std = @import("std");
 const openmiles = @import("openmiles");
 const log = openmiles.log;
@@ -12,9 +11,8 @@ const ma = openmiles.ma;
 
 const MSS_FIRST: usize = std.math.maxInt(usize);
 
-/// RIB property result codes (mss.h RIBRESULT): the property entry points
-/// return RIB_NOERR (0) on success and RIB_NOT_FOUND (2) when the named
-/// property does not exist on the target.
+/// RIB property result codes (mss.h RIBRESULT): RIB_NOERR (0) on success,
+/// RIB_NOT_FOUND (2) when the target has no such property.
 const RIB_NOERR: i32 = 0;
 const RIB_NOT_FOUND: i32 = 2;
 
@@ -22,19 +20,16 @@ const RIB_NOT_FOUND: i32 = 2;
 const RIB_FLOAT: u32 = 3;
 
 /// SAMPLESTAGE values (mss.h): SP_ASI_DECODER = 0, SP_FILTER_0..7 = 1..8,
-/// SP_MERGE = 9, N_SAMPLE_STAGES/SP_OUTPUT = 10. Only the filter stages
-/// route to a sample's attached filter; every other stage has no
-/// provider on a sample in this build.
+/// SP_MERGE = 9, N_SAMPLE_STAGES/SP_OUTPUT = 10. Only filter stages route to
+/// a sample's attached filter; other stages have no provider in this build.
 const sp_filter_first: i32 = 1;
 const sp_filter_last: i32 = 8;
 
-/// The v7+ property triplet over one built-in filter property: `before`
-/// receives the value before any set, `new_value` (when non-null) is
-/// applied through the same clamped setAttribute the 6.x preference
-/// spelling uses, and `after` receives the value the set left behind
-/// (so a clamped request reports the bound, not the request). Null
-/// before/after simply skip their copy. Returns RIB_NOT_FOUND without
-/// touching any buffer when the property name is unknown.
+/// The v7+ property triplet over one built-in filter property: `before` gets
+/// the value before any set, non-null `new_value` goes through the clamped
+/// setAttribute the 6.x preference spelling uses, and `after` gets the value
+/// left behind (a clamped request reports the bound). Null before/after skip
+/// their copy. An unknown name returns RIB_NOT_FOUND, touching no buffer.
 fn filterPropertyOn(filter: *openmiles.Filter, name: []const u8, before_value: ?*anyopaque, new_value: ?*anyopaque, after_value: ?*anyopaque) i32 {
     if (!filter.hasAttribute(name)) return RIB_NOT_FOUND;
     if (before_value) |b| {
@@ -53,14 +48,13 @@ fn filterPropertyOn(filter: *openmiles.Filter, name: []const u8, before_value: ?
 }
 
 /// One walk step of the built-in filter's property table (Cutoff, Order)
-/// into a caller-supplied RIB entry. `next` is the HMSSENUM cursor in
-/// the SDK spelling: MSS_FIRST (-1) or null starts the walk, each hit
-/// stores the following index, and exhaustion stores null and returns
-/// 0 -- the same terminal-clear contract the 6.x name walk has.
-/// `token` carries the property index (0 = Cutoff, 1 = Order), which is
-/// what a PROVIDER_property-style dispatch keys on. The entry type is
-/// written raw: wire value 1 is RIB_ATTRIBUTE in this build's enum and
-/// RIB_PROPERTY in the Miles 9.x header, the same word either way.
+/// into a caller-supplied RIB entry. `next` is the SDK HMSSENUM cursor:
+/// MSS_FIRST (-1) or null starts, each hit stores the following index,
+/// exhaustion stores null and returns 0 (the 6.x name walk's terminal-clear
+/// contract). `token` is the property index (0 = Cutoff, 1 = Order), the
+/// key of a PROVIDER_property-style dispatch. The entry type is written
+/// raw: wire value 1 is RIB_ATTRIBUTE in this build's enum and RIB_PROPERTY
+/// in the Miles 9.x header.
 fn enumerateFilterProperties(next: *?*anyopaque, entry: *openmiles.RIB_INTERFACE_ENTRY) i32 {
     const names = [_][*:0]const u8{ "Cutoff", "Order" };
     const idx: usize = if (next.* == null or next.* == @as(?*anyopaque, @ptrFromInt(MSS_FIRST))) 0 else @intFromPtr(next.*);
@@ -106,18 +100,18 @@ const MemStream = struct {
             return null;
         };
         m.* = .{ .buf = self_buf, .len = length, .owns = owns, .writable = writable };
-        // Every stream AIL_mem_printf can be handed comes from here, so the C
-        // side's writer is set before it can be called with a live stream.
+        // Every stream AIL_mem_printf can get comes from here, so the C
+        // writer is set before any call with a live stream.
         @atomicStore(?*const MemWriteFn, &openmiles_mem_write_fn, &memWriteC, .release);
         return m;
     }
 };
 
 // --- WAV cue-point ("marker") parsing -------------------------------------
-// A RIFF/WAVE image can carry a 'cue ' chunk (a list of cue points, each with a
-// sample offset) and a LIST/adtl/'labl' chunk mapping cue ids to names. These
-// helpers walk those chunks with full bounds checking so a malformed/truncated
-// image is rejected rather than over-read.
+// A RIFF/WAVE image can carry a 'cue ' chunk (cue points, each with a sample
+// offset) and a LIST/adtl/'labl' chunk mapping cue ids to names. These walks
+// are fully bounds-checked: a malformed/truncated image is rejected, not
+// over-read.
 
 fn wavImageLen(p: [*]const u8) ?usize {
     // RIFF<size>WAVE ; total image = size + 8.
@@ -128,8 +122,8 @@ fn wavImageLen(p: [*]const u8) ?usize {
     // shipped x86 build): riff+8 must be representable.
     const sum = @addWithOverflow(@as(usize, riff), 8);
     if (sum[1] != 0) return null;
-    // A length that does not overflow can still be an implausible claim on a
-    // bare pointer: every other header sniffer here caps the declared size.
+    // A non-overflowing length can still be implausible on a bare pointer;
+    // every other header sniffer here caps the declared size.
     if (sum[0] > openmiles.max_declared_image_size) return null;
     return sum[0];
 }
@@ -145,10 +139,9 @@ fn findChunk(img: []const u8, fourcc: *const [4]u8) ?ChunkRange {
         const csz = std.mem.readInt(u32, img[i + 4 ..][0..4], .little);
         const data = i + 8;
         if (data > img.len) break;
-        // A chunk claiming past the image truncates the walk, not just its
-        // own length: stepping by the clamped length lands inside its
-        // payload and can match a fourcc there. Same contract as
-        // wavSourceFormat in digital.zig and the chunk walks in midi.zig.
+        // A chunk claiming past the image ends the walk: stepping by the
+        // clamped length lands in its payload and can match a fourcc there.
+        // Same contract as wavSourceFormat (digital.zig) and midi.zig's walks.
         if (@as(usize, csz) > img.len - data) return null;
         if (std.mem.eql(u8, img[i..][0..4], fourcc)) return .{ .off = data, .len = csz };
         i = data + @as(usize, csz) + (csz & 1); // chunks are word-aligned
@@ -156,10 +149,9 @@ fn findChunk(img: []const u8, fourcc: *const [4]u8) ?ChunkRange {
     return null;
 }
 
-/// Name for cue `id` from `list`'s adtl/labl chunks, or null. The returned
-/// slice points into the image (NUL-terminated there). Taking the LIST range
-/// the caller already found keeps a marker-by-name scan to one chunk walk
-/// instead of one per cue checked; it is invariant over the scan.
+/// Name for cue `id` from `list`'s adtl/labl chunks, or null. The slice points
+/// into the image (NUL-terminated there). Taking the caller's LIST range,
+/// invariant over a marker-by-name scan, keeps that scan to one chunk walk.
 fn cueLabel(img: []const u8, list: ChunkRange, id: u32) ?[*:0]const u8 {
     if (list.len < 4 or !std.mem.eql(u8, img[list.off..][0..4], "adtl")) return null;
     var i: usize = list.off + 4;
@@ -191,19 +183,18 @@ fn findCueChunk(img: []const u8) ?ChunkRange {
     return cue;
 }
 
-/// The number of cue points `cue` really holds: its own count field, capped
-/// by the records that fit in the chunk. A file may claim more markers than
-/// it stores, and the bytes past the last record belong to the chunks after
-/// it, so counting the claim would hand out markers assembled from whatever
-/// follows. `cue` comes from findCueChunk, so its length holds the count field.
+/// Cue points `cue` really holds: its count field, capped by the records that
+/// fit in the chunk. A file may claim more markers than it stores; counting
+/// the claim would build markers from the following chunks' bytes. `cue`
+/// comes from findCueChunk, so its length holds the count field.
 fn cueCountOf(img: []const u8, cue: ChunkRange) u32 {
     const declared = std.mem.readInt(u32, img[cue.off..][0..4], .little);
     return @min(declared, (cue.len - 4) / 24);
 }
 
 /// Cue point `n` of an already-located `cue` chunk holding `count` points.
-/// Passing both in keeps a per-marker scan from re-walking the chunk list and
-/// re-deriving the count for every index; both are invariant over the image.
+/// Both are image invariants, passed in so a per-marker scan does not
+/// re-walk the chunk list and re-derive the count per index.
 fn wavCueAt(img: []const u8, cue: ChunkRange, count: u32, n: usize) ?WavCue {
     if (n >= count) return null;
     // Saturating so a huge file-supplied count cannot wrap the record offset
@@ -247,9 +238,8 @@ pub fn AIL_WAV_marker_by_name(wav_image: ?*const anyopaque, name: ?[*:0]const u8
     const cue = findCueChunk(img) orelse return -1;
     const count = cueCountOf(img, cue);
     if (count == 0) return -1;
-    // The cue chunk, its count, and the LIST chunk are fixed for this image:
-    // locate each once instead of re-walking the chunk list per marker (and
-    // per label lookup, which re-found LIST again).
+    // The cue chunk, its count and the LIST chunk are fixed for this image:
+    // locate each once, not per marker or per label lookup.
     const list = findChunk(img, "LIST");
     var i: usize = 0;
     while (i < count) : (i += 1) {
@@ -365,17 +355,16 @@ pub fn AIL_enumerate_events(bank: ?*anyopaque, next: ?*anyopaque, list: ?*anyopa
 }
 pub fn AIL_enumerate_filter_properties(lib: ?*anyopaque, next_var: *?*anyopaque, dest: *openmiles.RIB_INTERFACE_ENTRY) callconv(.winapi) i32 {
     // SDK (mss.h): (HPROVIDER lib, HMSSENUM *next, RIB_INTERFACE_ENTRY
-    // *dest). `lib` is the provider AIL_open_filter took (or the one
-    // AIL_enumerate_filters hands back); the built-in filter's table is
-    // the same whatever handle names it, so it is not consulted beyond
-    // the null check. The walk fills the RIB entry, not a name pointer.
+    // *dest). `lib` is the provider AIL_open_filter took (or
+    // AIL_enumerate_filters returned); the built-in table is the same for
+    // any handle, so `lib` is only null-checked. The walk fills the RIB
+    // entry, not a name pointer.
     _ = lib orelse return 0;
     return enumerateFilterProperties(next_var, dest);
 }
 pub fn AIL_enumerate_filter_sample_properties(lib: ?*anyopaque, next_var: *?*anyopaque, dest: *openmiles.RIB_INTERFACE_ENTRY) callconv(.winapi) i32 {
-    // SDK (mss.h): same (HPROVIDER, HMSSENUM*, RIB_INTERFACE_ENTRY*)
-    // shape over the filter provider's per-sample properties, which for
-    // the built-in filter are the same Cutoff/Order pair.
+    // SDK (mss.h): same (HPROVIDER, HMSSENUM*, RIB_INTERFACE_ENTRY*) shape
+    // over the per-sample properties; for the built-in filter, Cutoff/Order.
     _ = lib orelse return 0;
     return enumerateFilterProperties(next_var, dest);
 }
@@ -393,9 +382,9 @@ pub fn AIL_enumerate_output_filter_sample_properties(a0: ?*anyopaque, a1: ?*anyo
 }
 pub fn AIL_enumerate_sample_stage_properties(sample: ?*anyopaque, stage: i32, next_var: *?*anyopaque, dest: *openmiles.RIB_INTERFACE_ENTRY) callconv(.winapi) i32 {
     // SDK (mss.h): (HSAMPLE S, SAMPLESTAGE stage, HMSSENUM *next,
-    // RIB_INTERFACE_ENTRY *dest). A filter stage on a sample with an
-    // attached filter enumerates that filter's Cutoff/Order; any other
-    // stage (or a sample with no filter attached) has no properties.
+    // RIB_INTERFACE_ENTRY *dest). A filter stage with an attached filter
+    // enumerates its Cutoff/Order; any other stage, or no attached filter,
+    // has no properties.
     const smp = sample orelse return 0;
     if (stage < sp_filter_first or stage > sp_filter_last) return 0;
     const sm: *Sample = @ptrCast(@alignCast(smp));
@@ -429,12 +418,11 @@ pub fn AIL_file_type_named(data: ?*anyopaque, filename: ?[*:0]const u8, size: u3
 pub fn AIL_filter_property(lib: ?*anyopaque, name_p: ?*anyopaque, before_value: ?*anyopaque, new_value: ?*anyopaque, after_value: ?*anyopaque) callconv(.winapi) i32 {
     // SDK (mss.h): AIL_filter_property(HPROVIDER lib, C8 const *name,
     // void *before_value, void const *new_value, void *after_value).
-    // The 6.x AIL_filter_attribute / AIL_set_filter_attribute pair took
-    // an opened HFILTER; the v7+ spelling keys on the provider handle
-    // AIL_open_filter was given, so `lib` here is matched against the
-    // opened filter's provider: only the filter opened on that provider
-    // answers, and an unknown name (or a provider with no opened
-    // filter) reports RIB_NOT_FOUND without touching the buffers.
+    // The 6.x AIL_filter_attribute / AIL_set_filter_attribute pair took an
+    // opened HFILTER; the v7+ spelling keys on the provider AIL_open_filter
+    // was given, so only the filter opened on `lib` answers. An unknown name,
+    // or a provider with no opened filter, reports RIB_NOT_FOUND without
+    // touching the buffers.
     const lib_p = lib orelse return RIB_NOT_FOUND;
     const nm = name_p orelse return RIB_NOT_FOUND;
     const name = std.mem.span(@as([*:0]const u8, @ptrCast(nm)));
@@ -451,16 +439,14 @@ pub fn AIL_find_marker_in_list(a0: i32, a1: ?*anyopaque, a2: ?*anyopaque) callco
 pub fn AIL_ftoa(v: f32, buf: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     const b = buf orelse return null;
     const out = @as([*]u8, @ptrCast(b));
-    // A non-finite value formats to "inf"/"nan" text, which every downstream
-    // numeric parse in this codebase (event fields, INI-style values) reads
-    // back as a real Inf/NaN or, worse, as 0 with no trace. g_fmtD in the SDK
-    // is C's %g-family formatting of a float the caller produced from finite
-    // engine state; a caller handing us Inf/NaN gets the parseable "0".
+    // "inf"/"nan" text parses back downstream (event fields, INI-style values)
+    // as a real Inf/NaN or as 0 with no trace. SDK g_fmtD is %g-family
+    // formatting of a float from finite engine state; Inf/NaN input gets the
+    // parseable "0".
     const fv: f32 = if (std.math.isFinite(v)) v else 0.0;
     _ = std.fmt.bufPrint(out[0..32], "{d}\x00", .{fv}) catch |err| {
-        // Not a silent empty string: the caller handed back an empty buffer
-        // would read it as the value 0 with no reason anywhere. Say which
-        // value did not fit and set the last error the API already exposes.
+        // A silent empty buffer reads as 0 with no reason anywhere: name the
+        // value that did not fit and set the API's last error.
         log("AIL_ftoa: cannot format {d} ({any}); output buffer is too small\n", .{ v, err });
         openmiles.setLastError("AIL_ftoa: value does not fit in the output buffer");
         out[0] = 0;
@@ -484,9 +470,9 @@ pub fn AIL_get_event_contents(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque)
 pub fn AIL_get_marker_list(bank: ?*anyopaque, sound_name: ?*anyopaque) callconv(.winapi) isize {
     _ = bank;
     _ = sound_name;
-    // SDK returns SINTa = a handle to the named sound's marker list, or 0 when
-    // there is none. The soundbank marker subsystem is not modelled, so report
-    // 0 (no marker list) — the documented "no markers" result.
+    // SDK returns SINTa, a handle to the named sound's marker list, or 0 for
+    // none. The soundbank marker subsystem is not modelled: report 0, the
+    // documented "no markers" result.
     return 0;
 }
 pub fn AIL_get_soundbank_filename(bank: ?*anyopaque) callconv(.winapi) ?*anyopaque {
@@ -502,7 +488,7 @@ pub fn AIL_indent(a0: i32) callconv(.c) void {
 }
 // SDK (miscutil.cpp): S32 AIL_mem_close(HMEMDUMP, void** buf, U32* size). Returns
 // 1 on success, 0 only if the output allocation fails; a NULL handle returns 1
-// and writes nothing (the body is guarded by `if (m)`). `size` is written
+// and writes nothing (body guarded by `if (m)`). `size` is written
 // independently of `buf`.
 pub fn AIL_mem_close(mem: ?*anyopaque, data_out: ?*?*anyopaque, size_out: ?*u32) callconv(.winapi) i32 {
     const m: *MemStream = @ptrCast(@alignCast(mem orelse return 1));
@@ -527,8 +513,8 @@ pub fn AIL_mem_close(mem: ?*anyopaque, data_out: ?*?*anyopaque, size_out: ?*u32)
     openmiles.global_allocator.destroy(m);
     return ret;
 }
-// Real MSS: AIL_mem_create() @0 — create an empty, growable in-memory write
-// stream (writes append and grow the backing buffer; see AIL_mem_close).
+// Real MSS: AIL_mem_create() @0: an empty, growable in-memory write stream
+// (writes append and grow the buffer; see AIL_mem_close).
 pub fn AIL_mem_create() callconv(.winapi) ?*anyopaque {
     const buf = openmiles.global_allocator.alloc(u8, 0) catch {
         openmiles.setLastError("AIL_mem_create: cannot allocate the stream");
@@ -543,10 +529,10 @@ pub fn AIL_mem_create() callconv(.winapi) ?*anyopaque {
 pub fn AIL_mem_create_from_existing(data: ?*anyopaque, size: i32) callconv(.winapi) ?*anyopaque {
     const d = data orelse return null;
     if (size <= 0) return null;
-    // The ABI carries (pointer, size) with no extent proof, so a size past
-    // the whole-file load bound is a lying length over a shorter buffer:
-    // slicing it would hand AIL_mem_read/close a view reaching far past the
-    // caller's allocation. Refuse it, as Sample.load does.
+    // The ABI carries (pointer, size) with no extent proof: a size past the
+    // whole-file load bound is a lying length, and slicing it would hand
+    // AIL_mem_read/close a view past the caller's allocation. Refuse it, as
+    // Sample.load does.
     if (@as(u64, @intCast(size)) > openmiles.max_file_load_bytes) return null;
     const view = @as([*]u8, @ptrCast(d))[0..@intCast(size)];
     const m = MemStream.create(view, @intCast(size), false, true) orelse return null;
@@ -575,10 +561,10 @@ pub fn AIL_mem_printc(mem: ?*anyopaque, c: i32) callconv(.winapi) i32 {
     return AIL_mem_write(mem, &ch, 1);
 }
 // Variadic, so implemented in C (src/bindings/c_impl.c, as AIL_sprintf) and
-// exported by a /EXPORT: directive in main.zig. It formats there and appends
-// through openmiles_mem_write_fn, a C function-pointer global that
-// MemStream.create sets to memWriteC. C calls a pointer rather than a Zig
-// symbol so the C object also links into binaries without this module.
+// exported by a /EXPORT: directive in main.zig. It appends through
+// openmiles_mem_write_fn, a C function-pointer global MemStream.create sets to
+// memWriteC; a pointer, not a Zig symbol, so the C object also links into
+// binaries without this module.
 pub extern fn AIL_mem_printf(mem: ?*anyopaque, fmt: ?[*:0]const u8, ...) callconv(.c) i32;
 const MemWriteFn = fn (?*anyopaque, ?*const anyopaque, i32) callconv(.c) i32;
 extern var openmiles_mem_write_fn: ?*const MemWriteFn;
@@ -597,9 +583,8 @@ pub fn AIL_mem_read(mem: ?*anyopaque, dst: ?*anyopaque, n: i32) callconv(.winapi
     const d = dst orelse return 0;
     if (n <= 0) return 0;
     // The count sizes the destination write: clamp it to the load bound as
-    // AIL_mem_write does, so a lying count cannot drive a write past the
-    // caller's destination allocation any farther than the stream's own
-    // valid length already would.
+    // AIL_mem_write does, so a lying count writes past the caller's
+    // destination no farther than the stream's valid length already would.
     const want: usize = @min(@as(usize, @intCast(n)), @as(usize, @intCast(openmiles.max_file_load_bytes)));
     const avail = if (m.pos < m.len) m.len - m.pos else 0;
     const take = @min(want, avail);
@@ -622,28 +607,24 @@ pub fn AIL_mem_write(mem: ?*anyopaque, src: ?*anyopaque, n: i32) callconv(.winap
     const sp = src orelse return 0;
     if (n <= 0 or !m.writable) return 0;
     const want: usize = @intCast(n);
-    // A count past the whole-file load bound is a lying length over a
-    // shorter source: refuse it (transferring nothing, flagging the error
-    // a truncated write already flags) instead of growing toward it and
-    // copying from it. Counts within the bound keep the grow/truncate
-    // contract below.
+    // A count past the whole-file load bound is a lying length over a shorter
+    // source: refuse it (transfer nothing, flag the truncated-write error)
+    // rather than grow toward it and copy. Counts within the bound keep the
+    // grow/truncate contract below.
     if (@as(u64, want) > openmiles.max_file_load_bytes) {
         m.err = true;
         return 0;
     }
     const want_capped: usize = want;
     // Owned write streams grow to fit (AIL_mem_create semantics); views over
-    // caller memory stay fixed and truncate at the end of the buffer. Grow the
-    // capacity geometrically so a stream filled by many small AIL_mem_write
-    // calls stays amortized O(n) rather than reallocating-and-copying on every
-    // call (O(n^2)). The valid byte count is tracked separately in `m.len`, so
-    // the slack capacity past `m.len` is never read back.
+    // caller memory are fixed and truncate at the buffer end. Capacity grows
+    // geometrically so many small AIL_mem_write calls stay amortized O(n), not
+    // O(n^2). `m.len` tracks valid bytes; slack past it is never read back.
     if (m.owns and m.pos +| want_capped > m.buf.len) {
-        // Cap owned growth at the same bound readWholeFile applies to a file
-        // image: the count is game-supplied, and an unbounded doubling realloc
-        // turns one write call into an arbitrary allocation (input.zig caps
-        // its ring the same way). Past the cap the write truncates below and
-        // flags the error, exactly as a failed realloc already did.
+        // Cap owned growth at readWholeFile's file-image bound: the count is
+        // game-supplied, and unbounded doubling makes one write an arbitrary
+        // allocation (input.zig caps its ring the same way). Past the cap the
+        // write truncates below and flags the error, as a failed realloc does.
         const capped_want = @min(m.pos +| want_capped, @as(usize, @intCast(openmiles.max_file_load_bytes)));
         const new_cap = @max(capped_want, m.buf.len *| 2);
         const new_cap_capped = @min(new_cap, @as(usize, @intCast(openmiles.max_file_load_bytes)));
@@ -651,10 +632,8 @@ pub fn AIL_mem_write(mem: ?*anyopaque, src: ?*anyopaque, n: i32) callconv(.winap
             if (openmiles.global_allocator.realloc(m.buf, new_cap_capped)) |nb| {
                 m.buf = nb;
             } else |err| {
-                // The truncate below flags m.err, but only the caller asking
-                // AIL_mem_error learns the write was short; name the failed
-                // growth here or a partial write reads as an unexplained
-                // short count with no operation or cause in the log.
+                // m.err reaches only a caller asking AIL_mem_error; log the
+                // failed growth so a short count has a cause in the log.
                 log("AIL_mem_write: cannot grow stream to {d} bytes ({any}); the write truncates at {d} bytes\n", .{ new_cap_capped, err, m.buf.len });
             }
         }
@@ -667,10 +646,9 @@ pub fn AIL_mem_write(mem: ?*anyopaque, src: ?*anyopaque, n: i32) callconv(.winap
     if (m.pos > m.len) m.len = m.pos;
     return @intCast(take);
 }
-// AIL_next_event_step(eventString, &stepInfo, buffer, bufferSize) — decode the
-// next step of the serialized event text. Writes a decoded EVENT_STEP_INFO into
-// the caller's scratch buffer and returns the pointer past this step, or null at
-// the end (the event string is NUL-terminated).
+// AIL_next_event_step(eventString, &stepInfo, buffer, bufferSize): decodes the
+// next step of the NUL-terminated event text into an EVENT_STEP_INFO in the
+// caller's scratch buffer; returns the pointer past this step, or null at end.
 pub fn AIL_next_event_step(event_string: ?*const anyopaque, step_out: ?*?*openmiles.event.EVENT_STEP_INFO, buffer: ?*anyopaque, buffer_size: i32) callconv(.winapi) ?*const anyopaque {
     const p: [*:0]const u8 = @ptrCast(event_string orelse return null);
     const buf = buffer orelse return null;
@@ -703,23 +681,19 @@ pub fn AIL_open_soundbank(filename: ?*anyopaque, name: ?*anyopaque) callconv(.wi
         openmiles.setLastError("Failed to open sound bank");
         return null;
     };
-    // Optional name check. The header's SoundBankName field is a fixed four
-    // bytes, so the caller's name is compared over the bytes that field holds
-    // rather than over the caller's own length: a name the field can store but
-    // the bank's own read-back is shorter than (bank.name() drops a character
-    // the four-byte field cut in half) is not a mismatch, and a caller string
-    // reaching past the end of the field is a mismatch in the byte where the
-    // two first differ.
+    // Optional name check over the bytes the fixed four-byte SoundBankName
+    // field holds, not the caller's length: a read-back shorter than the
+    // field (bank.name() drops a character the field cut in half) is not a
+    // mismatch; a caller string past the field mismatches where they differ.
     if (name) |np| {
         const want: [*:0]const u8 = @ptrCast(np);
         const want_s = std.mem.span(want);
         const have_s = std.mem.span(bank.name());
         const n = @min(@min(want_s.len, have_s.len), openmiles.soundbank.bank_name_field_bytes);
-        // A caller name longer than the bank's read-back differs in the byte
-        // after the read-back, unless the read-back is short only because the
-        // 4-byte field cut a multi-byte character in half. Comparing over the
-        // shorter of the two hid that byte: "TSTX" against a bank whose field
-        // spells "TST" opened the bank.
+        // A caller name longer than the read-back differs in the byte after
+        // it, unless the read-back is short only because the 4-byte field cut
+        // a multi-byte character. Comparing over the shorter alone would
+        // open a "TST" bank for "TSTX".
         const past_field = !bank.name_field_full and want_s.len > have_s.len;
         if (have_s.len == 0 or n != have_s.len or past_field or !std.ascii.eqlIgnoreCase(have_s[0..n], want_s[0..n])) {
             bank.deinit();
@@ -731,15 +705,14 @@ pub fn AIL_open_soundbank(filename: ?*anyopaque, name: ?*anyopaque) callconv(.wi
 }
 pub fn AIL_output_filter_driver_property(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     // No output-filter driver is opened in this build (AIL_digital_output_filter
-    // returns null and its property enumeration is empty), so no property can
-    // be answered: RIB_NOT_FOUND, like AIL_filter_property/sample_stage_property
-    // when their target has no such property, touching no buffer. Returning
-    // RIB_NOERR (0) would report a set that never happened as success.
+    // returns null, its property enumeration is empty): RIB_NOT_FOUND, touching
+    // no buffer, like AIL_filter_property/sample_stage_property for a missing
+    // property. RIB_NOERR (0) would report a set that never happened.
     return RIB_NOT_FOUND;
 }
 pub fn AIL_platform_property(_: ?*anyopaque, _: i32, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     // Same contract: no platform property is registered in this build, so
-    // every name is not-found rather than a silent success.
+    // every name is not-found, not a silent success.
     return RIB_NOT_FOUND;
 }
 pub fn AIL_register_falloff_function_callback(s_opt: ?*Sample, falloff_cb: ?*anyopaque) callconv(.winapi) ?*anyopaque {
@@ -796,8 +769,8 @@ pub fn AIL_sample_loop_block(s_opt: ?*Sample, loop_start: ?*i32, loop_end: ?*i32
     const s = s_opt orelse return 0;
     const bpf: u64 = s.bytesPerFrame();
     const sat = std.math.maxInt(i32);
-    // In the setter's units: bytes of the sample's own data, which for IMA
-    // ADPCM are bytes of its compressed blocks.
+    // Setter units: bytes of the sample's own data (compressed blocks for IMA
+    // ADPCM).
     if (loop_start) |p| p.* = @intCast(@min(openmiles.loopByteOfFrame(s, s.loop_start_frame, bpf), sat));
     if (loop_end) |p| p.* = @intCast(@min(openmiles.loopByteOfFrame(s, s.loop_end_frame, bpf), sat));
     // SDK (AIL_API_sample_loop_block) returns orig_loop_count, not a found-flag.
@@ -822,16 +795,15 @@ pub fn AIL_sample_speaker_scale_factors(s_opt: ?*Sample, dest_speaker_indexes: ?
     const lv = levels orelse return;
     if (n_levels <= 0) return;
     const row = speakerRow(s);
-    // Cap the walk at the speaker-slot width (spk_count entries): an uncapped
-    // `n_levels` reads dest/levels past any array a caller sized to the SDK's
-    // MSS_SPEAKER range, before the per-entry range check below can skip it.
+    // Cap the walk at spk_count: an uncapped `n_levels` reads dest/levels past
+    // an array sized to the SDK's MSS_SPEAKER range before the per-entry range
+    // check below can skip it.
     const n_capped: usize = @min(@as(usize, @intCast(n_levels)), speaker_mod.spk_count);
     var i: usize = 0;
     while (i < n_capped) : (i += 1) {
         const spk = dest[i];
-        // Unmapped/invalid speakers read as 0, as the v7 channel-levels
-        // getter does for unmapped pairs: leaving the caller's slot untouched
-        // would hand back whatever the caller had there before.
+        // Unmapped/invalid speakers read as 0, as in the v7 channel-levels
+        // getter, not the caller's stale slot value.
         if (spk < 0 or spk > SPK_MAX_INDEX) {
             lv[i] = 0.0;
             continue;
@@ -844,10 +816,9 @@ pub fn AIL_sample_stage_property(sample: ?*anyopaque, stage: i32, name_p: ?*anyo
     // SDK (mss.h): AIL_sample_stage_property(HSAMPLE S, SAMPLESTAGE
     // stage, C8 const *name, S32 channel, void *before_value,
     // void const *new_value, void *after_value). The macro
-    // AIL_filter_sample_property(S, name, ...) is this call at
-    // SP_FILTER_0 with channel -1, so a filter stage routes to the
-    // sample's attached filter and every other stage reports
-    // RIB_NOT_FOUND (no provider owns Cutoff/Order there).
+    // AIL_filter_sample_property(S, name, ...) is this call at SP_FILTER_0,
+    // channel -1. Filter stages route to the attached filter; other stages
+    // report RIB_NOT_FOUND (no provider owns Cutoff/Order there).
     _ = channel;
     return sampleStageProperty(sample, stage, name_p, before_value, new_value, after_value);
 }
@@ -898,9 +869,9 @@ pub fn AIL_set_sample_51_volume_levels(s_opt: ?*Sample, f_left: f32, f_right: f3
     const s = s_opt orelse return;
     s.v51_levels = .{ f_left, f_right, b_left, b_right, center, sub }; // canonical order, round-trips via the getter
 
-    // Reconstruct save_pan/save_fb_pan/save_volume from the levels exactly as
+    // Reconstruct save_pan/save_fb_pan/save_volume exactly as
     // AIL_API_set_sample_51_volume_levels does, so a later volume_pan query
-    // reflects them (this inverts AIL_set_sample_51_volume_pan).
+    // reflects them (inverts AIL_set_sample_51_volume_pan).
     var save_pan: f32 = 0.5;
     var save_fb_pan: f32 = 0.5;
     var save_volume: f32 = 0;
@@ -938,24 +909,23 @@ pub fn AIL_set_sample_51_volume_levels(s_opt: ?*Sample, f_left: f32, f_right: f3
         break :blk if (std.math.isFinite(q)) q else 0;
     };
 
-    // Engine is stereo; drive output from the front L/R pair (this sets the
-    // quantized save_*; we overwrite with the exact reconstruction below).
-    // NaN fails safe to silence: clamp() maps NaN to the upper bound, so a
-    // garbage level pair came out at full volume, the failure the 2D
-    // AIL_set_sample_volume_levels path already guards against.
+    // Engine is stereo: drive output from the front L/R pair (sets quantized
+    // save_*, overwritten with the exact reconstruction below). NaN fails safe
+    // to silence: clamp() maps NaN to the upper bound (full volume), which the
+    // 2D AIL_set_sample_volume_levels path also guards against.
     const peak: f32 = @max(f_left, f_right);
     s.setVolume(openmiles.unitToMidi127(openmiles.clampUnitOr(peak, 0.0)));
     const sum = f_left + f_right;
     if (sum > openmiles.mss_epsilon) {
-        // Two infinite levels sum to Inf and their ratio is NaN, which clamp()
-        // would hand to setPan as the upper bound: garbage in, hard right.
+        // Two infinite levels give a NaN ratio, which clamp() would pass to
+        // setPan as the upper bound (hard right).
         const balance = f_right / sum;
         s.setPan(openmiles.unitToMidi127(openmiles.clampUnitOr(balance, 0.5)));
     }
 
     // Store the reconstructed save_* (the F32 getter returns volume = save_volume^(6/10)).
-    // A non-finite save_volume would store Inf and hand it back verbatim while
-    // the engine played the clamped peak above.
+    // A non-finite save_volume would be handed back verbatim while the engine
+    // plays the clamped peak above.
     s.save_pan_f = openmiles.clampUnitOr(save_pan, 0.5);
     s.save_vol_f = if (std.math.isFinite(save_volume)) std.math.pow(f32, @max(save_volume, 0.0), 6.0 / 10.0) else openmiles.clampUnitOr(peak, 0.0);
     s.original_pan = openmiles.unitToMidi127(s.save_pan_f);
@@ -972,23 +942,21 @@ pub fn AIL_set_sample_51_volume_pan(s_opt: ?*Sample, volume: f32, pan: f32, fb_p
     const v = openmiles.clampUnitOr(volume, 0.0);
     const p = openmiles.clampUnitOr(pan, 0.5);
     const fb = openmiles.clampUnitOr(fb_pan, 0.5);
-    // Compute the 6 channel levels exactly as AIL_API_set_sample_51_volume_pan
-    // does. (v51_fb_pan/center/sub are stored after setVolumePanF below, which
-    // resets them to the 2D-neutral defaults.)
+    // The 6 channel levels exactly as AIL_API_set_sample_51_volume_pan computes
+    // them. v51_fb_pan/center/sub are stored after setVolumePanF below, which
+    // resets them to 2D-neutral defaults.
     const sv = std.math.pow(f32, v, 10.0 / 6.0);
     const front: f32 = if (fb == 0.5) 0.812252196 else std.math.pow(f32, 1.0 - fb, 0.3);
     const back: f32 = if (fb == 0.5) 0.812252196 else std.math.pow(f32, fb, 0.3);
-    // Pan law on p alone: the p == fb arm computed front/back, which are the
-    // same expressions evaluated at fb == p, so both arms were sv * panlaw(p).
+    // Pan law on p alone: the SDK's p == fb arm evaluates front/back at
+    // fb == p, so both arms are sv * panlaw(p).
     const left: f32 = if (p == 0.5) sv * 0.812252196 else sv * std.math.pow(f32, 1.0 - p, 0.3);
     const right: f32 = if (p == 0.5) sv * 0.812252196 else sv * std.math.pow(f32, p, 0.3);
-    // Drive the stereo engine first (setVolumePanF also writes v51_levels[0..1]
-    // as the 2D pair) -- then store the full 5.1 channel set so it isn't
-    // clobbered.
-    // Non-finite center/sub keep the previous level: the getter returns these
-    // verbatim, and the channel levels below would carry NaN/Inf into every
-    // later levels query. Same selection the cone setter makes per axis.
-    // Captured before setVolumePanF, which resets both to 1.0.
+    // Drive the stereo engine first (setVolumePanF writes v51_levels[0..1] as
+    // the 2D pair), then store the full 5.1 set so it is not clobbered.
+    // Non-finite center/sub keep the previous level (the getter returns them
+    // verbatim, and NaN/Inf would reach every later levels query), as the cone
+    // setter does per axis. Captured before setVolumePanF resets both to 1.0.
     const cl = if (std.math.isFinite(center_level)) center_level else s.v51_center_level;
     const sl = if (std.math.isFinite(sub_level)) sub_level else s.v51_sub_level;
     s.setVolumePanF(volume, pan);
@@ -1005,16 +973,14 @@ pub fn AIL_set_sample_51_volume_pan(s_opt: ?*Sample, volume: f32, pan: f32, fb_p
     s.v51_levels[4] = sv * cl; // center
     s.v51_levels[5] = sv * sl; // sub
 }
-// SDK: AIL_API_set_sample_buffer_count -- rejects n_buffers outside the
-// transport's [min_slots, max_slots] range (returns 0), otherwise sets the
-// ring count and returns 1.
+// SDK: AIL_API_set_sample_buffer_count returns 0 for n_buffers outside the
+// transport's [min_slots, max_slots], else sets the ring count and returns 1.
 pub fn AIL_set_sample_buffer_count(s_opt: ?*Sample, n_buffers: i32) callconv(.winapi) i32 {
     const s = s_opt orelse return 0;
     if (n_buffers < openmiles.StreamSource.min_slots or n_buffers > openmiles.StreamSource.max_slots) return 0;
     s.n_buffers = n_buffers;
-    // Keep an already-streaming transport in sync so its slots and the
-    // configured ring can never disagree. Through the setter: the audio thread
-    // is walking the ring by this same count.
+    // Keep a streaming transport's slots in sync with the configured ring,
+    // through the setter: the audio thread walks the ring by this count.
     if (s.stream_active) s.stream_src.setSlotCount(@intCast(n_buffers));
     return 1;
 }
@@ -1033,17 +999,16 @@ pub fn AIL_set_sample_playback_delay(s_opt: ?*Sample, delay_ms: i32) callconv(.w
 pub fn AIL_set_sample_playback_rate_factor(s_opt: ?*Sample, factor: f32) callconv(.winapi) void {
     const s = s_opt orelse return;
     // SDK (AIL_API_set_sample_playback_rate_factor): a factor <= 0 is ignored.
-    // The factor composes with the playback rate (effective rate = rate*factor),
-    // it does not overwrite the rate's pitch. NaN also fails `factor <= 0`, so
-    // require finite: a NaN/Inf factor would poison every pitch and ms position.
+    // It composes with the playback rate (effective rate = rate*factor), not
+    // overwriting it. NaN also fails `factor <= 0`, so require finite: NaN/Inf
+    // would poison every pitch and ms position.
     if (!(factor > 0) or !std.math.isFinite(factor)) return;
     s.v7_rate_factor = factor;
     s.applyEffectivePitch();
 }
 const speaker_mod = openmiles.speaker;
-// Not re-exported: the routing table's home is utils/speaker.zig, reached
-// through openmiles.speaker. Tests read it there too, so the table has one
-// owner instead of a second public alias on this C-ABI module.
+// Not re-exported: the routing table's one owner is utils/speaker.zig, reached
+// (by tests too) through openmiles.speaker.
 const SPK_MAX_INDEX = speaker_mod.SPK_MAX_INDEX;
 const SPK_X = speaker_mod.SPK_X;
 fn speakerRow(s: *Sample) *const [SPK_MAX_INDEX + 1]i8 {
@@ -1058,9 +1023,8 @@ pub fn AIL_set_sample_speaker_scale_factors(s_opt: ?*Sample, dest_speaker_indexe
     const lv = levels orelse return;
     if (n_levels <= 0) return;
     const row = speakerRow(s);
-    // Cap the walk at the speaker-slot width (spk_count entries), as the
-    // getter above: an uncapped `n_levels` reads dest/levels past any array a
-    // caller sized to the SDK's MSS_SPEAKER range.
+    // Cap the walk at spk_count, as the getter above: an uncapped `n_levels`
+    // reads dest/levels past an array sized to the SDK's MSS_SPEAKER range.
     const n_capped: usize = @min(@as(usize, @intCast(n_levels)), speaker_mod.spk_count);
     var i: usize = 0;
     while (i < n_capped) : (i += 1) {
@@ -1075,8 +1039,7 @@ pub fn AIL_sound_asset_filename(a0: ?*anyopaque, a1: i32) callconv(.winapi) void
     _ = a1;
 }
 pub fn AIL_stricmp(a: ?*anyopaque, b: ?*anyopaque) callconv(.winapi) i32 {
-    // Both operands are NUL-terminated, so the bounded compare stops on the
-    // terminator well before the bound.
+    // Both operands are NUL-terminated: the compare stops well before the bound.
     return AIL_strnicmp(a, b, std.math.maxInt(u32));
 }
 pub fn AIL_strnicmp(a: ?*anyopaque, b: ?*anyopaque, n: u32) callconv(.winapi) i32 {
@@ -1111,9 +1074,10 @@ pub fn AIL_unapply_sound_preset(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaqu
 // v8 predates several v9 parameters: an extra event-queue/limit argument on the
 // event-step builders, the soundbank "name" argument, the per-marker list arg,
 // and the ftoa output buffer. These variants match the exact v8 decorations and
-// forward to the v9 implementations, defaulting the parameters v9 later added.
-// AIL_sound_asset_filename is the exception: the v9-shaped body above is a stub, so the implementation lives in the v8-named function below.
-// Only v8 exports the name (src/main.zig gates it ver 80..80).
+// forward to the v9 implementations, defaulting the parameters v9 added.
+// Exception: AIL_sound_asset_filename's v9-shaped body above is a stub; the
+// implementation is the v8-named function below. Only v8 exports the name
+// (src/main.zig gates it ver 80..80).
 // v8 form is @32 (8 args); v9 adds two trailing args (@40).
 pub fn AIL_add_control_sounds_event_step_v8(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a3: ?*anyopaque, a4: ?*anyopaque, a5: ?*anyopaque, a6: i32, a7: f32) callconv(.winapi) i32 {
     return AIL_add_control_sounds_event_step(a0, a1, a2, a3, a4, a5, a6, a7, 0, 0);
@@ -1141,13 +1105,10 @@ pub fn AIL_add_start_sound_event_step_v8(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?
 pub fn AIL_find_marker_in_list_v8(a0: i32, a1: ?*anyopaque) callconv(.winapi) i32 {
     return AIL_find_marker_in_list(a0, a1, null);
 }
-// The v8 AIL_ftoa takes no caller buffer and hands back a pointer to the
-// formatter's own storage (rib.cpp keeps a static one), so the buffer is part
-// of the ABI: a game reads the returned string until its next call. Per-thread
-// rather than process-global, because a game logging a float from a worker
-// while its main thread does the same would otherwise have one thread's digits
-// rewritten under the other's read. One buffer per thread keeps the
-// last-call-wins contract and stops the two from sharing it.
+// The v8 AIL_ftoa takes no caller buffer and returns the formatter's own
+// storage (rib.cpp keeps a static one), valid until the next call. Per-thread,
+// not process-global: keeps last-call-wins without one thread's digits being
+// rewritten under another thread's read.
 threadlocal var ftoa_buf: [32]u8 = undefined;
 pub fn AIL_ftoa_v8(v: f32) callconv(.winapi) ?*anyopaque {
     return AIL_ftoa(v, &ftoa_buf);
@@ -1160,14 +1121,14 @@ pub fn AIL_register_trace_callback_v8(a0: ?*anyopaque, a1: ?*anyopaque) callconv
     AIL_register_trace_callback(a0);
 }
 // AIL_sound_asset_filename(SoundBank* bank, char const* name, char* out_filename)
-// @12 — writes "*<bankfile><soundfile>" and returns the sound's DataLen (hlbank.cpp).
+// @12: writes "*<bankfile><soundfile>", returns the sound's DataLen (hlbank.cpp).
 pub fn AIL_sound_asset_filename_v8(bank: ?*anyopaque, name: ?*anyopaque, out: ?*anyopaque) callconv(.winapi) i32 {
     const b: *openmiles.Bank = @ptrCast(@alignCast(bank orelse return -1));
     const nm = std.mem.span(@as([*:0]const u8, @ptrCast(name orelse return -1)));
     const o: [*]u8 = @ptrCast(out orelse return -1);
     return b.soundAssetFilename(nm, o);
 }
-// MSSDisableThreadLibraryCalls(HMODULE)@4 — a v8 DllMain helper; no-op here.
+// MSSDisableThreadLibraryCalls(HMODULE)@4: a v8 DllMain helper; no-op here.
 pub fn MSSDisableThreadLibraryCalls(hmodule: ?*anyopaque) callconv(.winapi) void {
     _ = hmodule;
 }

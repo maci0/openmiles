@@ -1,32 +1,34 @@
 //! Coverage-guided fuzz targets (std.testing.fuzz) for the parsers that take
-//! the most untrusted bytes per input: the SoundBank event-step decoder
-//! (`event.nextStep`, a hand-written recursive-descent bytecode reader that
-//! copies names into a caller scratch buffer), the XMIDI IFF → SMF converter
-//! (`xmidiToSmf` / `xmidiBareToSmf`), the BANK image loader behind the bank
-//! query API, the WAV container readers that classify a file, and the WAV
-//! cue-point marker API (count / by-index / by-name over a nested
-//! LIST-adtl-labl chunk tree), the Miles 9.x event enqueue, which turns a
-//! parsed event string into sound instances, cached names, persisted presets
-//! and per-label caps, the MP3 image inspector and frame enumerator (ID3v2
-//! skips, the frame-sync search, and the bitrate-derived frame length a
-//! decoder is handed for each frame), the DLS container split
-//! (find / extract / list over a merged .mil image), the plugin loader's
-//! directory-entry name filter, the gate every untrusted name in a game
-//! directory passes before the loader opens it as code, and the ASI
-//! compress / decompress pair, whose decompressor takes an image of unknown
-//! provenance and returns a buffer whose reported length is the only bound on
-//! every read the caller makes from it.
+//! the most untrusted bytes per input:
+//!   * the SoundBank event-step decoder (`event.nextStep`, a hand-written
+//!     recursive-descent bytecode reader that copies names into a caller
+//!     scratch buffer);
+//!   * the XMIDI IFF to SMF converter (`xmidiToSmf` / `xmidiBareToSmf`);
+//!   * the BANK image loader behind the bank query API;
+//!   * the WAV container readers that classify a file, and the WAV cue-point
+//!     marker API (count / by-index / by-name over a nested LIST-adtl-labl
+//!     chunk tree);
+//!   * the Miles 9.x event enqueue, which turns a parsed event string into
+//!     sound instances, cached names, persisted presets and per-label caps;
+//!   * the MP3 image inspector and frame enumerator (ID3v2 skips, the
+//!     frame-sync search, the bitrate-derived frame length handed to the
+//!     decoder per frame);
+//!   * the DLS container split (find / extract / list over a merged .mil);
+//!   * the plugin loader's directory-entry name filter, which every untrusted
+//!     name in a game directory passes before being opened as code;
+//!   * the ASI compress / decompress pair, whose decompressor takes an image of
+//!     unknown provenance and returns a buffer whose reported length is the
+//!     only bound on every caller read.
 //!
-//! fuzz_test.zig drives these with fixed-seed PRNG bytes. These targets add
-//! what a PRNG loop cannot: the input picks the shapes (which ASCII a field may
-//! contain, how the IFF chunks nest, whether a declared chunk size lies), and
-//! each target asserts invariants instead of only "did not crash", so a
-//! correctness bug becomes a failing input rather than a silent one.
+//! fuzz_test.zig drives these with fixed-seed PRNG bytes. Here the input picks
+//! the shapes (a field's ASCII, IFF chunk nesting, whether a declared chunk
+//! size lies), and each target asserts invariants, not just "did not crash",
+//! so a correctness bug becomes a failing input.
 //!
-//! The corpora run as part of `zig build test`; `zig build test --fuzz` (the
-//! build runner's own flag) runs them coverage-guided. Each seed is a
-//! well-formed or near-well-formed image of the shape the parser meets in
-//! real data, so a mutation starts from one instead of from noise.
+//! The corpora run in `zig build test`; `zig build test --fuzz` (the build
+//! runner's flag) runs them coverage-guided. Each seed is a well-formed or
+//! near-well-formed image of the shape real data has, so mutation starts from
+//! one instead of noise.
 
 const std = @import("std");
 const testing = std.testing;
@@ -51,10 +53,8 @@ fn freeLock(p: ?*anyopaque) void {
 
 // --- Target 1: the event-step decoder ---------------------------------------
 
-/// Bytes a Miles event string is built from: step-type digits, hex field
-/// digits, the ';' field separator, the ':' name-list separator, and the
-/// characters names are made of. Keeping the rest out gives the fuzzer the
-/// alphabet the format actually uses.
+/// The Miles event string alphabet: step-type digits, hex field digits, the
+/// ';' field separator, the ':' name-list separator, and name characters.
 const event_byte_weights: []const Weight = &.{
     w('0', '9', 40), // step types, version, hex digits
     w('a', 'z', 20), // names, float digits
@@ -73,11 +73,10 @@ const event_ctx = struct {
     scratch: [512]u8 = undefined,
 };
 
-/// Every string the decoder hands out must be readable for `len` bytes plus a
-/// terminator, and must point either into the caller's scratch (the copy path,
-/// which always NUL-terminates) or into the source text (the un-copied path
-/// taken when the scratch overflows, where the field's own ';' or NUL ends
-/// it). Anything else is a wild pointer a caller would read through.
+/// Every decoded string must be readable for `len` bytes plus a terminator and
+/// point into the caller's scratch (the copy path, always NUL-terminated) or
+/// the source text (the un-copied path on scratch overflow, ended by the
+/// field's own ';' or NUL). Anything else is a wild pointer.
 fn expectReadableString(s: openmiles.event.MSSStringC, text: []const u8, scratch: []const []const u8) !void {
     const p = s.str orelse return;
     const n: usize = @intCast(@max(0, s.len));
@@ -189,16 +188,15 @@ fn fuzzEventStepsOne(ctx: *event_ctx, smith: *std.testing.Smith) anyerror!void {
     ));
     if (n == 0) return;
     const text = ctx.buf[0..n];
-    // A real event string is NUL-terminated, so the malformations that matter
-    // are cuts at an arbitrary point, not stray NULs mid-string. Punch a few
-    // terminators in so the decoder meets truncated fields.
+    // A real event string is NUL-terminated, so the malformation that matters
+    // is a cut at an arbitrary point: punch in terminators to truncate fields.
     const holes: u32 = smith.valueRangeAtMost(u32, 0, 4);
     var h: u32 = 0;
     while (h < holes) : (h += 1) text[smith.index(n)] = 0;
     text[n - 1] = 0;
 
-    // A small scratch makes the copy path overflow, which is the branch that
-    // hands source pointers back instead of copies.
+    // A small scratch overflows the copy path, which then hands back source
+    // pointers instead of copies.
     const scratch_len: usize = @intCast(smith.valueRangeAtMost(u32, 0, ctx.scratch.len));
     const sc = ctx.scratch[0..scratch_len];
 
@@ -209,11 +207,11 @@ fn fuzzEventStepsOne(ctx: *event_ctx, smith: *std.testing.Smith) anyerror!void {
         var step: openmiles.event.EVENT_STEP_INFO = .{};
         const next = openmiles.event.nextStep(p, &step, sc) orelse break;
         const cur = @intFromPtr(next);
-        // Every step consumes its type byte and separator, so a cursor that
-        // does not move is a walk that can never terminate.
+        // Every step consumes its type byte and separator; a cursor that does
+        // not move never terminates.
         try testing.expect(cur > @intFromPtr(p));
-        // The caller dereferences the returned cursor until it finds the
-        // terminator, so the cursor may never point past it.
+        // The caller dereferences the cursor until the terminator, so it may
+        // never point past it.
         try testing.expect(cur <= terminator);
         try expectReadableStepStrings(step, text, &.{sc});
         p = next;
@@ -227,14 +225,14 @@ const event_corpus = [_][]const u8{
     // A cache_sounds step: the ':'-separated name list is the field whose
     // pointer array is carved out of the scratch.
     "5;MUS.MLB;snd1:snd2:snd3;0;0;",
-    // A version header in front of a ramp step: the header re-enters the
-    // decoder, so the cursor moves across two steps for one call.
+    // A version header before a ramp step: the header re-enters the decoder,
+    // so one call moves the cursor across two steps.
     "9;4;:name;labels;target;1.500000;1;1;2;",
     // A trailing-colon name list, which reserves one slot more than it writes.
     "6;;lib.a:;0;0;",
     "7;limname;1,2,3;",
-    // Truncations: every prefix of a well-formed step is the shape a
-    // half-written bank record has on disk.
+    // Truncations: a half-written bank record on disk is a prefix of a
+    // well-formed step.
     "1;FILE.SND;FILE.SND",
     "5;MUS.MLB;snd1:",
     "9;4",
@@ -247,7 +245,7 @@ test "fuzz: event step decoder" {
     try std.testing.fuzz(&ctx, fuzzEventStepsOne, .{ .corpus = &event_corpus });
 }
 
-// --- Target 2: the XMIDI → SMF converter ------------------------------------
+// --- Target 2: the XMIDI to SMF converter -----------------------------------
 
 const xmidi_ctx = struct {
     buf: [512]u8 = undefined,
@@ -283,9 +281,9 @@ const evnt_byte_weights: []const Weight = &.{
     w(0xF0, 0xF7, 5), // sysex
 };
 
-/// Lay out one canonical XMIDI image and let the fuzzer pick which of its
-/// chunk sizes to lie about. Returns the whole image plus its bare FORM/XMID
-/// part, which the converter can also be handed on its own.
+/// Lay out one canonical XMIDI image; the fuzzer picks which chunk sizes lie.
+/// Returns the whole image and its bare FORM/XMID part, which the converter
+/// also accepts alone.
 fn buildXmidiImage(ctx: *xmidi_ctx, smith: *std.testing.Smith) struct { image: []u8, bare: []u8 } {
     const evnt_len: usize = @intCast(smith.sliceWeighted(
         &ctx.evnt,
@@ -323,8 +321,8 @@ fn buildXmidiImage(ctx: *xmidi_ctx, smith: *std.testing.Smith) struct { image: [
 
 fn fuzzXmidiOne(ctx: *xmidi_ctx, smith: *std.testing.Smith) anyerror!void {
     const built = buildXmidiImage(ctx, smith);
-    // Hand the converter either the wrapped image or the bare FORM/XMID, so
-    // both entry points are driven, and a sequence number past the end.
+    // Drive both entry points (wrapped image or bare FORM/XMID), and a
+    // sequence number past the end.
     const from = if (smith.boolWeighted(1, 1)) built.image else built.bare;
     const seq = smith.index(3);
 
@@ -343,13 +341,13 @@ fn fuzzXmidiOne(ctx: *xmidi_ctx, smith: *std.testing.Smith) anyerror!void {
         else => {},
     }
 
-    // The time-signature reader is the other consumer of a converted file; it
-    // must return a usable value for any track the converter emitted.
+    // The time-signature reader, the other consumer of a converted file, must
+    // return a usable value for any emitted track.
     if (openmiles.parseSmfBeatsPerMeasure(smf) <= 0) return error.BadTimeSignature;
 
-    // The container walkers parse the same bytes with a length-aware parser, so
-    // cross-check their answers: every slice they report must lie in the image,
-    // and an XDIR image must measure as the extent its outer size declared.
+    // Cross-check the length-aware container walkers on the same bytes: every
+    // reported slice lies in the image, and an XDIR image measures as the
+    // extent its outer size declared.
     if (openmiles.dls_container.findXmi(from)) |xmi| {
         try testing.expect(@intFromPtr(xmi.ptr) >= @intFromPtr(from.ptr));
         try testing.expect(@intFromPtr(xmi.ptr) + xmi.len <= @intFromPtr(from.ptr) + from.len);
@@ -362,12 +360,11 @@ fn fuzzXmidiOne(ctx: *xmidi_ctx, smith: *std.testing.Smith) anyerror!void {
     }
 }
 
-/// Every SMF this converter produces must be a complete, self-consistent file:
-/// a 14-byte MThd followed by one MTrk whose declared length is exactly the
-/// rest of the buffer, ending in an end-of-track meta event. A conversion that
-/// drops or miscounts a byte still opens in most players, so these are the
-/// assertions that catch it; the input bound keeps a 4-byte EVNT from being
-/// answered with a gigabyte of track.
+/// Every converted SMF must be complete and self-consistent: a 14-byte MThd,
+/// then one MTrk whose declared length is exactly the rest of the buffer,
+/// ending in an end-of-track meta event. Most players open a file with a
+/// dropped or miscounted byte, so only these assertions catch it; the input
+/// bound keeps a 4-byte EVNT from yielding a gigabyte of track.
 fn expectValidSmf(smf: []const u8, input_len: usize) !void {
     try testing.expect(smf.len >= 22);
     try testing.expect(smf.len <= 22 + 16 * input_len);
@@ -392,8 +389,8 @@ const xmidi_corpus = [_][]const u8{
     xmidi_seed,
     // The same image with a lying outer size and a zero-length CAT.
     "FORM" ++ "\xFF\xFF\xFF\xFF" ++ "XDIR" ++ "CAT " ++ "\x00\x00\x00\x00" ++ "XMID" ++ evnt_seed[0..],
-    // Not XMIDI at all: a RIFF/DLS bank and a plain SMF, which is what the two
-    // halves of a merged .mil file look like.
+    // Not XMIDI: a RIFF/DLS bank and a plain SMF, the two halves of a merged
+    // .mil file.
     "RIFF" ++ "\x10\x00\x00\x00" ++ "DLS " ++ "LIST" ++ "\x04\x00\x00\x00" ++ "INFO",
     "MThd" ++ "\x00\x00\x00\x06" ++ "\x00\x00\x00\x01\x00\x78" ++ "MTrk" ++ "\x00\x00\x00\x04" ++ "\x00\xFF\x2F\x00",
     // Truncated and empty images.
@@ -409,13 +406,12 @@ test "fuzz: XMIDI to SMF conversion" {
 
 // --- Target 3: the SoundBank (BANK) image loader ----------------------------
 //
-// A .mbnk file arrives from the game's data directory, so the header, the four
-// asset tables and every name/data offset in it are untrusted. fuzz_test.zig
-// only proves the loader survives random bytes; this target builds banks whose
-// *shape* is a real one (a header, four tables, a string/data pool) and then
-// lies about individual fields, which is the mutation that reaches the offset
-// arithmetic. Every accessor is then checked against the metadata it claims to
-// have been copied out of.
+// A .mbnk file comes from the game's data directory, so its header, four asset
+// tables and every name/data offset are untrusted. fuzz_test.zig only proves
+// the loader survives random bytes; this target builds banks of real *shape*
+// (header, four tables, string/data pool) and lies about individual fields,
+// the mutation that reaches the offset arithmetic. Every accessor is checked
+// against the metadata it claims to copy from.
 
 const BankAssetKind = openmiles.soundbank.AssetKind;
 const all_asset_kinds = [_]BankAssetKind{ .events, .environments, .presets, .sounds };
@@ -438,10 +434,10 @@ const bank_name_weights: []const Weight = &.{
     w(0, 0, 10), // the terminator itself
 };
 
-/// A u32 the fuzzer may either keep honest or push somewhere the bounds checks
-/// have to reject: inside the image, one past it, at zero (the "no name" and
-/// "no table" sentinel), and at the top of the 32-bit range where the 32-bit
-/// DLL target's `off + n > len` check would wrap.
+/// A u32 the fuzzer keeps honest or pushes where the bounds checks must reject
+/// it: the image end, one past it, zero (the "no name" and "no table"
+/// sentinel), and the top of the 32-bit range, where the 32-bit DLL target's
+/// `off + n > len` check would wrap.
 fn bankOffset(smith: *std.testing.Smith, honest: u32, img_len: usize) u32 {
     return switch (smith.index(6)) {
         0 => honest,
@@ -498,9 +494,8 @@ fn fuzzSoundBankOne(ctx: *bank_ctx, smith: *std.testing.Smith) anyerror!void {
         }
     }
 
-    // The bank name is copied into a fixed 4-byte on-disk field; a name of any
-    // length is legal input, and the filename length is what the sound-record
-    // formatting must account for.
+    // The bank name goes into a fixed 4-byte on-disk field; any length is legal
+    // input, and the sound-record formatting must account for its length.
     const fname_len: usize = smith.index(ctx.fname.len);
     const fname_n: usize = @intCast(smith.sliceWeighted(
         ctx.fname[0..fname_len],
@@ -509,8 +504,8 @@ fn fuzzSoundBankOne(ctx: *bank_ctx, smith: *std.testing.Smith) anyerror!void {
     ));
     const fname = ctx.fname[0..fname_n];
 
-    // meta_size decides how much is copied; a lie here either truncates the
-    // image or claims more than was passed.
+    // meta_size decides how much is copied; a lie truncates the image or
+    // claims more than was passed.
     const honest_meta: u32 = @intCast(img_len);
     const meta_size: u32 = switch (smith.index(5)) {
         0 => honest_meta,
@@ -535,13 +530,13 @@ fn fuzzSoundBankOne(ctx: *bank_ctx, smith: *std.testing.Smith) anyerror!void {
     };
     try testing.expectEqual(before + 1, openmiles.soundbank.loadedCount());
 
-    // The load copied exactly meta_size bytes plus the sentinel that keeps a
-    // C-string consumer of a fixed-width field inside the allocation.
+    // The load copied exactly meta_size bytes plus a sentinel keeping a
+    // C-string reader of a fixed-width field inside the allocation.
     try testing.expectEqual(@as(usize, @intCast(meta_size)) + 1, bank.meta.len);
     try testing.expectEqual(@as(u8, 0), bank.meta[bank.meta.len - 1]);
     try testing.expectEqual(meta_size, @as(u32, @bitCast(bank.metaSize())));
-    // The 4-byte on-disk name field is handed out as a C string, so it must be
-    // terminated within those 4 bytes whatever they contain.
+    // The 4-byte on-disk name field is handed out as a C string, so it must
+    // terminate within those 4 bytes whatever they contain.
     const bank_name = std.mem.span(bank.name());
     try testing.expect(bank_name.len <= 4);
     try testing.expectEqualStrings(bank_name, std.mem.sliceTo(ctx.img[56..][0..4], 0));
@@ -554,20 +549,20 @@ fn fuzzSoundBankOne(ctx: *bank_ctx, smith: *std.testing.Smith) anyerror!void {
             const name_ptr = bank.assetName(kind, i) orelse continue;
             try expectInBank(bank, name_ptr);
             const name = std.mem.span(name_ptr);
-            // The same entry queried twice must answer twice the same way, or a
-            // consumer that re-reads a bank mid-game sees it change underfoot.
+            // A repeated query must answer the same, or a consumer re-reading a
+            // bank mid-game sees it change underfoot.
             try testing.expectEqual(@intFromPtr(name_ptr), @intFromPtr(bank.assetName(kind, i).?));
-            // A name the table reports must be resolvable by that same name,
-            // and the data it hands back must live in the metadata.
+            // A reported name must resolve by that name, to data inside the
+            // metadata.
             if (bank.assetData(kind, name)) |data| {
                 try expectInBank(bank, data);
                 try testing.expectEqual(@intFromPtr(data), @intFromPtr(bank.assetData(kind, name).?));
             }
-            // The sound record is the one accessor that formats into a caller
-            // buffer, so its declared size and its written string must agree.
+            // The sound record is the only accessor formatting into a caller
+            // buffer, so its declared size and written string must agree.
             if (kind == .sounds) try expectSoundRecord(bank, name);
         }
-        // Index past the declared count is out of range whatever the table says.
+        // An index past the declared count is out of range whatever the table says.
         try testing.expect(bank.assetName(kind, cnt) == null);
         try testing.expect(bank.assetName(kind, std.math.maxInt(u32)) == null);
     }
@@ -582,19 +577,17 @@ fn expectInBank(bank: *const openmiles.soundbank.Bank, p: [*]const u8) !void {
     if (addr < lo or addr - lo >= bank.meta.len) return error.PointerOutsideMetadata;
 }
 
-/// `soundAssetInfo` returns the buffer size it needs, and `soundAssetFilename`
-/// returns the record's DataLen. Both format "*" + bank filename + the sound's
-/// own file name into a buffer the C API hands out with no size, so the number
-/// it returns and the string it wrote have to be the same length, and the sound
-/// record it copied out has to be the bytes at that offset. The write is made
-/// into a buffer sized from the number the other entry point reported, which is
-/// the contract a caller programs against: an accessors pair that under-reports
-/// overruns it.
+/// `soundAssetInfo` returns the buffer size it needs, `soundAssetFilename` the
+/// record's DataLen. Both format "*" + bank filename + the sound's file name
+/// into a buffer the C API takes with no size, so the returned number and the
+/// written string must match in length, and the copied sound record must be
+/// the bytes at that offset. Writes go into a buffer sized from the other entry
+/// point's report, the contract callers program against: an under-reporting
+/// pair overruns it.
 fn expectSoundRecord(bank: *const openmiles.soundbank.Bank, name: []const u8) !void {
     var info: [44]u8 = undefined;
     @memset(&info, 0xAA);
-    // Ask for the requirement with no buffer attached, so the size is known
-    // before anything is written through it.
+    // Query the requirement with no buffer, before anything is written.
     const req = bank.soundAssetInfo(name, null, null);
     if (req == 0) {
         var none: [1]u8 = undefined;
@@ -612,10 +605,10 @@ fn expectSoundRecord(bank: *const openmiles.soundbank.Bank, name: []const u8) !v
     try testing.expectEqual(@as(usize, @intCast(req)) - 1, written.len);
     try testing.expectEqual(@as(u8, '*'), written[0]);
 
-    // data_off is where assetData resolved the record. Where the record is
-    // long enough, the info copy and the duration must be exactly the bytes at
-    // that offset; where it is truncated, the accessors must report the short
-    // record without reaching past the metadata.
+    // data_off is where assetData resolved the record. A long enough record's
+    // info copy and duration must be exactly the bytes at that offset; for a
+    // truncated one, the accessors report it short without reading past the
+    // metadata.
     const data = bank.assetData(.sounds, name) orelse return;
     const off = @intFromPtr(data) - @intFromPtr(bank.meta.ptr);
     if (bank.meta.len -| off >= 12 + info.len) {
@@ -628,8 +621,8 @@ fn expectSoundRecord(bank: *const openmiles.soundbank.Bank, name: []const u8) !v
         );
     }
 
-    // soundAssetFilename writes the same string through the other entry point,
-    // into the buffer the requirement was measured against.
+    // soundAssetFilename writes the same string into the buffer the
+    // requirement was measured against.
     @memset(out, 0xAA);
     const dlen = bank.soundAssetFilename(name, out.ptr);
     if (dlen == -1) {
@@ -643,9 +636,8 @@ fn expectSoundRecord(bank: *const openmiles.soundbank.Bank, name: []const u8) !v
 }
 
 // A loadable bank: header, one event entry, one sound entry, a 44-byte sound
-// record, and the string pool they point at. Every seed below is a mutation
-// of this one, so a fuzz run starts from an image the accessors actually
-// answer for instead of from a header the loader rejects on the first field.
+// record, and their string pool. Every seed below mutates it, so a run starts
+// from an image the accessors answer for, not one rejected at the first field.
 const seed_meta_size: u32 = 181;
 fn makeBankSeed() [seed_meta_size]u8 {
     var s: [seed_meta_size]u8 = @splat(0);
@@ -653,7 +645,7 @@ fn makeBankSeed() [seed_meta_size]u8 {
     std.mem.writeInt(i32, s[4..8], openmiles.soundbank.BANK_VERSION, .little);
     std.mem.writeInt(i32, s[8..12], @bitCast(seed_meta_size), .little);
     // Events table at the header, sounds table after it; environments and
-    // presets left empty, which is the shape of a bank that ships one library.
+    // presets empty, as in a bank shipping one library.
     std.mem.writeInt(u32, s[20..24], bank_header_size, .little);
     std.mem.writeInt(u32, s[32..36], bank_header_size + bank_entry_size, .little);
     std.mem.writeInt(u32, s[40..44], 1, .little);
@@ -671,16 +663,14 @@ fn makeBankSeed() [seed_meta_size]u8 {
     std.mem.writeInt(i32, s[152..156], 22050, .little); // Rate
     std.mem.writeInt(i32, s[156..160], 4096, .little); // DataLen
     std.mem.writeInt(u32, s[164..168], 1500, .little); // DurationMs
-    // The pool: the sound's file name, the same name in another case, the
-    // event's text.
+    // Pool: the sound's file name, the same name in another case, the event text.
     @memcpy(s[168..173], "kick\x00");
     @memcpy(s[173..178], "KICK\x00");
     @memcpy(s[178..181], "E0\x00");
     return s;
 }
 
-/// The same image with one header field replaced, which is how each malformed
-/// seed below is derived from the loadable one.
+/// The image with one header field replaced; derives each malformed seed below.
 fn withU32(img: [seed_meta_size]u8, at: usize, v: u32) [seed_meta_size]u8 {
     var s = img;
     std.mem.writeInt(u32, s[at..][0..4], v, .little);
@@ -694,9 +684,8 @@ fn withI32(img: [seed_meta_size]u8, at: usize, v: i32) [seed_meta_size]u8 {
 
 const bank_seed_arr = makeBankSeed();
 const bank_seed: []const u8 = &bank_seed_arr;
-// The sound record's DataOffset pushed to the top of the 32-bit range, where
-// the bounds checks have to reject it instead of wrapping into a small
-// in-bounds offset.
+// The sound record's DataOffset at the top of the 32-bit range: the bounds
+// checks must reject it, not wrap into a small in-bounds offset.
 const bank_seed_wrapping: []const u8 = &withU32(bank_seed_arr, 72, std.math.maxInt(u32));
 // A meta_size that stops inside the tables.
 const bank_seed_short_meta: []const u8 = &withI32(bank_seed_arr, 8, 61);
@@ -711,8 +700,7 @@ const bank_corpus = [_][]const u8{
     bank_seed_short_meta,
     bank_seed_overrun,
     bank_seed_unterminated,
-    // Not a bank at all: a RIFF image and a plain SMF, which is what a game
-    // ships beside the .mbnk files.
+    // Not a bank: a RIFF image and a plain SMF, as shipped beside .mbnk files.
     "RIFF" ++ "\x10\x00\x00\x00" ++ "DLS " ++ "LIST" ++ "\x04\x00\x00\x00" ++ "INFO",
     "MThd" ++ "\x00\x00\x00\x06" ++ "\x00\x00\x00\x01\x00\x78" ++ "MTrk" ++ "\x00\x00\x00\x04" ++ "\x00\xFF\x2F\x00",
     "",
@@ -725,22 +713,19 @@ test "fuzz: SoundBank image loader and asset queries" {
 
 // --- Target 4: the WAV container readers and file classification ------------
 //
-// `wavInfoBounded` walks attacker-declared chunk sizes and hands its caller a
-// data pointer and a length that every downstream consumer (a decode, a copy, a
-// sample count) then trusts, and `detectFileType` runs the same bytes through a
-// second, independent classification. This target writes a well-formed IMA ADPCM
-// WAV, reads it back with both, then corrupts it and reads it back again, so
-// the two parsers are cross-checked against each other and against the bytes
-// actually present.
+// `wavInfoBounded` walks attacker-declared chunk sizes and returns a data
+// pointer and length every downstream consumer (decode, copy, sample count)
+// trusts; `detectFileType` classifies the same bytes independently. This target
+// writes a well-formed IMA ADPCM WAV, reads it back with both, corrupts it and
+// reads again, cross-checking the parsers against each other and the bytes.
 
 const wav_ctx = struct {
     adpcm: [512]u8 = undefined,
     wav: [1024]u8 = undefined,
 };
 
-/// Bytes a WAV file is built from: the chunk ids and RIFF magic the readers
-/// look for, plus the noise a truncated or mislabelled file carries between
-/// them.
+/// WAV bytes: the chunk ids and RIFF magic the readers look for, plus the
+/// noise a truncated or mislabelled file carries between them.
 const wav_byte_weights: []const Weight = &.{
     w('R', 'W', 5), // "RIFF" / "WAVE"
     w('A', 'E', 5),
@@ -752,16 +737,16 @@ const wav_byte_weights: []const Weight = &.{
 };
 
 fn fuzzWavOne(ctx: *wav_ctx, smith: *std.testing.Smith) anyerror!void {
-    // A block-aligned ADPCM payload: wrapAdpcmInWav copies these bytes through
-    // untouched, so they are the untrusted half of the round trip.
+    // ADPCM payload: wrapAdpcmInWav copies it untouched, so it is the
+    // untrusted half of the round trip.
     const adpcm_len: usize = smith.sliceWeighted(
         &ctx.adpcm,
         &.{.{ .min = 1, .max = ctx.adpcm.len, .weight = 1 }},
         wav_byte_weights,
     );
     const adpcm = ctx.adpcm[0..adpcm_len];
-    // block_size must be above 4*channels or the encoder rejects it; the
-    // rejection itself is part of the contract, so both outcomes are exercised.
+    // The encoder rejects block_size <= 4*channels; the rejection is part of
+    // the contract, so both outcomes run.
     const channels: u16 = if (smith.boolWeighted(1, 1)) 1 else 2;
     const block_size: u32 = switch (smith.index(5)) {
         0 => if (channels == 1) 256 else 512,
@@ -786,9 +771,8 @@ fn fuzzWavOne(ctx: *wav_ctx, smith: *std.testing.Smith) anyerror!void {
     try expectAdpcmRoundTrip(wav, adpcm.len, channels, rate, block_size, total);
     try expectClassification(wav);
 
-    // Corrupt the file the way a bad download or a hostile pack would: flip a
-    // few bytes, then cut it at an arbitrary point. The readers must still
-    // report a data range that lies inside what they were handed.
+    // Corrupt like a bad download or hostile pack: flip a few bytes, then cut
+    // anywhere. The readers must still report a data range inside the input.
     const flips: u32 = smith.valueRangeAtMost(u32, 0, 6);
     var f: u32 = 0;
     while (f < flips) : (f += 1) wav[smith.index(wav.len)] = smith.valueRangeAtMost(u8, 0, 255);
@@ -797,8 +781,8 @@ fn fuzzWavOne(ctx: *wav_ctx, smith: *std.testing.Smith) anyerror!void {
     try expectBoundedInfo(wav.ptr, cut);
     try expectClassification(wav[0..cut]);
 
-    // A buffer the readers never saw anything like: random chunk tags and
-    // sizes, including a declared data length far past the end.
+    // Random chunk tags and sizes, including a declared data length far past
+    // the end.
     const noise_len: usize = 12 + smith.index(600);
     const n: usize = @intCast(smith.sliceWeighted(
         ctx.wav[0..noise_len],
@@ -812,9 +796,8 @@ fn fuzzWavOne(ctx: *wav_ctx, smith: *std.testing.Smith) anyerror!void {
     try expectClassification(noise);
 }
 
-/// Everything the writer put in the header has to come back out of the reader:
-/// the two walk the same chunks independently, so a disagreement is a bug in
-/// whichever one is wrong.
+/// The reader must return everything the writer put in the header; they walk
+/// the chunks independently, so a disagreement is a bug in one of them.
 fn expectAdpcmRoundTrip(
     wav: []const u8,
     adpcm_len: usize,
@@ -839,9 +822,8 @@ fn expectAdpcmRoundTrip(
     try testing.expect(data - lo + @as(usize, info.data_len) <= wav.len);
 }
 
-/// The clamp the reader exists for: a declared data length may never run past
-/// the bytes the caller actually passed, and the pointer it reports must point
-/// inside them.
+/// The reader's clamp: a declared data length never runs past the bytes the
+/// caller passed, and the reported pointer lies inside them.
 fn expectBoundedInfo(raw: [*]const u8, len: usize) !void {
     if (len < 12) return;
     var info: openmiles.AILSOUNDINFO = .{};
@@ -861,8 +843,7 @@ fn expectClassification(img: []const u8) !void {
     var info: openmiles.AILSOUNDINFO = .{};
     const parsed = openmiles.wavInfoBounded(img.ptr, img.len, &info) != 0;
     if (!parsed) {
-        // 1/2/3/15 are the WAV classifications; none may be claimed for an
-        // image the chunk walk rejected.
+        // 1/2/3/15 are the WAV classifications; a rejected image gets none.
         try testing.expect(kind != 1 and kind != 2 and kind != 3 and kind != 15);
         return;
     }
@@ -873,8 +854,8 @@ fn expectClassification(img: []const u8) !void {
         0x77 => try testing.expectEqual(@as(i32, 17), kind), // V12_VOICE
         0x74 => try testing.expectEqual(@as(i32, 18), kind), // V24_VOICE
         0x75 => try testing.expectEqual(@as(i32, 19), kind), // V29_VOICE
-        // Every other format tag is OTHER_WAV, unless it is an MPEG-wrapped
-        // WAV, which falls through to the MPEG scan and reports an audio type.
+        // Other format tags are OTHER_WAV, except MPEG-wrapped WAV, which falls
+        // through to the MPEG scan and reports an audio type.
         else => try testing.expect(kind == 3 or kind == 0 or kind > 19),
     }
 }
@@ -887,8 +868,8 @@ const adpcm_wav_seed = "RIFF" ++ "\x4A\x00\x00\x00" ++ "WAVE" ++
     "data" ++ "\x40\x00\x00\x00" ++ adpcm_seed[0..];
 
 const wav_corpus = [_][]const u8{
-    // A complete IMA ADPCM WAV: the shape the wrapper produces and the reader
-    // has to agree on field for field.
+    // A complete IMA ADPCM WAV, as the wrapper produces it; the reader must
+    // agree field for field.
     adpcm_wav_seed,
     // The same file with a lying RIFF size and a data chunk running past the end.
     adpcm_wav_seed[0..40] ++ "\xFF\xFF\xFF\xFF" ++ adpcm_seed[0..],
@@ -921,22 +902,19 @@ test "fuzz: WAV container round trip and file classification" {
 // AIL_WAV_marker_count / _by_index / _by_name take a bare `wav_image` pointer
 // with no length and resolve a marker by walking a 'cue ' chunk of fixed-size
 // records and a LIST/adtl chunk holding one 'labl' chunk per cue id. Four
-// file-supplied lengths feed the one pointer they hand back: the RIFF size, the
-// chunk sizes, the cue count, and the labl body that has to contain a NUL
-// before the label is readable. Nothing in the fuzz suite reached this API
-// before (the PRNG suite only ever passes a null image), so this target builds
-// the chunk tree, lets the fuzzer lie about each declared size, and checks the
-// three entry points against each other rather than only for the absence of a
-// crash.
+// file-supplied lengths feed the returned pointer: the RIFF size, the chunk
+// sizes, the cue count, and the labl body, which must contain a NUL for the
+// label to be readable. The PRNG suite only passes a null image, so this
+// target builds the chunk tree, lets the fuzzer lie about each declared size,
+// and checks the three entry points against each other, not just for crashes.
 
 const marker_ctx = struct {
     img: [1536]u8 = undefined,
     labels: [4][24]u8 = undefined,
 };
 
-/// Marker names are built from this alphabet, and the "no such marker" probe
-/// below uses a byte outside it, so a name the harness invents can never be
-/// confused with one the image carries.
+/// The marker name alphabet. The "no such marker" probe below uses a byte
+/// outside it, so it never matches a name the image carries.
 const marker_name_weights: []const Weight = &.{
     w('a', 'z', 40),
     w('0', '9', 10),
@@ -946,8 +924,8 @@ const marker_name_weights: []const Weight = &.{
 
 const no_such_marker = "~no-such-marker~";
 
-/// Cursor over the image being built, so a chunk is written as "id, declared
-/// size, body" in one place and the honest size is never recomputed by hand.
+/// Cursor over the image being built: writes a chunk as "id, declared size,
+/// body" in one place, so the honest size is never recomputed by hand.
 const ChunkWriter = struct {
     buf: []u8,
     at: usize = 0,
@@ -962,9 +940,9 @@ const ChunkWriter = struct {
         self.body_len = body_len;
     }
 
-    /// Close the chunk: word-align the body, pad an odd one, leave the cursor
-    /// one past the chunk. The pad byte is what an off-by-one reads a tag out
-    /// of, so it is written rather than left undefined.
+    /// Close the chunk: pad an odd body to a word, leave the cursor one past
+    /// the chunk. An off-by-one reads a tag out of the pad byte, so it is
+    /// written, not left undefined.
     fn end(self: *ChunkWriter) void {
         if (self.body_len & 1 != 0) self.buf[self.body_at + self.body_len] = 0;
         self.at = self.body_at + self.body_len + (self.body_len & 1);
@@ -976,18 +954,17 @@ const ChunkWriter = struct {
     }
 };
 
-/// Lay out one RIFF/WAVE image carrying a 'cue ' chunk and a LIST/adtl chunk of
-/// 'labl' chunks. The fuzzer decides how many of each there are, which cue ids
-/// are used, whether a label is NUL-terminated, and which of the four declared
-/// sizes lie.
+/// Lay out one RIFF/WAVE image with a 'cue ' chunk and a LIST/adtl chunk of
+/// 'labl' chunks. The fuzzer picks the counts, the cue ids, whether a label is
+/// NUL-terminated, and which of the four declared sizes lie.
 fn buildMarkerImage(ctx: *marker_ctx, smith: *std.testing.Smith, labels_terminated: bool) []u8 {
     @memset(&ctx.img, 0);
     @memcpy(ctx.img[0..4], "RIFF");
     @memcpy(ctx.img[8..12], "WAVE");
     var cw: ChunkWriter = .{ .buf = ctx.img[0..], .at = 12 };
 
-    // A minimal PCM fmt chunk, so the image is a WAV a tagger would produce
-    // rather than a container that happens to carry a cue list.
+    // A minimal PCM fmt chunk, so the image is a WAV a tagger would produce,
+    // not just a container carrying a cue list.
     cw.begin("fmt ", 16, 16);
     cw.put32(1); // PCM
     cw.put32(1); // mono
@@ -999,9 +976,9 @@ fn buildMarkerImage(ctx: *marker_ctx, smith: *std.testing.Smith, labels_terminat
 
     const cue_count: usize = smith.index(4);
     cw.begin("cue ", 4 + cue_count * 24, declaredSize(smith, 4 + cue_count * 24));
-    // The count is the field the record loop trusts, so it gets its own lie:
-    // more records than the chunk holds, fewer than it does, or a value large
-    // enough to wrap the record offset on the 32-bit target.
+    // The record loop trusts the count, so it gets its own lie: more records
+    // than the chunk holds, fewer, or enough to wrap the record offset on the
+    // 32-bit target.
     const declared_cue: u32 = switch (smith.index(5)) {
         0 => @intCast(cue_count),
         1 => 0,
@@ -1023,9 +1000,9 @@ fn buildMarkerImage(ctx: *marker_ctx, smith: *std.testing.Smith, labels_terminat
     cw.end();
 
     // LIST <size> "adtl" { "labl" <size> <cue id> <name> ... }
-    // The label lengths come first so the LIST size can be the honest total of
-    // the chunks that follow, padding included: a LIST that stops one byte
-    // short of its own last label is the off-by-one the walk must not have.
+    // Label lengths come first so the LIST size can be the honest total of the
+    // following chunks, padding included: the walk must not stop one byte
+    // short of the LIST's last label.
     const labl_count: usize = smith.index(4);
     var name_lens: [4]usize = undefined;
     var labl_total: usize = 4; // "adtl"
@@ -1040,9 +1017,8 @@ fn buildMarkerImage(ctx: *marker_ctx, smith: *std.testing.Smith, labels_terminat
     var labl_ids: [4]u32 = undefined;
     for (0..labl_count) |i| {
         const n = name_lens[i];
-        // Half the time the label is a cue id already in the list (a lookup
-        // resolves), half the time one that is not, or a repeat of an earlier
-        // label (the first match has to win).
+        // The label's cue id is one in the list (a lookup resolves), one not
+        // in it, or a repeat of an earlier label (the first match must win).
         labl_ids[i] = switch (smith.index(4)) {
             0 => @intCast(smith.index(8)),
             1 => if (cue_count == 0) 0 else cue_ids[smith.index(cue_count)],
@@ -1065,8 +1041,8 @@ fn buildMarkerImage(ctx: *marker_ctx, smith: *std.testing.Smith, labels_terminat
     }
     cw.end();
 
-    // A data chunk after the marker chunks: a real file has one, and it is
-    // what the walk reaches when a declared size is short.
+    // A data chunk after the marker chunks, as in a real file; the walk
+    // reaches it when a declared size is short.
     const data_len: usize = smith.index(64);
     cw.begin("data", data_len, declaredSize(smith, data_len));
     for (0..data_len) |i| ctx.img[cw.at + i] = @truncate(smith.index(256));
@@ -1074,10 +1050,9 @@ fn buildMarkerImage(ctx: *marker_ctx, smith: *std.testing.Smith, labels_terminat
     cw.end();
 
     const len = cw.at;
-    // The top-level RIFF size stays honest: the marker API is handed a whole
-    // image and reads exactly riff_size + 8 bytes, so a lying value there is a
-    // truncated file the length-less signature cannot detect, not a parser
-    // bug. The lie belongs in the nested chunk sizes above.
+    // The RIFF size stays honest: the marker API reads exactly riff_size + 8
+    // bytes, so a lie there is a truncated file the length-less signature
+    // cannot detect, not a parser bug. The nested chunk sizes carry the lies.
     std.mem.writeInt(u32, ctx.img[4..8], @intCast(len - 8), .little);
     return ctx.img[0..len];
 }
@@ -1088,29 +1063,27 @@ fn fuzzWavMarkersOne(ctx: *marker_ctx, smith: *std.testing.Smith) anyerror!void 
     defer testing.allocator.free(exact);
     try expectMarkers(exact);
 
-    // The same image with a handful of bytes flipped: the chunk ids, the cue
-    // ids and the label bodies are the fields a truncated or rewritten download
-    // leaves behind, and a reader that trusts a stale offset has to reject them.
+    // A few bytes flipped: chunk ids, cue ids and label bodies are what a
+    // truncated or rewritten download leaves behind, and a reader trusting a
+    // stale offset must reject them.
     const flips: u32 = smith.valueRangeAtMost(u32, 0, 5);
     var f: u32 = 0;
     while (f < flips) : (f += 1) exact[smith.index(exact.len)] = smith.valueRangeAtMost(u8, 0, 255);
     try expectMarkers(exact);
 
-    // Labels with no NUL anywhere in their chunk: cueLabel requires the
-    // terminator, so the lookup has to miss rather than hand out a string that
-    // runs into the following chunk.
+    // Labels with no NUL in their chunk: cueLabel requires the terminator, so
+    // the lookup must miss, not hand out a string running into the next chunk.
     const unterminated = buildMarkerImage(ctx, smith, false);
     const exact_unterminated = try testing.allocator.dupe(u8, unterminated);
     defer testing.allocator.free(exact_unterminated);
     try expectMarkers(exact_unterminated);
 }
 
-/// The three marker entry points are one contract seen from three sides: the
-/// count is what the 'cue ' chunk holds, every index below it answers, every
-/// name the index form hands out points inside the image and is NUL-terminated
-/// there, and the by-name form answers the offset of the first cue carrying
-/// that name. A disagreement between any two is a bug in whichever one is
-/// wrong.
+/// The three marker entry points share one contract: the count is what the
+/// 'cue ' chunk holds, every index below it answers, every name the index form
+/// returns points inside the image and is NUL-terminated there, and by-name
+/// answers the offset of the first cue with that name. Any disagreement is a
+/// bug in one of them.
 fn expectMarkers(img: []const u8) !void {
     if (img.len < 12) return;
     const lo = @intFromPtr(img.ptr);
@@ -1123,8 +1096,8 @@ fn expectMarkers(img: []const u8) !void {
         try testing.expectEqual(@as(i32, -1), api_v8.AIL_WAV_marker_by_index(raw, 0, null));
         return;
     }
-    // At, past, and far past the declared count, and a negative index: out of
-    // range whatever the file claims.
+    // At and far past the declared count, and a negative index: out of range
+    // whatever the file claims.
     try testing.expectEqual(@as(i32, -1), api_v8.AIL_WAV_marker_by_index(raw, count, null));
     try testing.expectEqual(@as(i32, -1), api_v8.AIL_WAV_marker_by_index(raw, std.math.maxInt(i32), null));
     try testing.expectEqual(@as(i32, -1), api_v8.AIL_WAV_marker_by_index(raw, -1, null));
@@ -1137,8 +1110,8 @@ fn expectMarkers(img: []const u8) !void {
     while (i < limit) : (i += 1) {
         var name: ?[*:0]const u8 = null;
         const off = api_v8.AIL_WAV_marker_by_index(raw, i, &name);
-        // The count is capped by the records the cue chunk carries, so an
-        // index below it that does not answer is a bug, not a short image.
+        // The count is capped by the cue chunk's records, so an index below it
+        // that does not answer is a bug, not a short image.
         if (off < 0) return error.MarkerBelowCountMissing;
         offs[@intCast(i)] = off;
         labels[@intCast(i)] = name;
@@ -1152,9 +1125,8 @@ fn expectMarkers(img: []const u8) !void {
 
     for (0..answered) |idx| {
         const p = labels[idx] orelse continue;
-        // by-name answers the first cue carrying this name, which is this
-        // marker's offset or an earlier one's, so compare against the first
-        // index whose label matches rather than against this index alone.
+        // by-name answers the first cue with this name, possibly an earlier
+        // marker, so compare against the first index whose label matches.
         const want = blk: {
             for (0..idx + 1) |j| {
                 const q = labels[j] orelse continue;
@@ -1167,18 +1139,17 @@ fn expectMarkers(img: []const u8) !void {
     // A name the image cannot carry, and no name at all, resolve to nothing.
     try testing.expectEqual(@as(i32, -1), api_v8.AIL_WAV_marker_by_name(raw, no_such_marker));
     try testing.expectEqual(@as(i32, -1), api_v8.AIL_WAV_marker_by_name(raw, null));
-    // The name out-parameter of the index form is a request for a pointer, not
-    // for a string: an index that resolves with no label must leave it null
-    // rather than hand back an uninitialized pointer.
+    // The index form's name out-parameter receives a pointer: an index that
+    // resolves with no label must set it null, not an uninitialized pointer.
     var unset: ?[*:0]const u8 = @ptrCast(&no_such_marker);
     if (api_v8.AIL_WAV_marker_by_index(raw, 0, &unset) >= 0) {
         if (unset) |p| try testing.expect(@intFromPtr(p) >= lo and @intFromPtr(p) < hi);
     }
 }
 
-/// One tagged WAV with two cue points and the adtl list that names them, built
-/// at comptime so the malformed seeds below can replace a field by offset
-/// instead of being cut out of a string literal at a guessed index.
+/// One tagged WAV with two cue points and the adtl list naming them, built at
+/// comptime so the malformed seeds below replace a field by recorded offset,
+/// not a guessed index into a string literal.
 const marker_seed_bytes: usize = 192;
 const marker_seed_layout = blk: {
     const Seed = struct { bytes: [marker_seed_bytes]u8, len: usize, cue_count: usize, list_type: usize, labl1_body: usize, labl1_size: usize, labl2_size: usize, data_size: usize };
@@ -1242,9 +1213,9 @@ const marker_seed_layout = blk: {
 const marker_seed_arr = marker_seed_layout.bytes;
 const marker_seed: []const u8 = marker_seed_arr[0..marker_seed_layout.len];
 
-/// The same image with one field replaced, which is how each malformed seed
-/// below is derived from the loadable one. The image is returned by value, so
-/// a caller's `&` at comptime names a constant with static storage.
+/// The image with one field replaced; derives each malformed seed below.
+/// Returned by value, so a caller's `&` at comptime names a constant with
+/// static storage.
 fn markerWithU32(at: usize, v: u32) [marker_seed_bytes]u8 {
     var s = marker_seed_arr;
     std.mem.writeInt(u32, s[at..][0..4], v, .little);
@@ -1261,16 +1232,15 @@ const marker_corpus = [_][]const u8{
     marker_seed,
     // A cue count larger than the records the chunk holds.
     &markerWithU32(marker_seed_layout.cue_count, 0xFFFF),
-    // A labl body with no NUL in it, and the same chunk with the size field
-    // pushed past the image.
+    // A labl body with no NUL, and the chunk's size pushed past the image.
     &markerWithBytes(marker_seed_layout.labl1_body, "mark!"),
     &markerWithU32(marker_seed_layout.labl1_size, std.math.maxInt(u32)),
     &markerWithU32(marker_seed_layout.labl2_size, 0),
     // A LIST that is not an adtl list, and a data chunk running past the end.
     &markerWithBytes(marker_seed_layout.list_type, "INFO"),
     &markerWithU32(marker_seed_layout.data_size, std.math.maxInt(u32)),
-    // The RIFF/DLS, RIFF/RMID and RIFF/XMID shapes a bank ships beside a WAV:
-    // the chunk walk has to pass them without finding a cue list.
+    // RIFF/DLS, RIFF/RMID and RIFF/XMID, shipped beside a WAV: the chunk walk
+    // must pass them without finding a cue list.
     "RIFF" ++ "\x10\x00\x00\x00" ++ "DLS ",
     "RIFF" ++ "\x10\x00\x00\x00" ++ "RMID",
     "RIFF" ++ "\x10\x00\x00\x00" ++ "XMID",
@@ -1287,9 +1257,8 @@ test "fuzz: WAV cue-point marker lookup" {
     try std.testing.fuzz(&ctx, fuzzWavMarkersOne, .{ .corpus = &marker_corpus });
 }
 
-// The corpus and the builder above are only worth anything if a well-formed
-// tagged WAV actually resolves, so the seed image is pinned here: a fuzz target
-// whose shapes never reach the interesting branch would pass on anything.
+// Pins the seed image: a fuzz target whose shapes never reach the resolving
+// branch would pass on anything.
 test "WAV marker API resolves a well-formed tagged WAV" {
     const raw: *const anyopaque = marker_seed.ptr;
     try testing.expectEqual(@as(i32, 2), api_v8.AIL_WAV_marker_count(raw));
@@ -1305,17 +1274,16 @@ test "WAV marker API resolves a well-formed tagged WAV" {
     try testing.expectEqual(@as(i32, 22050), api_v8.AIL_WAV_marker_by_name(raw, "ends"));
     try testing.expectEqual(@as(i32, -1), api_v8.AIL_WAV_marker_by_name(raw, "missing"));
 
-    // The same image with the cue count raised past the records the chunk
-    // holds: the count is capped at what the chunk carries, the two real
-    // records still resolve, and the rest report -1 rather than being read out
-    // of the chunks that follow the cue chunk.
+    // Cue count raised past the chunk's records: the count is capped at what
+    // the chunk carries, the two real records resolve, and the rest report -1
+    // instead of being read from the chunks after it.
     const overrun = markerWithU32(marker_seed_layout.cue_count, 99);
     try testing.expectEqual(@as(i32, 2), api_v8.AIL_WAV_marker_count(overrun[0..].ptr));
     try testing.expectEqual(@as(i32, 22050), api_v8.AIL_WAV_marker_by_index(overrun[0..].ptr, 1, null));
     try testing.expectEqual(@as(i32, -1), api_v8.AIL_WAV_marker_by_index(overrun[0..].ptr, 2, null));
 
-    // A labl body with no NUL: the label is not readable, so the lookup misses
-    // rather than handing out a string that runs into the next chunk.
+    // A labl body with no NUL is unreadable: the lookup misses instead of
+    // handing out a string running into the next chunk.
     const unterminated = markerWithBytes(marker_seed_layout.labl1_body, "mark!");
     var unterminated_name: ?[*:0]const u8 = @ptrCast(&no_such_marker);
     try testing.expectEqual(@as(i32, 0), api_v8.AIL_WAV_marker_by_index(unterminated[0..].ptr, 0, &unterminated_name));
@@ -1325,38 +1293,36 @@ test "WAV marker API resolves a well-formed tagged WAV" {
 
 // --- Target 6: the Miles 9.x event enqueue ----------------------------------
 //
-// An event string reaches the enqueue path from a game's data: a soundbank
-// event resolved by name, or a text handed straight to MilesEnqueueEvent. The
-// decoder itself is Target 1, but enqueue is where a decoded step turns into
-// state the rest of the library owns: one tracked SoundInstance per start_sound
-// (with the names and labels copied onto the global allocator), names added to
-// and removed from the cache set, presets added to the persist set, and the
-// per-label caps evicting instances. fuzz_test.zig fuzzes the caps and the
-// label grammar through MilesStartSoundInstance; this target drives the same
-// state from the parse side, and pairs the two entry points that must agree on
-// it (the decode walk against the instance list, the enumeration against
-// pause/stop, the persist list against the reported PersistCount).
+// An event string reaches enqueue from game data: a soundbank event resolved
+// by name, or text passed straight to MilesEnqueueEvent. The decoder is Target
+// 1; enqueue turns a decoded step into library-owned state: one tracked
+// SoundInstance per start_sound (names and labels copied onto the global
+// allocator), names added to and removed from the cache set, presets added to
+// the persist set, and per-label caps evicting instances. fuzz_test.zig fuzzes
+// the caps and label grammar through MilesStartSoundInstance; this target
+// drives the same state from the parse side and pairs entry points that must
+// agree (decode walk vs instance list, enumeration vs pause/stop, persist list
+// vs reported PersistCount).
 //
-// The choices come from a PRNG seeded by the input rather than from Smith
-// draws: one weighted slice consumes the rest of the seed, so a target that
-// draws many fields would see the stream run dry after the first and run the
-// same minimal event every time. Hashing the whole seed instead of reading a
-// draw from it also keeps two seeds that share a prefix apart.
+// Choices come from a PRNG seeded by the input, not Smith draws: one weighted
+// slice consumes the rest of the seed, so later draws would run dry and repeat
+// the same minimal event. Hashing the whole seed also keeps seeds sharing a
+// prefix apart.
 
 const miles_ctx = struct {
     text: [1025]u8 = undefined,
     name: [25]u8 = undefined,
     other: [33]u8 = undefined,
     labels: [25]u8 = undefined,
-    // The label list of the last start_sound step, kept apart from `labels` so
-    // the query below can be the one a caller would write for this event.
+    // The last start_sound step's label list, apart from `labels` so the query
+    // below is the one a caller would write for this event.
     last_labels: [25]u8 = undefined,
 };
 
 const Range = struct { min: u8, max: u8, weight: u64 };
 
-/// A sound reference, bank name or preset name: what the format allows inside
-/// a field, which is any byte that is not the ';' separator or the NUL.
+/// A sound reference, bank name or preset name: any byte but the ';'
+/// separator or NUL.
 const miles_name_ranges = [_]Range{
     .{ .min = 'a', .max = 'z', .weight = 40 },
     .{ .min = 'A', .max = 'Z', .weight = 20 },
@@ -1392,10 +1358,9 @@ fn randFromRanges(rand: std.Random, comptime ranges: []const Range) u8 {
     unreachable;
 }
 
-/// The step an event is built from, weighted towards the ones the enqueue acts
-/// on: a start_sound step creates an instance, cache/purge and persist steps
-/// move the two sets the counts are read from, and the rest only have to be
-/// walked over.
+/// A step kind, weighted towards those enqueue acts on: start_sound creates an
+/// instance, cache/purge and persist move the two counted sets, the rest are
+/// only walked over.
 fn randStepKind(rand: std.Random) u8 {
     return switch (rand.intRangeAtMost(u8, 0, 19)) {
         0...7 => 0, // start_sound
@@ -1408,8 +1373,8 @@ fn randStepKind(rand: std.Random) u8 {
     };
 }
 
-/// A NUL-terminated field of 0..`buf.len - 1` bytes, empty included (an empty
-/// sound name is a shape the event VM writes for an unset field).
+/// A NUL-terminated field of 0..`buf.len - 1` bytes (the event VM writes an
+/// empty sound name for an unset field).
 fn randMilesField(rand: std.Random, buf: []u8, comptime ranges: []const Range) [:0]const u8 {
     const n = rand.intRangeAtMost(usize, 0, buf.len - 1);
     for (buf[0..n]) |*b| b.* = randFromRanges(rand, ranges);
@@ -1418,8 +1383,8 @@ fn randMilesField(rand: std.Random, buf: []u8, comptime ranges: []const Range) [
 }
 
 /// A ':'-separated cache/purge name list, which the decoder splits into a
-/// pointer array carved out of its scratch. Names are kept short so three of
-/// them still fit the field with room for the separators.
+/// pointer array carved from its scratch. Names are short so three fit the
+/// field with separators.
 fn randMilesNameList(rand: std.Random, buf: []u8) [:0]const u8 {
     var scratch: [8]u8 = undefined;
     var used: usize = 0;
@@ -1438,9 +1403,9 @@ fn randMilesNameList(rand: std.Random, buf: []u8) [:0]const u8 {
     return buf[0..used :0];
 }
 
-/// How many start_sound steps the public step decoder reads out of `text`. The
-/// enqueue path runs the same decoder with the same 512-byte scratch, so this
-/// is the number of instances the event asked for before any cap evicted some.
+/// How many start_sound steps the public step decoder reads from `text`.
+/// Enqueue runs the same decoder with the same 512-byte scratch, so this is
+/// the instance count the event asked for before cap eviction.
 fn countStartSteps(text: []const u8) usize {
     var scratch: [512]u8 align(8) = undefined;
     var p: [*:0]const u8 = @ptrCast(@constCast(text.ptr));
@@ -1455,10 +1420,9 @@ fn countStartSteps(text: []const u8) usize {
     return starts;
 }
 
-/// The event string is handed over as a malloc'd copy and the library is asked
-/// to own it (FREE_EVENT), so the parse and the free are one boundary: a
-/// length that disagrees with the allocation is a heap overflow, and a queue
-/// that still points into the buffer after the free is a use-after-free.
+/// Hands the library a malloc'd copy to own (FREE_EVENT), so parse and free
+/// are one boundary: a length disagreeing with the allocation is a heap
+/// overflow, and a queue still pointing into the freed buffer a use-after-free.
 fn enqueueOwned(text: []const u8, user_buffer_len: i32) u64 {
     const buf: [*]u8 = @ptrCast(std.c.malloc(text.len + 1) orelse return 0);
     @memcpy(buf[0..text.len], text);
@@ -1518,8 +1482,8 @@ fn milesState() api_miles.MILESEVENTSTATE {
 
 fn fuzzMilesEnqueueOne(ctx: *miles_ctx, smith: *std.testing.Smith) anyerror!void {
     // Outside a fuzzing build the whole seed is available; under the fuzzer
-    // `in` is null and the draw below is the fuzzer's, so a mutated input
-    // still reaches every decision below.
+    // `in` is null and the draw is the fuzzer's, so a mutated input still
+    // reaches every decision.
     const seed: u64 = if (smith.in) |bytes|
         std.hash.Wyhash.hash(0, bytes)
     else
@@ -1532,15 +1496,13 @@ fn fuzzMilesEnqueueOne(ctx: *miles_ctx, smith: *std.testing.Smith) anyerror!void
         api_miles.MilesClearEventQueue();
         _ = api_miles.MilesSetSoundLabelLimits(null, "");
     }
-    // Caps first, so an event whose start_sound steps carry a capped label runs
-    // the eviction the label limits drive.
+    // Caps first, so start_sound steps with a capped label run the eviction.
     _ = api_miles.MilesSetSoundLabelLimits(null, randMilesField(rand, &ctx.other, &miles_label_ranges).ptr);
 
-    // The event is built by the shipped constructor, so the fuzzer picks the
-    // field *values* (which names, labels, name lists and cap strings the event
-    // names) while the step layout stays one the encoder really writes. The
-    // layout is Target 1's job; what is unproven here is what the enqueue does
-    // with a step it decodes.
+    // The shipped constructor builds the event: the fuzzer picks field
+    // *values* (names, labels, name lists, cap strings) while the step layout
+    // is one the encoder really writes. Layout is Target 1's job; this tests
+    // what enqueue does with a decoded step.
     const ev = openmiles.event.EventConstruct.create(testing.allocator) orelse return error.NoEvent;
     const steps = rand.intRangeAtMost(usize, 1, 3);
     for (0..steps) |_| {
@@ -1596,8 +1558,8 @@ fn fuzzMilesEnqueueOne(ctx: *miles_ctx, smith: *std.testing.Smith) anyerror!void
         }
     }
 
-    // close() consumes the builder, so this is the one point the event text
-    // exists: everything past it works on a copy the enqueue owns.
+    // close() consumes the builder; everything after works on a copy the
+    // enqueue owns.
     const built = ev.close() orelse return error.NoEvent;
     defer std.c.free(built);
     const nul = std.mem.indexOfScalar(u8, built[0 .. ctx.text.len - 1], 0) orelse return;
@@ -1605,9 +1567,8 @@ fn fuzzMilesEnqueueOne(ctx: *miles_ctx, smith: *std.testing.Smith) anyerror!void
     if (raw.len == 0 or raw.len > ctx.text.len - 1) return;
     @memcpy(ctx.text[0..raw.len], raw);
 
-    // Malformations on top of the constructed text: a cut at an arbitrary point
-    // (the half-written bank record), a NUL inside a field, and a run of raw
-    // bytes over a run of fields.
+    // Malformations: a cut anywhere (a half-written bank record), a NUL inside
+    // a field, and raw bytes over a run of fields.
     var len: usize = raw.len;
     if (rand.intRangeAtMost(u8, 0, 7) == 0) len = rand.intRangeAtMost(usize, 0, raw.len);
     if (len == 0) return;
@@ -1631,21 +1592,19 @@ fn fuzzMilesEnqueueOne(ctx: *miles_ctx, smith: *std.testing.Smith) anyerror!void
     const n = collectInstances(&views);
     try testing.expect(n <= starts);
     for (views[0..n], 0..) |v, j| {
-        // A name is copied out of a field of the event text, so it cannot be
-        // longer than the text it came from: a longer one is a read past the
-        // buffer the library was handed.
+        // A name is copied from a field of the text; a longer one is a read
+        // past the buffer the library was handed.
         try testing.expect(v.sound.len <= text.len);
         try testing.expect(v.instance_id != 0);
         try testing.expect(v.status == 0x1 or v.status == 0x2 or v.status == 0x4);
-        // Two entries carrying one id means the instance array was compacted
-        // into a slot still holding the pointer it moved out of.
+        // Two entries with one id: the array was compacted into a slot still
+        // holding the pointer it moved out of.
         for (views[0..j]) |prev| try testing.expect(prev.instance_id != v.instance_id);
     }
 
-    // The enumeration, the pause and the resume are three public entry points
-    // onto the same label predicate and must report the same set. Half the time
-    // the query is the label list this event's own start step carried, so the
-    // predicate is walked with a list it really has to match.
+    // Enumeration, pause and resume share one label predicate and must report
+    // the same set. Half the time the query is this event's own start-step
+    // label list, so the predicate must really match.
     const last: [*:0]const u8 = @ptrCast(&ctx.last_labels);
     const query: [*:0]const u8 = if (last[0] != 0 and rand.boolean())
         last
@@ -1656,9 +1615,8 @@ fn fuzzMilesEnqueueOne(ctx: *miles_ctx, smith: *std.testing.Smith) anyerror!void
     try testing.expectEqual(matched, api_miles.MilesResumeSoundInstances(query, 0));
     try testing.expectEqual(@as(u64, n), countInstancesMatching(null));
 
-    // The cache and the persist list are sets keyed by name, so enqueuing the
-    // same event twice lands on the same two counts: a run that added an entry
-    // on every enqueue is the leak this catches.
+    // The cache and persist list are sets keyed by name, so a second enqueue
+    // keeps both counts; growth per enqueue is the leak this catches.
     const st_before = milesState();
     const second_qid = enqueueOwned(text, 0);
     try testing.expect(second_qid != first_qid);
@@ -1677,15 +1635,15 @@ fn fuzzMilesEnqueueOne(ctx: *miles_ctx, smith: *std.testing.Smith) anyerror!void
     try testing.expect(st_done.PlayingSoundCount >= 0);
     try testing.expect(st_done.PlayingSoundCount <= @as(i32, @intCast(total)));
 
-    // Stopping everything removes exactly what the enumeration reported, and
-    // an emptied queue enumerates empty.
+    // Stopping all removes exactly what the enumeration reported; an emptied
+    // queue enumerates empty.
     try testing.expectEqual(@as(u64, total), api_miles.MilesStopSoundInstances(null, 0));
     try testing.expectEqual(@as(usize, 0), collectInstances(&views));
 }
 
-// Seeds are the shapes an event takes in real data, in the field order the
-// decoder reads. A seed only has to be long enough to carry a full event: the
-// PRNG inside the target spreads it over every choice.
+// Seeds are real-data event shapes in the decoder's field order. A seed only
+// needs to be long enough to carry a full event: the target's PRNG spreads it
+// over every choice.
 const seed_version = "9;4;";
 const seed_start_music = "1;MUS/FLUTE;0;EVT_MUS;M_START;M_END;music,amb;0;0;0;0000;0000;00;00;;0.000000;0.000000;-127.000000;127.000000;0.000000;0;0;";
 const seed_start_sfx = "1;SFX/KICK;0;EVT_SFX;M_START;M_END;sfx,amb;0;1;0;0000;0000;0a;00;;0.000000;1.000000;-127.000000;127.000000;0.000000;0;0;";
@@ -1704,14 +1662,14 @@ const miles_corpus = [_][]const u8{
     seed_version ++ seed_start_music ++ seed_start_sfx ++ seed_cache ++ seed_purge ++ seed_persist ++ seed_limits,
     // A start step after a comment, with the cache set the counts are read from.
     seed_version ++ "4;level_one_music" ++ seed_start_music ++ seed_cache ++ seed_limits,
-    // A start step, a ramp and an LFO between two start steps, so the walk
-    // passes over the step types the enqueue ignores.
+    // A ramp and an LFO between two start steps: the walk passes step types
+    // enqueue ignores.
     seed_version ++ seed_start_sfx ++ seed_ramp ++ seed_lfo ++ seed_start_music,
     // Globs and multi-byte characters in the names, a trailing-colon name list,
     // and an empty sound name.
     seed_glob ++ seed_utf8 ++ "5;MUS.MLB;snd1:;" ++ "1;;;0;;;;music;0;0;0;0000;0000;00;00;;0.000000;0.000000;-127.000000;127.000000;0.000000;0;0;",
-    // Truncations: every prefix of a well-formed event is the shape a
-    // half-written bank record has on disk.
+    // Truncations: a half-written bank record on disk is a prefix of a
+    // well-formed event.
     (seed_version ++ seed_start_music ++ seed_cache ++ seed_persist)[0..160],
     (seed_version ++ seed_start_music ++ seed_cache)[0..120],
     (seed_version ++ seed_start_music)[0..80],
@@ -1725,9 +1683,8 @@ test "fuzz: Miles event enqueue, instance lifecycle, and cache bookkeeping" {
     try std.testing.fuzz(&ctx, fuzzMilesEnqueueOne, .{ .corpus = &miles_corpus });
 }
 
-// The target above is only worth running if a well-formed event actually
-// reaches the state it asserts on, so the seed shape is pinned here: two
-// start_sound steps, a cached name list, a persist and a cap.
+// Pins that a well-formed event reaches the state the target above asserts
+// on: two start_sound steps, a cached name list, a persist and a cap.
 test "a well-formed Miles event enqueues the instances, cache and preset it names" {
     api_miles.MilesClearEventQueue();
     api_miles.MilesShutdownEventSystem(); // clears the cache and persist sets
@@ -1793,9 +1750,8 @@ test "a well-formed Miles event enqueues the instances, cache and preset it name
     try testing.expectEqual(base.PersistCount + 1, after.PersistCount);
     try testing.expectEqual(after.PersistCount, @as(i32, @intCast(countPersists())));
 
-    // Re-enqueuing the same event adds no cache or preset names: both are sets
-    // keyed by name. The instance list does not grow either, because the two
-    // caps hold it at one instance per label.
+    // Re-enqueuing adds no cache or preset names (sets keyed by name), and the
+    // two caps keep the instance list from growing.
     try testing.expect(enqueueOwned(text, 0) != 0);
     const again = milesState();
     try testing.expectEqual(after.LoadedSoundCount, again.LoadedSoundCount);
@@ -1804,9 +1760,9 @@ test "a well-formed Miles event enqueues the instances, cache and preset it name
     try testing.expectEqual(@as(u64, 2), api_miles.MilesStopSoundInstances(null, 0));
     try testing.expectEqual(@as(usize, 0), collectInstances(&views));
 
-    // A cap of 0 evicts every instance carrying the label before the step that
-    // enforces it adds its own, so one run of the two start steps leaves the
-    // second instance alone.
+    // A cap of 0 evicts every instance with the label before the enforcing
+    // step adds its own, so one run of the two start steps leaves only the
+    // second instance.
     _ = api_miles.MilesSetSoundLabelLimits(null, "music 0");
     try testing.expect(enqueueOwned(text, 0) != 0);
     try testing.expectEqual(@as(u64, 1), countInstancesMatching("music"));
@@ -1817,24 +1773,23 @@ test "a well-formed Miles event enqueues the instances, cache and preset it name
 
 // --- Target 7: the MP3 image inspector and frame enumerator ------------------
 //
-// `mp3.inspect` takes a raw image pointer and an i32 size the caller got from
-// the filesystem, then `mp3.enumerateFrames` walks it: it skips an ID3v2 tag
-// anywhere in the stream, slides a 4-byte window looking for an 11-bit frame
-// sync, and turns each header's bitrate/sample-rate fields into a frame length
-// it then consumes. Every one of those is attacker-declared, and a frame length
-// computed one step wrong desynchronizes every frame after it, so the parser
-// hands the caller lengths and pointers that are internally consistent only if
-// nothing was miscounted. fuzz_test.zig feeds this random bytes and asserts
-// nothing but a step cap; this target builds images out of real Layer III
-// frames, ID3v2 tags and VBR headers, lies about individual header fields, and
-// checks the cursor invariant after every step.
+// `mp3.inspect` takes a raw image pointer and an i32 size from the filesystem;
+// `mp3.enumerateFrames` walks it: skips an ID3v2 tag anywhere in the stream,
+// slides a 4-byte window for an 11-bit frame sync, and turns each header's
+// bitrate/sample-rate fields into a frame length it consumes. All are
+// attacker-declared, and one miscomputed frame length desynchronizes every
+// later frame, so returned lengths and pointers are consistent only if nothing
+// was miscounted. fuzz_test.zig feeds random bytes and asserts only a step
+// cap; this target builds images from real Layer III frames, ID3v2 tags and
+// VBR headers, lies about individual header fields, and checks the cursor
+// invariant after every step.
 
 const mp3_ctx = struct {
     buf: [2048]u8 = undefined,
 };
 
-/// Bytes an MP3 stream is built from: the 0xFF/0xE0 frame syncs, the ASCII of a
-/// Xing/Info/LAME header and an ID3v1 "TAG", the rest arbitrary.
+/// MP3 bytes: the 0xFF/0xE0 frame syncs, the ASCII of a Xing/Info/LAME header
+/// and an ID3v1 "TAG", the rest arbitrary.
 const mp3_byte_weights: []const Weight = &.{
     w(0xFF, 0xFF, 30), // frame sync lead
     w(0xE0, 0xEF, 20), // frame sync follow
@@ -1852,9 +1807,8 @@ const mp3_byte_weights: []const Weight = &.{
 };
 
 /// Write a 4-byte Layer III header. The two fixed bytes are sync + MPEG-1 +
-/// Layer III + no CRC; the other two carry the fields the frame length is
-/// computed from, so a draw of 0xF (bad bitrate) or 3 (reserved sample rate)
-/// is a header the parser must reject without consuming it.
+/// Layer III + no CRC; the other two carry the frame-length fields, so 0xF
+/// (bad bitrate) or 3 (reserved sample rate) must be rejected unconsumed.
 fn putFrameHeader(buf: []u8, at: usize, bitrate_index: u8, sf_index: u8, padding: bool) void {
     buf[at] = 0xFF;
     buf[at + 1] = 0xFB;
@@ -1862,17 +1816,17 @@ fn putFrameHeader(buf: []u8, at: usize, bitrate_index: u8, sf_index: u8, padding
     buf[at + 3] = 0xC0; // stereo
 }
 
-/// The frame length the parser derives from a header, or 0 for a header it
-/// rejects. Written out rather than reused from mp3.zig so the corpus and the
-/// assertions below agree with the SDK rule independently.
+/// The frame length the parser derives from a header, or 0 if rejected.
+/// Written out, not reused from mp3.zig, so the corpus and assertions check
+/// the SDK rule independently.
 fn mpeg1Layer3FrameLen(bitrate: i32, sample_rate: i32, padding: bool) usize {
     if (sample_rate <= 0 or bitrate <= 0) return 0;
     return @intCast(@divTrunc(144 * bitrate, sample_rate) + @as(i32, @intFromBool(padding)));
 }
 
 /// An ID3v2.3/2.4 header with a 28-bit synchsafe body size, optionally with
-/// the v2.4 footer flag. A size that claims more than the image holds is the
-/// case both the initial skip and the mid-stream skip have to survive.
+/// the v2.4 footer flag. Both the initial and mid-stream skip must survive a
+/// size claiming more than the image holds.
 fn putId3v2(buf: []u8, at: usize, body_len: u32, footer: bool) void {
     @memcpy(buf[at..][0..3], "ID3");
     buf[at + 3] = 3; // version
@@ -1886,10 +1840,10 @@ fn putId3v2(buf: []u8, at: usize, body_len: u32, footer: bool) void {
 }
 
 /// Build one stream into `ctx.buf` and return its length: an optional leading
-/// ID3v2 tag, a run of frames (the first optionally carrying a Xing/Info VBR
-/// header), an optional ID3v2 tag between frames, and an optional trailing
-/// ID3v1 tag. Sizes the fuzzer draws are written as declared, so the image
-/// routinely claims more than it holds.
+/// ID3v2 tag, frames (the first optionally carrying a Xing/Info VBR header),
+/// an optional ID3v2 tag between frames, and an optional trailing ID3v1 tag.
+/// Drawn sizes are written as declared, so the image often claims more than
+/// it holds.
 fn buildMp3Image(ctx: *mp3_ctx, smith: *std.testing.Smith) usize {
     var at: usize = 0;
     if (smith.boolWeighted(1, 2)) {
@@ -1912,9 +1866,8 @@ fn buildMp3Image(ctx: *mp3_ctx, smith: *std.testing.Smith) usize {
     var f: usize = 0;
     while (f < frames) : (f += 1) {
         if (at + 8 > ctx.buf.len) break;
-        // Bitrate index 1..14 is a tabulated rate; 0 (free format) and 0xF
-        // (bad) are the two headers a real file carries that the parser has to
-        // refuse rather than turn into a frame length.
+        // Bitrate index 1..14 is tabulated; 0 (free format) and 0xF (bad)
+        // occur in real files and must be refused, not turned into a length.
         const bitrate_index: u8 = switch (smith.index(8)) {
             0 => 0,
             1 => 0x0F,
@@ -1938,14 +1891,14 @@ fn buildMp3Image(ctx: *mp3_ctx, smith: *std.testing.Smith) usize {
         smith.bytesWeighted(ctx.buf[at + 4 ..][0..body], mp3_byte_weights);
         at += 4 + body;
 
-        // A VBR header belongs in the first frame's payload, where the parser
-        // looks for it before it consumes the frame.
+        // A VBR header goes in the first frame's payload, where the parser
+        // looks before consuming the frame.
         if (f == 0 and smith.boolWeighted(1, 2)) {
             const tag: usize = smith.index(16);
             if (at + tag <= ctx.buf.len) {
                 smith.bytesWeighted(ctx.buf[at..][0..tag], mp3_byte_weights);
-                // Written after the fill: the four identifier bytes are the one
-                // part of the tag the parser looks for by name.
+                // Written after the fill: the parser finds the tag by these
+                // four identifier bytes.
                 @memcpy(ctx.buf[at..][0..4], if (smith.boolWeighted(1, 1)) "Xing" else "Info");
             }
         }
@@ -1966,11 +1919,11 @@ fn buildMp3Image(ctx: *mp3_ctx, smith: *std.testing.Smith) usize {
     return at;
 }
 
-/// After every step the cursor and the remaining-byte count must describe the
-/// same window of the image: the enumerator advances `ptr` by one byte for
-/// every byte it takes off `bytes_left`, so the two can only agree if no read
-/// walked off either end. A frame's own numbers must be usable by a caller that
-/// decodes from `byte_offset` for `data_size` bytes.
+/// After every step the cursor and remaining-byte count must describe the same
+/// window: the enumerator advances `ptr` one byte per byte taken off
+/// `bytes_left`, so they agree only if no read walked off either end. A
+/// frame's numbers must be usable to decode `data_size` bytes from
+/// `byte_offset`.
 fn expectCursorState(es: *const openmiles.mp3.MP3_INFO, img: [*]const u8, img_len: usize) !void {
     const ptr = es.ptr orelse return error.NoCursor;
     const start = es.start_MP3_data orelse return error.NoStart;
@@ -2001,14 +1954,14 @@ fn expectFrameState(es: *const openmiles.mp3.MP3_INFO, img: [*]const u8, img_len
     try testing.expect(es.samples_per_frame == 576 or es.samples_per_frame == 1152);
     try testing.expect(es.MPEG1 == 0 or es.MPEG1 == 1);
     try testing.expect(es.MPEG25 == 0 or es.MPEG25 == 1);
-    // The frame runs from the header the byte offset names to the cursor, and
-    // a caller decodes that whole span, so it has to fit in the image.
+    // The frame runs from the header at byte_offset to the cursor; a caller
+    // decodes that span, so it must fit in the image.
     const frame_start = @intFromPtr(start) + @as(usize, @intCast(es.byte_offset));
     try testing.expect(frame_start >= lo);
     try testing.expect(frame_start <= @intFromPtr(es.end_MP3_data.?) + 1);
     try testing.expect(hi - frame_start >= @as(usize, @intCast(es.data_size + es.header_size + es.side_info_size)));
-    // LAME delay/padding are 12-bit fields; anything outside the range is
-    // reported as -1, never as a wrapped value.
+    // LAME delay/padding are 12-bit fields; out of range reports -1, never a
+    // wrapped value.
     try testing.expect(es.enc_delay >= -1 and es.enc_delay <= 4096);
     try testing.expect(es.enc_padding >= -1 and es.enc_padding <= 4096);
 }
@@ -2022,9 +1975,9 @@ fn fuzzMp3One(ctx: *mp3_ctx, smith: *std.testing.Smith) anyerror!void {
     openmiles.mp3.inspect(&es, @ptrCast(img.ptr), @intCast(len));
     try testing.expectEqual(@as(i32, @intCast(len)), es.MP3_image_size);
     try expectCursorState(&es, img.ptr, len);
-    // The reported tag pointer names the tag at the head of the image, and the
-    // audio start is either that tag's end (a tag that fits) or the head of the
-    // image again (one claiming more than the file holds).
+    // The tag pointer names the tag at the image head; audio starts at the
+    // tag's end (a tag that fits) or the image head (one claiming more than
+    // the file holds).
     if (es.ID3v2) |p| {
         try testing.expectEqual(@intFromPtr(img.ptr), @intFromPtr(p));
         try testing.expect(es.ID3v2_size > 0);
@@ -2037,9 +1990,8 @@ fn fuzzMp3One(ctx: *mp3_ctx, smith: *std.testing.Smith) anyerror!void {
         try testing.expect(@intFromPtr(p) + 128 <= @intFromPtr(img.ptr) + len);
     }
 
-    // Walk every frame, checking the cursor after each one and that the walk
-    // makes progress: two successive frames at the same offset would spin a
-    // caller's decode loop forever.
+    // Walk every frame, checking the cursor and progress after each: two
+    // successive frames at one offset would spin a caller's decode loop.
     var prev: usize = 0;
     var frames: usize = 0;
     while (openmiles.mp3.enumerateFrames(&es) != 0) {
@@ -2051,8 +2003,8 @@ fn fuzzMp3One(ctx: *mp3_ctx, smith: *std.testing.Smith) anyerror!void {
         frames += 1;
         if (frames > 100_000) return error.WalkDidNotTerminate;
     }
-    // A walk that stops still has to leave the cursor inside the image with a
-    // non-negative remainder, whatever half-finished header it stopped on.
+    // A stopped walk leaves the cursor inside the image with a non-negative
+    // remainder, whatever half-finished header it stopped on.
     try expectCursorState(&es, img.ptr, len);
 }
 
@@ -2067,8 +2019,8 @@ const mp3_corpus = [_][]const u8{
     mp3_xing_seed,
     // The same stream without the tags, so the first bytes are a frame header.
     mp3_frame_seed[0..] ++ "\x00\x00\x00\x00\x00\x00\x00\x00",
-    // A header whose fields the parser must reject (bad bitrate, reserved
-    // sample rate, free format) in front of a good one.
+    // A header the parser must reject (bad bitrate, reserved sample rate,
+    // free format) before a good one.
     mp3_frame_seed[0..] ++ "\xFF\xFF\xFF\xFF" ++ mp3_frame_seed[0..] ++ "\x00\x00\x00\x00",
     // A tag claiming 256 MiB of body, then a frame.
     "ID3" ++ "\x03\x00\x00" ++ "\x7F\x7F\x7F\x7F" ++ mp3_frame_seed[0..] ++ "\x00\x00",
@@ -2084,14 +2036,13 @@ test "fuzz: MP3 image inspector and frame enumerator" {
 
 // --- Target 8: the DLS container split (find / extract / list) ---------------
 //
-// A merged .mil image is two containers in one buffer: an XMIDI sequence and a
-// RIFF/DLS bank. `AIL_find_DLS` reports where each starts without copying and
-// `AIL_extract_DLS` copies them out for a caller that loads the halves
-// separately, so every pointer and length those exports hand back is a
-// boundary the caller dereferences with no further checks. fuzz_test.zig runs
-// them over random bytes; this target builds the two containers as they nest in
-// a real file, lies about their declared sizes, and checks that what comes back
-// is the same bytes that went in, at a length that fits.
+// A merged .mil image holds an XMIDI sequence and a RIFF/DLS bank in one
+// buffer. `AIL_find_DLS` reports where each starts without copying;
+// `AIL_extract_DLS` copies them out for a caller loading the halves
+// separately. Callers dereference every returned pointer and length unchecked.
+// fuzz_test.zig runs them over random bytes; this target builds both
+// containers as they nest in a real file, lies about their declared sizes, and
+// checks the returned bytes are the input bytes, at a length that fits.
 
 const dls_ctx = struct {
     buf: [2048]u8 = undefined,
@@ -2123,8 +2074,8 @@ fn buildXmiImage(buf: []u8, smith: *std.testing.Smith) usize {
 }
 
 /// Write a RIFF/DLS bank: a LIST/INFO group, an instrument collection, and a
-/// LIST/adtl group carrying a `labl` chunk, which is what the listing reads
-/// the instrument count out of.
+/// LIST/adtl group with a `labl` chunk, from which the listing reads the
+/// instrument count.
 fn buildDlsImage(buf: []u8, at: usize, smith: *std.testing.Smith) usize {
     var p = at;
     @memcpy(buf[p..][0..4], "RIFF");
@@ -2149,9 +2100,8 @@ fn buildDlsImage(buf: []u8, at: usize, smith: *std.testing.Smith) usize {
 }
 
 fn fuzzDlsSplitOne(ctx: *dls_ctx, smith: *std.testing.Smith) anyerror!void {
-    // A merged .mil puts the XMIDI sequence before the DLS bank; a bank
-    // loaded on its own has no sequence in front of it. Both halves are built
-    // either way, so every input reaches the split with a bank in it.
+    // A merged .mil puts the XMIDI sequence before the DLS bank; a standalone
+    // bank has none. Every input reaches the split with a bank in it.
     var at: usize = if (smith.index(2) == 0) buildXmiImage(&ctx.buf, smith) else 0;
     if (at + 64 > ctx.buf.len) return;
     at = buildDlsImage(&ctx.buf, at, smith);
@@ -2163,8 +2113,8 @@ fn fuzzDlsSplitOne(ctx: *dls_ctx, smith: *std.testing.Smith) anyerror!void {
     var dl: u32 = 0;
     const found = api_dls.AIL_find_DLS(@ptrCast(img.ptr), @intCast(img.len), &xo, &xl, &do_, &dl);
 
-    // Every pointer handed back is an interior pointer into this buffer, and
-    // its length has to fit: a caller walks these without a bounds check.
+    // Every returned pointer is interior to this buffer and its length must
+    // fit: a caller walks these without a bounds check.
     const lo = @intFromPtr(img.ptr);
     if (do_) |p| {
         const off = @intFromPtr(p) - lo;
@@ -2176,13 +2126,12 @@ fn fuzzDlsSplitOne(ctx: *dls_ctx, smith: *std.testing.Smith) anyerror!void {
         try testing.expect(off <= img.len);
         try testing.expect(@as(usize, xl) <= img.len - off);
     } else try testing.expectEqual(@as(u32, 0), xl);
-    // The XMI, when reported, ends where the bank begins: the two are the
-    // halves of one buffer, and an overlap would make the second load re-read
-    // the first one's bytes.
+    // A reported XMI ends where the bank begins; an overlap would make the
+    // second load re-read the first one's bytes.
     if (xo != null and do_ != null) try testing.expect(xl == @intFromPtr(do_.?) - lo);
 
-    // extract_DLS copies the same two regions out, so the copy has to be
-    // byte-identical to the region find_DLS reported.
+    // extract_DLS copies the same regions, byte-identical to what find_DLS
+    // reported.
     var exo: ?*anyopaque = null;
     var exl: u32 = 0;
     var edo: ?*anyopaque = null;
@@ -2203,9 +2152,8 @@ fn fuzzDlsSplitOne(ctx: *dls_ctx, smith: *std.testing.Smith) anyerror!void {
     }
     try testing.expectEqual(found == 1, extracted == 1);
 
-    // The listing is a C string a game prints; the terminator has to be inside
-    // the block the caller's free owns, and its length has to be the size the
-    // same call reported.
+    // The listing is a C string a game prints: its terminator lies inside the
+    // block the caller frees, and its length equals the reported size.
     var lst: ?*anyopaque = null;
     var lsz: u32 = 0;
     if (api_dls.AIL_list_DLS(@ptrCast(img.ptr), &lst, &lsz, 0, "fuzz") != 0) {
@@ -2241,16 +2189,15 @@ test "fuzz: DLS container split, extract, and listing" {
 
 // --- Target 9: the plugin directory-entry name filter -----------------------
 //
-// The plugin loader reads a directory, and every name that scan hands it is
-// untrusted: the game directory is where a user, an installer, or an archive
-// unpack drops files, and the name is then joined to a path and loaded as code.
-// `isPluginExtension` and `isSafePluginFilename` are the whole gate, so this
-// target asserts the properties the loader relies on rather than only that the
-// two predicates return without trapping: a name either accepts carries no
-// traversal, no separator, no NTFS stream colon, no stripped trailing dot or
-// space, and no DOS device stem; and both verdicts are unchanged when ASCII
-// case is folded, since the device and extension checks are case-insensitive
-// and a case-sensitive slip there would let "NUL.asi" or "decoder.ASI" past.
+// Every name the plugin loader's directory scan returns is untrusted: users,
+// installers and archive unpacks drop files in the game directory, and the
+// name is joined to a path and loaded as code. `isPluginExtension` and
+// `isSafePluginFilename` are the whole gate, so this target asserts the
+// properties the loader relies on, not just that they return without
+// trapping: an accepted name carries no traversal, separator, NTFS stream
+// colon, stripped trailing dot or space, or DOS device stem; and both verdicts
+// survive ASCII case folding, since the device and extension checks are
+// case-insensitive and a slip there would let "NUL.asi" or "decoder.ASI" past.
 
 const plugin_name_weights: []const Weight = &.{
     w('a', 'z', 24), // stems, and the letters of the device names
@@ -2276,8 +2223,8 @@ fn asciiUpper(s: []const u8, buf: []u8) []const u8 {
     return buf[0..s.len];
 }
 
-/// A DOS device name, spelled the way the resolver reads it: the part of the
-/// name before its first dot, compared without regard to case.
+/// A DOS device name as the resolver reads it: the part before the first dot,
+/// case-insensitive.
 fn namesDosDevice(name: []const u8) bool {
     const stem = name[0 .. std.mem.indexOfScalar(u8, name, '.') orelse name.len];
     const fixed = [_][]const u8{ "con", "prn", "aux", "nul", "clock$" };
@@ -2296,9 +2243,8 @@ fn fuzzPluginNameOne(ctx: *plugin_ctx, smith: *std.testing.Smith) anyerror!void 
         plugin_name_weights,
     ));
     var name = ctx.name[0..n];
-    // Half the time the name carries a real extension, so the accept branch is
-    // the one a game directory actually produces rather than a name the loader
-    // drops on the extension check before it reads the stem.
+    // Often append a real extension, so names reach the stem checks instead
+    // of failing the extension check first.
     if (smith.boolWeighted(1, 2)) {
         const exts = [_][]const u8{ ".asi", ".m3d", ".flt", ".ASI", ".Asi" };
         const ext = exts[smith.index(exts.len)];
@@ -2310,18 +2256,16 @@ fn fuzzPluginNameOne(ctx: *plugin_ctx, smith: *std.testing.Smith) anyerror!void 
 
     const safe = openmiles.isSafePluginFilename(name);
     if (safe) {
-        // Everything the loader opens is a file inside the scanned directory
-        // under the name the scan listed. A name carrying any of these opens
-        // something else.
+        // The loader must open the listed file inside the scanned directory;
+        // a name with any of these opens something else.
         try testing.expect(std.mem.indexOf(u8, name, "..") == null);
         try testing.expect(std.mem.indexOfScalar(u8, name, '/') == null);
         try testing.expect(std.mem.indexOfScalar(u8, name, '\\') == null);
         try testing.expect(std.mem.indexOfScalar(u8, name, ':') == null);
         try testing.expect(name.len == 0 or (name[name.len - 1] != '.' and name[name.len - 1] != ' '));
         try testing.expect(!namesDosDevice(name));
-        // Wrapping the accepted name in a directory component names a
-        // different file, so the filter has to reject the wrapped form too;
-        // a fix that only checked the head of the name would let this through.
+        // Prefixed with a directory component it names a different file, so
+        // the filter must reject that too (a head-only check would not).
         var wrapped: [ctx.name.len + 4]u8 = undefined;
         @memcpy(wrapped[0..4], "sub/");
         @memcpy(wrapped[4..][0..name.len], name);
@@ -2331,9 +2275,8 @@ fn fuzzPluginNameOne(ctx: *plugin_ctx, smith: *std.testing.Smith) anyerror!void 
         try testing.expect(!openmiles.isSafePluginFilename(wrapped[0 .. name.len + 2]));
     }
 
-    // Case folding must not move either verdict: a name the loader opens in a
-    // game directory is opened the same way whatever case the filesystem
-    // hands the entry back in.
+    // Case folding must not change either verdict: the filesystem may return
+    // an entry in any case.
     const upper = asciiUpper(name, &ctx.upper);
     try testing.expectEqual(safe, openmiles.isSafePluginFilename(upper));
     const ext_ok = openmiles.isPluginExtension(name);
@@ -2362,8 +2305,8 @@ const plugin_corpus = [_][]const u8{
     "lpt9.flt",
     "clock$.asi",
     "com0.asi",
-    // Traversal, separators, and a stream: a name an archive or a sync client
-    // can plant, and each of which opens something the scan did not list.
+    // Traversal, separators, and a stream: names an archive or sync client can
+    // plant, each opening something the scan did not list.
     "..\\evil.asi",
     "../evil.asi",
     "sub/evil.asi",
@@ -2372,7 +2315,7 @@ const plugin_corpus = [_][]const u8{
     "decoder.asi.",
     "..",
     ".",
-    // Non-ASCII stems, the case a game directory with a localized path has.
+    // Non-ASCII stems, as in a localized game directory.
     "Aventura \xC3\x89pica.asi",
     "\xE3\x83\x86\xE3\x82\xB9\xE3\x83\x88.m3d",
 };
@@ -2384,12 +2327,10 @@ test "fuzz: plugin directory-entry name filter" {
 
 // --- Target 10: the ASI compress / decompress pair -----------------------------
 
-/// AIL_decompress_ASI takes an image of unknown provenance and hands the caller
-/// a freshly malloc'd buffer through two out-parameters: the length it writes
-/// there is what bounds every later read of that buffer, and nothing in the C
-/// ABI re-checks it. Every other target here is a parser whose output a caller
-/// then trusts; this one produces the length, which is where a hostile header
-/// has the most room to lie.
+/// AIL_decompress_ASI takes an image of unknown provenance and returns a fresh
+/// malloc'd buffer through two out-parameters; the written length bounds every
+/// later read, and nothing in the C ABI re-checks it. Unlike the other targets
+/// this one produces the length, where a hostile header has most room to lie.
 const asi_ctx = struct {
     data: [16 * 1024]u8 = undefined,
     pcm: [4096]u8 = undefined,
@@ -2397,9 +2338,9 @@ const asi_ctx = struct {
     out_size: u32 = 0,
 };
 
-/// Bytes a compressed audio image is made of: the tags a decoder keys on, the
-/// hex ASCII some headers spell their sizes with, and zero / 0xFF for the size
-/// fields a hostile image lies with. The rest of the range carries the payload.
+/// Compressed-image bytes: the tags a decoder keys on, the hex ASCII some
+/// headers spell sizes in, zero / 0xFF for lying size fields, and the rest of
+/// the range for payload.
 const asi_byte_weights: []const Weight = &.{
     w(0, 0, 15),
     w(1, 0x1F, 20),
@@ -2419,9 +2360,9 @@ fn asiOffset(base: [*]const u8, p: *const anyopaque) usize {
     return @intCast(@intFromPtr(p) -% @intFromPtr(base));
 }
 
-/// The header a hostile image carries: a real PCM WAV whose declared sizes no
-/// longer match the bytes behind them. The payload stays decodable, so the
-/// length the decode reports has to come from the bytes, not from the header.
+/// A hostile header: a real PCM WAV whose declared sizes no longer match the
+/// bytes. The payload stays decodable, so the reported length must come from
+/// the bytes, not the header.
 fn asiLyingWavHeader(ctx: *asi_ctx, smith: *std.testing.Smith) void {
     @memcpy(ctx.data[0..4], "RIFF");
     @memcpy(ctx.data[8..12], "WAVE");
@@ -2451,9 +2392,9 @@ fn fuzzAsiOne(ctx: *asi_ctx, smith: *std.testing.Smith) anyerror!void {
         &.{.{ .min = 16, .max = ctx.data.len, .weight = 1 }},
         asi_byte_weights,
     ));
-    // A third of the inputs carry a container tag at offset zero, which is the
-    // only way a decoder is asked to walk a real header; the rest are noise a
-    // decoder has to reject on the first bytes.
+    // A third of inputs get a container tag at offset zero, the only way a
+    // decoder walks a real header; the rest are noise it must reject on the
+    // first bytes.
     if (smith.boolWeighted(1, 3)) {
         const tags = [_][]const u8{ "RIFF", "RIFX", "FORM", "fLaC", "OggS", "ID3\x04\x00\x00\x00\x00\x00\x00" };
         const tag = tags[smith.index(tags.len)];
@@ -2472,8 +2413,8 @@ fn fuzzAsiOne(ctx: *asi_ctx, smith: *std.testing.Smith) anyerror!void {
         null,
     );
     const out = ctx.out orelse {
-        // A call that reports failure owns no buffer: the caller frees through
-        // AIL_mem_free_lock, and one it never received cannot be freed at all.
+        // A failed call returns no buffer: the caller frees through
+        // AIL_mem_free_lock and cannot free one it never received.
         try testing.expectEqual(@as(i32, 0), ok);
         try testing.expectEqual(@as(u32, 0), ctx.out_size);
         return;
@@ -2483,30 +2424,29 @@ fn fuzzAsiOne(ctx: *asi_ctx, smith: *std.testing.Smith) anyerror!void {
     if (ok != 1) return;
 
     const wav: [*]const u8 = @ptrCast(out);
-    // The reported length is the whole contract: every read the caller makes
-    // from here on is bounded by it and by nothing else.
+    // The reported length alone bounds every later caller read.
     try testing.expect(ctx.out_size > 44);
     var info: openmiles.AILSOUNDINFO = .{};
     if (openmiles.wavInfoBounded(wav, ctx.out_size, &info) == 0) return;
-    // The output is the PCM image the export documents: s16, stereo, 44.1 kHz,
-    // whatever the input was.
+    // The output is the documented PCM image (s16, stereo, 44.1 kHz) whatever
+    // the input.
     try testing.expectEqual(@as(i32, 1), info.format);
     try testing.expectEqual(@as(u16, 16), info.bits);
     try testing.expectEqual(@as(u16, 2), info.channels);
     try testing.expectEqual(@as(u32, 44100), info.rate);
-    // The data chunk the header points at has to be inside the buffer the
-    // length describes, and the frame count has to be what those bytes hold.
+    // The data chunk lies inside the buffer the length describes and holds
+    // whole frames.
     const data_off = asiOffset(wav, info.data_ptr.?);
     try testing.expect(data_off + info.data_len <= ctx.out_size);
     try testing.expectEqual(@as(u32, 0), info.data_len % 4);
 }
 
 const asi_corpus = [_][]const u8{
-    // A decodable PCM WAV, the image a game ships as a compressed .asi.
+    // A decodable PCM WAV, as a game ships a compressed .asi.
     "RIFF" ++ "\x44\x00\x00\x00" ++ "WAVE" ++ "fmt " ++ "\x10\x00\x00\x00" ++
         "\x01\x00\x02\x00" ++ "\x44\xAC\x00\x00" ++ "\x10\x44\x01\x00" ++
         "\x04\x00\x10\x00" ++ "data" ++ "\x04\x00\x00\x00" ++ "\x00\x00\x00\x00",
-    // The same image with sizes that do not match the bytes behind them.
+    // The same image with sizes not matching the bytes.
     "RIFF" ++ "\xFF\xFF\xFF\xFF" ++ "WAVE" ++ "fmt " ++ "\x10\x00\x00\x00" ++
         "\x01\x00\x02\x00" ++ "\x44\xAC\x00\x00" ++ "\x10\x44\x01\x00" ++
         "\x04\x00\x10\x00" ++ "data" ++ "\xFF\xFF\xFF\xFF" ++ "\x00\x00\x00\x00",
@@ -2525,14 +2465,13 @@ test "fuzz: ASI image decompression" {
 
 // --- Target 11: the ASI compress / decompress round trip ----------------------
 
-/// AIL_compress_ASI and AIL_decompress_ASI are the two halves of one format, so
-/// what one writes the other must read. The pair is the only place the encoder
-/// (IMA ADPCM blocks it produces itself) meets the decoder (a standard WAV
-/// reader), and it crosses the same trust boundary as target 10: the compressed
-/// image is what a later call is asked to take as untrusted.
+/// AIL_compress_ASI and AIL_decompress_ASI are two halves of one format: what
+/// one writes the other must read. Only here does the encoder (its own IMA
+/// ADPCM blocks) meet the decoder (a standard WAV reader), across target 10's
+/// trust boundary: a later call takes the compressed image as untrusted.
 fn fuzzAsiRoundTripOne(ctx: *asi_ctx, smith: *std.testing.Smith) anyerror!void {
-    // A source length a real caller uses: a few samples, one block, several
-    // blocks, and a frame count that is not a multiple of the block size.
+    // Real caller lengths: a few samples, one block, several blocks, and a
+    // frame count not a multiple of the block size.
     const frames: usize = 1 + smith.index(4096 / 4);
     for (0..frames * 2) |i| {
         ctx.pcm[i] = @truncate(@as(u32, @intCast(i)) * 7919 / (frames * 2));
@@ -2556,28 +2495,26 @@ fn fuzzAsiRoundTripOne(ctx: *asi_ctx, smith: *std.testing.Smith) anyerror!void {
     };
     defer api_memory.AIL_mem_free_lock(compressed);
 
-    // The compressed image is a container a decoder parses like any other, so
-    // the header it carries is held to the same rule: every field it declares
-    // has to sit inside the buffer the length describes.
+    // The compressed image is a container like any other: every declared
+    // field must sit inside the buffer the length describes.
     const img: [*]const u8 = @ptrCast(compressed);
     var cinfo: openmiles.AILSOUNDINFO = .{};
     try testing.expectEqual(@as(i32, 1), openmiles.wavInfoBounded(img, asi_size, &cinfo));
     const c_off = asiOffset(img, cinfo.data_ptr.?);
     try testing.expect(c_off + cinfo.data_len <= asi_size);
-    // IMA ADPCM carries the decoded frame count in the fact chunk; a source of
-    // N frames per channel must declare N, or every consumer of the image sizes
-    // its output from the wrong number.
+    // The fact chunk carries the decoded frame count; N frames per channel
+    // must declare N, or every consumer sizes its output wrong.
     try testing.expectEqual(@as(u32, @intCast(frames)), cinfo.samples);
-    // ADPCM is lossy, so what the round trip has to preserve is the frame count
-    // and the shape of the signal, not the exact samples.
+    // ADPCM is lossy: the round trip preserves the frame count and signal
+    // shape, not exact samples.
     try testing.expect(cinfo.samples >= @as(u32, @intCast(frames)) -| cinfo.block_size);
 
     var wav: ?*anyopaque = null;
     var wav_size: u32 = 0;
     const ok = api_rib.AIL_decompress_ASI(compressed, asi_size, "asi", &wav, &wav_size, null);
     if (ok != 1) {
-        // What the encoder produced, the decoder is expected to read: a failed
-        // round trip is a defect in one of the two halves, not in the input.
+        // The decoder must read what the encoder produced: a failed round
+        // trip is a defect in one half, not the input.
         std.debug.print("round trip failed: compressor produced {d} bytes, decoder returned 0\n", .{asi_size});
         return error.RoundTripFailed;
     }
@@ -2589,8 +2526,8 @@ fn fuzzAsiRoundTripOne(ctx: *asi_ctx, smith: *std.testing.Smith) anyerror!void {
     try testing.expectEqual(@as(i32, 1), dinfo.format);
     try testing.expectEqual(@as(u16, 2), dinfo.channels);
     try testing.expectEqual(@as(u16, 16), dinfo.bits);
-    // The decoded image holds the frames the source had, to within the block
-    // the ADPCM encoder rounds the last one up to.
+    // The decoded image holds the source frames, within the block the ADPCM
+    // encoder rounds the last one up to.
     const d_off = asiOffset(@ptrCast(out), dinfo.data_ptr.?);
     try testing.expect(dinfo.data_len <= wav_size - d_off);
     try testing.expect(dinfo.data_len / 4 >= @as(u32, @intCast(frames)));
@@ -2603,21 +2540,19 @@ test "fuzz: ASI compress/decompress round trip" {
 
 // --- Target 12: the SMF time-signature reader --------------------------------
 //
-// `parseSmfBeatsPerMeasure` walks the first track of a Standard MIDI File to
-// find its first time signature meta event, and the unit it returns is the one
-// every beat and measure counter in the sequencer counts in: a wrong answer
-// puts each bar line and each seek-derived position in the wrong place. The
-// walk is hand-written over bytes the process did not author (a MIDI file off
-// disk), and it has to reason about three variable-length encodings in the
-// wrong order to stay in step: the delta time before every event, the length
-// inside a meta or sysex event, and the running-type-less channel messages
-// whose data length the status byte picks.
+// `parseSmfBeatsPerMeasure` walks a Standard MIDI File's first track to its
+// first time signature meta event; every sequencer beat and measure counter
+// counts in the returned unit, so a wrong answer misplaces each bar line and
+// seek-derived position. The hand-written walk reads untrusted bytes (a MIDI
+// file off disk) and must handle three variable-length encodings to stay in
+// step: the delta time before every event, the length inside a meta or sysex
+// event, and channel messages (no running status) whose data length the
+// status byte picks.
 //
-// fuzz_test.zig only reaches it with a file this project converted itself, so
-// an SMF from anywhere else has never been read by it. This target builds a
-// track out of well-formed events and predicts the answer from the
-// construction, so a misread event length, a VLQ that stops one byte early, or
-// a false meta match on a data byte becomes a failing input rather than a
+// fuzz_test.zig reaches it only with files this project converted itself.
+// This target builds a track from well-formed events and predicts the answer
+// from the construction, so a misread event length, a VLQ stopping one byte
+// early, or a false meta match on a data byte becomes a failing input, not a
 // silent wrong bar line.
 
 /// Largest answer a 0x58 event can produce: the reader scales the notated
@@ -2626,7 +2561,7 @@ const max_beats_per_measure: i32 = 255 * 4;
 
 const smf_max_events = 24;
 
-/// One event the builder wrote, and what the reader has to make of it.
+/// One event the builder wrote, and what the reader must make of it.
 const smf_event = struct {
     /// Offset just past the event in the finished image.
     end: u16,
@@ -2641,11 +2576,10 @@ const smf_ctx = struct {
     events: [smf_max_events]smf_event = undefined,
 };
 
-/// Signatures a file actually carries, with the quarter-note beats each one
-/// names: the notated numerator scaled by the denominator's log2, rounded to
-/// the nearest whole quarter note. 7/8 and 5/8 do not divide into quarters, so
-/// they round, and a `dd` past 8 names a unit below a 64th note that no
-/// signature means, which reads as 4/4.
+/// Real signatures with the quarter-note beats each names: the numerator
+/// scaled by the denominator's log2, rounded to the nearest quarter. 7/8 and
+/// 5/8 round; a `dd` past 8 (a unit below a 64th note, which no signature
+/// means) reads as 4/4.
 const smf_signatures = [_]struct { numerator: u8, dd: u8, beats: i32 }{
     .{ .numerator = 4, .dd = 2, .beats = 4 }, // 4/4
     .{ .numerator = 3, .dd = 2, .beats = 3 }, // 3/4
@@ -2663,9 +2597,8 @@ const smf_signatures = [_]struct { numerator: u8, dd: u8, beats: i32 }{
     .{ .numerator = 4, .dd = 9, .beats = 4 }, // a dd past 8 reads as 4/4
 };
 
-/// What the reader must report for a track the builder wrote: the first time
-/// signature the walk can reach, and 4 when it meets the end of the track,
-/// runs out of bytes, or finds no signature at all.
+/// The expected answer for a built track: the first reachable time signature,
+/// or 4 at end of track, out of bytes, or with no signature.
 fn expectedBeats(events: []const smf_event, trk_end: usize) i32 {
     for (events) |ev| {
         if (ev.end > trk_end) return 4; // cut off: the walk cannot reach it
@@ -2677,10 +2610,9 @@ fn expectedBeats(events: []const smf_event, trk_end: usize) i32 {
 
 fn fuzzSmfTimeSignatureOne(ctx: *smf_ctx, smith: *std.testing.Smith) anyerror!void {
     if (!smith.boolWeighted(1, 3)) {
-        // A quarter of the inputs are raw bytes: no image structure at all, so
-        // the reader's own bounds are what the run checks. Any answer in range
-        // is valid; a trap or a runaway index is not, at the full length or at
-        // any truncation of it.
+        // A quarter of inputs are raw bytes, checking only the reader's own
+        // bounds: any in-range answer is valid; a trap or runaway index is
+        // not, at full length or any truncation.
         const n: usize = @intCast(smith.slice(&ctx.data));
         for (0..@min(n, 96) + 1) |k| {
             const r = openmiles.parseSmfBeatsPerMeasure(ctx.data[0..k]);
@@ -2700,9 +2632,9 @@ fn fuzzSmfTimeSignatureOne(ctx: *smf_ctx, smith: *std.testing.Smith) anyerror!vo
     const n_events = 1 + smith.index(smf_max_events);
     var count: usize = 0;
     while (count < n_events and pos + 8 < ctx.data.len) : (count += 1) {
-        // Every event carries a delta time, and the multi-byte form is the one
-        // a long-running track accumulates: the reader's VLQ loop has to
-        // consume all four bytes or every event after it lands mid-stream.
+        // Every event has a delta time; long tracks use the multi-byte form,
+        // and the VLQ loop must consume all four bytes or every later event
+        // lands mid-stream.
         if (smith.boolWeighted(4, 1)) {
             ctx.data[pos] = 0x81;
             ctx.data[pos + 1] = 0x80;
@@ -2763,10 +2695,9 @@ fn fuzzSmfTimeSignatureOne(ctx: *smf_ctx, smith: *std.testing.Smith) anyerror!vo
     }
     const events = ctx.events[0..count];
 
-    // The declared track length is what bounds the walk, and no real file
-    // guarantees it matches what follows, so the four cases a truncated or
-    // hostile download produces all have to give the same answer the events
-    // actually reach imply.
+    // The declared track length bounds the walk and need not match what
+    // follows; every truncated or hostile case must give the answer implied by
+    // the events actually reached.
     const declared: u32 = switch (smith.index(5)) {
         0 => @intCast(pos - 22), // the truth
         1 => 0, // an interrupted write
@@ -2776,8 +2707,8 @@ fn fuzzSmfTimeSignatureOne(ctx: *smf_ctx, smith: *std.testing.Smith) anyerror!vo
     };
     std.mem.writeInt(u32, ctx.data[18..22], declared, .big);
 
-    // And the file can end before its own track does, on an event boundary, so
-    // the walk runs out of bytes rather than out of events.
+    // The file may also end before its track, on an event boundary, so the
+    // walk runs out of bytes, not events.
     const dropped = if (count == 0) 0 else smith.index(count + 1);
     const len = if (count == 0) 22 else events[count - dropped - 1].end;
     const trk_end = @min(22 + @as(usize, declared), len);
@@ -2787,13 +2718,11 @@ fn fuzzSmfTimeSignatureOne(ctx: *smf_ctx, smith: *std.testing.Smith) anyerror!vo
 const smf_corpus = [_][]const u8{
     // The smallest complete file: a header and one empty track.
     "MThd" ++ "\x00\x00\x00\x06" ++ "\x00\x00\x00\x01\x00\x78" ++ "MTrk" ++ "\x00\x00\x00\x04" ++ "\x00\xFF\x2F\x00",
-    // A 4/4 bar, a note, a text meta the reader has to skip by its length, and
-    // the end of the track.
+    // A 4/4 bar, a note, a text meta to skip by its length, end of track.
     "MThd" ++ "\x00\x00\x00\x06" ++ "\x00\x00\x00\x01\x00\x60" ++ "MTrk" ++ "\x00\x00\x00\x1C" ++
         "\x00\xFF\x58\x04\x04\x02\x18\x08" ++ "\x00\x90\x40\x64" ++ "\x81\x80\x80\x00" ++
         "\x00\xFF\x01\x04test" ++ "\x00\xFF\x2F\x00",
-    // 6/8, whose answer (3) is not its notated numerator, behind a sysex whose
-    // length the reader has to skip.
+    // 6/8, whose answer (3) is not its numerator, behind a sysex to skip.
     "MThd" ++ "\x00\x00\x00\x06" ++ "\x01\x00\x00\x01\x00\x78" ++ "MTrk" ++ "\x00\x00\x00\x14" ++
         "\x00\xF0\x03\x7E\x7E\x7E" ++ "\x00\xFF\x58\x04\x06\x03\x18\x08" ++ "\x00\xFF\x2F\x00",
     // A track that declares more than it holds: the walk stops at the bytes.
@@ -2817,17 +2746,15 @@ test "fuzz: SMF time-signature reader" {
 
 // --- Target 13: the MIDI / XMIDI listing export --------------------------------
 //
-// AIL_list_MIDI takes an image and a size from the C caller, reads the header
-// fields out of it, and hands back a malloc'd C string the caller prints and
-// frees with AIL_mem_free_lock. No other fuzz target hands it an image: the
-// export-adversary test passes a null pointer, so the reading of a header the
-// process did not author, and the allocation handed across the trust boundary,
-// had no coverage. The invariants are the ones a caller relies on: a listing
-// that is refused leaves the out-parameters empty, a listing that is returned
-// is NUL-terminated inside the block the caller's free owns, its length is the
-// size the same call reported, and the three numbers it prints are the bytes
-// the header spells. The last one is a differential: the image's own header
-// says what the text has to say.
+// AIL_list_MIDI takes an image and size from the C caller, reads the header
+// fields, and returns a malloc'd C string the caller prints and frees with
+// AIL_mem_free_lock. No other fuzz target passes it an image (the
+// export-adversary test passes null), so this covers reading an untrusted
+// header and the allocation crossing the trust boundary. Caller invariants: a
+// refusal leaves the out-parameters empty; a returned listing is
+// NUL-terminated inside the block the caller frees, its length equals the
+// reported size, and the three numbers it prints are the header's bytes (a
+// differential against the image's own header).
 
 const list_midi_ctx = struct {
     data: [2048]u8 = undefined,
@@ -2847,13 +2774,13 @@ fn fuzzListMidiOne(ctx: *list_midi_ctx, smith: *std.testing.Smith) anyerror!void
     var lst: ?*anyopaque = null;
     var lsz: u32 = 0;
     const ok = api_midi.AIL_list_MIDI(@ptrCast(img), size, &lst, &lsz, 0);
-    // The caller reads lst and lsz whatever the call returned, so a refusal
-    // that left either set is a listing read from a pointer no one owns.
+    // The caller reads lst and lsz whatever the result, so a refusal leaving
+    // either set means reading from a pointer no one owns.
     if (ok != 1) {
         try testing.expectEqual(@as(?*anyopaque, null), lst);
         try testing.expectEqual(@as(u32, 0), lsz);
-        // Only an MThd or FORM head is recognized, and only once the declared
-        // size covers the four tag bytes the comparison reads.
+        // Only an MThd or FORM head is recognized, and only when the declared
+        // size covers the four tag bytes.
         if (size >= 4) {
             try testing.expect(!std.mem.eql(u8, ctx.data[0..4], "MThd"));
             try testing.expect(!std.mem.eql(u8, ctx.data[0..4], "FORM"));
@@ -2865,8 +2792,8 @@ fn fuzzListMidiOne(ctx: *list_midi_ctx, smith: *std.testing.Smith) anyerror!void
     defer freeLock(out);
     const text = listMidiText(out);
     try testing.expect(lsz > 0);
-    // The terminator has to sit inside the block the caller's free owns, one
-    // byte past the length the call reported.
+    // The terminator sits inside the block the caller frees, one byte past
+    // the reported length.
     try testing.expectEqual(text.len, @as(usize, lsz));
     try testing.expectEqual(@as(u8, 0), @as([*]const u8, @ptrCast(out))[lsz]);
 
@@ -2881,16 +2808,14 @@ fn fuzzListMidiOne(ctx: *list_midi_ctx, smith: *std.testing.Smith) anyerror!void
         const division = std.fmt.bufPrint(&want, "Division: {d} ticks/quarter", .{std.mem.readInt(u16, ctx.data[12..14], .big)}) catch unreachable;
         try testing.expect(std.mem.indexOf(u8, text, division) != null);
     } else {
-        // The XMIDI branch reports the size the caller passed, so a listing of
-        // the same bytes under a different size has to say a different number.
+        // The XMIDI branch reports the size the caller passed.
         const size_line = std.fmt.bufPrint(&want, "Size: {d} bytes", .{size}) catch unreachable;
         try testing.expect(std.mem.indexOf(u8, text, size_line) != null);
         try testing.expect(std.mem.indexOf(u8, text, "XMIDI sequence") != null);
     }
 
-    // The listing is built from the declared size, not from what follows it, so
-    // the same prefix passed on its own has to produce the same text: a
-    // listing that read past the size would differ here.
+    // The listing reads only the declared size, so the prefix passed alone
+    // must produce the same text; reading past the size would differ.
     if (size >= 14 and size < n) {
         @memcpy(ctx.head[0..size], ctx.data[0..size]);
         var lst2: ?*anyopaque = null;
@@ -2905,7 +2830,7 @@ fn fuzzListMidiOne(ctx: *list_midi_ctx, smith: *std.testing.Smith) anyerror!void
 }
 
 const list_midi_corpus = [_][]const u8{
-    // A one-track file, and a format-1 file with the division a sequencer uses.
+    // A one-track file, and a format-1 file with a sequencer's division.
     "MThd" ++ "\x00\x00\x00\x06" ++ "\x00\x00\x00\x01\x00\x60" ++ "MTrk" ++ "\x00\x00\x00\x04" ++ "\x00\xFF\x2F\x00",
     "MThd" ++ "\x00\x00\x00\x06" ++ "\x01\x00\x00\x02\x02\x10" ++ "MTrk" ++ "\x00\x00\x00\x04" ++ "\x00\xFF\x2F\x00",
     // An XMIDI image, whose branch prints the size the caller declared.
@@ -2913,7 +2838,7 @@ const list_midi_corpus = [_][]const u8{
     // Cut inside the header, and cut before it.
     "MThd" ++ "\x00\x00",
     "M",
-    // Tags that are not a MIDI file, and bytes that are nothing at all.
+    // Non-MIDI tags, and nothing at all.
     "RIFF" ++ "\x00\x00\x00\x20" ++ "WAVEfmt ",
     "MThX" ++ "\x00\x00\x00\x06" ++ "\x00\x00\x00\x01\x00\x60",
     "",

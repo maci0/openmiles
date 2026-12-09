@@ -1,11 +1,11 @@
 //! MSS bundled-resource container helpers.
 //!
-//! MSS ships music as XMIDI sequences (IFF: `FORM XDIR` + `CAT  XMID`) optionally
-//! bundled with a DLS instrument bank (RIFF: `RIFF .... DLS `). The merged image
+//! MSS ships music as XMIDI sequences (IFF: `FORM XDIR` + `CAT  XMID`), optionally
+//! bundled with a DLS instrument bank (RIFF: `RIFF .... DLS `); the merged image
 //! is the XMI image directly followed by the DLS image. These helpers locate and
 //! measure each sub-image by signature so `AIL_find_DLS` / `AIL_extract_DLS` /
-//! `AIL_merge_DLS_with_XMI` can split and join them faithfully — no codec needed,
-//! pure container manipulation, matching the original MSS behavior.
+//! `AIL_merge_DLS_with_XMI` split and join them like MSS: pure container work,
+//! no codec.
 
 const std = @import("std");
 const limits = @import("../utils/limits.zig");
@@ -18,9 +18,9 @@ fn align2(n: usize) usize {
 /// Total byte length of the XMIDI (or SMF) image at the start of `data`, or 0 if
 /// `data` does not begin with a recognized music image.
 ///
-/// Standalone XMIDI is two top-level IFF groups: `FORM XDIR { INFO ... }` followed
-/// by `CAT  XMID { FORM XMID ... }`. Both contribute to the image extent. A plain
-/// SMF (`MThd`) is measured by walking its track chunks.
+/// Standalone XMIDI is two top-level IFF groups, both in the extent:
+/// `FORM XDIR { INFO ... }` then `CAT  XMID { FORM XMID ... }`. A plain SMF
+/// (`MThd`) is measured by walking its track chunks.
 pub fn xmiImageSize(data: []const u8) usize {
     if (data.len < 12) return 0;
 
@@ -36,8 +36,8 @@ pub fn xmiImageSize(data: []const u8) usize {
     const form_body = std.mem.readInt(u32, data[4..8], .big);
     var end = @min(align2(8 +| @as(usize, form_body)), data.len);
 
-    // An XDIR group is immediately followed by a `CAT  XMID` group holding the
-    // actual sequences; fold it into the image extent when present.
+    // An XDIR group is followed by a `CAT  XMID` group holding the sequences;
+    // fold it into the extent when present.
     if (end +| 12 <= data.len and
         std.mem.eql(u8, data[end .. end + 4], "CAT ") and
         std.mem.eql(u8, data[end + 8 .. end + 12], "XMID"))
@@ -52,13 +52,11 @@ pub fn xmiImageSize(data: []const u8) usize {
 /// Byte length of a Standard MIDI File by walking its track chunks, or 0 when
 /// the walk does not reach the declared track count.
 ///
-/// A walk that runs out of data, or that meets a chunk that is not `MTrk`,
-/// has not measured the image: it has measured how far a truncated or foreign
-/// file happens to reach. Answering `data.len` there claimed the whole buffer
-/// was music, and findXmi then handed the trailing DLS bank back as part of
-/// the music image, which AIL_merge_DLS_with_XMI then wrote out as one file.
-/// Reporting 0 matches what the sibling pointer walker already answers and
-/// what the module's contract says.
+/// A walk that runs out of data or meets a non-`MTrk` chunk has not measured
+/// the image. Answering `data.len` would claim the whole buffer is music, so
+/// findXmi would return the trailing DLS bank as music and
+/// AIL_merge_DLS_with_XMI would write both as one file. Returns 0, like the
+/// pointer walker.
 fn smfImageSize(data: []const u8) usize {
     if (data.len < 14) return 0;
     const hdr_len = std.mem.readInt(u32, data[4..8], .big);
@@ -76,12 +74,11 @@ fn smfImageSize(data: []const u8) usize {
 }
 
 /// Largest image extent xmiImageSizePtr accepts from header-declared sizes.
-/// This pointer-based API carries no length, so a lying IFF/MThd size field
-/// would otherwise drive reads at offsets up to ~4 GiB past the caller's
-/// buffer (guaranteed SIGSEGV on 64-bit targets; on 32-bit the wrap happens
-/// to stay near the image). The same bound as `limits.max_file_load_bytes`,
-/// taken from it so the two cannot drift: no legitimate caller passes a
-/// larger image, so a larger claim is corruption.
+/// The pointer-based API carries no length, so a lying IFF/MThd size would
+/// drive reads up to ~4 GiB past the caller's buffer (SIGSEGV on 64-bit; on
+/// 32-bit the wrap stays near the image). Taken from
+/// `limits.max_file_load_bytes` so they cannot drift: no legitimate caller
+/// passes a larger image.
 const max_ptr_image_size: usize = @intCast(limits.max_file_load_bytes);
 
 /// Pointer-based XMI/SMF image sizing for callers that lack an explicit length
@@ -96,10 +93,9 @@ pub fn xmiImageSizePtr(raw: [*]const u8) usize {
         var found: u16 = 0;
         while (found < num_tracks) : (found += 1) {
             if (pos +| 8 > max_ptr_image_size) return 0;
-            // Same contract as smfImageSize: a walk that meets a non-MTrk
-            // chunk has not measured the image, so answer 0 rather than the
-            // offset reached so far (which AIL_merge_DLS_with_XMI copies out
-            // as though it were the whole sequence).
+            // As in smfImageSize: a non-MTrk chunk means the image is not
+            // measured, so answer 0, not the offset reached (which
+            // AIL_merge_DLS_with_XMI would copy out as the whole sequence).
             if (!std.mem.eql(u8, raw[pos .. pos + 4], "MTrk")) return 0;
             const trk_len = std.mem.readInt(u32, raw[pos + 4 .. pos + 8][0..4], .big);
             pos +|= 8 +| @as(usize, trk_len);
@@ -111,9 +107,9 @@ pub fn xmiImageSizePtr(raw: [*]const u8) usize {
     const form_body = std.mem.readInt(u32, raw[4..8], .big);
     var end = align2(8 +| @as(usize, form_body));
     if (end > max_ptr_image_size) return 0;
-    // Only an XDIR group is guaranteed to be followed by a CAT group; a bare
-    // `FORM XMID` is the whole image, so do not read past it. The 12-byte
-    // look-ahead needs the same bound as the reads above it.
+    // Only an XDIR group is followed by a CAT group; a bare `FORM XMID` is the
+    // whole image, so do not read past it. The 12-byte look-ahead takes the
+    // same bound as the reads above.
     if (end +| 12 <= max_ptr_image_size and
         std.mem.eql(u8, raw[8..12], "XDIR") and
         std.mem.eql(u8, raw[end .. end + 4], "CAT ") and
@@ -131,25 +127,22 @@ pub fn xmiImageSizePtr(raw: [*]const u8) usize {
 pub fn findDls(data: []const u8) ?[]const u8 {
     if (data.len < 12) return null;
     // A merged image puts the bank after the whole XMIDI payload, so this scan
-    // crosses the entire sequence. indexOfPos strides over the image in wide
-    // chunks instead of testing one 4-byte compare per offset; a RIFF chunk
-    // that is not a DLS bank is skipped and the search resumes one byte past
-    // it, so the first hit that carries the DLS magic still wins.
+    // crosses the sequence; indexOfPos strides in wide chunks. A non-DLS RIFF
+    // hit resumes the search one byte past it, so the first hit carrying the
+    // DLS magic wins.
     var i: usize = 0;
     while (std.mem.indexOfPos(u8, data, i, "RIFF")) |hit| {
         if (hit + 12 <= data.len and std.mem.eql(u8, data[hit + 8 .. hit + 12], "DLS ")) {
             const body = std.mem.readInt(u32, data[hit + 4 .. hit + 8][0..4], .little);
-            // The DLS magic sits four bytes into the body, so a chunk that
-            // declares fewer than four bytes of body cannot hold it. Handing
-            // that out would give the caller an image without the magic it was
-            // matched on, and would stop the scan before a real bank behind it.
+            // The DLS magic is four bytes into the body, so a chunk declaring
+            // less body cannot hold it; returning it would hand out an image
+            // without its magic and stop the scan before a real bank.
             if (body < 4) {
                 i = hit + 1;
                 continue;
             }
-            // Saturating, like every other size field walked in this file: a
-            // body of 0xFFFFFFFF wraps to 7 on the 32-bit target and yields a
-            // 7-byte "DLS image" instead of the whole remainder.
+            // Saturating like every size field here: on the 32-bit target a
+            // 0xFFFFFFFF body wraps to a 7-byte "DLS image".
             const total = @min(8 +| @as(usize, body), data.len - hit);
             return data[hit .. hit + total];
         }

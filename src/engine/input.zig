@@ -21,8 +21,8 @@ pub const Input = struct {
     max_buffer_bytes: usize = 44100 * 2, // 1s of 16-bit mono
     mutex: std.Io.Mutex = .init,
     is_initialized: bool = false,
-    // Snapshot of the buffer handed to getInfo(). Lives until the next getInfo()
-    // call so the caller's returned pointer remains valid even while capture continues.
+    // Snapshot handed out by getInfo(), kept until the next getInfo() so the
+    // returned pointer stays valid while capture continues.
     snapshot: std.ArrayListUnmanaged(u8) = .empty,
 
     pub fn init(allocator: std.mem.Allocator) !*Input {
@@ -46,20 +46,16 @@ pub const Input = struct {
             return error.CaptureDeviceInitFailed;
         }
         self.is_initialized = true;
-        // The backend is free to hand back a device that runs at a different
-        // rate than the one requested (WASAPI shared mode adopts the device mix
-        // format, ALSA follows the hardware); ma_device_init writes the rate it
-        // settled on into the device. Everything below, and every AIL_input_info
-        // field derived from it, has to describe the rate the bytes actually
-        // arrive at, or the app resamples by the ratio of the two without ever
-        // being told. Fall back to the request if the backend reported nothing.
+        // The backend may run at a rate other than requested (WASAPI shared
+        // mode adopts the mix format, ALSA follows the hardware); ma_device_init
+        // writes the actual rate into the device. Everything below, and every
+        // AIL_input_info field, must use the actual rate or the app silently
+        // resamples by the ratio. Fall back to the request if none reported.
         self.sample_rate = if (self.device.sampleRate != 0) self.device.sampleRate else config.sampleRate;
         self.max_buffer_bytes = @as(usize, self.sample_rate) * self.channels * (self.bits / 8);
-        // Pre-allocate both buffers so the audio-thread callback never hits the
-        // allocator. getInfo swaps the two, so each one is at some point the
-        // capture target: a buffer that failed to pre-allocate has no capacity
-        // and silently drops every chunk until the process exits. That is a
-        // capture device that can never capture, so fail the open instead.
+        // Pre-allocate both buffers so the audio-thread callback never
+        // allocates. getInfo swaps them, so each becomes the capture target,
+        // and one without capacity drops every chunk forever: fail the open.
         self.buffer.ensureTotalCapacity(self.allocator, self.max_buffer_bytes) catch |err| {
             log("Input.init: capture ring pre-allocation of {d} bytes failed ({any})\n", .{ self.max_buffer_bytes, err });
             ma.ma_device_uninit(&self.device);
@@ -90,9 +86,8 @@ pub const Input = struct {
 
     pub fn start(self: *Input) void {
         if (!self.is_initialized) return;
-        // Only report "recording" if the device actually started; otherwise
-        // getInfo would hand the app an empty buffer while state claimed live
-        // capture.
+        // Report "recording" only if the device started, else getInfo hands
+        // out an empty buffer while state claims live capture.
         if (ma.ma_device_start(&self.device) == ma.MA_SUCCESS) {
             @atomicStore(i32, &self.state, 1, .release);
         } else {
@@ -136,8 +131,8 @@ pub const Input = struct {
                 self.buffer.items.len -= overflow;
             }
         }
-        // Never allocate on the audio thread: a chunk arriving after the
-        // consumer drained the ring past its pre-allocation is dropped.
+        // Never allocate on the audio thread: a chunk that would exceed the
+        // pre-allocation is dropped.
         if (self.buffer.capacity >= self.buffer.items.len + incoming.len) {
             self.buffer.appendSliceAssumeCapacity(incoming);
         }
@@ -145,7 +140,7 @@ pub const Input = struct {
 
     pub fn getInfo(self: *Input) u32 {
         self.mutex.lockUncancelable(io);
-        // Swap buffer and snapshot under the lock — O(1) instead of copying.
+        // Swap buffer and snapshot under the lock: O(1), no copy.
         const tmp = self.snapshot;
         self.snapshot = self.buffer;
         self.buffer = tmp;
@@ -153,14 +148,12 @@ pub const Input = struct {
         self.mutex.unlock(io);
         const bytes_per_frame = self.channels * (self.bits / 8);
         if (bytes_per_frame == 0) return 0;
-        // Divide in usize (floor division: a trailing partial frame counts as
-        // no frame, as in captureCallback's accounting) and saturate the
-        // result, instead of narrowing the byte count to u32 first: a ring
-        // past 4 GiB on the 64-bit target panicked in Debug / wrapped in
-        // ReleaseFast before the division could bring it back in range.
-        // `items.len` is already bounded by `max_buffer_bytes` (see init and
-        // captureCallback), so the saturation is belt-and-braces for a
-        // callback that outran a reconfigured device rate.
+        // Divide in usize (floor: a partial frame counts as none, as in
+        // captureCallback) and saturate, rather than narrow bytes to u32 first
+        // (a 4 GiB+ ring on 64-bit panics in Debug, wraps in ReleaseFast).
+        // `items.len` is already bounded by `max_buffer_bytes` (init,
+        // captureCallback); saturation guards a callback that outran a
+        // reconfigured device rate.
         const frames = self.snapshot.items.len / bytes_per_frame;
         return @intCast(@min(frames, std.math.maxInt(u32)));
     }

@@ -32,23 +32,20 @@ PROG = "check_release_archive.py"
 PACKAGER = ROOT / "scripts" / "package_release.sh"
 SUMS = ROOT / "deps" / "SHA256SUMS"
 
-# One entry of package_release.sh's `entries` array: "archive name:tree path",
-# inside double quotes and indented. A comment line and the array's own
-# delimiters cannot match it, which is what lets the list be read without
-# running the packager or shelling out to a shell.
+# One indented, double-quoted "archive name:tree path" entry of
+# package_release.sh's `entries` array. Comments and the array delimiters
+# cannot match, so the list is read without running the packager or a shell.
 ENTRY_RE = re.compile(r'^\s+"(?P<name>[^":]+):(?P<src>[^"]+)"\s*$', re.MULTILINE)
 
-# A Markdown inline link or image: the target is the first field inside the
-# parentheses. Optional title text and a bare "#anchor" are stripped by the
-# caller, not here.
+# A Markdown inline link or image; the target is the first field inside the
+# parentheses. The caller strips title text and "#anchor".
 LINK_RE = re.compile(r"\]\(([^)]*)\)")
 
 # A SHA256SUMS line is "<hex digest>  <path>"; the path is the second field.
 SUMS_LINE_RE = re.compile(r"^(?P<digest>[0-9a-f]{64})\s+(?P<path>\S.*)$")
 
-# Two entries a shipped file can link that resolve without the archive: a
-# target with a scheme is a URL, and a target that is only an anchor names a
-# heading in the file that carries it.
+# Link targets that resolve without the archive: a URL (has a scheme), or a
+# bare anchor (a heading in the same file).
 EXTERNAL_SCHEMES = ("http://", "https://", "mailto:", "ftp://")
 
 
@@ -65,10 +62,9 @@ def read_sums(text: str) -> list[str]:
 def link_target(raw: str) -> str | None:
     r"""Return the relative path a Markdown link points at, or None.
 
-    None means the target does not name a file in the archive at all: an empty
-    target, a URL, or a bare anchor. A target is "<path>", "<path>#anchor",
-    "<path>?query", or "<path> \"title\"", and only the first field names a
-    file.
+    None for an empty target, a URL, or a bare anchor. A target is "<path>",
+    "<path>#anchor", "<path>?query", or "<path> \"title\""; only the first
+    field names a file.
     """
     target = raw.split(maxsplit=1)[0].strip() if raw.strip() else ""
     target = target.split("#", 1)[0].split("?", 1)[0]
@@ -84,9 +80,8 @@ def main() -> int:  # noqa: C901
     ap = argparse.ArgumentParser(
         prog=PROG,
         allow_abbrev=False,
-        # The docstring is laid out as prose in paragraphs; the default
-        # formatter reflows it into one wall of text, the reason every sibling
-        # gate passes this.
+        # Keep the docstring's paragraphs; the default formatter reflows them
+        # into one (every sibling gate passes this).
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=__doc__,
         epilog="Exit status: 0 the archive carries what it names, 1 it does not, 2 bad invocation.",
@@ -110,9 +105,8 @@ def main() -> int:  # noqa: C901
 
     problems: list[str] = []
 
-    # A record that describes files the archive does not carry cannot be
-    # checked by whoever unpacked it. deps/SHA256SUMS is the one that ships, so
-    # every path it records has to ship beside it.
+    # deps/SHA256SUMS ships, so every path it records must ship beside it or
+    # whoever unpacks the archive cannot check it.
     for path in read_sums(SUMS.read_text(encoding="utf-8")):
         name = posixpath.join("deps", path)
         if name not in shipped:
@@ -121,10 +115,9 @@ def main() -> int:  # noqa: C901
                 "but the release archive does not carry it"
             )
 
-    # A relative link out of a shipped file is dead on arrival unless the
-    # archive carries what it names. Resolution happens against the shipped
-    # entry's own directory, because the archive is unpacked flat and the link
-    # was written from that file's place in the tree.
+    # A relative link from a shipped file is dead unless the archive carries
+    # its target. Resolve against the entry's own directory: the archive
+    # unpacks flat and the link was written from the file's tree position.
     for name, src in entries:
         src_path = ROOT / src
         if src_path.suffix != ".md" or not src_path.is_file():

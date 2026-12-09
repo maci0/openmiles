@@ -17,44 +17,37 @@ jobs:
   test:
     name: Build and Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The Ubuntu leg runs the full gate: lint, the native build, the test
-    # bundle (Debug, shipped mode, and a sanitizer rebuild of every C
-    # translation unit), and the Windows cross-compile. That is several
-    # full compiles of the tree, and 15 minutes made
-    # a slow runner the first thing to fail, with no failed step to point at.
+    # The Ubuntu leg compiles the tree several times (native build, Debug,
+    # shipped-mode and sanitizer test runs, Windows cross-compile); at 15
+    # minutes a slow runner timed out with no failed step to point at.
     timeout-minutes: 30
     env:
-      # Deterministic environment on the direct-invocation path, matching
-      # the Makefile's exports (PYTHONHASHSEED, LC_ALL, TZ) for steps that
-      # call gates or zig directly rather than through make.
+      # The Makefile's deterministic exports, for steps that call gates or
+      # zig directly.
       PYTHONHASHSEED: "0"
       PYTHONDONTWRITEBYTECODE: "1"
       LC_ALL: C
       TZ: UTC
     strategy:
       fail-fast: false
-      # Pinned runner images, not -latest: the runner's OS/toolchain drifts
-      # under a floating label, and a green run would stop meaning the tree
-      # built on the image it was verified against. Bump deliberately.
+      # Pinned runner images, not -latest: a floating label drifts the
+      # OS/toolchain under a green run. Bump deliberately.
       matrix:
         os: [ubuntu-24.04, windows-2025]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          # No step in this job pushes over git, and the job token is read-only
-          # anyway, so it has no business sitting in .git/config for the run.
+          # No step pushes over git, so keep the token out of .git/config.
           persist-credentials: false
-          # Full history, not the depth-1 default: `make lint` runs
-          # check_release_version.py, whose tagged-version and post-cut
-          # checks read git history (describe --tags, log -S, merge-base).
-          # In a shallow checkout both find nothing and pass by
-          # construction, so the STALE class they exist to catch would
-          # merge green here and only fail a local `make lint`.
+          # Full history: `make lint` runs check_release_version.py, whose
+          # tagged-version and post-cut checks read git history (describe
+          # --tags, log -S, merge-base). A shallow checkout makes both pass
+          # by construction, so STALE would merge green and fail only a
+          # local `make lint`.
           fetch-depth: 0
 
-      # build.zig.zon declares the toolchain once; the Makefile and the release
-      # workflow read the same field, so a Zig bump cannot land in one place
-      # and miss the others.
+      # build.zig.zon declares the toolchain once; the Makefile and
+      # release.yml read the same field.
       - name: Read pinned Zig version
         id: zig
         shell: bash
@@ -64,10 +57,9 @@ jobs:
           [ -n "$v" ] || { echo "no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
-      # Pin SOURCE_DATE_EPOCH to the HEAD commit time for every later step,
-      # as release.yml does for the tag: direct `zig build` steps bypass the
-      # Makefile's export, so without this an ambient or unset value reaches
-      # the compiler and local and CI builds of one commit stamp differently.
+      # Pin SOURCE_DATE_EPOCH to the HEAD commit time for later steps (as
+      # release.yml does for the tag): direct `zig build` steps bypass the
+      # Makefile's export, so local and CI builds would stamp differently.
       - name: Pin SOURCE_DATE_EPOCH to the HEAD commit
         shell: bash
         run: |
@@ -75,13 +67,11 @@ jobs:
           epoch=$(git log -1 --format=%ct)
           echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
 
-      # Hash-verified download, not a resolver action: the compiler that produces
-      # the shipped DLL is hashed (sha256sum -c) against the Makefile's
-      # ZIG_*_SHA256 before extraction, the same way uv and shellcheck
-      # are, so a substituted or truncated compiler tarball fails the
-      # install instead of running unverified. The digest pins move with
-      # the build.zig.zon version (check-pins holds every workflow to
-      # reading them from the Makefile).
+      # Hash-verified download, not a resolver action: the compiler is
+      # checked (sha256sum -c) against the Makefile's ZIG_*_SHA256 before
+      # extraction, like uv and shellcheck, so a substituted or truncated
+      # tarball fails the install. The digests move with the build.zig.zon
+      # version (check-pins requires reading them from the Makefile).
       - name: Install Zig
         shell: bash
         env:
@@ -101,12 +91,9 @@ jobs:
             printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/zig.zip" | sha256sum -c -
             rm -rf "$RUNNER_TEMP/zig-dist"
             mkdir -p "$RUNNER_TEMP/zig-dist"
-            # Stdlib zipfile, not the runner image's unzip: python is the
-            # pinned gate interpreter family and the archive was just
-            # hash-checked above, so extraction runs verified bytes only.
-            # Assert the Makefile minor here: the Verify pinned Python step
-            # below is Ubuntu-only, so without this the Windows leg extracts
-            # with whatever python3 the runner image floats to.
+            # Stdlib zipfile, not the image's unzip, so only the pinned
+            # interpreter touches the verified archive. The Makefile minor is
+            # asserted here because Verify pinned Python is Ubuntu-only.
             python_version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
             [ -n "$python_version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
             have=$(python3 --version 2>&1 | sed 's/^Python //' | cut -d. -f1-2)
@@ -137,22 +124,16 @@ jobs:
             ~/.local/share/zig
             ~/AppData/Local/zig
             ~/Library/Caches/zig
-          # The toolchain version is part of the key, and the restore prefix
-          # keeps it too: a Zig bump invalidates the cache instead of
-          # restoring another version's global cache, while a build.zig.zon
-          # edit (which rarely changes the toolchain) still hits the cache.
+          # The Zig version is in the key and the restore prefix: a Zig bump
+          # misses, a build.zig.zon edit alone still hits.
           key: ${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-${{ hashFiles('build.zig.zon') }}
           restore-keys: |
             ${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-
 
-      # uv's wheel cache, restored into the RUNNER_TEMP/uv-cache the
-      # Install ruff step sets UV_CACHE_DIR to. Keyed on the tools file
-      # digest the Makefile records, so a tools bump misses instead of
-      # restoring wheels for pins it no longer names; the restore prefix
-      # keeps the file's own hash, so an edited requirements file still
-      # hits wheels the new pins verify by hash on install anyway.
-      # Ubuntu only, like every step that runs uv: the Windows leg never
-      # sets UV_CACHE_DIR, so caching an empty path there is pure cost.
+      # uv's wheel cache, at the RUNNER_TEMP/uv-cache the linter install
+      # step sets UV_CACHE_DIR to. Keyed on the tools file hash; the restore
+      # prefix lets an edited file still hit, since uv verifies each wheel
+      # by hash on install. Ubuntu only, like every uv step.
       - name: Cache uv wheels
         id: cache-uv
         if: matrix.os == 'ubuntu-24.04'
@@ -163,20 +144,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-uv-
 
-      # The three pins below are read out of the Makefile rather than typed
-      # here, the way release.yml reads them, so a version is declared once
-      # and scripts/check_toolchain_pins.py fails a workflow that repeats one.
+      # The pins below are read from the Makefile, as in release.yml;
+      # scripts/check_toolchain_pins.py fails a workflow that repeats one.
       #
-      # Nothing installed uv before: the runner image ships no uv, so the first
-      # `uv tool install` failed the whole ubuntu leg with exit 127 before any
-      # gate ran. The tarball is hash-checked against UV_SHA256 in the Makefile
-      # before extraction, like shellcheck below, so the installer of every
-      # hash-pinned tool is itself verified. The binary lands in ~/.local/bin, the same
-      # directory the install step below puts its tools in, and that
-      # directory is put on PATH here rather than relied on from the image: an
-      # entry appended to GITHUB_PATH applies to the steps after this one, so
-      # `uv` resolves in the install step whether or not the runner image
-      # happens to ship that path.
+      # The runner image ships no uv. The tarball is checked against the
+      # Makefile's UV_SHA256 before extraction, like shellcheck, so the
+      # installer of every hash-pinned tool is verified too. It lands in
+      # ~/.local/bin, which this step adds to GITHUB_PATH (effective from
+      # the next step) rather than relying on the image's PATH.
       - name: Install uv
         if: matrix.os == 'ubuntu-24.04'
         run: |
@@ -197,10 +172,9 @@ jobs:
 
       - name: Install pinned linters
         if: matrix.os == 'ubuntu-24.04'
-        # Hash-pinned ruff and yamllint through
-        # scripts/requirements-tools.txt, whose digest the Makefile records:
-        # the file pins both versions and every artifact hash, transitives
-        # (pyyaml, pathspec) included, so CI resolves the bytes the pins name.
+        # ruff and yamllint from scripts/requirements-tools.txt (digest in
+        # the Makefile), which pins both versions and every artifact hash,
+        # transitives (pyyaml, pathspec) included.
         run: |
           set -euo pipefail
           ruff_version=$(sed -n 's/^RUFF_VERSION := //p' Makefile)
@@ -214,17 +188,14 @@ jobs:
           tools_sha256=$(sed -n 's/^TOOLS_REQUIREMENTS_SHA256 := //p' Makefile)
           [ -n "$tools_sha256" ] || { echo "no TOOLS_REQUIREMENTS_SHA256 in the Makefile" >&2; exit 1; }
           printf '%s  %s\n' "$tools_sha256" scripts/requirements-tools.txt | sha256sum -c -
-          # A venv plus `uv pip --require-hashes`, not `uv tool install`:
-          # the tool command verifies none of the hashes in a
-          # --with-requirements file, so a stripped or wrong digest would
-          # install unchecked bytes. uv pip refuses a hash mismatch.
+          # A venv plus `uv pip --require-hashes`, not `uv tool install`,
+          # which verifies no hashes in a --with-requirements file; uv pip
+          # refuses a mismatch.
           python_version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
           [ -n "$python_version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
-          # uv's wheel cache under RUNNER_TEMP (wiped with the runner):
-          # restored by the Cache uv step above, so a warm run reinstalls
-          # the same hash-pinned wheels without re-downloading them.
-          # UV_CACHE_DIR only: a plain export of VIRTUAL_ENV would leak
-          # into later steps' python3 choice.
+          # Wheel cache under RUNNER_TEMP, restored by the Cache uv step.
+          # Only UV_CACHE_DIR is exported: an exported VIRTUAL_ENV would
+          # leak into later steps' python3 choice.
           export UV_CACHE_DIR="$RUNNER_TEMP/uv-cache"
           uv venv --no-config "$RUNNER_TEMP/tools-venv" --python "$python_version" --no-python-downloads
           VIRTUAL_ENV="$RUNNER_TEMP/tools-venv" uv pip install --no-config --require-hashes \
@@ -236,9 +207,8 @@ jobs:
 
       - name: Install shellcheck
         if: matrix.os == 'ubuntu-24.04'
-        # The pinned binary, not the runner image's floating one: shellcheck is
-        # the fourth analyzer in `make lint`, and check-host-tools refuses any
-        # other version, so CI has to install the Makefile pin like the others.
+        # The Makefile pin, not the image's floating binary: check-host-tools
+        # refuses any other version.
         run: |
           set -euo pipefail
           version=$(sed -n 's/^SHELLCHECK_VERSION := //p' Makefile)
@@ -258,10 +228,8 @@ jobs:
 
       - name: Verify pinned Python
         if: matrix.os == 'ubuntu-24.04'
-        # The gate interpreter is pinned to a minor in the Makefile, like the
-        # analyzers above: `make lint` refuses any other minor, so CI asserts
-        # the runner's interpreter is that minor here by name rather than
-        # letting the lint step fail on a mismatch it cannot attribute.
+        # `make lint` refuses any Python minor but the Makefile's
+        # PYTHON_VERSION; assert it here so a mismatch fails by name.
         run: |
           set -euo pipefail
           version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
@@ -269,18 +237,15 @@ jobs:
           have=$(python3 --version 2>&1 | sed 's/^Python //' | cut -d. -f1-2)
           [ "$have" = "$version" ] || { echo "python $version required, found $have" >&2; exit 1; }
 
-      # Name the reuse in the log: a cache that silently never hits (key
-      # drift, an evicted entry) reads exactly like a warm one until the
-      # job time is noticed, and the hit/miss verdict lives only in this
-      # step's own annotation. `cache-hit` is the exact key; a restore-keys
-      # prefix hit reports it too, so name that shape instead of implying
-      # the exact key matched.
+      # Log cache reuse: a cache that never hits (key drift, eviction) looks
+      # like a warm one otherwise. `cache-hit` is true only for the exact
+      # key; a restore-keys prefix hit reports a miss, so say it may still
+      # have restored.
       - name: Report cache reuse
         if: ${{ !cancelled() }}
         shell: bash
-        # Through env:, as Install Zig reads its version: the gate that
-        # shellchecks run: blocks reads ${{ }} as shell, so the expressions
-        # live here and the shell reads plain variables.
+        # Expressions go through env: (as in Install Zig): the run-block
+        # shellcheck gate reads ${{ }} as shell.
         env:
           ZIG_CACHE_HIT: ${{ steps.cache-zig.outputs.cache-hit }}
           UV_WHEEL_CACHE_HIT: ${{ steps.cache-uv.outputs.cache-hit }}
@@ -305,49 +270,43 @@ jobs:
         run: make lint
 
       - name: Build
-        # bash on both legs, as on Run Tests below: the default shell on
-        # windows-2025 is pwsh, and this step must name the shell the gate
-        # shellchecks it as rather than inherit pwsh by omission.
+        # bash on both legs: windows-2025 defaults to pwsh, and the step
+        # must run in the shell the gate shellchecks it as.
         shell: bash
         run: zig build
 
       - name: Run Tests
-        # bash on both legs: the default shell on windows-2025 is pwsh, which
-        # cannot parse the POSIX test below, so the step would fail before
-        # running a test rather than run the suite under pwsh. Git-bash ships
-        # on the runner, as the "Read pinned Zig version" step relies on.
+        # bash on both legs: windows-2025 defaults to pwsh, which cannot
+        # parse the POSIX test below. Git-bash ships on the runner (the
+        # "Read pinned Zig version" step relies on it).
         shell: bash
-        # --summary all is what `make test` asks for, and the reason is in the
-        # Makefile: zig 0.17.1 prints a "failed command: ... --listen=-" line after
-        # a test artifact writes to stderr and still exits 0, so an unannotated
-        # run ends on a line that reads as a failure and the "N/N tests passed"
-        # line that settles it never appears. CI invokes zig directly rather
-        # than `make test`, so it runs the same skip notes `make test` prints:
-        # scripts/print_test_skips.sh names every conditional skip that fires
-        # in this configuration (the soundfont fixture on every checkout, the
-        # Miles 6.0/6.1 measurements the default mss-version skips, the
-        # Windows-only stream test off Windows, and the dynlib engine tests),
-        # so the log states each gap instead of only the summary's count.
+        # --summary all as in `make test` (reason in the Makefile: zig
+        # 0.17.1 prints a "failed command: ... --listen=-" line after a test
+        # writes to stderr and exits 0; "N/N tests passed" settles it). CI
+        # calls zig directly, so it prints `make test`'s skip notes itself:
+        # scripts/print_test_skips.sh names every conditional skip that
+        # fires here (the soundfont fixture on every checkout, the Miles
+        # 6.0/6.1 measurements the default mss-version skips, the
+        # Windows-only stream test off Windows, the dynlib engine tests),
+        # so the log names each gap, not just a count.
         run: |
           sh scripts/print_test_skips.sh
           zig build test --summary all
 
       - name: Run Tests (shipped mode)
         if: matrix.os == 'ubuntu-24.04'
-        # Debug (`zig build test` above) keeps every safety check: an
-        # overflow or out-of-bounds read it traps on is silent UB in the
-        # shipped ReleaseFast DLL, and a branch on the optimize mode
-        # behaves differently there. This step is the only gate that runs
-        # the suite in the mode that ships. ReleaseSafe would not cover
-        # either (it keeps the checks and drops only the optimization).
-        # FILTER is unset on this path, so the recipe takes its
-        # unfiltered branch, which prints the skip notes itself.
+        # The only CI gate running the suite as it ships: an overflow or
+        # out-of-bounds read Debug traps on is silent UB in the ReleaseFast
+        # DLL, and a branch on the optimize mode behaves differently there.
+        # ReleaseSafe covers neither (it keeps the checks, drops only the
+        # optimization). FILTER is unset, so the recipe's unfiltered branch
+        # prints the skip notes.
         run: make test-shipped
 
       - name: Run Tests (mss-version 4)
         if: matrix.os == 'ubuntu-24.04'
-        # The steps above build the default v9 surface, so nothing else runs
-        # the pre-5.0 plugin-scan gates (versions below first_plugin_version).
+        # The other steps build the default v9 surface; only this runs the
+        # pre-5.0 plugin-scan gates (versions below first_plugin_version).
         # The v4 export table is checked only by the local parity sweep
         # (`make parity`, needs the uncommitted references/ DLLs).
         run: zig build test -Dmss-version=4 --summary all
@@ -356,38 +315,30 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         # Tests are collected by import in two test roots; a file nothing
         # imports runs nowhere while the suite stays green. The gate reads
-        # the names embedded in the two test binaries the steps above
-        # built (its own step, so a collection failure names itself rather
-        # than the test step above) instead of running the suite again.
+        # the test names embedded in the binaries built above instead of
+        # rerunning the suite; its own step so a failure names itself.
         run: make check-tests-collected
 
       - name: Assert native install set
         if: matrix.os == 'ubuntu-24.04'
-        # `make check-install-set` installs into a fresh prefix and compares
-        # the whole set with libmss32.so + include/mss.h, so a new default
-        # artifact cannot ride into every consumer prefix unnoticed. A step
-        # of its own so an install-set failure names itself. Ubuntu only:
-        # the expected set is the native ELF layout, and the Windows leg has
-        # no make runner for this target.
+        # Installs into a fresh prefix and requires exactly libmss32.so +
+        # include/mss.h, so a new default artifact cannot reach consumers
+        # unnoticed. Own step so a failure names itself. Ubuntu only: the
+        # set is the native ELF layout, and the Windows leg has no make.
         run: make check-install-set
 
       - name: Run Tests (C undefined-behaviour sanitizer)
         if: matrix.os == 'ubuntu-24.04'
-        # -Dsanitize instruments every C translation unit, so it rebuilds the
-        # tree and runs minutes slower than the step above; a separate step on
-        # the Linux leg keeps it off the Windows matrix and off the critical
-        # path of an ordinary `zig build test`. A finding here is a real
-        # undefined-behaviour report: the run fails, nothing is suppressed.
+        # -Dsanitize instruments every C translation unit (a rebuild, minutes
+        # slower), so it is a separate Linux-only step, off the plain test
+        # path. Any UB report fails the run; nothing is suppressed.
         run: make sanitize
 
       - name: Run native plugin harness
         if: matrix.os == 'ubuntu-24.04'
         # native_rib_test reaches the dlopen path the test bundle cannot (it
-        # links musl statically, where dlopen is a stub). It is a `make check`
-        # step, so CI runs it here too. Ubuntu only, the leg where it has been
-        # run: the Windows leg builds the same executable but `make` is not on
-        # the runner, which is the same reason the other make targets are gated
-        # on this leg.
+        # links musl statically, where dlopen is a stub); mirrors its
+        # `make check` step. Ubuntu only: the Windows runner has no `make`.
         run: make harnesses
 
       - name: Cross-compile Windows DLL
@@ -396,17 +347,13 @@ jobs:
 
       - name: Compile every harness
         if: matrix.os == 'ubuntu-24.04'
-        # `make check` ends with this: `zig build harnesses` compile-checks
-        # the four C harnesses the `harnesses` step above never builds (it
-        # installs and runs native_rib_test only). Without it a broken C
-        # harness surfaces on Windows, by hand, rather than here, and a
-        # local `make check` failure would have no CI equivalent.
+        # `make check`'s last step: compile-checks the four C harnesses the
+        # `harnesses` step never builds (it runs native_rib_test only), so a
+        # broken one fails here rather than on Windows by hand.
         run: zig build harnesses
 
-      # if-no-files-found below fires only when a path glob matches nothing
-      # at all, so a leg that lost one expected file (the native build's
-      # header, the cross DLL) still uploads green with the rest. Name each
-      # file this leg must have produced before the upload.
+      # if-no-files-found fires only when every path matches nothing, so a
+      # leg missing one file would still upload green. Check each file.
       - name: Verify expected artifacts exist
         shell: bash
         env:
@@ -427,11 +374,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: openmiles-artifacts-${{ matrix.os }}
-          # zig-out/include is the third install directory the build produces
-          # (b.installFile of src/mss.h in build.zig), and the release
-          # packager stages it as the archive's mss.h entry. An artifact that
-          # carried only the library and the binaries could not be packaged
-          # into a release without rebuilding the header first.
+          # zig-out/include holds src/mss.h (b.installFile in build.zig),
+          # which the release packager stages as the archive's mss.h.
           path: |
             zig-out/lib/
             zig-out/bin/mss32.dll
@@ -439,15 +383,12 @@ jobs:
           retention-days: 7
           # A build that produced nothing must not pass as a green upload.
           if-no-files-found: error
-          # Re-running a failed job re-uploads under the same name; without
-          # this the v4+ immutable artifact fails the re-run with a 409 even
-          # though the retry produced the artifact it was asked for.
+          # A re-run re-uploads under the same name; v4+ artifacts are
+          # immutable, so without this it fails with a 409.
           overwrite: true
 
-      # State the Ubuntu-only steps this leg did not run, in the log itself:
-      # on Windows they are skipped by their `if:` (no make/uv/shellcheck
-      # there), and a green Windows leg otherwise reads as if the full gate
-      # had run on it. The Ubuntu leg runs all of them above.
+      # Log the Ubuntu-only steps (no make/uv/shellcheck on Windows) so a
+      # green Windows leg does not read as the full gate.
       - name: Report skipped steps
         if: ${{ matrix.os == 'windows-2025' && !cancelled() }}
         shell: bash

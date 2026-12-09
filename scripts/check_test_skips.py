@@ -46,19 +46,16 @@ DYNLIB = ROOT / "src" / "utils" / "dynlib.zig"
 TEST_DECL_RE = re.compile(r'^\s*test\s+"([^"]*)"', re.MULTILINE)
 SKIP_PREFIX = "return error.SkipZigTest"
 
-# zig arch -> the uname -m spellings that may name it. The probe in
-# print_test_skips.sh keys on uname -m, so an arch whose spelling is
-# absent there reads as "no named RELATIVE relocation" and the gate
-# prints a skip note for a test that ran: a green run stating a gap
-# that is not there, which trains the reader to discount the notes
-# that are real. Hold the two lists to each other: every arch the
-# relative_reloc_type switch names must be named in the probe. The
-# 32-bit arches (x86, arm/thumb, riscv32, powerpc, sparc) are named
-# too: dynlib.zig gives them numeric RELATIVE values, so their tests
-# run, while the probe's separate known-64-bit list still decides the
-# phoff note (a 32-bit phoff is narrower than 64 bits). Each spelling
-# in the map below is held by substring containment in the probe's
-# case pattern line, so a glob spelling is held by its prefix.
+# zig arch -> the uname -m spellings that may name it. print_test_skips.sh
+# keys on uname -m, so an arch missing there reads as "no named RELATIVE
+# relocation" and prints a skip note for a test that ran, teaching readers
+# to discount real notes. Every arch the relative_reloc_type switch names
+# must be named in the probe. 32-bit arches (x86, arm/thumb, riscv32,
+# powerpc, sparc) are included: dynlib.zig gives them numeric RELATIVE
+# values so their tests run, while the probe's separate known-64-bit list
+# still decides the phoff note (a 32-bit phoff is narrower than 64 bits).
+# Each spelling is held by substring containment in the probe's case
+# pattern line, so a glob spelling is held by its prefix.
 ARCH_UNAME = {
     "x86_64": ("x86_64", "amd64"),
     "x86": ("i386", "i486", "i586", "i686", "x86"),
@@ -94,17 +91,16 @@ def reloc_arch_problems(notes: str) -> list[str]:
                 "scripts/print_test_skips.sh cannot be held to it"
             )
         ]
-    # An arm may name several arches (".arm, .armeb, .thumb =>"), so
-    # collect every arch in each arm's head, not only the first.
+    # An arm may name several arches (".arm, .armeb, .thumb =>"); collect
+    # them all.
     arches = [
         arch
         for head in RELOC_ARM_RE.findall(match.group(1))
         for arch in RELOC_ARCH_RE.findall(head)
     ]
-    # Hold the probe's first `case "$machine"` pattern line, not the
-    # whole script text: a spelling that survives only in a comment
-    # or a note string is not a spelling the probe accepts, and a
-    # whole-text check passed exactly that drift.
+    # Check the probe's first `case "$machine"` pattern line, not the whole
+    # script: a spelling only in a comment or note string is not accepted
+    # by the probe, and a whole-text check passed exactly that drift.
     pattern = ""
     lines = notes.splitlines()
     for i, line in enumerate(lines):
@@ -131,21 +127,18 @@ def reloc_arch_problems(notes: str) -> list[str]:
 
 
 # The ReleaseFast-only wall-clock test: its note is unconditional in the
-# script (the unfiltered runs are Debug), and a shipped-mode run must
-# filter it out rather than state a skip that did not happen. Held by
-# substring so a workflow dropping the shipped-mode grep -v fails here
-# instead of reprinting the false note on the release that ships:
-# release.yml runs zig directly, so its own run block must filter (the
-# grep line itself, or capture-then-grep in the same block); ci.yml
-# delegates to `make test-shipped`, whose recipe carries the filter.
-# A bare `print_test_skips.sh | grep -v ... || true` in one line also
-# fails here: its `|| true` masks a failing probe, so a green shipped
-# run would state no skips at all.
+# script (unfiltered runs are Debug), so a shipped-mode run must filter it
+# out instead of stating a skip that did not happen. Held by substring so a
+# workflow dropping the shipped-mode grep -v fails here, not on the shipped
+# release. release.yml runs zig directly, so its run block must filter (the
+# grep line, or capture-then-grep in the same block); ci.yml delegates to
+# `make test-shipped`, whose recipe filters. A one-line
+# `print_test_skips.sh | grep -v ... || true` also fails: `|| true` masks a
+# failing probe, so a green shipped run would state no skips at all.
 SHIPPED_ONLY_TEST = "a swap whose bank"
 SHIPPED_ONLY_FULL = "a swap whose bank is still rendering returns instead of waiting forever"
-# A filter shorter than SHIPPED_ONLY_TEST still names only this test
-# ("swap whose bank", "waiting forever"); the single-test refusal must
-# match those too, not only filters containing the needle.
+# Shorter filters ("swap whose bank", "waiting forever") still name only
+# this test; the single-test refusal must match them too.
 SHIPPED_ONLY_SUBSTRINGS = ("swap whose bank", "waiting forever")
 SHIPPED_WORKFLOWS = (ROOT / ".github/workflows/release.yml",)
 
@@ -157,8 +150,8 @@ def shipped_filter_problems() -> list[str]:
         build = (ROOT / "build.zig").read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         return [f"MODE     cannot read build.zig: {exc}"]
-    # The refusal keys on the match count, so a substring of the test
-    # name naming it alone is refused however short the filter is.
+    # The refusal keys on the match count, so any filter naming only this
+    # test is refused, however short.
     if "testNameMatch" not in build or "match.count == 1" not in build:
         problems.append(
             "MODE     build.zig refuses the ReleaseFast-only test by needle "
@@ -166,8 +159,8 @@ def shipped_filter_problems() -> list[str]:
             "bank', 'waiting forever') passes in Debug with only a skip; "
             "key the refusal on the filter's match count instead"
         )
-    # The Makefile early refusal is only a nicer message for the full
-    # needle; build.zig carries every other spelling.
+    # The Makefile early refusal only improves the message for the full
+    # needle; build.zig handles every other spelling.
     try:
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
@@ -194,9 +187,9 @@ def shipped_mode_problems() -> list[str]:
         if "zig build test -Doptimize=ReleaseFast" not in text:
             continue
         lines = text.splitlines()
-        # Capture-then-filter (notes=$(...); grep -v ... $notes) or the
+        # Capture-then-filter (notes=$(...); grep -v ... $notes) and the
         # one-liner both name the filter; the one-liner is refused below
-        # when its `|| true` would also mask a failing probe.
+        # when its `|| true` masks a failing probe.
         filtered = (
             any("grep -v" in ln and SHIPPED_ONLY_TEST in ln for ln in lines)
             and "print_test_skips" in text
@@ -259,10 +252,9 @@ def stale_problems(notes: str, declared: set[str]) -> list[str]:
 def skip_sites(path: Path) -> list[tuple[str, int, str]]:
     """(test name, line number, file) for each SkipZigTest site in one file.
 
-    The name is the nearest preceding `test "..."` declaration, which is
-    the block the site guards. A site above every declaration names no
-    test and is reported with an empty name; it cannot be named in the
-    notes by test name, so it fails here until it sits inside a test.
+    The name is the nearest preceding `test "..."` declaration (the block
+    the site guards). A site above every declaration gets an empty name,
+    which no note can match, so it fails until it sits inside a test.
     """
     text = path.read_text(encoding="utf-8", errors="replace")
     try:
@@ -318,8 +310,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     problems, named = problems_for(all_sites, notes)
     declared = {name for name, _, _ in all_sites if name}
-    # Stale notes are only readable against the full tree: auditing one
-    # file would call every other test's note stale.
+    # Staleness needs the full tree: auditing one file would call every
+    # other test's note stale.
     if not args.files:
         problems += stale_problems(notes, declared)
         problems += reloc_arch_problems(notes)

@@ -1,39 +1,35 @@
 //! Unit and behavior tests for the engine and the C-ABI wrappers.
 //!
-//! Scope of this file: a test drives a real exported entry point and asserts
-//! the value the SDK documents it returns, or asserts a documented state
-//! transition (a status word, a write-then-read-back, a buffer parsed byte by
-//! byte). "Did not crash" belongs in fuzz_test.zig / api_coverage_test.zig,
-//! which exist to reach every symbol and every shape of bad input; those are
-//! deliberately not the standard here.
+//! A test drives a real exported entry point and asserts the value the SDK
+//! documents it returns, or a documented state transition (a status word, a
+//! write-then-read-back, a buffer parsed byte by byte). "Did not crash"
+//! belongs in fuzz_test.zig / api_coverage_test.zig, which reach every symbol
+//! and every shape of bad input; that is not the standard here.
 //!
 //! Conventions:
 //!   * `testing.allocator` everywhere, so a leak fails the test that leaked.
-//!     The exceptions are named in place (fixtures that hand a pointer to
+//!     Exceptions are named in place (fixtures handing a pointer to
 //!     process-global state, platform paths that only resolve off-device).
-//!   * No sleeps as a substitute for a poll. Where a value advances with the
-//!     clock, the test polls to a bound and then asserts, so a swallowed sleep
-//!     error cannot pass a stalled clock and a slow machine cannot fail.
+//!   * No sleeps in place of a poll. A value that advances with the clock is
+//!     polled to a bound, then asserted, so a swallowed sleep error cannot
+//!     pass a stalled clock and a slow machine cannot fail.
 //!   * A global the API promises to outlive the test (preferences, the redist
-//!     directory, the file callbacks) is restored through `defer`, because
-//!     every test in the binary shares it.
+//!     directory, the file callbacks) is restored through `defer`: every test
+//!     in the binary shares it.
 //!   * Fixtures are built from known bytes, so the expected value is written
-//!     out rather than recomputed by the same code under test.
+//!     out, not recomputed by the code under test.
 //!
-//! Related files: fuzz_test.zig and fuzz_native_test.zig (random/adversarial
-//! input, crash-only), api_coverage_test.zig (every export reached once),
+//! Related: fuzz_test.zig and fuzz_native_test.zig (random/adversarial input,
+//! crash-only), api_coverage_test.zig (every export reached once),
 //! rib_test.zig (registry ordering), engine_test_root.zig (test blocks inside
-//! the engine modules themselves).
+//! the engine modules).
 
 const std = @import("std");
 const testing = std.testing;
 const openmiles = @import("openmiles");
 
-// Every C-ABI module the tests below drive, imported once at the top — the
-// same one-import-per-module list fuzz_all_test.zig keeps. (This file used
-// to alias the same modules again mid-file as api_v8b/api_v7b/api_dls_t/…
-// where a later section first needed them; the early sections then reached
-// for names declared thousands of lines below.)
+// Every C-ABI module the tests drive, imported once here, as
+// fuzz_all_test.zig does.
 const api_3d = @import("api/3d.zig");
 const api_digital = @import("api/digital.zig");
 const api_dls = @import("api/dls.zig");
@@ -50,10 +46,9 @@ const api_v8 = @import("api/v8.zig");
 const api_v9 = @import("api/v9.zig");
 const dg = api_digital;
 
-/// The mock plugin the build installs for the plugin-loading tests, spelled
-/// with the host separator so the same tests resolve on Windows, where a
-/// `/` literal and the `\`-joined path a scan builds are different strings
-/// for one file.
+/// Where the build installs the mock plugin for the plugin-loading tests,
+/// spelled with the host separator: on Windows a `/` literal and the
+/// `\`-joined path a scan builds are different strings for one file.
 const mock_plugin_dir = "zig-out" ++ [_]u8{std.fs.path.sep} ++ "bin" ++ [_]u8{std.fs.path.sep} ++ "plugins";
 const mock_plugin_path = mock_plugin_dir ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
 
@@ -169,10 +164,10 @@ test "MidiDriver init and deinit" {
     try testing.expectEqual(@as(?*openmiles.tsf.tsf, null), driver.soundfont);
 }
 
-// A soundfont load that fails must leave the driver as one run left it: the
-// bank already loaded stays loaded. Releasing it before the replacement was
-// known to be good made a retried load (a level change re-reading the bank, a
-// retry after a transient read error) silence every sequence.
+// A failed soundfont load keeps the already-loaded bank. Releasing it before
+// the replacement was known good made a retried load (a level change
+// re-reading the bank, a retry after a transient read error) silence every
+// sequence.
 test "MidiDriver a failed soundfont load keeps the loaded bank" {
     const allocator = testing.allocator;
     const driver = try openmiles.MidiDriver.init(allocator);
@@ -188,11 +183,11 @@ test "MidiDriver a failed soundfont load keeps the loaded bank" {
     try testing.expectEqual(sentinel, driver.soundfont.?);
 }
 
-// A bank handle stays valid until it is unloaded, so loading a file the driver
-// already has must hand back that bank. Reloading it closed the one the game
-// was still holding and returned a second copy, so every repeat of the load
-// (a retry after a read error, a scene reloaded, a "is it loaded?" check) left
-// one more dangling handle behind.
+// A bank handle stays valid until unloaded, so loading a file the driver
+// already has must return that bank. Reloading closed the bank the game still
+// held and returned a copy, so every repeated load (a retry after a read
+// error, a scene reload, an "is it loaded?" check) left another dangling
+// handle.
 test "MidiDriver loading the same soundfont file twice keeps one bank" {
     const allocator = testing.allocator;
     const driver = try openmiles.MidiDriver.init(allocator);
@@ -215,9 +210,8 @@ test "MidiDriver loading the same soundfont file twice keeps one bank" {
     driver.unloadDLS(sentinel);
     try testing.expectEqual(sentinel, driver.soundfont.?);
 
-    // The last unload drops the bank and the record with it, so a load of the
-    // same file afterwards is a real load rather than a repeat of a finished
-    // one.
+    // The last unload drops the bank and its record, so a later load of the
+    // same file is a real load.
     driver.unloadDLS(sentinel);
     try testing.expectEqual(@as(?*openmiles.tsf.tsf, null), driver.soundfont);
     try testing.expectEqual(@as(?[:0]u8, null), driver.soundfont_path);
@@ -345,10 +339,9 @@ fn patchSampleExtent(image: []u8, start: u32, end: u32, start_loop: u32, end_loo
 }
 
 /// Patch the single zone's generators of a `minimalSf2` image to one
-/// address-offset generator (oper `oper`, signed `amount`) before the
-/// sample generator. The fixture's igen table is two records (the sample
-/// generator and its terminal), so the terminal repeats the new generator
-/// to keep the table's shape.
+/// address-offset generator (oper `oper`, signed `amount`) before the sample
+/// generator. The fixture's igen table is two records (sample generator,
+/// terminal), so the terminal repeats the new generator to keep its shape.
 fn patchZoneOffset(image: []u8, oper: u16, amount: i16) void {
     const igen_at = std.mem.indexOf(u8, image, "igen") orelse unreachable;
     const rec = igen_at + 8;
@@ -418,10 +411,10 @@ test "MidiDriver refuses a soundfont whose start offset wraps below zero" {
     try testing.expectEqual(good_ptr, @intFromPtr(driver.soundfont.?));
 }
 
-// An address is not an identity: the caller owns an image it loaded from
-// memory and may free it, so the next image the allocator hands out at the same
-// address with a header of the same size is a different soundfont and has to be
-// loaded rather than answered with the bank the first one left behind.
+// An address is not an identity: the caller owns an image loaded from memory
+// and may free it, so the next image allocated at the same address with a
+// same-size header is a different soundfont and must be loaded, not answered
+// with the first one's bank.
 test "MidiDriver a different image at the same address and size is a real load" {
     const allocator = testing.allocator;
     const driver = try openmiles.MidiDriver.init(allocator);
@@ -452,11 +445,10 @@ test "MidiDriver a different image at the same address and size is a real load" 
     try testing.expectEqual(sentinel, driver.soundfont.?);
 }
 
-// AIL_DLS_load_file reads through the file callbacks into a buffer it releases
-// when it returns, so the record of which buffer the bank came from has to go
-// with the memory: the next image the allocator hands out at that address is a
-// different image, and answering its load with this bank would give the game a
-// soundfont it never asked for.
+// AIL_DLS_load_file reads through the file callbacks into a buffer it frees
+// on return, so the record of which buffer the bank came from goes with it:
+// the next image allocated at that address is a different one, and answering
+// it with this bank gives the game a soundfont it never asked for.
 test "MidiDriver forgets the image identity of a buffer the caller frees" {
     const allocator = testing.allocator;
     const driver = try openmiles.MidiDriver.init(allocator);
@@ -481,9 +473,9 @@ test "MidiDriver forgets the image identity of a buffer the caller frees" {
 }
 
 // The callback route holds no image identity (the buffer is gone with the
-// call), so the name of the file is what a repeated load of it is matched on.
-// Without it the second AIL_DLS_load_file of one file read the bytes again,
-// closed the bank the game was still holding, and returned a second copy.
+// call), so a repeated load is matched on the file name. Without it a second
+// AIL_DLS_load_file of one file re-read the bytes, closed the bank the game
+// still held, and returned a second copy.
 test "MidiDriver a bank loaded over the file callbacks is found by its name" {
     const allocator = testing.allocator;
     const driver = try openmiles.MidiDriver.init(allocator);
@@ -608,10 +600,9 @@ test "Sequence setMsPosition clamps beat math for tiny ms_per_beat" {
     try testing.expectEqual(@divTrunc(beats, seq.beats_per_measure) + 1, seq.current_measure.load(.acquire));
 
     // Extreme negative seeks clamp symmetrically: the ms field takes the
-    // requested value, the beat count saturates at minInt rather than wrapping,
-    // and the two counters floor the beat count, so a seek this far before the
-    // start lands on beat 1 of a negative measure instead of disagreeing about
-    // which bar it is in.
+    // requested value, the beat count saturates at minInt instead of wrapping,
+    // and both counters floor the beat count, so the seek lands on beat 1 of a
+    // negative measure and they agree on the bar.
     seq.setMsPosition(std.math.minInt(i32));
     try testing.expectEqual(@as(f64, @floatFromInt(std.math.minInt(i32))), seq.time_ms);
     const per_measure: i64 = @max(seq.beats_per_measure, 1);
@@ -636,7 +627,7 @@ test "Provider registry allows duplicate interface names" {
     };
     _ = try provider.registerInterface("TestIface", 1, &entry);
     const count_before = provider.interfaces.items.len;
-    // Registering again should add a second entry (no dedup); verify it doesn't crash
+    // A second registration adds a second entry (no dedup) and must not crash.
     _ = try provider.registerInterface("TestIface", 1, &entry);
     try testing.expectEqual(count_before + 1, provider.interfaces.items.len);
 }
@@ -691,9 +682,9 @@ test "a lying RIFF/FORM body size clamps to max_declared_image_size" {
     // streaming sentinel, which is the same bound reached by a different route.
     try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectMidiSize(&lying_le));
 
-    // FORM reads the same field big-endian. A small BE body (0x10) is 0x10000000
-    // read little-endian, which the clamp would hide, so the exact 24 proves
-    // the byte order is honored rather than masked by the clamp.
+    // FORM reads the field big-endian. A small BE body (0x10) read
+    // little-endian is 0x10000000, which the clamp would hide, so the exact 24
+    // proves the byte order is honored.
     const form_be = [_]u8{ 'F', 'O', 'R', 'M', 0x00, 0x00, 0x00, 0x10 } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(@as(usize, 0x10 + 8), openmiles.detectAudioSize(&form_be));
 
@@ -732,10 +723,10 @@ test "detectMidiSize returns the sentinel for a MIDI track walk that leaves the 
     } ++ @as([16]u8, @splat(0));
     try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectMidiSize(&huge_track));
 
-    // One byte under the walk limit is still walked, so the result is that exact
-    // extent and not the sentinel. The bound is `trk_len > sentinel - pos - 8`
+    // One byte under the walk limit is still walked: the result is that exact
+    // extent, not the sentinel. The bound is `trk_len > sentinel - pos - 8`
     // with pos = 14, so the largest walkable length is sentinel - 23; one more
-    // short-circuits, which the huge_track case above already covers.
+    // short-circuits (the huge_track case above).
     const just_under = [_]u8{
         'M',  'T',  'h',  'd',  0x00, 0x00, 0x00, 0x06,
         0x00, 0x01, 0x00, 0x01, 0x00, 0x78,
@@ -1042,10 +1033,9 @@ test "parseSmfBeatsPerMeasure extracts time signature" {
 }
 
 test "parseSmfBeatsPerMeasure scales the signature by its denominator" {
-    // A signature is numerator over 2^dd, and the beat clock counts quarter
-    // notes: 6/8 is three quarter notes to the bar, not the six the numerator
-    // alone reads as. A 6/8 file whose bar lines sit every three beats was
-    // reporting a bar every six, twice the length of the music.
+    // A signature is numerator over 2^dd and the beat clock counts quarter
+    // notes: 6/8 is three quarter notes to the bar, not six. A 6/8 file with
+    // bar lines every three beats reported a bar every six, twice the music's.
     const with_sig = struct {
         fn f(numerator: u8, dd: u8) [34]u8 {
             var smf = [_]u8{
@@ -1067,9 +1057,9 @@ test "parseSmfBeatsPerMeasure scales the signature by its denominator" {
     // 7/8 is three and a half quarter notes: the nearest whole answer, so the
     // bar keeps one length instead of alternating between two.
     try testing.expectEqual(@as(i32, 4), openmiles.parseSmfBeatsPerMeasure(&with_sig(7, 3)));
-    // A zero numerator, and a denominator below a 64th note, both stay on the
-    // 4/4 default rather than collapsing the measure to nothing or dividing by
-    // a shift no file means.
+    // A zero numerator and a denominator below a 64th note both keep the 4/4
+    // default instead of collapsing the measure or dividing by a shift no
+    // file means.
     try testing.expectEqual(@as(i32, 4), openmiles.parseSmfBeatsPerMeasure(&with_sig(0, 2)));
     try testing.expectEqual(@as(i32, 4), openmiles.parseSmfBeatsPerMeasure(&with_sig(2, 40)));
 }
@@ -1118,9 +1108,9 @@ test "detectImageClass separates sized extents from the streaming sentinel" {
 test "AIL_filter_DLS_with_XMI and merge refuse a streaming-format source" {
     // `api_dls` (file-scope, line ~6754) is this module; use it directly.
     const dls = api_dls;
-    // An OggS header is a streaming format: its "size" is the sentinel bound,
-    // not a length, so copying it would read 16 MiB past this short buffer.
-    // Both copy-out entry points must refuse it rather than cmemdup/merge it.
+    // An OggS header is streaming: its "size" is the sentinel bound, not a
+    // length, so copying would read 16 MiB past this short buffer. Both
+    // copy-out entry points must refuse it, not cmemdup/merge it.
     var ogg: [16]u8 = undefined;
     @memset(&ogg, 0);
     @memcpy(ogg[0..4], "OggS");
@@ -1158,9 +1148,9 @@ test "Sequence initial status is done when uninitialized" {
     // Per MSS spec: uninitialized sequence reports SEQ_DONE
     try testing.expectEqual(openmiles.MidiStatus.done, seq.status());
 
-    // An initialized-but-never-played sequence is SEQ_DONE; only after an
-    // explicit AIL_stop_sequence is it SEQ_STOPPED (SEQ_DONE = finished or not
-    // yet played). Drive the status() logic via the flags directly.
+    // An initialized, never-played sequence is SEQ_DONE (finished or not yet
+    // played); SEQ_STOPPED only follows an explicit AIL_stop_sequence. Drive
+    // status() via the flags directly.
     seq.is_initialized = true;
     seq.was_stopped.store(false, .release);
     try testing.expectEqual(openmiles.MidiStatus.done, seq.status());
@@ -1293,8 +1283,8 @@ test "Sample3D init deinit and default properties" {
     try testing.expectEqual(@as(f32, 1.0), s.orient_uy);
     try testing.expect(!s.is_initialized);
 
-    // Fresh, unloaded 3D sample reports the 11025 init default (original_playback_
-    // rate), mirroring the 2D getter — not the 44100 device rate.
+    // A fresh, unloaded 3D sample reports the 11025 init default
+    // (original_playback_rate) like the 2D getter, not the 44100 device rate.
     const sp: ?*anyopaque = @ptrCast(s);
     try testing.expectEqual(@as(i32, 11025), api_3d.AIL_3D_sample_playback_rate(sp));
     api_3d.AIL_set_3D_sample_playback_rate(sp, 32000);
@@ -1310,9 +1300,8 @@ test "3D loop count getter reports the remaining count like the 2D one" {
     const s = try openmiles.Sample3D.init(driver);
     defer s.deinit();
     const sp: ?*anyopaque = @ptrCast(s);
-    // MSS S->loop_count is the field that decrements during playback, so the
-    // getter mirrors AIL_sample_loop_count rather than reporting the app-set
-    // original.
+    // MSS S->loop_count decrements during playback, so the getter mirrors
+    // AIL_sample_loop_count, not the app-set original.
     try testing.expectEqual(@as(i32, 1), api_3d.AIL_3D_sample_loop_count(sp));
     api_3d.AIL_set_3D_sample_loop_count(sp, 3);
     try testing.expectEqual(@as(i32, 3), api_3d.AIL_3D_sample_loop_count(sp));
@@ -1373,11 +1362,10 @@ test "detectMidiSize unknown format returns sentinel" {
 }
 
 test "getMsCount and getUsCount are exact under a virtual clock" {
-    // Deterministic form of the old real-clock poll: a poll that only
-    // asserts "> t1" passes a counter that jumps by a second, wraps, or
-    // counts the wrong unit, and it can stall on a loaded CI machine.
-    // The virtual clock re-bases the counters, so the expected values are
-    // exact and independent of wall time and test order.
+    // Virtual clock, not a real-clock poll: asserting only "> t1" passes a
+    // counter that jumps by a second, wraps, or counts the wrong unit, and can
+    // stall on a loaded CI machine. The virtual clock re-bases the counters,
+    // so expected values are exact regardless of wall time and test order.
     openmiles.useVirtualClock(0);
     defer openmiles.useRealClock();
     try testing.expectEqual(@as(u32, 0), openmiles.getMsCount());
@@ -1405,9 +1393,9 @@ test "getMsCount and getUsCount are exact under a virtual clock" {
 }
 
 test "getRedistDirectory is empty when none is set" {
-    // The redist directory is a process global. Asserting that it "starts"
-    // empty only holds while no earlier test left a value behind, so pin the
-    // state the API actually promises: a cleared directory reads back empty.
+    // The redist directory is a process global, so "starts empty" holds only
+    // while no earlier test set it. Pin what the API promises: a cleared
+    // directory reads back empty.
     openmiles.setRedistDirectory("./om_redist_probe");
     openmiles.setRedistDirectory("");
     defer openmiles.setRedistDirectory("");
@@ -1421,17 +1409,17 @@ test "setRedistDirectory and getRedistDirectory roundtrip" {
 }
 
 test "getRedistDirectoryCopy hands back an owned copy that outlives a rewrite" {
-    // getRedistDirectory borrows the shared buffer, so a caller that holds the
-    // bytes across a set reads whatever the set left there. The copy is taken
-    // under the lock and is the caller's to free, which is what the plugin scan
-    // in openDigitalDriver walks for its whole run.
+    // getRedistDirectory borrows the shared buffer, so a caller holding the
+    // bytes across a set reads whatever the set left. The copy is taken under
+    // the lock and owned by the caller; openDigitalDriver's plugin scan walks
+    // it for its whole run.
     openmiles.setRedistDirectory("./om_copy_first");
     const copy = try openmiles.getRedistDirectoryCopy(testing.allocator);
     defer testing.allocator.free(copy);
     openmiles.setRedistDirectory("./om_copy_second");
     try testing.expectEqualStrings("./om_copy_first", copy);
-    // The borrowed read follows the rewrite, which is what makes the copy the
-    // form a caller that holds the path has to use.
+    // The borrowed read follows the rewrite, so a caller holding the path must
+    // use the copy.
     try testing.expectEqualStrings("./om_copy_second", openmiles.getRedistDirectory());
 
     openmiles.setRedistDirectory("");
@@ -1445,7 +1433,7 @@ test "AIL_set_redist_directory returns the stored directory pointer (SDK char*)"
     defer openmiles.setRedistDirectory("");
     const ret = api_digital.AIL_set_redist_directory("/opt/miles");
     try testing.expectEqualStrings("/opt/miles", std.mem.span(ret));
-    // AIL_MIDI_handle_release now returns S32 (1 = released).
+    // AIL_MIDI_handle_release returns S32 (1 = released).
     const mh = @import("api/midi.zig");
     var scratch: u8 = 0;
     try testing.expectEqual(@as(i32, 1), mh.AIL_MIDI_handle_release(@ptrCast(&scratch)));
@@ -1516,9 +1504,9 @@ test "mssVolumeToGain boundary values" {
     try testing.expectEqual(@as(f32, 1.0), openmiles.mssVolumeToGain(200));
 
     // The 0..127 -> gain table is the SDK's volume_pan curve gain=(v/127)^(10/6)
-    // (wavefile.cpp AIL_API_set_sample_volume_pan), NOT the old v^3 it replaced.
-    // Pin three interior points so a regression to v^3 (which gives 0.016/0.128/
-    // 0.43 here) is caught, not just the 0.30..0.33 mid band.
+    // (wavefile.cpp AIL_API_set_sample_volume_pan), not the v^3 it replaced.
+    // Three interior points catch a regression to v^3 (0.016/0.128/0.43 here),
+    // which the 0.30..0.33 mid band alone misses.
     // Before 6.5 the table is linear, as Miles 6.0i measures.
     if (openmiles.mss_version < 65) {
         inline for (.{ .{ 32, 32.0 / 127.0 }, .{ 64, 64.0 / 127.0 }, .{ 96, 96.0 / 127.0 } }) |c| {
@@ -1562,8 +1550,8 @@ test "lockChannel and releaseChannel" {
 
     const ch = openmiles.lockChannel(seq);
     // Exact, not in-range: every slot was cleared above, so first-free
-    // allocation must hand back channel 0 (skipping 9). An in-range assert
-    // also passes for a scan that starts at the wrong slot.
+    // allocation returns channel 0 (skipping 9); an in-range assert also
+    // passes a scan starting at the wrong slot.
     try testing.expectEqual(@as(i32, 0), ch);
     try testing.expect(ch != 9);
 
@@ -1576,7 +1564,7 @@ test "lockChannel skips percussion channel 9" {
     const driver = try openmiles.MidiDriver.init(allocator);
     defer driver.deinit();
 
-    // Defensively clear any leaked channel locks from prior tests
+    // Clear channel locks leaked by prior tests.
     for (&openmiles.locked_channels.*) |*slot| slot.* = null;
 
     var seqs: [15]*openmiles.Sequence = undefined;
@@ -1624,9 +1612,9 @@ test "closing a MIDI driver releases the channels it locked" {
     try testing.expectEqual(@as(usize, 15), owned); // channel 9 is not lockable
     first.deinit();
 
-    // Every slot the dead driver held is free again; otherwise each
-    // open/close cycle would cost the process lockable channels and
-    // AIL_lock_channel would answer -1 for the rest of the run.
+    // Every slot the dead driver held is free again; otherwise each open/close
+    // cycle leaks lockable channels and AIL_lock_channel answers -1 for the
+    // rest of the run.
     for (openmiles.locked_channels.*) |slot| {
         try testing.expectEqual(@as(?*anyopaque, null), slot);
     }
@@ -1643,9 +1631,9 @@ test "freeing a sequence releases the channels it locked" {
 
     const seq = try openmiles.Sequence.init(driver);
     const ch = openmiles.lockChannel(@ptrCast(seq));
-    // Cleared above, so the first lock is channel 0 exactly (see the
-    // lockChannel test); `ch >= 0` also let a wrong-slot scan pass, and
-    // indexed the table with the unchecked value below.
+    // Cleared above, so the first lock is exactly channel 0 (see the
+    // lockChannel test); `ch >= 0` also passed a wrong-slot scan and indexed
+    // the table below with the unchecked value.
     try testing.expectEqual(@as(i32, 0), ch);
     seq.deinit();
     try testing.expectEqual(@as(?*anyopaque, null), openmiles.locked_channels[@intCast(ch)]);
@@ -1666,10 +1654,9 @@ test "preference defaults match MSS spec at version-correct indices" {
         try testing.expectEqual(@as(i32, 120), get(22)); // MDI_SERVICE_RATE
         try testing.expectEqual(@as(i32, 127), get(23)); // MDI_DEFAULT_VOLUME
         try testing.expectEqual(@as(i32, 2), get(26)); // MDI_DEFAULT_BEND_RANGE
-        // A slot the 3.x..8.x layout numbered differently must not still carry
-        // that layout's default, so a table half-migrated to the 9.x numbering
-        // cannot pass. Each row is the old index against the value the old
-        // layout stored there.
+        // A slot the 3.x..8.x layout numbered differently must not keep that
+        // layout's default, so a half-migrated table fails. Each row is the old
+        // index and the value the old layout stored there.
         const old_layout = [_]struct { number: u32, old_default: i32 }{
             .{ .number = @backingInt(openmiles.Pref.DIG_MIXER_CHANNELS), .old_default = 64 },
             .{ .number = @backingInt(openmiles.Pref.MDI_SERVICE_RATE), .old_default = 120 },
@@ -1721,11 +1708,10 @@ test "setFileError truncates long messages" {
 }
 
 test "error and path buffers cut on a character boundary" {
-    // Every message in these buffers names a file the library did not author,
-    // and a game directory outside ASCII is ordinary. The 255-byte cut lands
-    // inside a character of a long one, so what is stored has to drop that
-    // character whole: a lead byte left in the buffer is a broken sequence for
-    // the caller reading it as UTF-8.
+    // These buffers' messages name files the library did not author, and a
+    // non-ASCII game directory is ordinary. The 255-byte cut lands inside a
+    // character of a long one, so the stored text drops that character whole:
+    // a leftover lead byte is a broken sequence to a UTF-8 reader.
     openmiles.setLastError("cannot open \u{1F600}" ++ @as([300]u8, @splat('x')));
     defer openmiles.clearLastError();
     try testing.expect(std.unicode.utf8ValidateSlice(std.mem.sliceTo(&openmiles.last_error_buf, 0)));
@@ -1734,20 +1720,18 @@ test "error and path buffers cut on a character boundary" {
     defer openmiles.clearFileError();
     try testing.expect(std.unicode.utf8ValidateSlice(std.mem.sliceTo(&openmiles.last_file_error_buf, 0)));
 
-    // The redist bound is MAX_PATH, which Windows states in UTF-16 units, so a
-    // path of 200 CJK characters is inside it (200 units, 600 UTF-8 bytes) even
-    // though its byte count is well past what a byte-for-byte reading of the
-    // limit allows. Refusing it dropped every plugin with a report nothing reads.
+    // The redist bound is MAX_PATH in UTF-16 units, so 200 CJK characters (200
+    // units, 600 UTF-8 bytes) are inside it though far past a byte reading of
+    // the limit. Refusing it dropped every plugin with a report nothing reads.
     const cjk = "/" ++ comptimeRepeat("\u{00e9}", 199);
     openmiles.setRedistDirectory(cjk);
     defer openmiles.setRedistDirectory("");
     try testing.expectEqualStrings(cjk, openmiles.getRedistDirectory());
 
-    // Past MAX_PATH units, a path is refused rather than cut, so the previous
-    // directory stands. The units are what the limit counts, so 300 ASCII
-    // characters (300 units, 300 bytes) is over it while the 600-byte CJK path
-    // above is not. The two error buffers above are the ones that cut, and each
-    // has to drop a partial character whole.
+    // Past MAX_PATH units a path is refused, not cut, so the previous
+    // directory stands: 300 ASCII characters (300 units, 300 bytes) are over
+    // it while the 600-byte CJK path above is not. The two error buffers
+    // above are the ones that cut, and each drops a partial character whole.
     openmiles.setRedistDirectory("/" ++ @as([299]u8, @splat('a')));
     try testing.expectEqualStrings(cjk, openmiles.getRedistDirectory());
     openmiles.setRedistDirectory("/games/" ++ comptimeRepeat("\u{1F600}", 200));
@@ -1812,12 +1796,11 @@ test "Sample3D setVolume uses cubic curve" {
     try testing.expectEqual(@as(i32, 0), s.original_volume);
 
     // Endpoints pass under any monotonic curve (linear, cubic, ^(10/6) all
-    // give 0 at 0 and 1 at 127). Pin interior points to the SDK table so a
-    // regression to linear (64/127=0.504) or plain cubic (v^3) fails here:
-    // v^3 gives 0.016/0.128/0.430 at 32/64/96, ^(10/6) gives the constants
-    // below. mssVolumeToGain is pinned byte-for-byte elsewhere; this asserts
-    // Sample3D.setVolume actually routes through that table (and clamps
-    // original_volume for the 0..127 getter), not merely that endpoints hold.
+    // give 0 at 0 and 1 at 127). Interior points pinned to the SDK table fail
+    // a regression to linear (64/127=0.504) or cubic (0.016/0.128/0.430 at
+    // 32/64/96); ^(10/6) gives the constants below. mssVolumeToGain is pinned
+    // byte-for-byte elsewhere; this asserts Sample3D.setVolume routes through
+    // that table (and clamps original_volume for the 0..127 getter).
     if (openmiles.mss_version < 65) {
         inline for (.{ .{ 32, 32.0 / 127.0 }, .{ 64, 64.0 / 127.0 }, .{ 96, 96.0 / 127.0 } }) |c| {
             s.setVolume(c[0]);
@@ -1900,10 +1883,9 @@ test "DigitalDriver getActiveSampleCount" {
     // Uninitialized samples are stopped, not playing
     try testing.expectEqual(@as(u32, 0), driver.getActiveSampleCount(std.math.maxInt(u32)));
 
-    // The counter is what AIL_digital_CPU_percent scales by, so a sample that
-    // is actually playing must raise it and stopping that sample must lower it
-    // again. Asserting only the zero cases would pass if the loop counted
-    // nothing at all.
+    // AIL_digital_CPU_percent scales by this counter, so playing a sample must
+    // raise it and stopping it must lower it; zero cases alone pass a loop
+    // that counts nothing.
     const wav = try zeroWav(allocator);
     defer allocator.free(wav);
     try s1.loadFromMemory(wav, true);
@@ -2141,12 +2123,12 @@ test "isSafeProviderLibraryPath gates a direct load the way a scan does" {
 test "loadApplicationProviders skips corrupt plugins and missing directories" {
     // Games ship broken third-party .asi files; discovery must filter by
     // extension, skip unloadable candidates, and keep running (count 0, no
-    // provider registered, no crash) -- the same graceful-degradation contract
-    // native_rib_test exercises manually against real plugins.
+    // provider registered, no crash), the contract native_rib_test exercises
+    // manually against real plugins.
     const io = openmiles.io;
-    // A per-test tmp dir, not a fixed cwd name: a leftover from a killed run
-    // under a fixed name would be silently reused (PathAlreadyExists was
-    // accepted), so stale plugin files could change the scan's result.
+    // A per-test tmp dir, not a fixed cwd name: a killed run's leftover under
+    // a fixed name would be silently reused (PathAlreadyExists was accepted),
+    // so stale plugin files could change the scan's result.
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
@@ -2165,10 +2147,10 @@ test "loadApplicationProviders skips corrupt plugins and missing directories" {
 }
 
 test "sortedPluginNames returns the directory's plugins in name order" {
-    // The scan feeds provider registration and RIB_enumerate_providers, so the
-    // list it produces must depend on the directory's contents and nothing
-    // else. A directory read returns entries in filesystem order, so the names
-    // are created here in reverse and the result is asserted sorted.
+    // The scan feeds provider registration and RIB_enumerate_providers, so
+    // its list must depend only on the directory's contents. A directory read
+    // returns filesystem order, so names are created in reverse and the
+    // result is asserted sorted.
     const io = openmiles.io;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -2188,10 +2170,10 @@ test "sortedPluginNames returns the directory's plugins in name order" {
 }
 
 test "unregistering an interface name removes every registration of it" {
-    // A provider can hold two registrations under one name (RIB_Main may call
-    // register more than once). Unregistering must take both: dropping only
-    // the first would leave a copy still answering entry lookups, and the
-    // second unregister would then still change state.
+    // A provider can hold two registrations under one name (RIB_Main may
+    // register more than once). Unregistering takes both: dropping only the
+    // first leaves a copy answering entry lookups, and a second unregister
+    // would still change state.
     const p = try openmiles.Provider.init(testing.allocator);
     defer p.deinit();
 
@@ -2244,10 +2226,9 @@ test "registering an interface rejects a count that is negative or over the ceil
 }
 
 test "unregistering by handle drops only the interface it names" {
-    // A plugin unregisters through the handle RIB_register_interface handed it,
-    // so a name-keyed drop is not reachable for it. The handle is specific to
-    // one registration: the interface the plugin no longer serves must stop
-    // answering entry lookups while the one it kept stays.
+    // A plugin unregisters through the handle RIB_register_interface gave it,
+    // so it cannot reach a name-keyed drop. The handle names one registration:
+    // the dropped interface stops answering entry lookups; the kept one stays.
     const p = try openmiles.Provider.init(testing.allocator);
     defer p.deinit();
 
@@ -2309,14 +2290,13 @@ test "an interface handle counter that has run out refuses to reuse a handle" {
 }
 
 test "loading the same plugin path twice is recognised as one provider" {
-    // A rescan of a plugin directory must not load a second copy of a module
-    // that is already up; the resolved path is the identity, so the same file
-    // reached by a second path is skipped too.
+    // A rescan must not load a second copy of a module already up; the
+    // resolved path is the identity, so the same file reached by a second path
+    // is skipped too.
     //
     // build.zig makes the test step depend on installing mock.asi, so under
-    // `zig build test` the fixture is always present; a missing one is broken
-    // wiring, not an absent optional input, and must not report a green run
-    // with the whole dlopen path untested.
+    // `zig build test` a missing fixture is broken wiring and must not report
+    // a green run with the dlopen path untested.
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
 
@@ -2335,11 +2315,11 @@ test "loading the same plugin path twice is recognised as one provider" {
 }
 
 test "opening the same in-memory plugin image twice keeps one module" {
-    // AIL_open_ASI_provider is the one load path that had no identity to dedup
+    // AIL_open_ASI_provider was the one load path with no identity to dedup
     // on: a second open of the same bytes wrote a second temp image and loaded
-    // a second copy of the module, and both stayed up until the process ended.
-    // The key is the image content, so the same bytes reached through another
-    // buffer are the same module, and a different image is a different one.
+    // a second module copy, both up until the process ended. The key is the
+    // image content: the same bytes through another buffer are the same
+    // module; a different image is a different one.
     const image = "MZ\x90\x00 the same plugin, opened twice";
     const key = openmiles.Provider.imageKeyOf(image);
     const copy = try testing.allocator.dupe(u8, image);
@@ -2368,8 +2348,8 @@ test "opening the same in-memory plugin image twice keeps one module" {
     try testing.expectEqual(@as(usize, 2), openmiles.Provider.openImageCount());
 
     // Two opens, two closes: the first leaves the module loaded, the second
-    // takes it down and empties the registry, so a repeated open cannot leave
-    // the count (or the modules) growing.
+    // unloads it and empties the registry, so repeated opens cannot grow the
+    // count or the modules.
     try testing.expect(!first.releaseImage());
     try testing.expectEqual(@as(usize, 2), openmiles.Provider.openImageCount());
     try testing.expect(first.releaseImage());
@@ -2402,9 +2382,9 @@ test "AIL_open_digital_driver twice returns the driver already open" {
 }
 
 test "AIL_waveOutOpen takes a counted open of the same digital driver" {
-    // waveOutOpen and open_digital_driver are two names for the one device the
-    // process has. Opening through both has to hand back the same handle, and
-    // closing one has to leave the device the other still holds.
+    // waveOutOpen and open_digital_driver name the process's one device:
+    // opening through both must return the same handle, and closing one must
+    // leave the device the other holds.
     defer {
         if (openmiles.lastDigitalDriver()) |d| openmiles.closeDigitalDriver(d);
     }
@@ -2432,9 +2412,9 @@ test "AIL_open_midi_driver twice returns the driver already open" {
 
 test "teardown closes every MIDI device, not only the current one" {
     // AIL_DLS_open and AIL_create_wave_synthesizer each build a device and take
-    // the "current driver" slot, so a game holding two left the first one
-    // unreachable from shutdown: its allocation, its soundfont and its sequences
-    // stayed for the life of the process.
+    // the "current driver" slot, so a game holding two left the first
+    // unreachable from shutdown: its allocation, soundfont and sequences lived
+    // as long as the process.
     defer openmiles.closeAllDrivers();
     openmiles.setLastMidiDriver(null);
     const first = openmiles.openMidiDriver() orelse return error.NoDriver;
@@ -2449,12 +2429,11 @@ test "teardown closes every MIDI device, not only the current one" {
 }
 
 // A driver close frees the driver, its engine and its soundfont. A game that
-// reaches its close from two paths (a DLS close and a MIDI close on the same
-// device, a shutdown path that also runs the game's own teardown) hands the
-// same handle to the close twice, and the second one uninitializes an engine
-// over freed memory and destroys the allocation again. The test allocator is
-// the leak checker, so that second free fails the test rather than passing
-// quietly.
+// reaches its close from two paths (a DLS close and a MIDI close on one
+// device, a shutdown path that also runs the game's teardown) closes the same
+// handle twice; the second uninitializes an engine over freed memory and
+// frees the allocation again. The test allocator is the leak checker, so that
+// second free fails the test.
 test "closing a driver twice closes it once" {
     const allocator = testing.allocator;
 
@@ -2514,14 +2493,13 @@ test "a redist directory startup already scanned loads no second copy" {
 }
 
 test "an application scan of a directory the driver already scanned loads no second copy" {
-    // The other order of the same pair: a game calls AIL_set_redist_directory
-    // and AIL_open_digital_driver before it hands the directory to
-    // RIB_load_application_providers, so the modules are in the driver's own
-    // provider list and the application list is still empty. The application
-    // scan has to see that list, or it dlopens a second copy of every module
-    // the process already holds, and both copies stay loaded until
-    // AIL_shutdown. The module is copied under a path of its own so the
-    // identity under test is one no other test in this process registered.
+    // The reverse order: a game calls AIL_set_redist_directory and
+    // AIL_open_digital_driver before passing the directory to
+    // RIB_load_application_providers, so the modules are in the driver's
+    // provider list and the application list is empty. The application scan
+    // must see the driver's list, or it dlopens a second copy of every module
+    // the process holds, both loaded until AIL_shutdown. The module is copied
+    // to its own path so no other test in this process registered its identity.
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
     // Per-test tmp dir, not a fixed cwd name: a leftover from a killed run
@@ -2577,12 +2555,11 @@ test "adopting a module already in the plugin list unloads the second copy" {
     // report a green run with adoptPlugin untested.
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
-    // A copy under a path of its own, so the identity under test is one no
-    // other test in this process has registered. The copy needs a directory
-    // component: the loader resolves a bare file name as a system library.
-    // Per-test tmp dir, not a fixed cwd name: a leftover from a killed run
-    // under a fixed name would be silently reused, so a stale module copy
-    // could change the identity under test.
+    // A copy under its own path, so no other test in this process registered
+    // its identity. The copy needs a directory component: the loader resolves
+    // a bare file name as a system library. Per-test tmp dir, not a fixed cwd
+    // name: a killed run's leftover under a fixed name would be silently
+    // reused, so a stale module copy could change the identity under test.
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
@@ -2666,12 +2643,11 @@ test "a freed provider handle is not handed out again" {
 }
 
 test "a freed driver-listed provider handle is not handed out again" {
-    // The driver scan tracks its modules in the driver's own list, so
-    // freeing one of those handles through the generic free left the freed
-    // pointer in that list: findLoadedProviderByPath answered a later load
-    // with freed memory, and the driver's deinit freed the module a second
-    // time. The free must unlink from the driver's list as it does from the
-    // application list.
+    // The driver scan tracks its modules in the driver's own list, so freeing
+    // one through the generic free left the freed pointer there:
+    // findLoadedProviderByPath answered a later load with freed memory, and
+    // the driver's deinit freed the module again. The free must unlink from
+    // the driver's list as from the application list.
     const api_rib = @import("api/rib.zig");
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
@@ -2750,7 +2726,6 @@ test "DigitalDriver setMasterVolume and getMasterVolume" {
     try testing.expectApproxEqAbs(@as(f32, 1.0), driver.getMasterVolume(), 0.01);
     // A non-finite volume is refused wholesale (documented guard above
     // setMasterVolume): NaN/inf must not silence or blast every voice.
-    // The loose 0.49..0.51 check this replaces passed silently here.
     driver.setMasterVolume(0.5);
     driver.setMasterVolume(std.math.nan(f32));
     try testing.expectApproxEqAbs(@as(f32, 0.5), driver.getMasterVolume(), 0.01);
@@ -2798,10 +2773,9 @@ test "combined active count saturates once across both lists" {
     try s3d.loadFromMemory(wav, true);
     s2d.start();
     s3d.start();
-    // Below the cap the combined count is the sum of the two lists; at the
-    // cap it saturates without resolving either tail -- the CPU-percent
-    // polls scale this sum by 32 and clamp at 100, so a saturated 32 must
-    // read exactly 100 there and never more.
+    // Below the cap the combined count is the sum of both lists; at the cap it
+    // saturates without resolving either tail. The CPU-percent polls scale
+    // this sum by 32 and clamp at 100, so a saturated 32 reads exactly 100.
     try testing.expectEqual(@as(u32, 2), driver.getActiveSampleCountCombined(std.math.maxInt(u32)));
     try testing.expectEqual(@as(u32, 1), driver.getActiveSampleCountCombined(1));
     try testing.expectEqual(@as(u32, 0), driver.getActiveSampleCountCombined(0));
@@ -2829,10 +2803,10 @@ test "Sample setVolume and setPan land on the engine fields" {
     }
 }
 
-// The registry is global and shared: AIL_active_sequence_count reports how
-// many tracked sequences are playing, so registering, playing, stopping and
-// releasing must each move it. Asserting only the empty-registry zero would
-// pass if the counter always answered 0 or if register/unregister did nothing.
+// The registry is global: AIL_active_sequence_count reports how many tracked
+// sequences are playing, so register, play, stop and release must each move
+// it. Asserting only the empty-registry zero passes a counter stuck at 0 or a
+// register/unregister that does nothing.
 test "getActiveSequenceCount follows register, play, stop and release" {
     const allocator = testing.allocator;
     const driver = try openmiles.MidiDriver.init(allocator);
@@ -2861,12 +2835,11 @@ test "getActiveSequenceCount follows register, play, stop and release" {
     try testing.expectEqual(before, openmiles.getActiveSequenceCount());
 }
 
-// A sequence names the driver that made it, and the table it is tracked in is
-// walked by pointer. A driver close marks its sequences orphaned rather than
-// dropping them: the entry is what a release is matched against, and dropping
-// it would leave a handle the game still holding unclaimable. An orphan is
-// skipped by every walk, so the freed driver address it keeps is never compared
-// against a live one.
+// A sequence names its driver, and its tracking table is walked by pointer. A
+// driver close marks its sequences orphaned instead of dropping them: a
+// release is matched against the entry, and dropping it would leave the
+// game's handle unclaimable. Every walk skips an orphan, so its freed driver
+// address is never compared against a live one.
 test "closing a MIDI driver orphans its sequences until they are released" {
     const allocator = testing.allocator;
     const before = openmiles.trackedSequenceCount();
@@ -2889,10 +2862,9 @@ test "closing a MIDI driver orphans its sequences until they are released" {
 }
 
 // The free behind a release is not idempotent: a second one uninitializes a
-// sound and a data source over freed memory and hands the allocator an address
-// it has already released. A game that releases a handle from two paths (its
-// own teardown and a sequence-closing driver) reaches it twice, and the state
-// after that has to be the state one release left.
+// sound and data source over freed memory and frees an address again. A game
+// releasing a handle from two paths (its teardown and a sequence-closing
+// driver) reaches it twice, and must end in the state one release left.
 test "releasing a sequence handle twice releases it once" {
     const allocator = testing.allocator;
     const before = openmiles.trackedSequenceCount();
@@ -2954,8 +2926,8 @@ test "Sample start on uninitialized resets done flag" {
     sample.end();
     try testing.expectEqual(openmiles.SampleStatus.done, sample.status());
 
-    // start() on an uninitialized sample can't actually play; status stays
-    // SMP_DONE (not SMP_STOPPED -- nothing was explicitly stopped).
+    // start() on an uninitialized sample cannot play; status stays SMP_DONE
+    // (not SMP_STOPPED: nothing was explicitly stopped).
     sample.start();
     try testing.expectEqual(openmiles.SampleStatus.done, sample.status());
 }
@@ -2968,15 +2940,11 @@ test "Sequence start agrees with its reported status" {
     const seq = try openmiles.Sequence.init(driver);
     defer seq.deinit();
 
-    // start() on a never-loaded sequence: ensureSoundInitialized succeeds
-    // (no soundfont needed to init the empty sound) and ma_sound_start
-    // succeeds on the null-device engine used here, so the documented
-    // outcome is .playing with is_done cleared. The old form branched on
-    // is_playing itself, so it passed whether start() worked, silently
-    // failed, or status() was hardcoded to either answer -- it asserted
-    // only that status() agrees with the flag it reads, a tautology.
-    // Pin the concrete outcome instead; if start() regresses to leaving
-    // the sequence stopped, this fails instead of following it.
+    // start() on a never-loaded sequence: ensureSoundInitialized succeeds (no
+    // soundfont needed for the empty sound) and ma_sound_start succeeds on the
+    // null-device engine, so the documented outcome is .playing with is_done
+    // cleared. Pin it, so a start() that leaves the sequence stopped fails
+    // (branching on is_playing only checked status() against its own flag).
     seq.start();
     try testing.expect(seq.is_playing.load(.acquire));
     try testing.expect(!seq.is_paused);
@@ -3191,10 +3159,10 @@ test "Sample setReverb with zero level clears reverb" {
 }
 
 test "reloading a reverbed sample frees its delay node (no leaks)" {
-    // A sample given reverb and then reloaded used to keep the delay node
-    // allocated and wired to the engine: every load path tears the playback
-    // state down and remounts, so a game that reloads a streaming sample with
-    // reverb set leaked one node per reload for as long as it kept streaming.
+    // A sample given reverb and then reloaded kept the delay node allocated and
+    // wired to the engine: every load path tears playback state down and
+    // remounts, so reloading a streaming sample with reverb set leaked one node
+    // per reload.
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
     defer driver.deinit();
@@ -3245,8 +3213,8 @@ test "Sample3D setOrientation stores all components" {
 
 test "AIL_set_sample_file loads a whole image and reports failure on garbage" {
     // The C entry point games call to hand a sample its audio: 1 on success, 0
-    // on a load that failed (with AIL_last_error naming it). Nothing asserted it
-    // before, so a regression to "always return 1" or "always 0" was invisible.
+    // on a failed load (with AIL_last_error naming it), so "always 1" or
+    // "always 0" fails.
     const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer driver.deinit();
 
@@ -3369,9 +3337,8 @@ test "AIL_stream_loop_count: -1 on null, remaining count otherwise (SDK preload 
 }
 
 test "AIL_stream_status: paused/never-started -> SMP_STOPPED, playing -> PLAYING (SDK)" {
-    // SDK mssstrm.cpp: a stream's status differs from a plain sample's -- a
-    // paused or not-yet-started stream is SMP_STOPPED (a paused 2D sample would
-    // be SMP_PLAYING; a never-started one SMP_DONE).
+    // SDK mssstrm.cpp: a paused or not-yet-started stream is SMP_STOPPED,
+    // unlike a plain sample (paused 2D: SMP_PLAYING; never started: SMP_DONE).
     const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer driver.deinit();
     const s = try openmiles.Sample.init(driver);
@@ -3423,8 +3390,8 @@ test "AIL_end_3D_sample fires the 3D EOS callback once (live->DONE only)" {
 }
 
 test "AIL_end_sample fires the EOS callback once (only on the live->DONE transition)" {
-    // SDK wavefile.cpp AIL_API_end_sample sets SMP_DONE and fires EOB+EOS only if
-    // the sample was not already done -- so ending a never-played (already SMP_DONE)
+    // SDK wavefile.cpp AIL_API_end_sample sets SMP_DONE and fires EOB+EOS only
+    // if the sample was not already done: ending a never-played (SMP_DONE)
     // sample fires nothing, and a second end() does not re-fire.
     const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer driver.deinit();
@@ -3452,10 +3419,10 @@ test "AIL_end_sample fires the EOS callback once (only on the live->DONE transit
 }
 
 test "AIL_register_SOB_callback: the callback actually fires on AIL_start_sample" {
-    // The registration round-trip is covered elsewhere; this checks the harder
-    // property -- that a registered Start-Of-Buffer callback is genuinely invoked
-    // (with the AILSAMPLECB void(HSAMPLE) signature) when the sample starts, not
-    // merely stored. Start fires SOB synchronously, so this is deterministic.
+    // Registration round-trips elsewhere; this checks that a registered
+    // Start-Of-Buffer callback is invoked (AILSAMPLECB void(HSAMPLE)) when the
+    // sample starts, not merely stored. Start fires SOB synchronously, so this
+    // is deterministic.
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
     defer driver.deinit();
@@ -3527,7 +3494,7 @@ test "paused 2D sample reports SMP_PLAYING, paused 3D reports SMP_STOPPED" {
 
 test "AIL_quick_status returns QSTAT_* values, not the SMP_* bitmask" {
     // The Quick API has its own status enum: QSTAT_DONE=1, QSTAT_LOADED=2,
-    // QSTAT_PLAYING=3 — distinct from SMP_FREE=1/DONE=2/PLAYING=4/STOPPED=8.
+    // QSTAT_PLAYING=3, distinct from SMP_FREE=1/DONE=2/PLAYING=4/STOPPED=8.
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
     defer driver.deinit();
@@ -3573,9 +3540,8 @@ test "AIL_quick_load_mem owns its image, so AIL_quick_copy duplicates the audio"
     const copy = api_quick.AIL_quick_copy(loaded) orelse return error.QuickCopyFailed;
     defer api_quick.AIL_quick_unload(copy);
 
-    // The copy plays the same audio as the source. A borrow-the-caller's-buffer
-    // load left the copy holding nothing, so it reported QSTAT_LOADED forever
-    // and produced silence.
+    // The copy plays the source's audio. Borrowing the caller's buffer left the
+    // copy holding nothing: QSTAT_LOADED forever, and silence.
     try testing.expectEqual(loaded.getMsPosition().total, copy.getMsPosition().total);
     try testing.expectEqual(@as(i32, 2), api_quick.AIL_quick_status(copy)); // QSTAT_LOADED
     try testing.expectEqual(@as(i32, 1), api_quick.AIL_quick_play(copy, 1));
@@ -3591,18 +3557,16 @@ test "AIL_startup returns an incrementing use count (SDK refcount)" {
 }
 
 test "concurrent startups leave exactly one startup provider" {
-    // A game that brings the audio up from a worker thread while its main
-    // thread does the same runs startup() twice at once. The claim on the
-    // published provider is a load followed by a store, so the two threads
-    // could both read null and both build a provider: the one that lost the
-    // store was unreachable from then on, keeping its interfaces and name
+    // A game starting audio on a worker thread while its main thread does the
+    // same runs startup() twice at once. Claiming the published provider is a
+    // load then a store, so both threads could read null and build a
+    // provider: the store's loser was unreachable, its interfaces and name
     // allocated for the life of the process while shutdown freed only the
-    // winner. Each thread reading the provider back after its own call is what
-    // exposes that: on the racing build the two disagree, because one of them
-    // is reading a provider the other has already replaced.
+    // winner. Each thread reading the provider back after its call exposes
+    // that: on the racing build they disagree.
     // The count is process-global and earlier tests left uses outstanding, so
-    // drain it to get the engine down, then put a startup back at the end: the
-    // state the suite expects to inherit.
+    // drain it to take the engine down, then restore one startup at the end:
+    // the state the suite expects to inherit.
     while (api_digital.startupUseCount() > 0) api_digital.AIL_shutdown();
     try testing.expectEqual(@as(?*openmiles.Provider, null), openmiles.startupProvider());
 
@@ -3642,13 +3606,11 @@ test "concurrent startups leave exactly one startup provider" {
 }
 
 test "AIL_shutdown holds the engine up until the last use count is released" {
-    // Two startups and two shutdowns, in the order a game that nests the Quick
-    // API inside the standard one calls them, must leave what one startup and
-    // one shutdown leaves: the engine is up after the first shutdown, and the
-    // teardown lands on the last. The count is process-global and other tests
-    // leave it at whatever they held, so this establishes the baseline it
-    // asserts against rather than inheriting one: a filtered run of this test
-    // alone has to reach the same conclusion as a full-suite run.
+    // Two startups and two shutdowns, nested as by a game using the Quick API
+    // inside the standard one, must leave what one pair leaves: the engine is
+    // up after the first shutdown and torn down on the last. The count is
+    // process-global, so this sets its own baseline: a filtered run of this
+    // test alone must reach the same result as a full-suite run.
     const before = api_digital.startupUseCount();
     _ = api_digital.AIL_startup();
     const drained = api_digital.AIL_startup();
@@ -3657,9 +3619,8 @@ test "AIL_shutdown holds the engine up until the last use count is released" {
     // Still one use outstanding, so nothing may have been released.
     try testing.expect(openmiles.startupProvider() != null);
 
-    // Release every remaining use. shutdown() beyond the count is a no-op
-    // rather than a second teardown, so a caller that double-shuts down is the
-    // same as one that does not.
+    // Release every remaining use. shutdown() past the count is a no-op, not a
+    // second teardown, so a double shutdown equals a single one.
     while (api_digital.startupUseCount() > 0) {
         api_digital.AIL_shutdown();
     }
@@ -3747,10 +3708,10 @@ test "AIL_speaker_configuration returns the default stereo speaker array (SDK)" 
 }
 
 test "output_speaker_index matches the SDK MSS_SPEAKER->channel map" {
-    // wavefile.cpp output_speaker_index[logical_channels][MSS_SPEAKER]. Verify the
-    // distinctive (non-sequential) entries so an accidental edit to the multi-
-    // channel routing table is caught. MSS_SPEAKER: FL=0 FR=1 FC=2 LFE=3 BL=4
-    // BR=5 FLC=6 FRC=7 BC=8 SL=9 SR=10.
+    // wavefile.cpp output_speaker_index[logical_channels][MSS_SPEAKER]: check
+    // the distinctive (non-sequential) entries to catch an edit to the
+    // multichannel routing table. MSS_SPEAKER: FL=0 FR=1 FC=2 LFE=3 BL=4 BR=5
+    // FLC=6 FRC=7 BC=8 SL=9 SR=10.
     const T = openmiles.speaker.output_speaker_index;
     // Stereo: only FL/FR map; FC is absent.
     try testing.expectEqual(@as(i8, 0), T[2][0]); // FL
@@ -3838,11 +3799,10 @@ test "AIL_set/sample_channel_levels round-trip + default routing (SDK)" {
 }
 
 test "AIL_set/sample_channel_levels_v7 round-trips through the identity matrix" {
-    // The v7 entry points have no src/dst speaker arrays, so they synthesize an
-    // identity matrix: logical output channel i carries source channel i. It
-    // has to be a real array, not a forwarded null: null src/dst is the v8
-    // reset path, so a wrapper that passed nulls through would report success
-    // and hand the caller back the defaults it had just replaced.
+    // The v7 entry points have no src/dst speaker arrays, so they synthesize
+    // an identity matrix (logical output channel i carries source channel i).
+    // It must be a real array: null src/dst is the v8 reset path, so passing
+    // nulls through would report success and restore the defaults just set over.
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2); // stereo out
     defer drv.deinit();
     const s = try openmiles.Sample.init(drv);
@@ -3904,10 +3864,9 @@ test "AIL_set/sample_speaker_scale_factors round-trip via the channel map (SDK)"
     api_v8.AIL_sample_speaker_scale_factors(s, &idx, &out, 3);
     try testing.expect(@abs(out[0] - 0.25) < 0.0001 and @abs(out[1] - 0.75) < 0.0001);
     try testing.expectEqual(@as(f32, 0), out[2]); // BACK_LEFT unmapped -> 0, not caller's stale -1
-    // Null/zero guards: no crash, and the levels the last real call stored are
-    // still the ones the getter reports. Reading them back is the assertion; a
-    // setter that wrote speaker_levels[] on a null sample or a zero count would
-    // leave these at 0.25/0.75 otherwise unnoticed.
+    // Null/zero guards: no crash, and the getter still reports the levels the
+    // last real call stored. A setter writing speaker_levels[] on a null sample
+    // or zero count would change these 0.25/0.75 values.
     api_v8.AIL_set_sample_speaker_scale_factors(null, &idx, &set_lv, 3);
     api_v8.AIL_set_sample_speaker_scale_factors(s, null, &set_lv, 3);
     api_v8.AIL_set_sample_speaker_scale_factors(s, &idx, &set_lv, 0);
@@ -4028,7 +3987,7 @@ test "timer can stop itself from inside its callback without deadlocking" {
 }
 
 test "AIL_file_type classifies WAV/MIDI/XMIDI/OGG/VOC/BINKA/DLS/MLS (SDK)" {
-    // Complete PCM WAV — AIL_WAV_info (and thus file_type) needs a data chunk.
+    // Complete PCM WAV: AIL_WAV_info (and so file_type) needs a data chunk.
     const pcm: [32]u8 = @splat(0);
     const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 8000, 16);
     defer testing.allocator.free(wav);
@@ -4070,9 +4029,9 @@ test "AIL_file_type classifies WAV/MIDI/XMIDI/OGG/VOC/BINKA/DLS/MLS (SDK)" {
 
 test "AIL_file_type MPEG scan honors the version-dependent header-size cap" {
     // AIL_MAX_FILE_HEADER_SIZE bounds the MPEG frame-sync scan: 4096 before MSS
-    // 7.0, 8192 from 7.0 on (verified by disassembling AIL_file_type). Place a
-    // valid MPEG-1 Layer III frame sync (FF FB 90 00) at offset 5000 -- inside the
-    // 8192 window but past the 4096 one -- so the classification flips on version.
+    // 7.0, 8192 from 7.0 (verified by disassembling AIL_file_type). An MPEG-1
+    // Layer III frame sync (FF FB 90 00) at offset 5000, inside the 8192
+    // window but past 4096, flips the classification on version.
     var buf: [5104]u8 = @splat(0);
     buf[5000] = 0xFF;
     buf[5001] = 0xFB;
@@ -4125,18 +4084,17 @@ test "AIL_compress_ADPCM/decompress_ADPCM round-trip through raw-block AILSOUNDI
     try testing.expectEqual(@as(i32, 16), outi.bits);
     try testing.expectEqual(@as(i32, 1), outi.channels);
     try testing.expectEqual(@as(u32, 22050), outi.rate);
-    // The SDK sizes the decoded output to exactly info->samples frames
-    // (samples*ch*16/8); the IMA block padding is trimmed, so the frame count is
-    // the declared sample count exactly -- not the block-rounded total.
+    // The SDK sizes decoded output to exactly info->samples frames
+    // (samples*ch*16/8), trimming IMA block padding, so the frame count is the
+    // declared sample count, not the block-rounded total.
     try testing.expectEqual(mid.samples, outi.samples);
     try testing.expectEqual(@as(u32, 2000), outi.samples);
 
-    // Fidelity: the decoded PCM must actually track the source ramp -- not just
-    // carry a correct header. A decoder that emitted silence or garbage would
-    // satisfy every structural check above. IMA ADPCM stores the first sample of
-    // each block verbatim and tracks a smooth slope tightly, so compare the clean
-    // monotonic run before the first sawtooth wrap (i in 0..199) within a lossy
-    // tolerance. Read via byte offsets to avoid any alignment assumption.
+    // Fidelity: the decoded PCM must track the source ramp; a decoder emitting
+    // silence or garbage passes every structural check above. IMA ADPCM stores
+    // each block's first sample verbatim and tracks a smooth slope tightly, so
+    // compare the monotonic run before the first sawtooth wrap (i in 0..199)
+    // within a lossy tolerance. Read via byte offsets to assume no alignment.
     const dec: [*]const u8 = @ptrCast(outi.data_ptr.?);
     try testing.expect(outi.data_len >= 190 * 2);
     var max_err: i32 = 0;
@@ -4161,9 +4119,9 @@ test "AIL_compress_ADPCM/decompress_ADPCM round-trip through raw-block AILSOUNDI
 }
 
 test "IMA ADPCM step/index tables match the SDK (mssadpcm.cpp) byte-for-byte" {
-    // The round-trip tests only prove our encode/decode are self-consistent; if
-    // both shared a corrupted table they'd still round-trip while diverging from
-    // real MSS. Lock the tables directly to the SDK's step[] and next_step[].
+    // Round-trip tests only prove encode/decode are self-consistent; a shared
+    // corrupted table still round-trips while diverging from real MSS. Lock
+    // the tables to the SDK's step[] and next_step[].
     const enc = openmiles; // tables re-exported through root
     const sdk_step = [89]i32{
         7,     8,     9,     10,    11,    12,    13,    14,    16,    17,    19,    21,    23,
@@ -4181,11 +4139,11 @@ test "IMA ADPCM step/index tables match the SDK (mssadpcm.cpp) byte-for-byte" {
 }
 
 test "buildAdpcmWav carries the IMA step index across block headers (MSS parity)" {
-    // MSS (mssadpcm.cpp) carries the step index across blocks; each block header
-    // stores the value carried in from the prior block, not a fresh 0. With a
-    // loud, fast-adapting signal the step index saturates within the first block,
-    // so the SECOND block's header step-index byte must be non-zero -- the old
-    // per-block reset wrote 0 there, diverging from MSS from block 2 on.
+    // MSS (mssadpcm.cpp) carries the step index across blocks: each block
+    // header stores the value carried from the prior block, not 0. A loud,
+    // fast-adapting signal saturates the step index within the first block, so
+    // the second block's header step-index byte must be non-zero; a per-block
+    // reset writes 0 there, diverging from MSS from block 2 on.
     const allocator = testing.allocator;
     // mono @ 11025 Hz -> block_size 256, spb 505; >505 samples spans 2 blocks.
     var pcm: [1100]i16 = undefined;
@@ -4354,7 +4312,7 @@ test "AIL_WAV_file_write interprets the DIG_F format code (not a bit depth)" {
 
     // DIG_F_MULTICHANNEL_MASK (16) packs the channel count in the high 16 bits.
     // MSS 8.0+ writes that count; pre-8.0 has no multichannel path (bit 16 was
-    // DIG_F_USING_ASI there) so it falls back to the stereo bit -> here, mono.
+    // DIG_F_USING_ASI) and falls back to the stereo bit, here mono.
     const mc_format: i32 = (6 << 16) | 16 | 1; // 6ch, multichannel, 16-bit
     try testing.expectEqual(@as(i32, 1), dg.AIL_WAV_file_write(path, @ptrCast(@constCast(&data)), data.len, 22050, mc_format));
     const b3 = try H.readWav(path, &rb);
@@ -4382,8 +4340,8 @@ test "AIL_WAV_file_write reports a short write instead of a truncated file" {
     const fault: openmiles.fs_compat.Fault = .{ .truncate_write = Faults.truncate };
     defer openmiles.fs_compat.fault = null;
     openmiles.fs_compat.fault = &fault;
-    // A partial WAV on disk must not read as success: the caller told it
-    // succeeded would read the truncated image back as a complete file.
+    // A partial WAV on disk must not read as success, or the caller reads the
+    // truncated image back as a complete file.
     try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write(path, @ptrCast(@constCast(&data)), data.len, 22050, 3));
     try testing.expect(api_file.AIL_file_error()[0] != 0);
     // The partial file itself is removed, so a later read cannot take the
@@ -4825,9 +4783,9 @@ test "ms_position uses the effective playback rate (rate*factor) round-trip" {
     s.setMsPosition(500);
     const p = s.getMsPosition();
     try testing.expect(@abs(p.current - 500) <= 2); // round-trips at the effective rate
-    // total is the playback DURATION at the effective rate: 16000 frames / 16000 Hz
-    // = 1000 ms (a 2-second native sample plays in 1 s at 2x), not the 2000 ms it
-    // would report at the native rate.
+    // total is the playback duration at the effective rate: 16000 frames /
+    // 16000 Hz = 1000 ms (a 2-second native sample plays in 1 s at 2x), not
+    // the 2000 ms at the native rate.
     try testing.expect(@abs(p.total - 1000) <= 2);
     var cursor: u64 = 0;
     _ = openmiles.ma.ma_sound_get_cursor_in_pcm_frames(&s.sound, &cursor);
@@ -4848,8 +4806,8 @@ test "AIL_set_sample_position rounds to the granularity boundary (SDK)" {
 }
 
 test "AIL_start_sample rewinds to the beginning (SDK buf[tail].pos = 0)" {
-    // SDK AIL_API_start_sample resets position to 0 before playing -- it does
-    // not continue from where the sample was (that is AIL_resume_sample's job).
+    // SDK AIL_API_start_sample resets position to 0 before playing; resuming
+    // from where the sample was is AIL_resume_sample's job.
     const s = try loadedSample(testing.allocator, 4096, 2, 44100);
     const drv = s.driver;
     defer drv.deinit();
@@ -4903,9 +4861,9 @@ test "AIL_set_sample_info channel_mask round-trips via channel_count" {
 }
 
 test "AIL_set_sample_info channel-count selection matches per-version SDK logic" {
-    // Verified by disassembling AIL_API_set_sample_info: v8/v9 preserve the true
-    // channel count for >2 channels (multichannel path), while v7 and earlier have
-    // no multichannel path and downgrade anything that isn't exactly 2 to mono.
+    // Verified by disassembling AIL_API_set_sample_info: v8/v9 keep the true
+    // channel count for >2 channels (multichannel path); v7 and earlier have
+    // none and downgrade anything but exactly 2 to mono.
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
     const s = try openmiles.Sample.init(drv);
@@ -4936,10 +4894,10 @@ test "AIL_set_sample_info channel-count selection matches per-version SDK logic"
 }
 
 test "AIL_sample_playback_rate defaults to 11025 on a fresh, unloaded sample" {
-    // SDK AIL_API_init_sample seeds S->original_playback_rate = 11025, and the
-    // getter returns that field verbatim. A freshly allocated+init'd sample that
-    // has not loaded a file and has no app-set rate must therefore report 11025,
-    // not the device/mixer rate. Loading a file overwrites it with the native rate.
+    // SDK AIL_API_init_sample seeds S->original_playback_rate = 11025 and the
+    // getter returns it verbatim, so an init'd sample with no file loaded and
+    // no app-set rate reports 11025, not the device/mixer rate. Loading a file
+    // overwrites it with the native rate.
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
     const s = try openmiles.Sample.init(drv);
@@ -4971,8 +4929,8 @@ test "AIL_sample_reverb_levels round-trips and zeroes out-params on null" {
     try testing.expectEqual(@as(f32, 0.7), dry);
     try testing.expectEqual(@as(f32, 0.3), wet);
 
-    // Null handle: SDK (AIL_API_sample_reverb_levels) writes 0.0 to BOTH out-
-    // params rather than leaving them untouched (unlike the volume getters).
+    // Null handle: SDK (AIL_API_sample_reverb_levels) writes 0.0 to both
+    // out-params instead of leaving them untouched (unlike the volume getters).
     dry = 9;
     wet = 9;
     api_v7.AIL_sample_reverb_levels(null, &dry, &wet);
@@ -5002,10 +4960,10 @@ test "AIL_size_processed_digital_audio counts points from data_len (SDK)" {
     // Stereo 16-bit dest (format 3): point size = 4 -> 800 * 4 + 256 = 3456.
     try testing.expectEqual(@as(i32, 3456), dg.AIL_size_processed_digital_audio(8000, 3, 1, &info));
 
-    // IMA ADPCM source: the SDK counts 2 samples per byte (points <<= 1), unlike
-    // the 16-bit PCM path that halves the byte count. 400 ADPCM bytes -> 800
-    // mono points; dest mono 16-bit @ same rate -> 800*2 + 256 = 1856 (same as
-    // the 1600-byte PCM case above, since 400 nibbles-pairs decode to 800 samples).
+    // IMA ADPCM source: the SDK counts 2 samples per byte (points <<= 1),
+    // unlike the 16-bit PCM path that halves the byte count. 400 ADPCM bytes
+    // -> 800 mono points; dest mono 16-bit at the same rate -> 800*2 + 256 =
+    // 1856 (as the 1600-byte PCM case above).
     var adpcm: openmiles.AILSOUNDINFO = .{};
     adpcm.format = 0x0011; // WAVE_FORMAT_IMA_ADPCM
     adpcm.bits = 4;
@@ -5056,11 +5014,10 @@ test "AIL_process_digital_audio mixes PCM sources into the dest buffer" {
 }
 
 test "AIL_process_digital_audio frees a decode buffer of a source that runs out mid-mix" {
-    // An 8-bit source is promoted to an owned 16-bit buffer the mixer frees
-    // itself. Sources are dropped from the mix partitions the moment they
-    // exhaust, so a short one leaves the partitions before the sweep that frees
-    // the buffers runs: without a free at the drop the buffer leaks once per
-    // mix call, on the caller's most repeated path.
+    // An 8-bit source is promoted to an owned 16-bit buffer the mixer frees.
+    // Sources leave the mix partitions the moment they exhaust, before the
+    // sweep that frees the buffers runs, so without a free at the drop the
+    // buffer leaks once per mix call, on the caller's most repeated path.
     const saved = openmiles.global_allocator;
     openmiles.global_allocator = testing.allocator;
     defer openmiles.global_allocator = saved;
@@ -5118,10 +5075,10 @@ test "AIL_process_digital_audio widens 8-bit sources over the prefix it reaches"
 
 test "AIL_process_digital_audio resamples at floor(j*src_rate/dest_rate)" {
     // Mono 16-bit ramp source at 11025 Hz into an 8000 Hz mono dest. Output
-    // frame j must take source point floor(j*11025/8000) — the nearest-
-    // neighbour mapping the SDK mixer uses. Pins the division-free cursor
-    // against the closed form; the second source has no data (zero points)
-    // and must contribute nothing.
+    // frame j must take source point floor(j*11025/8000), the SDK mixer's
+    // nearest-neighbour mapping. Pins the division-free cursor against the
+    // closed form; the second source has no data (zero points) and must
+    // contribute nothing.
     var src: [64]i16 = undefined;
     for (&src, 0..) |*v, k| v.* = @intCast(k);
     var srcs = [_]openmiles.AILMIXINFO{ .{}, .{} };
@@ -5216,9 +5173,8 @@ test "Redbook getPosition returns 0 when stopped" {
 }
 
 test "Redbook getPosition advances during playback" {
-    // Virtual clock: the offset is exact, not "some positive value poll
-    // after a sleep" (which passed a position that never moved past the
-    // start offset, and could stall on a loaded machine).
+    // Virtual clock: the offset is exact. A positive poll after a sleep passed
+    // a position stuck at the start offset and could stall on a loaded machine.
     const allocator = testing.allocator;
     openmiles.useVirtualClock(100 * std.time.ns_per_ms);
     defer openmiles.useRealClock();
@@ -5342,11 +5298,10 @@ test "Timer init deinit and default properties" {
 }
 
 test "Timer setPeriodUs clamps zero and oversized periods" {
-    // The run loop sleeps in period-sized slices: a 0 period would spin
-    // the callback at full speed, and a period past u32 would truncate.
-    // Both clamps are documented on setPeriodUs/min_period_us but had no
-    // direct test (the frequency-conversion test reaches only the floor
-    // through the API wrapper).
+    // The run loop sleeps in period-sized slices: a 0 period would spin the
+    // callback at full speed, and a period past u32 would truncate. Both
+    // clamps are documented on setPeriodUs/min_period_us (the
+    // frequency-conversion test reaches only the floor, through the API).
     const dummy_cb = struct {
         fn cb(_: u32) callconv(.winapi) void {}
     }.cb;
@@ -5518,9 +5473,9 @@ test "Timer double stop is safe" {
 
 test "Timer concurrent start/stop never runs overlapping loops" {
     // Detector for the double-spawn race: two threads passing the is_running
-    // check simultaneously used to spawn two run loops, which fire the
-    // callback concurrently (plus one leaked thread handle). A single loop can
-    // never overlap itself, so any nonzero entry count is a proven race.
+    // check together spawned two run loops that fire the callback concurrently
+    // (plus a leaked thread handle). One loop never overlaps itself, so any
+    // nonzero entry count is a proven race.
     const CB = struct {
         var active: std.atomic.Value(u32) = .init(0);
         var overlapped: std.atomic.Value(bool) = .init(false);
@@ -5577,15 +5532,14 @@ test "Timer restart while a self-stopped callback is still running keeps one loo
         }
 
         fn restarter() void {
-            // Wait for the self-stop to have landed, not merely for the first
-            // fire: `fired` is bumped before the callback reaches stop(), so a
-            // restart issued on that alone can beat the stop. start() would then
-            // see the timer still running, return without respawning, and the
-            // callback's own stop() would clear is_running for good — the
-            // "timer is still running" assertion below reads false while the
-            // library did exactly what it was asked. is_running cleared with
-            // `fired` set is the window this test covers: the callback has
-            // self-stopped and has not returned yet.
+            // Wait for the self-stop to land, not just the first fire: `fired`
+            // is bumped before the callback reaches stop(), so a restart on
+            // that alone can beat the stop. start() would then see the timer
+            // running, return without respawning, and the callback's stop()
+            // would clear is_running for good: the "timer is still running"
+            // assertion below reads false though the library did as asked.
+            // is_running cleared with `fired` set is the window under test:
+            // the callback has self-stopped and not yet returned.
             while (fired.load(.monotonic) == 0 or @atomicLoad(bool, &timer.is_running, .acquire)) std.atomic.spinLoopHint();
             restart_issued.store(true, .release);
             timer.start();
@@ -5612,11 +5566,10 @@ test "Timer restart while a self-stopped callback is still running keeps one loo
 }
 
 test "Timer restart from inside its own callback resumes the same loop" {
-    // start() from the callback cannot join the thread it is running on, so it
-    // must resume the existing loop instead of spawning a second one. Before
-    // the retire branch existed this either spawned a second loop or blocked on
-    // state_mutex forever; either way the single surviving loop is the one the
-    // callback returns into.
+    // start() from the callback cannot join its own thread, so it must resume
+    // the existing loop, not spawn a second. Without the retire branch it
+    // spawned a second loop or blocked on state_mutex forever; either way the
+    // single surviving loop is the one the callback returns into.
     const CB = struct {
         var timer: *openmiles.Timer = undefined;
         var fires: std.atomic.Value(u32) = .init(0);
@@ -6013,10 +5966,9 @@ test "a denied open is not reported as a missing file" {
 }
 
 test "injected short writes store only the named prefix" {
-    // The temp image is the only file the library writes, and a write that
-    // stops short would otherwise be loaded as a module the caller never
-    // handed over. The write goes through the same schedule as the reads, so a
-    // simulation can produce a partial file.
+    // The temp image is the only file the library writes; a short write would
+    // be loaded as a module the caller never handed over. The write shares the
+    // reads' schedule, so a simulation can produce a partial file.
     const io = openmiles.io;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -6057,11 +6009,10 @@ test "injected short writes store only the named prefix" {
 }
 
 test "injected delete failures and the absolute temp-image create reach the seam" {
-    // The ASI image is created by absolute route and removed from either
-    // provider teardown or the failed-open path. Both went straight to std.Io,
-    // so a schedule could not fail a create that lands under the temp
-    // directory, and could not replay an image that stays on disk because it
-    // was still mapped.
+    // The ASI image is created by absolute path and removed by provider
+    // teardown or the failed-open path. Both went straight to std.Io, so a
+    // schedule could not fail a create under the temp directory or replay an
+    // image left on disk because it was still mapped.
     const io = openmiles.io;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -6147,11 +6098,10 @@ test "Sequence setChannelMap out-of-range physical clamps" {
 }
 
 test "preference defaults cover the 3.x..8.x Pref values" {
-    // Pref is the 3.x..8.x numbering; 9.x renumbered the table (covered by the
-    // version-aware test above), so this old-layout sweep only applies pre-9.0.
-    // It pins the preferences named below, not every member of the table.
-    // SkipZigTest, not a plain return: a plain return reports as passed at 9.x,
-    // claiming coverage this old-layout sweep never ran.
+    // Pref is the 3.x..8.x numbering; 9.x renumbered the table (version-aware
+    // test above), so this sweep applies only pre-9.0 and pins the preferences
+    // named below, not the whole table. SkipZigTest, not a plain return: that
+    // reports passed at 9.x, claiming coverage this sweep never ran.
     if (openmiles.mss_version >= 90) return error.SkipZigTest;
     const P = openmiles.Pref;
     try testing.expectEqual(@as(i32, 64), openmiles.getPreference(@backingInt(P.DIG_MIXER_CHANNELS)));
@@ -6221,7 +6171,7 @@ test "Sample setPlaybackRate ignores rate <= 0 (SDK behavior)" {
     try testing.expectEqual(@as(?f32, 22050.0), sample.target_rate);
 
     // SDK (AIL_API_set_sample_playback_rate): rate <= 0 is ignored, leaving the
-    // current rate unchanged -- not stored as 0.
+    // current rate unchanged, not stored as 0.
     sample.setPlaybackRate(0);
     try testing.expectEqual(@as(?f32, 22050.0), sample.target_rate);
     sample.setPlaybackRate(-100);
@@ -6471,9 +6421,9 @@ test "Sample bytesPerFrame never returns zero before load" {
     defer driver.deinit();
     const sample = try openmiles.Sample.init(driver);
     defer sample.deinit();
-    // No decoder, no pcm_format: documented fallback is 16-bit stereo = 4
-    // bytes/frame. "> 0" alone would pass 1, 2, or 999 -- all of which make
-    // every byte<->frame conversion wrong while staying nonzero.
+    // No decoder, no pcm_format: the documented fallback is 16-bit stereo, 4
+    // bytes/frame. "> 0" would pass 1, 2, or 999, each breaking every
+    // byte<->frame conversion while staying nonzero.
     try testing.expectEqual(@as(u32, 4), sample.bytesPerFrame());
     // setType(0,0) = DIG_F_MONO_8: 1 channel * 1 byte = 1.
     sample.setType(0, 0);
@@ -6651,9 +6601,9 @@ test "AIL_serve advances auto-updated 3D sources by the frame, not by process up
 }
 
 test "AIL_init_sample resets level/reverb/filter/occlusion state to defaults (SDK)" {
-    // SDK wavefile.cpp AIL_init_sample restores a reused handle to its defaults:
+    // SDK wavefile.cpp AIL_init_sample restores a reused handle's defaults:
     // volume_levels 1/1, low_pass 1.0, dry 1.0, wet 0.0, obstruction/occlusion/
-    // exclusion 0. Our reset() must do the same or a reused sample keeps stale state.
+    // exclusion 0. reset() must match or a reused sample keeps stale state.
     const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer driver.deinit();
     const s = try openmiles.Sample.init(driver);
@@ -6663,8 +6613,8 @@ test "AIL_init_sample resets level/reverb/filter/occlusion state to defaults (SD
     defer testing.allocator.free(wav);
     try s.loadFromMemory(wav, false);
 
-    // Granularity reflects the SOURCE format (mono-16 = 2), stable regardless of
-    // what miniaudio decodes to.
+    // Granularity reflects the source format (mono-16 = 2), whatever miniaudio
+    // decodes to.
     try testing.expectEqual(@as(u32, 2), dg.AIL_sample_granularity(s));
 
     // Dirty the state.
@@ -6720,9 +6670,9 @@ test "AIL_init_sample keeps the handle's user data (Miles 6.0i)" {
 }
 
 test "fresh driver master reverb levels default to dry=1.0, wet=1.0 (SDK init)" {
-    // SDK genericdig.cpp inits reverb[0].master_dry = master_wet = 1.0F. master_wet
-    // is a neutral multiplier for per-sample wet sends; defaulting it to 0 would
-    // silence all reverb.
+    // SDK genericdig.cpp inits reverb[0].master_dry = master_wet = 1.0F;
+    // master_wet multiplies per-sample wet sends, so a 0 default would silence
+    // all reverb.
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
     var dry: f32 = -1;
@@ -6869,7 +6819,7 @@ test "AIL_ftoa never emits non-finite text" {
 
 test "AIL_3D_sample_distances round-trips max/min in header param order" {
     // Mss.h: AIL_set_3D_sample_distances(S, max_dist, min_dist) and the getter
-    // AIL_3D_sample_distances(S, *max_dist, *min_dist) -- max FIRST, min SECOND.
+    // AIL_3D_sample_distances(S, *max_dist, *min_dist): max first, min second.
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
     const s3p = api_3d.AIL_allocate_3D_sample_handle(drv) orelse return error.AllocFailed;
@@ -6974,11 +6924,10 @@ test "Sample setLoopBlock stores frame boundaries" {
 }
 
 test "a loop block that spans no whole frame plays through instead of cutting off" {
-    // An 8-bit mono sample is one byte a frame, so a block whose two ends land
-    // inside the same frame is impossible; use a 16-bit one, where 100..101 is
-    // two ends inside frame 50. Handing that to the engine as a loop point
-    // truncates the play range to frame 50, so the sound stops as soon as it
-    // starts.
+    // An 8-bit mono sample is one byte a frame, so a block with both ends in
+    // one frame is impossible there; on 16-bit, 100..101 is two ends inside
+    // frame 50. Handed to the engine as a loop point, that truncates the play
+    // range to frame 50, so the sound stops as soon as it starts.
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
     defer driver.deinit();
@@ -7241,17 +7190,17 @@ test "StreamSource underrun emits silence and keeps playing" {
     var out: [8]u8 = @splat(0xAA); // request 4 frames, only 1 available
     var read: u64 = 0;
     const r = openmiles.ma.ma_data_source_read_pcm_frames(&ss.base, &out, 4, &read);
-    try testing.expectEqual(openmiles.ma.MA_SUCCESS, r); // not ended — starved
+    try testing.expectEqual(openmiles.ma.MA_SUCCESS, r); // starved, not ended
     try testing.expectEqual(@as(u64, 4), read); // padded with silence
     try testing.expectEqualSlices(u8, &buf_a, out[0..2]);
     try testing.expectEqualSlices(u8, &@as([6]u8, @splat(0)), out[2..8]); // silence
 }
 
-// A buffer whose length is not a whole number of frames must still drain: the
-// trailing bytes are not a frame and cannot be completed from the next
-// submission, so they are dropped and the slot fires EOB and moves on. (Before,
-// the sub-frame remainder left `avail` nonzero while yielding 0 whole frames, so
-// the read loop broke on every call and the sample never reached EOS.)
+// A buffer whose length is not whole frames must still drain: the trailing
+// bytes are not a frame and cannot be completed from the next submission, so
+// they are dropped and the slot fires EOB and moves on. (A sub-frame
+// remainder left `avail` nonzero with 0 whole frames, so every read broke
+// out and the sample never reached EOS.)
 test "StreamSource drains a buffer ending mid-frame" {
     var ctx = StreamTestCtx{};
     var ss: openmiles.StreamSource = undefined;
@@ -7272,10 +7221,10 @@ test "StreamSource drains a buffer ending mid-frame" {
     try testing.expectEqual(@as(i32, 0), ctx.last_idx);
 }
 
-// The configured ring depth (AIL_set_sample_buffer_count, 2..8) must be honored
-// by the transport: a 4-deep ring stores and drains slots 0..3 in order, firing
-// EOB per drain. (Regression: the transport used to be a fixed ping-pong and
-// silently dropped submissions to slot >= 2 while the loader reported success.)
+// The configured ring depth (AIL_set_sample_buffer_count, 2..8) must be
+// honored by the transport: a 4-deep ring stores and drains slots 0..3 in
+// order, firing EOB per drain. (Regression: a fixed ping-pong transport
+// dropped submissions to slot >= 2 while the loader reported success.)
 test "StreamSource honors a 4-slot ring end to end" {
     var ctx = StreamTestCtx{};
     var ss: openmiles.StreamSource = undefined;
@@ -7310,10 +7259,10 @@ test "StreamSource honors a 4-slot ring end to end" {
     try testing.expectEqual(@as(i32, 0), ss.bufferReady());
 }
 
-// A buffer handed to loadBuffer twice must leave the ring as one submission
-// left it: the queued samples are played and their EOB fires once. Overwriting
-// an occupied slot would drop those samples without an EOB, so a retried feed
-// would truncate the stream.
+// A buffer submitted to loadBuffer twice must leave the ring as one
+// submission left it: the queued samples play and their EOB fires once.
+// Overwriting an occupied slot drops them without an EOB, truncating a
+// retried feed's stream.
 test "StreamSource a repeated submit into a live slot keeps the first buffer" {
     var ctx = StreamTestCtx{};
     var ss: openmiles.StreamSource = undefined;
@@ -7341,9 +7290,8 @@ test "StreamSource a repeated submit into a live slot keeps the first buffer" {
     try testing.expectEqual(@as(u32, 1), ctx.eob_count);
     try testing.expectEqual(@as(i32, 0), ctx.last_idx);
     try testing.expectEqual(@as(u32, buf_a.len), ctx.last_len);
-    // The hook must hand back the address the app submitted, since that is the
-    // buffer the app now owns again; handing back the repeat instead would
-    // make it free the wrong one.
+    // The hook must return the address the app submitted, the buffer it now
+    // owns again; returning the repeat would make it free the wrong one.
     try testing.expectEqualSlices(u8, &buf_a, @as([*]const u8, @ptrCast(ctx.last_addr.?))[0..buf_a.len]);
     // Drained: the slot is free again and takes a new buffer, which plays.
     try testing.expectEqual(@as(i32, 0), ss.bufferReady());
@@ -7372,8 +7320,8 @@ test "AIL_quick_set_volume: S32 0..127 form vs F32 0..1 form (version split)" {
     // 0.5 * 1.0 -> 0.5*127 = 63.5, rounded to 64.
     api_quick.AIL_quick_set_volume_f32(s, 0.5, 1.0);
     try testing.expectEqual(@as(i32, 64), s.original_volume);
-    // F32 clamps to 0..1, so an out-of-range 2.0 saturates to full (127) -- NOT
-    // the bit-reinterpreted garbage the S32 path would produce for a float.
+    // F32 clamps to 0..1, so an out-of-range 2.0 saturates to full (127), not
+    // the bit-reinterpreted garbage the S32 path would make of a float.
     api_quick.AIL_quick_set_volume_f32(s, 2.0, 1.0);
     try testing.expectEqual(@as(i32, 127), s.original_volume);
 }
@@ -7481,8 +7429,7 @@ test "AIL_process_digital_audio ignores a source claiming past the load bound" {
 test "AIL_merge_DLS_with_XMI refuses a merged size past the load bound" {
     // Each header alone can claim nearly the bound; together they would
     // allocate and copy twice it out of bare pointers. The refusal fires
-    // before either copy, so two short buffers carrying lying headers
-    // are enough to prove it.
+    // before either copy, so two short buffers with lying headers prove it.
     var fake_xmi: [38]u8 = undefined;
     @memcpy(&fake_xmi, &test_xmi);
     std.mem.writeInt(u32, fake_xmi[4..8], 0x0FFFFFF0, .big); // FORM body near 256 MiB
@@ -7508,10 +7455,10 @@ test "v8 case-insensitive string compares" {
 }
 
 test "v9 64-bit counters are exact under a virtual clock" {
-    // Exact form of the old bounded poll: "> t0" passes a counter that
-    // jumps a second or counts the wrong unit. Under the virtual clock
-    // the values are known, so a frozen, backwards, or ms/us-swapped
-    // counter fails here instead of in a game polling for progress.
+    // Exact, unlike a bounded poll: "> t0" passes a counter that jumps a
+    // second or counts the wrong unit. Under the virtual clock the values are
+    // known, so a frozen, backwards, or ms/us-swapped counter fails here, not
+    // in a game polling for progress.
     openmiles.useVirtualClock(2 * std.time.ns_per_ms);
     defer openmiles.useRealClock();
     try testing.expectEqual(@as(u64, 0), api_v9.AIL_ms_count64());
@@ -7620,9 +7567,9 @@ test "v9 sample groups operate on samples by id" {
 }
 
 test "AIL_open_stream_by_sample (never_export internal) is a safe null stub" {
-    // Undocumented, never in any header or reference DLL; no behavior to
-    // reproduce. The contract we hold is that it links and returns a defined
-    // failure (null) for any args.
+    // Undocumented, in no header or reference DLL; no behavior to reproduce.
+    // The contract held: it links and returns a defined failure (null) for
+    // any args.
     try testing.expectEqual(@as(?*openmiles.Sample, null), api_stream.AIL_open_stream_by_sample(null, null, null, 0));
     var scratch: [4]u8 = .{ 1, 2, 3, 4 };
     const p: *anyopaque = @ptrCast(&scratch);
@@ -7701,7 +7648,7 @@ test "AIL_MIDI_to_XMI allocates the output and returns it via XMIDI** (SDK)" {
     try testing.expectEqual(@as(i32, 1), api_midi.AIL_MIDI_to_XMI(@ptrCast(@constCast(&smf)), smf.len, null, &size, 0));
     try testing.expectEqual(@as(u32, smf.len), size);
     // Conversion: the function allocates a buffer and returns its pointer; the
-    // caller's pointer variable is NOT overwritten with the data (no overflow).
+    // caller's pointer variable is not overwritten with the data (no overflow).
     var out_ptr: ?*anyopaque = null;
     size = 0;
     try testing.expectEqual(@as(i32, 1), api_midi.AIL_MIDI_to_XMI(@ptrCast(@constCast(&smf)), smf.len, &out_ptr, &size, 0));
@@ -7726,9 +7673,8 @@ test "AIL_lock_channel/release_channel take the MIDI driver handle (SDK)" {
     defer driver.deinit();
     for (&openmiles.locked_channels.*) |*slot| slot.* = null;
     const ch = api_midi.AIL_lock_channel(driver); // HMDIDRIVER, not a sequence
-    // Cleared above, so the first lock is channel 0 exactly. The old
-    // in-range assert passed for any slot but 9, including a scan that
-    // starts at the wrong channel.
+    // Cleared above, so the first lock is exactly channel 0; an in-range
+    // assert passes any slot but 9, including a wrong-start scan.
     try testing.expectEqual(@as(i32, 0), ch);
     try testing.expect(openmiles.locked_channels[@intCast(ch)] != null);
     api_midi.AIL_release_channel(driver, ch);
@@ -7770,7 +7716,7 @@ test "v7 set_sample_3D_velocity scales the direction by magnitude" {
     var vz: f32 = 0;
     api_v7.AIL_sample_3D_velocity(s, &vx, &vy, &vz);
     try testing.expect(@abs(vx - 7) < 0.001 and @abs(vy) < 0.001 and @abs(vz) < 0.001);
-    // magnitude 0 yields a zero velocity vector (not the old "ignored" behavior).
+    // magnitude 0 yields a zero velocity vector (not ignored).
     api_v7.AIL_set_sample_3D_velocity(s, 3, 4, 5, 0);
     api_v7.AIL_sample_3D_velocity(s, &vx, &vy, &vz);
     try testing.expect(@abs(vx) < 0.001 and @abs(vy) < 0.001 and @abs(vz) < 0.001);
@@ -7965,7 +7911,7 @@ test "v7 sample_volume_levels returns the L/R scalars verbatim (SDK)" {
     defer s.deinit();
 
     // The SDK stores left_volume/right_volume verbatim and the getter returns
-    // them exactly -- no quantization through volume+pan.
+    // them exactly, without quantizing through volume+pan.
     api_v7.AIL_set_sample_volume_levels(s, 0.8, 0.2);
     var l: f32 = 0;
     var r: f32 = 0;
@@ -8023,8 +7969,8 @@ test "set_sample_volume_pan applies the 4+ channel front/back factor (SDK)" {
 
 test "a non-finite volume level fails safe to silence" {
     // clamp() maps NaN to the upper bound (@min/@max skip NaN), so the peak
-    // taken here used to reach unity gain from garbage input. setVolumePanF
-    // already guards the same way; the level path has to agree with it.
+    // taken here reached unity gain from garbage input. The level path must
+    // agree with setVolumePanF, which already guards.
     const s = try loadedSample(testing.allocator, 64, 1, 8000);
     const drv = s.driver;
     defer drv.deinit();
@@ -8118,7 +8064,7 @@ test "6.5/6.6 3D sample exclusion round-trips" {
     defer s.deinit();
     api_3d.AIL_set_3D_sample_exclusion(s, 0.42);
     try testing.expect(@abs(api_3d.AIL_3D_sample_exclusion(s) - 0.42) < 0.001);
-    // SDK m3d.cpp stores verbatim -- out-of-range must round-trip un-clamped.
+    // SDK m3d.cpp stores verbatim: out-of-range must round-trip un-clamped.
     api_3d.AIL_set_3D_sample_exclusion(s, 5.0);
     try testing.expectEqual(@as(f32, 5.0), api_3d.AIL_3D_sample_exclusion(s));
     api_3d.AIL_set_3D_sample_exclusion(s, -2.0);
@@ -8207,8 +8153,8 @@ test "distance_factor folds into the per-sample Doppler factor (matches MSS)" {
     const s = try openmiles.Sample3D.init(drv);
     defer s.deinit();
     try s.loadFromMemory(wav, false);
-    // MSS: velocity *= distance_factor * doppler_factor. ma's per-sound doppler
-    // factor must therefore carry the product, not just doppler_factor.
+    // MSS: velocity *= distance_factor * doppler_factor, so ma's per-sound
+    // doppler factor must carry the product, not just doppler_factor.
     api_3d.AIL_set_3D_doppler_factor(drv, 2.0);
     api_3d.AIL_set_3D_distance_factor(drv, 3.0);
     try testing.expect(@abs(openmiles.ma.ma_sound_get_doppler_factor(&s.sound) - 6.0) < 0.001);
@@ -8221,7 +8167,7 @@ test "3D distance/doppler/rolloff factors: 1.0 default, 0.0 on null handle (SDK)
     try testing.expectEqual(@as(f32, 1.0), api_3d.AIL_3D_distance_factor(drv));
     try testing.expectEqual(@as(f32, 1.0), api_3d.AIL_3D_doppler_factor(drv));
     try testing.expectEqual(@as(f32, 1.0), api_3d.AIL_3D_rolloff_factor(drv));
-    // SDK (mssds3d.cpp): a null handle returns 0.0, NOT the 1.0 default --
+    // SDK (mssds3d.cpp): a null handle returns 0.0, not the 1.0 default:
     // `if (!dig) return 0.0f;`.
     try testing.expectEqual(@as(f32, 0.0), api_3d.AIL_3D_distance_factor(null));
     try testing.expectEqual(@as(f32, 0.0), api_3d.AIL_3D_doppler_factor(null));
@@ -8491,8 +8437,8 @@ test "v8 sample channel_count and loop_block report real state" {
     // SDK: standard WAVs report channel_mask = ~0U ("default mapping"), not a
     // pre-resolved speaker mask.
     try testing.expectEqual(~@as(u32, 0), mask);
-    // No loop block set: offsets are 0, and the return is the loop count
-    // (orig_loop_count, default 1 -- the SDK returns the count, not a found-flag).
+    // No loop block set: offsets are 0 and the return is the loop count
+    // (orig_loop_count, default 1; the SDK returns the count, not a found-flag).
     var ls: i32 = -1;
     var le: i32 = -1;
     try testing.expectEqual(@as(i32, 1), api_v8.AIL_sample_loop_block(s, &ls, &le));
@@ -8503,8 +8449,8 @@ test "v8 sample channel_count and loop_block report real state" {
     dg.AIL_set_sample_loop_count(s, 3);
     try testing.expectEqual(@as(i32, 3), api_v8.AIL_sample_loop_block(s, null, null));
     try testing.expectEqual(@as(i32, 3), dg.AIL_sample_loop_count(s));
-    // SDK null guards: AIL_API_sample_loop_count and AIL_API_sample_buffer_available
-    // both return -1 on a null handle (NOT 0).
+    // SDK null guards: AIL_API_sample_loop_count and
+    // AIL_API_sample_buffer_available both return -1 on a null handle, not 0.
     try testing.expectEqual(@as(i32, -1), dg.AIL_sample_loop_count(null));
     try testing.expectEqual(@as(i32, -1), api_v8.AIL_sample_buffer_available(null));
 }
@@ -8527,10 +8473,10 @@ test "v8 5.1 volume levels round-trip and volume_pan channel order" {
     try testing.expect(@abs(b_left - 0.3) < 0.001 and @abs(b_right - 0.4) < 0.001);
     try testing.expect(@abs(center - 0.5) < 0.001 and @abs(sub - 0.6) < 0.001);
 
-    // The levels reported after set_51_volume_pan must use the same channel
-    // order: with pan=fb_pan=0.5 and volume=1, center/sub carry their levels
-    // (1.0) while the four corners get left*front etc. -- center must NOT land
-    // in a back-channel slot (the bug this guards against).
+    // Levels reported after set_51_volume_pan use the same channel order:
+    // with pan=fb_pan=0.5 and volume=1, center/sub carry their levels (1.0)
+    // and the four corners get left*front etc.; center must not land in a
+    // back-channel slot.
     api_v8.AIL_set_sample_51_volume_pan(s, 1.0, 0.5, 0.5, 1.0, 1.0);
     api_v8.AIL_sample_51_volume_levels(s, &f_left, &f_right, &b_left, &b_right, &center, &sub);
     try testing.expectEqual(@as(f32, 1.0), center); // sv*center_level = 1
@@ -8895,8 +8841,8 @@ test "MP3 inspector: MPEG-2 Layer III is 576 samples/frame at the lower rates" {
     // MPEG-2 Layer III, 64 kbps, 22050 Hz, stereo. Header FF F3 80 00:
     //   byte1 = 1111 0011: sync, version 10 (MPEG-2), layer 01 (L3), protection 1
     //   byte2 = 1000(idx 8 -> 64k in the MPEG-2 table) 00(22050) 0(pad) 0 = 0x80
-    // MPEG-2/2.5 Layer III has half the samples per frame (576, not 1152) and the
-    // frame-size multiplier 72 instead of 144 -- frame size = 72*64000/22050 = 208.
+    // MPEG-2/2.5 Layer III has half the samples per frame (576, not 1152) and
+    // frame-size multiplier 72, not 144: frame size = 72*64000/22050 = 208.
     const frame_size = 208;
     var img: [frame_size * 2]u8 = @splat(0);
     inline for (.{ 0, frame_size }) |base| {
@@ -8969,10 +8915,10 @@ test "event decoder bounds the version-header chain" {
 }
 
 test "DLS unload C-ABI variants free a loaded soundfont" {
-    // The soundfont fixture is gitignored ("provide your own"). A machine
-    // without it cannot run the body, and returning plainly would report this
-    // test as passed; error.SkipZigTest makes the run report it as skipped, so
-    // a green suite states that these four unload variants went untested.
+    // The soundfont fixture is gitignored ("provide your own"). Without it the
+    // body cannot run, and a plain return would report a pass; SkipZigTest
+    // reports a skip, so a green suite states these four unload variants went
+    // untested.
     const sf2_path_buf: [:0]const u8 = "test_media" ++ [_]u8{std.fs.path.sep} ++ "test.sf2";
     const sf2_slice: []const u8 = sf2_path_buf[0..];
     std.Io.Dir.cwd().access(openmiles.io, sf2_slice, .{}) catch return error.SkipZigTest;
@@ -9055,10 +9001,10 @@ test "Miles event-system variables roundtrip on default and named systems" {
 }
 
 // The cap map owns the lowercased label it stores, so a limits string naming
-// one label twice is one entry and the name handed to the second put is freed
-// rather than dropped: a set_limits step repeated over a bank of them leaked a
-// copy of every repeat. The leak-checked allocator is what makes it visible,
-// the map holding one entry either way.
+// one label twice is one entry and the second put's name is freed, not
+// dropped: a set_limits step repeated over a bank leaked a copy of every
+// repeat. Only the leak-checked allocator shows it; the map holds one entry
+// either way.
 test "Miles label limits take a repeated label once and leak no name" {
     const saved = openmiles.global_allocator;
     openmiles.global_allocator = testing.allocator;
@@ -9117,10 +9063,10 @@ fn zprint(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
 }
 
 test "Miles event variables hold a long name and many entries" {
-    // The variable table is keyed on a lowercased name held in a fixed stack
-    // buffer, so a name longer than that buffer has to be found on the heap
-    // and still match case-insensitively, and a table with many entries has to
-    // return the right one for each of them.
+    // The variable table is keyed on a lowercased name in a fixed stack
+    // buffer, so a longer name must be found on the heap and still match
+    // case-insensitively, and a many-entry table must return the right one
+    // for each.
     const sys = api_miles.MilesStartupEventSystem(null, 0, null, 0);
     defer api_miles.MilesShutdownEventSystem();
     try testing.expect(sys != null);
@@ -9198,8 +9144,8 @@ test "Miles event system frees all systems and variables (no leaks)" {
     }
     try testing.expectEqual(@as(usize, 8), added);
     // Sound instances live in a list that grows its own backing array, so
-    // starting one is what makes the list an allocation shutdown has to free.
-    // Without this the leak check below never sees the list at all.
+    // starting one makes the list an allocation shutdown must free; otherwise
+    // the leak check below never sees it.
     _ = api_miles.MilesStartSoundInstance(null, cstr2("leakcheck"), 0, 0, cstr2("sfx"), null, 0, 0);
     // Shutdown must free every system, its variable list, and the instance
     // list's storage; if it leaks, the test allocator flags it at teardown.
@@ -9208,9 +9154,9 @@ test "Miles event system frees all systems and variables (no leaks)" {
 
 test "a restarted event system starts with empty registries" {
     // MilesShutdownEventSystem clears the cache, persists and limits, so a
-    // startup after it is a fresh system. The old path left those strings
-    // allocated across the shutdown and handed the new run the previous
-    // session entries; the restarted system must see none of them.
+    // later startup is a fresh system. Leaving those strings allocated across
+    // the shutdown handed the new run the previous session's entries; the
+    // restarted system must see none.
     const ev = openmiles.miles_events;
     api_miles.MilesShutdownEventSystem();
     defer api_miles.MilesShutdownEventSystem();
@@ -9524,8 +9470,8 @@ test "the bank name check compares over the field, not the caller's length" {
 
 test "opening the same soundbank file twice loads one bank" {
     // A game that opens a bank, does not see what it expected, and opens it
-    // again must end up where one open leaves it: one bank in the container, one
-    // copy of the metadata, and a close that matches each open.
+    // again must end where one open leaves it: one bank in the container, one
+    // metadata copy, and a close matching each open.
     var img: [128]u8 = undefined;
     const n = buildEventBank(&img);
 
@@ -9753,11 +9699,11 @@ test "Miles stop by label stops only matching instances" {
     try testing.expect(api_miles.MilesStartSoundInstance(null, cstr2("boom"), 0, 0, cstr2("other"), null, 0, 0) != 0);
     defer _ = api_miles.MilesStopSoundInstances(null, 0);
 
-    // Stop by the label the first instance carries: the snapshot must keep
-    // the query text alive across the destroy of its owner, so the second
-    // "grp" instance still matches while "other" survives. Before the
-    // snapshot, the first destroy zeroed the caller's query buffer and
-    // every later instance matched an empty query and was stopped too.
+    // Stop by the first instance's label: the snapshot keeps the query text
+    // alive across its owner's destroy, so the second "grp" instance still
+    // matches while "other" survives. Without it the first destroy zeroed the
+    // caller's query buffer, and every later instance matched the empty query
+    // and was stopped too.
     try testing.expectEqual(@as(u64, 2), api_miles.MilesStopSoundInstances(cstr2("grp"), 0));
     // Pause/resume by label report the touched count on the survivor.
     try testing.expectEqual(@as(u64, 1), api_miles.MilesPauseSoundInstances(cstr2("other"), 0));
@@ -9845,9 +9791,9 @@ test "persist events populate PersistCount and MilesEnumeratePresetPersists" {
     api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(@as(i32, 1), state.PersistCount);
 
-    // And so is the same name in another case: the persist registry is keyed
-    // the way every other name registry here is, so "SAVE1" is the persist
-    // already stored as "save1" rather than a second one.
+    // So is the same name in another case: the persist registry is keyed like
+    // every other name registry here, so "SAVE1" is the stored "save1", not a
+    // second persist.
     const ev3 = api_v8.AIL_create_event() orelse return error.NoEvent;
     _ = api_v8.AIL_add_persist_preset_event_step(ev3, cstr("preset_c"), cstr("SAVE1"), cstr(""), 0);
     const e3 = api_v8.AIL_close_event(ev3) orelse return error.NoStr;
@@ -9864,9 +9810,9 @@ test "persist events populate PersistCount and MilesEnumeratePresetPersists" {
 test "Miles enumerate resumes past the cursor after the handed-out instance is stopped" {
     // The documented walk is enumerate-then-act: a game handles one entry,
     // stops it through a separate call, then resumes from the cursor. The
-    // resume must name the next match past the cursor id -- not repeat the
-    // stopped entry, not skip the following one -- however the list
-    // compacted in between, and a cursor past every live id ends the walk.
+    // resume must name the next match past the cursor id (not repeat the
+    // stopped entry, not skip the following one) however the list compacted
+    // in between, and a cursor past every live id ends the walk.
     api_miles.MilesShutdownEventSystem();
     defer api_miles.MilesShutdownEventSystem();
 
@@ -10296,14 +10242,14 @@ test "volume/pan match the exact MSS curve (gain = volume^(10/6))" {
 
     // SDK wavefile.cpp stores save_volume = pow(volume,10/6) and save_pan
     // verbatim (no clamp); the getter returns pow(save_volume,6/10) == volume
-    // for volume >= 0 and save_pan as-is -- so out-of-range values round-trip.
+    // for volume >= 0 and save_pan as-is, so out-of-range values round-trip.
     dg.AIL_set_sample_volume_pan(s, 1.5, 0.9);
     api_v7.AIL_sample_volume_pan(s, &gv, &gp);
     try testing.expectApproxEqAbs(@as(f32, 1.5), gv, 0.0001); // NOT clamped to 1.0
     try testing.expectApproxEqAbs(@as(f32, 0.9), gp, 0.0001);
 
-    // Null handle: the getter leaves the caller's out-params UNTOUCHED (it does
-    // not zero them, unlike AIL_sample_reverb_levels).
+    // Null handle: the getter leaves the caller's out-params untouched (unlike
+    // AIL_sample_reverb_levels, which zeroes them).
     gv = 7.0;
     gp = 8.0;
     api_v7.AIL_sample_volume_pan(null, &gv, &gp);
@@ -10312,10 +10258,10 @@ test "volume/pan match the exact MSS curve (gain = volume^(10/6))" {
 }
 
 test "non-finite volume/pan store the fallback the engine used, not NaN/Inf" {
-    // The clamped v/p drove the gain while raw NaN/Inf went into save_*:
-    // the F32 getter then returned a value no comparison can use, for a
-    // setting the engine had already sanitized. Finite out-of-range values
-    // still round-trip verbatim (previous test); only non-finite falls back.
+    // The clamped v/p drove the gain while raw NaN/Inf went into save_*, so
+    // the F32 getter returned an unusable value for a setting the engine had
+    // sanitized. Finite out-of-range values still round-trip verbatim
+    // (previous test); only non-finite falls back.
     const hd = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer hd.deinit();
     const s = try openmiles.Sample.init(hd);
@@ -10357,8 +10303,8 @@ test "5.1 set_levels reconstructs save_pan/fb_pan/volume (inverts volume_pan)" {
     defer drv.deinit();
     const s = try openmiles.Sample.init(drv);
     defer s.deinit();
-    // Set via volume_pan, read the six levels, feed them back through set_levels,
-    // then query volume_pan -- the params must come back (the SDK reconstruction).
+    // Set via volume_pan, read the six levels, feed them to set_levels, then
+    // query volume_pan: the params must come back (the SDK reconstruction).
     api_v8.AIL_set_sample_51_volume_pan(s, 0.8, 0.5, 0.5, 0.7, 0.3);
     var fl: f32 = 0;
     var fr: f32 = 0;
@@ -10445,7 +10391,7 @@ test "digital master volume is linear (vol/127), not the sample-volume curve" {
 
 test "AIL_digital_master_volume_level (F32) round-trips verbatim, null->0, default 1.0" {
     // SDK genericdig.cpp: default dig->master_volume = 1.0F; the F32 setter
-    // stores verbatim (NO clamp) and the getter returns the raw field.
+    // stores verbatim (no clamp) and the getter returns the raw field.
     try testing.expectEqual(@as(f32, 0.0), api_v7.AIL_digital_master_volume_level(null));
     const hd = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer hd.deinit();
@@ -10594,7 +10540,7 @@ test "file callbacks route through the VFS with the correct ABI" {
 }
 
 // A VFS whose open reports length 0 (empty or sizeless file). Counts closes so
-// the test can pin that AIL_file_size releases the handle on every path -- open
+// the test can pin that AIL_file_size releases the handle on every path: open
 // hands out a live token even when it cannot name a size.
 var zero_len_open_calls: u32 = 0;
 var zero_len_close_calls: u32 = 0;
@@ -10713,8 +10659,8 @@ test "StreamSource.setSlotCount clamps to the SDK ring range" {
     try testing.expectEqual(@as(i32, -1), ss.bufferReady());
 
     // Above its high end: the deepest ring is max_slots, and an index past it
-    // is not a submission but silently dropped, so the app's fill is reported
-    // as taken by a ring that will never play it.
+    // is silently dropped, not submitted, so the app's fill is reported as
+    // taken by a ring that never plays it.
     ss.setSlotCount(99);
     var i: usize = 2;
     while (i < openmiles.StreamSource.max_slots) : (i += 1) _ = ss.loadBuffer(i, &pcm, pcm.len);
@@ -10801,18 +10747,18 @@ test "StreamSource.isStarved latches until the next submission" {
 }
 
 test "a miniaudio result code reaches the log as something an operator can act on" {
-    // The failure lines this formats are the ones a field log is read for: no
-    // playback device under Wine is the common report, and a bare -1003 tells
-    // the reader nothing. The code stays alongside the description so the line
-    // can still be matched against upstream.
+    // These failure lines are what a field log is read for: no playback device
+    // under Wine is the common report, and a bare -1003 tells the reader
+    // nothing. The code stays beside the description so the line can still be
+    // matched against upstream.
     const ok = openmiles.maResultDescription(openmiles.ma.MA_SUCCESS);
     try testing.expect(ok.len > 0);
     try testing.expect(!std.mem.eql(u8, ok, "(no description)"));
 
-    // An unlisted code still comes back as text ("Unknown error"), never as a
-    // blank: the fallback exists for a null or empty string, which the C API
-    // does not currently produce, and a blank would erase the code's meaning
-    // from the line that carries it.
+    // An unlisted code still comes back as text ("Unknown error"), never
+    // blank: the fallback covers a null or empty string, which the C API does
+    // not currently produce, and a blank would erase the code's meaning from
+    // its line.
     try testing.expect(openmiles.maResultDescription(-123456).len > 0);
     try testing.expectEqualStrings("Unknown error", openmiles.maResultDescription(-123456));
 }
@@ -10959,9 +10905,9 @@ fn setFilterAttr(handle: *anyopaque, name: [:0]const u8, value: f32) void {
 }
 
 // A filter plus the provider it registered against. AIL_open_filter refuses a
-// null provider, and the process startup provider only exists while some
-// earlier test's startup is still outstanding, so each test builds its own
-// rather than inheriting a global whose value depends on the run order.
+// null provider, and the process startup provider exists only while an
+// earlier test's startup is outstanding, so each test builds its own instead
+// of inheriting a run-order-dependent global.
 const OwnedFilter = struct {
     provider: *openmiles.Provider,
     handle: *anyopaque,
@@ -11179,10 +11125,10 @@ const stream_handle_test_win32 = if (@import("builtin").os.tag == .windows) stru
 } else struct {};
 
 test "AIL_open_stream reads a RIFF file at an open handle's position (Windows)" {
-    // LithTech streams a sound stored inside a .rez archive by opening the
-    // archive, seeking to the sound and passing "\\<handle>": the stream is the
-    // RIFF file there, as long as its header says, and the handle stays the
-    // caller's -- open, and just past the sound.
+    // LithTech streams a sound inside a .rez archive by opening the archive,
+    // seeking to the sound and passing "\\<handle>": the stream is the RIFF
+    // file there, as long as its header says, and the handle stays the
+    // caller's: open, and just past the sound.
     if (@import("builtin").os.tag != .windows) return error.SkipZigTest;
     const k = stream_handle_test_win32;
     const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
@@ -11317,7 +11263,7 @@ test "an IMA ADPCM loop block is in bytes of its compressed blocks (Miles 6.0i, 
     // so for IMA ADPCM they are offsets into the compressed blocks, and Miles
     // loops at the start of the block each falls in. NOLF's crane (LIFT3.wav,
     // 512-byte blocks) sets bytes 3709..9535, and Miles 6.0i loops frames
-    // 7119..18306 -- blocks 7 and 18 of 1017 frames. Dividing by the decoded
+    // 7119..18306: blocks 7 and 18 of 1017 frames. Dividing by the decoded
     // frame size put the loop at a fraction of that.
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
@@ -11445,12 +11391,11 @@ test "orientation normalize handles huge components without collapse" {
 }
 
 test "a repeat direct load answers with the loaded module and one free keeps it" {
-    // RIB_load_provider_library loads on a game-named path. A second load of
-    // the same path must answer with the module the first load brought in,
-    // not dlopen a second copy whose interface state diverges, and freeing
-    // one answer must not unload the module the other answer still names.
-    // The module is copied under a path of its own, so the identity under
-    // test is one no other test in this process registered.
+    // RIB_load_provider_library loads a game-named path. A second load of it
+    // must return the module the first loaded, not dlopen a second copy with
+    // diverging interface state, and freeing one answer must not unload the
+    // module the other still names. The module is copied to its own path so
+    // no other test in this process registered its identity.
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
     // Per-test tmp dir, not a fixed cwd name: a leftover from a killed run

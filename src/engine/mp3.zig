@@ -1,9 +1,8 @@
 //! Faithful port of the Miles MP3 frame inspector (AIL_inspect_MP3 /
-//! AIL_enumerate_MP3_frames, from the MSS 9.x SDK mssutil.cpp). Walks an MP3
-//! file image one frame at a time, decoding the standard MPEG-1/2/2.5 Layer III
-//! frame headers (sync search, bitrate/sample-rate tables, frame-size
-//! calculation) plus the LAME/Xing/Info VBR tag. The MP3_INFO layout matches the
-//! SDK header so a caller's allocation and field reads line up byte-for-byte.
+//! AIL_enumerate_MP3_frames, MSS 9.x SDK mssutil.cpp). Walks an MP3 image frame
+//! by frame, decoding MPEG-1/2/2.5 Layer III headers (sync search,
+//! bitrate/sample-rate tables, frame size) and the LAME/Xing/Info VBR tag.
+//! MP3_INFO matches the SDK layout byte-for-byte.
 
 const std = @import("std");
 
@@ -79,10 +78,10 @@ pub const MP3_INFO = extern struct {
     check_copyright: i32 = 0,
     check_original: i32 = 0,
 
-    /// Copy the just-parsed frame header into the continuity-check fields, so
-    /// the next frame can be compared against it. The check_* tail mirrors the
-    /// SDK inspector state; only the fields the continuity test reads are
-    /// latched (protection_bit sizes the CRC word, so a change re-latches too).
+    /// Latch the just-parsed header into the continuity-check fields for
+    /// comparison with the next frame. The check_* tail mirrors the SDK
+    /// inspector state; only fields the continuity test reads are latched
+    /// (protection_bit sizes the CRC word, so a change re-latches too).
     fn latchHeader(self: *MP3_INFO) void {
         self.check_valid = 1;
         self.check_MPEG25 = self.MPEG25;
@@ -94,10 +93,10 @@ pub const MP3_INFO = extern struct {
 };
 
 comptime {
-    // MP3_INFO is filled by AIL_inspect_MP3 and read field-by-field by games, so
-    // its layout is ABI. Lock the leading, game-visible fields to the mss.h order
-    // (the rest are private inspector state) -- an accidental reorder/insert that
-    // shifts sample_rate..samples_per_frame would corrupt every reader.
+    // MP3_INFO is filled by AIL_inspect_MP3 and read field-by-field by games:
+    // its layout is ABI. Lock the leading game-visible fields to mss.h order
+    // (the rest is private inspector state); shifting sample_rate..
+    // samples_per_frame would corrupt every reader.
     const field_names = @typeInfo(MP3_INFO).@"struct".field_names;
     const expected = [_][]const u8{
         "MP3_file_image",    "MP3_image_size", "ID3v2",               "ID3v2_size",         "ID3v1",
@@ -141,10 +140,9 @@ pub fn isId3v2(p: [*]const u8) bool {
         p[3] < 0xff and p[4] < 0xff and p[6] < 0x80 and p[7] < 0x80 and p[8] < 0x80 and p[9] < 0x80;
 }
 
-/// Total byte length of the ID3v2 tag at `p`, header and footer included. The
-/// 7-bit syncsafe size counts the tag body only, and a v2.4 tag carries a
-/// 10-byte footer the size does not mention, so both `inspect` and the frame
-/// scanner's mid-stream skip go through here.
+/// Total byte length of the ID3v2 tag at `p`, header and footer included (the
+/// syncsafe size counts only the body, and a v2.4 tag adds an uncounted
+/// 10-byte footer). Used by `inspect` and the frame scanner's mid-stream skip.
 pub fn id3v2TotalLen(p: [*]const u8) i32 {
     const size: i32 = @intCast((@as(u32, p[9])) | (@as(u32, p[8]) << 7) |
         (@as(u32, p[7]) << 14) | (@as(u32, p[6]) << 21));
@@ -162,9 +160,9 @@ pub fn inspect(es: *MP3_INFO, file_image_in: [*]u8, file_size_in: i32) void {
         const skip: i32 = id3v2TotalLen(file_image);
         es.ID3v2 = file_image;
         es.ID3v2_size = skip;
-        // A tag claiming more bytes than the image holds is malformed; treat the
-        // image as consumed instead of advancing past its end (enumerateFrames
-        // applies the same bound via its bytes_left check).
+        // A tag claiming more than the image holds is malformed: treat the
+        // image as consumed rather than advance past its end (enumerateFrames
+        // bounds it the same way via bytes_left).
         if (skip <= file_size) {
             file_image += @intCast(skip);
             file_size -= skip;
@@ -210,19 +208,13 @@ pub fn enumerateFrames(es: *MP3_INFO) i32 {
             es.ptr = ptr;
         }
 
-        // Find an 11-bit frame-sync. Only 0xFF can open a sync, so the scan
-        // jumps to the next 0xFF with indexOfScalarPos (memchr) instead of
-        // shifting a window one byte at a time: on a misaligned span that is
-        // one vectorized sweep per gap instead of a scalar step per byte.
-        // A candidate at offset i is a sync when the byte after it carries
-        // the 0xE0 sync bits — the same test the sliding window applied once
-        // both bytes had been consumed. On a failed candidate the search
-        // resumes at i+1, so overlapping syncs (0xFF 0xFF 0xFB ...) are
-        // found exactly as the window found them. Acceptance also needs the
-        // two bytes after the sync: the window tested window[0] only after
-        // shifting the candidate through three more consumptions, so a
-        // sync in the last three bytes of the image was never reported and
-        // its would-be header was never parsed.
+        // Find an 11-bit frame-sync. Only 0xFF can open one, so jump to the
+        // next 0xFF with indexOfScalarPos (memchr, one vectorized sweep per
+        // gap). A candidate at i is a sync when the next byte carries the
+        // 0xE0 sync bits. A failed candidate resumes at i+1, so overlapping
+        // syncs (0xFF 0xFF 0xFB ...) are found. Acceptance also needs the two
+        // bytes after the sync, as a byte-wise sliding window does, so a sync
+        // in the image's last three bytes is never reported.
         var window = [4]u8{ 0, 0, 0, 0 };
         var sync_at: ?usize = null;
         {
@@ -325,14 +317,12 @@ pub fn enumerateFrames(es: *MP3_INFO) i32 {
         else
             @divTrunc(72 * es.bit_rate, es.sample_rate);
         es.data_size = es.average_frame_size + es.padding_bit - (es.header_size + es.side_info_size);
-        // A frame whose header and side info do not fit in its own bitrate window
-        // is not a frame. The reachable case is a free-format header
-        // (bitrate_index 0, bit_rate 0), whose frame computes to zero bytes; the
-        // lowest tabulated bitrates all still fit. Clamping to 0 instead would
-        // report a valid frame that consumes no bytes, so es.ptr and es.bytes_left
-        // never move and the caller's enumerate loop spins on the same header
-        // forever. Rescan for the next sync, which always advances past the 4
-        // sync bytes.
+        // A frame whose header and side info exceed its bitrate window is not a
+        // frame. Reachable via free format (bitrate_index 0, bit_rate 0, a
+        // zero-byte frame); the lowest tabulated bitrates fit. Clamping to 0
+        // would report a frame consuming no bytes, spinning the caller's
+        // enumerate loop forever. Rescan for the next sync, which always
+        // advances past the 4 sync bytes.
         if (es.data_size <= 0) continue :read_frame_header;
         es.samples_per_frame = if (es.sample_rate == 44100 or es.sample_rate == 48000 or es.sample_rate == 32000) 1152 else 576;
 
@@ -373,8 +363,8 @@ pub fn enumerateFrames(es: *MP3_INFO) i32 {
             if (info_base.len >= off + 3) {
                 es.enc_delay = (@as(i32, info_base[off]) << 4) + (@as(i32, info_base[off + 1]) >> 4);
                 es.enc_padding = (@as(i32, info_base[off + 1] & 0x0f) << 8) + @as(i32, info_base[off + 2]);
-                // Both are packed out of u8 bytes, so neither can come out
-                // negative; only the upper bound can reject.
+                // Both are packed from u8 bytes, never negative; only the
+                // upper bound can reject.
                 if (es.enc_delay > 4096) es.enc_delay = -1;
                 if (es.enc_padding > 4096) es.enc_padding = -1;
             }

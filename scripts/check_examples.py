@@ -36,22 +36,18 @@ PROG = "check_examples.py"
 MSS_H = ROOT / "src" / "mss.h"
 DOCS = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
 
-# Fenced C blocks: an opening ```c line, everything up to the closing fence.
+# Fenced C blocks: from a ```c line to the closing fence.
 BLOCK_RE = re.compile(r"^```c[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 
-# The version a block selects, if it names one itself. A block that omits it
-# gets the default build, so it is checked against the declarations that build
-# exports.
+# The version a block selects, if any; otherwise it is checked against the
+# default build's declarations.
 VERSION_RE = re.compile(r"^\s*#\s*define\s+OPENMILES_MSS_VERSION\s+(\d+)", re.MULTILINE)
 
-# The warning set build.zig compiles C with, and the one check_header.py
-# compiles the header under, so a snippet that passes here is the same
-# translation unit a consumer's build would accept. -O2 travels with
-# _FORTIFY_SOURCE=2 at the foot of the list: build.zig passes that define
-# only outside Debug because glibc's features.h #warnings (promoted by
-# -Werror) when it is defined at -O0, so an unoptimized compile here fails
-# a snippet including a libc header on a gnu target while passing on musl.
-# These gates compile only; they do not run the object.
+# build.zig's C warning set, also check_header.py's, so a passing snippet is
+# one a consumer's build accepts. -O2 pairs with _FORTIFY_SOURCE=2 (last):
+# build.zig passes that define only outside Debug because glibc's features.h
+# #warnings at -O0 (an error under -Werror), failing snippets that include a
+# libc header on gnu targets but not musl. Compile only; nothing runs.
 CFLAGS = [
     "-O2",
     "-c",
@@ -150,13 +146,13 @@ def main():
             "error: zig not found on PATH; `make check-toolchain` names the version",
             file=sys.stderr,
         )
-        # 1, not 2: the invocation was fine, the check could not run. Every
-        # gate reserves 2 for a bad argument.
+        # 1, not 2: the invocation is fine, the check cannot run. 2 is
+        # reserved for a bad argument.
         sys.exit(1)
 
-    # Same standalone pin as check_header.py: the snippet verdict depends on
-    # the bundled clang, so a stray zig gates it with a warning set nobody
-    # audited when this runs outside `make lint`.
+    # Standalone pin as in check_header.py: the verdict depends on the bundled
+    # clang, and outside `make lint` a stray zig would apply an unaudited
+    # warning set.
     zon_text = (ROOT / "build.zig.zon").read_text(encoding="utf-8")
     want_zig = re.search(r'\.minimum_zig_version\s*=\s*"([^"]+)"', zon_text)
     if want_zig is None:
@@ -190,10 +186,9 @@ def main():
             version = version_match.group(1) if version_match else "90"
             with tempfile.TemporaryDirectory() as tmp:
                 unit = Path(tmp) / "example.c"
-                # S603: a fixed argv list with no shell, built here rather than
-                # from input, running the zig resolved by the caller. The only
-                # path handed to it is the temp file this block was just
-                # written to; nothing from a document reaches argv.
+                # S603: fixed argv, no shell, the zig resolved above. Its only
+                # path is the temp file holding this block; no document text
+                # reaches argv.
                 unit.write_text(block, encoding="utf-8")
                 proc = subprocess.run(  # noqa: S603
                     [
@@ -201,8 +196,7 @@ def main():
                         "cc",
                         *CFLAGS,
                         # Path-independent object, as in check_header.py:
-                        # the DWARF would otherwise name this checkout and
-                        # the temp dir holding the snippet.
+                        # keeps the checkout and temp dir out of DWARF.
                         *prefix_map_flags(ROOT, Path(tmp)),
                         str(unit),
                         f"-I{MSS_H.parent}",
@@ -210,9 +204,8 @@ def main():
                         str(Path(tmp) / "example.o"),
                     ],
                     capture_output=True,
-                    # The compiler's output is UTF-8 whatever the console code
-                    # page is; a Windows run on a legacy code page would
-                    # otherwise fail to decode it.
+                    # Compiler output is UTF-8 whatever the console code page;
+                    # a legacy Windows code page would fail to decode it.
                     encoding="utf-8",
                     errors="replace",
                     check=False,

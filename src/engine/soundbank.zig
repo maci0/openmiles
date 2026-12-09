@@ -1,14 +1,13 @@
-//! MSS v8+ SoundBank loader (the `BANK`-tagged on-disk format documented in the
-//! Miles 9.x SDK hlbank.cpp). Parses the metadata block — header, the Events /
-//! Environments / Presets / Sounds asset tables, and the string table — so the
-//! soundbank query/enumeration API works for real. Asset *data* (preset values,
-//! event-step bytecode) is left opaque: executing it needs the Miles event VM,
-//! which is a separate subsystem.
+//! MSS v8+ SoundBank loader (the `BANK`-tagged format of Miles 9.x SDK
+//! hlbank.cpp). Parses the metadata block (header, the Events / Environments /
+//! Presets / Sounds asset tables, the string table) for the soundbank
+//! query/enumeration API. Asset *data* (preset values, event-step bytecode)
+//! stays opaque: executing it needs the Miles event VM, a separate subsystem.
 //!
-//! Banks targeting the 32-bit mss32.dll store 4-byte pointer slots on disk; the
-//! pointer fields hold file-relative offsets that the loader resolves. All
-//! offset reads are bounds-checked against the loaded metadata so a malformed
-//! or truncated bank is rejected rather than over-reading.
+//! Banks for the 32-bit mss32.dll store 4-byte pointer slots holding
+//! file-relative offsets, which the loader resolves. Every offset read is
+//! bounds-checked against the metadata, so a malformed or truncated bank is
+//! rejected rather than over-read.
 
 const std = @import("std");
 const root = @import("../root.zig");
@@ -18,25 +17,23 @@ const wide = root.wide;
 pub const BANK_TAG: u32 = (@as(u32, 'B') << 24) | (@as(u32, 'A') << 16) | (@as(u32, 'N') << 8) | @as(u32, 'K');
 pub const BANK_VERSION: i32 = 8;
 
-// Global registry of currently-loaded banks (the SDK's "container"). Banks add
-// themselves in loadFromMemory and remove themselves in Bank.deinit, so the
-// container can resolve an event or sound by name across every loaded bank —
-// what MilesGetEventLength / event enqueue look it up through. The list is kept
-// in load order and the first bank holding a name answers for it, so a game that
-// overrides a bank by loading a second one after it is unaffected by the order
-// in which unrelated banks are later released.
+// Global registry of loaded banks (the SDK's "container"). Banks join in
+// loadFromMemory and leave in Bank.deinit, so the container resolves an event
+// or sound by name across all loaded banks (as MilesGetEventLength and event
+// enqueue do). Kept in load order; the first bank holding a name answers, so a
+// game overriding a bank by loading a second one after it is unaffected by the
+// order unrelated banks are later released in.
 var g_registry: std.ArrayListUnmanaged(*Bank) = .empty;
 var g_registry_mutex: std.Io.Mutex = .init;
-// The registry backing uses a process-stable allocator, independent of any
-// bank's own allocator (which in tests may be the leak-checked test allocator).
+// Process-stable allocator, independent of each bank's own (which in tests may
+// be the leak-checked test allocator).
 const registry_alloc = std.heap.page_allocator;
 
-/// Most distinct banks one process holds at once. A game loads a handful of
-/// banks for its life; a load of a new distinct file past this count is
-/// refused rather than admitted, so a caller handed an unbounded stream of
-/// distinct bank images cannot grow this registry (and the metadata copies
-/// behind it) without bound. A re-open of a bank already held is not a new
-/// entry and is never refused for this.
+/// Most distinct banks one process holds at once. A game loads a handful; a
+/// new distinct file past this count is refused, so an unbounded stream of
+/// distinct bank images cannot grow the registry (and the metadata copies
+/// behind it) without bound. A re-open of a held bank is not a new entry and
+/// is never refused for this.
 pub const max_loaded_banks: usize = 256;
 
 fn regLock() void {
@@ -46,12 +43,11 @@ fn regUnlock() void {
     g_registry_mutex.unlock(root.io);
 }
 
-/// Reserve room for one more registry entry, before a load owns any memory, so
-/// a load that cannot be registered fails before it builds its metadata rather
-/// than after. Best-effort: the reservation is taken under one lock acquisition
-/// and the publishing append under another, so it does not make the append
-/// infallible, and registryAdd is where a bank that still cannot be tracked is
-/// reported.
+/// Reserve one more registry entry before a load owns any memory, so a load
+/// that cannot be registered fails before building its metadata. Best-effort:
+/// reservation and publishing append take separate lock acquisitions, so the
+/// append stays fallible and registryAdd reports a bank that still cannot be
+/// tracked.
 fn registryReserve() void {
     regLock();
     defer regUnlock();
@@ -60,12 +56,11 @@ fn registryReserve() void {
     };
 }
 
-/// Track a loaded bank in the global registry, or hand back the bank already
-/// loaded from the same file (see `registryAcquireBySource`), with a reference
-/// taken for this open. Null when the registry could not take the entry, in
-/// which case the caller tears the bank down: an unregistered bank holds its
-/// memory while every containerFindEventOwned / containerSoundDurationMs lookup
-/// answers as if it were never loaded.
+/// Track a loaded bank in the registry, or return the bank already loaded from
+/// the same file (see `registryAcquireBySource`) with a reference taken for
+/// this open. Null when the registry cannot take the entry; the caller then
+/// tears the bank down, since an unregistered bank holds memory while every
+/// containerFindEventOwned / containerSoundDurationMs lookup misses it.
 fn registryAdd(bank: *Bank) ?*Bank {
     regLock();
     defer regUnlock();
@@ -77,21 +72,19 @@ fn registryAdd(bank: *Bank) ?*Bank {
         root.log("soundbank: refusing bank '{s}': {d} banks are already loaded (the ceiling); close one before loading another\n", .{ bank.source_path, g_registry.items.len });
         return null;
     }
-    // A fallible append, not appendAssumeCapacity on registryReserve's word.
-    // The reservation is taken under one lock acquisition and the append under
-    // another, so two loads running side by side each reserve against the same
-    // length and the second append can land past the capacity the first one
-    // saw. registryReserve stays as the early failure (it keeps a doomed load
-    // from building metadata at all), but the append that publishes the bank
-    // has to be able to report its own failure.
+    // Fallible append, not appendAssumeCapacity: reservation and append take
+    // separate lock acquisitions, so two concurrent loads can reserve against
+    // the same length and the second append land past capacity.
+    // registryReserve stays as the early failure (a doomed load builds no
+    // metadata), but the publishing append must report its own failure.
     g_registry.append(registry_alloc, bank) catch |err| {
         root.log("soundbank: cannot register bank '{s}' ({any}); the load fails rather than hold an untracked bank\n", .{ bank.source_path, err });
         return null;
     };
     return bank;
 }
-/// The live bank whose resolved source path is `source_path`, or null. The
-/// caller holds the registry lock.
+/// The live bank with resolved source path `source_path`, or null. Caller
+/// holds the registry lock.
 fn registryFindLocked(source_path: []const u8) ?*Bank {
     for (g_registry.items) |b| {
         if (fs_compat.pathEql(b.source_path, source_path)) return b;
@@ -99,16 +92,14 @@ fn registryFindLocked(source_path: []const u8) ?*Bank {
     return null;
 }
 
-/// One bank per file: the live bank loaded from the same file `source_path`
-/// names, with a reference taken for this open, or null when the file is not
-/// loaded yet. A game that opens the same .mbnk twice (a retry, a scene
-/// reloaded, a "did it register?" check) must not get two registry entries and
-/// two copies of the metadata, or the second copy answers a name lookup the
-/// first one already answers and LoadedBankCount overstates what is loaded.
+/// One bank per file: the live bank loaded from `source_path`, with a
+/// reference taken for this open, or null when not loaded yet. Opening the
+/// same .mbnk twice (a retry, a scene reload, a "did it register?" check) must
+/// not create two registry entries and metadata copies, or the second answers
+/// lookups the first already answers and LoadedBankCount overstates.
 ///
-/// The lookup and the reference are taken under one lock: a load that only
-/// looked the bank up and released the lock would race another load's
-/// registration and hand out a bank that is about to be freed.
+/// Lookup and reference share one lock: releasing it in between would race
+/// another load's registration and hand out a bank about to be freed.
 fn registryAcquireBySource(source_path: []const u8) ?*Bank {
     regLock();
     defer regUnlock();
@@ -117,13 +108,12 @@ fn registryAcquireBySource(source_path: []const u8) ?*Bank {
     return existing;
 }
 
-/// Drop one reference and report whether this was the last one. The
-/// decrement, the last-reference test and the unregister all happen under the
-/// registry lock, so they are one atomic step against registryAcquireBySource:
-/// a concurrent open either takes its reference before the drop and keeps the
-/// bank alive, or misses the bank entirely and loads its own. Splitting them
-/// let an open find the bank, take a reference, and then have the bank torn
-/// down under it, and let two concurrent closes lose a decrement.
+/// Drop one reference; true when it was the last. Decrement, last-reference
+/// test and unregister are one step under the registry lock against
+/// registryAcquireBySource: a concurrent open either takes its reference first
+/// and keeps the bank alive, or misses it and loads its own. Split, an open
+/// could reference a bank then torn down under it, and two concurrent closes
+/// could lose a decrement.
 fn registryRelease(bank: *Bank) bool {
     g_registry_mutex.lockUncancelable(root.io);
     defer g_registry_mutex.unlock(root.io);
@@ -132,12 +122,11 @@ fn registryRelease(bank: *Bank) bool {
     if (bank.refs > 0) return false;
     for (g_registry.items, 0..) |b, i| {
         if (b == bank) {
-            // orderedRemove, not swapRemove: registry order is the resolution
-            // order, so a bank that duplicates another's event/sound name wins
-            // by being loaded first. swapRemove would move the last-loaded bank
-            // into the freed slot, and unloading a bank would silently change
-            // which bank answers a name it never defined. The cost is an O(n)
-            // shift over the handful of banks a game loads.
+            // orderedRemove, not swapRemove: registry order is resolution
+            // order (first-loaded wins a duplicated name). swapRemove would
+            // move the last-loaded bank into the slot, so an unload would
+            // change which bank answers a name it never defined. Cost: an O(n)
+            // shift over a handful of banks.
             _ = g_registry.orderedRemove(i);
             break;
         }
@@ -151,16 +140,14 @@ pub fn loadedCount() u32 {
     return @intCast(g_registry.items.len);
 }
 
-/// A found event's bytecode together with a reference on the bank that owns it.
-/// The bytes are only valid while that reference is held; drop it with
-/// `bank.deinit()` once the walk is done.
+/// A found event's bytecode plus a reference on its owning bank. The bytes are
+/// valid only while the reference is held; drop it with `bank.deinit()` after
+/// the walk.
 const FoundEvent = struct { bank: *Bank, data: [*]const u8 };
 
 /// Resolve a named event's step bytecode across all loaded banks
-/// (Container_GetEvent), taking the keep-alive reference under the same lock
-/// that resolves it. Taking the reference after the search would let a
-/// release in between unregister and free the bank, so the two are one step
-/// here.
+/// (Container_GetEvent), taking the keep-alive reference under the resolving
+/// lock; taking it afterwards would let a release in between free the bank.
 pub fn containerFindEventOwned(event_name: []const u8) ?FoundEvent {
     g_registry_mutex.lockUncancelable(root.io);
     defer g_registry_mutex.unlock(root.io);
@@ -173,11 +160,11 @@ pub fn containerFindEventOwned(event_name: []const u8) ?FoundEvent {
     return null;
 }
 
-// Sound references in events are formatted "<bank>/<sound>"; the asset table is
-// keyed by the bare sound name, so drop any leading "<bank>/" path (Container_GetSound).
-// Either separator: a bank authored on Windows may spell the reference with
-// '\' on a POSIX host (and vice versa), so lastIndexOfScalar('/') alone misses
-// it there, and std.fs.path.basename splits on the host separator only.
+// Event sound references read "<bank>/<sound>"; the asset table is keyed by the
+// bare name, so drop any leading "<bank>/" (Container_GetSound). Either
+// separator: a Windows-authored bank may use '\' on a POSIX host (and vice
+// versa), which lastIndexOfScalar('/') misses and std.fs.path.basename (host
+// separator only) does too.
 fn bareSoundName(name: []const u8) []const u8 {
     if (std.mem.lastIndexOfAny(u8, name, "/\\")) |slash| return name[slash + 1 ..];
     return name;
@@ -211,26 +198,23 @@ const off_name = 56; // char SoundBankName[4]
 const header_size = 60;
 const asset_entry_size = 8; // { U32 NameOffset; U32 DataOffset; }
 
-/// Width of the header's SoundBankName field, in bytes. The field is fixed
-/// width in the file format, so it is also the width a caller-supplied bank
-/// name is compared over: the name that comes back out of a bank can be
-/// shorter than this (see the character cut at load), and comparing the
-/// caller's whole string against a shorter result rejects a name the field
-/// does hold.
+/// Width in bytes of the fixed-width header field SoundBankName, and so the
+/// width a caller-supplied bank name is compared over: the name read back can
+/// be shorter (see the character cut at load), and comparing the caller's
+/// whole string against it would reject a name the field holds.
 pub const bank_name_field_bytes: usize = 4;
 
-/// Longest "*<bank file name><sound file name>" asset path the loader reports.
-/// Both names come out of the bank file and neither C entry point carries a
-/// buffer size, so the write is bounded here rather than by a buffer the
-/// library never learns the size of. MAX_PATH, the bound on the file open that
-/// consumes such a path.
+/// Longest "*<bank file name><sound file name>" asset path reported. Both
+/// names come from the bank file and neither C entry point carries a buffer
+/// size, so the write is bounded here. MAX_PATH, the bound on the file open
+/// that consumes such a path.
 pub const max_asset_path_bytes: usize = 260;
 
 /// Case-insensitive asset-name index for one table: lowercased name -> entry
 /// index. Keys are owned lowercase copies (freed with the Bank); values are
-/// table entry indices so all offset validation stays with the callers.
-/// `complete == false` (the build ran out of memory) makes lookups fall back
-/// to the original linear scan.
+/// entry indices, so offset validation stays with the callers.
+/// `complete == false` (build ran out of memory) makes lookups use the linear
+/// scan.
 const NameIndex = struct {
     map: std.StringHashMapUnmanaged(u32) = .empty,
     complete: bool = false,
@@ -245,42 +229,39 @@ const NameIndex = struct {
 
 pub const Bank = struct {
     meta: []u8,
-    // SoundBankName[4] copied out NUL-terminated at load: the on-disk field is
-    // fixed-width and may use all 4 bytes, so handing out a pointer into meta
-    // would let C-string consumers run past the block (over-read under
-    // ReleaseFast). Immutable after load, so sharing it is race-free.
+    // SoundBankName[4] copied out NUL-terminated at load: the field may use
+    // all 4 bytes, so a pointer into meta would let C-string consumers run
+    // past the block (over-read under ReleaseFast). Immutable after load, so
+    // sharing is race-free.
     name_buf: [5]u8 = @splat(0),
     /// Whether the 4-byte name field ended in a character rather than a NUL,
-    /// i.e. whether name_buf is shorter than the field because a multi-byte
-    /// character was cut in half rather than because the field ended there. A
-    /// name comparison treats the two differently: a caller name longer than
-    /// the read-back matches a field that is full, and mismatches one that
-    /// ended.
+    /// i.e. name_buf is shorter because a multi-byte character was cut, not
+    /// because the field ended. A caller name longer than the read-back
+    /// matches a full field and mismatches one that ended.
     name_field_full: bool = false,
     filename: [:0]u8,
-    /// Resolved form of `filename`, and the key the global registry dedups on.
-    /// Owned like `filename` — sentinel-typed, which is the slice type its
-    /// allocator frees it as — and freed with the bank.
+    /// Resolved `filename`; the registry dedup key. Owned like `filename`
+    /// (sentinel-typed, the slice type its allocator frees) and freed with the
+    /// bank.
     source_path: [:0]u8,
-    /// Number of successful opens still holding this bank. Each open that finds
-    /// the bank already loaded adds one; the last release unregisters and frees
-    /// it. The open and the release are per open, so a second open of the same
-    /// file is answered by a second release rather than by a second copy.
+    /// Successful opens still holding this bank. Each open finding it loaded
+    /// adds one; the last release unregisters and frees it. A second open of
+    /// the same file is matched by a second release, not a second copy.
     refs: u32 = 1,
     allocator: std.mem.Allocator,
-    // Name indexes for the two queried tables (events, sounds). Built once at
-    // load, before the bank joins the global registry, so concurrent lookups
-    // never race the build; immutable afterwards.
+    // Name indexes for the queried tables (events, sounds). Built once at
+    // load, before the bank joins the registry, so lookups never race the
+    // build; immutable afterwards.
     event_index: NameIndex = .{},
     sound_index: NameIndex = .{},
 
     /// True when the `n` bytes at `off` lie inside the metadata block.
     ///
-    /// Written as a subtraction, never as `off + n > len`: a bank-supplied u32
-    /// offset near the top of the 32-bit address space wraps the sum on the
-    /// 32-bit x86 target the DLL ships for, turning the bounds check into a
-    /// false pass and the slice that follows into an out-of-bounds read. The
-    /// 64-bit host the tests build on never wraps, so it cannot see the bug.
+    /// A subtraction, never `off + n > len`: a bank-supplied u32 offset near
+    /// the top of the 32-bit address space wraps the sum on the 32-bit x86
+    /// target the DLL ships for, making the check a false pass and the slice
+    /// an out-of-bounds read. The 64-bit test host never wraps, so tests
+    /// cannot see the bug.
     fn inBounds(self: *const Bank, off: usize, n: usize) bool {
         return off <= self.meta.len and self.meta.len - off >= n;
     }
@@ -317,9 +298,9 @@ pub const Bank = struct {
         };
     }
 
-    /// Byte offset of table entry `idx`, or null when the file's table offset
-    /// and index put it outside the metadata block. Saturating, because both
-    /// operands are u32 and the product overflows a 32-bit usize.
+    /// Byte offset of table entry `idx`, or null when outside the metadata
+    /// block. Saturating: both operands are u32 and the product overflows a
+    /// 32-bit usize.
     fn entryOffset(self: *const Bank, which: AssetKind, idx: u32) ?usize {
         const base: usize = @intCast(self.tableOff(which));
         const entry = base +| (@as(usize, idx) *| asset_entry_size);
@@ -327,8 +308,8 @@ pub const Bank = struct {
         return entry;
     }
 
-    /// Name of asset `idx` in the given table, or null if out of range / the
-    /// name offset escapes the metadata block.
+    /// Name of asset `idx` in the table, or null if out of range or the name
+    /// offset escapes the metadata block.
     pub fn assetName(self: *const Bank, which: AssetKind, idx: u32) ?[*:0]const u8 {
         if (idx >= self.countFor(which)) return null;
         const entry = self.entryOffset(which, idx) orelse return null;
@@ -344,9 +325,8 @@ pub const Bank = struct {
     }
 
     /// Resolve `target` to an entry index in `which`: the load-time hash index
-    /// when available, else (or when the key cannot be lowered) the original
-    /// linear scan. First match in table order wins on both paths, matching
-    /// the SDK FindAsset.
+    /// when available, else (or when the key cannot be lowered) a linear scan.
+    /// First match in table order wins on both paths, as in SDK FindAsset.
     fn findEntry(self: *const Bank, which: AssetKind, target: []const u8) ?u32 {
         const ix: ?*const NameIndex = switch (which) {
             .events => &self.event_index,
@@ -396,21 +376,19 @@ pub const Bank = struct {
         return std.mem.sliceTo(self.meta[name_off..], 0);
     }
 
-    /// Build one table's name index. First occurrence wins, matching the scan
-    /// in findEntry. Any allocation failure discards the partial index so
-    /// lookups take the linear-scan path.
+    /// Build one table's name index. First occurrence wins, as in findEntry's
+    /// scan. Any allocation failure discards the partial index, so lookups
+    /// scan.
     fn buildNameIndex(self: *Bank, which: AssetKind) !NameIndex {
         var idx: NameIndex = .{};
         errdefer idx.deinit(self.allocator);
         const count = self.countFor(which);
-        // Size the table for the whole table up front: grown one key at a time
-        // it rehashes log(count) times, each pass reallocating and reinserting
-        // every key inserted so far, so a bank with thousands of sounds pays a
-        // multiple of the insert cost at load. A reserve that fails is not an
-        // error; the loop below still inserts and the map grows as it must.
-        // Bounded by what the metadata block can actually hold entries for, so
-        // a header count far past the end of the file cannot ask for a table
-        // sized by a number no entry will ever occupy.
+        // Size the map up front: grown per key it rehashes log(count) times,
+        // reinserting every key so far, so a bank with thousands of sounds
+        // pays a multiple of the insert cost. A failed reserve is not an
+        // error; the map grows on demand. Bounded by the entries the metadata
+        // block can hold, so a header count past the file end cannot size the
+        // table.
         const capacity_hint: u32 = @intCast(@min(@as(usize, count), self.meta.len / asset_entry_size));
         idx.map.ensureTotalCapacity(self.allocator, capacity_hint) catch |err| {
             root.log("soundbank: reserving {d} index slots for '{s}' failed ({any}); the index grows on demand\n", .{ capacity_hint, self.filename, err });
@@ -419,8 +397,8 @@ pub const Bank = struct {
         while (i < count) : (i += 1) {
             const nm = self.entryNameAt(which, i) orelse continue;
             const key = try std.ascii.allocLowerString(self.allocator, nm);
-            // One hash lookup, not the two contains+put took. A name already in
-            // the map keeps its entry: first occurrence wins, as the scan does.
+            // One hash lookup, not contains+put. A name already present keeps
+            // its entry: first occurrence wins, as in the scan.
             const gop = idx.map.getOrPut(self.allocator, key) catch |err| {
                 self.allocator.free(key);
                 return err;
@@ -435,9 +413,9 @@ pub const Bank = struct {
         return idx;
     }
 
-    /// Find an asset by (case-insensitive) name and return a pointer to its data
-    /// at DataOffset, or null if not found / the data offset escapes the metadata.
-    /// Mirrors the SDK FindAsset + AIL_ptr_add(bank, pAsset->DataOffset).
+    /// Pointer to the data at DataOffset of the asset named `target`
+    /// (case-insensitive), or null if not found or the offset escapes the
+    /// metadata. Mirrors SDK FindAsset + AIL_ptr_add(bank, pAsset->DataOffset).
     pub fn assetData(self: *const Bank, which: AssetKind, target: []const u8) ?[*]const u8 {
         const i = self.findEntry(which, target) orelse return null;
         const entry = self.entryOffset(which, i) orelse return null;
@@ -451,9 +429,9 @@ pub const Bank = struct {
         return self.assetData(.events, event_name);
     }
 
-    /// Raw DataOffset of a named sound's table entry, or null if not found / the
-    /// name offset escapes the metadata. Callers validate the offset against
-    /// whatever they read from the record.
+    /// Raw DataOffset of a named sound's table entry, or null if not found or
+    /// the entry escapes the metadata. Callers validate the offset against
+    /// what they read from the record.
     fn findSoundDataOffset(self: *const Bank, sound_name: []const u8) ?u32 {
         const i = self.findEntry(.sounds, sound_name) orelse return null;
         const entry = self.entryOffset(.sounds, i) orelse return null;
@@ -469,27 +447,24 @@ pub const Bank = struct {
     fn findSoundFileName(self: *const Bank, sound_name: []const u8) ?SoundFileName {
         const data_off = self.findSoundDataOffset(sound_name) orelse return null;
         if (data_off == 0 or !self.inBounds(data_off, 8)) return null;
-        // Saturating: a bank file can name a FileNameOffset that pushes the sum
-        // past the address space, which must read as "out of range" rather than
-        // wrap around to a small in-bounds offset.
+        // Saturating: a FileNameOffset pushing the sum past the address space
+        // must read as out of range, not wrap to a small in-bounds offset.
         const fn_abs = @as(usize, data_off) +| self.rdU32(data_off + 4); // pSound + FileNameOffset
         if (fn_abs >= self.meta.len) return null;
         return .{ .data_off = data_off, .sfn = std.mem.sliceTo(self.meta[fn_abs..], 0) };
     }
 
-    /// Resolve a sound asset's source filename into `out` as the SDK formats it:
-    /// "*" + bank filename + the sound's own filename. Returns the sound's
-    /// DataLen (MILESBANKSOUNDINFO.DataLen) on success, -1 if not found, or 0 if truncated.
-    /// `out` must be large enough for the result (the C API takes no size, matching
-    /// the SDK).
+    /// Write a sound asset's source filename into `out` as the SDK formats it:
+    /// "*" + bank filename + the sound's filename. Returns the sound's
+    /// MILESBANKSOUNDINFO.DataLen, -1 if not found, or 0 if truncated. `out`
+    /// must fit the result (the C API takes no size, as in the SDK).
     pub fn soundAssetFilename(self: *const Bank, sound_name: []const u8, out: [*]u8) i32 {
         const found = self.findSoundFileName(sound_name) orelse {
             out[0] = 0;
             return -1;
         };
-        // A path over the cap is not one the loader can have opened, so it
-        // reports as unresolved rather than writing a truncated string the
-        // caller would then open.
+        // A path over the cap cannot have been opened by the loader, so report
+        // unresolved rather than write a truncated string the caller opens.
         if (self.soundAssetPathBytes(found.sfn) == 0) {
             out[0] = 0;
             return -1;
@@ -500,9 +475,9 @@ pub const Bank = struct {
         return self.rdI32(found.data_off + 24);
     }
 
-    // MILESBANKSOUNDINFO (the SDK's mss.h) — the compiled-bank sound record,
-    // copied verbatim into AIL_sound_asset_info's out_info. The SDK warns this
-    // layout is bank-format-critical, so define it and lock its size at comptime.
+    // MILESBANKSOUNDINFO (SDK mss.h): the compiled-bank sound record, copied
+    // verbatim into AIL_sound_asset_info's out_info. The SDK calls the layout
+    // bank-format-critical, so its size is locked at comptime.
     pub const MILESBANKSOUNDINFO = extern struct {
         ChannelCount: i32,
         ChannelMask: u32,
@@ -519,9 +494,9 @@ pub const Bank = struct {
     const sound_info_size = @sizeOf(MILESBANKSOUNDINFO);
     comptime {
         if (sound_info_size != 44) @compileError("MILESBANKSOUNDINFO must be 44 bytes (compiled-bank format)");
-        // The 44-byte total survives any reorder of the eleven 4-byte fields, but
-        // the compiled-bank record is memcpy'd in verbatim, so each field must sit
-        // at its mss.h offset. Lock the field order, not just the size.
+        // 44 bytes survives any reorder of the eleven 4-byte fields, but the
+        // record is memcpy'd verbatim, so each field must sit at its mss.h
+        // offset: lock the order too.
         const field_names = @typeInfo(MILESBANKSOUNDINFO).@"struct".field_names;
         const order = [_][]const u8{
             "ChannelCount", "ChannelMask", "Rate",             "DataLen", "SoundLimit",
@@ -535,14 +510,12 @@ pub const Bank = struct {
     }
 
     /// Write `*<bank file name><sound file name>` (MSS's DOS-style relative
-    /// asset path) into `out`, NUL-terminated. Returns the bytes the caller must
-    /// provide: 1 for the `*`, both names, and 1 for the terminator. An asset
-    /// path over `max_asset_path_bytes` is not written at all (see
-    /// `soundAssetPathBytes`).
+    /// asset path) into `out`, NUL-terminated. Returns the bytes required: 1
+    /// for `*`, both names, 1 for the terminator. A path over
+    /// `max_asset_path_bytes` is not written (see `soundAssetPathBytes`).
     ///
-    /// No size parameter exists on the SDK call, so `out` must be at least this
-    /// many bytes; AIL_sound_asset_info returns the requirement for exactly this
-    /// reason.
+    /// The SDK call has no size parameter, so `out` must hold at least this
+    /// many bytes; AIL_sound_asset_info returns the requirement for that reason.
     fn writeSoundAssetPath(self: *const Bank, sfn: []const u8, out: [*]u8) i32 {
         const need = self.soundAssetPathBytes(sfn);
         if (need == 0) {
@@ -560,33 +533,31 @@ pub const Bank = struct {
         return need;
     }
 
-    /// The buffer writeSoundAssetPath needs for `sfn`, or 0 when the pair is
-    /// over `max_asset_path_bytes`.
+    /// Bytes writeSoundAssetPath needs for `sfn`, or 0 when over
+    /// `max_asset_path_bytes`.
     ///
-    /// Both lengths come from the bank file, and neither C entry point takes a
-    /// buffer size, so a bank naming a sound with a megabyte of file name would
-    /// otherwise write megabytes into a buffer the game sized for the path the
-    /// real Miles loader would have produced. The cap is the same MAX_PATH the
-    /// loader's own file opens are bound by, so a rejected path is one no
-    /// consumer of it could have opened anyway.
+    /// Both lengths come from the bank file and neither C entry point takes a
+    /// buffer size, so a megabyte sound file name would otherwise be written
+    /// into a buffer the game sized for what real Miles produces. The cap is
+    /// the MAX_PATH bounding the loader's own file opens, so no consumer could
+    /// have opened a rejected path anyway.
     fn soundAssetPathBytes(self: *const Bank, sfn: []const u8) i32 {
         const need: usize = 1 + self.filename.len + sfn.len + 1;
         if (need > max_asset_path_bytes) return 0;
         return @intCast(need);
     }
 
-    /// AIL_sound_asset_info: optionally copy the sound's MILESBANKSOUNDINFO into
-    /// `out_info`, optionally format its path into `out_filename`, and return the
-    /// filename-buffer requirement (`2 + bankNameLen + soundNameLen`), or 0 if not
-    /// found. Mirrors hlbank.cpp.
+    /// AIL_sound_asset_info: optionally copy the sound's MILESBANKSOUNDINFO to
+    /// `out_info` and format its path into `out_filename`; return the
+    /// filename-buffer requirement (`2 + bankNameLen + soundNameLen`), or 0 if
+    /// not found. Mirrors hlbank.cpp.
     pub fn soundAssetInfo(self: *const Bank, sound_name: []const u8, out_filename: ?[*]u8, out_info: ?[*]u8) i32 {
         const found = self.findSoundFileName(sound_name) orelse {
             if (out_filename) |o| o[0] = 0;
             return 0;
         };
-        // Over the cap: the sound resolves, but no path this library is willing
-        // to write into an unsized buffer describes it, so the call reports
-        // unresolved and writes nothing past the terminator.
+        // Over the cap: the sound resolves but its path is too long for an
+        // unsized buffer, so report unresolved and write only the terminator.
         if (self.soundAssetPathBytes(found.sfn) == 0) {
             if (out_filename) |o| o[0] = 0;
             return 0;
@@ -595,9 +566,8 @@ pub const Bank = struct {
             if (self.inBounds(found.data_off, 12 + sound_info_size)) {
                 @memcpy(oi[0..sound_info_size], self.meta[found.data_off + 12 ..][0..sound_info_size]);
             } else {
-                // Truncated record: zero the struct rather than leaving the
-                // caller's buffer unwritten, since the fill is documented to
-                // happen whenever the sound resolves.
+                // Truncated record: zero the struct, since the fill is
+                // documented to happen whenever the sound resolves.
                 @memset(oi[0..sound_info_size], 0);
             }
         }
@@ -612,19 +582,17 @@ pub const Bank = struct {
         return self.rdU32(data_off + 36);
     }
 
-    /// Drop this open's reference. The bank is unregistered and freed by the
-    /// release that drops the last one, so an open of an already-loaded bank and
-    /// its matching close leave the state the first open alone would.
+    /// Drop this open's reference. The last release unregisters and frees the
+    /// bank, so a re-open of a loaded bank and its matching close leave the
+    /// state the first open alone would.
     pub fn deinit(self: *Bank) void {
-        // A leftover reference means another open still holds the bank; the
-        // frees belong to whichever release drops the last one.
+        // Another open still holds the bank; the last release frees it.
         if (!registryRelease(self)) return;
         self.teardown();
     }
 
-    /// Free a bank that was never published to the registry: the load path's
-    /// own failure and duplicate cases. `deinit` is the only path that reaches
-    /// a published bank's frees.
+    /// Free a bank never published to the registry (the load path's failure
+    /// and duplicate cases). Only `deinit` frees a published bank.
     fn teardown(self: *Bank) void {
         self.event_index.deinit(self.allocator);
         self.sound_index.deinit(self.allocator);
@@ -644,11 +612,9 @@ pub fn loadFromMemory(allocator: std.mem.Allocator, filename: []const u8, image:
     if (std.mem.readInt(u32, image[off_tag..][0..4], .little) != BANK_TAG) return error.NotABank;
     if (std.mem.readInt(i32, image[off_version..][0..4], .little) != BANK_VERSION) return error.BadVersion;
 
-    // A file already in the container answers this open with a reference to the
-    // copy it holds, before the metadata is copied and the indexes built. The
-    // header checks above still run, so a caller that hands over bytes which are
-    // not a bank keeps getting that error rather than silently getting the bank
-    // of a file it named.
+    // A file already in the container answers with a reference to its copy,
+    // before metadata copy and index build. The header checks above still run,
+    // so non-bank bytes still get their error, not the bank of the named file.
     const source = try fs_compat.dupeResolvedPathZ(allocator, filename);
     if (registryAcquireBySource(source)) |existing| {
         allocator.free(source);
@@ -662,13 +628,12 @@ pub fn loadFromMemory(allocator: std.mem.Allocator, filename: []const u8, image:
     if (meta_size < header_size or @as(usize, @intCast(meta_size)) > image.len) return error.BadMetaSize;
     const msz: usize = @intCast(meta_size);
 
-    // Validate each asset table fits inside the metadata, reading the caller's
-    // image through a view of the metadata the bank will hold. Checked before
-    // anything is copied, so a rejected bank owns nothing, and the ownership
-    // below then moves exactly once with no errdefer left to unwind against it.
+    // Check each asset table fits inside the metadata, through a view of the
+    // caller's image. Done before any copy, so a rejected bank owns nothing and
+    // ownership below moves once with no errdefer to unwind against it.
     const probe: Bank = .{
-        // The table checks below only read, and the bank holds a mutable copy of
-        // these same bytes, so the const image needs only a type cast here.
+        // The checks only read, and the bank holds a mutable copy of these
+        // bytes, so the const image needs only a type cast.
         .meta = @constCast(image[0..msz]),
         .filename = source,
         .source_path = source,
@@ -683,11 +648,11 @@ pub fn loadFromMemory(allocator: std.mem.Allocator, filename: []const u8, image:
         }
     }
 
-    // Copy the metadata with one trailing NUL sentinel: fixed-width on-disk
-    // string fields (SoundBankName[4]) and event-step text are consumed as C
-    // strings via bare pointers, so a malformed bank whose bytes run non-zero
-    // right up to the block end must not send strlen/step-decode scans past
-    // the allocation (over-read under ReleaseFast).
+    // Copy the metadata plus a trailing NUL sentinel: fixed-width string
+    // fields (SoundBankName[4]) and event-step text are read as C strings via
+    // bare pointers, so a malformed bank non-zero up to the block end must not
+    // send strlen/step-decode scans past the allocation (over-read under
+    // ReleaseFast).
     const meta = try allocator.alloc(u8, msz + 1);
     var meta_owned = true;
     errdefer if (meta_owned) allocator.free(meta);
@@ -698,23 +663,21 @@ pub fn loadFromMemory(allocator: std.mem.Allocator, filename: []const u8, image:
     errdefer if (fname_owned) allocator.free(fname);
 
     const self = try allocator.create(Bank);
-    // The struct owns meta, fname and source from here on: the errdefers above
-    // are spent and the only step left cannot fail.
+    // The struct owns meta, fname and source from here; the errdefers above are
+    // spent and the remaining step cannot fail.
     source_owned = false;
     meta_owned = false;
     fname_owned = false;
     self.* = .{ .meta = meta, .filename = fname, .source_path = source, .allocator = allocator };
 
-    // Copy SoundBankName[4] out terminated (meta_size >= header_size > off_name,
-    // enforced above, so the read is in bounds). The field is 4 bytes, so a
-    // name outside ASCII is cut mid-character: "café" is 5 bytes, and the
-    // field holds "caf" plus the lead byte of the é. name() hands this buffer
-    // to the C surface as a string, and the callers match it against the name
-    // the game asked for, so drop the partial character; AIL_open_soundbank
-    // compares the caller's name over bank_name_field_bytes for the same
-    // reason, so the cut character does not turn into a name mismatch. The
-    // scratch carries a NUL past the field because utf8Prefix only trims a
-    // string longer than its limit, and 4 bytes is exactly the field.
+    // Copy SoundBankName[4] out terminated (meta_size >= header_size >
+    // off_name, enforced above, so in bounds). A non-ASCII name can be cut
+    // mid-character: "café" is 5 bytes, the field holds "caf" plus the é's lead
+    // byte. name() hands this to the C surface as a string matched against the
+    // game's name, so drop the partial character; AIL_open_soundbank compares
+    // over bank_name_field_bytes so the cut is no mismatch. The scratch has a
+    // NUL past the field because utf8Prefix only trims a string longer than
+    // its limit, and 4 bytes is exactly the field.
     const nlen = @min(msz - off_name, bank_name_field_bytes);
     var name_field: [5]u8 = @splat(0);
     @memcpy(name_field[0..nlen], image[off_name..][0..nlen]);
@@ -722,13 +685,11 @@ pub fn loadFromMemory(allocator: std.mem.Allocator, filename: []const u8, image:
     @memcpy(self.name_buf[0..cut_name.len], cut_name);
     self.name_field_full = nlen == bank_name_field_bytes and name_field[bank_name_field_bytes - 1] != 0;
 
-    // Build the events/sounds name indexes before the bank joins the registry:
-    // until registryAdd publishes it, no other thread can reach the Bank, so
-    // the build needs no lock and lookups never race it. A failed build leaves
-    // that table on the linear-scan path. The fallback is a performance
-    // regression, not a wrong answer, so it stays; the bank records it, because
-    // a bank silently scanning thousands of sounds per lookup is otherwise a
-    // problem with nothing in the log to attribute it to.
+    // Build the events/sounds indexes before registryAdd publishes the Bank:
+    // no other thread can reach it, so no lock and no race. A failed build
+    // leaves that table on the linear scan: slower, not wrong, so it stays,
+    // but is logged so a bank scanning thousands of sounds per lookup is
+    // attributable.
     self.event_index = self.buildNameIndex(.events) catch |err| blk: {
         root.log("soundbank: building the '{s}' event name index failed ({any}); the table falls back to a linear scan\n", .{ self.filename, err });
         break :blk .{};
@@ -737,20 +698,18 @@ pub fn loadFromMemory(allocator: std.mem.Allocator, filename: []const u8, image:
         root.log("soundbank: building the '{s}' sound name index failed ({any}); the table falls back to a linear scan\n", .{ self.filename, err });
         break :blk .{};
     };
-    // The bank owns `meta`, `fname` and `source` from here on, so the errdefers
-    // guarding them are spent whenever a teardown path below returns: the
-    // teardown frees all three, and a still-live errdefer would free them a
-    // second time on the way out. That double free was reachable only on a
-    // registry refusal, which is why it hid until the ceiling's own test drove
-    // the load there.
+    // The bank owns `meta`, `fname` and `source`, so the errdefers must be
+    // spent before a teardown path below returns: teardown frees all three and
+    // a live errdefer would double-free them (reachable only on registry
+    // refusal).
     const registered = registryAdd(self) orelse {
         self.teardown();
         return error.RegistryFull;
     };
     if (registered != self) {
-        // Another load of the same file reached the registry between the lookup
-        // above and this one, and already holds the bank. The copy just built is
-        // redundant, so it goes and the caller gets the live bank's reference.
+        // Another load of the same file registered between the lookup above
+        // and this one; drop the redundant copy and return the live bank's
+        // reference.
         self.teardown();
     }
     return registered;
@@ -875,8 +834,8 @@ test "container: a duplicated event name resolves by load order, not unload hist
         }
     }.f;
 
-    // Each bank is released mid-test, so a guard tracks what is still live and
-    // keeps an assertion failure from double-freeing one.
+    // Banks are released mid-test; guards track which are live so an
+    // assertion failure cannot double-free one.
     const first = try loadFromMemory(testing.allocator, "one.mbnk", imgs[0].bytes[0..imgs[0].len]);
     var first_live = true;
     defer if (first_live) first.deinit();
@@ -887,8 +846,8 @@ test "container: a duplicated event name resolves by load order, not unload hist
     defer third.deinit();
 
     try testing.expect(resolvesTo(first, imgs[0].data_off));
-    // Releasing the winning bank must promote the next one loaded, not the
-    // one that happens to sit last in the registry.
+    // Releasing the winner must promote the next-loaded bank, not the
+    // registry's last.
     first.deinit();
     first_live = false;
     try testing.expect(resolvesTo(second, imgs[1].data_off));
@@ -926,17 +885,16 @@ test "owned lookup holds the bank for the walk and gives the reference back" {
     var live = true;
     defer if (live) bank.deinit();
 
-    // The reference the owned lookup hands out is the caller's to drop. If it
-    // were not, the release below would leave the bank registered and the test
-    // allocator would report its metadata as leaked at the end of the test.
+    // The owned lookup's reference is the caller's to drop; otherwise the
+    // release below leaves the bank registered and the test allocator reports
+    // its metadata leaked.
     const found = containerFindEventOwned("boom") orelse return error.NoEvent;
     try testing.expectEqual(bank, found.bank);
     try testing.expectEqual(@as(usize, data_off), @intFromPtr(found.data) - @intFromPtr(bank.meta.ptr));
     found.bank.deinit();
     try testing.expectEqual(@as(u32, 1), loadedCount());
 
-    // Still live and still answering: the found reference is gone, not the
-    // open that loaded it.
+    // Still live and answering: only the found reference is gone.
     try testing.expect(bank.findEventContents("boom") != null);
     bank.deinit();
     live = false;
@@ -946,13 +904,12 @@ test "owned lookup holds the bank for the walk and gives the reference back" {
 test "sound record: a DataOffset near the top of the 32-bit range is rejected" {
     const testing = std.testing;
 
-    // The DLL ships as a 32-bit x86 PE, so a sound record's u32 DataOffset sits
-    // in a usize that can hold 2^32 - 1 values. Every bound that adds to it
-    // (DataOffset + 4, + 8, + 28, + 40, and DataOffset + FileNameOffset) wraps on
-    // that target, which turns `off + n > len` into a false pass and the slice
-    // behind it into an out-of-bounds read. These offsets cover every point in
-    // the wrap window; each must read as "out of range" rather than as a small
-    // in-bounds offset that resolves to some unrelated byte of the metadata.
+    // The DLL is a 32-bit x86 PE, so a record's u32 DataOffset sits in a
+    // 32-bit usize. Every bound adding to it (DataOffset + 4, + 8, + 28, + 40,
+    // and DataOffset + FileNameOffset) wraps there, making `off + n > len` a
+    // false pass and the slice an out-of-bounds read. These offsets cover the
+    // wrap window; each must read as out of range, not as a small in-bounds
+    // offset into unrelated metadata.
     const out_of_range: []const u32 = &.{
         0xFFFF_FFFC,
         0xFFFF_FFF8,
@@ -965,9 +922,9 @@ test "sound record: a DataOffset near the top of the 32-bit range is rejected" {
         var img: [256]u8 = undefined;
         @memset(&img, 0);
 
-        // A well-formed one-entry sound table whose record lies out of range.
-        // The table itself is in bounds, so the bank loads and the lookups below
-        // reach the record path rather than failing at table validation.
+        // A well-formed one-entry sound table whose record lies out of range:
+        // the table is in bounds, so the bank loads and lookups reach the
+        // record path.
         const snd_off: u32 = header_size;
         var pool: usize = snd_off + asset_entry_size;
         const s0: u32 = @intCast(pool);
@@ -991,8 +948,8 @@ test "sound record: a DataOffset near the top of the 32-bit range is rejected" {
         try testing.expectEqual(@as(u8, 0), out[0]);
         try testing.expectEqual(@as(i32, 0), bank.soundAssetInfo("kick", &out, &out));
         try testing.expectEqual(@as(u8, 0), out[0]);
-        // soundDurationMs reports an out-of-range record as a zero duration; the
-        // name resolved, so null is not the answer here.
+        // An out-of-range record reads as zero duration; the name resolved, so
+        // not null.
         try testing.expectEqual(@as(u32, 0), bank.soundDurationMs("kick") orelse return error.NoSound);
         try testing.expectEqualStrings("kick", std.mem.span(bank.assetName(.sounds, 0) orelse return error.NoName));
     }
@@ -1004,9 +961,9 @@ test "a bank name that does not fit SoundBankName[4] keeps whole characters" {
     @memset(&img, 0);
     writeU32(&img, off_tag, BANK_TAG);
     writeU32(&img, off_version, @bitCast(BANK_VERSION));
-    // "café" is 5 bytes, so the 4-byte field holds "caf" plus the lead byte of
-    // the two-byte character. The C surface reads name() as a string, and
-    // AIL_open_soundbank matches it against the name the game asked for.
+    // "café" is 5 bytes; the 4-byte field holds "caf" plus the é's lead byte.
+    // The C surface reads name() as a string, and AIL_open_soundbank matches
+    // it against the game's requested name.
     const cafe = "caf\u{00e9}";
     @memcpy(img[off_name..][0..4], cafe[0..4]);
     writeU32(&img, off_meta_size, header_size);
@@ -1018,9 +975,8 @@ test "a bank name that does not fit SoundBankName[4] keeps whole characters" {
     try testing.expectEqualStrings("caf", name);
 }
 
-/// A bank image with one sound whose file name is `sfn_len` bytes long, so the
-/// "*<bank file><sound file>" path the accessors write is 10 + sfn_len bytes
-/// with the bank named "big.mbnk".
+/// A bank image with one sound whose file name is `sfn_len` bytes, so the
+/// "*<bank file><sound file>" path is 10 + sfn_len bytes for bank "big.mbnk".
 fn bankWithSoundFileName(sfn_len: usize) struct { img: [1024]u8, len: usize } {
     var img: [1024]u8 = undefined;
     @memset(&img, 0);
@@ -1050,9 +1006,9 @@ fn bankWithSoundFileName(sfn_len: usize) struct { img: [1024]u8, len: usize } {
 test "an asset path longer than the cap is refused, not written" {
     const testing = std.testing;
 
-    // One byte over the cap: "*" + "big.mbnk" + the name + terminator. The C
-    // entry points take no buffer size, so a name this long would run as far
-    // past a game-sized buffer as the bank file cared to say.
+    // One byte over the cap: "*" + "big.mbnk" + name + terminator. The C entry
+    // points take no buffer size, so an uncapped name runs as far past a
+    // game-sized buffer as the bank file says.
     const over = bankWithSoundFileName(max_asset_path_bytes - 9);
     const bank = try loadFromMemory(testing.allocator, "big.mbnk", over.img[0..over.len]);
     defer bank.deinit();
@@ -1082,11 +1038,10 @@ test "an asset path longer than the cap is refused, not written" {
 }
 
 test "the bank registry refuses a new distinct bank past the ceiling" {
-    // The registry holds one entry per distinct loaded bank and answers
-    // container lookups by walking it, so an unbounded stream of distinct
-    // images grows it (and the metadata copies behind it) without limit. At
-    // the ceiling a new distinct load fails, while a re-open of a bank
-    // already held still answers with the live copy.
+    // One registry entry per distinct bank, so unbounded distinct images
+    // would grow it (and the metadata behind it) without limit. At the
+    // ceiling a new distinct load fails; a re-open of a held bank still
+    // returns the live copy.
     const testing = std.testing;
     var img: [header_size]u8 = @splat(0);
     std.mem.writeInt(u32, img[off_tag..][0..4], BANK_TAG, .little);

@@ -1,11 +1,10 @@
-//! MSS v9 additive API. Soundbank/event/preset system, in-memory I/O, util
-//! helpers — gated at v9+ by the `src/main.zig` export table (`.ver = 90`);
+//! MSS v9 additive API: soundbank/event/preset system, in-memory I/O, util
+//! helpers. Gated at v9+ by the `src/main.zig` export table (`.ver = 90`);
 //! builds select one `-Dmss-version` surface, so this file is reachable only
-//! through the v9 exports it backs. Signatures from the MSS 9.x
-//! SDK mss.h. The event-step builders, the bank loader, and the 3D/level state
-//! are real; the raw environment and sound preset application calls have no
-//! engine equivalent and return 0. 5.1 surround and the WAV marker calls are
-//! 8.x-era and live in api/v8.zig.
+//! through its v9 exports. Signatures from the MSS 9.x SDK mss.h. The
+//! event-step builders, bank loader and 3D/level state are real; the raw
+//! environment and sound preset application calls have no engine equivalent
+//! and return 0. 5.1 surround and WAV marker calls are 8.x-era (api/v8.zig).
 const std = @import("std");
 const openmiles = @import("openmiles");
 const log = openmiles.log;
@@ -46,10 +45,10 @@ pub fn AIL_sample_level_mask(s_opt: ?*Sample) callconv(.winapi) u8 {
     return s.v9_level_mask;
 }
 pub fn AIL_set_sample_3D_spread(s_opt: ?*Sample, spread: f32) callconv(.winapi) void {
-    // The SDK's HSAMPLE.S3D.spread has no reader and no getter in the v9 surface,
-    // and the 3D mix this engine renders has no per-sample spread term, so
-    // nothing observes the value. The SDK's per-sample spread shaping is the
-    // AIL_set_sample_3D_spread_falloff graph below, which is stored.
+    // Nothing observes the value: the SDK's HSAMPLE.S3D.spread has no reader or
+    // getter in the v9 surface, and our 3D mix has no per-sample spread term.
+    // SDK spread shaping is the AIL_set_sample_3D_spread_falloff graph below,
+    // which is stored.
     _ = s_opt;
     _ = spread;
 }
@@ -85,9 +84,8 @@ pub fn AIL_apply_raw_sound_preset(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.wi
 }
 var g_trace_cb: ?*anyopaque = null;
 pub fn AIL_configure_logging(filename: ?*anyopaque, cb: ?*anyopaque, level: i32) callconv(.winapi) ?*anyopaque {
-    // SDK: returns the previous trace callback after installing the new one. We
-    // don't emit a log file, so filename/level are accepted but unused; the
-    // callback contract (store + return old) is honored so callers can restore.
+    // SDK: installs the new trace callback, returns the previous one (so callers
+    // can restore). No log file is emitted: filename/level are unused.
     _ = filename;
     _ = level;
     const old = g_trace_cb;
@@ -96,8 +94,8 @@ pub fn AIL_configure_logging(filename: ?*anyopaque, cb: ?*anyopaque, level: i32)
 }
 pub fn AIL_file_callbacks(open_fn: ?*anyopaque, close_fn: ?*anyopaque, seek_fn: ?*anyopaque, read_fn: ?*anyopaque) callconv(.winapi) void {
     // v9 spelling of AIL_set_file_callbacks (6.1+): same (open, close, seek,
-    // read) order, same shared VFS state — a v9 game installing its VFS here
-    // must route later AIL_file_read / load paths through it, not disk.
+    // read) order and shared VFS state, so later AIL_file_read / load paths
+    // go through a VFS installed here, not disk.
     openmiles.setFileCallbacks(
         if (open_fn) |f| @ptrCast(f) else null,
         if (close_fn) |f| @ptrCast(f) else null,
@@ -106,26 +104,25 @@ pub fn AIL_file_callbacks(open_fn: ?*anyopaque, close_fn: ?*anyopaque, seek_fn: 
     );
 }
 // Tracking macro target for AIL_file_read(filename, dest): reads the whole file
-// into `dest` (or a fresh AIL_mem_free_lock buffer if dest is null). caller/line
-// are debug metadata.
+// into `dest`, or a fresh AIL_mem_free_lock buffer if dest is null. caller/line
+// are unused debug metadata.
 pub fn AIL_file_read_info(filename: ?*anyopaque, dest: ?*anyopaque, caller: ?*anyopaque, line: u32) callconv(.winapi) ?*anyopaque {
     _ = caller;
     _ = line;
     const fname = filename orelse return null;
     return openmiles.ailFileRead(@ptrCast(fname), dest);
 }
-// Tracking macro target for AIL_file_size(filename): returns the file size in
-// bytes (0 if not found). caller/line are debug metadata.
+// Tracking macro target for AIL_file_size(filename): size in bytes, 0 if not
+// found. caller/line are unused debug metadata.
 pub fn AIL_file_size_info(filename: ?*anyopaque, caller: ?*anyopaque, line: u32) callconv(.winapi) i32 {
     _ = caller;
     _ = line;
     const fname = filename orelse return 0;
     return @bitCast(openmiles.ailFileSize(@ptrCast(fname)));
 }
-// Find-by-name over a bank's asset tables into the asset's data bytes, the
-// same lookup AIL_get_event_contents / MilesFindEvent run for events
-// (Bank.assetData). A null bank or name, or a name the table does not carry,
-// reports null.
+// Find-by-name over a bank's asset tables to the asset's data bytes, the
+// lookup AIL_get_event_contents / MilesFindEvent use for events
+// (Bank.assetData). Null bank, null name or unknown name -> null.
 fn findBankAsset(bank_opt: ?*anyopaque, name_opt: ?*anyopaque, kind: openmiles.soundbank.AssetKind) ?*anyopaque {
     const bank: *openmiles.Bank = @ptrCast(@alignCast(bank_opt orelse return null));
     const name_p = name_opt orelse return null;
@@ -146,9 +143,8 @@ pub fn AIL_get_time() callconv(.winapi) u64 {
     return openmiles.getUsCount64(); // Miles "time" is a microsecond tick
 }
 // AIL_mem_alloc_lock(size) is the tracking macro for AIL_mem_alloc_lock_info(
-// size, __FILE__, __LINE__) -- so the _info form is the real exported allocator,
-// not a stub. file/line are debug metadata. Allocate `size` bytes (free with
-// AIL_mem_free_lock), matching the non-instrumented path.
+// size, __FILE__, __LINE__), so this is the real exported allocator, not a
+// stub: `size` bytes, freed with AIL_mem_free_lock. file/line are unused.
 pub fn AIL_mem_alloc_lock_info(size: u32, file: ?*anyopaque, line: u32) callconv(.winapi) ?*anyopaque {
     _ = file;
     _ = line;
@@ -173,10 +169,9 @@ pub fn AIL_resolve_raw_sound_preset(a0: ?*anyopaque, a1: ?*anyopaque, a2: i32) c
     _ = a2;
     return 0;
 }
-// SDK (AIL_API_sample_loaded_len): the amount of loaded-but-unconsumed sample
-// data in bytes (sum of buf[t].len - buf[t].pos across the buffer ring). Our
-// model holds the whole sample in memory, so that is the remaining unplayed
-// span = (total_frames - cursor) * bytes-per-frame.
+// SDK (AIL_API_sample_loaded_len): loaded-but-unconsumed bytes (sum of
+// buf[t].len - buf[t].pos over the buffer ring). The whole sample is in memory
+// here, so that is (total_frames - cursor) * bytes-per-frame.
 pub fn AIL_sample_loaded_len(s_opt: ?*Sample) callconv(.winapi) i32 {
     const s = s_opt orelse return 0;
     if (!s.is_initialized) return 0;
@@ -191,24 +186,22 @@ pub fn AIL_sample_loaded_len(s_opt: ?*Sample) callconv(.winapi) i32 {
     const bpf: u64 = s.bytesPerFrame();
     return @intCast(@min(remaining *| bpf, @as(u64, std.math.maxInt(i32))));
 }
-// SDK (AIL_API_sample_ms_lookup, wavefile.cpp): convert a ms position to the
-// source byte position. datarate = effective_rate * bytes-per-frame, datapos =
-// datarate * ms / 1000; *actualms = ms (the input, unchanged). Null S -> ~0U.
-// For PCM this is exactly our formula (effective_rate * nibbles/2 == rate*bpf).
-// MSS computes datarate from the COMPRESSED stream for ADPCM/ASI (blocksize/
-// samples_per_block, or the ASI bitrate), returning a position in the source
-// bytes; our decoder-based model only has the decoded PCM rate, so for compressed
-// sources this returns a decoded-byte position -- consistent with our own
-// seek/position functions, which also operate on decoded frames.
+// SDK (AIL_API_sample_ms_lookup, wavefile.cpp): ms position to source byte
+// position. datarate = effective_rate * bytes-per-frame, datapos = datarate *
+// ms / 1000; *actualms = ms unchanged. Null S -> ~0U. Exact for PCM
+// (effective_rate * nibbles/2 == rate*bpf). For ADPCM/ASI MSS derives datarate
+// from the compressed stream (blocksize/samples_per_block, or the ASI bitrate);
+// only the decoded PCM rate is known here, so compressed sources get a
+// decoded-byte position, consistent with our seek/position functions.
 pub fn AIL_sample_ms_lookup(s_opt: ?*Sample, milliseconds: i32, actualms: ?*i32) callconv(.winapi) u32 {
     const s = s_opt orelse return ~@as(u32, 0);
     if (actualms) |p| p.* = milliseconds;
     const d = s.decoder orelse return 0;
     const native = @as(f32, @floatFromInt(d.outputSampleRate));
     const effective = (s.target_rate orelse native) * s.v7_rate_factor;
-    // f64: the product runs to ~1e14 bytes over a long position, where f32
-    // spacing is already tens of kilobytes and the byte offset the app gets
-    // back no longer matches its own AIL_set_sample_position.
+    // f64: the product reaches ~1e14 bytes on a long position, where f32
+    // spacing is tens of kilobytes and the offset would no longer match the
+    // app's own AIL_set_sample_position.
     const datarate = @as(f64, effective) * @as(f64, @floatFromInt(s.bytesPerFrame())); // bytes/sec
     const datapos = datarate * @as(f64, @floatFromInt(milliseconds)) / 1000.0;
     return openmiles.satU32(datapos);
@@ -217,7 +210,7 @@ pub fn AIL_sleep(ms: u32) callconv(.winapi) void {
     openmiles.sleep(std.Io.Duration.fromNanoseconds(@as(i96, ms) *| std.time.ns_per_ms));
 }
 // AIL_sound_asset_info(SoundBank* bank, char const* name, char* out_filename,
-// MILESBANKSOUNDINFO* out_info) @16 — fills info + path, returns buffer requirement.
+// MILESBANKSOUNDINFO* out_info) @16: fills info + path, returns buffer requirement.
 pub fn AIL_sound_asset_info(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a3: ?*anyopaque) callconv(.winapi) i32 {
     const b: *openmiles.Bank = @ptrCast(@alignCast(a0 orelse return 0));
     const nm = std.mem.span(@as([*:0]const u8, @ptrCast(a1 orelse return 0)));
@@ -226,8 +219,8 @@ pub fn AIL_sound_asset_info(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a
     return b.soundAssetInfo(nm, out_fn, out_info);
 }
 // SDK (AIL_API_stream_filled_percent): 1.0 for a preloaded/primed stream, the
-// fill level otherwise, 0.0 on null/error. Our streams load fully into memory
-// (always preloaded), so an initialized stream is 100% filled.
+// fill level otherwise, 0.0 on null/error. Our streams always load fully, so
+// an initialized stream is 1.0.
 pub fn AIL_stream_filled_percent(s_opt: ?*Sample) callconv(.winapi) f32 {
     const s = s_opt orelse return 0.0;
     return if (s.is_initialized) 1.0 else 0.0;
@@ -253,10 +246,10 @@ pub fn AIL_us_count64() callconv(.winapi) u64 {
     return openmiles.getUsCount64();
 }
 
-// v9 advanced subsystems. The bus mixer, sample groups and the system-state
-// stack run on the driver below. The event command queue has no engine
-// equivalent yet, so its calls link with the SDK-correct signatures (exact
-// stdcall stack sizes) and return safe defaults.
+// v9 advanced subsystems. The bus mixer, sample groups and system-state stack
+// run on the driver. The event command queue has no engine equivalent yet: its
+// calls have SDK-correct signatures (exact stdcall stack sizes) and return
+// safe defaults.
 const DigitalDriver = openmiles.DigitalDriver;
 
 // --- Bus mixer / limiter ---
@@ -299,8 +292,8 @@ pub fn AIL_digital_mixed_samples(dig: ?*DigitalDriver) callconv(.winapi) u64 {
 const AilMixerCb = *const fn (?*DigitalDriver) callconv(.winapi) void;
 pub fn AIL_register_mix_callback(dig: ?*DigitalDriver, mixcb: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     const d = dig orelse return null;
-    // Atomic exchange: the audio thread reads mix_callback in mixDispatch, so the
-    // store must not be torn or reordered against that read.
+    // Atomic exchange: the audio thread reads mix_callback in mixDispatch; the
+    // store must not tear or reorder against that read.
     const next: ?AilMixerCb = if (mixcb) |p| @as(AilMixerCb, @ptrCast(@alignCast(p))) else null;
     const prev = @atomicRmw(?AilMixerCb, &d.mix_callback, .Xchg, next, .acq_rel);
     return if (prev) |p| @ptrCast(@constCast(p)) else null;
@@ -320,27 +313,24 @@ pub fn AIL_sample_schedule_time(s_opt: ?*Sample) callconv(.winapi) u64 {
 }
 pub fn AIL_schedule_start_sample(s_opt: ?*Sample, mix_time_to_start: u64) callconv(.winapi) void {
     const s = s_opt orelse return;
-    // Begin playback at an absolute point on the engine clock, so groups of
-    // samples can be started sample-accurately. mix_time_to_start is mixer time
-    // in milliseconds; the engine measures that clock in PCM frames
-    // (AIL_digital_mixed_samples), so the conversion happens here rather than at
-    // the call site. It is not the per-sample playback position
-    // AIL_sample_mixed_ms returns. start() runs first because it clears any
-    // earlier schedule on the voice.
+    // Start at an absolute engine-clock point so sample groups start
+    // sample-accurately. mix_time_to_start is mixer time in ms (not the
+    // per-sample position AIL_sample_mixed_ms returns); the engine clock counts
+    // PCM frames (AIL_digital_mixed_samples), so convert here. start() runs
+    // first because it clears any earlier schedule on the voice.
     s.start();
     s.setScheduledStartMs(mix_time_to_start);
     s.v9_schedule_time = mix_time_to_start;
 }
 pub fn AIL_set_sample_loop_samples(s_opt: ?*Sample, loop_start_samples: i32, loop_end_samples: i32) callconv(.winapi) i32 {
     const s = s_opt orelse return 0;
-    // setLoopBlock takes byte offsets; a frame count that does not fit one
-    // clamps to the largest a caller can express.
+    // setLoopBlock takes byte offsets; a frame count too large for one clamps
+    // to the largest a caller can express.
     const bpf = @as(u64, s.bytesPerFrame());
     // The *_samples form counts per-channel samples; loop_start_frame is a
-    // frame index and AIL_sample_loop_block converts it back with
-    // bytesPerFrame (bytes per frame = bytes per sample * channels). Storing
-    // the raw count put a stereo 16-bit sample's loop a factor of
-    // channels * bytesPerSample too far in, and reported it back that way.
+    // frame index that AIL_sample_loop_block converts back with bytesPerFrame
+    // (bytes per sample * channels). Storing the raw count would place (and
+    // report) the loop channels * bytesPerSample times too far in.
     const ch = @as(u64, s.channelCount());
     var start: u64 = if (loop_start_samples > 0) @as(u64, @intCast(loop_start_samples)) / ch else 0;
     var end: u64 = if (loop_end_samples > 0) @as(u64, @intCast(loop_end_samples)) / ch else 0;
@@ -349,8 +339,8 @@ pub fn AIL_set_sample_loop_samples(s_opt: ?*Sample, loop_start_samples: i32, loo
         start = end;
         end = t;
     }
-    // setLoopBlock, not the fields directly: it is what narrows the decoder's
-    // range to the loop end and sets the loop point an infinite count loops on.
+    // setLoopBlock, not the fields: it narrows the decoder range to the loop
+    // end and sets the loop point an infinite count loops on.
     s.setLoopBlock(loopByteOffset(start, bpf), loopByteOffset(end, bpf));
     return 1;
 }
@@ -366,12 +356,12 @@ pub fn AIL_push_system_state(dig: ?*DigitalDriver, flags: u32, crossfade_ms: i32
     const d = dig orelse return;
     _ = flags;
     _ = crossfade_ms;
-    // Save the current driver state so a pop restores it. The level count is
-    // this stack's depth, so a push that records nothing must not raise the
-    // level either: a pop would then reach a volume an earlier level saved.
-    // Capacity is reserved at init, so the only way to hit the cap is the level
-    // count itself running past what AIL_system_state_level can report; the
-    // matching pop is refused for the same reason, which keeps the two paired.
+    // Save the driver state for a pop to restore. The level count is the stack
+    // depth, so a push that records nothing must not raise it (a pop would then
+    // reach a volume an earlier level saved). Capacity is reserved at init, so
+    // the cap is hit only when the count would pass what
+    // AIL_system_state_level can report; the matching pop is refused likewise,
+    // keeping the two paired.
     if (d.system_state_stack.items.len >= openmiles.max_system_state_level) {
         log("AIL_push_system_state: level cap ({d}) reached; this level will not be pushed\n", .{openmiles.max_system_state_level});
         return;
@@ -385,15 +375,14 @@ pub fn AIL_pop_system_state(dig: ?*DigitalDriver, crossfade_ms: i32) callconv(.w
 }
 pub fn AIL_system_state_level(dig: ?*DigitalDriver) callconv(.winapi) u8 {
     const d = dig orelse return 0;
-    // The stack is capped at max_system_state_level, so the depth always fits
-    // the u8 this reports and never has to be clamped down.
+    // Capped at max_system_state_level, so the depth always fits the u8 unclamped.
     return @intCast(d.system_state_stack.items.len);
 }
 pub fn AIL_set_async_callbacks(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) void {}
 
 // --- Synchronized sample groups ---
-// Sample groups act on every HSAMPLE whose id matches; the matched samples are
-// then re-tagged with `set_to_id` so they can be controlled as a new group.
+// Act on every HSAMPLE with a matching id, then re-tag the matches with
+// `set_to_id` so they form a new group.
 const GroupOp = enum { start, stop, unpause };
 fn sampleGroup(dig: ?*DigitalDriver, match_id: i32, set_to_id: i32, op: GroupOp) void {
     const d = dig orelse return;
@@ -424,17 +413,17 @@ pub fn AIL_end_sample_group(dig: ?*DigitalDriver, end_id: i32) callconv(.winapi)
 }
 
 // --- 3D falloff graphs / position segments ---
-// MSSGRAPHPOINT: { F32 X, Y, ITX, ITY, OTX, OTY; S32 IType, OType; } — X is the
-// distance, Y the value. The graph's first/last X give the falloff's near/far
-// distance, which we map onto miniaudio's distance attenuation.
+// MSSGRAPHPOINT: { F32 X, Y, ITX, ITY, OTX, OTY; S32 IType, OType; }; X is
+// distance, Y the value. The first/last X are the falloff's near/far distance,
+// mapped onto miniaudio's distance attenuation.
 fn falloffPtr(graph: ?*anyopaque) ?[*]const openmiles.FalloffGraphPoint {
     return @ptrCast(@alignCast(graph orelse return null));
 }
 pub fn AIL_set_sample_3D_volume_falloff(s_opt: ?*Sample, graph: ?*anyopaque, pointcount: i32) callconv(.winapi) void {
     const s = s_opt orelse return;
-    // SDK rejects pointcount outside 0..MILES_MAX_FALLOFF_GRAPH_POINTS (5), and
-    // so does setFalloff: an out-of-range count leaves the previous graph, and
-    // a rejected call has to leave the distances alone with it.
+    // SDK and setFalloff reject pointcount outside
+    // 0..MILES_MAX_FALLOFF_GRAPH_POINTS (5), keeping the previous graph; a
+    // rejected call must leave the distances alone too.
     if (pointcount < 0 or pointcount > openmiles.max_falloff_points) return;
     s.setFalloff(.volume, falloffPtr(graph), pointcount);
     // Adaptation: map the graph's first/last distance onto ma's min/max distance.
@@ -467,16 +456,16 @@ pub fn AIL_set_sample_3D_position_segments(s_opt: ?*Sample, segments: ?*anyopaqu
     _ = segments;
     _ = count;
     // SDK (m3d.cpp) stores the position-segment graph (no engine consumer yet)
-    // and marks the sample 3D; reflect at least the observable is_3D state.
+    // and marks the sample 3D; we reflect only the observable is_3D state.
     const s = s_opt orelse return;
     s.is_3D = 1;
 }
 
 // --- Event command queue (audition/remote-control build API) ---
-// The deferred command queue itself is not implemented; these match the SDK
-// signatures (return types matter — S32 in EAX, U64 in EDX:EAX) and report
-// benign success so a caller's result register is defined. Builders return the
-// running token; the *_start/*_by_name/*_end_named finalizers return an id.
+// The deferred command queue is not implemented. These match the SDK
+// signatures (return types matter: S32 in EAX, U64 in EDX:EAX) and report
+// benign success so the caller's result register is defined. Builders return
+// the running token; the *_start/*_by_name/*_end_named finalizers return an id.
 var g_enqueue_token: i32 = 1;
 pub fn AIL_enqueue_event_start() callconv(.winapi) i32 {
     g_enqueue_token +%= 1;

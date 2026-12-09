@@ -1,15 +1,16 @@
-//! MSS event constructor + step decoder — a faithful port of the Miles event
+//! MSS event constructor and step decoder, a faithful port of the Miles event
 //! system (MSS 9.x SDK mssevent.cpp). An event is a semicolon-delimited *text*
-//! string: a "<VER>;<version>;" header then "<TYPE>;<field>;..." per step, where
-//! <VER>/<TYPE> are the SDK step-type enum value biased by '0'. The constructor
-//! emits exactly those bytes; AIL_next_event_step decodes one step into an
-//! EVENT_STEP_INFO laid out byte-for-byte like the SDK struct, copying string
-//! fields into the caller's scratch buffer (after the struct) as the SDK does.
+//! string: a "<VER>;<version>;" header then "<TYPE>;<field>;..." per step,
+//! <VER>/<TYPE> being the SDK step-type enum value biased by '0'. The
+//! constructor emits exactly those bytes; AIL_next_event_step decodes one step
+//! into an EVENT_STEP_INFO laid out byte-for-byte like the SDK struct, copying
+//! string fields into the caller's scratch buffer (after the struct) as the
+//! SDK does.
 
 const std = @import("std");
-// Leaf import, not the root hub: this file needs nothing from root's shared
-// state, and root imports it — taking `log` from utils/logger.zig directly
-// keeps the edge one-way (the limits.zig/speaker.zig pattern in root.zig).
+// Leaf import, not the root hub: root imports this file and it needs nothing
+// of root's state, so taking `log` from utils/logger.zig keeps the edge
+// one-way (the limits.zig/speaker.zig pattern in root.zig).
 const log = @import("../utils/logger.zig").log;
 
 /// Step-type enum (values as the SDK's mss.h defines them); the on-wire char is value + '0'.
@@ -35,9 +36,9 @@ pub const StepType = enum(i32) {
 
 pub const CURRENT_EVENT_VERSION = 4;
 
-/// Version headers one event string may chain. Each header re-enters the decoder,
-/// so an unbounded chain in a crafted bank would exhaust the stack; a real event
-/// string carries at most one leading header.
+/// Version headers one event string may chain. Each re-enters the decoder, so
+/// an unbounded chain in a crafted bank would exhaust the stack; a real event
+/// string has at most one leading header.
 const max_version_headers = 4;
 
 /// MSSSTRINGC: a counted string (pointer + length).
@@ -176,11 +177,9 @@ pub const StartSoundArgs = struct {
 pub const EventConstruct = struct {
     bytes: std.ArrayListUnmanaged(u8) = .empty,
     allocator: std.mem.Allocator,
-    // Set when an append runs out of memory mid-build. The step builders keep
-    // appending after that, but each returns !failed, and close() refuses to
-    // hand out the result: a step that could not be appended is not a step, and
-    // a truncated event string decodes as garbage inside the event VM with no
-    // signal at all.
+    // Set when an append runs out of memory mid-build. Step builders keep
+    // appending but return !failed, and close() refuses the result: a
+    // truncated event string decodes as garbage in the event VM, silently.
     failed: bool = false,
 
     pub fn create(allocator: std.mem.Allocator) ?*EventConstruct {
@@ -204,8 +203,8 @@ pub const EventConstruct = struct {
     }
     fn print(self: *EventConstruct, comptime fmt: []const u8, args: anytype) void {
         var buf: [64]u8 = undefined;
-        // An overflow of the scratch buffer is a construction failure like any
-        // other: a field silently dropped would decode as garbage downstream.
+        // Scratch overflow is a construction failure: a silently dropped
+        // field would decode as garbage downstream.
         const s = std.fmt.bufPrint(&buf, fmt, args) catch {
             self.markFailed();
             return;
@@ -219,9 +218,8 @@ pub const EventConstruct = struct {
             self.markFailed();
         };
     }
-    /// Record that the build cannot be completed and say why, once: the flag
-    /// alone left the operator with a step builder that returned 0 and a
-    /// close() that returned null, with no statement of the cause.
+    /// Record that the build cannot complete and log why, once; otherwise a
+    /// builder returning 0 and close() returning null state no cause.
     fn markFailed(self: *EventConstruct) void {
         if (self.failed) return;
         self.failed = true;
@@ -269,8 +267,8 @@ pub const EventConstruct = struct {
         self.print("{x:0>4};", .{v});
     }
     // A float field, C "%f" (six decimals) + ';' (decoder copyFloat: parse to ';').
-    // A non-finite value would print as "nan"/"inf", text no decoder can use as
-    // a step field, so emit the 0 that copyFloat falls back to.
+    // A non-finite value would print "nan"/"inf", unusable as a step field, so
+    // emit copyFloat's fallback 0.
     fn fieldFloat(self: *EventConstruct, v: f32) void {
         self.print("{d:.6};", .{if (std.math.isFinite(v)) v else 0.0});
     }
@@ -355,8 +353,8 @@ pub const EventConstruct = struct {
     }
     pub fn addMoveVar(self: *EventConstruct, name: ?*const anyopaque, times: ?[*]const f32, interp_types: ?[*]const i32, values: ?[*]const f32) bool {
         // Validate before emitting: a rejected step must leave the stream
-        // unchanged, or the half-written head decodes as a truncated step and
-        // every step before it is lost.
+        // unchanged, or its half-written head decodes as a truncated step and
+        // every earlier step is lost.
         const t = times orelse return false;
         const it = interp_types orelse return false;
         const v = values orelse return false;
@@ -425,8 +423,8 @@ pub const EventConstruct = struct {
         return !self.failed;
     }
     pub fn close(self: *EventConstruct) ?[*]u8 {
-        // A build that hit an allocation failure is structurally truncated;
-        // returning it would look like success while the VM decodes garbage.
+        // A build that hit an allocation failure is truncated; returning it
+        // would look like success while the VM decodes garbage.
         if (self.failed) {
             self.deinit();
             return null;
@@ -459,18 +457,16 @@ const Decoder = struct {
 
     fn hexDigit(c: u8) u8 {
         var w = c -% '0';
-        // Only lowercase 'a'..'f' folded, so an uppercase digit fell through as
-        // e.g. 'F' - 'a' + 10 = 0xEF and every field containing one decoded to
-        // garbage. Bank text authored by hand uses both cases.
+        // Fold both cases: hand-authored bank text uses both, and an unfolded
+        // 'F' decodes as 'F' - 'a' + 10 = 0xEF.
         if (w > 9) {
             w = if (c >= 'A' and c <= 'F') c -% 'A' +% 10 else c -% 'a' +% 10;
         }
         return w;
     }
-    // Step past the type byte and its ';' separator. A string that ends at the
-    // type byte carries no step body, so the terminator is checked before the
-    // advance: stepping over it would leave the cursor past the end of the
-    // string, and every field read after this walks from there.
+    // Step past the type byte and its ';'. Check the terminator first: a
+    // string ending at the type byte has no body, and stepping over the NUL
+    // puts every later field read past the string end.
     fn stepTypeSep(self: *Decoder) bool {
         if (self.p[1] == 0) return false;
         self.p += 2;
@@ -484,17 +480,16 @@ const Decoder = struct {
         if (self.p[0] == ';') self.p += 1;
     }
     /// Read one `;`-delimited string field and copy it into the working
-    /// buffer. The two halves always run together: setupString records where
-    /// the source text sits and copyString emits it, so a step never keeps one
-    /// without the other.
+    /// buffer: setupString records where the source text sits and copyString
+    /// emits it, always together.
     fn copyField(self: *Decoder, x: *MSSStringC) void {
         self.setupString(x);
         self.copyString(x);
     }
     fn copyString(self: *Decoder, x: *MSSStringC) void {
         const n: usize = @intCast(@max(0, x.len));
-        // Compared as a subtraction, not `wp + n + 1 >= wlimit`: that sum wraps
-        // on the 32-bit target and lets a large length through the check.
+        // A subtraction, not `wp + n + 1 >= wlimit`, which wraps on the 32-bit
+        // target and passes a large length.
         if (n + 1 > @intFromPtr(self.wlimit) -| @intFromPtr(self.wp)) {
             self.overflow = true;
             return;
@@ -559,18 +554,13 @@ const Decoder = struct {
         x.* = v;
         self.eatSep();
     }
-    // Scan a "%f"/"%d"-style field up to its ';' separator and advance past it;
-    // flag overflow (so nextStep bails) at a premature NUL rather than stepping
-    // past the string end, like eatSep/nibble do.
+    // Scan a "%f"/"%d"-style field up to its ';' and advance past it; at a
+    // premature NUL flag overflow (so nextStep bails), like eatSep/nibble.
     //
-    // A field edited on Windows may carry a trailing CR before the ';'
-    // ("4\r;" in a bank text file checked out with CRLF, where the '\r' is
-    // the first half of the line ending the step text was written through).
-    // parseInt/parseFloat reject a trailing CR, so the field would decode as
-    // 0 (or -1 for the version header, refusing the whole event). Trim one
-    // trailing CR here so numeric fields read the same whatever line endings
-    // the bank was saved with. String fields (copyField) keep their bytes:
-    // a CR there is data the caller named, not a numeric terminator.
+    // Trim one trailing CR ("4\r;" from a CRLF bank text file): parseInt/
+    // parseFloat reject it, so the field would decode as 0 (or -1 for the
+    // version header, refusing the whole event). String fields (copyField)
+    // keep their bytes: a CR there is caller data.
     fn fieldText(self: *Decoder) []const u8 {
         var len: usize = 0;
         while (self.p[len] != ';' and self.p[len] != 0) len += 1;
@@ -585,15 +575,12 @@ const Decoder = struct {
         return text;
     }
     fn copyFloat(self: *Decoder, x: *f32) void {
-        // parseFloat accepts "nan", "-nan", "inf" and "-inf" as valid text, so a
-        // step string carrying one decodes to a non-finite value that every
-        // later comparison silently fails (NaN != NaN, and @min/@max skip it).
-        // Map a non-finite field to the same 0 an unparsable one gets, but an
-        // unparsable field must not decode as 0 silently (a ramp to 0s, a
-        // volume of 0, a fade of 0s): flag overflow so nextStep refuses the
-        // step, exactly as a premature NUL in the same field does. Empty
-        // fields (a step written with a gap) keep reading as 0: that is the
-        // SDK's own spelling for a default, not a parse failure.
+        // parseFloat accepts "nan", "-nan", "inf" and "-inf", values every
+        // later comparison silently fails (NaN != NaN, @min/@max skip it).
+        // Non-finite and unparsable fields read 0 but flag overflow so
+        // nextStep refuses the step (as for a premature NUL) instead of a
+        // silent 0s ramp, 0 volume or 0s fade. An empty (gap) field reads 0:
+        // the SDK's spelling for a default, not a parse failure.
         const text = self.fieldText();
         const v = std.fmt.parseFloat(f32, text) catch |err| blk: {
             if (text.len == 0) break :blk @as(f32, 0);
@@ -617,19 +604,17 @@ const Decoder = struct {
             break :blk @as(i32, 0);
         };
     }
-    // Split the colon-separated cache/purge sound list into namelist/namecount,
-    // mirroring the SDK: reserve `count` pointers in the scratch buffer, copy the
-    // list, and null-terminate each name in place.
+    // Split the colon-separated cache/purge sound list into namelist/namecount
+    // like the SDK: reserve `count` pointers in the scratch buffer, copy the
+    // list, null-terminate each name in place.
     fn parseNameList(self: *Decoder, load: *LoadStep) void {
         const start = self.p;
         var pp = self.p;
-        // The field is a NUL-terminated event string with no length of its own
-        // (a bank's step text, or whatever MilesEnqueueEvent was handed), so the
-        // entry count is a number the file chose. It is a usize and every
-        // operation on it saturates: an i32 counter overflowed past 2^31 colons,
-        // and the pointer-array size it produced was a plain multiply that
-        // wrapped on the 32-bit target, so the bound below compared a small
-        // value against wlimit and passed for a write that lands past it.
+        // The field is an unlengthed NUL-terminated string (bank step text or
+        // MilesEnqueueEvent input), so the file chooses the entry count. It is
+        // a usize and every operation on it saturates: an i32 overflows past
+        // 2^31 colons, and a plain multiply wraps on the 32-bit target so the
+        // bound below passes a write past wlimit.
         var ncount: usize = 0;
         while (pp[0] != ';' and pp[0] != 0) : (pp += 1) {
             if (pp[0] == ':') ncount +|= 1;
@@ -638,10 +623,9 @@ const Decoder = struct {
         const str_len: usize = @intFromPtr(pp) - @intFromPtr(start);
         const ptr_size = @sizeOf(usize);
         const w = (@intFromPtr(self.wp) + ptr_size - 1) & ~@as(usize, ptr_size - 1);
-        // Saturating throughout: ncount and str_len both come out of a
-        // bank-supplied string, so on the 32-bit target a large enough field
-        // wraps the sum below and the bound would pass for a write that lands
-        // past wlimit.
+        // Saturating: ncount and str_len come from a bank-supplied string, so
+        // on the 32-bit target a large field wraps the sum below and the bound
+        // passes a write past wlimit.
         const list_bytes = ncount *| ptr_size;
         if (w +| list_bytes +| str_len + 1 >= @intFromPtr(self.wlimit)) {
             self.overflow = true;
@@ -650,13 +634,12 @@ const Decoder = struct {
             return;
         }
         const namelist: [*]?[*]const u8 = @ptrFromInt(w);
-        // Null the reserved slots first: a trailing-colon list (e.g. "a:b:") counts
-        // one more entry than it writes, so the last slot would otherwise hold
-        // uninitialized scratch memory that a consumer could deref as a wild pointer.
+        // Null the reserved slots first: a trailing-colon list ("a:b:") counts
+        // one more entry than it writes, leaving the last slot uninitialized
+        // for a consumer to deref as a wild pointer.
         for (0..ncount) |z| namelist[z] = null;
-        // The bound above reserves ncount pointers inside the scratch buffer, so
-        // reaching here caps ncount at the buffer's own size and the i32 the
-        // LoadStep carries cannot be the narrower of the two.
+        // The bound above fits ncount pointers in the scratch buffer, so
+        // ncount cannot exceed the LoadStep's i32.
         load.namecount = @intCast(ncount);
         load.namelist = @ptrCast(namelist);
         const str_dst: [*]u8 = @ptrFromInt(w + list_bytes);
@@ -696,8 +679,8 @@ fn nextStepDepth(event_string: [*:0]const u8, step: *EVENT_STEP_INFO, scratch: [
     if (t < @backingInt(StepType.start_sound) or t > @backingInt(StepType.move_var)) return null;
     const st: StepType = @fromBackingInt(t);
     step.type = t;
-    // Zero the union so fields the decoder writes partially (e.g. a byte via
-    // copyUChar into a wider field) and fields a step doesn't use read back clean.
+    // Zero the union so partially written fields (a byte via copyUChar into a
+    // wider field) and fields a step doesn't use read back clean.
     step.u = std.mem.zeroes(StepUnion);
     switch (st) {
         .version => {
@@ -848,9 +831,8 @@ test "a non-finite or unparsable float field refuses the step instead of decodin
     var step: EVENT_STEP_INFO = undefined;
     var scratch: [256]u8 align(8) = undefined;
 
-    // parseFloat reads "nan" and "inf" as valid text, so a step string can
-    // carry a value that every later comparison silently mishandles. Refuse
-    // the step (nextStep null) rather than handing the VM a 0s ramp.
+    // parseFloat reads "nan" and "inf" as valid text. Refuse the step
+    // (nextStep null) rather than hand the VM a 0s ramp.
     try testing.expectEqual(@as(?[*:0]const u8, null), nextStep(":n;l;nan;tg;0;0;0;", &step, &scratch));
     try testing.expectEqual(@as(?[*:0]const u8, null), nextStep(":n;l;-inf;tg;0;0;0;", &step, &scratch));
     // Text that does not parse at all is the same refusal, not a silent 0.
@@ -865,10 +847,8 @@ test "a non-finite or unparsable float field refuses the step instead of decodin
 
 test "a hex field decodes the same in upper and lower case" {
     const testing = std.testing;
-    // Every fixed-width step field (delaymin, delaymax, priority, the digit
-    // flags) reads through this fold. Only lowercase letters used to be
-    // handled, so a delay of "FFFE" in externally authored bank text decoded
-    // as 0xEFEF and the sound started at the wrong time.
+    // Every fixed-width field (delaymin, delaymax, priority, digit flags)
+    // reads through this fold; an unfolded "FFFE" delay decodes as 0xEFEF.
     for ("0123456789abcdef", 0..) |c, i| {
         try testing.expectEqual(@as(u8, @intCast(i)), Decoder.hexDigit(c));
     }
@@ -882,12 +862,9 @@ test "nextStep numeric fields tolerate a CRLF trailing CR" {
     var step: EVENT_STEP_INFO = undefined;
     var scratch: [256]u8 align(8) = undefined;
 
-    // A bank text file saved with CRLF line endings puts a CR at the end of
-    // the last field on a line ("4 CR;" in the version header, "1.5 CR;" in a
-    // ramp). parseInt/parseFloat reject the CR, so the version header read as
-    // -1 and refused the whole event, and floats read as the 0 fallback.
-    // fieldText trims the one trailing CR so the numeric value is the same
-    // whatever line endings the bank was saved with.
+    // CRLF bank text ends a line's last field with CR ("4 CR;" version
+    // header, "1.5 CR;" ramp). Untrimmed, the header reads -1 and refuses
+    // the event and floats read 0; fieldText trims one trailing CR.
     const after = nextStep("9;4\r;<;", &step, &scratch).?;
     try testing.expectEqual(@backingInt(StepType.clear_state), step.type);
     try testing.expect(after[0] == 0);
@@ -902,8 +879,7 @@ test "nextStep stops at a premature NUL inside float/decimal fields" {
     var scratch: [256]u8 align(8) = undefined;
 
     // Ramp (type ':') whose float field ("1.") is cut off by the terminator:
-    // the decoder must flag overflow and stop instead of stepping past the NUL
-    // and decoding whatever follows it in memory.
+    // the decoder must flag overflow and stop, not read past the NUL.
     try testing.expectEqual(@as(?[*:0]const u8, null), nextStep(":n;l;1.", &step, &scratch));
     // move_var (type '@', 16) truncated inside a decimal interp_type field.
     try testing.expectEqual(@as(?[*:0]const u8, null), nextStep("@n;1.5;2.0;1", &step, &scratch));
@@ -919,15 +895,13 @@ test "nextStep stops at a version header cut off after the type byte" {
     var step: EVENT_STEP_INFO = undefined;
     var scratch: [256]u8 align(8) = undefined;
 
-    // "9" alone: the version step skips its type byte and the ';' after it.
-    // With the string ending there, that skip lands on the terminator, and
-    // scanning for the version field from there would read whatever follows
-    // the string in memory. It must be refused instead.
+    // "9" alone: skipping the type byte and ';' lands on the terminator, and
+    // scanning the version field from there reads past the string. Refused.
     try testing.expectEqual(@as(?[*:0]const u8, null), nextStep("9", &step, &scratch));
     // A header with a separator but no version number stops at the same place.
     try testing.expectEqual(@as(?[*:0]const u8, null), nextStep("9;", &step, &scratch));
-    // A well-formed header ("9;4;") is consumed and the step behind it is what
-    // comes back: the cursor points past that step, not at its first byte.
+    // A well-formed header ("9;4;") is consumed and the following step comes
+    // back, the cursor past that step, not at its first byte.
     const after = nextStep("9;4;<;", &step, &scratch).?;
     try testing.expectEqual(@backingInt(StepType.clear_state), step.type);
     try testing.expect(after[0] == 0);
@@ -938,12 +912,10 @@ test "nextStep refuses every step type whose body is cut off after the type byte
     var step: EVENT_STEP_INFO = undefined;
     var scratch: [256]u8 align(8) = undefined;
 
-    // Every step type steps past its type byte and the ';' separator before it
-    // reads any field. A string that ends at the type byte has neither, so the
-    // step would advance the cursor onto the terminator and every field read
-    // from there would walk off the end of the buffer. One representative per
-    // step type, all of which take the same path. The type byte is '0' + the
-    // StepType value, so the values past 9 run into punctuation.
+    // Every step type skips its type byte and ';' before reading a field; a
+    // string ending at the type byte would put every field read past the
+    // buffer end. One case per step type. The type byte is '0' + StepType, so
+    // values past 9 are punctuation.
     const truncated = [_][*:0]const u8{
         "1", // start_sound
         "2", // control_sounds
@@ -972,11 +944,10 @@ test "a cache_sounds namelist that cannot fit the scratch buffer is refused" {
     var step: EVENT_STEP_INFO = undefined;
     var scratch: [256]u8 align(8) = undefined;
 
-    // A list of names the scratch buffer cannot hold the pointer array for. The
-    // count comes out of the step string, which carries no length of its own, so
-    // it is a number the file chose: one entry's worth per colon. A count that
-    // reached the bound having wrapped would let the fill that follows write
-    // past `scratch`, so the step has to be refused whole instead.
+    // A name list whose pointer array the scratch buffer cannot hold. The
+    // file chooses the count (one entry per colon); a count that wrapped
+    // past the bound would let the fill write past `scratch`, so the whole
+    // step must be refused.
     var text: [4096]u8 = undefined;
     text[0] = '5'; // cache_sounds
     text[1] = ';';
@@ -986,8 +957,8 @@ test "a cache_sounds namelist that cannot fit the scratch buffer is refused" {
 
     try testing.expectEqual(@as(?[*:0]const u8, null), nextStep(@ptrCast(&text), &step, &scratch));
 
-    // A list that does fit still decodes, with the pointer array and the name
-    // text written after the step record.
+    // A list that fits decodes, pointer array and name text after the step
+    // record.
     const ok = try testing.allocator.dupeSentinel(u8, "5;;a:b:c;", 0);
     defer testing.allocator.free(ok);
     const after = nextStep(ok, &step, &scratch) orelse return error.StepRefused;
@@ -1003,9 +974,9 @@ test "a cache_sounds namelist that cannot fit the scratch buffer is refused" {
     }
 }
 
-/// Hands out memory until `budget` allocations have succeeded, then fails every
-/// one. Sized so a real EventConstruct can be created and built a step or two
-/// before it runs out, which is the state a builder has to report.
+/// Hands out memory until `budget` allocations succeed, then fails every one.
+/// Sized so a real EventConstruct builds a step or two before running out,
+/// the state a builder must report.
 const BudgetAllocator = struct {
     const State = struct {
         var remaining: usize = 0;
@@ -1051,10 +1022,8 @@ test "a step builder reports the failure when the build cannot hold the step" {
     const testing = std.testing;
     const alloc = BudgetAllocator.allocator(2);
     // Budget covers the construct and its buffer; the buffer is then released
-    // so the next append has to allocate, and cannot. That is the state a
-    // builder has to report rather than a success for a step the build never
-    // took, and it is what close() then has to refuse instead of handing back
-    // a truncated event string for the VM to decode as garbage.
+    // so the next append must allocate, and cannot. The builder must report
+    // failure, and close() must refuse the truncated event string.
     const e = EventConstruct.create(alloc) orelse return error.ConstructUnexpectedlySucceeded;
     e.bytes.clearAndFree(alloc);
     BudgetAllocator.State.remaining = 0;

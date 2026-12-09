@@ -31,10 +31,8 @@ pub fn AIL_redbook_stop(hb: ?*openmiles.Redbook) callconv(.winapi) u32 {
 pub fn AIL_redbook_pause(hb: ?*openmiles.Redbook) callconv(.winapi) u32 {
     const rb = hb orelse return 0;
     log("AIL_redbook_pause(hb={*})\n", .{rb});
-    // Report the transition that happened: a pause on a stopped or already
-    // paused drive changes nothing, and a caller branching on this must see that.
-    // Reading the status after the call reported 1 for a no-op, since the drive
-    // was already paused.
+    // Report the transition, not the resulting status: pausing a stopped or
+    // already paused drive is a no-op and returns 0.
     const was_playing = rb.status == .playing;
     rb.pause();
     return if (was_playing and rb.status == .paused) 1 else 0;
@@ -54,7 +52,7 @@ pub fn AIL_redbook_tracks(hb: ?*openmiles.Redbook) callconv(.winapi) u32 {
     const rb = hb orelse return 0;
     return rb.trackCount();
 }
-// SDK (mss.h): both declared `void AILCALL` -- no return value.
+// SDK (mss.h): both declared `void AILCALL`, no return value.
 pub fn AIL_redbook_eject(hb: ?*openmiles.Redbook) callconv(.winapi) void {
     const rb = hb orelse return;
     rb.stop();
@@ -66,7 +64,7 @@ pub fn AIL_redbook_id(hb: ?*openmiles.Redbook) callconv(.winapi) [*:0]const u8 {
     _ = hb;
     return "";
 }
-// AIL_redbook_open_drive(S32 drive) — drive is an integer drive index, not a string.
+// AIL_redbook_open_drive(S32 drive): drive is an integer index, not a string.
 pub fn AIL_redbook_open_drive(drive: i32) callconv(.winapi) ?*openmiles.Redbook {
     log("AIL_redbook_open_drive(drive={d})\n", .{drive});
     return openmiles.Redbook.init(openmiles.global_allocator) catch |err| {
@@ -89,9 +87,8 @@ pub fn AIL_redbook_track_info(hb: ?*openmiles.Redbook, track: u32, start_ms: ?*u
     if (start_ms) |p| p.* = 0;
     if (end_ms) |p| p.* = 0;
 }
-// SDK (mss.h 3.x/6.1): S32 return -- the old redbook volume call hands back a
-// status (1 on success, 0 for a null handle), unlike AIL_redbook_set_volume_level
-// (v6.5+), which returns the previous F32 level.
+// SDK (mss.h 3.x/6.1): S32 status (1 on success, 0 for a null handle), unlike
+// AIL_redbook_set_volume_level (v6.5+), which returns the previous F32 level.
 pub fn AIL_redbook_set_volume(hb: ?*openmiles.Redbook, volume: i32) callconv(.winapi) i32 {
     const rb = hb orelse return 0;
     rb.volume = @intCast(@min(@max(volume, 0), 127));

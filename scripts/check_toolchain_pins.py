@@ -67,14 +67,12 @@ BUILD_ZIG = ROOT / "build.zig"
 CHECK_HEADER = ROOT / "scripts" / "check_header.py"
 CHECK_EXAMPLES = ROOT / "scripts" / "check_examples.py"
 RUFF_TOML = ROOT / "ruff.toml"
-# .python-version is the machine-readable restatement of PYTHON_VERSION for
-# pyenv/uv/mise: those tools read it before the Makefile exists to them, so a
-# contributor on one of them gets the pinned minor without reading CONTRIBUTING.
+# .python-version restates PYTHON_VERSION for pyenv/uv/mise, which read it
+# before any Makefile, giving their users the pinned minor.
 PYTHON_VERSION_FILE = ROOT / ".python-version"
 
-# Makefile variables that name a tool version. Each is a literal here and
-# nowhere else: both workflows that install these tools read them out of the
-# Makefile, and this script is what holds them to that.
+# Makefile variables naming a tool version: literals only in the Makefile;
+# this script holds both installing workflows to reading them from it.
 PINS = (
     "UV_VERSION",
     "RUFF_VERSION",
@@ -92,32 +90,27 @@ PINS = (
     "GIT_MIN_VERSION",
 )
 
-# scripts/requirements-tools.txt pins ruff and yamllint (and yamllint's
-# transitives) with every artifact hash; TOOLS_REQUIREMENTS_SHA256 above is
-# the digest of that file, so a pin edited without its Makefile digest -- or
-# the reverse -- is drift this gate names rather than an unverified install.
+# scripts/requirements-tools.txt pins ruff, yamllint and yamllint's
+# transitives with every artifact hash; TOOLS_REQUIREMENTS_SHA256 is its
+# digest, so editing one without the other is drift this gate names.
 TOOLS_REQUIREMENTS = ROOT / "scripts" / "requirements-tools.txt"
 
-# scripts/requirements.txt pins pefile the same way, and REQUIREMENTS_SHA256
-# is its digest: the parity sweep installs pefile by hand (no workflow does),
-# so no workflow reads this pin, but the pins gate holds the file to it and
-# check-parity-tools hashes the file against it before importing pefile.
+# scripts/requirements.txt pins pefile the same way, digest REQUIREMENTS_SHA256.
+# No workflow reads it (the parity sweep installs pefile by hand), but this
+# gate holds the file to it and check-parity-tools hashes the file against it
+# before importing pefile.
 PEFILE_REQUIREMENTS = ROOT / "scripts" / "requirements.txt"
 
-# shellcheck is the one analyzer installed from a bare tarball rather than
-# through a package manager, so its version pin alone does not say which bytes
-# ran: a substituted asset at the same version installs and gates as the real
-# one. Each workflow that fetches it therefore has to read the digest out of
-# the Makefile and check the download against it (sha256sum -c) before
-# extraction, in that order -- hashing after unpack proves nothing.
-# (The markers themselves are matched inline in shellcheck_verify_problems.)
+# shellcheck is the one analyzer from a bare tarball, not a package manager, so
+# its version pin does not fix the bytes: a substituted asset at that version
+# would gate as the real one. Each fetching workflow must read the Makefile
+# digest and `sha256sum -c` the download before extraction; hashing after
+# unpack proves nothing. (Markers are matched in shellcheck_verify_problems.)
 
-# The workflows that install the pinned linters, each of which has to take every
-# pin out of the Makefile rather than repeating it. A literal in either is a
-# version nothing compares: the analyzer set that gates a merge, and the one
-# that cuts a release from a tag with no merge gate in front of it, can then
-# differ from the tree's, and the drift is invisible in the way that matters
-# (CI installs the old tool, the old tool is happy with the old tree).
+# The workflows installing the pinned linters; each must read every pin from
+# the Makefile. A literal is compared by nothing, so the merge gate's analyzers,
+# or a tag release's (no merge gate in front), could silently differ from the
+# tree's (CI installs the old tool, which passes the old tree).
 DERIVED_PINS = (
     (
         CI_YML,
@@ -142,28 +135,22 @@ DERIVED_PINS = (
         ),
     ),
 )  # ci.yml reads neither OBJDUMP_VERSION nor ZIP_VERSION (it never packages
-# or smoke-tests the shipped PE) nor REQUIREMENTS_SHA256 (no workflow installs
-# pefile; the parity sweep does, by hand) nor GIT_MIN_VERSION (no workflow
-# asserts a git floor; the runner git only has to read history, and the
-# Makefile gate refuses below the floor locally); both read PYTHON_VERSION,
-# and release.yml reads no ZIG_WINDOWS_SHA256 (it builds on Linux only).
+# or smoke-tests the shipped PE); neither workflow reads REQUIREMENTS_SHA256
+# (the parity sweep installs pefile by hand) nor GIT_MIN_VERSION (runner git
+# only reads history; the Makefile gate enforces the floor locally); both read
+# PYTHON_VERSION; release.yml reads no ZIG_WINDOWS_SHA256 (Linux-only build).
 
-# Workflows that build the tree, so each has to take its zig from build.zig.zon
-# rather than repeating it.
+# Workflows that build the tree; each must take zig from build.zig.zon.
 ZIG_WORKFLOWS = (CI_YML, RELEASE_YML)
 
-# The C warning sets are declared in build.zig and repeated by the two
-# gates that compile C on their own: check_header.py for mss.h, and
-# check_examples.py for the snippets in the documentation. Both gates
-# compile mss.h alone — no vendored implementation header — so they carry
-# c_flags_harness (c_flags plus the wider groups in build.zig), and all
-# three copies are compared here: a warning added to one place and not
-# the others compiles in one place and not the others, which is the
-# drift this reports. Leaving the examples gate out of the comparison is
-# the same defect one step further down: a documentation snippet would
-# then pass under a laxer set than the build compiles the library with,
-# and the copy a consumer starts from is the one least worth trusting.
-# c_impl.c, which defines the vendored headers, stays on c_flags alone.
+# The C warning sets are declared in build.zig and repeated by the two gates
+# that compile C themselves: check_header.py (mss.h) and check_examples.py
+# (documentation snippets). Both compile mss.h without vendored implementation
+# headers, so they carry c_flags_harness (c_flags plus build.zig's wider
+# groups). All three copies are compared, so a warning added in one place
+# only is reported; without the examples gate, a snippet consumers copy
+# could pass under a laxer set than the library. c_impl.c, which defines the
+# vendored headers, stays on c_flags alone.
 C_FLAGS_BUILD_ZIG_RE = re.compile(r"const c_flags = \[_\]\[\]const u8\{(?P<body>.*?)\};", re.DOTALL)
 C_FLAGS_HARNESS_RE = re.compile(
     r"const c_flags_harness = c_flags \+\+ \[_\]\[\]const u8\{(?P<body>.*?)\};", re.DOTALL
@@ -199,10 +186,9 @@ def first(text, pattern, label, path):
 def makefile_zig(makefile, floor):
     """The zig version the Makefile gate runs, and True if it is derived.
 
-    The Makefile reads the version out of build.zig.zon so it is declared
-    once, so the assignment is a `$(shell sed ...)` reference, not a literal.
-    A literal is the second declaration this script exists to prevent, so it
-    reads as drift. The value itself is the zon floor the Makefile extracts.
+    The Makefile reads the version from build.zig.zon via `$(shell sed
+    ...)`; a literal is a second declaration and reads as drift. The value
+    is the zon floor the Makefile extracts.
     """
     m = re.search(r"^ZIG_VERSION\s*:=\s*(.+)$", makefile, re.MULTILINE)
     if not m:
@@ -243,13 +229,11 @@ def zig_archive_problems(label, text, bad):
 def zig_workflow_problems(path, text):
     """Report every way a workflow that builds the tree drifts off build.zig.zon.
 
-    A literal version builds with a compiler nobody audited, and it is
-    invisible: that workflow is happy with the tree it built. A cache key not
-    built from the same step output restores a cache produced by a different
-    compiler. The compiler download itself is held to the same standard as
-    uv's and shellcheck's: a sha256sum -c against the Makefile's ZIG_*_SHA256
-    before extraction, with no setup-zig resolver in between (a resolver
-    would download unverified bytes the pin never named).
+    A literal version silently builds with an unaudited compiler. A cache
+    key not from the same step output restores another compiler's cache.
+    The download is held to uv's and shellcheck's standard: sha256sum -c
+    against the Makefile's ZIG_*_SHA256 before extraction, and no setup-zig
+    resolver (it would download unverified bytes the pin never named).
     """
     label = path.relative_to(ROOT)
     bad = []
@@ -265,11 +249,9 @@ def zig_workflow_problems(path, text):
         bad.append("ZIG_VERSION setup-zig")
     bad.extend(zig_download_problems(path, text))
     zig_archive_problems(label, text, bad)
-    # Only the Zig global-cache step's key is held to the pin: a second
-    # cache (uv wheels, keyed on its requirements file) is a different
-    # cache with a different key, and demanding the zig version in it
-    # would force a spurious miss on every zig bump. Bound the key search
-    # to the Zig cache step's block so the uv key is never judged here.
+    # Only the Zig global-cache step's key is held to the pin; the uv wheel
+    # cache is keyed on its requirements file, and a zig version there would
+    # force a miss on every zig bump. Search only the Zig cache step's block.
     keys = []
     for block in re.split(r"(?m)^      - name: ", text):
         if block.startswith("Cache Zig global cache"):
@@ -290,12 +272,10 @@ def zig_workflow_problems(path, text):
 def zig_download_problems(path, text):
     """Report a workflow that unpacks the Zig archive unverified.
 
-    Both workflows download the release archive for the build.zig.zon
-    version and hash it against the Makefile ZIG digests before
-    extraction, the same way uv and shellcheck are checked. A
-    setup-zig resolver in between would download unverified bytes the
-    pin never named, so its presence is reported rather than the hash
-    checks being judged around it.
+    Both workflows download the archive for the build.zig.zon version and
+    hash it against the Makefile ZIG digests before extraction, like uv and
+    shellcheck. A setup-zig resolver would download unverified bytes the pin
+    never named, so its presence is itself reported.
     """
     label = path.relative_to(ROOT)
     bad = []
@@ -327,12 +307,10 @@ def zig_download_problems(path, text):
 def derived_pin_problems(path, text, names):
     """Report a workflow that repeats a pin the Makefile already owns.
 
-    A literal in either workflow is invisible in the way that matters. On the
-    merge gate CI installs whatever the literal says and the old tool is happy
-    with the tree it gates; on a release the tag is cut with no merge gate in
-    front of it, so the analyzer set that ships can be one no other run has
-    ever used. Reading the Makefile leaves a single copy, and a pin the gate
-    does not compare is a pin that drifts.
+    A literal drifts silently: on the merge gate CI installs the old tool,
+    which passes the tree; a release tag has no merge gate in front, so it
+    can ship under an analyzer set no other run used. Reading the Makefile
+    leaves a single copy.
     """
     bad = []
     for name in names:
@@ -348,9 +326,8 @@ def derived_pin_problems(path, text, names):
 def shellcheck_verify_problems(path, text):
     """Report a workflow that unpacks the shellcheck tarball unverified.
 
-    The digest is a Makefile pin like the versions, so a workflow repeating
-    it as a literal drifts the same way; and a check that runs after tar has
-    already executed whatever the download carried.
+    The digest is a Makefile pin, so a literal copy drifts like a version;
+    and a check after tar runs too late, the download is already unpacked.
     """
     if "SHELLCHECK_VERSION" not in text:
         return []
@@ -363,9 +340,8 @@ def shellcheck_verify_problems(path, text):
         bad.append("SHELLCHECK_SHA256 source")
     verify_at = text.find("sha256sum -c")
     extract_at = text.find("tar -xJ")
-    # uv arrives the same way shellcheck does: a bare tarball whose bytes the
-    # version pin alone does not name. Both workflows hash it against
-    # UV_SHA256 before extracting, in that order.
+    # uv is also a bare tarball the version pin does not fix; both workflows
+    # hash it against UV_SHA256 before extracting.
     if "UV_VERSION" in text:
         if "UV_SHA256" not in text:
             print(
@@ -373,8 +349,8 @@ def shellcheck_verify_problems(path, text):
                 "UV_SHA256 from the Makefile"
             )
             bad.append("UV_SHA256 source")
-        # Require a sha256sum -c between the uv download and its extraction:
-        # the shellcheck verify earlier in the file does not cover uv.tar.gz.
+        # A sha256sum -c between uv download and extraction; the earlier
+        # shellcheck verify does not cover uv.tar.gz.
         dl_at = text.find("uv.tar.gz")
         ex_at = text.find("tar -xzf")
         vfy_at = text.find("sha256sum -c", dl_at) if dl_at >= 0 else -1
@@ -426,12 +402,10 @@ def c_flag_problems():
         found[path] = QUOTED_RE.findall(m.group("body"))
     if len(found) != len(sources):
         return bad
-    # -D_FORTIFY_SOURCE=2 is compile-mode dependent in build.zig: c_flags_for
-    # adds it only outside Debug (see build.zig), while the standalone gates
-    # compile at the default (optimized) mode and carry it so a snippet the
-    # shipped build would reject fails here too. Strip it from both sides
-    # before comparing: the warning set is what must agree, and fortify is
-    # the one flag whose presence is a mode choice, not a warning choice.
+    # build.zig's c_flags_for adds -D_FORTIFY_SOURCE=2 only outside Debug; the
+    # standalone gates compile optimized and carry it so what the shipped build
+    # rejects fails there too. Strip it from both sides: it is a mode choice,
+    # not part of the warning set that must agree.
     build_flags = [f for f in build_flags if not f.startswith("-D_FORTIFY_SOURCE=")]
     for path, raw_flags in found.items():
         flags = [f for f in raw_flags if not f.startswith("-D_FORTIFY_SOURCE=")]
@@ -452,11 +426,9 @@ def c_flag_problems():
 def readme_zig_problems(floor):
     """Report a README whose build requirements name another Zig.
 
-    The README is the page a new contributor reads before anything else, and
-    the version in it is the one instruction they act on. A pin bump that
-    misses it is worse than a stale comment elsewhere: `make build` then
-    refuses on the compiler the front page told them to install, and the only
-    evidence is a version line three screens into a build failure.
+    New contributors install the README's version first; a pin bump that
+    misses it makes `make build` refuse that compiler, with the only
+    evidence a version line deep in the build failure.
     """
     if not floor:
         return ["ZIG_VERSION source"]
@@ -464,9 +436,8 @@ def readme_zig_problems(floor):
     if text is None:
         return ["README.md missing"]
     bad = []
-    # One version is named, in the build requirements. Reading every `Zig x.y.z`
-    # rather than that one line keeps a second mention (a flag example, a
-    # changelog quote) from making the gate pass or fail on the wrong one.
+    # Only the build-requirements line is read, so another `Zig x.y.z` mention
+    # (a flag example, a changelog quote) cannot decide the result.
     stated = re.search(r"^Requires \[Zig ([\d.]+)\]", text, re.MULTILINE)
     if not stated:
         print("README.md UNPINNED  the build requirements name no Zig version")
@@ -477,10 +448,8 @@ def readme_zig_problems(floor):
             f"build.zig.zon pins {floor}"
         )
         bad.append("README ZIG_VERSION")
-    # The badge restates the same version at the top of the page. It is
-    # decoration a reader never acts on, which is exactly why nothing bumps
-    # it: a Zig bump that updates the requirements line and misses the badge
-    # leaves the front page claiming a compiler the gates refuse.
+    # The badge restates the version; being decoration, it is easy to miss on
+    # a bump, leaving the front page claiming a compiler the gates refuse.
     badge = re.search(r"built%20with-Zig%20([\d.]+)-", text)
     if not badge:
         print("README.md UNPINNED  the Zig badge names no version")
@@ -494,12 +463,11 @@ def readme_zig_problems(floor):
 def readme_lint_problems(pins):
     """Report a README whose lint-tool versions disagree with the Makefile.
 
-    `make lint` refuses any ruff, yamllint, or shellcheck other than the
-    Makefile pins, and the README's lint paragraph is where a contributor
-    learns to install them (line 84-86, beside the Zig requirement the gate
-    already checks). A bump that stops at the Makefile leaves that paragraph
-    asking for analyzers `make lint` then refuses, the same invisible drift
-    as the Zig version one paragraph above it.
+    `make lint` refuses any ruff, yamllint or shellcheck but the Makefile
+    pins, and the README lint paragraph (line 84-86, beside the checked Zig
+    requirement) is where contributors learn to install them. A bump that
+    stops at the Makefile leaves it asking for analyzers `make lint`
+    refuses.
     """
     bad = []
     text = read(README)
@@ -523,22 +491,18 @@ def readme_lint_problems(pins):
 def contributing_problems(floor, pins):
     """Report a CONTRIBUTING.md setup table naming a different pin.
 
-    The setup table restates every toolchain the tree gates on, in one place,
-    with the file each version is declared in: it is the page a contributor
-    installs from before their first `make`, so a stale row sends them to a
-    version `make check-toolchain` or `check-host-tools` then refuses. No
-    other gate reads the table, so a bump in build.zig.zon or the Makefile
-    that misses it passes every check and misleads the next contributor.
+    The setup table lists every gated toolchain with the file declaring its
+    version, and contributors install from it before their first `make`; a
+    stale row names a version `make check-toolchain` or `check-host-tools`
+    refuses. No other gate reads the table.
     """
     bad = []
     text = read(CONTRIBUTING)
     if text is None:
         return ["CONTRIBUTING.md missing"]
-    # The uv row must name the hash-verified tarball it prescribes, not
-    # the docs install page: the Makefile pins UV_SHA256 for that
-    # tarball and both workflows verify it, while the /install.sh that
-    # page offers is an unverified fetch-and-execute. A row that stops
-    # naming UV_SHA256 sends the contributor down the unverified path.
+    # The uv row must name the UV_SHA256-pinned tarball both workflows
+    # verify, not the docs install page, whose /install.sh is an
+    # unverified fetch-and-execute.
     uv_row = next((ln for ln in text.splitlines() if ln.startswith("| uv |")), "")
     if "UV_SHA256" not in uv_row:
         print(
@@ -570,10 +534,9 @@ def contributing_problems(floor, pins):
 def python_version_file_problems(pins):
     """Report a .python-version that disagrees with PYTHON_VERSION.
 
-    .python-version is read by pyenv, uv, and mise before any Makefile runs,
-    so it is the pin a fresh clone's tooling actually resolves; the Makefile
-    literal remains canonical (workflows and gates read it) and this file
-    must name the same minor or the two entry points pin different pythons.
+    pyenv, uv and mise read .python-version before any Makefile runs, so a
+    fresh clone's tooling resolves it. The Makefile literal stays canonical
+    (workflows and gates read it); both must name the same minor.
     """
     want = pins.get("PYTHON_VERSION")
     text = read(PYTHON_VERSION_FILE)
@@ -590,11 +553,10 @@ def python_version_file_problems(pins):
 def interpreter_problems():
     """Report an interpreter below the floor ruff.toml declares.
 
-    ruff.toml's target-version is what the scripts are written against; the
-    gate runs on whatever python3 the host resolved. A host under that floor
-    does not fail the way a version check fails: the module importing it dies
-    on its own annotations, part-way through the sweep, having reported
-    nothing, so the tree reads as half-checked rather than rejected.
+    The scripts target ruff.toml's target-version, but the gate runs on the
+    host's python3. Below that floor a module dies on its own annotations
+    part-way through, reporting nothing, so the tree reads as half-checked
+    rather than rejected.
     """
     text = read(RUFF_TOML)
     if text is None:
@@ -617,11 +579,11 @@ def interpreter_problems():
 def tools_requirements_problems(pins):
     """Report a hash-pinned tools file that disagrees with the Makefile.
 
-    TOOLS_REQUIREMENTS_SHA256 names the file's digest, so editing a pin or a
-    hash without the digest (or the digest without the file) is invisible to
-    every other gate and leaves CI verifying a file nobody recorded. The
-    ruff and yamllint pins inside must also name the Makefile versions: the
-    file, not the workflow, is now what the installer resolves.
+    TOOLS_REQUIREMENTS_SHA256 is the file's digest; editing a pin or hash
+    without it (or the reverse) is invisible to every other gate and leaves
+    CI verifying an unrecorded file. The ruff and yamllint pins inside must
+    also match the Makefile: the installer resolves the file, not the
+    workflow.
     """
     bad = []
     text = read(TOOLS_REQUIREMENTS)
@@ -653,12 +615,10 @@ def tools_requirements_problems(pins):
 def pefile_requirements_problems(pins):
     """Report a hash-pinned pefile file that disagrees with the Makefile.
 
-    REQUIREMENTS_SHA256 names the file's digest, so editing a pin or a hash
-    without the digest (or the digest without the file) is invisible to
-    every other gate: the SBOM gate regenerates from the edited file, so the
-    tampered inventory passes --check. The check-parity-tools hash check
-    catches the drift too, but only when someone runs the parity sweep; this
-    gate runs in `make lint`, so the drift fails where the tree is gated.
+    REQUIREMENTS_SHA256 is the file's digest; editing a pin or hash without
+    it (or the reverse) passes every other gate (the SBOM regenerates from
+    the edited file and passes --check). check-parity-tools catches it only
+    when the parity sweep runs; this gate runs in `make lint`.
     """
     bad = []
     if read(PEFILE_REQUIREMENTS) is None:
@@ -678,31 +638,26 @@ def pefile_requirements_problems(pins):
 def tool_install_problems(pins):
     """Report an install path that resolves a tool without its pinned file.
 
-    `uv tool install ruff==<pin>` names one version and resolves yamllint's
-    transitives (or ruff's future ones) afresh, and the tool command verifies
-    none of the hashes in a --with-requirements file besides. The hash-checked
-    path is a venv plus `uv pip install --require-hashes` against
-    scripts/requirements-tools.txt. Any `uv tool install` command line in a
-    workflow reopens the float this file exists to close, so it reads as
-    drift here; a comment explaining why it is not used does not match.
+    `uv tool install ruff==<pin>` resolves yamllint's (or ruff's future)
+    transitives afresh and verifies no --with-requirements hashes. The
+    hash-checked path is a venv plus `uv pip install --require-hashes`
+    against scripts/requirements-tools.txt, so any `uv tool install` command
+    line in a workflow is drift; a comment explaining why it is not used
+    does not match.
 
-    The venv those tools install into is created at a literal interpreter
-    minor the same way: `uv venv --python 3.12` names a second copy of
-    PYTHON_VERSION that no pin compares, so a minor bump in the Makefile
-    leaves CI building its tools venv on the old interpreter while
-    check-interpreter refuses it. The venv must take the Makefile pin.
+    The tools venv must take the Makefile pin: `uv venv --python 3.12` is an
+    uncompared copy of PYTHON_VERSION, so a Makefile minor bump would leave
+    CI on the old interpreter while check-interpreter refuses it.
 
-    `--require-hashes` proves the bytes against the pinned file, but it does
-    not prove which index served them: uv also reads UV_INDEX /
-    UV_EXTRA_INDEX_URL / UV_FIND_LINKS from the environment and `uv.toml` /
-    `pyproject.toml` from the working tree, and `--default-index` alone does
-    not close those -- an extra index is consulted in addition to the
-    default, so a poisoned environment or a stray config file widens the
-    resolution surface past the one index this tree names. Every install
-    the tree prescribes therefore carries `--no-config` (ignore discovered
-    config files) and the environment variables are refused instead:
-    UV_INDEX, UV_EXTRA_INDEX_URL, UV_FIND_LINKS, UV_INDEX_URL must be unset,
-    so package resolution cannot silently fall through past PyPI.
+    `--require-hashes` proves bytes, not which index served them: uv also
+    reads UV_INDEX / UV_EXTRA_INDEX_URL / UV_FIND_LINKS from the environment
+    and `uv.toml` / `pyproject.toml` from the working tree, and
+    `--default-index` alone does not close those (an extra index is
+    consulted besides the default), so a poisoned environment or stray
+    config widens resolution past the one index this tree names. Every
+    prescribed install carries `--no-config` (ignore discovered config
+    files), and UV_INDEX, UV_EXTRA_INDEX_URL, UV_FIND_LINKS, UV_INDEX_URL
+    must be unset, so resolution cannot fall through past PyPI.
     """
     bad = []
     for path in (CI_YML, RELEASE_YML):
@@ -733,21 +688,19 @@ def uv_index_problems(pins):
 
     `--require-hashes` proves bytes against the pinned file, but uv also
     reads UV_INDEX / UV_EXTRA_INDEX_URL / UV_FIND_LINKS from the environment
-    and uv.toml / pyproject.toml from the working tree, and a bare
-    --default-index does not close any of them. Every install the tree
-    prescribes therefore carries --no-config, and no file prescribes an
-    index environment variable. A backticked mention in prose is not an
-    invocation; a match terminated by a backtick is prose too.
+    and uv.toml / pyproject.toml from the working tree, which a bare
+    --default-index does not close. So every prescribed install carries
+    --no-config and no file prescribes an index environment variable. A
+    backticked mention in prose, or a match terminated by a backtick, is
+    not an invocation.
 
-    A prescribed `uv venv` also names its interpreter: bare `uv venv`
-    resolves the host default (or downloads a managed CPython no pin
-    names) rather than PYTHON_VERSION, so a parity or tools venv built
-    from the docs can silently run a different minor than every gate
-    that reads it. Each one therefore carries `--python` at the pinned
-    minor (the Makefile variable in a recipe; a literal in docs is held
-    to PYTHON_VERSION here, since no other gate reads it) and
-    `--no-python-downloads`, so a host without the pinned interpreter
-    fails here instead of downloading an unpinned one.
+    A prescribed `uv venv` must name its interpreter: bare, it resolves the
+    host default (or downloads a managed CPython no pin names), so a venv
+    built from the docs could run a different minor than every gate. Each
+    carries `--python` at the pinned minor (the Makefile variable in a
+    recipe; a docs literal is held to PYTHON_VERSION here, as no other gate
+    reads it) and `--no-python-downloads`, so a host without the pinned
+    interpreter fails instead of downloading an unpinned one.
     """
     bad = []
     install_paths = [
@@ -819,11 +772,10 @@ def index_flag_problems(path, text):
 def venv_pin_problems(path, cmd, window, python_version):
     """Report a prescribed `uv venv` that does not pin its interpreter.
 
-    `--python` at the pinned minor plus `--no-python-downloads`: without
-    the first the venv resolves the host default interpreter, without the
-    second uv may download a managed CPython no pin names. A variable
-    reference (`$(PYTHON_VERSION)`, `"$python_version"`) is the pin by
-    construction; a literal must name PYTHON_VERSION, or a minor bump
+    Requires `--python` at the pinned minor (else the host default) and
+    `--no-python-downloads` (else uv may download an unpinned CPython). A
+    variable reference (`$(PYTHON_VERSION)`, `"$python_version"`) is the pin
+    by construction; a literal must equal PYTHON_VERSION, or a minor bump
     leaves the docs prescribing the old interpreter.
     """
     bad = []
@@ -900,16 +852,12 @@ ACTION_REF_RE = re.compile(
 def action_pin_problems():
     """Report a workflow action referenced at a mutable ref.
 
-    Every `uses:` in both workflows is currently a 40-hex SHA with a
-    '# vX.Y.Z' tag comment -- the form Dependabot bumps and gen_sbom.py
-    records -- but nothing in `make lint` held that form until now: the
-    SBOM generator rejects a floating ref only when it regenerates, and
-    `check-sbom` is not part of `make lint`, so a retyped `@v4` merged
-    green and the first failure was a stale SBOM weeks later. Holding
-    the form here, beside the download-transport rule, keeps the supply
-    chain pin in the gate pair that runs on every merge and release.
-    An action pinned differently in the two workflows is the same
-    drift: one SHA is not the bytes the other ran.
+    Every `uses:` must be a 40-hex SHA with a '# vX.Y.Z' tag comment, the
+    form Dependabot bumps and gen_sbom.py records. The SBOM generator
+    rejects floating refs only when it regenerates, and `check-sbom` is not
+    in `make lint`, so this holds the form in the gate that runs on every
+    merge and release. An action pinned differently in the two workflows is
+    drift too: one SHA is not the bytes the other ran.
     """
     bad = []
     seen = {}
@@ -956,8 +904,7 @@ def main():
     parser = argparse.ArgumentParser(
         prog=PROG,
         allow_abbrev=False,
-        # The docstring is laid out as prose and a finding list; the default
-        # formatter reflows both into one paragraph.
+        # Keeps the docstring's finding list from reflowing.
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=__doc__,
         epilog="Exit status: 0 every pin agrees, 1 they disagree, 2 bad invocation.",

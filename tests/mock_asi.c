@@ -19,9 +19,8 @@ static RIB_INTERFACE_ENTRY ASI_entries[] = {
     { 1, "Input data type", 0x1234, 0 }
 };
 
-// What reg() handed back, kept so the shutdown path can unregister it: a real
-// Miles plugin does the same, and it is the only way the host's unregister
-// callback is reached at all.
+// reg()'s return, kept for unregistering at shutdown as a real Miles plugin
+// does; the only path that reaches the host's unregister callback.
 static size_t ASI_handle = 0;
 
 __declspec(dllexport) S32 __stdcall RIB_Main(HPROVIDER provider, U32 up_down, RIB_alloc_provider_handle_ptr alloc, RIB_register_interface_ptr reg, RIB_unregister_interface_ptr unreg) {

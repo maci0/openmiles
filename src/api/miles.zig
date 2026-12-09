@@ -1,39 +1,36 @@
-//! Miles 9.x event-system C-ABI (`Miles*` exports). The 9.x SDK header `#define`s
-//! the classic `AIL_*` event names onto these `Miles*` symbols, so 9.x games link
-//! against `_MilesStartupEventSystem@16`, `_MilesSetVarI@12`, etc. rather than the
-//! `AIL_*` names. The real mss32.dll (9.3f/9.3k) exports the `Miles*` set; this
-//! module supplies them.
+//! Miles 9.x event-system C-ABI (`Miles*` exports). The 9.x SDK header
+//! `#define`s the classic `AIL_*` event names onto these symbols, so 9.x games
+//! link against `_MilesStartupEventSystem@16`, `_MilesSetVarI@12`, etc. The
+//! real mss32.dll (9.3f/9.3k) exports the `Miles*` set.
 //!
 //! This file is the ABI: the two `extern` records a caller sees and the
-//! `callconv(.winapi)` functions that fill them. The state those functions act
-//! on lives in `engine/miles_events.zig`, so nothing here is reachable except
-//! through an export.
+//! `callconv(.winapi)` functions that fill them. Their state lives in
+//! `engine/miles_events.zig`, reachable here only through an export.
 //!
-//! Implemented behaviour: the event-system lifecycle (a linked list of systems
-//! rooted at `g_root`), the per-system variable store, the soundbank container
-//! (banks register on load; events/sounds resolve by name across them), event
-//! enqueue/decode that creates tracked sound instances per start_sound step, the
-//! sound-instance lifecycle (PENDING→PLAYING→COMPLETE progressed by the bank
-//! sound duration), cache/purge bookkeeping (LoadedSoundCount) and the persisted-
+//! Implemented: the event-system lifecycle (linked list of systems rooted at
+//! `g_root`), the per-system variable store, the soundbank container (banks
+//! register on load; events/sounds resolve by name across them), event
+//! enqueue/decode creating tracked sound instances per start_sound step, the
+//! sound-instance lifecycle (PENDING→PLAYING→COMPLETE by bank sound
+//! duration), cache/purge bookkeeping (LoadedSoundCount) and the persisted-
 //! preset list (PersistCount). MilesGetEventLength resolves a sound's duration
 //! via the container.
 //!
-//! Not yet wired: actual audio playback through the miniaudio mixer (instances
-//! progress by duration, not by a playing sample), the ramp/blend/LFO/persist
-//! *application* to live sounds, and async file I/O (MilesAsync*) — those return
-//! safe defaults.
+//! Not yet wired (safe defaults): audio playback through the miniaudio mixer
+//! (instances progress by duration, not a playing sample), ramp/blend/LFO/
+//! persist *application* to live sounds, and async file I/O (MilesAsync*).
 //!
-//! Divergence from the SDK, deliberately: `MilesGetVarInternal` dereferences an
-//! arbitrary `i_Context` as a `U32*` to sniff the 'ESYS' tag. We instead verify
-//! the pointer against our own live system list before trusting it, so a stray
-//! handle yields "not found" instead of a wild read.
+//! Deliberate SDK divergence: `MilesGetVarInternal` dereferences an arbitrary
+//! `i_Context` as a `U32*` to sniff the 'ESYS' tag. We verify the pointer
+//! against our live system list first, so a stray handle yields "not found",
+//! not a wild read.
 
 const std = @import("std");
 const openmiles = @import("openmiles");
 const log = openmiles.log;
 const ev = openmiles.miles_events;
 
-// MILESEVENTSTATE (mss.h _MILESEVENTSTATE) — returned by MilesGetEventSystemState.
+// MILESEVENTSTATE (mss.h _MILESEVENTSTATE), returned by MilesGetEventSystemState.
 pub const MILESEVENTSTATE = extern struct {
     CommandBufferSize: i32,
     HeapSize: i32,
@@ -46,7 +43,7 @@ pub const MILESEVENTSTATE = extern struct {
     SoundDataMemory: i32,
 };
 
-// MILESEVENTSOUNDINFO (mss.h) — one active sound instance, filled by
+// MILESEVENTSOUNDINFO (mss.h): one active sound instance, filled by
 // MilesEnumerateSoundInstances.
 pub const MILESEVENTSOUNDINFO = extern struct {
     QueuedID: u64 = 0,
@@ -70,9 +67,9 @@ pub const MILESEVENTSOUNDINFO = extern struct {
 pub fn MilesStartupEventSystem(driver: ?*anyopaque, command_buf_len: i32, memory_buf: ?[*]u8, memory_len: i32) callconv(.winapi) ?*anyopaque {
     _ = memory_buf;
     _ = memory_len;
-    // Check-then-publish: without the lock two threads both read an empty g_root
-    // and each installs a system, and the loser's handle is unreachable from
-    // the list shutdown walks, so it and its variables are never freed.
+    // Check-then-publish under the lock: otherwise two threads both see an
+    // empty g_root and install a system, and the loser's handle (and its
+    // variables) is unreachable from the shutdown walk and never freed.
     ev.stateLock();
     defer ev.stateUnlock();
     if (ev.g_root) |r| return @ptrCast(r);
@@ -82,10 +79,9 @@ pub fn MilesStartupEventSystem(driver: ?*anyopaque, command_buf_len: i32, memory
     };
     errdefer openmiles.global_allocator.destroy(sys);
     sys.* = .{ .driver = driver, .command_buffer_size = command_buf_len };
-    // A startup after a shutdown is a fresh system: the registries the
-    // shutdown cleared hold names from the run that just ended, and carried
-    // over they would answer the new run's cache/persist queries with a
-    // previous session's entries.
+    // A startup after a shutdown is a fresh system: carried-over registries
+    // would answer the new run's cache/persist queries with the previous
+    // session's entries.
     ev.cacheClear();
     ev.persistClear();
     ev.limitsClear();
@@ -103,8 +99,8 @@ pub fn MilesAddEventSystem(driver: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     };
     sys.* = .{ .driver = driver };
     errdefer openmiles.global_allocator.destroy(sys);
-    // Same fresh start as the startup above: an added system after a
-    // shutdown must not inherit the cleared run's registries.
+    // Fresh start as above: a system added after a shutdown must not inherit
+    // the cleared run's registries.
     if (ev.g_root == null) ev.cacheClear();
     // append to the tail of the list (root must stay at index 0)
     if (ev.g_root) |r| {
@@ -118,22 +114,19 @@ pub fn MilesAddEventSystem(driver: ?*anyopaque) callconv(.winapi) ?*anyopaque {
 }
 
 pub fn MilesShutdownEventSystem() callconv(.winapi) void {
-    // Held across the frees: a concurrent enqueue that re-added an instance
-    // after the list was deinitialized would append into a slice whose backing
-    // array the allocator had already taken back.
+    // Held across the frees: a concurrent enqueue after deinit would append
+    // into a freed backing array.
     ev.stateLock();
     defer ev.stateUnlock();
     for (ev.g_instances.items) |inst| ev.destroyInstance(inst);
-    // The backing array is the only allocation the instance list owns, and
-    // clearRetainingCapacity would hand it to nobody: every session that
-    // started a sound leaked it at shutdown. deinit returns it to the allocator
-    // installed here, which is the one that grew it in a caller that swaps
+    // deinit, not clearRetainingCapacity (which leaks the backing array every
+    // session that started a sound): it returns the array to the allocator
+    // installed here, the one that grew it even when a caller swaps
     // allocators around this call.
     ev.g_instances.deinit(openmiles.global_allocator);
-    // deinit leaves items undefined, and every walk of the list (the
-    // enumeration, the label eviction) reads it before the next append. The
-    // empty slice is what those walks need, not the undefined pointer
-    // `.empty` carries.
+    // deinit leaves items undefined, and every walk (enumeration, label
+    // eviction) reads it before the next append: those walks need an empty
+    // slice, not the undefined pointer `.empty` carries.
     ev.g_instances = .empty;
     ev.cacheClear();
     ev.persistClear();
@@ -201,9 +194,8 @@ pub fn MilesEnqueueEventContext(context: ?*anyopaque, event: ?[*]const u8, user_
 }
 pub fn MilesEnqueueEventByName(name: ?[*:0]const u8) callconv(.winapi) u64 {
     const nm = std.mem.span(name orelse return 0);
-    // The event string belongs to the bank it was found in, and the walk below
-    // reads it step by step, so the bank is held for the whole parse: a
-    // concurrent MilesReleaseSoundBank would otherwise free it mid-walk.
+    // The event string belongs to its bank: hold the bank for the whole parse
+    // so a concurrent MilesReleaseSoundBank cannot free it mid-walk.
     const found = openmiles.soundbank.containerFindEventOwned(nm) orelse return 0;
     defer found.bank.deinit();
     return ev.enqueueParse(found.data, null, 0, 0);
@@ -217,8 +209,7 @@ pub fn MilesBeginEventQueueProcessing() callconv(.winapi) i32 {
         if (inst.status == ev.STATUS_PENDING) {
             inst.status = ev.STATUS_PLAYING;
             // An instance paused before its queue turn keeps the pause: stamping
-            // start_ms here would restart its clock and let it expire while the
-            // caller still holds it suspended.
+            // start_ms would let it expire while the caller holds it suspended.
             if (inst.paused) inst.paused_at_ms = now else inst.start_ms = now;
         }
     }
@@ -227,15 +218,11 @@ pub fn MilesBeginEventQueueProcessing() callconv(.winapi) i32 {
 pub fn MilesCompleteEventQueueProcessing() callconv(.winapi) i32 {
     ev.stateLock();
     defer ev.stateUnlock();
-    // One pass, one clock reading: expire inline as the walk visits each
-    // instance and drop it in the same visit. The separate expiry sweep this
-    // replaced walked the whole list first and the removal walk walked it again,
-    // so a game that completes its event queue every frame paid two passes over
-    // every live instance and two reads of the clock to reap them.
-    // Survivors compact in place behind the write cursor (which never passes
-    // the read cursor) instead of orderedRemove memmoving the tail on every
-    // reap when a whole queue completes at once; the relative order of the
-    // survivors, which the id-ordered enumerate walk reads, is unchanged.
+    // One pass, one clock reading: expire and drop each instance in the same
+    // visit. Survivors compact in place behind the write cursor (which never
+    // passes the read cursor), not by orderedRemove memmoving the tail per
+    // reap; their relative order, which the id-ordered enumerate walk reads,
+    // is unchanged.
     const now = openmiles.getMsCount64();
     var w: usize = 0;
     for (ev.g_instances.items) |inst| {
@@ -260,43 +247,36 @@ pub fn MilesClearEventQueue() callconv(.winapi) void {
 pub fn MilesStartSoundInstance(_: ?*anyopaque, sound_name: ?[*:0]const u8, _: u32, _: i32, labels: ?[*:0]const u8, user_buffer: ?*anyopaque, user_buffer_len: i32, _: i32) callconv(.winapi) u64 {
     const nm = sound_name orelse return 0;
     const lbl: []const u8 = if (labels) |p| std.mem.span(p) else "";
-    // The id and the instance it names are one allocation of state: taking the
-    // id under a separate lock would let another thread's enqueue publish a
-    // higher id first and reorder the enumerate walk.
+    // Id and instance are one allocation of state: a separate id lock would
+    // let another enqueue publish a higher id first and reorder the
+    // enumerate walk.
     ev.stateLock();
     defer ev.stateUnlock();
     const qid = ev.nextId();
-    // The handle a caller holds from here is the instance ID, the one
-    // AILSOUNDINSTANCE reports; the queue ID belongs to MilesEnqueueEvent and
-    // names the batch the step came from.
+    // The caller's handle is the instance ID (AILSOUNDINSTANCE's); the queue
+    // ID belongs to MilesEnqueueEvent and names the step's batch.
     return ev.createInstance(qid, std.mem.span(nm), lbl, user_buffer, user_buffer_len);
 }
 pub fn MilesStopSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.winapi) u64 {
     ev.stateLock();
     defer ev.stateUnlock();
-    // The query may alias memory this call frees: the documented
-    // enumerate-then-stop pattern passes the enumerated instance's
-    // UsedSound (its owned sound_name) as the label query, and destroying
-    // that instance zeroes the buffer the next matchFilter reads, so every
-    // later instance matches an empty query and is stopped too. Snapshot
-    // the query before destroying anything that could own it.
+    // The query may alias memory this call frees: enumerate-then-stop passes
+    // an instance's UsedSound (its owned sound_name) as the label query, and
+    // destroying it zeroes the buffer, so every later instance matches an
+    // empty query and stops. Snapshot the query before destroying anything.
     const owned: ?[:0]u8 = if (labels) |l| (openmiles.global_allocator.dupeSentinel(u8, std.mem.span(l), 0) catch |err| {
-        // Falling back to the caller's pointer here reintroduces exactly the
-        // aliasing above: the first destroy zeroes the query the next
-        // matchFilter reads, so every remaining instance matches and is
-        // stopped. Refuse visibly instead of over-stopping silently.
+        // Falling back to the caller's pointer reintroduces the aliasing
+        // above: refuse visibly rather than silently stop everything.
         log("MilesStopSoundInstances: cannot snapshot the label query ({any}); no instances stopped\n", .{err});
         openmiles.setLastError("MilesStopSoundInstances: cannot snapshot the label query; no instances stopped");
         return 0;
     }) else null;
     defer if (owned) |q| openmiles.global_allocator.free(q);
     const query: ?[*:0]const u8 = if (owned) |q| q.ptr else labels;
-    // One forward compaction: survivors shift down in place (staying
-    // id-ordered, like expireAndReapInstances) and the tail shrinks once.
-    // orderedRemove-in-a-loop memmoved the suffix on every match --
-    // O(removed * live) when a stop-by-label clears most of a long-lived
-    // list. Destroys run in the same forward order; the query is read
-    // only from the snapshot above, never a destroyed instance's buffer.
+    // One forward compaction: survivors shift down in place (id-ordered, as
+    // in expireAndReapInstances) and the tail shrinks once, not
+    // O(removed * live) orderedRemove memmoves. Destroys run in the same
+    // order; the query is read only from the snapshot above.
     var n: u64 = 0;
     var w: usize = 0;
     for (ev.g_instances.items) |inst| {
@@ -345,42 +325,32 @@ pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque,
     const np = io_next orelse return 0;
     ev.stateLock();
     defer ev.stateUnlock();
-    // One clock reading serves the scan below: each instance is expired
-    // inline as it is visited, so a game draining the walk pays one pass
-    // per call in total, not one expiry sweep plus one candidate scan.
-    // Expiry here only stamps the visited instance COMPLETE; reaping stays
-    // with the poll sweeps (MilesGetEventSystemState and siblings), so the
-    // list enumeration iterates is not compacted under it.
+    // One clock reading serves the scan: each instance is expired inline as
+    // visited (one pass per call). Expiry only stamps it COMPLETE; reaping
+    // stays with the poll sweeps (MilesGetEventSystemState and siblings), so
+    // the list is not compacted under the enumeration.
     const now = openmiles.getMsCount64();
     // matchFilter reads filter 0 as "every status", the SDK's spelling here.
     const filter: u64 = @intCast(@as(u32, @bitCast(status)));
-    // The cursor carries the instance_id of the last entry handed out, not
-    // its position: a positional cursor would stop naming the same entry
-    // the moment the list is compacted under the caller's feet (the
-    // documented walk is enumerate-then-act, so a game stops the instances
-    // it just enumerated and calls back in to continue).
+    // The cursor is the instance_id of the last entry handed out, not a
+    // position, which compaction would invalidate (the documented walk is
+    // enumerate-then-act: a game stops what it enumerated and resumes).
     //
     // instance_id is monotonic and never reused (nextId), and g_instances
-    // is kept in ascending id order (append on create, ordered removal on
-    // every free), so the next match past the cursor is the first match
-    // the forward scan meets: one pass over the not-yet-visited suffix,
-    // not a min-search over the whole list per call. That scan made a
-    // full walk O(N^2) label matches (N calls x N entries), so a game
-    // polling its live sounds every frame paid quadratically.
+    // stays in ascending id order (append on create, ordered removal on
+    // free), so the next match past the cursor is the first one the forward
+    // scan meets: one pass over the unvisited suffix, not an O(N^2) min-search
+    // per call.
     //
-    // MSS_FIRST sentinel ((HMSSENUM)-1) starts a fresh walk, the same
-    // convention MilesEnumeratePresetPersists uses. 0 is accepted as a fresh
-    // walk too: no instance ever holds id 0 (nextId starts at 1), so it is
-    // unambiguously the start rather than a resume point.
+    // MSS_FIRST ((HMSSENUM)-1) starts a fresh walk, as in
+    // MilesEnumeratePresetPersists. 0 does too: no instance holds id 0
+    // (nextId starts at 1).
     const cursor_raw = @intFromPtr(np.*);
     const after_id: u64 = if (cursor_raw == std.math.maxInt(usize) or cursor_raw == 0) 0 else cursor_raw;
     var found: ?*ev.SoundInstance = null;
-    // Resume position first: g_instances is id-ordered, so entries at or
-    // before the cursor can never match again on this walk. matchFilter
-    // (tokenize + glob per label) ran on every one of them before the skip
-    // below, so draining N instances cost N rescans of glob work -- O(N^2)
-    // on a per-frame poll. Skipping by id first makes each call scan only
-    // the unvisited suffix, one glob attempt per entry per walk.
+    // Skip by id before matchFilter (tokenize + glob per label): entries at
+    // or before the cursor cannot match again on this walk, so each entry
+    // gets one glob attempt per walk, not O(N^2).
     var start: usize = 0;
     if (after_id != 0) {
         var lo: usize = 0;
@@ -402,14 +372,12 @@ pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque,
         break;
     }
     const inst = found orelse return 0;
-    // The cursor is a pointer, so the id travels through the target's address
-    // space rather than as a u64: @ptrFromInt on a 64-bit id does not compile
-    // for a 32-bit target, which is what the shipped x86 DLL is. The ids are
-    // sequential from 1, one per created instance, so they stay inside the
-    // address space as long as a process can run, and the round trip through
-    // usize the read above performs is exact. The bound is checked rather than
-    // truncated, so an id that somehow outgrew it ends the walk instead of
-    // wrapping the cursor back to an earlier id and repeating entries.
+    // The cursor is a pointer, so the id travels as usize, not u64:
+    // @ptrFromInt on a 64-bit id does not compile for the shipped 32-bit x86
+    // DLL. Ids are sequential from 1, one per instance, so they fit for any
+    // real process lifetime and the usize round trip is exact. The bound is
+    // checked, not truncated: an outgrown id ends the walk instead of
+    // wrapping to an earlier id and repeating entries.
     if (inst.instance_id > std.math.maxInt(usize)) {
         log("MilesEnumerateSoundInstances: instance id {d} does not fit the cursor on this target; ending the walk\n", .{inst.instance_id});
         return 0;
@@ -448,8 +416,7 @@ pub fn MilesEnumeratePresetPersists(system: ?*anyopaque, io_next: ?*?*anyopaque,
 pub fn MilesSetSoundStartOffset(instance: usize, offset: i32, is_ms: i32) callconv(.winapi) void {
     ev.stateLock();
     defer ev.stateUnlock();
-    // g_instances is id-ordered, so an exact-id lookup is a binary search,
-    // not a linear scan past every older instance per call.
+    // g_instances is id-ordered: exact-id lookup is a binary search.
     var lo: usize = 0;
     var hi: usize = ev.g_instances.items.len;
     while (lo < hi) {
@@ -469,10 +436,9 @@ pub fn MilesSetSoundLabelLimits(system: ?*anyopaque, sound_limits: ?[*:0]const u
     _ = system;
     ev.stateLock();
     defer ev.stateUnlock();
-    // The return stays 1: the SDK reports success for a limits string it
-    // accepted, and a partially applied one is still applied. What was dropped
-    // is named in the log and through AIL_last_error, so the caller can see
-    // that a cap it expected is not enforcing.
+    // Return 1: the SDK reports success for an accepted limits string, and a
+    // partially applied one is applied. Dropped caps are named in the log and
+    // AIL_last_error.
     const dropped = ev.setLimits(if (sound_limits) |p| std.mem.span(p) else "");
     if (dropped > 0) {
         openmiles.setLastErrorFmt("MilesSetSoundLabelLimits: {d} limit entries were malformed and are not enforced", .{dropped});
@@ -485,8 +451,8 @@ pub fn MilesSetSoundLabelLimits(system: ?*anyopaque, sound_limits: ?[*:0]const u
 pub fn MilesAddSoundBank(filename: ?[*:0]const u8, name: ?[*:0]const u8) callconv(.winapi) ?*anyopaque {
     const fname = std.mem.span(filename orelse return null);
     const image = openmiles.readWholeFile(fname) catch |err| {
-        // Same signal as AIL_open_soundbank: a silent null here would leave the
-        // game (and the log) with no reason for the failed bank load.
+        // Same signal as AIL_open_soundbank: a silent null gives the game (and
+        // the log) no reason for the failed load.
         log("MilesAddSoundBank: read '{s}' failed ({any})\n", .{ fname, err });
         openmiles.setLastError("Failed to read sound bank file");
         return null;
@@ -499,9 +465,8 @@ pub fn MilesAddSoundBank(filename: ?[*:0]const u8, name: ?[*:0]const u8) callcon
         openmiles.setLastError("Failed to add sound bank");
         return null;
     };
-    // `name` is accepted and dropped: the bank keeps the name its file carries
-    // (mss.h), so a caller that passes a different one neither renames the bank
-    // nor loses the load.
+    // `name` is dropped: the bank keeps its file's name (mss.h); a different
+    // one neither renames the bank nor fails the load.
     _ = name;
     return @ptrCast(bank);
 }
@@ -520,8 +485,8 @@ pub fn MilesFindEvent(bank: ?*anyopaque, event_name: ?[*:0]const u8) callconv(.w
 // (Container_GetEvent -> first start sound -> Container_GetSound.DurationMs).
 pub fn MilesGetEventLength(event_name: ?[*:0]const u8) callconv(.winapi) i32 {
     const name = std.mem.span(event_name orelse return 0);
-    // Held for the walk: the steps are read out of the bank's metadata, which
-    // a concurrent release would free.
+    // Held for the walk: a concurrent release would free the bank metadata
+    // the steps are read from.
     const found = openmiles.soundbank.containerFindEventOwned(name) orelse return 0;
     defer found.bank.deinit();
     var walker: ev.StepWalker = undefined;
@@ -532,8 +497,8 @@ pub fn MilesGetEventLength(event_name: ?[*:0]const u8) callconv(.winapi) i32 {
         const sp = sn.str orelse return 0;
         const full = sp[0..@intCast(@max(sn.len, 0))];
         const cut = std.mem.indexOfScalar(u8, full, ':') orelse full.len;
-        // Saturating: the duration is a raw u32 field from the soundbank file, so
-        // a bank declaring 0x80000000 ms would panic the narrowing cast.
+        // Saturating: the duration is a raw u32 file field; 0x80000000 ms
+        // would panic the narrowing cast.
         if (openmiles.soundbank.containerSoundDurationMs(full[0..cut])) |ms| return openmiles.satI32(@floatFromInt(ms));
         return 0;
     }
@@ -570,9 +535,9 @@ pub fn MilesTextDumpEventSystem() callconv(.winapi) ?[*:0]u8 {
 
 // --- callbacks / config (no-op) ----------------------------------------------
 //
-// The event system runs on the engine's own mixer, which draws no randomness and
-// routes no error reporting, so these have nothing to bind to. They accept the
-// call and drop the pointer rather than storing a callback nothing ever invokes.
+// The engine's mixer draws no randomness and routes no error reporting, so
+// these accept the call and drop the pointer instead of storing a callback
+// nothing invokes.
 
 pub fn MilesRegisterRand(rand: ?*anyopaque) callconv(.winapi) void {
     _ = rand;
@@ -599,9 +564,8 @@ pub fn MilesUseTmLite(context: ?*anyopaque) callconv(.winapi) void {
 
 // --- async file I/O (not yet ported) -----------------------------------------
 //
-// Startup reports success so a game's bracket call is satisfied, but nothing
-// reads the state: MilesAsyncFileRead below returns 0 (failed) for every
-// request, so no file is ever served asynchronously.
+// Startup reports success to satisfy a game's bracket call; nothing reads the
+// state. MilesAsyncFileRead returns 0 (failed) for every request.
 
 pub fn MilesAsyncStartup() callconv(.winapi) i32 {
     return 1;
@@ -628,15 +592,14 @@ pub fn MilesAsyncSetPaused(is_paused: i32) callconv(.winapi) void {
 pub fn MilesRequeueAsyncs() callconv(.winapi) void {}
 
 // --- v8 ABI variants ---------------------------------------------------------
-// v8 exported a smaller, single-global-system Miles API: several calls lacked the
-// HEVENTSYSTEM context that v9 added, AddSoundBank lacked the name argument, the
-// sound-instance ID was U32 (widened to U64 in v9), and StartupEventSystem
-// carried an extra trailing slot. These variants match the v8 decorations and
-// forward to the v9 implementations.
+// v8 had a single-global-system Miles API: several calls lacked v9's
+// HEVENTSYSTEM context, AddSoundBank lacked the name argument, the
+// sound-instance ID was U32 (U64 in v9), and StartupEventSystem carried an
+// extra trailing slot. These variants match the v8 decorations and forward to
+// the v9 implementations.
 //
-// MilesStartupEventSystem_v8 below is the exception: no export table entry
-// routes to it, because a v8 build emits the @16 form, so it stays callable
-// internally and from tests without becoming a PE export.
+// Exception: no export entry routes to MilesStartupEventSystem_v8 (a v8 build
+// emits the @16 form); it is callable internally and from tests only.
 pub fn MilesStartupEventSystem_v8(driver: ?*anyopaque, command_buf_len: i32, memory_buf: ?[*]u8, memory_len: i32, extra: i32) callconv(.winapi) ?*anyopaque {
     _ = extra;
     return MilesStartupEventSystem(driver, command_buf_len, memory_buf, memory_len);

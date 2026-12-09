@@ -52,26 +52,22 @@ LICENSE = ROOT / "LICENSE"
 MAKEFILE = ROOT / "Makefile"
 WORKFLOWS = ROOT / ".github" / "workflows"
 
-# CycloneDX spec version and the project's own license id. The license is
-# asserted against LICENSE below rather than trusted here, so a relicensing
-# shows up as a failing gate instead of a stale id in the SBOM.
+# CycloneDX spec version and the project's license id, asserted against
+# LICENSE below so a relicensing fails the gate instead of going stale.
 SPEC_VERSION = "1.6"
 PROJECT_LICENSE = "GPL-2.0-or-later"
 PROJECT_LICENSE_BANNER = "GNU GENERAL PUBLIC LICENSE"
 
-# deps/README.md writes licenses the way the upstream projects do, which is not
-# always an SPDX id: miniaudio is "MIT-0 / Public Domain (Dual-licensed)". The
-# SPDX half carries the grant, so the alternative is dropped. A grant name
-# outside KNOWN_NON_SPDX, or an id outside SPDX_IDS, stops the build rather than
-# going into the inventory as something no scanner resolves.
+# deps/README.md writes licenses as upstream does, not always as an SPDX id:
+# miniaudio is "MIT-0 / Public Domain (Dual-licensed)". The SPDX half carries
+# the grant; the alternative is dropped. A grant name outside KNOWN_NON_SPDX or
+# an id outside SPDX_IDS stops the build instead of entering the inventory
+# unresolvable.
 #
-# The ids a vendored header realistically arrives under, both the ones the
-# project can redistribute and the ones it cannot. The incompatible ones are
-# listed deliberately: they are real licenses that turn up in the wild, and
-# naming them here is what lets GPL_COMPATIBLE below reject one with "not one
-# GPL-2.0-or-later can redistribute" rather than the misleading "neither an SPDX id
-# nor a known grant name", which sends a maintainer hunting a typo in a file
-# that has none.
+# Ids a vendored header realistically arrives under, redistributable or not.
+# Incompatible ones are listed deliberately so GPL_COMPATIBLE rejects them with
+# "not one GPL-2.0-or-later can redistribute", not the misleading "neither an
+# SPDX id nor a known grant name" that sends a maintainer hunting a typo.
 KNOWN_NON_SPDX = {
     "Public Domain",
 }
@@ -98,17 +94,15 @@ SPDX_IDS = {
     "Zlib",
 }
 
-# The ids out of the ones above that GPL-2.0-or-later can carry, under both
-# GPLv2 and GPLv3 (a recipient may pick either). The vendored
-# headers are compiled into the shipped DLL and redistributed under the project
-# license, so the grant has to be one the project can pass on: a non-commercial
-# or source-available term is not redistributable at all, and a permissive id
-# carrying a patent grant hands the recipient a license the project never chose
-# to give.
+# The ids above that GPL-2.0-or-later can carry under both GPLv2 and GPLv3 (a
+# recipient may pick either). Vendored headers are compiled into the DLL and
+# redistributed under the project license: non-commercial or source-available
+# terms are not redistributable, and a permissive id with a patent grant hands
+# on a license the project never chose to give.
 #
-# An id outside this set stops the build rather than reaching the inventory.
-# Adding one is a deliberate act: check it against the project license first,
-# the way PIP_LICENSES below is checked. The test is one-directional on purpose.
+# An id outside this set stops the build. Adding one is deliberate: check it
+# against the project license first, as PIP_LICENSES is. The test is
+# one-directional on purpose.
 # Apache-2.0 is absent because GPLv2 cannot carry its patent and
 # indemnification terms. GPL-2.0-only is absent because the combined work
 # would lose the "or later" grant.
@@ -128,21 +122,16 @@ GPL_COMPATIBLE = {
     "Zlib",
 }
 
-# The license of each package scripts/requirements.txt declares, from that
-# release's own metadata. A new package has no entry here, and adding one
-# without checking it defeats the purpose of the SBOM. These are not gated on
-# GPL_COMPATIBLE: nothing in scripts/requirements.txt is compiled into the DLL,
-# it is read by a developer-side parity gate, so its grant is not the one the
-# project redistributes.
+# The license of each scripts/requirements.txt package, from that release's
+# metadata; check a new package before adding it. Not gated on GPL_COMPATIBLE:
+# these are used by a developer-side parity gate, not compiled into the DLL.
 PIP_LICENSES = {"pefile": "MIT"}
 
-# The same record for scripts/requirements-tools.txt: ruff and yamllint as
-# installed tools, plus yamllint's transitives pyyaml and pathspec, each from
-# that release's own metadata. None is compiled into the DLL, so none is gated
-# on GPL_COMPATIBLE; the ids are recorded so a scanner matches the whole
-# declared surface. yamllint is GPL-3.0-or-later as a tool the gate runs, not
-# a grant the project redistributes, and recording the -or-later half keeps a
-# scanner from reading it as GPL-3.0-only.
+# The same for scripts/requirements-tools.txt: ruff, yamllint, and yamllint's
+# transitives pyyaml and pathspec, from each release's metadata. Not compiled
+# into the DLL, so not gated on GPL_COMPATIBLE; recorded so a scanner matches
+# the whole declared surface. yamllint (a tool the gate runs, not a grant the
+# project redistributes) is recorded as GPL-3.0-or-later, not -only.
 TOOL_LICENSES = {
     "ruff": "MIT",
     "yamllint": "GPL-3.0-or-later",
@@ -150,19 +139,16 @@ TOOL_LICENSES = {
     "pathspec": "MPL-2.0",
 }
 
-# A requirements.txt record is a pin line plus any number of backslash-continued
-# "--hash=sha256:<64 hex>" lines. The pin is the only line carrying a name; a
-# continuation is joined onto it before either is matched, so the parse sees the
-# one logical record the installer does.
+# A requirements.txt record is a pin line plus backslash-continued
+# "--hash=sha256:<64 hex>" lines, joined before matching so the parse sees the
+# logical record the installer does.
 PIP_PIN_RE = re.compile(r"^([A-Za-z0-9_.-]+)==(\S+)((?:\s*--hash=sha256:[0-9a-f]{64})+)$")
 PIP_HASH_RE = re.compile(r"--hash=sha256:([0-9a-f]{64})")
 ZON_VERSION_RE = re.compile(r'^\s*\.version\s*=\s*"([^"]*)"', re.MULTILINE)
 
-# The license of each SHA-pinned GitHub Action, from its upstream repository.
-# All five are MIT; recording it lets a license scanner match the actions the
-# same way it matches the pip pins, instead of seeing five entries with no
-# grant at all. A new action with no entry here fails the generator rather
-# than entering the inventory unlicensed.
+# The license of each SHA-pinned GitHub Action, from its upstream repository
+# (all five MIT), so scanners match them like the pip pins. An action with no
+# entry fails the generator instead of entering the inventory unlicensed.
 ACTION_LICENSES = {
     "actions/attest-build-provenance": "MIT",
     "actions/cache": "MIT",
@@ -172,21 +158,18 @@ ACTION_LICENSES = {
 }
 
 # System tools the gates invoke by name and refuse at any other version
-# (OBJDUMP_VERSION/ZIP_VERSION/PYTHON_VERSION/GIT_MIN_VERSION in the
-# Makefile): unlike uv/shellcheck/zig they are not downloaded, so no digest
-# can be verified, but the version pin is part of the verification surface
-# -- objdump parses the shipped PE, zip writes the shipped archive, python
-# runs every gate script, and git reads the history the release-version
-# gate fails closed on -- so a scanner must be able to see which versions
-# gated the release. Licenses are each tool's own: binutils is
-# GPL-3.0-or-later, Info-ZIP carries its own BSD-style terms, Python is
-# PSF-2.0, git is GPL-2.0-only.
+# (Makefile OBJDUMP_VERSION/ZIP_VERSION/PYTHON_VERSION/GIT_MIN_VERSION). Not
+# downloaded like uv/shellcheck/zig, so no digest, but the pin is part of the
+# verification surface (objdump parses the shipped PE, zip writes the shipped
+# archive, python runs every gate, git reads the history the release-version
+# gate fails closed on), so scanners must see which versions gated the
+# release. Licenses: binutils GPL-3.0-or-later, Info-ZIP its own BSD-style
+# terms, Python PSF-2.0, git GPL-2.0-only.
 #
-# Two pins are not exact versions, and recording them as if they were would
-# make a scanner match advisories for a release that never ran: git is a
-# floor (GIT_MIN_VERSION, >=) and python is a minor (PYTHON_VERSION, any
-# 3.12.x). Those two carry an openmiles:version-constraint property naming
-# the actual constraint; objdump and zip are exact pins and need none.
+# git is a floor (GIT_MIN_VERSION, >=) and python a minor (PYTHON_VERSION,
+# any 3.12.x); recorded as exact versions, a scanner would match advisories
+# for releases that never ran, so they carry an openmiles:version-constraint
+# property. objdump and zip are exact pins.
 SYSTEM_TOOLS = (
     # name, version var, license id or name, external reference, constraint
     (
@@ -202,9 +185,8 @@ SYSTEM_TOOLS = (
 )
 
 # A `uses:` line naming owner/repo@<40-hex> with a trailing "# vX.Y.Z" tag
-# comment. Anything else -- a floating tag, a branch, a missing comment -- is
-# rejected rather than recorded, because a component pinned only by a mutable
-# ref has no integrity to inventory.
+# comment. Anything else (floating tag, branch, missing comment) is rejected:
+# a mutable ref has no integrity to inventory.
 ACTION_RE = re.compile(
     r"^\s*-?\s*uses:\s*(?P<path>[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@(?P<sha>[0-9a-f]{40})"
     r"\s+#\s*(?P<version>v\d+\.\d+\.\d+)\s*$",
@@ -216,10 +198,9 @@ USES_RE = re.compile(r"^\s*-?\s*uses:\s*(\S+)", re.MULTILINE)
 def pip_records(text):
     """Yield (lineno, logical record) for every non-comment line in the file.
 
-    A trailing backslash continues a record onto the next line, which is how
-    pip writes a hash list under one pin. An unterminated continuation at end of
-    file is yielded as it stands, so the pin check below names the line rather
-    than the file silently losing its last requirement.
+    A trailing backslash continues a record (pip's hash list under one pin).
+    An unterminated continuation at EOF is yielded as is, so the pin check
+    names the line instead of silently losing the last requirement.
     """
     pending = ""
     start = 0
@@ -245,10 +226,9 @@ def pip_records(text):
 def spdx_ids(declared, where):
     """Return the SPDX ids in a license field, or fail naming the field.
 
-    A license written as a dual grant keeps every SPDX id it lists, so a
-    consumer can pick the terms they need. A parenthetical after the grant
-    ("(Dual-licensed)") describes the grant rather than adding one, so it is
-    cut before the token is looked up.
+    A dual grant keeps every SPDX id it lists, so a consumer can pick. A
+    trailing parenthetical ("(Dual-licensed)") describes rather than adds a
+    grant, so it is cut before lookup.
     """
     ids = []
     for part in declared.split("/"):
@@ -268,10 +248,9 @@ def spdx_ids(declared, where):
 def check_redistributable(ids, where):
     """Fail unless every grant is one the project can redistribute under PROJECT_LICENSE.
 
-    The vocabulary check in spdx_ids only says the id resolves; this says the
-    grant is passable on. A header vendored under a term the project license
-    cannot carry compiles, hashes, and lands in the inventory, and the only
-    record that it may not ship is this exit.
+    spdx_ids only checks the id resolves; this checks it can be passed on. A
+    header under an incompatible term compiles, hashes and lands in the
+    inventory; this exit is the only thing that stops it shipping.
     """
     for token in ids:
         if token not in GPL_COMPATIBLE:
@@ -285,9 +264,8 @@ def check_redistributable(ids, where):
 def vendored_components(sums):
     """One CycloneDX component per third-party header in deps/, README order.
 
-    The first-party files (tsf_tml.h, windows_stub.h) are not dependencies, so
-    they are not components; their digests travel in deps/SHA256SUMS inside the
-    release archive.
+    First-party files (tsf_tml.h, windows_stub.h) are not components; their
+    digests travel in deps/SHA256SUMS inside the release archive.
     """
     components = []
     for name, entry in readme_entries().items():
@@ -309,8 +287,7 @@ def vendored_components(sums):
             {
                 "type": "library",
                 "bom-ref": f"pkg:generic/{entry.package}@{version}",
-                # The upstream package name, not the header filename: a CVE
-                # database knows "TinyMidiLoader", not "tml.h".
+                # Upstream name: CVE databases know "TinyMidiLoader", not "tml.h".
                 "name": entry.package,
                 "version": version,
                 "scope": "required",
@@ -359,15 +336,14 @@ def pip_components_from(path, licenses, label):
                 "scope": "excluded",
                 "purl": f"pkg:pypi/{name}@{version}",
                 "licenses": [{"license": {"id": license_id}}],
-                # The digests the installer checks the downloaded artifacts
-                # against, so the inventory carries the integrity of this package
-                # and not only its version, the way a vendored header's does.
+                # The installer's artifact digests: integrity, not only
+                # version, as for a vendored header.
                 "hashes": [{"alg": "SHA-256", "content": d} for d in dict.fromkeys(digests)],
                 "externalReferences": [
                     {"type": "distribution", "url": f"https://pypi.org/project/{name}/"}
                 ],
-                # Not compiled into the DLL: recorded so a scanner sees the whole
-                # declared surface, and flagged so nobody reads it as shipped.
+                # Not in the DLL: recorded for the declared surface, flagged
+                # so nobody reads it as shipped.
                 "properties": [{"name": "openmiles:shipped-in-release", "value": "false"}],
             }
         )
@@ -386,13 +362,12 @@ def pip_components():
 def action_components():
     """One component per distinct SHA-pinned GitHub Action in the workflows.
 
-    The actions run at release time -- one of them publishes the release --
-    so they are supply-chain surface even though none compiles into the DLL.
-    A floating ref (``@v4``, ``@main``) fails here: the inventory would
-    otherwise name bytes nobody pinned, and the drift this gate exists to
-    catch would pass unchecked. The comment tag is the version a scanner
-    matches advisories against; the SHA is the integrity record, carried as
-    the component hash the way a vendored header's digest is.
+    Actions run at release time (one publishes it), so they are supply-chain
+    surface though none is in the DLL. A floating ref (``@v4``, ``@main``)
+    fails: the inventory would name unpinned bytes and let drift through.
+    The comment tag is the version scanners match advisories against; the
+    SHA is the integrity record, carried as the component hash like a
+    vendored header's digest.
     """
     found = {}
     for path in sorted(WORKFLOWS.glob("*.yml")):
@@ -447,16 +422,14 @@ def action_components():
     return components
 
 
-# The bare-tarball tools: uv bootstraps the pip installs and shellcheck is
-# a lint-gate analyzer, both fetched as a single release tarball and checked
-# against a Makefile SHA-256 before extraction (check_toolchain_pins.py
-# holds the order). They are dependencies like the pip pins -- not vendored,
-# not compiled into the DLL -- so they belong in the inventory with the same
-# digests the workflows verify, or a scanner sees every tool except the two
-# that arrive outside a package manager. Licenses are each release's own:
-# uv is MIT OR Apache-2.0 (its PyPI metadata license_expression), shellcheck
-# is GPL-3.0-or-later. Neither is gated on GPL_COMPATIBLE: neither is
-# redistributed in the DLL.
+# The bare-tarball tools: uv (bootstraps the pip installs) and shellcheck
+# (lint-gate analyzer), each a single release tarball checked against a
+# Makefile SHA-256 before extraction (check_toolchain_pins.py holds the order).
+# Dependencies like the pip pins (not vendored, not in the DLL), inventoried
+# with the digests the workflows verify so scanners see them too. Licenses:
+# uv MIT OR Apache-2.0 (its PyPI license_expression), shellcheck
+# GPL-3.0-or-later. Not redistributed in the DLL, so not gated on
+# GPL_COMPATIBLE.
 TARBALL_TOOLS = (
     # name, version var, digest var, license id, download base
     (
@@ -527,13 +500,11 @@ def tarball_components():
 def system_tool_components():
     """One component per version-pinned system tool, with no digest.
 
-    objdump and zip come from the host image, not a verified download, so
-    there is no artifact hash to record; the Makefile version pin is the
-    integrity gate (release.yml and package_release.sh refuse any other
-    version). Recording the pin puts the gated versions in the inventory
-    a scanner reads, flagged not shipped like the tarball tools. Python
-    is the same shape: a host interpreter pinned to a minor, never a
-    downloaded artifact, so it inventories with the system tools.
+    objdump, zip and the Python interpreter (pinned to a minor) come from
+    the host image, not a verified download, so there is no hash; the
+    Makefile version pin is the integrity gate (release.yml and
+    package_release.sh refuse any other version). Recorded so scanners see
+    the gated versions, flagged not shipped like the tarball tools.
     """
     pins = makefile_pins()
     components = []
@@ -581,9 +552,8 @@ def zig_component():
     """One component for the pinned Zig toolchain, with the CI digests.
 
     The version is the build.zig.zon pin every workflow reads; the digests
-    are the Makefile pins both workflows hash the download against before
-    extraction (Linux tarball and Windows zip), recorded so a scanner sees
-    the compiler surface and the bytes CI verified.
+    are the Makefile pins both workflows check the download against before
+    extraction (Linux tarball, Windows zip).
     """
     match = ZON_ZIG_VERSION_RE.search(ZON.read_text(encoding="utf-8"))
     if not match:
@@ -610,35 +580,27 @@ def zig_component():
     }
 
 
-# The build-time graph CycloneDX consumers match advisories against.
-# The shipped DLL carries only the vendored headers, so the root component
-# depends on those alone; every other component is build/test surface
-# (scope "excluded"), inventoried so a scanner sees the whole declared
-# surface without reading a lint tool as a runtime dependency of the DLL.
-# yamllint depends on its two pinned transitives. Without a `dependencies`
-# array a scanner has a flat list and no edges, so a vulnerable transitive
-# reads as a direct pin it can suggest bumping (which the requirements
-# files forbid) instead of the edge a fix has to cut. Only edges the
-# manifests actually declare are recorded: every other component is a
-# leaf until a manifest names a parent for it.
+# The build-time graph CycloneDX consumers match advisories against. The DLL
+# carries only the vendored headers, so the root depends on those alone; every
+# other component is build/test surface (scope "excluded"), so no lint tool
+# reads as a DLL runtime dependency. yamllint depends on its two pinned
+# transitives. Without edges a vulnerable transitive reads as a direct pin to
+# bump (the requirements files forbid that) instead of the edge a fix must cut.
+# Only edges the manifests declare are recorded; the rest are leaves.
 DEPENDS_ON = {
     "yamllint": ("pyyaml", "pathspec"),
     "miniaudio": ("dr_wav", "dr_flac", "dr_mp3"),
 }
 
 
-# Nested third-party code inside the vendored miniaudio single header:
-# dr_wav / dr_flac / dr_mp3 ship inside deps/miniaudio.h as renamed
-# ma_dr_* sections, each stating its own version triple and MIT-0 grant
-# in its banner, and the header digest in deps/SHA256SUMS already pins
-# their bytes. The decoder backends miniaudio registers reach them, so
-# the bytes in the DLL are theirs; the stb_vorbis wrapper is compiled
-# out (no STB_VORBIS_INCLUDE_STB_VORBIS_H anywhere in build.zig or
-# c_impl.c), so no vorbis component is recorded. Versions are read from
-# the macros in the header itself (fail if absent) rather than typed
-# here, so a header swap cannot leave the inventory naming the
-# superseded release. The parent digest carries the integrity, there
-# is no per-part digest to record.
+# Third-party code nested in deps/miniaudio.h: dr_wav / dr_flac / dr_mp3 as
+# renamed ma_dr_* sections, each banner stating its version triple and MIT-0
+# grant; the header digest in deps/SHA256SUMS pins their bytes. miniaudio's
+# decoder backends reach them, so they are in the DLL. The stb_vorbis wrapper
+# is compiled out (no STB_VORBIS_INCLUDE_STB_VORBIS_H in build.zig or
+# c_impl.c), so no vorbis component. Versions come from the header's macros
+# (fail if absent), so a header swap cannot leave a superseded release named.
+# The parent digest carries integrity; there is no per-part digest.
 #
 # (name, version macro prefix, license, upstream url, purpose)
 NESTED_IN_MINIAUDIO = (
@@ -704,10 +666,8 @@ def nested_components():
 def dependency_graph(root_ref, components):
     """The CycloneDX `dependencies` array: the root, then every component.
 
-    Depth-first order is registration order, which for this document is the
-    fixed component order below, so the bytes stay stable. An edge naming a
-    component the inventory does not carry fails here rather than shipping a
-    graph that points nowhere.
+    Depth-first order is the fixed component registration order, so bytes are
+    stable. An edge to a component not in the inventory fails here.
     """
     by_name = {}
     for component in components:
@@ -737,9 +697,8 @@ def document():
     version = project_version()
     if PROJECT_LICENSE_BANNER not in LICENSE.read_text(encoding="utf-8"):
         sys.exit(f"error: {LICENSE.relative_to(ROOT)} is not the license {PROJECT_LICENSE} names")
-    # read_sums returns (recorded, malformed); the malformed lines are
-    # check_vendored.py's to report, so only the recorded digests are looked up
-    # here.
+    # read_sums returns (recorded, malformed); check_vendored.py reports the
+    # malformed lines.
     recorded, _ = read_sums()
     components = (
         vendored_components(recorded)
@@ -777,9 +736,7 @@ def main():
     parser = argparse.ArgumentParser(
         prog=PROG,
         allow_abbrev=False,
-        # The docstring is laid out as prose and a list of the records the
-        # inventory is derived from; the default formatter reflows both into
-        # one paragraph.
+        # Keeps the docstring's list of source records from reflowing.
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=__doc__,
         epilog="Exit status: 0 SBOM written or current, 1 out of date, 2 bad invocation.",
@@ -810,8 +767,8 @@ def main():
         print(f"{SBOM.relative_to(ROOT)} matches the tree")
         return 0
 
-    # Bytes, not write_text: a Windows run would otherwise write CRLF and leave
-    # a file the next run's comparison (and git) reads as a diff.
+    # Bytes, not write_text: on Windows CRLF would read as a diff to the next
+    # run's comparison and to git.
     SBOM.write_bytes(text.encode("utf-8"))
     print(f"wrote {SBOM.relative_to(ROOT)} ({len(doc['components'])} components)")
     return 0

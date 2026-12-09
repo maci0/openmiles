@@ -1,12 +1,11 @@
 //! Legacy MSS 6.x-only exports.
 //!
-//! These names are the v6 "resource library" and sample-attribute persistence
-//! surface. No reference DLL (3.6a..9.1d) and no public SDK header ever carried
-//! them, so they are in `never_export` (see src/main.zig) and are never PE
-//! exports: a title probing for them by name fails to link, the same as it does
-//! against the real DLL. We reproduce them as ABI-faithful stubs, correct
-//! stdcall arity (so the caller's stack is balanced) with safe default
-//! returns, so internal and test callers resolve the symbol.
+//! The v6 "resource library" and sample-attribute persistence surface. No
+//! reference DLL (3.6a..9.1d) or public SDK header carried them, so they are
+//! in `never_export` (see src/main.zig): a title probing for them by name
+//! fails to link, as against the real DLL. They are ABI-faithful stubs
+//! (correct stdcall arity, safe default returns) so internal and test
+//! callers resolve the symbol.
 
 const openmiles = @import("openmiles");
 const log = openmiles.log;

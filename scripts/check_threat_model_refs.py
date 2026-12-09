@@ -33,17 +33,15 @@ from typing import NamedTuple
 
 from gate_common import ROOT, main_guard, version_scan
 
-# A source path (has an extension we ship), a line number, and a bare anchor
-# identifier. Ranges are deliberately not accepted: "138-176" cannot be checked
-# against a single anchor, and that is the form that went stale in the first
-# place.
+# A source path (a shipped extension), a line number, and a bare anchor
+# identifier. Ranges are rejected: "138-176" cannot be checked against one
+# anchor, and that form is what went stale originally.
 REF_RE = re.compile(
     r"`(?P<path>[\w./-]+\.(?:zig|py|sh|h|yml|yaml|zon)):(?P<line>\d+)\s+"
     r"(?P<anchor>[A-Za-z_][\w.]*)`"
 )
-# Any backticked `path:digits...` token, the whole reference shape including a
-# missing or malformed anchor. Every one of these has to be matched by REF_RE,
-# so a half-written reference is reported rather than skipped.
+# Any backticked `path:digits...` token, anchor missing or malformed included.
+# Each must match REF_RE, so a half-written reference is reported, not skipped.
 CANDIDATE_RE = re.compile(r"`(?P<path>[\w./-]+\.(?:zig|py|sh|h|yml|yaml|zon)):\d[^`]*`")
 
 PROG = "check_threat_model_refs.py"
@@ -55,8 +53,8 @@ class Stale(NamedTuple):
     path: str
     line: int
     anchor: str
-    # Every line the anchor is on now. More than one means the identifier is
-    # not unique in the file and the shift, not a search, decides.
+    # Every line the anchor is on now. With several (identifier not unique),
+    # the shift decides, not a search.
     hits: list[int]
     # Byte span of the line number in the document.
     span: tuple[int, int]
@@ -68,15 +66,14 @@ DOC = ROOT / "docs" / "THREAT_MODEL.md"
 def anchor_re(anchor: str) -> re.Pattern[str]:
     """Match `anchor` as a whole identifier, not as a piece of a longer one.
 
-    A plain substring test is a false pass waiting to happen: `exclusive`
-    matches a comment saying a name is "created exclusively", so the reference
-    keeps resolving after the code it points at has moved off that line, which
-    is the exact drift this check exists to catch. The boundaries are word
-    characters only, so a qualified call still resolves: `loadAllAsi` is found
-    in `driver.loadAllAsi(scan_path)`.
+    A substring test false-passes: `exclusive` matches a comment saying
+    "created exclusively", so the reference resolves after its code moved,
+    the drift this check exists to catch. Boundaries are word characters
+    only, so a qualified call resolves: `loadAllAsi` is found in
+    `driver.loadAllAsi(scan_path)`.
 
-    The anchor is the document's own text, never the source's, so it is quoted
-    rather than interpolated as a pattern.
+    The anchor is document text, so it is quoted, not interpolated as a
+    pattern.
     """
     return re.compile(rf"(?<!\w){re.escape(anchor)}(?!\w)")
 
@@ -90,22 +87,19 @@ def anchor_lines(lines: list[str], anchor: str) -> list[int]:
 def file_shift(stale: list[Stale]) -> int:
     """The one line shift that explains the most stale references in a file.
 
-    Drift is an edit above the reference, so the references into one file move
-    together. The shift that accounts for the most of them is the one the
-    document was written against. A reference the shift does not account for
-    points at code that moved differently, and --update leaves it alone rather
-    than re-aiming it at whichever line happens to be closest: a reference that
-    resolves to the wrong occurrence is a false pass, which is what this gate
-    exists to prevent.
+    Drift comes from edits above the reference, so references into one file
+    move together; the majority shift is the one to apply. A reference it
+    does not explain points at code that moved differently, and --update
+    leaves it alone instead of re-aiming it at the nearest line: resolving
+    to the wrong occurrence is the false pass this gate prevents.
     """
     counts: Counter[int] = Counter()
     for ref in stale:
         for hit in ref.hits:
             counts[hit - ref.line] += 1
     if not counts:
-        # Every stale anchor is gone from its file (a rename): no shift
-        # explains any of them, so the caller reports each as NOMATCH rather
-        # than crashing on an empty majority vote.
+        # Every stale anchor left its file (a rename): the caller reports each
+        # as NOMATCH instead of crashing on an empty majority vote.
         return 0
     return min(counts, key=lambda d: (-counts[d], abs(d), d))
 
@@ -118,8 +112,8 @@ def scan(
 ) -> None:
     """Judge one reference: append a finding, or collect it for --update.
 
-    Both accumulators are mutated in place. A reference the file does not
-    resolve at all is a finding either way; only --update collects the rest.
+    Mutates both accumulators. A reference the file cannot resolve at all is
+    always a finding; only --update collects the rest.
     """
     path = match.group("path")
     line_no = int(match.group("line"))
@@ -155,9 +149,8 @@ def main() -> int:  # noqa: C901
     parser = argparse.ArgumentParser(
         prog=PROG,
         allow_abbrev=False,
-        # The docstring is laid out as prose and a column-aligned list of the
-        # four finding kinds; the default formatter reflows both into one
-        # paragraph, losing the list.
+        # Keep the docstring's column-aligned list of the four finding kinds;
+        # the default formatter reflows it into one paragraph.
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=__doc__,
         epilog="Exit status: 0 every reference resolves, 1 one does not, 2 bad invocation.",
@@ -184,18 +177,18 @@ def main() -> int:  # noqa: C901
     args = parser.parse_args()
 
     if not DOC.exists():
-        # 1, not 2: nothing about the invocation is wrong, the check could not
-        # run. Every gate reserves 2 for a bad argument.
+        # 1, not 2: the invocation is fine, the check cannot run. 2 is
+        # reserved for a bad argument.
         print(f"error: {DOC} not found", file=sys.stderr)
         return 1
 
-    # Bytes, not read_text: --update writes the file back, and a read that
-    # normalises CRLF would hand back a document with its line endings changed.
+    # Bytes, not read_text: --update writes the file back, and CRLF
+    # normalisation would change its line endings.
     text = DOC.read_bytes().decode("utf-8")
     problems: list[str] = []
     checked = 0
-    # Stale references per file, and the (start, end, replacement) spans of the
-    # line numbers --update rewrites.
+    # Stale references per file; (start, end, replacement) spans --update
+    # rewrites.
     stale: dict[str, list[Stale]] = {}
     rewrites: list[tuple[int, int, str]] = []
 
@@ -226,16 +219,14 @@ def main() -> int:  # noqa: C901
             rewrites.append((*ref.span, str(moved)))
 
     if rewrites:
-        # Last reference first, so the offsets collected in document order stay
-        # valid as the text ahead of them grows.
+        # Last first, so earlier offsets stay valid as the text changes.
         for start, end, replacement in sorted(rewrites, reverse=True):
             text = text[:start] + replacement + text[end:]
         DOC.write_bytes(text.encode("utf-8"))
         print(f"rewrote {len(rewrites)} reference(s) in {DOC.relative_to(ROOT)}")
 
-    # Findings are the result of the check, so they go to stdout alongside the
-    # passing summary, the way the sibling gates report. stderr carries the
-    # hard errors above, the ones that mean the check never ran.
+    # Findings go to stdout with the passing summary, as in sibling gates;
+    # stderr carries only the hard errors meaning the check never ran.
     if problems:
         print(f"{len(problems)} threat model reference problem(s):")
         for problem in problems:

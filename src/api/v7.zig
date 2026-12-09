@@ -1,15 +1,14 @@
 //! MSS v7+ unified API.
 //!
-//! Miles 7 merged the separate 2D/3D sample models: 3D, low-pass, and reverb now
-//! live directly on the normal `HSAMPLE`. These exports are gated by the
-//! `src/main.zig` export table (`.ver = 70`); a build selects one
-//! `-Dmss-version` surface. They reuse the same engine methods the v6 wrappers
-//! call. Signatures follow the unified `mss.h` shipped with the MSS 9.x SDK.
+//! Miles 7 merged the 2D/3D sample models: 3D, low-pass and reverb live on the
+//! normal `HSAMPLE`. Exports are gated by the `src/main.zig` export table
+//! (`.ver = 70`); a build selects one `-Dmss-version` surface. They reuse the
+//! engine methods the v6 wrappers call. Signatures follow the unified `mss.h`
+//! of the MSS 9.x SDK.
 //!
-//! Functions that map onto existing engine features are implemented by reusing
-//! them; the two subsystems with no engine equivalent (output-filter providers
-//! and pipeline-stage processors) are stubbed with sane defaults so v7 titles
-//! link and run.
+//! The two subsystems with no engine equivalent (output-filter providers and
+//! pipeline-stage processors) are stubbed with sane defaults so v7 titles link
+//! and run.
 
 const std = @import("std");
 const openmiles = @import("openmiles");
@@ -63,15 +62,15 @@ fn enable3D(s: *Sample) void {
     if (s.is_initialized) ma.ma_sound_set_spatialization_enabled(&s.sound, ma.MA_TRUE);
 }
 
-// Unified 3D-on-HSAMPLE. Like Sample3D/the listener, negate Z crossing the
-// miniaudio boundary (MSS left-handed +Z forward vs miniaudio right-handed -Z)
-// so all three coordinate spaces stay consistent. See Sample3D.setPosition.
+// Like Sample3D/the listener, negate Z crossing into miniaudio (MSS
+// left-handed +Z forward, miniaudio right-handed -Z) so all three coordinate
+// spaces agree. See Sample3D.setPosition.
 pub fn AIL_set_sample_3D_position(obj: ?*Sample, x: f32, y: f32, z: f32) callconv(.winapi) void {
     const s = obj orelse return;
     enable3D(s);
     // Finite axes store verbatim (MSS space); a non-finite axis keeps the old
-    // coordinate, like the velocity guard below, instead of poisoning the
-    // stored position for every later dead-reckoning step.
+    // coordinate, like the velocity guard below, so later dead-reckoning
+    // steps are not poisoned.
     const px = if (std.math.isFinite(x)) x else s.s3d_pos[0];
     const py = if (std.math.isFinite(y)) y else s.s3d_pos[1];
     const pz = if (std.math.isFinite(z)) z else s.s3d_pos[2];
@@ -80,15 +79,14 @@ pub fn AIL_set_sample_3D_position(obj: ?*Sample, x: f32, y: f32, z: f32) callcon
 }
 pub fn AIL_set_sample_3D_velocity(obj: ?*Sample, dx: f32, dy: f32, dz: f32, magnitude: f32) callconv(.winapi) void {
     // SDK (m3d.cpp): scale the (unit-ish) direction by magnitude, then defer to
-    // the vector form. Dropping magnitude left every such call at unit speed.
+    // the vector form; without magnitude every call is unit speed.
     AIL_set_sample_3D_velocity_vector(obj, dx * magnitude, dy * magnitude, dz * magnitude);
 }
 pub fn AIL_set_sample_3D_velocity_vector(obj: ?*Sample, dx: f32, dy: f32, dz: f32) callconv(.winapi) void {
     const s = obj orelse return;
-    // Same NaN/Inf guard as every other velocity entry point (Sample3D.setVelocity,
-    // AIL_set_listener_3D_velocity): a non-finite component reaches the Doppler
-    // pitch and the dead-reckoning update, neither of which re-checks it, and
-    // poisons the sample's position for the rest of the sequence.
+    // NaN/Inf guard as in every velocity entry point (Sample3D.setVelocity,
+    // AIL_set_listener_3D_velocity): a non-finite component reaches the
+    // Doppler pitch and dead reckoning unchecked and poisons the position.
     const vx = if (std.math.isFinite(dx)) dx else 0.0;
     const vy = if (std.math.isFinite(dy)) dy else 0.0;
     const vz = if (std.math.isFinite(dz)) dz else 0.0;
@@ -97,26 +95,25 @@ pub fn AIL_set_sample_3D_velocity_vector(obj: ?*Sample, dx: f32, dy: f32, dz: f3
 }
 pub fn AIL_set_sample_3D_orientation(obj: ?*Sample, fx: f32, fy: f32, fz: f32, ux: f32, uy: f32, uz: f32) callconv(.winapi) void {
     const s = obj orelse return;
-    // SDK (m3d.cpp) normalizes both face and up and stores them; the up vector
-    // has no miniaudio analogue but is retained for a faithful getter round-trip.
+    // SDK (m3d.cpp) normalizes and stores face and up; up has no miniaudio
+    // analogue but is kept for the getter round-trip.
     s.setOrientation(fx, fy, fz, ux, uy, uz);
 }
 pub fn AIL_set_sample_3D_cone(obj: ?*Sample, inner_angle: f32, outer_angle: f32, outer_volume_level: f32) callconv(.winapi) void {
     const s = obj orelse return;
     // MSS takes full (diameter) cone angles in degrees and stores half-angle
     // radians (DEGS_TO_DIAMS = deg*pi/360); miniaudio takes the full angle in
-    // radians and internally halves it (cos(angle*0.5)). So deg->rad is the
-    // correct, faithful conversion and the inner/outer cutoffs match MSS.
-    // Known minor deviation: in the inner..outer transition band MSS lerps the
-    // gain linearly in ANGLE (alpha=(outer-angle)/(outer-inner)) whereas
-    // miniaudio lerps in COSINE; endpoints match exactly, mid-band differs a
-    // few percent. Faithfully matching it would require bypassing ma's
-    // per-frame spatializer, so the (rarely-used) cone curve is left to ma.
-    // S3D struct is the source of truth (SDK stores DEGS_TO_DIAMS(angle) and
-    // outer_volume verbatim; the getter recovers degrees). Keep the raw degrees
-    // / gain so the getter round-trips even before the voice is initialized.
-    // A non-finite angle/gain has no cone; keep the previous value per axis
-    // rather than storing NaN the getter would hand back forever.
+    // radians and halves it (cos(angle*0.5)), so deg->rad makes the
+    // inner/outer cutoffs match MSS.
+    // Known deviation: in the inner..outer band MSS lerps gain linearly in
+    // ANGLE (alpha=(outer-angle)/(outer-inner)), miniaudio in COSINE; endpoints
+    // match, mid-band differs a few percent. Matching would mean bypassing
+    // ma's per-frame spatializer, so the (rarely used) curve is left to ma.
+    // The S3D struct is the source of truth (SDK stores DEGS_TO_DIAMS(angle)
+    // and outer_volume verbatim; the getter recovers degrees): keep raw
+    // degrees / gain so the getter round-trips before voice init.
+    // A non-finite angle/gain keeps the previous value per axis, not a NaN
+    // the getter would hand back forever.
     const ia = if (std.math.isFinite(inner_angle)) inner_angle else s.s3d_cone_inner_deg;
     const oa = if (std.math.isFinite(outer_angle)) outer_angle else s.s3d_cone_outer_deg;
     const ov = if (std.math.isFinite(outer_volume_level)) outer_volume_level else s.s3d_cone_outer_vol;
@@ -128,11 +125,10 @@ pub fn AIL_set_sample_3D_cone(obj: ?*Sample, inner_angle: f32, outer_angle: f32,
 pub fn AIL_set_sample_3D_distances(obj: ?*Sample, max_dist: f32, min_dist: f32, auto_3D_wet_atten: i32) callconv(.winapi) void {
     const s = obj orelse return;
     s.s3d_auto_atten = auto_3D_wet_atten; // SDK stores S3D.auto_3D_atten verbatim
-    // SDK (m3d.cpp) swaps the pair when min > max so min_dist <= max_dist always
-    // holds; miniaudio's attenuation is undefined for min > max, so this matters.
-    // A non-finite bound fails that comparison both ways and would store
-    // verbatim for the getter; keep the current bound per axis (as the cone
-    // setter above does), then order the finite pair.
+    // SDK (m3d.cpp) swaps the pair when min > max so min_dist <= max_dist;
+    // miniaudio's attenuation is undefined for min > max. A non-finite bound
+    // fails that comparison both ways and would store verbatim: keep the
+    // current bound per axis (as the cone setter does), then order the pair.
     var lo = if (std.math.isFinite(min_dist)) min_dist else s.s3d_min_dist;
     var hi = if (std.math.isFinite(max_dist)) max_dist else s.s3d_max_dist;
     if (lo > hi) std.mem.swap(f32, &lo, &hi);
@@ -147,10 +143,9 @@ pub fn AIL_set_sample_3D_distances(obj: ?*Sample, max_dist: f32, min_dist: f32, 
 pub fn AIL_update_sample_3D_position(obj: ?*Sample, dt_ms: f32) callconv(.winapi) void {
     const s = obj orelse return;
     if (!std.math.isFinite(dt_ms)) return; // NaN/Inf guard
-    // SDK m3d.cpp: advances S3D.position by velocity * dt -- velocity is already
-    // per-millisecond (dX_per_ms), so dt is used directly (NOT converted to
-    // seconds). Skips the update when velocity is ~0, then re-sets via the
-    // position API (which stores S3D.position and drives ma_sound).
+    // SDK m3d.cpp: S3D.position += velocity * dt, velocity already per-ms
+    // (dX_per_ms), so dt is NOT converted to seconds. Skipped when velocity is
+    // ~0; applied via the position API (stores S3D.position, drives ma_sound).
     const vx = s.s3d_vel[0];
     const vy = s.s3d_vel[1];
     const vz = s.s3d_vel[2];
@@ -161,8 +156,8 @@ pub fn AIL_update_sample_3D_position(obj: ?*Sample, dt_ms: f32) callconv(.winapi
 
 pub fn AIL_sample_3D_position(obj: ?*Sample, x: ?*f32, y: ?*f32, z: ?*f32) callconv(.winapi) i32 {
     const s = obj orelse return 0;
-    // SDK returns S->S3D.position verbatim (valid pre-init too); our field holds
-    // the MSS-space value, so no Z flip is needed on the way out.
+    // SDK returns S->S3D.position verbatim (valid pre-init); our field is in
+    // MSS space, so no Z flip.
     if (x) |p| p.* = s.s3d_pos[0];
     if (y) |p| p.* = s.s3d_pos[1];
     if (z) |p| p.* = s.s3d_pos[2];
@@ -187,15 +182,14 @@ pub fn AIL_sample_3D_orientation(obj: ?*Sample, fx: ?*f32, fy: ?*f32, fz: ?*f32,
 pub fn AIL_sample_3D_cone(obj: ?*Sample, inner_angle: ?*f32, outer_angle: ?*f32, outer_volume_level: ?*f32) callconv(.winapi) void {
     const s = obj orelse return;
     // SDK returns DIAMS_TO_DEGS(S3D.inner/outer_angle) and S3D.outer_volume
-    // verbatim -- i.e. exactly the degrees / gain the app set (valid pre-init).
+    // verbatim: the degrees / gain the app set (valid pre-init).
     if (inner_angle) |p| p.* = s.s3d_cone_inner_deg;
     if (outer_angle) |p| p.* = s.s3d_cone_outer_deg;
     if (outer_volume_level) |p| p.* = s.s3d_cone_outer_vol;
 }
 pub fn AIL_sample_3D_distances(obj: ?*Sample, max_dist: ?*f32, min_dist: ?*f32, auto_3D_wet_atten: ?*i32) callconv(.winapi) void {
     const s = obj orelse return;
-    // SDK returns S->S3D.max_dist/min_dist/auto_3D_atten verbatim (valid whether
-    // or not the voice has been initialized).
+    // SDK returns S->S3D.max_dist/min_dist/auto_3D_atten verbatim (valid pre-init).
     if (max_dist) |p| p.* = s.s3d_max_dist;
     if (min_dist) |p| p.* = s.s3d_min_dist;
     if (auto_3D_wet_atten) |p| p.* = s.s3d_auto_atten;
@@ -215,9 +209,9 @@ pub fn AIL_sample_volume_levels(s_opt: ?*Sample, left_level: ?*f32, right_level:
 }
 pub fn AIL_sample_volume_pan(s_opt: ?*Sample, volume: ?*f32, pan: ?*f32) callconv(.winapi) void {
     const s = s_opt orelse return;
-    // Return the exact 0..1 volume/pan the app set (the SDK getter inverts the
-    // gain curve to recover it and returns save_pan), NOT the internal
-    // balance-pan value -- and not quantized through the i32 0..127 fields.
+    // The exact 0..1 volume/pan the app set (the SDK getter inverts the gain
+    // curve and returns save_pan), NOT the internal balance pan, and not
+    // quantized through the i32 0..127 fields.
     if (volume) |p| p.* = s.save_vol_f;
     if (pan) |p| p.* = s.save_pan_f;
 }
@@ -229,22 +223,21 @@ pub fn AIL_set_sample_low_pass_cut_off(s_opt: ?*Sample, channel: i32, cut_off: f
 }
 pub fn AIL_sample_low_pass_cut_off(s_opt: ?*Sample, channel: i32) callconv(.winapi) f32 {
     _ = channel;
-    // SDK (wavefile.cpp) returns 1.0 (fully open / no filtering) for a null
-    // handle and whenever no low-pass is active — never 0.
+    // SDK (wavefile.cpp) returns 1.0 (fully open) for a null handle or no
+    // active low-pass, never 0.
     const s = s_opt orelse return 1.0;
     return s.low_pass_cutoff_norm;
 }
 pub fn AIL_set_sample_reverb_levels(s_opt: ?*Sample, dry_level: f32, wet_level: f32) callconv(.winapi) void {
     const s = s_opt orelse return;
-    // The SDK (AIL_API_set_sample_reverb_levels) stores dry and wet verbatim
-    // (independent, need not sum to 1) and the getter returns them as-is. Drive
-    // the engine with a clamped wet, then store the verbatim wet for the getter.
+    // SDK (AIL_API_set_sample_reverb_levels) stores dry and wet verbatim
+    // (independent, need not sum to 1) for the getter. Drive the engine with a
+    // clamped wet, then store the verbatim wet.
     s.setReverbLevels(dry_level, wet_level);
 }
 pub fn AIL_sample_reverb_levels(s_opt: ?*Sample, dry_level: ?*f32, wet_level: ?*f32) callconv(.winapi) void {
-    // SDK (wavefile.cpp AIL_API_sample_reverb_levels): unlike the volume getters,
-    // this one writes 0.0 to both out-params on a null handle rather than leaving
-    // the caller's memory untouched.
+    // SDK (wavefile.cpp AIL_API_sample_reverb_levels): unlike the volume
+    // getters, a null handle writes 0.0 to both out-params.
     const s = s_opt orelse {
         if (dry_level) |p| p.* = 0.0;
         if (wet_level) |p| p.* = 0.0;
@@ -255,14 +248,13 @@ pub fn AIL_sample_reverb_levels(s_opt: ?*Sample, dry_level: ?*f32, wet_level: ?*
 }
 pub fn AIL_set_sample_info(s_opt: ?*Sample, info: *const AILSOUNDINFO) callconv(.winapi) i32 {
     const s = s_opt orelse return 0; // SDK (wavefile.cpp): 0 on null S/info
-    // Channel-count selection mirrors AIL_API_set_sample_info exactly (verified by
-    // disassembling 7.0k vs 8.0e/9.1d). The arm is chosen at compile time from the
-    // AILSOUNDINFO shape, which is how the SDK versions differ: v8/v9 grow a
-    // `channel_mask` field, v7 and earlier do not.
-    //   v8/v9: the count is preserved as max(1, channels); there is no channel
-    //          reduction to mono/stereo here.
-    //   v7 and earlier: stereo only when channels==2, otherwise mono, so >2
-    //          channels downgrades to mono, NOT stereo.
+    // Channel-count selection mirrors AIL_API_set_sample_info (verified by
+    // disassembling 7.0k vs 8.0e/9.1d). The arm is chosen at compile time from
+    // the AILSOUNDINFO shape: v8/v9 add a `channel_mask` field, v7 and earlier
+    // do not.
+    //   v8/v9: count = max(1, channels), no reduction to mono/stereo.
+    //   v7 and earlier: stereo only when channels==2, else mono (>2 channels
+    //          becomes mono, NOT stereo).
     const ch: u16 = blk: {
         if (@hasField(AILSOUNDINFO, "channel_mask")) {
             const want = @max(@as(i32, 1), @min(info.channels, 0xFFFF));
@@ -276,10 +268,9 @@ pub fn AIL_set_sample_info(s_opt: ?*Sample, info: *const AILSOUNDINFO) callconv(
     return 1; // success (the miniaudio mixer accepts any PCM/ADPCM format we set)
 }
 
-// Obstruction / occlusion / exclusion: stored hints (reuse Sample3D semantics
-// but on the unified handle). Obstruction and exclusion are stored only; the
-// software path never reads them into a gain. Occlusion additionally drives
-// the low-pass cutoff, below.
+// Obstruction / occlusion / exclusion: Sample3D semantics on the unified
+// handle. Obstruction and exclusion are stored only (never read into a gain);
+// occlusion also drives the low-pass cutoff, below.
 pub fn AIL_set_sample_obstruction(s_opt: ?*Sample, obstruction: f32) callconv(.winapi) void {
     const s = s_opt orelse return;
     s.v7_obstruction = obstruction; // SDK (m3d.cpp) stores verbatim, no clamp
@@ -291,10 +282,8 @@ pub fn AIL_sample_obstruction(s_opt: ?*Sample) callconv(.winapi) f32 {
 pub fn AIL_set_sample_occlusion(s_opt: ?*Sample, occlusion: f32) callconv(.winapi) void {
     const s = s_opt orelse return;
     s.v7_occlusion = occlusion; // SDK (m3d.cpp) stores verbatim, no clamp
-    // MSS (m3d.cpp AIL_API_set_sample_occlusion): occlusion drives the low-pass
-    // cutoff to (1-occlusion)+0.01 (obstruction, by contrast, only stores in the
-    // software path). Reproduce that so occluded sources are muffled, not just
-    // tracked.
+    // MSS (m3d.cpp AIL_API_set_sample_occlusion) sets the low-pass cutoff to
+    // (1-occlusion)+0.01, so occluded sources are muffled, not just tracked.
     s.setLowPassNormalized((1.0 - s.v7_occlusion) + 0.01);
 }
 pub fn AIL_sample_occlusion(s_opt: ?*Sample) callconv(.winapi) f32 {
@@ -344,8 +333,8 @@ pub fn AIL_set_listener_3D_velocity_vector(dig_opt: ?*DigitalDriver, dx: f32, dy
 pub fn AIL_update_listener_3D_position(dig_opt: ?*DigitalDriver, dt_ms: f32) callconv(.winapi) void {
     const dig = dig_opt orelse return;
     if (!std.math.isFinite(dt_ms)) return; // NaN/Inf guard
-    // SDK m3d.cpp: listener velocity is per-millisecond, so position advances by
-    // velocity * dt_ms (NOT dt/1000); early-out when velocity is ~0.
+    // SDK m3d.cpp: listener velocity is per-ms, so position += velocity * dt_ms
+    // (NOT dt/1000); early-out when velocity is ~0.
     const v = dig.getListenerVelocity();
     const eps: f32 = openmiles.mss_epsilon;
     if (@abs(v.x) < eps and @abs(v.y) < eps and @abs(v.z) < eps) return;
@@ -362,10 +351,9 @@ pub fn AIL_digital_master_volume_level(dig_opt: ?*DigitalDriver) callconv(.winap
 pub fn AIL_set_digital_master_volume_level(dig_opt: ?*DigitalDriver, master_volume: f32) callconv(.winapi) void {
     const d = dig_opt orelse return;
     // SDK (genericdig.cpp AIL_API_set_digital_master_volume_level): stores
-    // `dig->master_volume = master_volume` VERBATIM (no clamp); only the
-    // hardware mix is clamped downstream. The getter returns the raw field,
-    // so we must not clamp here or the round-trip diverges for out-of-range
-    // values.
+    // `dig->master_volume = master_volume` VERBATIM; only the hardware mix is
+    // clamped downstream. The getter returns the raw field, so clamping here
+    // would break the round-trip for out-of-range values.
     d.setMasterVolume(master_volume);
 }
 pub fn AIL_set_digital_master_reverb(dig_opt: ?*DigitalDriver, bus_index: i32, reverb_decay_time: f32, reverb_predelay: f32, reverb_damping: f32) callconv(.winapi) void {
@@ -400,10 +388,10 @@ pub fn AIL_set_room_type(dig_opt: ?*DigitalDriver, bus_index: i32, room_type: i3
     // SDK m3d.cpp: dig->reverb[0].room_type = EAX_room_type (stored verbatim).
     d.v7_room_type = room_type;
     // Software-reverb path: apply the EAX preset to the master reverb so the
-    // master_reverb / master_reverb_levels getters reflect the selected room.
+    // master_reverb / master_reverb_levels getters reflect the room.
     //   dry = 1.0, wet = rooms[rt].level, decay/predelay/damping = rooms[rt].*
-    // (The SDK indexes rooms[EAX_room_type] unchecked; we guard the bounds the
-    // fuzzer would otherwise drive out of range.)
+    // The SDK indexes rooms[EAX_room_type] unchecked; we bounds-check (the
+    // fuzzer drives it out of range).
     if (room_type >= 0 and room_type < eax_rooms.len) {
         const r = eax_rooms[@intCast(room_type)];
         d.v7_master_reverb_dry = 1.0;
@@ -421,9 +409,8 @@ pub fn AIL_room_type(dig_opt: ?*DigitalDriver, bus_index: i32) callconv(.winapi)
 
 // --- Redbook volume (reuse) --------------------------------------------------
 
-// SDK: F32 AIL_redbook_set_volume_level(HREDBOOK, F32 volume) — returns the
-// PREVIOUS volume level (F32 in ST(0)); returning void left a caller's float
-// result undefined.
+// SDK: F32 AIL_redbook_set_volume_level(HREDBOOK, F32 volume) returns the
+// PREVIOUS level (F32 in ST(0)); void would leave the caller's float undefined.
 pub fn AIL_redbook_set_volume_level(hand: ?*Redbook, volume: f32) callconv(.winapi) f32 {
     const rb = hand orelse return 0;
     const old = @as(f32, @floatFromInt(rb.volume)) / 127.0;
@@ -460,8 +447,8 @@ pub fn AIL_DLS_sample_handle(dls: ?*MidiDriver) callconv(.winapi) ?*anyopaque {
 // --- find_filter (reuse the built-in filter provider) ------------------------
 
 pub fn AIL_find_filter(name: [*:0]const u8, ret: ?*?*openmiles.Provider) callconv(.winapi) i32 {
-    // A lookup by name: a name no filter provider answers to fails, which is
-    // what a caller checks AIL_open_filter's provider argument against.
+    // Lookup by name: an unknown name fails, which callers check before
+    // passing the provider to AIL_open_filter.
     const p = openmiles.startupProvider();
     if (p == null) {
         if (ret) |rp| rp.* = null;
@@ -476,8 +463,8 @@ pub fn AIL_find_filter(name: [*:0]const u8, ret: ?*?*openmiles.Provider) callcon
 }
 
 // SDK returns S32 (integer percent in EAX), not F32. No driver argument: the
-// estimate is over the primary digital driver, the same handle
-// AIL_digital_CPU_percent scales. With no driver opened there is no load.
+// estimate covers the primary digital driver, as AIL_digital_CPU_percent
+// scales. No opened driver means no load.
 pub fn AIL_background_CPU_percent() callconv(.winapi) i32 {
     const driver = openmiles.lastDigitalDriver() orelse return 0;
     return driver.cpuPercent();
@@ -485,10 +472,9 @@ pub fn AIL_background_CPU_percent() callconv(.winapi) i32 {
 
 // --- v7 subsystems with no engine equivalent -------------------------------
 // Output-filter providers and pipeline-stage processors return defaults so v7
-// titles link and run. The processor queries are the read half of the
-// AIL_set_*_processor setters (api/digital.zig), which store the callback
-// per stage and return the previous one; these hand the stored one back,
-// clamped to a stage the same way the setters clamp theirs.
+// titles link and run. The processor queries read back the callback the
+// AIL_set_*_processor setters (api/digital.zig) store per stage, clamping the
+// stage as the setters do.
 
 pub fn AIL_sample_processor(s_opt: ?*Sample, pipeline_stage: i32) callconv(.winapi) ?*anyopaque {
     const s = s_opt orelse return null;
@@ -517,8 +503,8 @@ pub fn AIL_enumerate_sample_stage_attributes(s_opt: ?*Sample, next: *?*anyopaque
     return 0;
 }
 // Logical output channels the routing tables cover: the widest DirectSound
-// speaker config (speaker.max_logical_channels), the edge of the channel-level
-// matrix and of the speaker-order rows below.
+// speaker config (speaker.max_logical_channels), the width of the
+// channel-level matrix and speaker-order rows below.
 const max_logical_channels = speaker.max_logical_channels;
 
 // Number of source channels carried by the sample (S->n_channels).
@@ -528,7 +514,7 @@ fn sampleSourceChannels(s: *Sample) u32 {
     return 1;
 }
 // speaker_enum_to_source_chan (wavefile.cpp): the source channel carrying an
-// MSS_SPEAKER, derived from channel_mask — the Nth set bit maps to source N.
+// MSS_SPEAKER, from channel_mask: the Nth set bit maps to source N.
 fn srcChanOf(s: *Sample, spk: i32) i32 {
     if (spk < 0 or spk > 31) return -1;
     const bit = @as(u32, 1) << @intCast(spk);
@@ -545,11 +531,9 @@ fn defaultChannelLevel(s: *Sample, dest: usize, src: usize) f32 {
     if (sampleSourceChannels(s) >= 2) return if (dest < 2 and dest == src) 1.0 else 0.0;
     return if (src == 0 and dest < 2) 1.0 else 0.0;
 }
-// Logical output channels of an engine, capped at the width of the routing
-// tables. A sample routes through its own driver's engine. The driver's
-// channel count is captured once at init (see DigitalDriver.engine_channels):
-// the engine's count cannot change for its life, and re-reading it through
-// miniaudio per call only repeated the same pointer chase.
+// Logical output channels of a sample's own driver engine, capped at the
+// routing-table width. Captured once at init (DigitalDriver.engine_channels):
+// the engine's count is fixed for its life.
 fn logicalChannels(driver: *DigitalDriver) usize {
     return @min(@as(usize, driver.engine_channels), max_logical_channels);
 }
@@ -561,8 +545,8 @@ pub fn AIL_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, dst: ?
     if (n_levels <= 0) return;
     const row = speaker.output_speaker_index[logicalChannels(s.driver)];
     // Cap the walk at the channel-matrix width: an uncapped count reads
-    // src_idx/dst_idx/levels past any array a caller sized to the SDK's
-    // speaker/channel range, before the per-entry range checks below can skip it.
+    // src_idx/dst_idx/levels past an array sized to the SDK's speaker/channel
+    // range before the per-entry range checks below can skip it.
     const n_capped: usize = @min(@as(usize, @intCast(n_levels)), max_logical_channels);
     var i: usize = 0;
     while (i < n_capped) : (i += 1) {
@@ -596,8 +580,7 @@ pub fn AIL_set_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, ds
         s.user_channel_levels_set = true;
     }
     const row = speaker.output_speaker_index[logicalChannels(s.driver)];
-    // Cap as the getter above: an uncapped count reads src_idx/dst_idx/levels
-    // past any array a caller sized to the SDK's speaker/channel range.
+    // Cap as the getter above does.
     const n_capped: usize = @min(@as(usize, @intCast(n_levels)), max_logical_channels);
     var i: usize = 0;
     while (i < n_capped) : (i += 1) {
@@ -642,8 +625,8 @@ pub const MSS_RECEIVER_LIST = extern struct {
 };
 comptime {
     // AIL_set/listener_relative_receiver_array exchange this struct with the
-    // caller, so its 88-byte size (MSSVECTOR3D + 2*MAX_SPEAKERS[9] arrays + S32)
-    // and mss.h field order are ABI. Lock both.
+    // caller: its 88-byte size (MSSVECTOR3D + 2*MAX_SPEAKERS[9] arrays + S32)
+    // and mss.h field order are ABI, locked here.
     if (@sizeOf(MSS_RECEIVER_LIST) != 88) @compileError("MSS_RECEIVER_LIST must be 88 bytes (vec3 + 9+9 + S32)");
     const field_names = @typeInfo(MSS_RECEIVER_LIST).@"struct".field_names;
     const order = [_][]const u8{ "direction", "speaker_index", "speaker_level", "n_speakers_affected" };
@@ -734,11 +717,10 @@ pub fn AIL_set_speaker_reverb_levels(dig_opt: ?*DigitalDriver, wet_array: ?*cons
         }
     }
 }
-// Real MSS computes per-speaker gains for a positioned 3D source. The full
-// panning/falloff math has no miniaudio equivalent (ma_sound spatializes
-// internally), so these report success and leave the caller's channel_levels
-// untouched. The signature grew across versions: v7 @56 (14 args), v8+ @68
-// (adds listener up-vector + doppler velocity/shift).
+// Real MSS computes per-speaker gains for a positioned 3D source. That math has
+// no miniaudio equivalent (ma_sound spatializes internally), so these report
+// success and leave channel_levels untouched. Signature: v7 @56 (14 args), v8+
+// @68 (adds listener up-vector + doppler velocity/shift).
 pub fn AIL_calculate_3D_channel_levels(
     _: ?*DigitalDriver,
     _: ?*f32,
@@ -825,9 +807,9 @@ pub fn AIL_enumerate_output_filter_sample_attributes(lib: ?*anyopaque, next: *?*
     next.* = null;
     return 0;
 }
-// SDK (mssutil.cpp / mss.h): `void AIL_inspect_MP3(...)` -- no return. It just
-// populates the inspection state; AIL_enumerate_MP3_frames reports per-frame
-// validity. An invalid image leaves the state zeroed.
+// SDK (mssutil.cpp / mss.h): `void AIL_inspect_MP3(...)` only populates the
+// inspection state; AIL_enumerate_MP3_frames reports per-frame validity. An
+// invalid image leaves the state zeroed.
 pub fn AIL_inspect_MP3(inspection_state: ?*anyopaque, mp3_image: ?*anyopaque, image_size: i32) callconv(.winapi) void {
     const es: *openmiles.mp3.MP3_INFO = @ptrCast(@alignCast(inspection_state orelse return));
     const img: [*]u8 = @ptrCast(mp3_image orelse {
@@ -838,10 +820,9 @@ pub fn AIL_inspect_MP3(inspection_state: ?*anyopaque, mp3_image: ?*anyopaque, im
         es.* = .{};
         return;
     }
-    // Same lying-length refusal as every other caller-sized image
-    // (AIL_file_type, AIL_decompress_ASI): past the load bound the size is a
-    // claim over a shorter buffer, and enumerateFrames slices ptr[0..bytes_left]
-    // from it, reading up to gigabytes past the caller's allocation.
+    // Lying-length refusal as for every caller-sized image (AIL_file_type,
+    // AIL_decompress_ASI): enumerateFrames slices ptr[0..bytes_left], so a size
+    // past the load bound reads up to gigabytes past the caller's allocation.
     if (@as(u64, @intCast(image_size)) > openmiles.max_file_load_bytes) {
         es.* = .{};
         return;
@@ -879,8 +860,7 @@ pub fn RIB_load_static_provider_library(main_fn: ?*anyopaque, description: [*:0]
     }
     // Adopt into the application registry so enumeration and interface
     // lookups find it like a file-loaded provider. adoptPlugin frees the
-    // provider on failure, so disarm the errdefer before handing ownership
-    // over or the failure path would free it twice.
+    // provider on failure, so disarm the errdefer first to avoid a double free.
     owned = false;
     if (!openmiles.adoptPlugin(provider, null)) {
         openmiles.setLastError(fail_msg);
@@ -895,13 +875,12 @@ pub fn RIB_MAIN(self: ?*anyopaque, dll_name: [*:0]const u8) callconv(.winapi) i3
 }
 
 // v7/v8 ABI: the master-reverb, room-type and low-pass-cutoff calls predate the
-// v9 bus mixer, so they lack the bus_index/channel parameter that v9 inserted as
-// the second argument. These narrower variants forward to the v9
-// implementations targeting the default bus/channel 0; the v9 build exports the
-// wider forms above. The exported range differs per call, so follow the export
-// table entry rather than assuming v7..v8: master-reverb spans 6.5..8.x
-// (ver 65..80), room-type v7..8.x (ver 70..80), and the low-pass cutoff
-// 6.5..7.0 (ver 65..70), where 8.0 renamed the call to the v9 wide form.
+// v9 bus mixer and lack the bus_index/channel second argument v9 inserted.
+// These narrower variants forward to the v9 implementations on bus/channel 0;
+// the v9 build exports the wider forms above. Export ranges differ per call
+// (follow the export table, not v7..v8): master-reverb 6.5..8.x (ver 65..80),
+// room-type v7..8.x (ver 70..80), low-pass cutoff 6.5..7.0 (ver 65..70; 8.0
+// renamed it to the v9 wide form).
 pub fn AIL_room_type_v7(dig_opt: ?*DigitalDriver) callconv(.winapi) i32 {
     return AIL_room_type(dig_opt, 0);
 }
@@ -935,10 +914,9 @@ pub fn AIL_quick_set_low_pass_cut_off_v7(audio: ?*Sample, cut_off: f32) callconv
 }
 
 // --- v7-only ABI variants (arities that differ from v8/v9) -------------------
-// These match the exact stdcall decoration the 7.0b mss32.dll exports. Where v7
-// carried extra parameters later dropped (the DSP stage index, the per-call
-// channel-level source/dest matrices), the variant accepts them for ABI fidelity
-// and forwards the meaningful arguments to the v8/v9 implementation.
+// Exact stdcall decorations of the 7.0b mss32.dll. Parameters v7 carried and
+// later dropped (DSP stage index, per-call channel-level source/dest matrices)
+// are accepted for ABI fidelity; the rest forward to the v8/v9 implementation.
 
 // stage DSP attributes were v7-only and carried a stage index as the second arg.
 pub fn AIL_sample_stage_attribute_v7(s_opt: ?*Sample, stage_index: i32, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
@@ -955,8 +933,8 @@ pub fn AIL_enumerate_sample_stage_attributes_v7(s_opt: ?*Sample, stage_index: i3
 }
 // channel levels: v7 @8/@12 lacked the src/dst speaker-matrix pointers v8 added.
 // The v7 arrays are indexed by logical output channel, so the identity matrix
-// reproduces the old call: forwarding null src/dst would land in the v8 reset
-// branch and discard the caller's levels.
+// reproduces the old call; null src/dst would hit the v8 reset branch and
+// discard the caller's levels.
 fn v7ChannelMatrix(buf: *[max_logical_channels]i32, n: usize) [*]const i32 {
     for (0..n) |i| buf[i] = @intCast(i);
     return @ptrCast(&buf[0]);

@@ -1,5 +1,7 @@
-//! Memory API. `AIL_mem_alloc_lock` / `AIL_mem_free_lock` ship from v3; the
-//! exported callback hooks (`AIL_mem_use_malloc`, `AIL_mem_use_free`) start at v6.1, and `AIL_set_mem_callbacks` is not exported by any build (`never_export`). Version gating is per-export in `src/main.zig`; this module is compiled into every build.
+//! Memory API. `AIL_mem_alloc_lock` / `AIL_mem_free_lock` ship from v3, the
+//! callback hooks (`AIL_mem_use_malloc`, `AIL_mem_use_free`) from v6.1;
+//! `AIL_set_mem_callbacks` is in no build (`never_export`). Version gating
+//! is per-export in `src/main.zig`; this module is in every build.
 
 const std = @import("std");
 const openmiles = @import("openmiles");
@@ -16,9 +18,9 @@ pub fn AIL_mem_alloc_lock(size: u32) callconv(.winapi) ?*anyopaque {
     // hand back a 1-byte allocation so every success is freeable storage.
     return std.c.malloc(size +| 1);
 }
-// MSS_alloc_info/MSS_free_info are the file/line-tracked allocation hooks the SDK
-// routes debug builds through. We ignore the tracking metadata (user/filename/
-// line) and allocate through std.c.malloc, like AIL_mem_alloc_lock above, not the engine allocator.
+// MSS_alloc_info/MSS_free_info: the SDK's file/line-tracked debug allocation
+// hooks. The metadata (user/filename/line) is ignored; allocation goes through
+// std.c.malloc like AIL_mem_alloc_lock, not the engine allocator.
 pub fn MSS_alloc_info(size: usize, user: usize, filename: ?[*:0]const u8, line: u32) callconv(.winapi) ?*anyopaque {
     _ = user;
     _ = filename;

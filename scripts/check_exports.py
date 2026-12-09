@@ -2,9 +2,9 @@
 """Export-parity checker: diff our built mss32.dll against a real Miles DLL.
 
 The real DLL's decorated export table (e.g. `_AIL_init_sample@8`) is the ABI
-ground truth — it is exactly what the import library games linked against
-resolves by name, including the stdcall byte-count decoration. A faithful
-reimplementation must export the same names with the same `@N`.
+ground truth: the import library games linked against resolves exactly those
+names, stdcall byte-count decoration included. We must export the same names
+with the same `@N`.
 """
 
 import argparse
@@ -16,19 +16,16 @@ from gate_common import ROOT, main_guard, version_scan
 try:
     import pefile
 except ImportError:
-    # Deferred rather than fatal so `--check-deps` can answer the question the
-    # Makefile's parity preflight asks without a `python -c` one-liner in the
-    # Makefile itself, which is a second language in a command that belongs to
-    # one. Every other path reports the same missing package.
+    # Deferred, not fatal, so `--check-deps` answers the Makefile's parity
+    # preflight without a `python -c` one-liner there. Every other path
+    # reports the same missing package.
     pefile = None
 
 EXIT_OK = 0
 PROG = "check_exports.py"
-# 1 covers both a parity difference and a check that could not run at all: an
-# unreadable DLL, or a file that is not a PE image. The invocation was fine in
-# both cases, which is what every sibling gate means by 1 and what keeps 2 for
-# a bad invocation alone, so a script reading the code can tell a broken
-# reference DLL from a typo on the command line.
+# 1: a parity difference or a check that could not run (unreadable DLL, not a
+# PE image). As in every sibling gate, 2 is kept for a bad invocation, so a
+# broken reference DLL is distinguishable from a command-line typo.
 EXIT_FAIL = 1
 # argparse's own exit code, for a missing or misspelled argument.
 EXIT_USAGE = 2
@@ -40,13 +37,11 @@ DEPS_HINT = (
 )
 
 
-# The one version scripts/requirements.txt pins (==, with hashes). Import alone
-# proves nothing about which release resolved: a venv built before a pin bump,
-# or one a developer populated by hand, carries another pefile whose export
-# parsing may differ, and the parity verdict then compares against a parser no
-# pin named. --check-deps and the diff path refuse any other release, the same
-# way make refuses any other ruff/yamllint/zig. Read out of the requirements
-# file rather than restated here, so a bump moves one place.
+# The version scripts/requirements.txt pins (==, with hashes). A successful
+# import does not prove the release: a stale or hand-populated venv may carry
+# a pefile whose export parsing differs. --check-deps and the diff path refuse
+# any other release, as make refuses any other ruff/yamllint/zig. Read from
+# the requirements file so a bump moves one place.
 def _pinned_pefile_version() -> str | None:
     req = ROOT / "scripts" / "requirements.txt"
     match = re.search(r"^pefile==(\S+)", req.read_text(encoding="utf-8"), re.MULTILINE)
@@ -106,16 +101,13 @@ def exports(path):
 
 
 def norm(n):
-    """Strip leading underscore and trailing @N.
-
-    The same function then compares equal regardless of stdcall decoration.
-    """
+    """Strip leading underscore and trailing @N, ignoring stdcall decoration."""
     return re.sub(r"@\d+$", "", n.lstrip("_"))
 
 
 def main(argv=None):  # noqa: C901
-    # Before argparse: the preflight runs this with no DLL arguments at all, and
-    # it only wants to know whether the third-party import resolved.
+    # Before argparse: the preflight passes no DLLs and only asks whether the
+    # third-party import resolved.
     if argv is None:
         argv = sys.argv[1:]
     if argv == ["--check-deps"]:
@@ -124,10 +116,9 @@ def main(argv=None):  # noqa: C901
             print(f"{PROG}: {problem}", file=sys.stderr)
             return EXIT_FAIL
         return EXIT_OK
-    # --help anywhere wins over a missing positional scatter: argparse handles
-    # it, but only once past the preflight above, and `--check-deps --help`
-    # must not demand the DLLs first. Likewise a stray positional beside
-    # --check-deps is a bad invocation, not a silent ignore.
+    # --help anywhere wins (argparse handles it past this point;
+    # `--check-deps --help` must not demand the DLLs). A stray positional
+    # beside --check-deps is a bad invocation, not silently ignored.
     if "--check-deps" in argv and "-h" not in argv and "--help" not in argv:
         usage_line = "usage: check_exports.py [-h] [--version] [--check-deps] [--names-only]"
         print(usage_line, file=sys.stderr)

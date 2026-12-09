@@ -42,36 +42,31 @@ PROG = "check_header.py"
 MAIN_ZIG = ROOT / "src" / "main.zig"
 MSS_H = ROOT / "src" / "mss.h"
 ROOT_ZIG = ROOT / "src" / "root.zig"
-# AILSOUNDINFO's definition lives in the utils leaf (root re-exports it), so
-# the layout gate reads the struct there, not in the hub.
+# AILSOUNDINFO is defined in the utils leaf (root re-exports it).
 SOUNDINFO_ZIG = ROOT / "src" / "utils" / "soundinfo.zig"
 
-# Every value -Dmss-version accepts, encoded as major*10+minor. The list
-# mss.h validates OPENMILES_MSS_VERSION against, so a version added to one and
-# not the other is caught by compile_problems rather than by a caller.
+# Every value -Dmss-version accepts, as major*10+minor: the list mss.h
+# validates OPENMILES_MSS_VERSION against; compile_problems catches drift.
 SUPPORTED_VERSIONS = [30, 40, 50, 60, 61, 65, 66, 70, 80, 90]
 
-# Values a consumer can plausibly write that name no build: a minor release
-# that does not exist, a version past the newest, an uninitialized define
-# reading as 0. Each must fail to compile, not resolve a declaration set.
+# Plausible consumer values naming no build (a nonexistent minor, past the
+# newest, an uninitialized define reading 0): each must fail to compile.
 UNSUPPORTED_VERSIONS = [0, 45, 62, 91, 100]
 
 # The encoding of 8.0: the first release that drops the symbols in
 # REMOVED_AT_80 and switches MSS_RIB_CALL to __cdecl.
 V8_0 = 80
 
-# The encoding of 9.0: the release that renumbered the preference table, so the
-# two layouts mss.h spells are the ones either side of it.
+# 9.0 renumbered the preference table; mss.h spells the layouts either side.
 V9_CUTOFF = 90
 
 # One entry per open #if in resolve_header: PENDING until a branch matches,
-# TAKEN while that branch is live, DONE once a branch has matched so the rest
-# of the chain is skipped.
+# TAKEN while it is live, DONE after so the rest of the chain is skipped.
 PENDING, TAKEN, DONE = 0, 1, 2
 
-# Name substrings the export loop in main.zig drops wholesale from 8.0 on. A
-# declaration for one is a link error. (The names it never emits at all are
-# main.zig's `never_export`, read by parse_never_export below.)
+# Name substrings main.zig's export loop drops from 8.0 on; declaring one is a
+# link error. (Never-emitted names are main.zig's `never_export`, read by
+# parse_never_export.)
 REMOVED_AT_80 = [
     "redbook",
     "quick",
@@ -123,10 +118,9 @@ ZIG_FN_RE = re.compile(
 def parse_exports(text):
     """Return {name: [(arity, ver, ver_max, cdecl), ...]} from main.zig.
 
-    A name can appear more than once (AIL_init_sample changes arity across
-    versions, RIB_* changes calling convention at 8.0), so every entry is kept
-    and matching is done against the range the version falls into. `symbol` is
-    the implementing function when the export aliases another one.
+    A name can repeat (AIL_init_sample changes arity across versions, RIB_*
+    changes calling convention at 8.0), so every entry is kept and matched by
+    version range. `symbol` is the implementing function of an alias.
     """
     exports = {}
     for line in text.splitlines():
@@ -166,14 +160,13 @@ def eval_guard(expr, version):
     m = GUARD_RANGE_RE.fullmatch(expr)
     if m:
         return int(m.group(1)) <= version < int(m.group(2))
-    # Any other conditional is not one of the version guards (e.g. _WIN32);
-    # include the guarded declarations so their declarations are still checked.
+    # Not a version guard (e.g. _WIN32): include it so its declarations are
+    # still checked.
     return True
 
 
-# PLR0912: one branch per preprocessor directive, because that is the shape
-# cpp gives the file. Anything smaller has to reconstruct the #if/#elif/#else
-# nesting to stay correct, which is the bug the branch count is protecting.
+# PLR0912: one branch per preprocessor directive, as cpp reads the file;
+# fewer branches would have to reconstruct the #if/#elif/#else nesting.
 def resolve_header(text, version):  # noqa: PLR0912, C901
     """Return the declarations mss.h makes when OPENMILES_MSS_VERSION is `version`."""
     decls = []
@@ -213,11 +206,9 @@ def resolve_header(text, version):  # noqa: PLR0912, C901
 def slot_count(params):
     """Stack slots `params` occupies on the x86 stdcall ABI.
 
-    An export's stack size is measured in four-byte slots, and one argument is
-    one slot -- unless it is a 64-bit value, which is passed as two adjacent
-    slots. The v8/v9 event API passes queue IDs and instance filters by value
-    that way, so counting the parameters alone would demand a declaration that
-    splits each U64 into a `lo, hi` pair the DLL never asked for.
+    One argument is one four-byte slot, except a 64-bit value, which takes
+    two. The v8/v9 event API passes queue IDs and instance filters as U64 by
+    value; counting parameters alone would demand a `lo, hi` split.
     """
     params = params.strip()
     if params in {"", "void"}:
@@ -269,11 +260,9 @@ def emitted(exports, never_export, name, version):
 def zig_returns():
     """Return {name: {return-class, ...}} for the winapi exports in src/api.
 
-    The return class is what a C caller can actually observe: a function that
-    returns char* but is declared void hands the caller a register it has no
-    name for, and one that returns a signed -1 failure but is declared U32
-    turns the failure into 4294967295. Pointer-vs-scalar is the split that
-    matters; the specific pointer typedef does not.
+    The return class is what a C caller observes: char* declared void loses
+    the value, and a signed -1 failure declared U32 reads as 4294967295.
+    Pointer vs scalar matters; the specific pointer typedef does not.
     """
     rets = {}
     for src in sorted((ROOT / "src" / "api").glob("*.zig")):
@@ -286,10 +275,8 @@ def zig_returns():
             elif ret == "u32":
                 cls = "unsigned"
             elif ret == "f32":
-                # A float return is its own class: the level, cutoff and
-                # distance getters hand back an F32, and without this every one
-                # of them fell into "pointer" and made a correct F32
-                # declaration look like a mismatch.
+                # Own class: the level, cutoff and distance getters return
+                # F32, which "pointer" would misreport as a mismatch.
                 cls = "float"
             else:
                 cls = "pointer"
@@ -309,10 +296,9 @@ def c_return_class(ret):
 def undefined_macros(text):
     """Macros the header uses in a declaration but never #defines.
 
-    A declaration guarded by, or spelled with, a macro that does not expand
-    still parses here, so the only way to catch it is to notice the name never
-    got a definition. On the C side it shows up as a syntax error, or worse, as
-    a calling convention silently expanding to nothing.
+    A declaration guarded by or spelled with one still parses here, so only the
+    missing definition reveals it; in C it is a syntax error or a calling
+    convention silently expanding to nothing.
     """
     defined = set(re.findall(r"^#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)", text, re.MULTILINE))
     used = set(re.findall(r"\bMSS_[A-Z][A-Z0-9_]*\b", text))
@@ -322,10 +308,9 @@ def undefined_macros(text):
 def decl_problems(version, decl, exports, never_export, rets):
     """Return the problems one mss.h declaration has for `version`.
 
-    `decl` is the (return, convention, name, params) tuple resolve_header
-    produces. The checks are reported in the order the docstring lists them and
-    the first failure ends the declaration, so a name that no build provides is
-    reported once rather than five times.
+    `decl` is resolve_header's (return, convention, name, params) tuple.
+    Checks run in the module docstring's order; the first missing-export
+    finding ends the declaration, so it is reported once, not five times.
     """
     ret, conv, name, params = decl
     if name in never_export:
@@ -364,8 +349,7 @@ def decl_problems(version, decl, exports, never_export, rets):
             f"returns {'/'.join(sorted(impl))}"
         )
     want_cdecl = any(v[3] for v in live)
-    # MSS_RIB_CALL is itself version-conditional in the header, so resolve it
-    # the same way the C preprocessor would.
+    # MSS_RIB_CALL is version-conditional in the header; resolve it as cpp does.
     has_cdecl = version < V8_0 if conv == "MSS_RIB_CALL" else conv == "MSS_CDECL"
     if want_cdecl and not has_cdecl:
         problems.append(
@@ -385,9 +369,8 @@ def zig_struct_fields(text, name):
     utils/soundinfo.zig spells the two MSS layouts as
     `pub const X = if (@import("build_options").mss_version >= 80)
     extern struct { ... } else extern struct { ... };`
-    so the branch condition and the fields of each side are both recoverable,
-    and the field order is what the ABI is made of. The key is the version from
-    which that branch applies, so a caller can pick the layout a build uses.
+    so the cutoff and each side's fields (the ABI's field order) are
+    recoverable. The key is the version from which that branch applies.
     """
     version = r'(?:mss_version|@import\("build_options"\)\.mss_version)'
     branch = r" = if \(" + version + r" >= (\d+)\) extern struct \{(.*?)\}"
@@ -407,8 +390,8 @@ def c_struct_fields(text, tag):
     m = re.search(r"typedef struct " + re.escape(tag) + r" \{(.*?)\}", text, re.DOTALL)
     if not m:
         return None
-    # Handles `S32 format;` and `void const* data_ptr;` alike: the qualifier and
-    # the pointer star sit between the type and the name.
+    # Handles `S32 format;` and `void const* data_ptr;` (qualifier and star
+    # between type and name).
     return re.findall(
         r"^\s*[A-Za-z_][A-Za-z0-9_]*(?:\s+const)?\s*\*?\s*\*?([A-Za-z_]\w*)\s*;",
         m.group(1),
@@ -419,9 +402,8 @@ def c_struct_fields(text, tag):
 def live_header_lines(text, version):
     """The header's lines with every MSS_AT_LEAST/MSS_BEFORE guard resolved.
 
-    Same #if/#elif/#else/#endif walk resolve_header does, but keeping the lines
-    instead of only the declarations, so a struct typedef can be located in the
-    branch that is actually compiled for `version`.
+    resolve_header's #if/#elif/#else/#endif walk, keeping lines rather than
+    declarations, to find a struct typedef in the branch `version` compiles.
     """
     lines = []
     stack = []
@@ -450,10 +432,9 @@ def layout_problems(header):
     """Field-order agreement between AILSOUNDINFO in utils/soundinfo.zig and in mss.h.
 
     AILSOUNDINFO crosses the boundary by pointer (AIL_set_sample_info,
-    AIL_compress_ADPCM, AIL_decompress_ADPCM), so the DLL reads the caller's
-    struct by offset. A field the header omits or places differently is a
-    misread at runtime with no link-time or compile-time signal anywhere else,
-    and the v8/v9 layout really does differ from the v3-v7 one.
+    AIL_compress_ADPCM, AIL_decompress_ADPCM) and the DLL reads it by offset,
+    so a missing or misplaced header field is a silent runtime misread. The
+    v8/v9 layout differs from the v3-v7 one.
     """
     zig = zig_struct_fields(SOUNDINFO_ZIG.read_text(encoding="utf-8"), "AILSOUNDINFO")
     if zig is None:
@@ -483,11 +464,10 @@ def layout_problems(header):
 def zig_preference_slots(text):
     """The preference slot numbers root.zig names, {name: number}.
 
-    Two eras, two spellings: the 3.x..8.x table is the `Pref` enum, and the 9.x
-    one is seeded inline (`p[3] = 64; // DIG_MIXER_CHANNELS`), because 9.0
-    renumbered the table and the seeds are what the disassembly pinned. A name
-    the table does not carry has no number, which is the same state the header
-    is checked against.
+    The 3.x..8.x table is the `Pref` enum; the 9.x one (renumbered in 9.0) is
+    seeded inline (`p[3] = 64; // DIG_MIXER_CHANNELS`) as the disassembly
+    pinned. A name the table lacks has no number, which the header is checked
+    against.
     """
     enum = re.search(r"pub const Pref = enum\(u32\) \{(.*?)\};", text, re.DOTALL)
     if enum is None:
@@ -505,9 +485,8 @@ def zig_preference_slots(text):
 def c_preference_slots(lines):
     """The preference names a preprocessed header defines, {name: number}.
 
-    Read from between the header's preference-slot markers rather than from the
-    whole header: every other #define in it (SMP_*, SEEK_*, DIG_F_*) is a
-    different constant space and would read as a slot this build does not name.
+    Only between the preference-slot markers: other #defines (SMP_*, SEEK_*,
+    DIG_F_*) are different constant spaces, not slots.
     """
     block = "\n".join(lines)
     m = re.search(
@@ -524,11 +503,10 @@ def c_preference_slots(lines):
 def preference_problems(header, root_zig_text):
     """Agreement between mss.h's preference numbers and the table root.zig reads.
 
-    AIL_get_preference / AIL_set_preference take a bare number, so the names the
-    header spells are the only way a caller reaches a slot, and MSS 9.0 gave
-    every name a different number than 8.0 did. A name whose number drifts from
-    the engine's is a setting applied to a neighbour of the one asked for, and
-    the call still returns a plausible value.
+    AIL_get_preference / AIL_set_preference take a bare number, so callers
+    reach slots only through the header's names, and 9.0 renumbered every one.
+    A drifted number silently targets a neighbouring setting and still returns
+    a plausible value.
     """
     parsed = zig_preference_slots(root_zig_text)
     if parsed is None:
@@ -562,34 +540,27 @@ def preference_problems(header, root_zig_text):
 def compile_problems():
     """Compile mss.h once per version, the way a consumer's compiler does.
 
-    Everything else in this script reads the header as text, so a declaration
-    that parses but does not compile -- a macro that expands to nothing, a
-    typedef used before it is declared, a stray comma -- passes every check
-    above and fails only in the build of the game that includes the header.
-    The version guards are ten different preprocessed headers, so all ten are
-    compiled: `zig cc` is already the toolchain this project requires, and
-    compiling to an object file needs no DLL to link against.
+    The text checks above miss a declaration that parses but does not compile
+    (a macro expanding to nothing, a typedef used before declaration, a stray
+    comma). All ten guard resolutions are compiled with `zig cc`, the required
+    toolchain, to an object file, so no DLL is needed.
 
-    The same compile runs the other way for values no -Dmss-version build
-    produces. Every guard in the header compares the version with >= or <, so
-    an unsupported one selects a declaration set belonging to no release and
-    reaches the caller as a link error (or, worse, a struct layout the header
-    misdescribes). mss.h rejects those with #error, and SUPPORTED_VERSIONS is
-    the list it names, so a version added to one and not the other fails here.
+    Values no -Dmss-version build produces must fail: the guards compare with
+    >= or <, so an unsupported value selects a declaration set of no release
+    (a link error, or a misdescribed struct layout). mss.h rejects those with
+    #error against the SUPPORTED_VERSIONS list, so drift fails here.
     """
     problems = []
-    # The compile verdict depends on the bundled clang, so the gate asserts
-    # the pin itself rather than trusting `make check-toolchain` ran first:
-    # run standalone (as release.yml runs it), a stray zig would gate the
-    # header with a warning set no other step compared against.
+    # The verdict depends on the bundled clang, so assert the pin here, not
+    # via `make check-toolchain`: run standalone (as release.yml does), a
+    # stray zig would apply an unvetted warning set.
     zig = shutil.which("zig")
     if zig is None:
         print(
             "error: zig not found on PATH; `make check-toolchain` names the version",
             file=sys.stderr,
         )
-        # 1, not 2: the invocation was fine, the check could not run. Every
-        # gate reserves 2 for a bad argument.
+        # 1, not 2: every gate reserves 2 for a bad argument.
         sys.exit(1)
     zon_text = (ROOT / "build.zig.zon").read_text(encoding="utf-8")
     want_zig = re.search(r'\.minimum_zig_version\s*=\s*"([^"]+)"', zon_text)
@@ -631,20 +602,15 @@ def compile_problems():
     return problems
 
 
-# S603: a fixed argv list with no shell, built here rather than from input,
-# running the zig resolved by the caller. The only path handed to it is the
-# temp file compile_version just wrote; nothing from the repository reaches
-# argv.
+# S603: a fixed argv list, no shell, running the caller's resolved zig; the
+# only path is the temp file compile_version wrote, nothing from the repo.
 #
-# The warning set is the one c_flags carries in build.zig, so a construct the
-# build would reject fails here too. A copy, not a source of truth: build.zig
-# owns the list, and scripts/check_toolchain_pins.py asserts the two agree.
-# -O2 travels with _FORTIFY_SOURCE=2 below: build.zig passes that define only
-# outside Debug because glibc's features.h #warnings (promoted by -Werror)
-# when it is defined at -O0, so an unoptimized compile here fails every
-# translation unit that includes a libc header on a gnu target while passing
-# on musl. -O2 is the mode that define belongs to; this gate compiles only,
-# it does not run the object.
+# The warning set copies build.zig's c_flags (build.zig owns it;
+# scripts/check_toolchain_pins.py asserts they agree), so what the build
+# rejects fails here too. -O2 goes with _FORTIFY_SOURCE=2: build.zig passes
+# that define only outside Debug, because glibc's features.h #warnings
+# (promoted by -Werror) when it is set at -O0, failing every TU that includes
+# a libc header on gnu targets but not musl. Compile only; nothing runs.
 def compile_header(zig, tu, out_dir):
     return subprocess.run(  # noqa: S603
         [
@@ -720,9 +686,8 @@ def compile_header(zig, tu, out_dir):
             "-Wtautological-unsigned-zero-compare",
             "-Wuninitialized",
             "-D_FORTIFY_SOURCE=2",
-            # Path-independent object: without the prefix maps the DWARF
-            # comp_dir names this checkout and the temp dir, so the same
-            # header compiles to different bytes per machine (see
+            # Without prefix maps the DWARF comp_dir names this checkout and
+            # temp dir, so bytes differ per machine (see
             # gate_common.prefix_map_flags).
             *prefix_map_flags(ROOT, tu.parent),
             str(tu),
@@ -730,8 +695,7 @@ def compile_header(zig, tu, out_dir):
             str(Path(out_dir) / "header_check.o"),
         ],
         capture_output=True,
-        # The compiler's output is UTF-8 whatever the console code page is; a
-        # Windows run on a legacy code page would otherwise fail to decode it.
+        # Compiler output is UTF-8 regardless of the Windows console code page.
         encoding="utf-8",
         errors="replace",
         check=False,
@@ -760,9 +724,7 @@ def main():
     parser = argparse.ArgumentParser(
         prog=PROG,
         allow_abbrev=False,
-        # The docstring is laid out as prose and a column-aligned list of the
-        # finding kinds; the default formatter reflows both into one
-        # paragraph, losing the list.
+        # Keeps the docstring's column-aligned finding list from reflowing.
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=__doc__,
         epilog="Exit status: 0 header and export table agree, 1 they disagree, 2 bad invocation.",

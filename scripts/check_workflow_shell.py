@@ -31,36 +31,30 @@ from gate_common import ROOT, deterministic_env, main_guard, version_scan
 
 WORKFLOWS = ROOT / ".github"
 
-# `run:` as a mapping key, with or without the `-` of a list item, holding
-# either an inline scalar or the indicator of a block scalar. The scalar is the
-# rest of the line, so a one-line step like `run: make lint` is read as the
-# command it runs rather than as the block indicator alone.
+# `run:` as a mapping key, with or without a list item's `-`, holding an
+# inline scalar or a block scalar indicator. The scalar is the rest of the
+# line, so `run: make lint` reads as the command it runs.
 RUN_RE = re.compile(r"^(?P<indent>[ \t]*)(?:-[ \t]+)?run:[ \t]*(?P<scalar>.*?)[ \t]*$")
-# The step's own `name:`, which is what a finding has to point a reader at. The
-# last one seen before the `run:` key belongs to the same step.
+# The step's `name:`, which findings point readers at; the last one before
+# `run:` belongs to the same step.
 NAME_RE = re.compile(r"^[ \t]*(?:-[ \t]+)?name:[ \t]*(?P<name>\S.*?)[ \t]*$")
-# The block scalar indicators, with either chomping indicator attached. The
-# content is passed to shellcheck as written, so a folded `>` is read as the
-# lines it is rather than as the single string YAML would produce; both are
-# shell the runner executes line by line.
+# Block scalar indicators, with either chomping indicator. Content goes to
+# shellcheck as written, so a folded `>` is read as its lines, not YAML's
+# single string; the runner executes both line by line.
 BLOCK_SCALARS = frozenset({"|", "|-", "|+", ">", ">-", ">+"})
-# The shell every `run:` step is checked as. A step that declares no
-# `shell:` executes under the runner default, which is bash on Linux and
-# pwsh on Windows, so a block on a Windows leg with no shell named is
-# checked here as bash and run there as pwsh: the gate's verdict then
-# describes a shell that never executes it. `shell_problems` below holds
-# every `run:` block to an explicit `shell: bash` (on the step, or as the
-# job/workflow `defaults.run.shell`) wherever the workflow names a Windows
-# runner, so the checked shell and the executed shell cannot drift apart.
-# Set as a directive rather than as a flag so the file handed to shellcheck
-# carries it too.
+# The shell every `run:` step is checked as. A step with no `shell:` runs
+# under the runner default (bash on Linux, pwsh on Windows), so on a Windows
+# leg it would be checked as bash but run as pwsh. `shell_problems` requires
+# an explicit `shell: bash` (step, or job/workflow `defaults.run.shell`)
+# wherever a workflow names a Windows runner, so checked and executed shells
+# cannot drift. A directive, not a flag, so the script handed to shellcheck
+# carries it.
 BASH_DIRECTIVE = "# shellcheck shell=bash"
-# Names the runner and the step's own `env:` put in the environment before
-# the script runs, declared so check-unassigned-uppercase (enabled here as
-# in the Makefile's scripts/*.sh gate) can tell an environment-provided
-# name from a typo. `export` declares without assigning a value worth
-# reading: the concatenated script is parsed, never executed. A name the
-# runner adds later belongs here too, or its first use fails the gate.
+# Names the runner and the step's `env:` provide, declared so
+# check-unassigned-uppercase (enabled as in the Makefile's scripts/*.sh gate)
+# tells them from typos. `export` declares without a value; the script is
+# parsed, never executed. A name the runner adds later belongs here too, or
+# its first use fails the gate.
 RUNNER_ENV = (
     "export GITHUB_ENV GITHUB_OUTPUT GITHUB_PATH GITHUB_WORKSPACE"
     " RUNNER_TEMP ZIG_VERSION MATRIX_OS TAG"
@@ -72,8 +66,8 @@ WINDOWS_RUNNER_RE = re.compile(r"windows", re.IGNORECASE)
 SHELL_RE = re.compile(r"^[ \t]*(?:-[ \t]+)?shell:[ \t]*(?P<shell>\S.*?)[ \t]*$")
 # `runs-on:` as a mapping key, including the matrix list a job runs on.
 RUNS_ON_RE = re.compile(r"^[ \t]*(?:-[ \t]+)?runs-on:[ \t]*(?P<runner>\S.*?)[ \t]*$")
-# A finding as shellcheck reports it against the concatenated script, which
-# carries no file name of its own: it is stdin, which it names as `-`.
+# A shellcheck finding against the concatenated script, read from stdin and
+# named `-`.
 FINDING_RE = re.compile(
     r"^(?:<stdin>|-):(?P<line>\d+):(?P<column>\d+): (?P<level>\S+): (?P<text>.*)$"
 )
@@ -84,7 +78,7 @@ PROG = "check_workflow_shell.py"
 class Block(NamedTuple):
     """One `run:` step, and where in the concatenated script it starts."""
 
-    # The workflow and the step name, which the finding is reported under.
+    # Workflow and step name the finding is reported under.
     label: str
     # 1-based line in the script handed to shellcheck where the body starts.
     start: int
@@ -93,9 +87,9 @@ class Block(NamedTuple):
 def workflow_files() -> list[Path]:
     """Every YAML file under .github, workflows and dependabot alike.
 
-    dependabot.yml is linted by yamllint for the same reason the workflows are,
-    and it grows `run:` blocks of its own as an ecosystem is added; a file that
-    is only checked when a step is added by hand is a file that will not be.
+    dependabot.yml is yamllinted like the workflows and may gain `run:`
+    blocks as ecosystems are added; checking it only when someone remembers
+    means never.
     """
     found = sorted(
         path
@@ -112,10 +106,8 @@ def workflow_files() -> list[Path]:
 def parse(path: Path) -> tuple[str, list[Block]]:
     """Split one workflow into the script shellcheck reads and where each step is.
 
-    The parser reads the two shapes a `run:` key takes and nothing else, so a
-    workflow that used a YAML anchor to build its shell, or an expression for
-    the body, is reported rather than passed over: a step the gate cannot read
-    is a step nothing checks.
+    Only the two `run:` shapes are read; a YAML anchor or expression body is
+    reported, not passed over, since an unreadable step is unchecked.
     """
     lines = path.read_text(encoding="utf-8").splitlines()
     parts: list[str] = [BASH_DIRECTIVE, RUNNER_ENV]
@@ -134,9 +126,8 @@ def parse(path: Path) -> tuple[str, list[Block]]:
         scalar = run.group("scalar")
         indent = len(run.group("indent"))
         if not scalar:
-            # `- run:` with nothing after it: either a block scalar whose
-            # indicator sits on the next line, or a key with no value at all.
-            # Neither is a shell this gate can read.
+            # Bare `- run:`: an indicator on the next line or no value;
+            # neither is readable here.
             message = f"{path.relative_to(ROOT)}:{index + 1}: 'run:' with no shell on the same line"
             raise ValueError(message)
         if scalar in BLOCK_SCALARS:
@@ -153,9 +144,8 @@ def parse(path: Path) -> tuple[str, list[Block]]:
             )
             raise ValueError(message)
         where = f"{path.relative_to(ROOT)}: {name or 'unnamed step'}"
-        # A blank line between the blocks keeps a finding's line count readable
-        # in shellcheck's own output, and the directive is line 1 of the script
-        # whether there is one block or twenty.
+        # Blank lines between blocks keep shellcheck's line numbers readable;
+        # the directive stays line 1.
         if len(parts) > 1:
             parts.append("")
         parts.append(f"# {where}")
@@ -167,10 +157,10 @@ def parse(path: Path) -> tuple[str, list[Block]]:
 def _windows_runners(lines: list[str]) -> bool:
     """True when a `runs-on:` value or a matrix `os:` list names Windows.
 
-    The word appears in comments and step text of workflows that never run
-    there, so the search is over runner values only: a `runs-on:` line, or
-    an `os:` matrix entry (`os: [ubuntu-24.04, windows-2025]` or a `- entry`
-    under it), which is what `runs-on: ${{ matrix.os }}` runs on.
+    The word appears in comments and step text of non-Windows workflows, so
+    only runner values are searched: a `runs-on:` line, or an `os:` matrix
+    entry (`os: [ubuntu-24.04, windows-2025]` or a `- entry` under it), which
+    `runs-on: ${{ matrix.os }}` runs on.
     """
     os_re = re.compile(r"^[ \t]*(?:-[ \t]+)?os:[ \t]*(?P<vals>.*)$")
     in_os_matrix = False
@@ -200,9 +190,8 @@ def _windows_runners(lines: list[str]) -> bool:
 def _has_bash_default(lines: list[str]) -> bool:
     """True when a `defaults:` block names `shell: bash`.
 
-    A defaults.run.shell covers steps naming no shell. Match the key under
-    a `defaults:` block rather than any shell: line, so a single step's
-    shell cannot masquerade as the job-wide default.
+    defaults.run.shell covers steps naming no shell. Only a key under
+    `defaults:` counts, so one step's shell cannot pass as the default.
     """
     in_defaults = False
     for line in lines:
@@ -218,9 +207,8 @@ def _has_bash_default(lines: list[str]) -> bool:
     return False
 
 
-# `if: matrix.os == '<name>'` on either side of the comparison. A name that
-# is not a Windows runner cannot run on the Windows leg; any other condition
-# is not read as proof the default cannot reach the step.
+# `if: matrix.os == '<name>'`, either side. A non-Windows name keeps the step
+# off the Windows leg; no other condition counts as proof.
 _OS_EQ_RE = re.compile(
     r"(?:matrix\.os\s*==\s*['\"][^'\"]*['\"]"
     r"|['\"][^'\"]*['\"]\s*==\s*matrix\.os)"
@@ -240,9 +228,9 @@ def _run_problem(
 ) -> tuple[str | None, int | None]:
     """Judge one `run:` line.
 
-    Returns the problem it raises now, and the pending line a following
-    `shell:` can still answer. A non-bash shell named before the block is
-    reported at once; no shell yet defers to close.
+    Returns the problem raised now and the pending line a later `shell:`
+    can answer. A non-bash shell named before the block is reported at once;
+    no shell yet defers to close.
     """
     label = step_name or "unnamed step"
     if step_shell is not None and step_shell != "bash":
@@ -310,23 +298,20 @@ class _Step:
 def shell_problems(path: Path, lines: list[str]) -> list[str]:
     """Report run blocks a Windows leg executes under pwsh, not bash.
 
-    A step opts out of the runner default with its own `shell:`; a job or the
-    workflow can set `defaults.run.shell` for every step. Either counts only
-    when it names bash. A workflow with no Windows runner has no problem:
-    its default is bash already, the shell checked. A step gated with
-    `if: matrix.os == '<non-windows>'` never runs on the Windows leg and is
-    exempt; any other step in a Windows-matrix workflow is one the default
-    can reach, whatever its condition.
+    A step's own `shell:` or a job/workflow `defaults.run.shell` counts only
+    when it names bash. Workflows without a Windows runner already default
+    to bash. A step gated `if: matrix.os == '<non-windows>'` is exempt; any
+    other step in a Windows-matrix workflow can hit the default.
 
-    A `shell:` after its step's `run:` still belongs to that step, so a step
-    is reported only when the next step (or the file) closes without one.
+    A `shell:` after `run:` still belongs to its step, so a step is reported
+    only when the next step (or EOF) closes it without one.
     """
     if not _windows_runners(lines):
         return []
     bash_default = _has_bash_default(lines)
     problems: list[str] = []
-    # A step is a list item: `- name:` (or any `- ` item) opens it and the
-    # next item closes it. Its shell may sit before or after the run block.
+    # A step is a list item (`- name:` or any `- `), closed by the next
+    # item. Its shell may sit before or after the run block.
     step = _Step()
 
     def close() -> None:
@@ -351,9 +336,9 @@ def shell_problems(path: Path, lines: list[str]) -> list[str]:
 def read_block(lines: list[str], start: int, indent: int) -> tuple[list[str], int]:
     """Read a block scalar's lines, stripped of the indent that introduces it.
 
-    The first non-blank line sets the block's own indentation, and every line
-    indented at least as far belongs to it. A line indented no further ends the
-    block, which is the case the sibling `name:` key is in.
+    The first non-blank line sets the block's indentation; lines indented at
+    least as far belong to it. A line at or left of the key's indent (e.g. a
+    sibling `name:`) ends it.
     """
     body: list[str] = []
     base: int | None = None
@@ -377,8 +362,8 @@ def read_block(lines: list[str], start: int, indent: int) -> tuple[list[str], in
 def shellcheck_enable() -> str:
     """The optional checks, read from the Makefile's SHELLCHECK_ENABLE.
 
-    `make lint` and this gate must enable the same set, so the list is
-    declared once in the Makefile and read back here rather than repeated.
+    `make lint` and this gate must enable the same set, declared once in the
+    Makefile.
     """
     m = re.search(
         r"^SHELLCHECK_ENABLE := (\S+)$",
@@ -394,13 +379,12 @@ def shellcheck_enable() -> str:
 def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
     """Run shellcheck over one workflow's concatenated script.
 
-    Returns the findings, each rewritten to name the step it came from: the
-    script handed to shellcheck is a temporary concatenation, so the line
-    number alone points at nothing a reader can open.
+    Each finding is rewritten to name its step: the script is a temporary
+    concatenation, so its line number alone points at nothing openable.
     """
-    # S603: a fixed argv list with no shell, running the shellcheck resolved
-    # below. The only thing reaching stdin is the script built from the
-    # workflows in this repository; nothing untrusted reaches argv.
+    # S603: fixed argv, no shell, the shellcheck resolved below. stdin gets
+    # only the script built from this repository's workflows; nothing
+    # untrusted reaches argv.
     proc = subprocess.run(  # noqa: S603
         [
             str(shellcheck),
@@ -432,8 +416,8 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
             f"{step}: {found.group('text')} (script line {line_no}, column {found.group('column')})"
         )
     if proc.returncode not in (0, 1) and not findings:
-        # shellcheck exits above 1 on a failure of its own: a bad option, a
-        # missing file. The report says so, and no finding list would.
+        # Exit > 1 is shellcheck's own failure (bad option, missing file);
+        # report it, since no finding would.
         findings.append(proc.stderr.strip() or f"shellcheck exited {proc.returncode}")
     return findings
 
@@ -445,8 +429,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         prog=PROG,
         allow_abbrev=False,
-        # The docstring is laid out as prose and a short list of what cannot be
-        # read; the default formatter reflows the list into the prose.
+        # Keep the docstring's list of unreadable shapes; the default
+        # formatter reflows it into the prose.
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=__doc__,
         epilog="Exit status: 0 every run block is clean, 1 one is not, 2 bad invocation.",
@@ -466,9 +450,8 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
-    # The findings depend on the analyzer version, so assert the Makefile
-    # pin here too: run standalone, any shellcheck on PATH would otherwise
-    # be the gate `make check-host-tools` refuses.
+    # Findings depend on the analyzer version: assert the Makefile pin so a
+    # standalone run cannot use a shellcheck `make check-host-tools` refuses.
     want_sc = re.search(
         r"^SHELLCHECK_VERSION := (\S+)$",
         (ROOT / "Makefile").read_text(encoding="utf-8"),

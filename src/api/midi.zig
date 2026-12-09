@@ -46,12 +46,10 @@ pub fn AIL_init_sequence(seq_opt: ?*Sequence, data: *anyopaque, sequence_num: i3
     // The third parameter is the sequence/track index (0-based), NOT the data size.
     const raw: [*]const u8 = @ptrCast(@alignCast(data));
     const midi_len = openmiles.detectMidiSize(raw);
-    // The detector returns the streaming sentinel when it cannot establish a
-    // real length: an image that is neither FORM nor MThd, or an MThd whose
-    // declared track extents exceed the sentinel budget. The sentinel is a
-    // "length unknown" marker, not a length, and slicing the caller's bare
-    // pointer with it reads far past the game's allocation. Refuse instead, as
-    // MSS does for data it cannot identify as MIDI.
+    // The detector returns the streaming sentinel ("length unknown", not a
+    // length) for an image that is neither FORM nor MThd, or an MThd whose
+    // track extents exceed the sentinel budget; slicing with it reads far past
+    // the game's allocation. Refuse, as MSS does for unidentifiable MIDI.
     if (midi_len == 0 or midi_len == openmiles.streaming_sentinel_size) {
         log("AIL_init_sequence: no usable MIDI length (detected {d})\n", .{midi_len});
         openmiles.setLastError("Unrecognized MIDI data");
@@ -111,9 +109,8 @@ pub fn AIL_set_sequence_ms_position(seq_opt: ?*Sequence, ms: i32) callconv(.wina
 }
 pub fn AIL_sequence_loop_count(seq_opt: ?*Sequence) callconv(.winapi) i32 {
     const seq = seq_opt orelse return 0;
-    // The SDK field decrements during playback (remaining plays), exactly as
-    // the sample/stream/3D getters read it; loop_count is the original set
-    // alongside, and reading it froze the answer at the value first set.
+    // The SDK field decrements during playback (remaining plays), as the
+    // sample/stream/3D getters read it; loop_count holds the value first set.
     return seq.loops_remaining;
 }
 pub fn AIL_sequence_volume(seq_opt: ?*Sequence) callconv(.winapi) i32 {
@@ -185,8 +182,8 @@ pub fn AIL_midiOutOpen(driver: *anyopaque, hmidiout: **anyopaque, device_id: i32
     return 0;
 }
 pub fn AIL_MIDI_handle_release(driver: *anyopaque) callconv(.winapi) i32 {
-    // SDK returns S32. We hold no exclusive OS MIDI handle, so releasing it
-    // always "succeeds" (1) — consistent with AIL_MIDI_handle_reacquire.
+    // SDK returns S32. We hold no exclusive OS MIDI handle, so release always
+    // "succeeds" (1), like AIL_MIDI_handle_reacquire.
     _ = driver;
     return 1;
 }
@@ -195,23 +192,21 @@ pub fn AIL_MIDI_handle_reacquire(driver: *anyopaque) callconv(.winapi) i32 {
     return 1;
 }
 // S32 AIL_MIDI_to_XMI(void const* MIDI, U32 MIDI_size, void** XMIDI, U32* XMIDI_size, S32 flags)
-// XMIDI is void** — the function ALLOCATES the output and returns its pointer
-// through *XMIDI (the caller frees it via AIL_mem_free_lock). We previously
-// treated it as a pre-allocated void* buffer and memcpy'd into it, which
-// overran the caller's 4-byte pointer variable.
+// XMIDI is void**: the function ALLOCATES the output and returns it through
+// *XMIDI (caller frees via AIL_mem_free_lock). It is not a pre-allocated
+// buffer; memcpy into it would overrun the caller's 4-byte pointer variable.
 pub fn AIL_MIDI_to_XMI(midi: *anyopaque, midi_size: u32, xmidi: ?*?*anyopaque, xmidi_size: ?*u32, flags: u32) callconv(.winapi) i32 {
     _ = flags;
-    // The engine reads SMF and XMIDI natively, so "convert" = copy verbatim into
-    // a freshly-allocated buffer whose pointer is returned via *xmidi.
+    // The engine reads SMF and XMIDI natively: "convert" copies verbatim into
+    // a new buffer returned via *xmidi.
     if (xmidi_size) |p| p.* = midi_size;
     const xp = xmidi orelse return if (midi_size != 0) 1 else 0; // null output = size query
     if (midi_size == 0) {
         xp.* = null;
         return 0;
     }
-    // Refuse past the bound every file load carries before allocating and
-    // copying midi_size bytes from the caller's pointer: a lying length
-    // would otherwise malloc (and memcpy) up to 4 GiB past a shorter image.
+    // Refuse past the file-load bound before allocating and copying: a lying
+    // length would malloc (and memcpy) up to 4 GiB past a shorter image.
     if (@as(u64, midi_size) > openmiles.max_file_load_bytes) {
         xp.* = null;
         return 0;
@@ -235,12 +230,10 @@ pub fn AIL_list_MIDI(midi: ?*const anyopaque, midi_size: u32, lst: ?*?*anyopaque
     if (lst_size) |p| p.* = 0;
     const mp = midi orelse return 0;
     const raw: [*]const u8 = @ptrCast(mp);
-    // The MThd reads below span bytes 0..14, so a 12- or 13-byte image would
-    // read past the caller's buffer.
+    // The MThd reads span bytes 0..14; a 12- or 13-byte image would overread.
     if (midi_size < 14) return 0;
-    // Same lying-length refusal as AIL_MIDI_to_XMI: past the bound the slice
-    // below reaches past the caller's allocation even though only its header
-    // bytes are read.
+    // Same lying-length refusal as AIL_MIDI_to_XMI: the slice would reach past
+    // the caller's allocation even though only header bytes are read.
     if (@as(u64, midi_size) > openmiles.max_file_load_bytes) return 0;
     const data = raw[0..@as(usize, midi_size)];
 
@@ -264,8 +257,7 @@ pub fn AIL_list_MIDI(midi: ?*const anyopaque, midi_size: u32, lst: ?*?*anyopaque
     }
     defer openmiles.global_allocator.free(text);
 
-    // C-allocated only when there is an out-pointer to receive the listing: a
-    // copy made for a caller that passed none could be freed by no one.
+    // C-allocate only with an out-pointer: otherwise nobody could free it.
     if (lst) |pp| {
         const p = std.c.malloc(text.len + 1) orelse {
             openmiles.setLastError("AIL_list_MIDI: cannot allocate the listing");
@@ -290,31 +282,28 @@ pub fn AIL_controller_value(seq_opt: ?*Sequence, channel: i32, controller: i32) 
     const sf = seq.driver.claimSoundfont() orelse return 0;
     defer seq.driver.releaseSoundfontClaim();
     const tsf_mod = openmiles.tsf;
-    // TinySoundFont indexes the channel array with no lower bound of its own, so
-    // a caller passing a negative channel would read in front of it.
+    // TinySoundFont has no lower bound on the channel index: a negative
+    // channel would read in front of the array.
     if (channel < 0) return 0;
     switch (controller) {
         0 => return tsf_mod.tsf_channel_get_preset_bank(sf, channel),
         7, 11 => {
-            // tsf stores the channel gain through gainToDecibels/decibelsToGain
-            // of the CC path's ((volume/16383) * (expression/16383))^3 law, so
-            // the gain this getter returns is a cube of the 0..1 CC value, not
-            // the value itself (CC 7 = 64 reads back as a 0.13 gain). Cube-root
-            // it before rescaling, or a set-then-read of the same controller
-            // reports 16 for 64. Rounding after the rescale matches
-            // unitToMidi127: 0.5 -> 64, not the truncated 63.
+            // tsf stores channel gain via gainToDecibels/decibelsToGain of the
+            // CC law ((volume/16383) * (expression/16383))^3, so the getter
+            // returns the cube of the 0..1 CC value (CC 7 = 64 reads 0.13).
+            // Cube-root before rescaling, or set-then-read reports 16 for 64.
+            // Rounding after the rescale matches unitToMidi127: 0.5 -> 64,
+            // not the truncated 63.
             const v = tsf_mod.tsf_channel_get_volume(sf, channel);
             const linear: f32 = if (std.math.isFinite(v) and v > 0) std.math.pow(f32, v, 1.0 / 3.0) else if (v > 0) @as(f32, 1.0) else @as(f32, 0.0);
             return openmiles.unitToMidi127(openmiles.clampUnitOr(linear, 0.0));
         },
         10 => {
             // tsf_channel_get_pan subtracts another 0.5 from the stored offset
-            // (which is itself pan - 0.5), so pan - 1.0 comes back. That makes
-            // a 0..1 float of (value / 127) recoverable; scaling by 64 instead
-            // halved every answer, and no pan above 64 was reachable. Round to
-            // nearest like unitToMidi127 rather than truncating: centre pan
-            // (0.50003 from CC 64's 8192/16383) lands at 63.5 and read back 63
-            // before, one step below the 64 it was set with.
+            // (itself pan - 0.5), returning pan - 1.0: a recoverable 0..1
+            // float of (value / 127), not one to scale by 64 (which halves it).
+            // Round to nearest like unitToMidi127: centre pan (0.50003 from
+            // CC 64's 8192/16383) lands at 63.5 and must read back 64, not 63.
             const p = tsf_mod.tsf_channel_get_pan(sf, channel);
             const unit = if (std.math.isFinite(p)) @min(1.0, @max(0.0, p + 1.0)) else 0.0;
             return openmiles.unitToMidi127(unit);
@@ -324,23 +313,20 @@ pub fn AIL_controller_value(seq_opt: ?*Sequence, channel: i32, controller: i32) 
 }
 // AIL_send_channel_voice_message(HMDIDRIVER mdi, HSEQUENCE S, S32 status, S32 data_1, S32 data_2)
 pub fn AIL_send_channel_voice_message(mdi_opt: ?*MidiDriver, seq_opt: ?*Sequence, status: i32, d1: i32, d2: i32) callconv(.winapi) void {
-    // Prefer the sequence's soundfont; fall back to the driver's when no sequence.
-    // Claimed, not just read: a swap on another thread closes the bank it
-    // displaces, and the tsf calls below dereference whatever the read returned.
+    // Prefer the sequence's soundfont, else the driver's. Claimed, not just
+    // read: a swap on another thread closes the displaced bank the tsf calls
+    // below dereference.
     const driver = if (seq_opt) |seq| seq.driver else if (mdi_opt) |mdi| mdi else return;
     const sf = driver.claimSoundfont() orelse return;
     defer driver.releaseSoundfontClaim();
     const tsf_mod = openmiles.tsf;
     const msg_type = status & 0xF0;
     const channel = status & 0x0F;
-    // A channel voice message carries two 7-bit data bytes, but the SDK takes
-    // them as S32 and the caller supplies them unchecked. Every handler below
-    // scales or indexes the raw value, so an unmasked d2 = 256 would reach tsf
-    // as note-on velocity 2.0 (a gain above unity), and a 14-bit pitch bend
-    // assembled as (b2 << 7) | b1 would overflow its own field for any d2
-    // above 0x3F, which tsf then stores as a bend past full deflection. Mask
-    // both to the byte the format defines, so the value a handler sees is
-    // always one the soundfont can hold.
+    // Data bytes are 7-bit but the SDK takes them as unchecked S32, and every
+    // handler scales or indexes the raw value: unmasked d2 = 256 reaches tsf
+    // as note-on velocity 2.0 (gain above unity), and a pitch bend
+    // (b2 << 7) | b1 with d2 above 0x3F overflows its 14-bit field into a bend
+    // past full deflection. Mask both to the format's byte width.
     const b1: i32 = d1 & 0x7F;
     const b2: i32 = d2 & 0x7F;
     switch (msg_type) {
@@ -357,10 +343,9 @@ pub fn AIL_send_channel_voice_message(mdi_opt: ?*MidiDriver, seq_opt: ?*Sequence
             _ = tsf_mod.tsf_channel_set_presetnumber(sf, channel, b1, if (channel == 9) 1 else 0);
         },
         0xE0 => {
-            // 14 bits: data byte 1 is the low 7, data byte 2 the high 7, so the
-            // pair spans 0..16383 with 8192 as centre. That is the value tsf
-            // divides by 16383 (deps/tsf.h), and the value the XMIDI path
-            // forwards from tml, so the same number reaches the soundfont here.
+            // 14 bits: data byte 1 low 7, byte 2 high 7; 0..16383, centre 8192.
+            // tsf divides it by 16383 (deps/tsf.h), and the XMIDI path forwards
+            // the same value from tml.
             const bend = (b2 << 7) | b1;
             _ = tsf_mod.tsf_channel_set_pitchwheel(sf, channel, bend);
         },
@@ -377,11 +362,10 @@ pub fn AIL_send_sysex_message(mdi_opt: ?*MidiDriver, data: *anyopaque) callconv(
     if (bytes[0] != 0xF0) return;
     var body_len: usize = 0;
     var i: usize = 1;
-    // The SDK passes no length, so the scan needs both of its stop bytes. A
-    // caller that hands over a short buffer without a terminator would
-    // otherwise be read 511 bytes past its end; a NUL is the conventional
-    // SysEx end-of-message marker and appears nowhere in a reset header, so
-    // stopping on one only discards messages this function ignores anyway.
+    // The SDK passes no length, so the scan stops on either byte: an
+    // unterminated short buffer would otherwise be read 511 bytes past its
+    // end. NUL is the conventional SysEx end marker and absent from every
+    // reset header, so stopping on it only drops messages ignored anyway.
     while (i < 512) : (i += 1) {
         if (bytes[i] == 0xF7 or bytes[i] == 0) break;
         body_len = i;
@@ -397,10 +381,9 @@ pub fn AIL_send_sysex_message(mdi_opt: ?*MidiDriver, data: *anyopaque) callconv(
         body[3] == 0x00 and body[4] == 0x00 and body[5] == 0x7E;
     if (is_gm or is_gs or is_xg) {
         log("AIL_send_sysex_message: recognized GM/GS/XG reset — resetting all channels\n", .{});
-        // A reset is four controllers per channel, and a rejected one leaves
-        // that channel half reset: voices still sounding, the old volume and
-        // pan in place. Nothing downstream of the SysEx would show it, so a
-        // rejected control names the channel and the controller.
+        // A reset is four controllers per channel; a rejected one leaves the
+        // channel half reset (voices sounding, old volume and pan) with no
+        // downstream sign, so name the channel and controller.
         var ch: i32 = 0;
         while (ch < 16) : (ch += 1) {
             resetControl(sf, ch, 123, 0);
@@ -411,10 +394,9 @@ pub fn AIL_send_sysex_message(mdi_opt: ?*MidiDriver, data: *anyopaque) callconv(
     }
 }
 
-/// One controller of a GM/GS/XG channel reset. tsf answers 0 when it could not
-/// apply the write (a channel it had to allocate for and could not), and the
-/// caller gets no other signal that the channel did not come back to its
-/// default state, so name the channel and the controller.
+/// One controller of a GM/GS/XG channel reset. tsf returns 0 when it cannot
+/// apply the write (failed channel allocation), the only signal the channel
+/// missed its default state, so name the channel and controller.
 fn resetControl(sf: *openmiles.tsf.tsf, channel: i32, controller: i32, value: i32) void {
     if (openmiles.tsf.tsf_channel_midi_control(sf, channel, controller, value) == 0) {
         log("AIL_send_sysex_message: controller {d} on channel {d} was not applied; that channel is only partly reset\n", .{ controller, channel });
@@ -435,7 +417,7 @@ pub fn AIL_register_beat_callback(seq_opt: ?*Sequence, callback: ?*anyopaque) ca
     seq.beat_callback.store(if (callback) |cb| @intFromPtr(cb) else 0, .release);
     return prev;
 }
-// AIL_register_event_callback(HMDIDRIVER mdi, AILEVENTCB cb) — driver-level.
+// AIL_register_event_callback(HMDIDRIVER mdi, AILEVENTCB cb): driver-level.
 pub fn AIL_register_event_callback(mdi_opt: ?*MidiDriver, callback: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     const mdi = mdi_opt orelse return null;
     const prev: ?*anyopaque = @ptrFromInt(mdi.event_callback.load(.acquire));
@@ -454,7 +436,7 @@ pub fn AIL_register_trigger_callback(seq_opt: ?*Sequence, callback: ?*anyopaque)
     seq.trigger_callback.store(if (callback) |cb| @intFromPtr(cb) else 0, .release);
     return prev;
 }
-// AIL_register_timbre_callback(HMDIDRIVER mdi, AILTIMBRECB cb) — driver-level.
+// AIL_register_timbre_callback(HMDIDRIVER mdi, AILTIMBRECB cb): driver-level.
 pub fn AIL_register_timbre_callback(mdi_opt: ?*MidiDriver, callback: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     const mdi = mdi_opt orelse return null;
     const prev: ?*anyopaque = @ptrFromInt(mdi.timbre_callback.load(.acquire));
@@ -467,10 +449,9 @@ pub fn AIL_branch_index(seq_opt: ?*Sequence, marker: u32) callconv(.winapi) void
     seq.branchIndex(marker);
 }
 /// AIL_register_ICA_array(ICA_array* arr): the SDK's "initial controller
-/// array" is a fixed 16 x 128 byte grid (AIL_channel_info.c). The call carries
-/// no length, so the grid size is the contract: a caller passing anything
-/// smaller is already out of contract, and the walk below reads exactly the
-/// documented 2048 bytes.
+/// array" is a fixed 16 x 128 byte grid (AIL_channel_info.c). The call has no
+/// length, so the grid size is the contract: the walk reads exactly 2048
+/// bytes, and a smaller buffer is out of contract.
 pub fn AIL_register_ICA_array(seq_opt: ?*Sequence, arr: *anyopaque) callconv(.winapi) void {
     const seq = seq_opt orelse return;
     const sf = seq.driver.claimSoundfont() orelse return;
@@ -488,7 +469,7 @@ pub fn AIL_register_ICA_array(seq_opt: ?*Sequence, arr: *anyopaque) callconv(.wi
     }
 }
 // SDK: AIL_create_wave_synthesizer(HDIGDRIVER dig, HMDIDRIVER mdi,
-// void const* wave_lib, S32 polyphony) -- param 2 is the MIDI driver (not a
+// void const* wave_lib, S32 polyphony): param 2 is the MIDI driver (not a
 // sequence) and param 4 is the polyphony count.
 pub fn AIL_create_wave_synthesizer(dig_opt: ?*DigitalDriver, mdi: ?*MidiDriver, dls: ?*anyopaque, polyphony: i32) callconv(.winapi) ?*MidiDriver {
     const dig = dig_opt orelse return null;
@@ -501,19 +482,17 @@ pub fn AIL_create_wave_synthesizer(dig_opt: ?*DigitalDriver, mdi: ?*MidiDriver, 
         return null;
     };
     if (dls) |bank| {
-        // Borrow the soundfont: do not free it when this wave synthesizer is
-        // destroyed, since the original MidiDriver that loaded it still owns it.
+        // Borrowed: the MidiDriver that loaded the soundfont owns it, so
+        // destroying this wave synthesizer must not free it.
         driver.swapSoundfont(@ptrCast(@alignCast(bank)), false);
     }
     return driver;
 }
 pub fn AIL_destroy_wave_synthesizer(synth: *MidiDriver) callconv(.winapi) void {
-    // The shared close, as AIL_DLS_close uses: the sequences allocated on this
-    // device are stopped before the driver they read through goes away. A bare
-    // deinit left each of them with an initialized ma_sound and a data source
-    // reading through a freed driver. The handles are not freed here; the
-    // driver close marks them orphaned and keeps their table entries, so the
-    // game's own AIL_release_sequence_handle still owns them (see
-    // root.destroyMidiDriver).
+    // The shared close, as in AIL_DLS_close: sequences on this device stop
+    // before their driver goes away (a bare deinit leaves an initialized
+    // ma_sound reading through a freed driver). Handles are not freed: the
+    // close marks them orphaned and keeps their table entries for the game's
+    // AIL_release_sequence_handle (see root.destroyMidiDriver).
     openmiles.closeMidiDriver(synth);
 }

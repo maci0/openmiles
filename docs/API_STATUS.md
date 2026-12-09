@@ -1,48 +1,43 @@
 # OpenMiles API Implementation Status
 
-This document tracks the behavioural implementation status of the Miles Sound
-System (MSS) API across versions v3–v9.
+Behavioural implementation status of the Miles Sound System (MSS) API, v3-v9.
 
 **Export-ABI parity is complete for the swept versions:** the swept
-`-Dmss-version` builds (v3, v4, v5, v6.1, v6.5, v7, v8, v9) reproduce
-their reference `mss32.dll`'s decorated export table with zero missing exports
-(`scripts/check_all_versions.sh`); `6`, `6.0`, and `6.6` are unswept (no
-committed reference DLL) and are checked against the export table by
-`scripts/check_header.py`. Every exported function is reached by the Zig unit
-and fuzz suites. (The four Windows C
-harnesses in `tests/` load the built DLL through `GetProcAddress` and are the
-outer layer, but nothing runs them in CI — only `native_rib_test` runs
-there, via `make harnesses`; see `CONTRIBUTING.md`.) The status
-below describes *behaviour* — whether a function does real work, has known
-limitations, or is a compatibility stub.
+`-Dmss-version` builds (v3, v4, v5, v6.1, v6.5, v7, v8, v9) reproduce their
+reference `mss32.dll`'s decorated export table with zero missing exports
+(`scripts/check_all_versions.sh`); `6`, `6.0` and `6.6` are unswept (no
+committed reference DLL) and `scripts/check_header.py` checks them against the
+export table. The Zig unit and fuzz suites reach every exported function. The
+four Windows C harnesses in `tests/` load the built DLL through
+`GetProcAddress` as the outer layer, but CI runs none of them; only
+`native_rib_test` runs there, via `make harnesses` (see `CONTRIBUTING.md`).
+The status below describes *behaviour*: whether a function does real work, has
+known limitations, or is a compatibility stub.
 
 **A listed function is not necessarily callable.** 36 names are never
-exported: 32 appear in no Miles export table and 4 are later-5.0
-exports that 5.0b, the v5 reference, lacks (see `docs/EXPORT_PARITY.md`).
-`never_export` in `src/main.zig` suppresses them from every emitted export table (`AIL_open_midi_driver`, `AIL_close_midi_driver`,
+exported: 32 appear in no Miles export table and 4 are later-5.0 exports that
+5.0b, the v5 reference, lacks (see `docs/EXPORT_PARITY.md`). `never_export` in
+`src/main.zig`, the complete and authoritative list, suppresses them from every
+emitted export table (`AIL_open_midi_driver`, `AIL_close_midi_driver`,
 `AIL_pause_sample`, `AIL_pause_sequence`, `AIL_set_timer_user_data`,
-`AIL_set_sample_filter`, `AIL_set_filter_attribute`, `AIL_3D_sample_ms_position`,
-`AIL_set_3D_sample_ms_position`, `AIL_set_mem_callbacks`,
-`AIL_open_ASI_provider`, `AIL_close_ASI_provider`,
+`AIL_set_sample_filter`, `AIL_set_filter_attribute`,
+`AIL_3D_sample_ms_position`, `AIL_set_3D_sample_ms_position`,
+`AIL_set_mem_callbacks`, `AIL_open_ASI_provider`, `AIL_close_ASI_provider`,
 `AIL_ASI_provider_attribute`, `AIL_quick_stop`, `AIL_DLS_unload_file`, and 21
-more; the list in `src/main.zig` is the authoritative one). They are
-implemented and reachable from the Zig tests, which link the module directly,
-but the DLL does not export them, and a call from your own code will not link.
-A C
-harness that resolves one by name through `GetProcAddress` does not find it
-either; `tests/rib_test.c` still names one of these
-(`AIL_ASI_provider_attribute`), and `tests/full_suite.c` names
-`AIL_set_timer_user_data`, but they load them with `LOAD_FUNC_OPT` from
-`tests/test_utils.h` and skip what needs them when the symbol is missing, so
-they still run against a current DLL. The MIDI harnesses resolve the exported
-XMIDI-spelled pair (`AIL_open_XMIDI_driver` / `AIL_close_XMIDI_driver`)
-instead. `src/mss.h` does not
-declare the never_export names; `make check-header` enforces that.
-`never_export` in `src/main.zig` is the complete list; the tables here cover
+more). They are implemented and reachable from the Zig tests, which link the
+module directly, but the DLL does not export them: a call from your own code
+will not link, and a C harness resolving one by name through `GetProcAddress`
+does not find it. `tests/rib_test.c` (`AIL_ASI_provider_attribute`) and
+`tests/full_suite.c` (`AIL_set_timer_user_data`) load theirs with
+`LOAD_FUNC_OPT` from `tests/test_utils.h` and skip what needs them when the
+symbol is missing, so they still run against a current DLL. The MIDI harnesses
+resolve the exported XMIDI-spelled pair (`AIL_open_XMIDI_driver` /
+`AIL_close_XMIDI_driver`) instead. `src/mss.h` does not declare the
+never_export names; `make check-header` enforces that. The tables here cover
 behaviour, not linkability.
 
-`src/main.zig` is the authoritative list of what a build actually exports. The
-`ver` / `ver_max` on each entry says which `-Dmss-version` values provide it.
+`src/main.zig` is the authoritative list of what a build exports; each entry's
+`ver` / `ver_max` says which `-Dmss-version` values provide it.
 
 ## Core System
 *(v3 base, with the redist, latency and file-callback entries from v6+)*
@@ -144,7 +139,7 @@ behaviour, not linkability.
 | `AIL_register_SOB_callback` | 🟢 Implemented | |
 | `AIL_sample_buffer_info` | 🟢 Implemented | Returns pos/len of both stream buffers (matches MSS `pos0/len0/pos1/len1` signature) |
 | `AIL_sample_buffer_ready` | 🟢 Implemented | Returns the index (0/1) of a free stream buffer slot, or -1 if both are full (MSS semantics) |
-| `AIL_sample_granularity` | 🟢 Implemented | Source-format frame size (mono-8=1, mono-16/stereo-8=2, stereo-16=4) parsed from the WAV header, or the ADPCM block size when set — matches the SDK `SS_granularity`, stable across reverb/level changes |
+| `AIL_sample_granularity` | 🟢 Implemented | Source-format frame size (mono-8=1, mono-16/stereo-8=2, stereo-16=4) parsed from the WAV header, or the ADPCM block size when set; matches the SDK `SS_granularity`, stable across reverb/level changes |
 | `AIL_sample_reverb` | 🟢 Implemented | Returns current room_type, level, reflect_time |
 | `AIL_sample_user_data` | 🟢 Implemented | |
 | `AIL_set_sample_adpcm_block_size` | 🟢 Implemented | Stores block size hint on Sample (miniaudio handles actual decoding) |
@@ -154,7 +149,7 @@ behaviour, not linkability.
 | `AIL_set_sample_user_data` | 🟢 Implemented | |
 | `AIL_allocate_sample_handle` | 🟢 Implemented | |
 | `AIL_release_sample_handle` | 🟢 Implemented | |
-| `AIL_init_sample` | 🟢 Implemented | Full SDK reset: volume/pan/loop/3D state plus reverb levels (dry 1.0 / wet 0.0), low-pass (open), per-sample volume levels (1.0), obstruction/occlusion/exclusion (0), and ADPCM block size — matching `wavefile.cpp AIL_init_sample` so a reused handle carries no stale state |
+| `AIL_init_sample` | 🟢 Implemented | Full SDK reset: volume/pan/loop/3D state plus reverb levels (dry 1.0 / wet 0.0), low-pass (open), per-sample volume levels (1.0), obstruction/occlusion/exclusion (0), and ADPCM block size, matching `wavefile.cpp AIL_init_sample`, so a reused handle carries no stale state |
 | `AIL_set_sample_file` | 🟢 Implemented | Memory-based decoding via miniaudio |
 | `AIL_set_named_sample_file` | 🟢 Implemented | Same as `set_sample_file`; ignores file type string |
 | `AIL_set_sample_address` | 🟢 Implemented | Loads from memory via miniaudio decoder |
@@ -423,7 +418,7 @@ behaviour, not linkability.
 | `AIL_redbook_pause` | 🟢 Implemented | Pauses and remembers position |
 | `AIL_redbook_resume` | 🟢 Implemented | Resumes from paused position |
 | `AIL_redbook_status` | 🟢 Implemented | Returns stopped/playing/paused |
-| `AIL_redbook_tracks` | 🟢 Implemented | Returns 0 (no physical disc — games fall back gracefully) |
+| `AIL_redbook_tracks` | 🟢 Implemented | Returns 0 (no physical disc; games fall back gracefully) |
 | `AIL_redbook_track` | 🟢 Implemented | Returns current track |
 | `AIL_redbook_track_info` | 🟢 Implemented | Returns zeros (no disc) |
 | `AIL_redbook_position` | 🟢 Implemented | Disc offset in ms, counted from the `start_ms` `AIL_redbook_play` was given; `AIL_redbook_track` is a track number and stays 0 (the emulated drive has no disc) |
@@ -474,7 +469,7 @@ behaviour, not linkability.
 | Function | Status | Notes |
 |----------|--------|-------|
 | `AIL_create_event` / `AIL_close_event` | 🟢 Implemented | Byte-faithful event-text constructor (`mssevent.cpp` encodings) |
-| `AIL_add_*_event_step` (all step types) | 🟢 Implemented | start_sound, control_sounds, ramp, set_lfo, set_blend, move_var, persist, sound_limit, apply_env, cache/uncache_sounds, enable_limit, exec_event, comment, clear_state — each encodes its fields faithfully |
+| `AIL_add_*_event_step` (all step types) | 🟢 Implemented | start_sound, control_sounds, ramp, set_lfo, set_blend, move_var, persist, sound_limit, apply_env, cache/uncache_sounds, enable_limit, exec_event, comment, clear_state; each encodes its fields faithfully |
 | `AIL_next_event_step` | 🟢 Implemented | Decodes every step type into `EVENT_STEP_INFO` (layout matches the SDK field-for-field); splits cache/purge sound lists into `namelist` |
 | `MilesSetVarI/F` / `MilesGetVarI/F` | 🟢 Implemented | Per-system variable store (default + named systems) |
 | `MilesStartupEventSystem` / `MilesAddEventSystem` / `MilesShutdownEventSystem` | 🟢 Implemented | Event-system lifecycle (linked list of systems) |
@@ -493,9 +488,9 @@ behaviour, not linkability.
 | Async file I/O (`MilesAsync*`) | ⚪ Stub | Startup/shutdown return 1; read/cancel/status return 0, so no file is served asynchronously |
 
 ## Legend
-- 🟢 Implemented — Functional
-- 🟡 Partial — Works but with known limitations
-- ⚪ Stub — Exported for compatibility, no-op or returns default
+- 🟢 Implemented: functional
+- 🟡 Partial: works, with known limitations
+- ⚪ Stub: exported for compatibility, no-op or returns default
 
 ## Test Coverage (2026-04-14)
 Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine 11.6:
@@ -509,19 +504,21 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
 
 ## Toolchain Notes (2026-05-29, Zig 0.16; current toolchain Zig 0.17.1)
 - Ported to Zig 0.16 (the tree is now on Zig 0.17.1; see `build.zig.zon`).
-  `std.DynLib` dropped its Windows backend (the inner-type
-  switch now `@compileError`s on the `else`/Windows branch), which had broken the
-  RIB/ASI addon loader — the mechanism that loads real `.asi`/`.m3d`/`.flt` MSS
-  plugin DLLs into games. Replaced with `src/utils/dynlib.zig`: a Win32
-  `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` loader on Windows, delegating to
-  `std.DynLib` on other targets. Plugin/addon loading is functional again.
-- Windows (`x86-windows` ReleaseFast) and native `libmss32.so` both build clean.
-  The native test suite runs 646 declared unit tests (7 skipped in the default native build on this host; `make check-tests-collected` asserts every declared test ran) plus a multi-seed fuzz harness that
-  invokes every exported function that accepts caller input with adversarial inputs; all pass. On a glibc
-  host, plain `zig build test` is enough: build.zig automatically retargets the
-  native test executables to musl (same architecture, host CPU) to avoid a
+  `std.DynLib` dropped its Windows backend (the inner-type switch now
+  `@compileError`s on the `else`/Windows branch), breaking the RIB/ASI addon
+  loader that loads real `.asi`/`.m3d`/`.flt` MSS plugin DLLs into games.
+  Replaced with `src/utils/dynlib.zig`: a Win32
+  `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` loader on Windows, delegating
+  to `std.DynLib` elsewhere. Plugin/addon loading works again.
+- Windows (`x86-windows` ReleaseFast) and native `libmss32.so` both build
+  clean. The native test suite runs 646 declared unit tests (7 skipped in the
+  default native build on this host; `make check-tests-collected` asserts
+  every declared test ran) plus a multi-seed fuzz harness that calls every
+  exported function taking caller input with adversarial inputs; all pass. On
+  a glibc host plain `zig build test` suffices: build.zig retargets the native
+  test executables to musl (same architecture, host CPU) to avoid a
   host-toolchain linker error (gcc `crt1.o` `.sframe` relocations the Zig
-  self-linker rejects); this affects only native test-exe linking, not the
+  self-linker rejects). This affects only native test-exe linking, not the
   library or any source code.
 
 ## Export-ABI parity (2026-05-31)
@@ -542,49 +539,48 @@ reference `mss32.dll` (decorated stdcall names, via `scripts/check_exports.py`):
 The reference column is the canonical per-version set
 `scripts/check_all_versions.sh` sweeps against. `-Dmss-version=6` and
 `-Dmss-version=6.6` both encode 66, a surface of its own (the 6.5/6.6
-sub-line), and `6.0` encodes 60: none of the three is swept, because no 6.0 or
-6.6 reference DLL is committed. `scripts/check_versions.py` keeps that set and
-the one in `scripts/check_all_versions.sh` in step, and
-`scripts/check_header.py` still checks all three against the export table.
+sub-line), and `6.0` encodes 60; none of the three is swept, because no 6.0 or
+6.6 reference DLL is committed. `scripts/check_versions.py` keeps that set in
+step with `scripts/check_all_versions.sh`, and `scripts/check_header.py` still
+checks all three against the export table.
 
-Per-version arity differences are reproduced exactly (e.g. `AIL_init_sample`
-`@4→@12→@8`, the v5 5-arg `AIL_3D_sample_distances@20`, the v7-only `@16`
-DSP-stage API, `MIX_RIB_MAIN` `@8`/`@20`, and the v8-vs-v9 `Miles*` event-API
-arities) via per-version export aliases. Renames across a version boundary are
-reproduced the same way: 6.0 exports `AIL_input_info@4` and 6.1+ exports
-`AIL_get_input_info@4` for the same shape, and only the first is emitted in a
-v6.0 build.
+Per-version export aliases reproduce arity differences exactly (e.g.
+`AIL_init_sample` `@4→@12→@8`, the v5 5-arg `AIL_3D_sample_distances@20`, the
+v7-only `@16` DSP-stage API, `MIX_RIB_MAIN` `@8`/`@20`, and the v8-vs-v9
+`Miles*` event-API arities), and renames across a version boundary the same
+way: 6.0 exports `AIL_input_info@4` and 6.1+ `AIL_get_input_info@4` for the
+same shape, and a v6.0 build emits only the first.
 
 ## Behavioural fidelity audit (2026-06)
-A systematic pass cross-checking each implementation against the MSS 9.x SDK
-source (`wavefile.cpp`, `m3d.cpp`, `genericdig.cpp`, `mssstrm.cpp`,
-`genericmss.cpp`) corrected a batch of decoration-invisible divergences — bugs
-the export `@N` check cannot see (return values, defaults, state transitions,
-field reads). Each fix landed with a regression test; all 8 swept versions stay
-at 0 MISSING / 0 DECORATION.
+A pass cross-checking each implementation against the MSS 9.x SDK source
+(`wavefile.cpp`, `m3d.cpp`, `genericdig.cpp`, `mssstrm.cpp`, `genericmss.cpp`)
+corrected divergences the export `@N` check cannot see (return values,
+defaults, state transitions, field reads). Each fix landed with a regression
+test; all 8 swept versions stay at 0 MISSING / 0 DECORATION.
 
-- **Verbatim-store getters** — `set_sample_volume_pan`, the 3D
+- **Verbatim-store getters**: `set_sample_volume_pan`, the 3D
   obstruction/occlusion/exclusion, the F32 master volume level, and the sample
-  reverb levels now store their inputs un-clamped so the F32 getters round-trip
+  reverb levels store their inputs un-clamped so the F32 getters round-trip
   out-of-range values (clamping moved to the mix use-site), matching the SDK.
-- **Struct-backed S3D getters** — `AIL_sample_3D_position`/`velocity`/`cone` and
-  `AIL_sample_3D_distances` read the stored MSS-space S3D fields instead of the
-  live miniaudio node, so they round-trip before the voice is initialized and
-  stay stable across reverb/level rebuilds; the Z-handedness flip is confined to
-  the miniaudio write path.
-- **Sample lifecycle** — `start` rewinds to 0; `stop` is a no-op unless playing
-  and stops in place (no rewind); `resume` continues from the stop point; `end`
-  fires EOB/EOS once on the live→DONE transition. Same model for the 3D handles.
-- **Stream status/getters** — `stream_status` uses the SDK stream state mapping
+- **Struct-backed S3D getters**: `AIL_sample_3D_position`/`velocity`/`cone`
+  and `AIL_sample_3D_distances` read the stored MSS-space S3D fields instead
+  of the live miniaudio node, so they round-trip before the voice is
+  initialized and stay stable across reverb/level rebuilds; the Z-handedness
+  flip is confined to the miniaudio write path.
+- **Sample lifecycle**: `start` rewinds to 0; `stop` is a no-op unless playing
+  and stops in place (no rewind); `resume` continues from the stop point;
+  `end` fires EOB/EOS once on the live→DONE transition. Same model for the 3D
+  handles.
+- **Stream status/getters**: `stream_status` uses the SDK stream state mapping
   (paused/idle → SMP_STOPPED) and returns -1 on null; `stream_position`,
   `stream_loop_count`, `service_stream`, `sample_loop_count`, and
   `sample_buffer_available` return the SDK -1/sentinel on null.
-- **Defaults & re-init** — master reverb wet defaults to the neutral 1.0;
-  `set_room_type` applies the 26-entry EAX `rooms[]` preset to the master reverb;
-  3D cone/distance defaults match `AIL_init_sample` (360/360/1.0, 200/1); and
-  `AIL_init_sample` now fully resets reverb/low-pass/level/occlusion/ADPCM state
-  so a reused handle carries no stale values.
-- **Conversions** — `update_(sample|listener)_3D_position` advance by
+- **Defaults & re-init**: master reverb wet defaults to the neutral 1.0;
+  `set_room_type` applies the 26-entry EAX `rooms[]` preset to the master
+  reverb; 3D cone/distance defaults match `AIL_init_sample` (360/360/1.0,
+  200/1); `AIL_init_sample` fully resets reverb/low-pass/level/occlusion/ADPCM
+  state so a reused handle carries no stale values.
+- **Conversions**: `update_(sample|listener)_3D_position` advance by
   velocity × dt_ms (per-millisecond velocity, not dt/1000); `set_timer_divisor`
   implements the legacy 8254 PIT rate; `sample_granularity` reports the source
   sample format (`SS_granularity`), not the decoder output.

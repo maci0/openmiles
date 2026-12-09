@@ -43,20 +43,18 @@ RIB = ROOT / "src" / "api" / "rib.zig"
 README = ROOT / "README.md"
 THREAT_MODEL = ROOT / "docs" / "THREAT_MODEL.md"
 
-# The bytes a MiB holds, for spelling the log cap the way the documents do.
+# Bytes per MiB, the unit the documents spell the log cap in.
 MIB = 1024 * 1024
 
-# The room a configured TMPDIR needs: the buffer rib.zig validates against is
-# max_temp_path_units UTF-16 units, the widest a path in it can spell is three
-# bytes per unit, and configuredTempDir leaves two bytes for the separator and
-# its terminator. So the byte count it accepts is this, and the README quotes
-# the result rather than the units it is derived from.
+# Room a configured TMPDIR needs: rib.zig's buffer is max_temp_path_units
+# UTF-16 units, at most three bytes each, and configuredTempDir reserves two
+# bytes for the separator and terminator. The README quotes the resulting
+# byte count, not the units.
 TMPDIR_PATH_SLACK = 2
 
-# A const in a Zig source, as its initializer. The value may be a literal or a
-# product of literals (`64 * 1024 * 1024`), and never anything else: a name, a
-# call, or a computed expression would be a second definition the documents
-# cannot be compared against, and reading it here would mean reimplementing it.
+# A Zig const's initializer: a literal or product of literals
+# (`64 * 1024 * 1024`) only. A name, call, or computed expression would need
+# reimplementing here to compare against the documents.
 SIZE_RE = re.compile(r"^const\s+(?P<name>\w+)\s*(?::[^=]*)?=\s*(?P<value>[^;]+);", re.MULTILINE)
 STRING_RE = re.compile(r'^const\s+(?P<name>\w+)\s*=\s*"(?P<value>[^"]*)"\s*;', re.MULTILINE)
 STRING_ARRAY_RE = re.compile(
@@ -111,9 +109,8 @@ def parse_string_array(text, name, path):
 def document_problems(path, text, required):
     """Report every required string a document does not contain.
 
-    A required string is computed from the source constant, never typed here,
-    so the document and the code are compared and not the document and an
-    earlier copy of the document.
+    Required strings are computed from source constants, never typed here,
+    so documents are compared against the code, not an earlier copy.
     """
     bad = []
     for what, needle in required:
@@ -131,9 +128,8 @@ def main():
     parser = argparse.ArgumentParser(
         prog=PROG,
         allow_abbrev=False,
-        # The docstring is laid out as prose and a column-aligned list of the
-        # files that must agree; the default formatter reflows both into one
-        # paragraph, losing the alignment that makes it readable.
+        # Keep the docstring's column-aligned file list; the default
+        # formatter reflows it into one paragraph.
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=__doc__,
         epilog="Exit status: 0 every documented value is the one the code reads, "
@@ -158,18 +154,15 @@ def main():
     off_values = parse_string_array(logger, "debug_off_values", LOGGER)
     temp_units = parse_int_constant(rib, "max_temp_path_units", RIB)
 
-    # A path is accepted only while strictly shorter than the buffer, so the
-    # longest one is a byte less than the constant, and a TMPDIR is accepted
-    # while it leaves the separator room, so its cap is the buffer less the
-    # same slack.
+    # A path must be strictly shorter than the buffer (longest: constant - 1);
+    # a TMPDIR must leave separator room (cap: buffer - slack).
     longest_log_path = path_limit - 1
     longest_tmpdir = temp_units * 3 - TMPDIR_PATH_SLACK
 
     problems = []
 
-    # Both documents spell the cap in MiB, which is the unit a reader compares
-    # it in, so a cap that stops being a whole number of them has no spelling
-    # left to check against and is reported here rather than rounded.
+    # Both documents spell the cap in MiB; a non-whole-MiB cap is reported,
+    # not rounded.
     cap_mib = cap // MIB
     if cap % MIB:
         msg = f"max_log_bytes ({cap}) is not a whole number of MiB"
@@ -207,10 +200,9 @@ def main():
         [("the log the model names as the one security event leaves", f"`{log_name}`")],
     )
 
-    # The spellings OPENMILES_DEBUG accepts are two lists in the source and one
-    # cell in the README. A value accepted but undocumented is one an operator
-    # does not know to write, and a documented one the parser rejects is a value
-    # that silently leaves the default in place.
+    # OPENMILES_DEBUG spellings: two lists in the source, one README cell. An
+    # undocumented accepted value is unknown to operators; a documented value
+    # the parser rejects silently leaves the default in place.
     for value in (*on_values, *off_values):
         spelled = f"`{value}`"
         problems += document_problems(

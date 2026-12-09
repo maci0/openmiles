@@ -1,20 +1,17 @@
 //! Integration harness for real dynamic-plugin discovery (the RIB dlopen path
 //! the `zig build test` binary cannot exercise: it links musl statically, where
-//! dlopen is a stub that always fails). Mirrors tests/rib_test.c's contract:
-//! after scanning ./plugins at least one provider must load and register an
-//! interface -- specifically the mock plugin's "ASI digital audio engine" with
-//! its "Input data type" token (tests/mock_asi.c) -- otherwise this
-//! exits non-zero. Run from zig-out/bin after `zig build install-harness`
-//! (a plain `zig build` installs only the library, header and import
-//! library, so the plugin next to a stale executable is stale too until
-//! that step re-runs).
+//! dlopen always fails). Mirrors tests/rib_test.c: after scanning ./plugins, a
+//! provider must load and register the mock plugin's "ASI digital audio
+//! engine" with its "Input data type" token (tests/mock_asi.c), else exit
+//! non-zero. Run from zig-out/bin after `zig build install-harness` (a plain
+//! `zig build` installs only the library, header and import library, so the
+//! plugin beside a stale executable stays stale until that step re-runs).
 //!
-//! Invoked as a program (see tests/test_utils.h for the C harnesses): -h/--help
-//! prints the usage on stdout and exits 0, --version prints the version on
-//! stdout and exits 0, an unknown option or surplus argument prints the usage
-//! on stderr and exits 2, the run's report goes to stdout and diagnostics that
-//! stop the run go to stderr. Exit status: 0 the run completed, 1 a check
-//! failed, 2 bad invocation.
+//! CLI as in tests/test_utils.h: -h/--help prints usage on stdout, exit 0;
+//! --version prints the version on stdout, exit 0; an unknown option or
+//! surplus argument prints usage on stderr, exit 2. Report on stdout,
+//! run-stopping diagnostics on stderr. Exit status: 0 the run completed, 1 a
+//! check failed, 2 bad invocation.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -28,9 +25,8 @@ fn printTo(file: std.Io.File, comptime fmt: []const u8, args: anytype) void {
     wb.interface.flush() catch {};
 }
 
-// argv[0] in the Usage line, as on the C harnesses (test_usage in
-// test_utils.h): invoked by path it names the path, invoked via PATH the
-// bare name, so a piped run never disagrees with the invocation.
+// argv[0] in the Usage line, as in test_usage (test_utils.h), so the line
+// matches the invocation (path or bare PATH name).
 fn usage(file: std.Io.File, prog: []const u8) void {
     printTo(file, "Usage: {s}\n\nScans ./plugins for ASI providers through the RIB and fails when it\nfinds none, so it has to run from zig-out/bin next to the plugins the\nbuild installed. It takes no arguments.\n\nOptions:\n  -h, --help  show this help\n  --version   show this harness's version\n\nExit status: 0 the run completed, 1 a check failed, 2 bad invocation.\n", .{prog});
 }
@@ -41,11 +37,10 @@ fn fail(comptime fmt: []const u8, args: anytype) u8 {
 }
 
 pub fn main(init: std.process.Init) !u8 {
-    // Zig ignores SIGPIPE and printTo swallows write errors, so a reader
-    // closing the pipe (`| head`) would lose the report yet exit 0. Restore
-    // the default disposition (as the C harnesses get from libc startup) so
-    // a closed pipe kills the run with SIGPIPE -- 141 in a shell -- instead.
-    // Windows has no SIGPIPE; its writes fail without a signal and stay as-is.
+    // Zig ignores SIGPIPE and printTo swallows write errors, so a closed pipe
+    // (`| head`) would lose the report yet exit 0. Restore the default
+    // disposition (as libc startup does for the C harnesses) so it kills the
+    // run (141 in a shell). Windows has no SIGPIPE; left as-is.
     if (builtin.os.tag != .windows) {
         var act: std.posix.Sigaction = undefined;
         act.handler = .{ .handler = std.posix.SIG.DFL };
@@ -56,10 +51,9 @@ pub fn main(init: std.process.Init) !u8 {
     const args = init.minimal.args.toSlice(init.arena.allocator()) catch |err| {
         return fail("error: cannot read arguments ({t})\n", .{err});
     };
-    // -h/--help wins from any position, as on the C harnesses in
-    // test_utils.h: the positional check below must not reject the token
-    // after it before this runs. `--version` answers only as the sole
-    // argument, so a stray beside it is a bad invocation, not a version line.
+    // -h/--help wins from any position (as in test_utils.h), so it runs
+    // before the positional check. `--version` answers only as the sole
+    // argument; a stray beside it is a bad invocation.
     for (args[1..]) |arg| {
         if (std.mem.eql(u8, arg, "--")) break;
         if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
@@ -68,9 +62,8 @@ pub fn main(init: std.process.Init) !u8 {
         }
     }
     if (args.len == 2 and std.mem.eql(u8, args[1], "--version")) {
-        // The project's version, from build.zig.zon's .version via the
-        // build_options module build.zig fills in, as on the
-        // scripts/*.py gates: one literal in the tree, not one per harness.
+        // build.zig.zon's .version via build_options, as in scripts/*.py:
+        // one literal in the tree.
         printTo(std.Io.File.stdout(), "{s} {s}\n", .{ args[0], build_options.version });
         return 0;
     }
@@ -94,9 +87,8 @@ pub fn main(init: std.process.Init) !u8 {
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
     defer driver.deinit();
 
-    // Fixture check: the directory must exist and hold at least one *.asi/*.m3d/
-    // *.flt candidate. Without this, a stale/missing install silently scanned
-    // nothing while the harness still exited 0.
+    // Fixture check: the directory must hold at least one *.asi/*.m3d/*.flt
+    // candidate, or a stale/missing install scans nothing and exits 0.
     var candidates: usize = 0;
     plugins: {
         var d = std.Io.Dir.cwd().openDir(openmiles.io, "plugins", .{ .iterate = true }) catch |err| {
@@ -130,8 +122,8 @@ pub fn main(init: std.process.Init) !u8 {
         }
     }
 
-    // Pass criteria: a provider loaded AND the mock's RIB_Main registration
-    // landed end to end (interface name + entry token from mock_asi.c).
+    // Pass: a provider loaded AND the mock's RIB_Main registration landed
+    // (interface name + entry token from mock_asi.c).
     for (driver.providers.items) |p| {
         for (p.interfaces.items) |iface| {
             if (!std.mem.eql(u8, iface.name, "ASI digital audio engine")) continue;

@@ -26,14 +26,13 @@ pub fn AIL_DLS_load_file(driver_opt: ?*MidiDriver, filename: [*:0]const u8, flag
     openmiles.clearLastError();
     const name = std.mem.span(filename);
     if (openmiles.currentFileCallbacks() != null) {
-        // A file the driver already has is that bank, whichever route the bytes
-        // would take: reading it again would close the bank the game is still
-        // holding and return a second copy of it.
+        // A file the driver already has is that bank, whatever the route:
+        // rereading would close the bank the game holds and return a copy.
         if (driver.retainSoundfontForFile(name)) |existing| return existing;
         if (openmiles.fileCallbackReadAll(openmiles.global_allocator, filename)) |b| {
             defer openmiles.global_allocator.free(b);
-            // tsf_load_memory takes a C `int`; see AIL_DLS_load_memory for why a
-            // buffer past that is bogus rather than something to truncate.
+            // tsf_load_memory takes a C `int`; a larger buffer is bogus, not
+            // truncatable (see AIL_DLS_load_memory).
             if (b.len > std.math.maxInt(c_int)) {
                 openmiles.setLastError("DLS/SoundFont file exceeds the addressable size");
                 return null;
@@ -43,22 +42,19 @@ pub fn AIL_DLS_load_file(driver_opt: ?*MidiDriver, filename: [*:0]const u8, flag
                 openmiles.setLastError("Failed to load DLS/SF2 from callback");
                 return null;
             };
-            // The buffer is released when this call returns, so the driver's
-            // record of which buffer the bank came from is dropped with it: an
-            // address the allocator hands to the next image would otherwise
-            // answer that image's load with this bank.
+            // The buffer is freed on return, so drop the driver's record of it:
+            // the allocator could reuse the address for the next image, whose
+            // load would then answer with this bank.
             driver.forgetSoundfontImage(b.ptr, @intCast(b.len));
-            // The buffer the bank came from is gone with this call, so the name
-            // is the record of it. Without it the next load of this file reads
-            // the bytes again and closes the bank this load returned.
+            // With the buffer gone, the name records the source; without it the
+            // next load of this file rereads it and closes the bank returned here.
             driver.adoptSoundfontFilename(name) catch |err| {
                 log("AIL_DLS_load_file: cannot record the source of '{s}' ({any}); a repeated load of it is a real load\n", .{ name, err });
             };
             return @ptrCast(loaded);
         } else |err| {
-            // Not fatal on its own: fall through to a direct filesystem read,
-            // but record why the VFS path failed or the later failure below
-            // has no visible cause.
+            // Not fatal: fall through to a direct read, but log why the VFS
+            // path failed so a later failure has a visible cause.
             log("AIL_DLS_load_file: callback read failed ({any}); falling back to direct read\n", .{err});
         }
     }
@@ -73,14 +69,14 @@ pub fn AIL_DLS_unload_file(driver_opt: ?*MidiDriver, bank: *anyopaque) callconv(
     log("AIL_DLS_unload_file(driver={*}, bank={*})\n", .{ driver, bank });
     driver.unloadDLS(bank);
 }
-/// Shared body of AIL_set_filter_DLS_preference and DLSSetAttribute (identical
-/// SDK semantics under both export names).
+/// Shared body of AIL_set_filter_DLS_preference and DLSSetAttribute (same SDK
+/// semantics).
 fn setDlsFilterPref(driver: *MidiDriver, name: [*:0]const u8, val: *anyopaque) void {
     const name_slice = std.mem.span(name);
     const v: *const f32 = @ptrCast(@alignCast(val));
-    // A non-finite preference has no filter meaning and would hand back
-    // verbatim forever; keep the current value per axis, as the cone and
-    // distance setters do. Finite out-of-range values still store verbatim.
+    // A non-finite preference has no filter meaning and would read back
+    // verbatim forever: keep the current value per axis, as the cone and
+    // distance setters do. Finite out-of-range values store verbatim.
     if (std.ascii.eqlIgnoreCase(name_slice, "cutoff")) {
         if (std.math.isFinite(v.*)) driver.dls_filter_pref_cutoff = v.*;
     } else if (std.ascii.eqlIgnoreCase(name_slice, "compression")) {
@@ -104,11 +100,10 @@ pub fn AIL_filter_DLS_attribute(driver_opt: ?*MidiDriver, name: [*:0]const u8, v
     }
 }
 /// AIL_filter_DLS_with_XMI(xmi, dls, dlsout, dlssize, flags, callback)
-/// Produce a DLS bank usable by the given XMI. A fully faithful implementation
-/// prunes instruments the XMI never references; we instead pass the DLS through
-/// unmodified (a valid superset — every referenced instrument is retained, so the
-/// sequence renders identically). Returns 1 and hands back a freshly allocated
-/// copy the caller frees with AIL_mem_free_lock.
+/// Produce a DLS bank usable by the given XMI. The SDK prunes instruments the
+/// XMI never references; we pass the DLS through unmodified (a superset keeps
+/// every referenced instrument, so the sequence renders identically). Returns 1
+/// and a fresh copy the caller frees with AIL_mem_free_lock.
 pub fn AIL_filter_DLS_with_XMI(xmi: ?*const anyopaque, dls: ?*const anyopaque, dlsout: ?*?*anyopaque, dlssize: ?*u32, flags: i32, callback: ?*anyopaque) callconv(.winapi) i32 {
     _ = xmi;
     _ = flags;
@@ -129,9 +124,8 @@ pub fn AIL_filter_DLS_with_XMI(xmi: ?*const anyopaque, dls: ?*const anyopaque, d
             return 0;
         },
     };
-    // The copy exists only to be handed back through dlsout. A caller that
-    // passed no out-pointer had nowhere to put it and no way to free it, so the
-    // C-heap image was unreachable from the moment it was made.
+    // The copy exists only for dlsout; without an out-pointer it would be an
+    // unreachable, unfreeable C-heap image.
     if (dlsout) |pp| pp.* = cmemdup(raw[0..sz]) orelse return 0;
     if (dlssize) |p| p.* = @intCast(sz);
     return 1;
@@ -139,13 +133,12 @@ pub fn AIL_filter_DLS_with_XMI(xmi: ?*const anyopaque, dls: ?*const anyopaque, d
 pub fn AIL_DLS_load_memory(driver_opt: ?*MidiDriver, mem: *anyopaque, flags: u32) callconv(.winapi) ?*anyopaque {
     const driver = driver_opt orelse return null;
     _ = flags;
-    // No size parameter provided — detect buffer size from the file header to avoid OOB reads.
+    // No size parameter: take the size from the file header to avoid OOB reads.
     const data: [*c]const u8 = @ptrCast(@alignCast(mem));
-    // Only a sized RIFF extent may be handed to tsf: a streaming sentinel
-    // (Ogg/MP3/FLAC header) is a bound, not a length, and passing it as the
-    // image size makes tsf read 16 MiB past a shorter caller's buffer. A DLS
-    // bank is always a sized RIFF image, so refusing the streaming class
-    // cannot reject a valid bank (mirrors AIL_filter_DLS_with_XMI).
+    // Only a sized RIFF extent may go to tsf: a streaming sentinel (Ogg/MP3/
+    // FLAC header) is a bound, not a length, and as the image size makes tsf
+    // read 16 MiB past a shorter buffer. A DLS bank is always sized RIFF, so
+    // this rejects no valid bank (mirrors AIL_filter_DLS_with_XMI).
     const size = switch (openmiles.detectImageClass(data) orelse {
         log("AIL_DLS_load_memory: could not determine SF2 size from header; refusing to load\n", .{});
         openmiles.setLastError("DLS/SF2 memory buffer has unrecognized header");
@@ -158,19 +151,17 @@ pub fn AIL_DLS_load_memory(driver_opt: ?*MidiDriver, mem: *anyopaque, flags: u32
             return null;
         },
     };
-    // `size` is taken from the file header (detectAudioSize), so an adversarial
-    // header can claim ~4GB. tsf_load_memory takes a C `int`; a buffer larger
-    // than that can't exist in the 32-bit target's address space, so such a
-    // header is necessarily bogus — reject it instead of casting (which would
-    // panic) or truncating (which would make tsf read out of bounds).
+    // `size` comes from the header (detectAudioSize), so it can claim ~4GB.
+    // tsf_load_memory takes a C `int`, and a larger buffer cannot exist in the
+    // 32-bit address space, so the header is bogus: reject it rather than cast
+    // (panics) or truncate (tsf reads out of bounds).
     if (size > std.math.maxInt(c_int)) {
         openmiles.setLastError("DLS/SF2 header declares an implausible size");
         return null;
     }
-    // Load before releasing the current bank, the order AIL_DLS_load_file uses:
-    // a rejected image must leave the driver holding the bank it already had.
-    // An image already loaded is kept as it is, so a retried load hands back
-    // the bank the first one returned instead of a second copy of it.
+    // Load before releasing the current bank (as AIL_DLS_load_file does): a
+    // rejected image leaves the driver its old bank. An already-loaded image is
+    // kept, so a retried load returns the first bank, not a copy.
     const loaded = driver.loadSoundfontImage(data, @intCast(size)) catch |err| {
         log("AIL_DLS_load_memory: loading the {d}-byte image failed ({any})\n", .{ size, err });
         openmiles.setLastError("Failed to load DLS/SF2 from memory");
@@ -196,9 +187,8 @@ const AILDLSINFO = extern struct {
     GMBankSize: i32 = 0,
 };
 comptime {
-    // AIL_DLS_get_info writes this struct for the caller, so its 148-byte size and
-    // mss.h field order are ABI. Lock both: a swap of the five S32 fields keeps the
-    // size but corrupts the values a game reads.
+    // The 148-byte size and mss.h field order are ABI. Lock both: swapping the
+    // five S32 fields keeps the size but corrupts what a game reads.
     if (@sizeOf(AILDLSINFO) != 148) @compileError("AILDLSINFO must be 148 bytes (char[128] + 5 S32)");
     const field_names = @typeInfo(AILDLSINFO).@"struct".field_names;
     const order = [_][]const u8{ "Description", "MaxDLSMemory", "CurrentDLSMemory", "LargestSize", "GMAvailable", "GMBankSize" };
@@ -257,8 +247,7 @@ pub fn AIL_DLS_get_reverb_levels(driver_opt: ?*MidiDriver, dry_level: ?*f32, wet
 // named library loaded as its soundfont.
 pub fn AIL_DLS_open(_: ?*MidiDriver, _: ?*DigitalDriver, libname: ?[*:0]const u8, _: u32, _: u32, _: i32, _: i32) callconv(.winapi) ?*openmiles.MidiDriver {
     // MidiDriver.init publishes itself as last_midi_driver; keep the previous
-    // one so the failure path below can put it back instead of leaving the
-    // process with no "current" MIDI driver at all.
+    // one so the failure path can restore it rather than leave none current.
     const prev_driver = openmiles.lastMidiDriver();
     const driver = openmiles.MidiDriver.init(openmiles.global_allocator) catch |err| {
         log("AIL_DLS_open: driver init failed ({any})\n", .{err});
@@ -266,9 +255,8 @@ pub fn AIL_DLS_open(_: ?*MidiDriver, _: ?*DigitalDriver, libname: ?[*:0]const u8
         return null;
     };
     if (libname) |name| {
-        // A handle returned with no bank loaded reports success and then
-        // renders silence for every note. Fail the open instead: the caller
-        // asked for a specific library and did not get it.
+        // A handle with no bank would report success and render silence: fail
+        // the open, since the requested library did not load.
         _ = driver.loadDLS(std.mem.span(name)) catch |err| {
             log("AIL_DLS_open: failed to load DLS library '{s}' ({any})\n", .{ name, err });
             driver.deinit();
@@ -283,11 +271,10 @@ pub fn AIL_DLS_open(_: ?*MidiDriver, _: ?*DigitalDriver, libname: ?[*:0]const u8
 pub fn AIL_DLS_close(driver_opt: ?*MidiDriver, flags: u32) callconv(.winapi) void {
     const driver = driver_opt orelse return;
     _ = flags;
-    // The shared close, so the sequences allocated on this device are stopped
-    // and released before the driver they read through goes away. It clears the
-    // "current" MIDI driver, so the one this device displaced goes back into
-    // that slot: AIL_open_midi_driver's next caller gets the app's own driver
-    // rather than nothing.
+    // The shared close stops and releases this device's sequences before the
+    // driver goes. It clears the "current" MIDI driver, so the displaced one
+    // goes back into that slot: AIL_open_midi_driver's next caller gets the
+    // app's own driver, not nothing.
     const displaced = driver.displaced_driver;
     openmiles.closeMidiDriver(driver);
     if (displaced) |d| openmiles.setLastMidiDriver(d);
@@ -301,7 +288,7 @@ pub fn AIL_set_DLS_processor(driver_opt: ?*MidiDriver, stage: i32, processor: ?*
 }
 /// AIL_compress_DLS(dls, compression_extension, mls, mlssize, callback)
 /// Compresses the DLS wave pool with an ASI codec. OpenMiles bundles only
-/// decoders (via miniaudio), so encoding is unsupported; returns 0 (failure).
+/// decoders (miniaudio), so this returns 0 (failure).
 pub fn AIL_compress_DLS(dls: ?*const anyopaque, compression_extension: [*:0]const u8, mls: ?*?*anyopaque, mlssize: ?*u32, callback: ?*anyopaque) callconv(.winapi) i32 {
     _ = dls;
     _ = compression_extension;
@@ -340,18 +327,16 @@ pub fn AIL_extract_DLS(src: ?*const anyopaque, src_len: u32, xmi_out: ?*?*anyopa
     if (dls_out) |pp| pp.* = null;
     if (dls_len) |p| p.* = 0;
     const sp = src orelse return 0;
-    // A length past the whole-file load bound is a lying length over a
-    // shorter buffer: the split would walk and copy past the caller's
-    // allocation. Refuse it, as Sample.load does.
+    // A length past the whole-file load bound lies about a shorter buffer;
+    // the split would read past it. Refuse it, as Sample.load does.
     if (@as(u64, src_len) > openmiles.max_file_load_bytes) return 0;
     const raw: [*]const u8 = @ptrCast(sp);
     const parts = splitDlsImage(raw[0..@as(usize, src_len)]);
     var found: i32 = 0;
 
     if (parts.dls) |img| {
-        // A copy is taken only when there is an out-pointer to receive it: an
-        // image extracted for a caller that passed no pointer could never be
-        // freed, and the extraction still reports what it found.
+        // Copy only into a given out-pointer (otherwise unfreeable); the
+        // result still reports what was found.
         var delivered = dls_out == null;
         if (dls_out) |pp| {
             if (cmemdup(img)) |c| {
@@ -391,8 +376,8 @@ pub fn AIL_find_DLS(data_ptr: ?*const anyopaque, size: u32, xmi_out: ?*?*anyopaq
     if (dls_out) |pp| pp.* = null;
     if (dls_len) |p| p.* = 0;
     const dp = data_ptr orelse return 0;
-    // Same lying-length refusal as AIL_extract_DLS: past the bound the split
-    // hands back sub-image slices reaching past the caller's allocation.
+    // Lying-length refusal as in AIL_extract_DLS: past the bound, the returned
+    // slices reach past the caller's allocation.
     if (@as(u64, size) > openmiles.max_file_load_bytes) return 0;
     const raw: [*]const u8 = @ptrCast(dp);
     const parts = splitDlsImage(raw[0..@as(usize, size)]);
@@ -410,11 +395,10 @@ pub fn AIL_find_DLS(data_ptr: ?*const anyopaque, size: u32, xmi_out: ?*?*anyopaq
     return ok;
 }
 
-/// Largest prefix of a DLS image `AIL_list_DLS` reads. The listing pulls one
-/// u32 out of the `colh` chunk, which in any well-formed bank sits in the first
-/// few hundred bytes; scanning the whole declared image would read up to
-/// `openmiles.max_declared_image_size` past a pointer the ABI gives no length
-/// for, which is an out-of-bounds read rather than a wider search.
+/// Largest prefix of a DLS image `AIL_list_DLS` reads. It needs one u32 from
+/// the `colh` chunk, within the first few hundred bytes of a well-formed bank;
+/// scanning the declared image would read up to
+/// `openmiles.max_declared_image_size` past an unsized ABI pointer (OOB).
 const list_dls_scan_limit: usize = 64 * 1024;
 
 /// AIL_list_DLS(dls, lst, lst_size, flags, title)
@@ -428,14 +412,13 @@ pub fn AIL_list_DLS(dls: ?*const anyopaque, lst: ?*?*anyopaque, lst_size: ?*u32,
     const raw: [*]const u8 = @ptrCast(dp);
     const sz = openmiles.detectAudioSize(raw);
     if (sz == 0) {
-        // AIL_last_error is this ABI's only error channel, and a caller that
-        // reports the 0 would otherwise print whatever the previous failed call
-        // left there, naming an operation that did not fail.
+        // AIL_last_error is the only error channel; unset, a caller reporting
+        // the 0 would print a stale error from an unrelated call.
         openmiles.setLastError("AIL_list_DLS: unrecognized DLS image");
         return 0;
     }
-    // `sz` is the size the header declares, and it is reported as such below, but
-    // only the bounded prefix is ever dereferenced.
+    // `sz` is the header's declared size and reported as such; only the
+    // bounded prefix is dereferenced.
     const data = raw[0..@min(sz, list_dls_scan_limit)];
 
     var instruments: u32 = 0;
@@ -450,8 +433,7 @@ pub fn AIL_list_DLS(dls: ?*const anyopaque, lst: ?*?*anyopaque, lst_size: ?*u32,
         return 0;
     };
     defer openmiles.global_allocator.free(text);
-    // C-allocated only when there is an out-pointer to hand it to: a listing
-    // made for a caller that passed none could not be freed by anyone.
+    // Allocated only for a given out-pointer; otherwise nobody could free it.
     if (lst) |pp| pp.* = cmemdup(text[0 .. text.len + 1]) orelse return 0; // include NUL
     if (lst_size) |p| p.* = @intCast(text.len);
     return 1;
@@ -504,24 +486,21 @@ pub fn AIL_merge_DLS_with_XMI(xmi: ?*const anyopaque, dls: ?*const anyopaque, ou
         return 0;
     }
 
-    // xsz/dsz are derived from attacker-controlled image headers and can each
-    // approach 2^32. A plain add wraps on the 32-bit target, producing an
-    // undersized malloc that the two memcpy's below would overflow. Reject the
-    // overflow instead of allocating short.
+    // xsz/dsz come from attacker-controlled headers and can each near 2^32. A
+    // plain add wraps on the 32-bit target into an undersized malloc the two
+    // memcpys would overflow: reject the overflow.
     const total = std.math.add(usize, xsz, dsz) catch {
         openmiles.setLastError("AIL_merge_DLS_with_XMI: image sizes overflow");
         return 0;
     };
-    // Each extent alone can claim nearly the whole load bound, so the merge
-    // of two lying headers would allocate and copy up to twice it out of
-    // bare pointers. Refuse a merged size past the bound every file load
-    // carries, as the single-image entry points do.
+    // Each extent can claim nearly the whole load bound, so two lying headers
+    // would allocate and copy up to twice it from bare pointers. Refuse a
+    // merged size past the file-load bound, as single-image entry points do.
     if (@as(u64, @intCast(total)) > openmiles.max_file_load_bytes) {
         openmiles.setLastError("AIL_merge_DLS_with_XMI: merged image exceeds the size limit");
         return 0;
     }
-    // The merged image is built only when there is an out-pointer to take it: a
-    // copy made for a caller that passed none was unreachable and unfreeable.
+    // Built only for a given out-pointer; otherwise it is unfreeable.
     if (out) |pp| {
         const buf = std.c.malloc(total) orelse {
             openmiles.setLastErrorFmt("AIL_merge_DLS_with_XMI: cannot allocate {d} bytes", .{total});
@@ -569,8 +548,8 @@ pub fn DLSSetAttribute(driver_opt: ?*MidiDriver, name: [*:0]const u8, val: *anyo
 pub fn DLSUnloadAll(driver_opt: ?*MidiDriver) callconv(.c) void {
     const driver = driver_opt orelse return;
     driver.swapSoundfont(null, true);
-    // Also drops the reported size: AIL_DLS_get_info answers with it
-    // unconditionally, so a released bank must not keep reporting its length.
+    // Also drop the reported size: AIL_DLS_get_info always returns it, so a
+    // released bank must not keep reporting its length.
     driver.clearSoundfontSource();
 }
 pub fn DLSUnloadFile(driver_opt: ?*MidiDriver, bank: *anyopaque) callconv(.c) void {

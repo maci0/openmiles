@@ -1,42 +1,37 @@
 //! Cross-platform dynamic library loader.
 //!
-//! Zig 0.17.1 removed the Windows backend from `std.DynLib` (the `else` branch of
-//! its inner-type switch is `@compileError("unsupported platform")`). Windows is
-//! OpenMiles' primary target — mss32.dll is loaded into games which in turn load
-//! real `.asi`/`.m3d`/`.flt` MSS plugin DLLs at runtime via the RIB system. So we
-//! provide our own thin loader: Win32 LoadLibrary/GetProcAddress/FreeLibrary on
-//! Windows, delegating to `std.DynLib` everywhere else.
+//! Zig 0.17.1 removed the Windows backend from `std.DynLib` (its inner-type
+//! switch's `else` is `@compileError("unsupported platform")`). Windows is the
+//! primary target: games load mss32.dll, which loads `.asi`/`.m3d`/`.flt` MSS
+//! plugin DLLs at runtime via RIB. So this is a thin loader: Win32
+//! LoadLibrary/GetProcAddress/FreeLibrary on Windows, `std.DynLib` elsewhere.
 //!
-//! On Linux without a libc (or with static musl), std.DynLib uses its minimal
-//! ElfDynLib mapper, which (a) copies each writable segment's initialized data
-//! from file offset 0 instead of the segment's p_offset, corrupting `.data`,
-//! and (b) applies no relocations, so pointer fields in plugin data still hold
-//! link-time addresses and crash on first dereference. `applyElfFixups`
-//! repairs both after the map so RIB plugins register correctly. The
-//! condition is std's own (`dynamic_library.zig`), not an arch-narrowed copy
-//! of it: a gate that named one architecture left every other Linux build
-//! with the broken mapper and no repair.
+//! On Linux without libc (or with static musl), std.DynLib's minimal ElfDynLib
+//! mapper (a) copies each writable segment's initialized data from file offset
+//! 0 instead of p_offset, corrupting `.data`, and (b) applies no relocations,
+//! so plugin data pointers keep link-time addresses and crash on first
+//! dereference. `applyElfFixups` repairs both after the map so RIB plugins
+//! register. The condition is std's own (`dynamic_library.zig`), not an
+//! arch-narrowed copy: a gate naming one architecture left every other Linux
+//! build broken and unrepaired.
 
 const std = @import("std");
 const builtin = @import("builtin");
 const wide = @import("wide.zig");
 const native_os = builtin.os.tag;
 
-/// Same condition under which std.DynLib picks its relocation-less ElfDynLib
-/// backend. It names no architecture, so neither does this: aarch64 and every
-/// other Linux target reach the same broken map and get the same repair.
+/// std.DynLib's condition for its relocation-less ElfDynLib backend. It names
+/// no architecture, so neither does this: every Linux target gets the repair.
 const needs_elf_fixup = native_os == .linux and
     (!builtin.link_libc or (builtin.abi == .musl and builtin.link_mode == .static));
 
-/// The relocation an architecture uses to rebase a pointer against the load
-/// base, or null where the pass below does not apply: an architecture whose
-/// RELATIVE value this build has no name for. std.elf defines relocation
-/// enums only for the six 64-bit ELF architectures below; the 32-bit values
-/// are the ABI constants (R_386_RELATIVE = 8, R_ARM_RELATIVE = 23), given
-/// numerically because there is no enum to read them from. The values are
-/// identical on every i386/arm ABI variant this targets. The
-/// writable-segment recopy that precedes this pass needs no architecture
-/// at all, so it runs on every Linux target either way.
+/// The relocation that rebases a pointer against the load base, or null for an
+/// architecture whose RELATIVE value this build cannot name (the pass below
+/// then does not apply). std.elf has relocation enums only for the six 64-bit
+/// architectures below; the 32-bit values are ABI constants (R_386_RELATIVE =
+/// 8, R_ARM_RELATIVE = 23) given numerically, identical on every i386/arm ABI
+/// variant targeted. The writable-segment recopy before this pass is
+/// architecture-independent and runs on every Linux target.
 const relative_reloc_type: ?u32 = switch (builtin.cpu.arch) {
     .x86_64 => @backingInt(std.elf.R_X86_64.RELATIVE),
     .x86 => 8, // R_386_RELATIVE
@@ -54,8 +49,8 @@ const relative_reloc_type: ?u32 = switch (builtin.cpu.arch) {
 
 pub const DynLib = if (native_os == .windows) WindowsDynLib else StdDynLib;
 
-/// Wrapper around `std.DynLib` for non-Windows targets, normalizing the API to
-/// the small surface the RIB provider needs (open / close / lookup).
+/// `std.DynLib` for non-Windows targets, cut to the surface the RIB provider
+/// needs (open / close / lookup).
 const StdDynLib = struct {
     inner: std.DynLib,
 
@@ -77,26 +72,23 @@ const StdDynLib = struct {
 
 /// Whether the program header table named by `eh` lies inside the image.
 ///
-/// The three fields are file-controlled, so the sum is computed in u64 and
-/// compared there: a crafted e_phoff plus e_phentsize * e_phnum lands far past
-/// the end of any image, and a comparison made in u32 would truncate it back to
-/// a small value that passes.
+/// The three fields are file-controlled, so the sum is computed and compared
+/// in u64: a crafted e_phoff + e_phentsize * e_phnum lands far past any image,
+/// and a u32 comparison would truncate it to a small value that passes.
 fn programHeaderTableFits(eh: *const std.elf.ElfN.Ehdr, img_len: usize) bool {
     if (eh.phoff == 0) return false;
-    // The walk below indexes a [*]Phdr, so it strides by @sizeOf(Phdr), not by
-    // phentsize. A file whose declared entry size is smaller makes the two
-    // disagree and the loop reads past the image the bound was computed for.
+    // The walk strides a [*]Phdr by @sizeOf(Phdr), not phentsize; a smaller
+    // declared entry size would read past the image this bound covers.
     if (eh.phentsize < @sizeOf(std.elf.ElfN.Phdr)) return false;
     const end = @as(u64, eh.phoff) + @as(u64, eh.phentsize) * @as(u64, eh.phnum);
     return end <= @as(u64, img_len);
 }
 
-/// Where a writable segment's initialized bytes are read from: the file on
-/// disk when a mapped image is being repaired, and a filling source when the
-/// image is already in memory. A fuzz image is built in a buffer rather than
-/// mapped from a path, so the pass cannot reopen itself, and a parser that can
-/// only be reached through a file descriptor is a parser that is only ever
-/// tested by hand.
+/// Where a writable segment's initialized bytes come from: the file on disk
+/// when repairing a mapped image, a filling source for an in-memory one. Fuzz
+/// images are built in a buffer, not mapped from a path, so the pass cannot
+/// reopen them; a parser reachable only through a file descriptor would only
+/// ever be tested by hand.
 const SegmentSource = struct {
     /// The open file a real image is read back from, or null when the image
     /// already holds every byte a segment claims.
@@ -104,9 +96,8 @@ const SegmentSource = struct {
     readAt: *const fn (fd: ?*const std.posix.fd_t, offset: u64, buf: []u8) anyerror!void,
 };
 
-/// Fill `buf` from the open file `fd` names, starting at `offset`. A short
-/// read is a truncated file, not an error to retry past: the segment claims
-/// bytes the file does not have.
+/// Fill `buf` from file `fd` at `offset`. A short read is a truncated file
+/// (the segment claims bytes the file lacks), not an error to retry past.
 fn readSegmentFromFd(fd: ?*const std.posix.fd_t, offset: u64, buf: []u8) anyerror!void {
     var got: usize = 0;
     while (got < buf.len) {
@@ -130,27 +121,23 @@ fn applyElfFixups(lib: *std.DynLib, path: []const u8) !void {
     try fixupImage(lib.inner.memory, .{ .fd = &fd, .readAt = readSegmentFromFd });
 }
 
-/// Repair an already-mapped ELF image in place: re-copy writable segments from
-/// their real file offsets and apply the load-base-relative relocations against
-/// the load base.
+/// Repair a mapped ELF image in place: re-copy writable segments from their
+/// real file offsets and apply the RELATIVE relocations against the load base.
 ///
-/// Every field this reads is file-controlled, and the walks below are the
-/// unchecked ones (`[*]Phdr`, `[*]usize`, `[*]Rela`), so each bound is checked
-/// against the image before the pointer is formed rather than left to the
-/// slice bounds checks that a raw pointer does not get.
+/// Every field read is file-controlled and the walks use unchecked raw
+/// pointers (`[*]Phdr`, `[*]usize`, `[*]Rela`), so each bound is checked
+/// against the image before the pointer is formed.
 fn fixupImage(img: []align(@alignOf(std.elf.ElfN.Ehdr)) u8, seg: SegmentSource) !void {
     const base = @intFromPtr(img.ptr);
     if (img.len < @sizeOf(std.elf.ElfN.Ehdr)) return error.ImageFixupFailed;
     const eh: *const std.elf.ElfN.Ehdr = @ptrCast(img.ptr);
     if (!std.mem.eql(u8, &eh.ident.magic, std.elf.MAGIC)) return error.ImageFixupFailed;
-    // The walks below cast the image to this host's ElfN structs, so they are
-    // only sound for an image of this host's class and byte order. A 32-bit
-    // image on a 64-bit host (or the reverse) has different field offsets, and
-    // a big-endian image on a little-endian host byte-swaps every multi-byte
-    // field; reading either through the native cast turns a plugin for
-    // another machine into garbage bounds rather than a refused load. std's
-    // own ElfDynLib mapper makes the same assumption, so such an image was
-    // never successfully mapped either: refuse it here, before any walk.
+    // The walks cast the image to this host's ElfN structs, sound only for
+    // this host's class and byte order. Another class has different field
+    // offsets and another byte order swaps every multi-byte field; either,
+    // read natively, turns a foreign plugin into garbage bounds instead of a
+    // refused load. std's ElfDynLib mapper assumes the same, so such an image
+    // never mapped successfully either: refuse it before any walk.
     const native_class: std.elf.CLASS = if (@sizeOf(usize) == 8) .@"64" else .@"32";
     if (eh.ident.class != native_class) return error.ImageFixupFailed;
     const native_data: std.elf.DATA = switch (builtin.cpu.arch.endian()) {
@@ -176,12 +163,11 @@ fn fixupImage(img: []align(@alignOf(std.elf.ElfN.Ehdr)) u8, seg: SegmentSource) 
     const dyn_vaddr = dynamic_vaddr orelse return error.ImageFixupFailed;
     if (dyn_vaddr >= img.len) return error.ImageFixupFailed;
     const dynv: [*]align(1) const usize = @ptrFromInt(base + dyn_vaddr);
-    // The DT_NULL terminator is what ends this walk, and a malformed image may
-    // not have one inside the mapping. Bound the scan by the image so a lying
-    // dynamic section fails the load instead of reading past the map. Each step
-    // reads d_tag and d_un, so the bound is on complete pairs: `dyn_entries` is
-    // truncated and can be odd, and stopping on it alone would read one entry
-    // past the image.
+    // DT_NULL ends this walk, and a malformed image may lack one inside the
+    // mapping, so bound the scan by the image: a lying dynamic section fails
+    // the load instead of reading past the map. Each step reads d_tag and d_un,
+    // so bound on complete pairs: `dyn_entries` is truncated and can be odd,
+    // and stopping on it alone reads one entry past the image.
     const dyn_entries = (img.len - dyn_vaddr) / @sizeOf(usize);
     if (dyn_entries < 2) return error.ImageFixupFailed;
     var rela_off: usize = 0;
@@ -198,10 +184,9 @@ fn fixupImage(img: []align(@alignOf(std.elf.ElfN.Ehdr)) u8, seg: SegmentSource) 
             else => {},
         }
     }
-    // 64-bit targets spell the table DT_RELA/DT_RELASZ with an explicit
-    // addend per entry; 32-bit targets (i386, ARM) spell it DT_REL/DT_RELSZ
-    // and keep the addend in the slot itself. Both must be applied, or a
-    // 32-bit image loads with link-time addresses still in its data.
+    // 64-bit targets use DT_RELA/DT_RELASZ with an explicit addend per entry;
+    // 32-bit targets (i386, ARM) use DT_REL/DT_RELSZ with the addend in the
+    // slot. Apply both, or a 32-bit image keeps link-time addresses in its data.
     if (rela_off != 0 and rela_sz != 0) {
         if (rela_off >= img.len or rela_sz > img.len - rela_off) return error.ImageFixupFailed;
         const relas: [*]align(1) const std.elf.Rela = @ptrFromInt(base + rela_off);
@@ -216,31 +201,29 @@ fn fixupImage(img: []align(@alignOf(std.elf.ElfN.Ehdr)) u8, seg: SegmentSource) 
 
 /// Rebase every relocation of type `rel_type` in `relas` against `base`.
 ///
-/// The slot is a pointer-width word, so the bounds are in the address space's
-/// own units: an x86_64 or aarch64 slot is 8 bytes and 8-aligned, a 32-bit one
-/// 4 and 4. A hardcoded 8 is only right on the architecture it was written
-/// for, and would misalign-check the wrong slots on every other one.
+/// The slot is a pointer-width word, so bounds use the address space's units:
+/// 8 bytes, 8-aligned on x86_64/aarch64; 4 and 4 on 32-bit. A hardcoded 8
+/// would misalign-check the wrong slots on every other architecture.
 fn applyRelativeRelocations(base: usize, img_len: usize, rel_type: u32, relas: []align(1) const std.elf.Rela) !void {
     for (relas) |r| {
         if (@as(u32, @truncate(r.r_info)) != rel_type) continue;
-        // r_offset is file-controlled and not implied by the rela table's own
-        // bounds, so a crafted entry would otherwise write anywhere in the
-        // address space. Only in-image, pointer-aligned slots are ours.
+        // r_offset is file-controlled, unbounded by the rela table's own
+        // bounds, so a crafted entry could write anywhere. Only in-image,
+        // pointer-aligned slots are ours.
         if (r.r_offset % @alignOf(usize) != 0 or r.r_offset > img_len -| @sizeOf(usize)) return error.ImageFixupFailed;
         const slot: *usize = @ptrFromInt(base + r.r_offset);
-        // The addend is a signed file-controlled field; a negative one wraps
-        // rather than traps, and the load base added to it wraps the same way.
+        // The addend is signed and file-controlled; a negative one, and the
+        // load base added to it, wrap rather than trap.
         const addend: @Int(.unsigned, @bitSizeOf(@TypeOf(r.r_addend))) = @bitCast(r.r_addend);
         slot.* = base +% @as(usize, @truncate(addend));
     }
 }
 
-/// The DT_REL form of the pass above: there is no addend, so the slot's own
-/// current contents are the addend. A RELATIVE slot holds a link-time
-/// address (near zero for a shared object), and rebasing is load base plus
-/// that value; the slot is read through an unaligned view because a crafted
-/// table may name a slot the writer then mis-handles, and only an aligned,
-/// in-image slot is written.
+/// The DT_REL form of the pass above: no addend field, so the slot's contents
+/// are the addend. A RELATIVE slot holds a link-time address (near zero for a
+/// shared object); rebasing adds the load base. The slot is read through an
+/// unaligned view because a crafted table may name a slot the writer then
+/// mis-handles; only an aligned, in-image slot is written.
 fn applyRelativeRelocationsRel(base: usize, img_len: usize, rel_type: u32, rels: []align(1) const std.elf.Rel) !void {
     for (rels) |r| {
         if (@as(u32, @truncate(r.r_info)) != rel_type) continue;
@@ -254,9 +237,8 @@ fn applyRelativeRelocationsRel(base: usize, img_len: usize, rel_type: u32, rels:
 /// file offset 0, yields ELF-header garbage for every non-first segment).
 fn recopyWritableSegment(img: []u8, seg: SegmentSource, ph: std.elf.ElfN.Phdr) !void {
     if (ph.filesz == 0) return;
-    // Saturating: vaddr and filesz are file-controlled, so a sum that wraps
-    // would compare as small and pass the bound with a segment that lies past
-    // the mapping.
+    // Saturating: vaddr and filesz are file-controlled, and a wrapped sum
+    // would pass the bound for a segment past the mapping.
     if (@as(u64, ph.vaddr) +| ph.filesz > img.len) return error.ImageFixupFailed;
     const buf = try std.heap.page_allocator.alloc(u8, @intCast(ph.filesz));
     defer std.heap.page_allocator.free(buf);
@@ -264,46 +246,43 @@ fn recopyWritableSegment(img: []u8, seg: SegmentSource, ph: std.elf.ElfN.Phdr) !
     @memcpy(img[ph.vaddr..][0..@intCast(ph.filesz)], buf);
 }
 
-/// Win32 module loader. Mirrors the original MSS behavior: plugins are ordinary
-/// DLLs resolved through the OS loader so dependent imports (other MSS DLLs,
-/// system libraries) are satisfied normally.
+/// Win32 module loader. As in original MSS, plugins are ordinary DLLs resolved
+/// through the OS loader, so dependent imports (other MSS DLLs, system
+/// libraries) resolve normally.
 const WindowsDynLib = struct {
     const windows = std.os.windows;
 
-    // LoadLibraryW, not LoadLibraryA: the game directory a plugin is loaded
-    // from routinely contains characters outside the process ANSI code page,
-    // which the A entry point turns into '?' and then fails to find.
+    // LoadLibraryW, not LoadLibraryA: game directories routinely contain
+    // characters outside the process ANSI code page, which the A entry point
+    // turns into '?' and then fails to find.
     extern "kernel32" fn LoadLibraryW(lpLibFileName: [*:0]const u16) callconv(.winapi) ?windows.HMODULE;
     extern "kernel32" fn FreeLibrary(hLibModule: windows.HMODULE) callconv(.winapi) windows.BOOL;
     extern "kernel32" fn GetProcAddress(hModule: windows.HMODULE, lpProcName: [*:0]const u8) callconv(.winapi) ?windows.FARPROC;
 
     module: windows.HMODULE,
 
-    /// Why the last Windows load failed, for a caller to log. The code is
-    /// threadlocal because a load is threadlocal, and null on non-Windows.
+    /// Why the last Windows load failed, for a caller to log. Threadlocal
+    /// because a load is; null on non-Windows.
     pub threadlocal var last_load_error: ?LoadFailure = null;
 
     pub const LoadFailure = struct {
-        /// The raw Win32 code, for a reader who knows the numeric namespace.
+        /// The raw Win32 code.
         win32: u32,
-        /// The name Zig gives the matching std error, which is the readable one.
+        /// Zig's readable name for the matching std error.
         name: []const u8,
     };
 
     pub fn open(path: []const u8) !DynLib {
         var buf: [std.fs.max_path_bytes]u16 = undefined;
-        // toWide fails with NoSpaceLeft on an over-long path and InvalidUtf8 on
-        // one spelled outside Unicode, neither of which is a missing file, so
-        // the conversion error propagates as it stands rather than being
-        // renamed FileNotFound and sent to a caller hunting a file on disk.
+        // toWide's NoSpaceLeft (over-long path) and InvalidUtf8 are not a
+        // missing file, so they propagate as is, not renamed FileNotFound.
         const path_w = try wide.toWide(path, &buf);
-        // LoadLibraryW's null covers three causes the caller has to tell apart:
-        // the module is absent, one of its imports is absent (ERROR_MOD_NOT_
-        // FOUND with the module present on disk), or its DllMain refused. They
-        // were all reported as FileNotFound, which sends the operator looking
-        // for a file that is there. GetLastError is only valid until the next
-        // Win32 call, so it is captured here and read by the caller that knows
-        // the plugin's name.
+        // LoadLibraryW's null covers three causes the caller must tell apart:
+        // module absent, one of its imports absent (ERROR_MOD_NOT_FOUND with
+        // the module on disk), or DllMain refused. Reporting all as
+        // FileNotFound sent operators hunting a file that is there.
+        // GetLastError is valid only until the next Win32 call, so capture it
+        // here for the caller that knows the plugin's name.
         const module = LoadLibraryW(path_w.ptr) orelse {
             const err = windows.GetLastError();
             last_load_error = .{ .win32 = @backingInt(err), .name = @tagName(err) };
@@ -328,12 +307,8 @@ const testing = std.testing;
 
 test "an ELF image of the other class or byte order is refused before any walk" {
     if (native_os != .linux) return error.SkipZigTest;
-    // The walks cast the image to this host's ElfN structs. An image for the
-    // other ELF class has different field offsets, and one in the other byte
-    // order byte-swaps every multi-byte field; either read through the native
-    // cast turns a plugin for another machine into garbage bounds. Each
-    // variant below is otherwise a well-formed native header, so only the
-    // ident gate can be what refuses it.
+    // See fixupImage's class/byte-order gate. Each variant is otherwise a
+    // well-formed native header, so only the ident gate can refuse it.
     var guarded = try GuardedImage.init(2048);
     defer guarded.deinit();
     const img = guarded.img;
@@ -365,8 +340,8 @@ test "an ELF image of the other class or byte order is refused before any walk" 
         const ph: *std.elf.ElfN.Phdr = @ptrCast(@alignCast(img.ptr + eh.phoff));
         ph.* = std.mem.zeroes(std.elf.ElfN.Phdr);
         // A DYNAMIC segment with no relocation tables: the native variant
-        // passes the ident gate and then walks to completion, so a refusal
-        // above cannot be this wake's missing-dynamic error in disguise.
+        // walks to completion, so a refusal cannot be a missing-dynamic error
+        // in disguise.
         ph.type = .DYNAMIC;
         ph.vaddr = @sizeOf(std.elf.ElfN.Ehdr) + @sizeOf(std.elf.ElfN.Phdr);
         const is_native = variant.class == native_class and variant.data == native_data;
@@ -396,14 +371,12 @@ test "a program header table past the end of the image is rejected" {
 }
 
 test "a program header table whose end overflows u64 is rejected" {
-    // The field is 32 bits on a 32-bit target, so the image this describes
-    // cannot be spelled there and the overflow cannot happen: the literal would
-    // not compile, taking the whole test binary down with it.
+    // On a 32-bit target the field is 32 bits: this overflow cannot happen and
+    // the literal would not compile, breaking the whole test binary.
     if (@bitSizeOf(@TypeOf(std.mem.zeroes(std.elf.ElfN.Ehdr).phoff)) < 64) return error.SkipZigTest;
     var eh: std.elf.ElfN.Ehdr = std.mem.zeroes(std.elf.ElfN.Ehdr);
-    // phoff + phentsize * phnum stays inside u64 but lands at
-    // 2^64 - 122879, which a u32 bound would truncate to 0x2001 and accept as a
-    // table inside a 16 KiB image.
+    // phoff + phentsize * phnum stays inside u64 at 2^64 - 122879, which a
+    // u32 bound would truncate to 0x2001 and accept inside a 16 KiB image.
     eh.phoff = 0xffffffff00002000;
     eh.phentsize = 0xffff;
     eh.phnum = 0xffff;
@@ -419,8 +392,7 @@ test "an image with no program header table is rejected" {
 
 test "a relative relocation rebases the slot against the load base" {
     const rel_type = relative_reloc_type orelse return error.SkipZigTest;
-    // Aligned as the mapped image is, so a slot at a pointer-aligned offset is
-    // one a *usize can be formed at.
+    // Aligned like a mapped image, so a *usize forms at pointer-aligned offsets.
     var image: [64]u8 align(@alignOf(usize)) = @splat(0);
     const base = @intFromPtr(&image);
     var relas = [_]std.elf.Rela{.{ .r_offset = 32, .r_info = rel_type, .r_addend = 0x1234 }};
@@ -444,8 +416,8 @@ test "a slot at a misaligned or out-of-image offset is rejected" {
     var image: [64]u8 align(@alignOf(usize)) = @splat(0);
     const base = @intFromPtr(&image);
 
-    // A pointer-sized slot the base address cannot hold at this alignment: the
-    // bound has to be the address space's own alignment, not a fixed 8.
+    // Misaligned for a pointer-sized slot: the bound must be the address
+    // space's own alignment, not a fixed 8.
     const misaligned: usize = @alignOf(usize) + 1;
     var bad_align = [_]std.elf.Rela{.{ .r_offset = misaligned, .r_info = rel_type, .r_addend = 0 }};
     try testing.expectError(error.ImageFixupFailed, applyRelativeRelocations(base, image.len, rel_type, bad_align[0..]));
@@ -458,19 +430,16 @@ test "a slot at a misaligned or out-of-image offset is rejected" {
 
 /// An image with an unmapped page after it.
 ///
-/// The fixup pass indexes raw pointers (a [*]Phdr, a [*]usize, a [*]Rela), and
-/// a raw pointer is exactly what Zig's slice bounds checks do not cover: an
-/// offset a crafted header aims past the end of the image is a wild access,
-/// not a panic. Ending the allocation where the image ends, and taking the page
-/// after it away with PROT_NONE, turns that access into a fault the test run
-/// cannot walk past. This walk is otherwise reachable only by mapping a real
-/// library, so a hostile `.asi` plugin is the only thing that would ever hand
-/// it a lie.
+/// The fixup pass indexes raw pointers ([*]Phdr, [*]usize, [*]Rela), which
+/// Zig's slice bounds checks do not cover: an offset a crafted header aims
+/// past the image is a wild access, not a panic. Ending the allocation at the
+/// image end and protecting the next page turns that access into a fault the
+/// test run cannot walk past. Outside tests only mapping a real library
+/// reaches this walk, so only a hostile `.asi` plugin would hand it a lie.
 const GuardedImage = struct {
     buf: []u8,
-    /// Aligned as a mapped image is, so the pass can form the `*Ehdr` and
-    /// `*Phdr` it forms over a real map without the test asserting an alignment
-    /// the image does not have.
+    /// Aligned like a mapped image, so the pass forms its `*Ehdr` and `*Phdr`
+    /// without the test asserting an alignment the image lacks.
     img: []align(@alignOf(std.elf.ElfN.Ehdr)) u8,
 
     fn init(img_len: usize) !GuardedImage {
@@ -488,28 +457,24 @@ const GuardedImage = struct {
     }
 
     fn deinit(self: *GuardedImage) void {
-        // The guard page is PROT_NONE, and unmapping a range that contains a
-        // protected page is fine, but restoring it first keeps the free
-        // independent of how the mapping was left.
+        // Unmapping a range holding the PROT_NONE guard page is fine, but
+        // restoring it first keeps the free independent of the mapping state.
         _ = std.os.linux.mprotect(self.buf.ptr + std.mem.alignForward(usize, self.img.len, std.heap.page_size_min), std.heap.page_size_min, .{ .READ = true, .WRITE = true });
         std.heap.page_allocator.free(self.buf);
     }
 };
 
-/// Stands in for the file on disk: the segment's copy has to be visible in the
-/// image, and a buffer that costs no descriptor and no second mapping is where
-/// it is visible from.
+/// Stands in for the file on disk: makes the segment copy visible in the image
+/// with no descriptor and no second mapping.
 fn fillSegment(_: ?*const std.posix.fd_t, _: u64, buf: []u8) anyerror!void {
     @memset(buf, 0xA5);
 }
 
 const mem_source = SegmentSource{ .fd = null, .readAt = fillSegment };
 
-/// Write the dynamic section of a crafted image: `pairs` unrelated entries, a
-/// DT_RELA and a DT_RELASZ at the two slots `off` and `sz`, and a DT_NULL when
-/// the fuzzer wants the walk to stop on the terminator rather than on the end
-/// of the image. Returns nothing: the caller already knows the table, so there
-/// is no entry list to hand back.
+/// Write a crafted image's dynamic section: `pairs` unrelated entries, a
+/// DT_RELA and a DT_RELASZ at slots `off` and `sz`, and a DT_NULL when the
+/// fuzzer wants the walk to stop on the terminator, not the image end.
 fn writeDynamic(img: []u8, dyn_vaddr: usize, pairs: usize, off: usize, off_value: usize, sz: usize, sz_value: usize) void {
     const dyn: [*]usize = @ptrCast(@alignCast(img.ptr + dyn_vaddr));
     for (dyn[0 .. pairs * 2]) |*v| v.* = 0;
@@ -520,10 +485,10 @@ fn writeDynamic(img: []u8, dyn_vaddr: usize, pairs: usize, off: usize, off_value
     if (pairs > 0 and dyn[2 * pairs - 1] == 0) dyn[2 * pairs - 1] = 0; // DT_NULL terminator
 }
 
-/// The bytes the pass is allowed to write: writable PT_LOAD segments that pass
-/// the in-image bound, and relocation slots that pass the alignment and range
-/// bound. Over-marking is harmless (a slot the pass never reached is marked but
-/// stays untouched), so the check the caller runs stays one-directional.
+/// The bytes the pass may write: writable PT_LOAD segments within the image,
+/// and relocation slots passing the alignment and range bound. Over-marking
+/// is harmless (an unreached slot stays untouched), so the caller's check is
+/// one-directional.
 fn writableBytes(alloc: std.mem.Allocator, img_len: usize, phdrs: []const std.elf.ElfN.Phdr, relas: []align(1) const std.elf.Rela) ![]bool {
     const owned = try alloc.alloc(bool, img_len);
     @memset(owned, false);
@@ -541,11 +506,9 @@ fn writableBytes(alloc: std.mem.Allocator, img_len: usize, phdrs: []const std.el
 
 test "fuzz: a crafted ELF image is refused or repaired inside its own bytes" {
     if (native_os != .linux) return error.SkipZigTest;
-    // Every field the walk reads is file-controlled and every one of them can
-    // lie, so the corpus is not a byte soup: each image is an ELF skeleton
-    // with the lying fields fuzzed, because a soup is rejected at the magic and
-    // never reaches the program header, dynamic, or relocation walks that this
-    // pass exists to bound.
+    // Every field the walk reads can lie, but byte soup dies at the magic and
+    // never reaches the program header, dynamic, or relocation walks this pass
+    // bounds, so each image is an ELF skeleton with the lying fields fuzzed.
     var prng = std.Random.DefaultPrng.init(0xE1F);
     const rand = prng.random();
     const alloc = testing.allocator;
@@ -569,9 +532,8 @@ test "fuzz: a crafted ELF image is refused or repaired inside its own bytes" {
 
         const eh: *std.elf.ElfN.Ehdr = @ptrCast(@alignCast(img.ptr));
         @memcpy(&eh.ident.magic, std.elf.MAGIC);
-        // Pin class and byte order to this host's: the pass now refuses any
-        // other, and a random ident would reject most iterations at that gate
-        // without reaching the walks this corpus exists to bound.
+        // Pin class and byte order to the host's: the pass refuses any other,
+        // so a random ident would stop most iterations before the walks.
         eh.ident.class = if (@sizeOf(usize) == 8) .@"64" else .@"32";
         eh.ident.data = switch (builtin.cpu.arch.endian()) {
             .little => .@"2LSB",
@@ -587,9 +549,8 @@ test "fuzz: a crafted ELF image is refused or repaired inside its own bytes" {
         for (phdrs[0..phnum]) |*ph| ph.* = std.mem.zeroes(std.elf.ElfN.Phdr);
         phdrs[0].type = .LOAD;
         phdrs[0].flags = .{ .W = true, .R = true };
-        // The field types are the ELF class's (u32 on a 32-bit target, u64 on
-        // a 64-bit one); range over the field type so this test compiles on
-        // both. The values stay in-image either way.
+        // Field types follow the ELF class (u32 or u64); ranging over the
+        // field type compiles on both. Values stay in-image either way.
         phdrs[0].vaddr = rand.intRangeAtMost(@TypeOf(phdrs[0].vaddr), 0, img_len);
         phdrs[0].filesz = rand.intRangeAtMost(@TypeOf(phdrs[0].filesz), 0, img_len);
         phdrs[0].offset = rand.int(@TypeOf(phdrs[0].offset));
@@ -601,9 +562,9 @@ test "fuzz: a crafted ELF image is refused or repaired inside its own bytes" {
         phdrs[1].vaddr = dyn_vaddr;
         phdrs[3].type = .NOTE;
 
-        // The relocation table: entries with a fuzzed r_info, so most are
-        // skipped as another type and a few are applied, with r_offset ranging
-        // over aligned, misaligned, in-image, and past-the-end values.
+        // Relocations with fuzzed r_info (some skipped as another type, some
+        // applied) and r_offset over aligned, misaligned, in-image, and
+        // past-the-end values.
         const relas: [*]align(1) std.elf.Rela = @ptrCast(@alignCast(img.ptr + rela_off));
         const n_relas = rand.intRangeAtMost(usize, 0, rela_cap);
         for (relas[0..n_relas]) |*r| {
@@ -616,9 +577,8 @@ test "fuzz: a crafted ELF image is refused or repaired inside its own bytes" {
                 .r_addend = rand.int(@TypeOf(r.r_addend)),
             };
         }
-        // DT_RELASZ is a byte count and a lying one need not agree with the
-        // table planted above: truncated below one entry, cut mid-entry, or
-        // past the image entirely.
+        // A lying DT_RELASZ (byte count) may disagree with the table: below one
+        // entry, cut mid-entry, or past the image.
         const rela_sz = switch (rand.intRangeAtMost(u8, 0, 3)) {
             0 => n_relas * @sizeOf(std.elf.Rela) + rand.intRangeAtMost(usize, 0, @sizeOf(std.elf.Rela) * 2),
             1 => rand.intRangeAtMost(usize, 0, n_relas * @sizeOf(std.elf.Rela)),
@@ -626,8 +586,8 @@ test "fuzz: a crafted ELF image is refused or repaired inside its own bytes" {
             else => rand.int(usize),
         };
 
-        // The two tags sit at distinct slots, so neither is overwritten by the
-        // other and the table the pass reads is the one this harness marked.
+        // The two tags sit at distinct slots, so neither overwrites the other
+        // and the pass reads the table this harness marked.
         const pairs = rand.intRangeAtMost(usize, 2, 40);
         const off_slot = rand.intRangeAtMost(usize, 0, pairs - 1);
         const sz_slot = rand.intRangeAtMost(usize, 0, pairs - 1);
@@ -635,9 +595,9 @@ test "fuzz: a crafted ELF image is refused or repaired inside its own bytes" {
 
         const before = try alloc.dupe(u8, img);
         defer alloc.free(before);
-        // The pass reads floor(rela_sz / 24) entries from the table offset, so
-        // that is the set whose slots it may write; a lie that sends it past
-        // the table is rejected before any relocation is applied.
+        // The pass may write only the slots of the floor(rela_sz / 24) entries
+        // at the table offset; a size past the image is rejected before any
+        // relocation is applied.
         const applied = if (rela_off != 0 and rela_sz <= img_len - rela_off) rela_sz / @sizeOf(std.elf.Rela) else 0;
         const owned = try writableBytes(alloc, img_len, phdrs[0..phnum], @as([*]align(1) const std.elf.Rela, @ptrCast(relas))[0..applied]);
         defer alloc.free(owned);
@@ -645,9 +605,8 @@ test "fuzz: a crafted ELF image is refused or repaired inside its own bytes" {
         // The whole point: a bad image must fail the load, never the process.
         fixupImage(img, mem_source) catch {};
 
-        // Nothing outside the bytes the pass owns may have moved, and nothing
-        // outside the image is mapped at all, so an escaped access faults
-        // above instead of passing unnoticed.
+        // Nothing outside the owned bytes may have moved; nothing past the
+        // image is mapped, so an escaped access faults above, not silently.
         for (img, 0..) |now, k| {
             if (!owned[k]) try testing.expectEqual(before[k], now);
         }
@@ -656,10 +615,9 @@ test "fuzz: a crafted ELF image is refused or repaired inside its own bytes" {
 
 test "fuzz: a second pass over a crafted image settles where the first one did" {
     if (native_os != .linux) return error.SkipZigTest;
-    // The pair assertion across the mapping boundary: re-running the pass over
-    // the same bytes must not move anything the first run settled. A length
-    // field the pass both read and wrote, or a count a lie made grow between
-    // runs, shows up here as a diff rather than as a crash.
+    // Re-running the pass over the same bytes must not move anything the
+    // first run settled. A length field the pass both reads and writes, or a
+    // count a lie grows between runs, shows here as a diff, not a crash.
     var prng = std.Random.DefaultPrng.init(0xE1F01);
     const rand = prng.random();
     const alloc = testing.allocator;

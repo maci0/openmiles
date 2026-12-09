@@ -1,13 +1,13 @@
 # Miles Sound System (MSS) API Support Matrix
 
-This matrix tracks the availability of major API groups across different historical versions of MSS and the current implementation status in **OpenMiles**.
+Availability of the major API groups across historical MSS versions, and their implementation status in **OpenMiles**.
 
 > **Export ABI:** every swept `-Dmss-version` build (v3, v4, v5, v6.1, v6.5, v7,
 > v8, v9) reproduces its reference `mss32.dll`'s decorated export table with
 > **zero missing exports**; `6`, `6.0`, and `6.6` are unswept (no committed
 > reference DLL) and are checked against the export table by
 > `scripts/check_header.py`. The "OpenMiles" column below tracks *behaviour*,
-> not symbol presence — every swept symbol is present.
+> not symbol presence; every swept symbol is present.
 
 ## Support Legend
 - 🟢 **Full:** Functionally implemented and verified.
@@ -87,7 +87,7 @@ event-text and soundbank layers, and the event execution VM's *bookkeeping*
 caps, event-length, cache/persist accounting) are functional. The main remaining
 gap is routing event-driven sound instances through the miniaudio mixer (actual
 audio output) and applying ramp/blend/LFO to live volume/pitch. Legacy `DIG_` and
-`MDI_` prefix aliases are not currently exported but could be added as PE export aliases if needed for older titles.
+`MDI_` prefix aliases are not exported; they could be added as PE export aliases if older titles need them.
 
 **Legacy Compatibility Features:**
 - `AIL_waveOutOpen`, `AIL_midiOutOpen` for games that use older waveOut-style initialization.

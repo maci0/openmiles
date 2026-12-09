@@ -1,15 +1,14 @@
-//! src/mss.h is the C declaration a consumer compiles against, so a number in
-//! it is as much a contract as an export in main.zig. scripts/check_header.py
-//! already holds the header's function declarations against the export table;
-//! what it cannot see is a constant, and the AILFILETYPE_* block is the one
-//! place the header hands a consumer a raw number to compare a return value
-//! against. The two drift silently: the header keeps compiling, the engine
-//! renumbers, and every consumer's file-type switch quietly falls through to
-//! its default arm.
+//! src/mss.h is what a consumer compiles against, so a number in it is as much
+//! a contract as an export in main.zig. scripts/check_header.py checks the
+//! function declarations against the export table but not constants, and the
+//! AILFILETYPE_* block is the one place the header hands a consumer a raw
+//! number to compare a return value against. Drift is silent: the header
+//! keeps compiling, the engine renumbers, and every consumer's file-type
+//! switch falls through to its default arm.
 //!
-//! So the constants are read out of the header and driven through the real
-//! classifier, one fixture per name. A fixture that stops classifying the way
-//! the header says fails here rather than in a game.
+//! So the constants are read from the header and driven through the real
+//! classifier, one fixture per name; a fixture that stops classifying as the
+//! header says fails here rather than in a game.
 
 const std = @import("std");
 const testing = std.testing;
@@ -18,18 +17,16 @@ const api_v8 = @import("api/v8.zig");
 
 const header = @embedFile("mss.h");
 
-/// One AILFILETYPE_* name, without the AILFILETYPE_ prefix, and the value
-/// src/mss.h gives it. The name is a slice of the embedded header itself rather
-/// than a built string, so the parsed table holds no pointer a later
-/// comptime allocation could invalidate.
+/// One AILFILETYPE_* name, without the prefix, and its src/mss.h value. The
+/// name slices the embedded header rather than a built string, so the parsed
+/// table holds no pointer a later comptime allocation could invalidate.
 const Constant = struct { name: []const u8, value: i32 };
 
 const define_prefix = "#define ";
 const file_type_prefix = define_prefix ++ "AILFILETYPE_";
 
-/// The header's AILFILETYPE_* block, read once at compile time. Lookups go
-/// through this rather than re-scanning, so the parse is paid for once however
-/// many names a test resolves. Fixed-capacity and copied out by value: a global
+/// The header's AILFILETYPE_* block, parsed once at compile time however many
+/// names tests resolve. Fixed-capacity and copied out by value: a global
 /// cannot point into a comptime var.
 const Parsed = struct { items: [64]Constant, len: usize };
 
@@ -52,12 +49,12 @@ const file_type_constants: Parsed = blk: {
     break :blk .{ .items = buf, .len = n };
 };
 
-/// The value src/mss.h gives AILFILETYPE_<name>, or a compile error when the
-/// header does not carry that name: a row whose constant was renamed has to
-/// stop the build, not quietly pass.
+/// The src/mss.h value of AILFILETYPE_<name>, or a compile error when the
+/// header lacks that name: a row whose constant was renamed must stop the
+/// build, not pass.
 fn aILFileType(comptime name: []const u8) i32 {
-    // The search runs at comptime even when the caller is a runtime one, so
-    // only a name the header dropped reaches the compile error.
+    // Searched at comptime even for a runtime caller, so only a name the
+    // header dropped reaches the compile error.
     const value: ?i32 = comptime blk: {
         for (file_type_constants.items[0..file_type_constants.len]) |c| {
             if (std.mem.eql(u8, c.name, name)) break :blk c.value;
@@ -67,11 +64,10 @@ fn aILFileType(comptime name: []const u8) i32 {
     return value orelse @compileError("mss.h declares no AILFILETYPE_" ++ name);
 }
 
-/// The value behind a `#define <name> <decimal>` line outside the AILFILETYPE
+/// The value of a `#define <name> <decimal>` line outside the AILFILETYPE
 /// block, or null when the header has no such define. A parenthesized value
-/// (MSS_BUFFER_HEAD spells its -1 that way) parses the same as a bare one. The
-/// block above is pre-parsed because it is the one read once per fixture; a
-/// one-off lookup scans for itself.
+/// (MSS_BUFFER_HEAD's -1) parses like a bare one. Only the block above, read
+/// once per fixture, is pre-parsed; a one-off lookup scans for itself.
 fn headerDefine(comptime name: []const u8) ?i32 {
     return comptime blk: {
         @setEvalBranchQuota(500_000);
@@ -91,8 +87,8 @@ fn headerDefine(comptime name: []const u8) ?i32 {
 }
 
 test "mss.h declares exactly the AILFILETYPE_* set this test drives" {
-    // 22 declares, 22 driven: a constant added to the header without a fixture
-    // here is one no run has checked against the engine.
+    // 22 declared, 22 driven: a constant added to the header without a
+    // fixture here is unchecked against the engine.
     try testing.expectEqual(@as(usize, 22), file_type_constants.len);
 }
 
@@ -114,11 +110,10 @@ const adpcm_wav = "RIFF" ++ "\x70\x00\x00\x00" ++ "WAVE" ++
     "fact" ++ "\x04\x00\x00\x00" ++ "\x40\x00\x00\x00" ++
     "data" ++ "\x40\x00\x00\x00" ++ "\x11\x22\x33\x44" ++ @as([60]u8, @splat(0x55));
 
-// Two more plain WAVs, distinguished only by their fmt format tag: 0x0003 is a
-// codec this build has no name for, so the classifier falls back to
-// OTHER_WAV, while 0x0069 at 4 bits is XBOX ADPCM and keeps its own code. Both
-// go in a 16-byte fmt chunk, because the chunk walk stops at WAVE_FORMATEXTENSIBLE
-// whose SubFormat is not PCM.
+// Two plain WAVs differing only in fmt format tag: 0x0003 is a codec this
+// build has no name for, so it falls back to OTHER_WAV; 0x0069 at 4 bits is
+// XBOX ADPCM with its own code. Both use a 16-byte fmt chunk, because the
+// chunk walk stops at a WAVE_FORMATEXTENSIBLE whose SubFormat is not PCM.
 const other_wav = "RIFF" ++ "\x2C\x00\x00\x00" ++ "WAVE" ++ "fmt " ++ "\x10\x00\x00\x00" ++
     "\x03\x00\x01\x00" ++ "\x44\xAC\x00\x00" ++ "\x88\x58\x01\x00" ++
     "\x04\x00\x10\x00" ++ "data" ++ "\x00\x00\x00\x00";
@@ -155,9 +150,8 @@ test "mss.h AILFILETYPE_* names classify what the header says they do" {
         .{ .name = "OGG_SPEEX", .image = speex },
         .{ .name = "BINKA", .image = binka },
     };
-    // inline: the constant behind each row's name is resolved at compile time,
-    // so a name the header dropped is a compile error here rather than a row
-    // that quietly passes.
+    // inline: each row's constant resolves at compile time, so a name the
+    // header dropped is a compile error, not a row that passes.
     inline for (images) |row| {
         const got = openmiles.detectFileType(@constCast(row.image.ptr), @intCast(row.image.len));
         try testing.expectEqual(aILFileType(row.name), got);
@@ -197,8 +191,8 @@ test "AILFILETYPE_UNKNOWN is 0, and is what an unusable buffer reports" {
 }
 
 test "MSS_BUFFER_HEAD is the -1 AIL_load_sample_buffer resolves a ring head from" {
-    // The header spells the head slot as a name, and the engine reads it as a
-    // literal -1 out of the argument, so a sign change in either shows up here.
+    // The header names the head slot and the engine reads a literal -1 from
+    // the argument, so a sign change in either shows up here.
     try testing.expectEqual(@as(i32, -1), headerDefine("MSS_BUFFER_HEAD").?);
 }
 
@@ -241,17 +235,17 @@ test "mss.h status/format constants match the engine enums" {
 }
 
 test "openmiles.FileType carries exactly the AILFILETYPE_* set mss.h declares" {
-    // A code added to the header's block without an engine variant (or the
-    // reverse) makes that classifier arm a bare literal again, so both
-    // directions fail here. UNKNOWN is variant and declare alike (0).
+    // A header code without an engine variant (or the reverse) makes that
+    // classifier arm a bare literal again, so both directions fail here.
+    // UNKNOWN is both variant and define (0).
     const info = @typeInfo(openmiles.FileType).@"enum";
     comptime var named = 0;
     inline for (info.field_names) |name| {
         named += 1;
         try testing.expect(aILFileTypeComptime(name) != null);
     }
-    // field_names holds only the named variants (the `_` marker is not a
-    // field), so the counts compare directly.
+    // field_names holds only named variants (`_` is not a field), so the
+    // counts compare directly.
     try testing.expectEqual(file_type_constants.len, named);
 }
 
@@ -268,9 +262,9 @@ fn aILFileTypeComptime(comptime name: []const u8) ?i32 {
 
 fn fileTypeNameMatches(comptime variant: []const u8, header_name: []const u8) bool {
     // Variant spellings are lowercase file-type words (mpeg_l3, v12_voice);
-    // the header spells AILFILETYPE_MPEG_L3_AUDIO. Fold and compare the
-    // variant as a prefix of the header name, with the MPEG/VOICE suffix
-    // the header adds beyond the variant's own tail.
+    // the header spells AILFILETYPE_MPEG_L3_AUDIO. Upper-case the variant and
+    // match it as a prefix of the header name, allowing the _AUDIO or _WAV
+    // suffix the header adds beyond the variant's own tail.
     comptime var up: [32]u8 = undefined;
     comptime var n: usize = 0;
     for (variant) |ch| {

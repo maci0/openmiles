@@ -65,10 +65,9 @@ pub fn AIL_enumerate_filter_attributes(filter: *anyopaque, next: *?*anyopaque, n
     _ = filter;
     const idx: usize = if (next.* == null) 0 else @intFromPtr(next.*);
     if (idx >= filter_attr_names.len) {
-        // MSSENUM contract: the terminal call clears the cursor and the
-        // destination, so a loop that follows `next` terminates, and a caller
-        // that reads the name before the return value does not get the first
-        // attribute back on a call that reported no attribute.
+        // MSSENUM contract: the terminal call clears cursor and destination,
+        // so a loop following `next` terminates and a caller reading the name
+        // before the return value does not get the first attribute back.
         next.* = null;
         name.* = "";
         return 0;
@@ -84,9 +83,8 @@ pub fn AIL_enumerate_filter_sample_attributes(filter: *anyopaque, next: *?*anyop
 pub fn AIL_filter_sample_attribute(s_opt: ?*Sample, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const s = s_opt orelse return;
     const out: *f32 = @ptrCast(@alignCast(val));
-    // No attached filter reads as 0, the same value Filter.getAttribute gives an
-    // unknown attribute; leaving the caller's buffer untouched hands back
-    // whatever was on its stack.
+    // No attached filter reads as 0, as Filter.getAttribute does for an
+    // unknown attribute; an untouched buffer would return stack garbage.
     out.* = if (s.attached_filter) |filter| filter.getAttribute(std.mem.span(name)) else 0.0;
 }
 pub fn AIL_set_filter_sample_preference(s_opt: ?*Sample, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {

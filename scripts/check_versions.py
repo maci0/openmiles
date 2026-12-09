@@ -54,10 +54,9 @@ SCRIPT_KV_RE = re.compile(r"^\s*'([^'|]+)\|([^']*)'\s*$")  # 'name|reason' entri
 def array_body(text: str, name: str) -> str:
     """Return the text inside the `( ... )` array assigned to `name`.
 
-    Covers both spellings: a one-line list of bare names (`VERSIONS=(3 4)`) and
-    a multi-line array of `'name|reason'` entries. The sweep spells its tables
-    that way rather than `declare -A`: macOS ships bash 3.2, which has no
-    associative arrays, and macOS is a documented host for the sweep.
+    Covers a one-line list of bare names (`VERSIONS=(3 4)`) and a multi-line
+    array of `'name|reason'` entries. The sweep avoids `declare -A`: macOS, a
+    documented sweep host, ships bash 3.2 without associative arrays.
     """
     match = re.search(rf"^(?:declare\s+-A\s+)?{name}=\((.*?)\)", text, re.MULTILINE | re.DOTALL)
     if not match:
@@ -106,11 +105,9 @@ def parse_script_entries(text: str, name: str) -> dict[str, str | None]:
 def parse_header_error_versions(text: str) -> set[int]:
     """The encoded values src/mss.h's #error names in its rejection message.
 
-    mss.h validates OPENMILES_MSS_VERSION against a list spelled out in the
-    #error text, because a preprocessor cannot loop over it. That makes the
-    message a third place the accepted set is written down; this reads it back
-    so a version added to the map and dropped from the header is a reported
-    problem rather than a consumer's compile error.
+    The preprocessor cannot loop, so the #error text is a third copy of the
+    accepted set; reading it back reports a version added to the map but not
+    the header, instead of leaving it a consumer's compile error.
     """
     match = re.search(r'#error\s+"OPENMILES_MSS_VERSION must be one of ([\d,\s]+?)\s*\(', text)
     if not match:
@@ -131,8 +128,8 @@ def parse_header_default(text: str) -> int:
 def parse_build_default(text: str) -> str:
     """The -Dmss-version value build.zig takes when the caller names none.
 
-    It is the value a plain `zig build` ships, so a consumer who compiles
-    against the installed header with no -D defines has to get the same build.
+    A plain `zig build` ships it, so a consumer compiling against the
+    installed header with no -D defines must get the same build.
     """
     match = re.search(
         r'b\.option\(\[\]const u8, "mss_version".*?orelse\s+"([^"]+)"', text, re.DOTALL
@@ -146,10 +143,9 @@ def parse_build_default(text: str) -> str:
 def parse_readme_versions(text: str) -> list[str]:
     """The accepted set the README spells, in the order it lists it.
 
-    The README is where a consumer picks a version from, so its list is the
-    one they read rather than `zig build --help`, which prints the same set
-    from build.zig. A version added to the build and not to the README is a
-    version that exists and is undiscoverable.
+    Consumers pick a version from the README, not `zig build --help` (same
+    set, from build.zig). A version in the build but not the README is
+    undiscoverable.
     """
     match = re.search(r"`-Dmss-version=<([^>]+)>`", text)
     if not match:
@@ -170,11 +166,10 @@ def parse_readme_default(text: str) -> str:
 def header_problems(build_versions, header_versions, header_error_versions):
     """Report every way the header's accepted set differs from the build's.
 
-    The two header lists were only compared with each other, which catches one
-    of the two directions. A value the header accepts that no build produces is
-    the other: it compiles for a consumer, and for every version probe
-    check_header.py runs, because each of those selects a value build.zig does
-    know. Nothing else in the tree would notice it.
+    Comparing the two header lists with each other catches one direction. The
+    other is a value the header accepts that no build produces: it compiles
+    for consumers and for every check_header.py probe (each selects a value
+    build.zig knows), and nothing else in the tree notices it.
     """
     problems = []
     if header_error_versions != header_versions:
@@ -196,11 +191,9 @@ def header_problems(build_versions, header_versions, header_error_versions):
 def default_problems(build_versions, build_default, header_default, header_error_versions):
     """Report the two defaults that have to name the same build.
 
-    The default is written once in the file a consumer compiles against and
-    once in the file a builder configures, and neither can see the other: a
-    consumer who defines no version gets the header's, a build that names none
-    gets build.zig's, and the two disagreeing is an ABI-shaped DLL nobody asked
-    for.
+    A consumer defining no version gets the header's default; a build naming
+    none gets build.zig's. Neither file sees the other, and a mismatch yields
+    an ABI-shaped DLL nobody asked for.
     """
     problems = []
     if build_default not in build_versions:
@@ -225,11 +218,10 @@ def default_problems(build_versions, build_default, header_default, header_error
 def readme_problems(build_versions, build_default, readme):
     """Report a README whose version list or default is not the build's.
 
-    The README is where a consumer picks a version from, ahead of
-    `zig build --help`, which prints the same set from build.zig. A version the
-    build takes and the README does not list is a version that exists and is
-    undiscoverable, and a default named in one place and not the other sends
-    the reader to rebuild a version they were never going to get.
+    Consumers pick a version from the README, ahead of `zig build --help`
+    (same set, from build.zig). An unlisted version is undiscoverable, and a
+    mismatched default sends the reader to rebuild a version they were never
+    going to get.
     """
     problems = []
     readme_versions = parse_readme_versions(readme)
@@ -257,9 +249,8 @@ def main():
     parser = argparse.ArgumentParser(
         prog=PROG,
         allow_abbrev=False,
-        # The docstring is laid out as prose and a column-aligned list of the
-        # files that must agree; the default formatter reflows both into
-        # one paragraph, losing the alignment that makes it readable.
+        # Keep the docstring's column-aligned file list; the default
+        # formatter reflows it into one paragraph.
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=__doc__,
         epilog="Exit status: 0 every value is swept or declared unswept, 1 a value is not, "

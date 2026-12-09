@@ -1,7 +1,6 @@
 //! Zig root for the C test harnesses (play_test, midi_test, full_suite,
-//! rib_test). Each exe carries its own C main via a linked object; this
-//! file only forwards argv to it, so it is named for the job, not for
-//! being empty.
+//! rib_test). Each exe links its own C main; this file only forwards argv
+//! to it.
 
 const std = @import("std");
 

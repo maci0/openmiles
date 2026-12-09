@@ -7,22 +7,20 @@ const log = root.log;
 /// Bytes an IMA ADPCM WAV header occupies before its payload.
 pub const adpcm_header_size: usize = 8 + 4 + 8 + 20 + 8 + 4 + 8;
 
-/// Samples one IMA ADPCM block holds per channel: the 4-byte-per-channel block
-/// header contributes one sample per channel, and each remaining nibble one
-/// more. `block_size` must exceed the header (`4 * channels`), or the
-/// subtraction underflows; both callers check that first. One formula for the
-/// writers here and the reader in audio_detect.zig, so the block walk and the
-/// sample count cannot drift apart.
+/// Samples per channel in one IMA ADPCM block: one from the 4-byte-per-channel
+/// header plus one per remaining nibble. `block_size` must exceed the header
+/// (`4 * channels`) or the subtraction underflows; both callers check first.
+/// Shared by the writers here and the reader in audio_detect.zig so block walk
+/// and sample count cannot drift.
 pub fn imaSamplesPerBlock(block_size: u32, channels: u32) u32 {
     return (block_size - 4 * channels) * 8 / (4 * channels) + 1;
 }
 
 /// Write the RIFF/WAVE + fmt (IMA ADPCM) + fact + data header for a `data_size`
-/// byte payload into the front of `buf`, which must be at least
-/// `adpcm_header_size` long. Returns the offset the payload starts at.
-/// `block_size` must be a valid u16 block alignment (both callers check),
-/// `samples_per_block` is samples per block and `total_per_ch` the fact-chunk
-/// sample count.
+/// byte payload into the front of `buf` (at least `adpcm_header_size` long).
+/// Returns the payload offset. `block_size` must be a valid u16 block
+/// alignment (both callers check); `total_per_ch` is the fact-chunk sample
+/// count.
 fn writeAdpcmWavHeader(
     buf: []u8,
     channels: u16,
@@ -72,21 +70,19 @@ fn writeAdpcmWavHeader(
     return o;
 }
 
-/// Wrap already-encoded IMA ADPCM block data in a WAV container so a standard
-/// WAV decoder (miniaudio) can decode it. Mirrors buildAdpcmWav's header layout
-/// but copies the supplied ADPCM bytes verbatim instead of encoding. `block_size`
-/// is the ADPCM block alignment; `total_per_ch` is the decoded sample count per
+/// Wrap encoded IMA ADPCM blocks in a WAV container for a standard WAV decoder
+/// (miniaudio). Same header as buildAdpcmWav, payload copied verbatim.
+/// `block_size` is the block alignment; `total_per_ch` the decoded samples per
 /// channel (the fact-chunk value).
 pub fn wrapAdpcmInWav(alloc: std.mem.Allocator, adpcm: []const u8, block_size: u32, channels: u16, rate: u32, total_per_ch: u32) ![]u8 {
     if (channels == 0 or channels > 2) return error.InvalidParam;
     const ch: u32 = channels;
     // block_size is a u16 WAV field; reject out-of-range values so neither the
-    // u16 store nor the (block_size-4*ch)*8 math can overflow/panic.
+    // u16 store nor the (block_size-4*ch)*8 math can overflow.
     if (block_size <= 4 * ch or block_size > 0xFFFF) return error.InvalidParam;
     const samples_per_block: u32 = imaSamplesPerBlock(block_size, ch);
-    // wSamplesPerBlock is a u16 field; a block alignment inside the u16 range
-    // can still imply more samples than that (mono block_size 65535 -> 131063),
-    // which the header store below would truncate.
+    // wSamplesPerBlock is u16; an in-range block alignment can imply more
+    // (mono block_size 65535 -> 131063), which the store would truncate.
     if (samples_per_block > 0xFFFF) return error.InvalidParam;
     if (adpcm.len > std.math.maxInt(u32)) return error.InvalidParam;
     const data_size: u32 = @intCast(adpcm.len);
@@ -99,14 +95,12 @@ pub fn wrapAdpcmInWav(alloc: std.mem.Allocator, adpcm: []const u8, block_size: u
 
 pub fn buildWavFromPcm(allocator: std.mem.Allocator, pcm_data: []const u8, channels: u16, sample_rate: u32, bits: u16) ![]u8 {
     if (pcm_data.len > std.math.maxInt(u32) - 44) return error.InvalidParam;
-    // Reject parameters no whole-byte PCM header can represent exactly:
-    // zero channels or a sub-byte non-multiple-of-8 bit depth would write a
-    // block_align/byte_rate that understates the frame size (bits/8 floors),
-    // and a channel count whose frame size overflows the u16 block_align
-    // field would saturate there while byte_rate saturates at u32, so the
-    // two header fields would disagree. Callers that clamped first keep
-    // working; fuzz inputs that overflow now error instead of emitting an
-    // internally inconsistent WAV.
+    // Reject parameters no whole-byte PCM header represents exactly: zero
+    // channels or a non-multiple-of-8 bit depth understate block_align/
+    // byte_rate (bits/8 floors), and a frame size overflowing the u16
+    // block_align saturates there while byte_rate saturates at u32, so the
+    // fields disagree. Overflowing inputs error instead of emitting an
+    // inconsistent WAV.
     if (channels == 0 or bits == 0 or bits % 8 != 0) return error.InvalidParam;
     const bytes_per_sample: u32 = @as(u32, bits) / 8;
     if (@as(u32, channels) *| bytes_per_sample > std.math.maxInt(u16)) return error.InvalidParam;
@@ -144,9 +138,8 @@ pub const ima_step_table = [89]i32{
 pub const ima_index_table = [16]i32{ -1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8 };
 
 fn imaEncode(sample: i16, predictor: *i32, step_idx: *i32) u8 {
-    // step_idx is 0..88 on entry by invariant: every caller seeds 0 and the
-    // update at the foot of this fn clamps it back to 0..88, so the table
-    // read needs no per-sample clamp. The foot clamp is what keeps it.
+    // step_idx is 0..88 on entry: callers seed 0 and the clamp at the foot of
+    // this fn keeps it there, so the table read needs no per-sample clamp.
     const step = ima_step_table[@intCast(step_idx.*)];
     var diff: i32 = @as(i32, sample) - predictor.*;
     var nibble: u8 = 0;
@@ -182,21 +175,19 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
     // `block_size - 4*ch` samples-per-block computation below.
     if (channels == 0 or channels > 2) return error.InvalidParam;
     const ch: u32 = channels;
-    // MSS block alignment (mssadpcm.cpp): 256<<(channels/2) — 256 mono, 512
-    // stereo — scaled up with the sample rate above 11025 Hz. Computed in u64 so
+    // MSS block alignment (mssadpcm.cpp): 256<<(channels/2) (256 mono, 512
+    // stereo), scaled up with the sample rate above 11025 Hz. Computed in u64 so
     // an adversarial rate can't overflow; clamped to the u16 blockalign field.
     var bs: u64 = @as(u64, 256) << @intCast(ch / 2);
     if (rate > 11025) bs *= (@as(u64, rate) + 5000) / 11025;
     if (bs <= 4 * ch or bs > 0xFFFF) return error.InvalidParam;
     const block_size: u32 = @intCast(bs);
     const samples_per_block: u32 = imaSamplesPerBlock(block_size, ch);
-    // wSamplesPerBlock is a u16 field: a block alignment inside the u16 range
-    // can still imply more samples per block than that stores.
+    // wSamplesPerBlock is u16; an in-range block alignment can imply more.
     if (samples_per_block > 0xFFFF) return error.InvalidParam;
-    // Bound the sample count before the round-up and the product below: on the
-    // 32-bit target `total_per_ch + samples_per_block - 1` and
-    // `num_blocks * block_size` both wrap before any of these checks could see
-    // it.
+    // Bound the sample count first: on the 32-bit target
+    // `total_per_ch + samples_per_block - 1` and `num_blocks * block_size`
+    // wrap before later checks could see it.
     if (total_per_ch > std.math.maxInt(u32)) return error.InvalidParam;
     const num_blocks: usize = total_per_ch / samples_per_block + @intFromBool(total_per_ch % samples_per_block != 0);
     // Reject inputs whose encoded size would not fit the 32-bit WAV size fields.
@@ -206,12 +197,11 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
     var buf = try alloc.alloc(u8, adpcm_header_size + data_size);
     errdefer alloc.free(buf);
     var o = writeAdpcmWavHeader(buf, channels, rate, block_size, samples_per_block, @intCast(total_per_ch), data_size);
-    // MSS (mssadpcm.cpp) initializes the IMA step index to 0 once and CARRIES it
-    // across every block (convert_to_adpcm reads/writes *plstepi/*prstepi), while
-    // the predictor is reset to each block's first sample. Each block header thus
-    // stores the step index carried in from the previous block, not a fresh 0.
-    // Carrying it here makes our encoded image byte-identical to MSS for multi-
-    // block audio (the per-block reset would diverge from block 2 on).
+    // MSS (mssadpcm.cpp) sets the IMA step index to 0 once and CARRIES it
+    // across blocks (convert_to_adpcm reads/writes *plstepi/*prstepi), while
+    // the predictor resets to each block's first sample, so each header
+    // stores the carried step index, not 0. Carrying it keeps multi-block
+    // output byte-identical to MSS (a per-block reset diverges from block 2).
     var sidx: i32 = 0;
     var sl: i32 = 0;
     var sr: i32 = 0;
@@ -279,11 +269,9 @@ pub const DecodedPcm = struct {
 };
 
 /// Decode a WAV-wrapped IMA-ADPCM image to owned interleaved 16-bit PCM.
-/// Shared by the mixer source path and AIL_decompress_ADPCM, which both wrap
-/// the raw blocks and drive the same miniaudio decode; the two copies had
-/// drifted (differing scratch sizes, and a zero-channel divide guard that only
-/// one of them carried). The channel count is clamped to at least 1 so the
-/// frames-per-chunk division below cannot divide by zero.
+/// Shared by the mixer source path and AIL_decompress_ADPCM, which wrap the
+/// raw blocks and drive the same miniaudio decode. The channel count is
+/// clamped to at least 1 so the frames-per-chunk division cannot divide by 0.
 pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm {
     var decoder: root.ma.ma_decoder = undefined;
     var cfg = root.ma.ma_decoder_config_init(root.ma.ma_format_s16, 0, 0);
@@ -297,12 +285,10 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
 
     var list: std.ArrayListUnmanaged(i16) = .empty;
     errdefer list.deinit(allocator);
-    // Reserve the decoder-reported PCM size up front so appendSlice never
-    // realloc-copies the whole buffer mid-decode. The frame count is
-    // header-derived (a header can claim hours of audio in a kilobyte
-    // image), so the hint is capped at the decoded bound below: uncapped,
-    // ensureTotalCapacity commits the claimed extent up front (bomb);
-    // the loop's cap bounds only appends, never the reservation.
+    // Reserve the decoder-reported PCM size so appendSlice never
+    // realloc-copies mid-decode. The frame count is header-derived (hours of
+    // audio can be claimed in a kilobyte), so the hint is capped at the decoded
+    // bound below; the loop's cap bounds only appends, not the reservation.
     var length_frames: u64 = 0;
     const length_result = root.ma.ma_decoder_get_length_in_pcm_frames(&decoder, &length_frames);
     if (length_result != root.ma.MA_SUCCESS) {
@@ -315,35 +301,31 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
         };
     }
 
-    // Heap scratch (16-byte aligned) — avoids the stack-layout-dependent
-    // misaligned ma_int16 write inside miniaudio's IMA decoder that a stack
-    // array did not reliably prevent.
+    // Heap scratch (16-byte aligned): a stack array did not reliably prevent
+    // a misaligned ma_int16 write inside miniaudio's IMA decoder.
     const chunk = try allocator.alignedAlloc(i16, .@"16", 4096 * 4);
     defer allocator.free(chunk);
     const chunk_frames: u64 = chunk.len / channels;
     while (true) {
         var fr: u64 = 0;
         const read_result = root.ma.ma_decoder_read_pcm_frames(&decoder, chunk.ptr, chunk_frames, &fr);
-        // A decoder error leaves fr at 0, indistinguishable from a clean end of
-        // stream. Fail the decode instead of returning a silently truncated
-        // image, and name the status the callers cannot see.
+        // A decoder error leaves fr at 0 like a clean end of stream. Fail and
+        // log the status rather than return a silently truncated image.
         if (read_result != root.ma.MA_SUCCESS and read_result != root.ma.MA_AT_END) {
             log("decodeWavToPcm: ma_decoder_read_pcm_frames failed with {d} ({s})\n", .{ read_result, root.maResultDescription(read_result) });
             return error.DecodeFailed;
         }
         if (fr == 0) break;
-        // Cap the decoded PCM at the same bound every file load carries: a
-        // small compressed image must not expand without limit into owned
-        // memory (decompression bomb via a crafted header/length).
+        // Cap decoded PCM at the file-load bound: a crafted header/length must
+        // not expand a small image without limit (decompression bomb).
         if (@as(u64, @intCast(list.items.len)) + fr * channels > root.max_file_load_bytes / 2) {
             return error.DecodeFailed;
         }
         list.appendSlice(allocator, chunk[0..@intCast(fr * channels)]) catch return error.OutOfMemory;
     }
     if (list.items.len == 0) return error.EmptyResult;
-    // toOwnedSlice leaves the list intact when it fails, and the catch returns
-    // an error, so the errdefer above is what frees it. Calling deinit here as
-    // well freed the same backing store twice.
+    // A failed toOwnedSlice leaves the list intact and the catch returns an
+    // error, so the errdefer above frees it; a deinit here double-frees.
     const samples = list.toOwnedSlice(allocator) catch return error.OutOfMemory;
     return .{ .samples = samples, .channels = channels, .rate = rate };
 }

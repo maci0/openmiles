@@ -1,18 +1,15 @@
-//! Test root for engine-internal unit tests and for the standalone helpers the
+//! Test root for engine-internal unit tests and the standalone helpers the
 //! engine modules depend on.
 //!
-//! A file's `test` blocks are only included in a test binary when that file is
-//! pulled in with `_ = @import(...)`. The engine modules live inside the
-//! openmiles module and exercise private bridges, so they cannot be imported
-//! into test_root (a file may belong to only one module). This file is the root
-//! of a separate test artifact that force-includes the engine sources so their
-//! `test` blocks run.
+//! A file's `test` blocks run only if the file is pulled in with
+//! `_ = @import(...)`. Engine modules live inside the openmiles module and
+//! exercise private bridges, so test_root cannot import them (a file belongs to
+//! one module). This separate test artifact force-includes them.
 
-// Files with inline `test` blocks: keep this list complete when a test
-// block lands in a new engine/utils file. scripts/check_test_collection.py
-// fails if a declared test runs in no binary, and listing a file here
-// costs nothing when it has no tests to run yet — the import itself is
-// the record that it was considered.
+// Files with inline `test` blocks: add each new engine/utils file that gains
+// one. scripts/check_test_collection.py fails if a declared test runs in no
+// binary. Listing a file without tests costs nothing; the import records that
+// it was considered.
 comptime {
     _ = @import("engine/asi.zig");
     _ = @import("engine/audio_detect.zig");

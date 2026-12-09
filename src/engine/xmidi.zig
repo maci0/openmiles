@@ -3,30 +3,28 @@
 const std = @import("std");
 const limits = @import("../utils/limits.zig");
 
-// XMIDI → Standard MIDI (SMF) converter. XMIDI is an IFF-based format:
-// FORM/XDIR → CAT /XMID → repeated FORM/XMID blocks, each containing an EVNT
-// chunk with MIDI-like events. Key difference from SMF: every Note-On is
-// followed by a VLQ "note duration" field (ticks until note-off); explicit
-// Note-Off events are rare but possible in the EVNT data. Delta times are
-// VLQ-encoded tick counts (PPQ = 120).
+// XMIDI → Standard MIDI (SMF) converter. XMIDI is IFF-based: FORM/XDIR →
+// CAT /XMID → repeated FORM/XMID blocks, each with an EVNT chunk of MIDI-like
+// events. Unlike SMF, every Note-On is followed by a VLQ note duration (ticks
+// until note-off); explicit Note-Offs are rare but possible. Delta times are
+// VLQ tick counts (PPQ = 120).
 
-/// Scan an SMF byte slice for the first time signature meta event (0xFF 0x58)
-/// and return how many quarter-note beats one measure of it holds, which is the
-/// unit the beat and measure counters count in. Returns 4 if not found.
-/// Uses a proper SMF event parser to avoid false matches on VLQ continuation bytes.
+/// Find the first time signature meta event (0xFF 0x58) in an SMF byte slice
+/// and return its quarter-note beats per measure (the beat and measure
+/// counters' unit), or 4 if absent. Parses SMF events properly so VLQ
+/// continuation bytes cannot false-match.
 pub fn parseSmfBeatsPerMeasure(smf: []const u8) i32 {
     // MThd = 14 bytes, MTrk tag = 4 bytes, MTrk length = 4 bytes → track data starts at 22
     if (smf.len < 22) return 4;
     const trk_len: usize = std.mem.readInt(u32, smf[18..22][0..4], .big);
-    // Saturating: untrusted 32-bit size must not overflow (the sibling chunk
-    // walkers below do the same).
+    // Saturating: untrusted 32-bit size must not overflow (as in the chunk
+    // walkers below).
     const trk_end = @min(22 +| trk_len, smf.len);
     var i: usize = 22;
-    // Last channel-voice status, for running status (an event whose byte has
-    // the high bit clear repeats the previous status and is itself data).
-    // Without it a 3/4 file that uses running status had every byte after the
-    // first run misread as a status byte, so FF 58 04 03 was skipped and the
-    // measure count fell back to 4/4.
+    // Last channel-voice status, for running status (a byte with the high bit
+    // clear repeats the previous status and is data). Without it, later bytes
+    // misread as status, so a running-status 3/4 file's FF 58 04 03 is skipped
+    // and the measure falls back to 4/4.
     var running: ?u8 = null;
     while (i < trk_end) {
         while (i < trk_end and smf[i] & 0x80 != 0) : (i += 1) {}
@@ -68,43 +66,36 @@ pub fn parseSmfBeatsPerMeasure(smf: []const u8) i32 {
 }
 
 /// Quarter-note beats in one measure of an SMF time signature. The event
-/// carries the notated numerator and a denominator stored as its log2 (`dd`),
-/// so 4/4 is 4/2 and 6/8 is 6/3: reading the numerator alone reported 6 beats
-/// to a 6/8 bar, twice the length the music is in, and put every measure
-/// boundary and every seek-derived bar line in the wrong place. A `dd` past 8
-/// names a unit below a 64th note and is not a signature any file means, so it
-/// is read as 4/4. A signature that does not divide into whole quarter notes
-/// (7/8, 5/8) rounds to the nearest, which keeps the measure from changing
-/// length every other bar.
+/// stores the numerator and the denominator's log2 (`dd`): 4/4 is 4/2, 6/8 is
+/// 6/3, so the numerator alone gives a 6/8 bar 6 beats, doubling its length
+/// and misplacing measure boundaries and seek-derived bar lines. A `dd` past 8
+/// (below a 64th note) is read as 4/4. Signatures not dividing into whole
+/// quarters (7/8, 5/8) round to the nearest, so the measure length is
+/// constant.
 fn beatsPerMeasure(numerator: u8, dd: u8) i32 {
     if (numerator == 0 or dd > 8) return 4;
     const shift: u5 = @intCast(dd);
     const quarter_units: u32 = @as(u32, numerator) * 4;
-    // The +2^(shift-1) term is the rounding, and a shift of 0 has nothing to
-    // round: a 1/1 signature is already whole.
+    // +2^(shift-1) rounds; shift 0 (1/1) needs no rounding.
     const round_term: u32 = if (shift > 0) @as(u32, 1) << (shift - 1) else 0;
     const rounded = (quarter_units +| round_term) >> shift;
     return @max(1, @as(i32, @intCast(rounded)));
 }
 
-/// Longest VLQ this file reads or writes. The SMF spec caps a variable-length
-/// quantity at four bytes, so writeVlq's `buf` is sized for exactly that and
-/// a value needing a fifth would be truncated on write instead of encoded.
+/// Longest VLQ this file reads or writes: the SMF spec's four bytes. writeVlq's
+/// `buf` is sized for exactly that; a fifth byte would be truncated.
 const max_vlq_bytes = 4;
 
-/// Most events the EVNT conversion reserves room for up front, chosen so the
-/// reservation stays around a megabyte no matter how large the declared chunk
-/// is. It is a starting size for a growable list, not a limit on the events a
-/// sequence may hold.
+/// Most events the EVNT conversion reserves up front, keeping the reservation
+/// near a megabyte whatever the declared chunk size. A starting size for a
+/// growable list, not a limit on events.
 const max_preallocated_events: usize = 64 * 1024;
 
-/// Largest converted SMF this conversion emits, the same bound as
-/// `limits.max_file_load_bytes`, taken from it so the two cannot drift: a
-/// note-on expands to two events, so a maximal EVNT image would otherwise
-/// expand without bound into owned memory (decompression bomb via a crafted
-/// chunk) long before the track is built. The EVNT loop refuses past this
-/// event count and the track builder refuses past this byte count, the same
-/// bound the WAV/ASI decode paths carry.
+/// Largest converted SMF emitted, taken from `limits.max_file_load_bytes` so
+/// they cannot drift. A note-on expands to two events, so a crafted EVNT chunk
+/// would otherwise expand without bound (decompression bomb) before the track
+/// is built. The EVNT loop refuses past this event count and the track builder
+/// past this byte count, the bound the WAV/ASI decode paths carry.
 const max_converted_image_bytes: usize = @intCast(limits.max_file_load_bytes);
 const max_events_in_conversion: usize = max_converted_image_bytes / @sizeOf(struct { abs_time: u32, len: u8, data: [8]u8 });
 
@@ -115,11 +106,10 @@ fn readVlq(data: []const u8, pos: *usize) u32 {
         const b = data[pos.*];
         pos.* += 1;
         bytes_read += 1;
-        // Past the fourth byte the value is already saturated at 2^28 - 1,
-        // so later bytes only carry the continuation: consume them without
-        // shifting them in. Stopping at four bytes instead left the fifth
-        // byte to be read as the next status, and the 0x7F it decoded to
-        // ended the whole conversion, dropping every event after it.
+        // Past the fourth byte the value is saturated at 2^28 - 1: consume
+        // further continuation bytes without shifting them in. Stopping at
+        // four would read the fifth as the next status, and its 0x7F ends the
+        // conversion, dropping every later event.
         if (bytes_read <= max_vlq_bytes) result = (result << 7) | (b & 0x7F);
         if (b & 0x80 == 0) break;
     }
@@ -127,8 +117,7 @@ fn readVlq(data: []const u8, pos: *usize) u32 {
 }
 
 fn writeVlq(list: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, value: u32) !void {
-    // Cap at what a four-byte VLQ can carry (2^28 - 1) rather than writing a
-    // fifth byte readVlq would refuse to decode.
+    // Cap at a four-byte VLQ's 2^28 - 1, not a fifth byte readVlq refuses.
     var v: u32 = @min(value, (@as(u32, 1) << (7 * max_vlq_bytes)) - 1);
     var buf: [max_vlq_bytes]u8 = undefined;
     var i: usize = 0;
@@ -182,8 +171,8 @@ fn findEvntChunk(data: []const u8, seq_num: usize) ![]const u8 {
                                 return data[epos + 8 .. evnt_end];
                             }
                             // Saturating: a lying 32-bit chunk size must not
-                            // overflow the cursor (panic in safe / wrap->hang in
-                            // release on 32-bit usize).
+                            // overflow the cursor (safe-mode panic, release
+                            // wrap->hang on 32-bit usize).
                             epos +|= 8 +| esz;
                             if (esz & 1 != 0) epos +|= 1; // IFF even-byte padding
                         }
@@ -232,22 +221,21 @@ fn evntDataToSmf(allocator: std.mem.Allocator, evnt: []const u8) ![]u8 {
 
     var events: std.ArrayListUnmanaged(SmfEvent) = .empty;
     defer events.deinit(allocator);
-    // Pre-allocate at the note-on ratio: a note-on expands to two events, itself
-    // and its synthetic off. The reservation is only a hint, so it is capped rather
-    // than sized straight from evnt.len. An EVNT chunk is file-controlled and the
-    // whole-file load cap still admits a 256 MiB image, which this ratio turns into
-    // a multi-gigabyte reservation (16 bytes per event) — and a failed reservation
-    // aborts the load of a file that would otherwise convert. Past the cap the list
-    // grows on demand, which is what it already does whenever the estimate is short.
+    // Pre-allocate at the note-on ratio (a note-on expands to itself and a
+    // synthetic off), capped rather than sized from evnt.len: the load cap
+    // admits a file-controlled 256 MiB EVNT, which this ratio turns into a
+    // multi-gigabyte reservation (16 bytes per event), and a failed
+    // reservation aborts a load that would convert. Past the cap the list
+    // grows on demand.
     try events.ensureTotalCapacity(allocator, @min(evnt.len / 2, max_preallocated_events));
 
     var pos: usize = 0;
     var abs_time: u32 = 0;
 
     while (pos < evnt.len) {
-        // Expansion bound: the event list is the memory a crafted EVNT grows
-        // first (16 bytes a note-on pair), so refuse once it passes the
-        // converted-image cap rather than only when the track is built.
+        // Expansion bound: a crafted EVNT grows the event list first (16 bytes
+        // per note-on pair), so refuse past the converted-image cap here, not
+        // only when the track is built.
         if (events.items.len >= max_events_in_conversion) return error.OutOfMemory;
         const delta = readVlq(evnt, &pos);
         abs_time +|= delta;
@@ -289,7 +277,7 @@ fn evntDataToSmf(allocator: std.mem.Allocator, evnt: []const u8) ![]u8 {
 
         switch (etype) {
             0x90 => {
-                // Note On — XMIDI appends a VLQ note-duration after velocity
+                // Note On: XMIDI appends a VLQ note-duration after velocity
                 if (pos + 1 >= evnt.len) break;
                 const note = evnt[pos];
                 pos += 1;
@@ -326,21 +314,18 @@ fn evntDataToSmf(allocator: std.mem.Allocator, evnt: []const u8) ![]u8 {
                 try events.append(allocator, ev);
             },
             0xF0 => {
-                // Remaining system messages (0xF1-0xF6, 0xF8-0xFE) not caught above.
-                // Status byte is consumed but no data bytes are skipped — if any of
-                // these rare messages carry data bytes, parsing would be corrupted.
-                // In practice they should not appear in XMIDI EVNT chunks.
+                // Remaining system messages (0xF1-0xF6, 0xF8-0xFE): the status
+                // byte is consumed but no data bytes skipped, so one carrying
+                // data corrupts parsing. They should not appear in XMIDI EVNT.
             },
             else => break,
         }
     }
 
-    // Sort by absolute time; at same tick: meta events first, then note-offs,
-    // then the channel-state events (volume/pan/program/pitch), then note-ons.
-    // An XMIDI sequence opens at delta 0 with its CC7/CC10/CC121 setup ahead of
-    // the first note, and ordering by raw status byte would put that 0x90
-    // note-on ahead of them, so the first note of every sequence would render
-    // at the soundfont's default volume and pan.
+    // Sort by absolute time; at the same tick: meta, note-offs, channel state
+    // (volume/pan/program/pitch), note-ons. A sequence opens at delta 0 with
+    // CC7/CC10/CC121 setup before the first note; raw status-byte order would
+    // put the 0x90 first and render it at the soundfont's default volume/pan.
     const sameTickRank = struct {
         fn of(data: []const u8) u3 {
             if (data[0] == 0xFF) return 0;
@@ -360,9 +345,8 @@ fn evntDataToSmf(allocator: std.mem.Allocator, evnt: []const u8) ![]u8 {
 
     var track: std.ArrayListUnmanaged(u8) = .empty;
     defer track.deinit(allocator);
-    // Pre-allocate: each event contributes ~4-8 bytes (VLQ delta + data), plus
-    // header/footer. A reserve that fails is not an error: the appends below
-    // grow the list on demand, and this is a size hint, not a requirement.
+    // Pre-allocate ~4-8 bytes per event (VLQ delta + data) plus header/footer.
+    // A size hint: a failed reserve is not an error, the appends grow the list.
     track.ensureTotalCapacity(allocator, events.items.len *| 6 +| 11) catch |err| {
         std.debug.print("xmidi: reserving {d} track bytes failed ({any}); the track grows on demand\n", .{ events.items.len *| 6 +| 11, err });
     };
@@ -373,8 +357,8 @@ fn evntDataToSmf(allocator: std.mem.Allocator, evnt: []const u8) ![]u8 {
 
     var prev: u32 = 0;
     for (events.items) |ev| {
-        // Same expansion bound on the emitted bytes: a track past the cap is
-        // refused rather than handed to the SMF parser as a complete image.
+        // Same bound on emitted bytes: a track past the cap is refused, not
+        // handed to the SMF parser as complete.
         if (track.items.len > max_converted_image_bytes) return error.OutOfMemory;
         const delta: u32 = if (ev.abs_time >= prev) ev.abs_time - prev else 0;
         prev = ev.abs_time;
@@ -383,7 +367,7 @@ fn evntDataToSmf(allocator: std.mem.Allocator, evnt: []const u8) ![]u8 {
     }
     try track.appendSlice(allocator, &[_]u8{ 0x00, 0xFF, 0x2F, 0x00 }); // End of Track
 
-    // Assemble final SMF — exact size is known: 14 (MThd) + 8 (MTrk header) + track data
+    // Assemble final SMF, exact size known: 14 (MThd) + 8 (MTrk header) + track data
     var smf: std.ArrayListUnmanaged(u8) = .empty;
     try smf.ensureTotalCapacity(allocator, 22 + track.items.len);
     errdefer smf.deinit(allocator); // toOwnedSlice takes over on success only

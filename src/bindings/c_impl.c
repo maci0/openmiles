@@ -30,11 +30,9 @@ int openmiles_tsf_channel_note_count(tsf* f, int channel) {
 #include <stdio.h>
 #include <stdarg.h>
 
-// The SDK's AIL_sprintf takes no buffer length, so the limit below is the only
-// bound this function can enforce, and it is the caller's buffer that has to
-// be at least this large. MSS documents the same 4096-byte requirement for
-// AIL_sprintf; a caller passing a smaller buffer overruns it, here and in the
-// original.
+// AIL_sprintf takes no buffer length (as in the SDK), so this cap is the only
+// bound: the caller's buffer must hold 4096 bytes, as MSS documents. A smaller
+// buffer overruns, here and in the original.
 #define AIL_SPRINTF_MAX 4096
 
 void AIL_debug_printf(const char* fmt, ...) {
@@ -51,16 +49,15 @@ char* AIL_sprintf(char* buf, const char* fmt, ...) {
     return buf;
 }
 
-// AIL_mem_write behind a C calling convention. src/api/v8.zig stores it on
-// every memory-stream create, so it is set before a live stream can reach
-// AIL_mem_printf; a pointer rather than a symbol, so this object links into
-// test binaries that do not include v8.zig.
+// AIL_mem_write behind a C calling convention. src/api/v8.zig sets it on every
+// memory-stream create, so before a live stream can reach AIL_mem_printf. A
+// pointer, not a symbol, so this object links into test binaries without v8.zig.
 __attribute__((visibility("hidden"))) int (*openmiles_mem_write_fn)(void* mem, const void* src, int n) = 0;
 
 // Formats into a stack buffer capped at the AIL_sprintf ceiling (4096) and
-// appends the result to the memory stream. A null stream or format, an empty
-// result, or one that does not fit writes nothing and returns 0, rather than
-// truncating mid-conversion. Returns the bytes written.
+// appends it to the stream. Returns the bytes written; a null stream or format,
+// or an empty or non-fitting result, writes nothing and returns 0 (no
+// mid-conversion truncation).
 int AIL_mem_printf(void* mem, const char* fmt, ...) {
     int (*write)(void*, const void*, int) = __atomic_load_n(&openmiles_mem_write_fn, __ATOMIC_ACQUIRE);
     if (!mem || !fmt || !write) return 0;
@@ -73,10 +70,10 @@ int AIL_mem_printf(void* mem, const char* fmt, ...) {
     return write(mem, buf, written);
 }
 
-// Backing symbol for the undocumented `stream_background` export that leaked
-// into the MSS 6.1-6.6 export tables (see the drectve block in main.zig). It
-// is exported under a version-specific name to byte-match the reference export
-// table; no game references it, so a no-op is faithful.
+// Backing symbol for the undocumented `stream_background` export in the MSS
+// 6.1-6.6 export tables (see the drectve block in main.zig), exported under a
+// version-specific name to byte-match the reference table. No game references
+// it, so a no-op is faithful.
 void mss_stream_background_stub(void) {}
 
 // tml_message uses anonymous unions; Zig's @cImport cannot access anonymous

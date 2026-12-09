@@ -7,20 +7,18 @@ const log = openmiles.log;
 const Sample = openmiles.Sample;
 const DigitalDriver = openmiles.DigitalDriver;
 
-// Legacy 3.x AIL_open_stream_ex(dig, filename, stream_mem, flags) @16 — the
-// extended form adds a flags word; we open the stream the same way and ignore
-// the extra flags (they selected DirectSound buffer behavior on the old backend).
+// Legacy 3.x AIL_open_stream_ex(dig, filename, stream_mem, flags) @16: opens
+// like AIL_open_stream and ignores the flags (they selected DirectSound buffer
+// behavior on the old backend).
 pub fn AIL_open_stream_ex(driver_opt: ?*DigitalDriver, filename_opt: ?[*:0]const u8, stream_mem: i32, flags: i32) callconv(.winapi) ?*Sample {
     _ = flags;
     return AIL_open_stream(driver_opt, filename_opt, stream_mem);
 }
-// `_AIL_open_stream_by_sample@16`: an undocumented internal, absent from every
-// reference DLL (3.6a..9.1d) and from every SDK header, so there is no
-// documented signature or behavior to reproduce. It is in `never_export` (see
-// src/main.zig), which also files it under the wrong-name duplicates. The
-// @16 arity is kept so internal and test callers resolve the symbol, backed by
-// a stub that reports failure (null HSTREAM); the entry is never emitted as a
-// PE export.
+// `_AIL_open_stream_by_sample@16`: an undocumented internal absent from every
+// reference DLL (3.6a..9.1d) and SDK header, so no signature or behavior to
+// reproduce. It is in `never_export` (see src/main.zig, filed under the
+// wrong-name duplicates) and never a PE export; the @16 stub returns a null
+// HSTREAM so internal and test callers resolve the symbol.
 pub fn AIL_open_stream_by_sample(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: i32) callconv(.winapi) ?*Sample {
     return null;
 }
@@ -37,8 +35,8 @@ pub fn AIL_open_stream(driver_opt: ?*DigitalDriver, filename_opt: ?[*:0]const u8
 
     if (filename_opt == null) {
         log("AIL_open_stream: Memory stream loading...\n", .{});
-        // A negative stream_mem is a caller's error sentinel, not an address;
-        // reading through the pointer it casts to dereferences 0xFFFFFFFF.
+        // A negative stream_mem is an error sentinel, not an address (as a
+        // pointer it dereferences 0xFFFFFFFF).
         if (stream_mem > 0) {
             const mem_ptr: [*]const u8 = @ptrFromInt(@as(usize, @as(u32, @bitCast(stream_mem))));
             s.loadFromUnownedMemoryUnknownSize(mem_ptr) catch |err| {
@@ -112,21 +110,19 @@ pub fn AIL_open_stream(driver_opt: ?*DigitalDriver, filename_opt: ?[*:0]const u8
     log("AIL_open_stream: Success via loadFromFile\n", .{});
     return s;
 }
-// Miles names an already-open Win32 file handle as "\\<handle in decimal>":
-// the stream is read from the handle's current position, and the handle stays
-// the caller's (it is neither moved back nor closed). LithTech streams a sound
-// stored inside a .rez archive this way, with the handle seeked to the
-// sound's offset in the archive.
+// Miles names an open Win32 file handle as "\\<handle in decimal>": the stream
+// reads from the handle's current position, and the handle stays the caller's
+// (neither moved back nor closed). LithTech streams a sound inside a .rez
+// archive this way, with the handle seeked to the sound's offset.
 const win32 = if (builtin.os.tag == .windows) struct {
     extern "kernel32" fn ReadFile(hFile: ?*anyopaque, lpBuffer: [*]u8, nNumberOfBytesToRead: u32, lpNumberOfBytesRead: *u32, lpOverlapped: ?*anyopaque) callconv(.winapi) i32;
     extern "kernel32" fn GetFileType(hFile: ?*anyopaque) callconv(.winapi) u32;
 } else struct {};
 
 /// FILE_TYPE_DISK (1) is the only handle type a handle-named stream may
-/// read: the name parses to a raw handle value, and a pipe, console, or
-/// device handle at that value would be consumed as RIFF bytes (a
-/// blocking read on a pipe, keystrokes on a console). GetFileType returns
-/// 0 on failure, which is FILE_TYPE_UNKNOWN and refused here too.
+/// read: a pipe, console, or device handle would be consumed as RIFF bytes
+/// (a blocking read on a pipe, keystrokes on a console). GetFileType's
+/// failure value 0 (FILE_TYPE_UNKNOWN) is refused too.
 fn isDiskFileType(file_type: u32) bool {
     return file_type == 1;
 }
@@ -137,9 +133,9 @@ fn isDiskFileHandle(h: ?*anyopaque) bool {
 }
 
 pub fn handleFromStreamName(name: []const u8) ?*anyopaque {
-    // Two backslashes, or four: NOLF's LithTech engine writes "\\<n>", and
-    // AvP2's and Primal Hunt's write "\\\\<n>" (their lithtech.exe's format
-    // string is four backslash characters and "%d"), which Miles 6 accepts too.
+    // Two backslashes or four: NOLF's LithTech writes "\\<n>"; AvP2's and
+    // Primal Hunt's write "\\\\<n>" (lithtech.exe format string: four
+    // backslashes and "%d"), which Miles 6 accepts too.
     var lead: usize = 0;
     while (lead < name.len and name[lead] == '\\') lead += 1;
     if (lead != 2 and lead != 4) return null;
@@ -232,11 +228,10 @@ pub fn AIL_set_stream_ms_position(s_opt: ?*Sample, ms: i32) callconv(.winapi) vo
 pub fn AIL_stream_status(s_opt: ?*Sample) callconv(.winapi) i32 {
     // SDK mssstrm.cpp returns S32 -1 for a null (or errored) stream.
     const s = s_opt orelse return -1;
-    // SDK mssstrm.cpp AIL_API_stream_status maps stream states differently from a
-    // plain HSAMPLE: a paused stream (playcontrol&8) OR a not-yet-started stream
-    // (playcontrol==0) reports SMP_STOPPED -- whereas a paused 2D sample reports
-    // SMP_PLAYING and a never-started sample reports SMP_DONE. Only a stream that
-    // has actually finished reports SMP_DONE.
+    // SDK mssstrm.cpp AIL_API_stream_status differs from a plain HSAMPLE: a
+    // paused (playcontrol&8) or not-yet-started (playcontrol==0) stream reports
+    // SMP_STOPPED, where a paused 2D sample reports SMP_PLAYING and a
+    // never-started one SMP_DONE. Only a finished stream reports SMP_DONE.
     const ma = openmiles.ma;
     const done: i32 = @backingInt(openmiles.SampleStatus.done);
     const stopped: i32 = @backingInt(openmiles.SampleStatus.stopped);
@@ -264,10 +259,10 @@ pub fn AIL_stream_pan(s_opt: ?*Sample) callconv(.winapi) i32 {
     return s.original_pan;
 }
 pub fn AIL_stream_loop_count(s_opt: ?*Sample) callconv(.winapi) i32 {
-    // SDK mssstrm.cpp AIL_API_stream_loop_count: returns -1 on a null stream, and
-    // for a preloaded stream delegates to AIL_sample_loop_count -- which returns
-    // the REMAINING loop count (S->loop_count), not the original. Our streams are
-    // preloaded, so mirror AIL_sample_loop_count exactly (loops_remaining).
+    // SDK mssstrm.cpp AIL_API_stream_loop_count: -1 on a null stream; a
+    // preloaded stream delegates to AIL_sample_loop_count, which returns the
+    // REMAINING count (S->loop_count). Our streams are preloaded, so mirror it
+    // exactly (loops_remaining).
     const s = s_opt orelse return -1;
     return s.loops_remaining.load(.acquire);
 }
@@ -306,14 +301,14 @@ pub fn AIL_stream_reverb(s_opt: ?*Sample, reverb_level: ?*f32, reverb_reflect_ti
     if (reverb_decay_time) |p| p.* = rev.room_type;
 }
 // SDK (mss.h): AIL_set_stream_reverb(HSTREAM, F32 reverb_level,
-// F32 reverb_reflect_time, F32 reverb_decay_time) -- no "room_type". Map onto the
-// engine's setReverb(decay, wet level, delay).
+// F32 reverb_reflect_time, F32 reverb_decay_time), no "room_type". Mapped onto
+// the engine's setReverb(decay, wet level, delay).
 pub fn AIL_set_stream_reverb(s_opt: ?*Sample, reverb_level: f32, reverb_reflect_time: f32, reverb_decay_time: f32) callconv(.winapi) void {
     const s = s_opt orelse return;
     s.setReverb(reverb_decay_time, reverb_level, reverb_reflect_time);
 }
 // Real MSS: AIL_stream_info(HSTREAM, S32 *datarate, S32 *sndtype, S32 *length,
-// S32 *memory) — datarate in bytes/sec, sndtype a DIG_F format code, length in
+// S32 *memory): datarate in bytes/sec, sndtype a DIG_F format code, length in
 // bytes, memory the stream's working-buffer size.
 pub fn AIL_stream_info(s_opt: ?*Sample, datarate: ?*i32, sndtype: ?*i32, length: ?*i32, memory: ?*i32) callconv(.winapi) void {
     const s = s_opt orelse return;
@@ -328,20 +323,18 @@ pub fn AIL_stream_info(s_opt: ?*Sample, datarate: ?*i32, sndtype: ?*i32, length:
             1 => if (b == 8) @backingInt(openmiles.DigFormat.mono_8) else @backingInt(openmiles.DigFormat.mono_16),
             else => if (b == 8) @backingInt(openmiles.DigFormat.stereo_8) else @backingInt(openmiles.DigFormat.stereo_16),
         });
-        // cached_length_frames was captured once at load (finishDecoderLoad).
-        // Re-querying ma_sound_get_length_in_pcm_frames here would rescan the
-        // compressed stream on every poll of this API.
+        // cached_length_frames is captured once at load (finishDecoderLoad);
+        // ma_sound_get_length_in_pcm_frames would rescan the compressed
+        // stream on every poll.
         const bpf: u64 = bps64 * ch;
-        // Saturate the multiply: length_frames is decoder/header-derived, so the
-        // product could otherwise overflow u64 before the clamp.
+        // Saturate: the decoder/header-derived length_frames could overflow
+        // u64 before the clamp.
         if (length) |p| p.* = @intCast(@min(s.cached_length_frames *| bpf, std.math.maxInt(i32)));
         if (memory) |p| p.* = 0; // working-buffer size not separately tracked
     } else {
-        // No decoder yet: report the driver's own rate/channel count, not a
-        // hardcoded 44100 stereo. A driver opened at 22050 (or 8 channels)
-        // described its streams as twice (or half) the data they actually
-        // carried, and a caller sizing a buffer from datarate over- or
-        // under-ran by that factor.
+        // No decoder yet: report the driver's rate/channel count, not a fixed
+        // 44100 stereo, so a caller sizing a buffer from datarate on a 22050
+        // Hz (or 8-channel) driver does not over- or under-run.
         const engine_rate = s.driver.engine_sample_rate;
         const engine_ch = s.driver.engine_channels;
         const rate: u64 = if (engine_rate > 0) engine_rate else 44100;
@@ -362,10 +355,10 @@ pub fn AIL_set_stream_loop_block(s_opt: ?*Sample, loop_start: i32, loop_end: i32
 }
 pub fn AIL_service_stream(s_opt: ?*Sample, onoff: i32) callconv(.winapi) i32 {
     _ = onoff; // `fillup`: block on pending async IO (no async IO in our model)
-    // SDK mssstrm.cpp AIL_API_service_stream returns S32 -1 for a null stream or
-    // one that has errored/finished (alldone), otherwise the number of bytes
-    // serviced (start_IOs_if_we_can). Our streams are fully preloaded, so there
-    // is never any IO to service -> 0 bytes on a live stream, -1 once finished.
+    // SDK mssstrm.cpp AIL_API_service_stream: S32 -1 for a null or
+    // errored/finished (alldone) stream, else bytes serviced
+    // (start_IOs_if_we_can). Our streams are fully preloaded: 0 while live,
+    // -1 once finished.
     const s = s_opt orelse return -1;
     if (s.is_done.load(.acquire)) return -1;
     return 0;
@@ -395,11 +388,11 @@ pub fn AIL_set_filter_stream_preference(s_opt: ?*Sample, name: [*:0]const u8, va
 }
 
 // --- 6.5/6.6-only stream attribute APIs --------------------------------------
-// These existed only in MSS 6.5/6.6 (dropped in 7.x). A stream handle is a
-// Sample, so each mirrors the corresponding AIL_*_sample_* form exactly.
+// MSS 6.5/6.6 only (dropped in 7.x). A stream handle is a Sample, so each
+// mirrors its AIL_*_sample_* form exactly.
 
-// Per-channel volume levels, stored and returned verbatim, exactly as
-// AIL_sample_volume_levels does for a non-streaming sample.
+// Per-channel volume levels, stored and returned verbatim, as
+// AIL_sample_volume_levels does.
 pub fn AIL_set_stream_volume_levels(s_opt: ?*Sample, left_level: f32, right_level: f32) callconv(.winapi) void {
     const s = s_opt orelse return;
     s.setVolumeLevels(left_level, right_level); // verbatim L/R, like the sample form
@@ -431,17 +424,16 @@ pub fn AIL_set_stream_low_pass_cut_off(s_opt: ?*Sample, cut_off: f32) callconv(.
     s.setLowPassNormalized(cut_off); // normalized 0..1 (MSS), not Hz
 }
 pub fn AIL_stream_low_pass_cut_off(s_opt: ?*Sample) callconv(.winapi) f32 {
-    // 1.0 = fully open (no filtering) is the MSS default, returned for a null
-    // handle too — consistent with AIL_sample_low_pass_cut_off (wavefile.cpp).
+    // 1.0 = fully open (no filtering), the MSS default, also for a null
+    // handle, as AIL_sample_low_pass_cut_off (wavefile.cpp).
     const s = s_opt orelse return 1.0;
     return s.low_pass_cutoff_norm;
 }
 
 test "handle stream accepts only a disk file handle value" {
-    // The handle a stream name parses to is read with ReadFile. A pipe,
-    // console, or device handle at that value would be consumed as RIFF
-    // bytes (a blocking read on a pipe, a keystroke stream on a console),
-    // so only the disk-file type is accepted. FILE_TYPE_DISK is 1.
+    // The parsed handle is read with ReadFile; a pipe, console, or device
+    // handle would be consumed as RIFF bytes (a blocking read on a pipe,
+    // keystrokes on a console), so only FILE_TYPE_DISK (1) is accepted.
     try testing.expect(isDiskFileType(1));
     try testing.expect(!isDiskFileType(0));
     try testing.expect(!isDiskFileType(2));

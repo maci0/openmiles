@@ -1,14 +1,12 @@
-//! The Miles* 9.x event system: the state the `Miles*` C ABI in
-//! `api/miles.zig` is a front for, kept out of the ABI file so the ABI file
-//! holds wrappers and this holds the behavior.
+//! The Miles* 9.x event system behind the `Miles*` C ABI in `api/miles.zig`
+//! (that file holds wrappers, this one the behavior).
 //!
-//! What lives here: the event-system list and its per-system variable tables,
-//! the tracked sound instances, and the cache / persist / per-label limit
+//! Holds the event-system list and its per-system variable tables, the
+//! tracked sound instances, and the cache / persist / per-label limit
 //! registries the `cache_sounds`, `purge_sounds`, `persist` and `set_limits`
-//! event steps maintain. `engine/event.zig` is the other half: it decodes an
-//! event string into steps, and this module walks those steps and keeps the
-//! state they mutate. The AIL_* ABI reaches the decoder directly; the Miles*
-//! ABI reaches it through `enqueueParse` here.
+//! event steps maintain. `engine/event.zig` decodes an event string into
+//! steps; this module walks them and keeps the state they mutate. The AIL_*
+//! ABI reaches the decoder directly, the Miles* ABI through `enqueueParse`.
 
 const std = @import("std");
 const root = @import("../root.zig");
@@ -24,28 +22,24 @@ pub const STATUS_PLAYING: i32 = 0x2;
 pub const STATUS_COMPLETE: i32 = 0x4;
 
 /// Hard bound on tracked sound instances. COMPLETE entries are reaped on
-/// creation and on the poll paths, but PENDING entries have no expiry of
-/// their own: a game that enqueues without ever beginning/completing its
-/// queue (or starts sounds directly) would otherwise grow g_instances, with
-/// its two owned strings per entry, without bound for the life of the
-/// process. At the cap the oldest tracked instance is evicted to make room,
-/// matching the per-label limit eviction, so the newest sound is never the
-/// one refused. The figure sits well above any concurrent-sound count a
-/// game legitimately enumerates.
+/// creation and on the poll paths, but PENDING entries never expire: a game
+/// that enqueues without beginning/completing its queue (or starts sounds
+/// directly) would grow g_instances, two owned strings per entry, without
+/// bound. At the cap the oldest instance is evicted, like the per-label limit
+/// eviction, so the newest sound is never refused. The figure sits well above
+/// any concurrent-sound count a game legitimately enumerates.
 pub const max_tracked_instances: usize = 4096;
 
-/// Hard bound on distinct variable names one event system holds. A variable
-/// name is game-supplied and never removed except at shutdown, so an
-/// unbounded table grows one owned key (plus a hash entry) per distinct
-/// name for the life of the process. Real event scripts declare tens of
-/// variables; past the cap a new name is refused and logged, while updates
-/// to names already stored keep working.
+/// Hard bound on distinct variable names per event system. Names are
+/// game-supplied and removed only at shutdown, so an unbounded table grows one
+/// owned key plus hash entry per distinct name. Real scripts declare tens;
+/// past the cap a new name is refused and logged, while updates to stored
+/// names keep working.
 pub const max_vars_per_system: usize = 4096;
 
 // One tracked sound instance. The miniaudio mixer is not wired to the event VM
-// yet, so instances are tracked and progressed by the sound's bank duration
-// rather than by actual playback — enough for game logic that gates on whether a
-// queued sound is still playing.
+// yet, so instances progress by the sound's bank duration, not playback:
+// enough for game logic that gates on whether a queued sound still plays.
 pub const SoundInstance = struct {
     queued_id: u64,
     instance_id: u64,
@@ -56,15 +50,13 @@ pub const SoundInstance = struct {
     labels: [:0]u8, // owned (comma/space-separated)
     user_buffer: ?*anyopaque,
     user_buffer_len: i32,
-    // A paused instance holds its place in the lifecycle (MSS has no PAUSED
-    // status bit) but stops accruing elapsed time: pause stamps the reading and
-    // resume moves start_ms forward by the gap, so the same rule the sweep uses
-    // to expire a PLAYING instance cannot expire one that was not playing.
+    // A paused instance keeps its lifecycle status (MSS has no PAUSED bit) but
+    // stops accruing time: pause stamps the reading, resume moves start_ms
+    // forward by the gap, so the sweep's expiry rule cannot expire it.
     paused: bool = false,
     paused_at_ms: u64 = 0,
-    // Set while the instance is a selected eviction victim, so the compaction
-    // pass tests membership by field instead of by scanning the victim list
-    // once per instance.
+    // Set while the instance is a selected eviction victim, so compaction
+    // tests a field instead of scanning the victim list per instance.
     evict_mark: bool = false,
 };
 
@@ -83,21 +75,18 @@ fn globMatch(pat: []const u8, text: []const u8) bool {
             const is_question = pat[pi] == '?';
             pi += 1;
             ti += 1;
-            // '?' is one character, not one byte: the continuation bytes of a
-            // multi-byte character go with their lead byte, or the wildcard would
-            // match half a code point and then fail on the other half.
+            // '?' is one character, not one byte: continuation bytes go with
+            // their lead byte, else it matches half a code point.
             if (is_question) {
                 while (ti < text.len and text[ti] & 0xC0 == 0x80) : (ti += 1) {}
             }
         } else if (star) |s| {
             pi = s + 1;
-            // The retry starts at a character boundary, the same rule the '?'
-            // branch follows. Advancing one byte at a time let it restart on a
-            // continuation byte, where a pattern byte could match the tail of a
-            // character the pattern never named: "*\xA9b" matched "a<e-acute>b"
-            // by lining its lone 0xA9 up with the trailing byte of the e-acute,
-            // so a label query in a legacy code page selected instances whose
-            // labels it does not equal.
+            // The retry starts at a character boundary, like '?'. Restarting
+            // on a continuation byte lets a pattern byte match the tail of a
+            // character the pattern never named ("*\xA9b" matching
+            // "a<e-acute>b"), so a legacy-code-page label query would select
+            // instances whose labels it does not equal.
             star_ti += 1;
             while (star_ti < text.len and text[star_ti] & 0xC0 == 0x80) : (star_ti += 1) {}
             ti = star_ti;
@@ -108,10 +97,10 @@ fn globMatch(pat: []const u8, text: []const u8) bool {
 }
 
 // An instance matches the label query if the query is empty (match all) or any
-// comma/space-separated query term globs onto any of the instance's labels.
-// (The SDK uses a richer comma-list wildcard grammar in mileseventsupport.cpp;
-// this token-glob approximation covers the common stop/enumerate-by-label case
-// and is strictly more correct than ignoring labels entirely.)
+// comma/space-separated query term globs onto any of its labels. (The SDK's
+// comma-list wildcard grammar in mileseventsupport.cpp is richer; this
+// token-glob covers the common stop/enumerate-by-label case and beats
+// ignoring labels.)
 pub fn labelMatch(labels: []const u8, query: ?[*:0]const u8) bool {
     const q = if (query) |p| std.mem.span(p) else "";
     if (q.len == 0) return true;
@@ -127,23 +116,20 @@ pub fn labelMatch(labels: []const u8, query: ?[*:0]const u8) bool {
 }
 
 // The event-system state below (instances, id counter, cache, persists, label
-// limits, the system list and its variable tables) is process-global, and every
-// one of it is reachable from a Miles entry point, which a game may call from
-// any thread: the SDK's own walk is enumerate-then-act from the main loop
-// while a worker enqueues events, the same split root.zig's atomic "current
-// driver" slots assume. None of the containers is safe under that split.
-// An ArrayListUnmanaged append and a StringHashMap put each write a length and a
-// capacity alongside the storage they point at, so two threads in one list
-// corrupt the heap rather than merely losing an entry; nextId is a
-// read-modify-write, so two instances take the same id and the resumable
-// enumerate walk skips and repeats entries; the system list walk reads a
-// half-linked list and hands back a freed system. One lock covers all of it.
+// limits, the system list and its variable tables) is process-global and
+// reachable from Miles entry points a game may call from any thread: the SDK
+// enumerates-then-acts from the main loop while a worker enqueues events (the
+// split root.zig's atomic "current driver" slots assume). No container is
+// safe under that: ArrayListUnmanaged append and StringHashMap put write a
+// length and capacity beside their storage, so two threads corrupt the heap;
+// nextId is a read-modify-write, so two instances share an id and the
+// resumable enumerate skips and repeats entries; the system list walk reads a
+// half-linked list and returns a freed system. One lock covers all of it.
 //
-// Lock order: this lock is outermost. The leaf lookups below (the bank container
-// duration/event lookups) take soundbank's registry lock, and that file never
-// calls back here, so the order is one-way and cannot cycle. It is the only
-// lock this file takes, and a public entry point is never called while it is
-// held.
+// Lock order: this lock is outermost. The bank container duration/event
+// lookups below take soundbank's registry lock, and soundbank never calls
+// back here, so the order cannot cycle. It is the only lock this file takes,
+// and no public entry point is called while it is held.
 var state_mutex: std.Io.Mutex = .init;
 
 pub fn stateLock() void {
@@ -156,30 +142,23 @@ pub fn stateUnlock() void {
 pub var g_instances: std.ArrayListUnmanaged(*SoundInstance) = .empty;
 var g_next_id: u64 = 1;
 
-// g_instances stays in ascending instance_id order: createInstance appends
-// (ids are monotonic) and every removal is order-preserving, so the list is
-// always sorted by id. MilesEnumerateSoundInstances relies on that to find
-// the next entry past its cursor in one forward scan instead of a
-// min-search over the whole list per call.
+// g_instances is sorted by instance_id: createInstance appends monotonic ids
+// and every removal preserves order. MilesEnumerateSoundInstances relies on
+// that to find the entry past its cursor in one forward scan.
 //
-// Sounds cached into memory by cache_sounds event steps (deduped); reported as
-// MILESEVENTSTATE.LoadedSoundCount and removed by purge_sounds steps.
-// Names are keyed case-insensitively, the way the bank container resolves them
-// (soundbank's name index is lowercased), so cache_sounds("KICK") and
-// purge_sounds("KICK") address the same entry.
+// Sounds cached by cache_sounds steps (deduped), reported as
+// MILESEVENTSTATE.LoadedSoundCount, removed by purge_sounds steps. Keyed
+// case-insensitively like the bank container (soundbank's name index is
+// lowercased), so cache_sounds("KICK") and purge_sounds("KICK") match.
 
-// Every name-keyed registry in this file keys a hash map on the lowercased
-// name and owns the key, so a name match is a hash lookup rather than a scan
-// with a case-insensitive compare per entry. Same shape as the bank's name
-// index (soundbank.zig), which resolves event and sound names the same way.
-// The one exception is g_persists, which keeps an ordered array because
-// MilesEnumeratePresetPersists walks it by position; a game's persisted
-// preset list is short enough for the dedup scan to cost nothing.
+// Every name-keyed registry here keys a hash map on the owned lowercased name,
+// like the bank's name index (soundbank.zig). Exception: g_persists is an
+// ordered array because MilesEnumeratePresetPersists walks it by position;
+// persisted preset lists are short enough for a dedup scan.
 
-// A case-lowercased probe key, in a stack buffer when the name fits (the
-// common case, no allocation) and on the heap otherwise. Same shape as the
-// bank's index probe. Filled in place: `key` points into the NameKey, so the
-// NameKey has to outlive the probe, not be returned by value.
+// A lowercased probe key, in a stack buffer when the name fits, else on the
+// heap (like the bank's index probe). Filled in place: `key` points into the
+// NameKey, so the NameKey must outlive the probe and not be returned by value.
 const NameKey = struct {
     buf: [128]u8 = undefined,
     key: []const u8 = "",
@@ -191,10 +170,9 @@ const NameKey = struct {
             self.key = std.ascii.lowerString(&self.buf, name);
             return;
         }
-        // Too long to probe from the stack. A failed copy leaves the key empty,
-        // so the name reads as absent: the same direction a failed insert takes.
-        // Say so: a name that reads absent on OOM is otherwise a name that was
-        // never registered, and the probe that misses says nothing either way.
+        // Too long for the stack. A failed copy leaves the key empty, so the
+        // name reads as absent (as after a failed insert). Log it: otherwise
+        // an OOM miss is indistinguishable from a name never registered.
         const dup = root.global_allocator.alloc(u8, name.len) catch |err| {
             root.log("MilesEvents: cannot copy the probe key for a {d}-byte name ({any}); it reads as absent\n", .{ name.len, err });
             return;
@@ -216,15 +194,13 @@ fn lowerDupe(name: []const u8) ?[]u8 {
     };
 }
 
-/// Hard bounds on the four name registries below. Each entry is an owned
-/// copy of a name an event string or a game-supplied limits/variable call
-/// named, and none of them has a natural end: without a ceiling a crafted
-/// bank's cache_sounds/persist/set_limits steps (or a stream of distinct
-/// variable names) grow process memory by one copy per distinct name for
-/// the life of the process, the same unbounded growth max_tracked_instances
-/// stops for sound instances. The figures sit far above what a real bank
-/// declares (a bank's own sound count bounds its cache list), so a game
-/// never reaches one; they exist so file content cannot.
+/// Hard bounds on the four name registries below. Each entry owns a copy of a
+/// name from an event string or a game limits/variable call, and none expires:
+/// without a ceiling a crafted bank's cache_sounds/persist/set_limits steps
+/// (or distinct variable names) grow memory one copy per name, the growth
+/// max_tracked_instances stops for instances. The figures sit far above what
+/// a real bank declares (its sound count bounds its cache list); they exist
+/// so file content cannot exhaust memory.
 pub const max_cached_sounds: usize = 65536;
 pub const max_persisted_count: usize = 65536;
 pub const max_label_limits: usize = 65536;
@@ -238,10 +214,9 @@ fn cacheAdd(name: []const u8) void {
     probe.init(name);
     defer probe.deinit();
     if (g_cached.contains(probe.key)) return;
-    // The cache is a cache: past the cap, evict an arbitrary entry (hash
-    // order -- the map keeps no insertion order to evict oldest-first by)
-    // rather than refusing the newest name, so LoadedSoundCount stays at
-    // the cap and the sound just cached is the one reported loaded.
+    // Past the cap, evict an arbitrary entry (hash order; the map keeps no
+    // insertion order) rather than refuse the newest, so LoadedSoundCount
+    // stays at the cap and the sound just cached reports loaded.
     while (g_cached.count() >= max_cached_sounds) {
         var it = g_cached.keyIterator();
         const victim = it.next() orelse break;
@@ -274,17 +249,13 @@ pub var g_persists: std.ArrayListUnmanaged([:0]u8) = .empty;
 
 fn persistAdd(name: []const u8) void {
     if (name.len == 0) return;
-    // Case-blind, like every other name registry in this file (see NameKey): a
-    // preset persisted as "Menu" and again as "menu" is one preset, so
-    // PersistCount counts it once and the enumerator yields it once. An
-    // exact-byte compare stored both, so the count overstated what was
-    // persisted and two entries named the same preset.
+    // Case-blind like every registry here (see NameKey): "Menu" and "menu"
+    // are one preset, counted and enumerated once.
     for (g_persists.items) |n| {
         if (std.ascii.eqlIgnoreCase(n, name)) return;
     }
-    // Refused, not evicted: MilesEnumeratePresetPersists walks this list by
-    // position, so dropping the head would renumber every entry after it
-    // under a walk already in progress.
+    // Refused, not evicted: MilesEnumeratePresetPersists walks by position,
+    // so dropping the head would renumber entries under a walk in progress.
     if (g_persists.items.len >= max_persisted_count) {
         root.log("MilesEvents: persist cap ({d}) reached; '{s}' is not recorded\n", .{ max_persisted_count, name });
         return;
@@ -304,10 +275,9 @@ pub fn persistClear() void {
 }
 
 // Per-label concurrent-sound caps (MilesSetSoundLabelLimits / set_limits steps).
-// Format: "label count:label2 count2" (mss.h). A new sound must fit under the cap
-// of every label it carries; the oldest matching instance is evicted to make room.
-// Keyed on the lowercased label (see NameKey); the count is the value, so the
-// label is stored once, as the key the map owns.
+// Format: "label count:label2 count2" (mss.h). A new sound must fit under the
+// cap of every label it carries; the oldest matching instance is evicted to
+// make room. Keyed on the owned lowercased label (see NameKey), count as value.
 var g_limits: std.StringHashMapUnmanaged(u32) = .empty;
 
 pub fn limitsClear() void {
@@ -317,11 +287,9 @@ pub fn limitsClear() void {
     g_limits = .empty;
 }
 /// Install the per-label concurrent-sound caps from `"label count:label2 count2"`.
-/// Returns the entries that were dropped, having named each in the log. The
-/// caller reports a failure from this: a cap that did not install is not a cap,
-/// and the process grows sound instances without limit, so a caller told
-/// "applied" for a string it silently could not parse is worse than one told
-/// nothing.
+/// Returns the dropped entries, each named in the log. The caller reports a
+/// failure from this: an uninstalled cap leaves sound instances unbounded, so
+/// reporting "applied" for an unparsed string is worse than saying nothing.
 pub fn setLimits(limits_str: []const u8) u32 {
     limitsClear();
     var dropped: u32 = 0;
@@ -329,9 +297,8 @@ pub fn setLimits(limits_str: []const u8) u32 {
     while (it.next()) |entry| {
         var pit = std.mem.tokenizeAny(u8, entry, " \t");
         const label = pit.next() orelse {
-            // An empty segment between two colons is not a malformed entry, it
-            // is the string ending in a separator. Nothing is dropped, and
-            // saying otherwise would report a well-formed string as broken.
+            // An empty segment is a trailing separator, not a malformed entry:
+            // nothing is dropped.
             if (entry.len == 0) continue;
             root.log("MilesSetSoundLabelLimits: entry '{s}' names no label; the cap is not applied\n", .{entry});
             dropped += 1;
@@ -347,10 +314,9 @@ pub fn setLimits(limits_str: []const u8) u32 {
             dropped += 1;
             continue;
         };
-        // A label repeated in one string is one entry, the last count winning.
-        // put() on a name the map already owns keeps the key it stored and drops
-        // the one passed in, so the dupe went with it: every repeated label
-        // leaked a copy of its name on each set_limits step.
+        // A repeated label is one entry, last count wins. put() on an owned
+        // name keeps the stored key and drops the passed one, so the dupe
+        // must be freed or every repeat leaks a name copy per set_limits step.
         var probe: NameKey = undefined;
         probe.init(label);
         defer probe.deinit();
@@ -392,11 +358,9 @@ fn instanceHasLabel(inst: *const SoundInstance, label: []const u8) bool {
 // Evict the oldest instances carrying `label` until a slot is free under `lim`
 // (a cap of 0 evicts every one of them).
 fn compactEvictMarked() void {
-    // One pass testing the mark rather than the victim's identity (membership
-    // by value was an O(N·V) victim scan per instance). The write cursor
-    // never passes the read cursor, so the in-place compaction is safe and
-    // keeps the survivors id-ordered. This pass reads only the mark, never
-    // re-tokenizes labels.
+    // One pass testing the mark (a victim-identity check is O(N·V)), never
+    // re-tokenizing labels. The write cursor never passes the read cursor,
+    // so in-place compaction is safe and keeps survivors id-ordered.
     var w: usize = 0;
     for (g_instances.items) |inst| {
         if (inst.evict_mark) {
@@ -411,16 +375,12 @@ fn compactEvictMarked() void {
 
 fn evictOldestWithLabel(label: []const u8, lim: u32) void {
     const cap: usize = lim;
-    // Evict the oldest matches until one slot is free under the cap for the
-    // sound being added: victims are the first `matched - cap + 1` matches
-    // (all of them when cap <= 1, nothing when matched < cap). Equivalently
-    // a match is a victim iff at least cap-1 matches follow it, so a scan
-    // that keeps the last cap-1 matches in a ring marks each match the ring
-    // pushes out, in one label scan and no allocation. That replaces the
-    // count-then-gather form, which tokenized every instance's labels twice
-    // and allocated a match list whenever the cap was reached -- the steady
-    // state of a game continuously playing capped sounds, where every
-    // start-sound step evicts one.
+    // Victims are the first `matched - cap + 1` matches (all when cap <= 1,
+    // none when matched < cap), freeing one slot for the new sound. A match
+    // is a victim iff at least cap-1 matches follow it, so a ring of the last
+    // cap-1 matches marks each match it pushes out: one label scan, no
+    // allocation, even in the steady state where every start-sound step of a
+    // capped sound evicts one.
     if (cap <= 1) {
         var any = false;
         for (g_instances.items) |inst| {
@@ -443,8 +403,8 @@ fn evictOldestWithLabel(label: []const u8, lim: u32) void {
                 ring[ring_head + ring_len] = inst;
                 ring_len += 1;
             } else {
-                // The ring's oldest now has cap-1 matches behind it, so it
-                // is a victim whatever the final count turns out to be.
+                // The ring's oldest has cap-1 matches behind it: a victim
+                // whatever the final count.
                 ring[ring_head].evict_mark = true;
                 any = true;
                 ring[ring_head] = inst;
@@ -455,9 +415,8 @@ fn evictOldestWithLabel(label: []const u8, lim: u32) void {
         if (any) compactEvictMarked();
         return;
     }
-    // A cap past the stack ring: count first (the under-cap case allocates
-    // nothing and scans once), then mark the victim prefix on a second scan
-    // instead of gathering it into a list.
+    // A cap past the stack ring: count first (under cap: one scan, no
+    // allocation), then mark the victim prefix on a second scan.
     var matched: usize = 0;
     for (g_instances.items) |inst| {
         if (instanceHasLabel(inst, label)) matched += 1;
@@ -498,10 +457,10 @@ pub fn nextId() u64 {
     return id;
 }
 
-/// Seek one instance to `offset` (ms when `is_ms` is set, else samples,
-/// converted at the engine's nominal 44.1 kHz rate). The start origin moves
-/// so the next expiry sweep reads elapsed == offset; a paused instance keeps
-/// its paused span credited. Unknown ids are the caller's no-op.
+/// Seek one instance to `offset` (ms when `is_ms`, else samples at the
+/// nominal 44.1 kHz rate). The start origin moves so the next expiry sweep
+/// reads elapsed == offset; a paused instance keeps its paused span credited.
+/// Unknown ids are the caller's no-op.
 pub fn setInstanceStartOffsetAt(inst: *SoundInstance, now: u64, offset: i32, is_ms: i32) void {
     const off_ms: u64 = if (is_ms != 0)
         @intCast(@max(offset, 0))
@@ -513,25 +472,22 @@ pub fn setInstanceStartOffsetAt(inst: *SoundInstance, now: u64, offset: i32, is_
     inst.start_ms = if (anchor >= off_ms) anchor - off_ms else 0;
 }
 
-// Progress one instance to COMPLETE once its bank duration has elapsed against
-// a clock reading the caller already took. Factored out so a caller walking
-// g_instances for another reason expires each instance in the visit it already
-// makes, rather than sweeping the list in a pass of its own first.
+// Mark one instance COMPLETE once its bank duration has elapsed against the
+// caller's clock reading, so a caller walking g_instances for another reason
+// expires instances in that same visit.
 pub fn expireInstanceAt(inst: *SoundInstance, now: u64) void {
     if (inst.status != STATUS_PLAYING) return;
-    // Not wrapping arithmetic: installing a virtual clock rebases the ms
-    // counter, so an instance started before the rebase reads as already
-    // elapsed under `-%` and completes on the first poll.
+    // Not wrapping: a virtual clock rebases the ms counter, so under `-%` an
+    // instance started before the rebase would complete on the first poll.
     const elapsed: u64 = if (now > inst.start_ms) @intCast(now - inst.start_ms) else 0;
     if (elapsed >= inst.duration_ms) inst.status = STATUS_COMPLETE;
 }
 
 /// Expire every PLAYING instance against `now`, free the ones now COMPLETE,
-/// and return how many are still PLAYING. Caller holds state_mutex. The
-/// read-cursor compaction keeps survivors id-ordered. Poll paths that only
-/// need the expiry (the text dump) discard the count; the reap keeps a
-/// poll-only game from holding COMPLETE entries and their owned
-/// name/label copies until its next creation.
+/// and return how many are still PLAYING. Caller holds state_mutex.
+/// Compaction keeps survivors id-ordered. Expiry-only poll paths (the text
+/// dump) discard the count; the reap stops a poll-only game holding COMPLETE
+/// entries and their name/label copies until its next creation.
 pub fn expireAndReapInstances(now: u64) u32 {
     var playing: u32 = 0;
     var w: usize = 0;
@@ -558,17 +514,15 @@ pub fn destroyInstance(inst: *SoundInstance) void {
 // Create a tracked instance for a start-sound step. soundname is taken up to the
 // first ':'; its duration is resolved from the loaded-bank container.
 pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []const u8, user_buffer: ?*anyopaque, ubl: i32) u64 {
-    // No expire-and-reap walk here: enqueueing N start-sound steps
-    // re-walked every live instance per creation (O(n^2) per event). COMPLETE
-    // entries are reaped by the poll sweeps (MilesGetEventSystemState and
-    // siblings) and the hard cap below bounds the list regardless, so the
-    // per-create walk bought nothing but quadratic time.
+    // No expire-and-reap walk here (O(n^2) per event): the poll sweeps
+    // (MilesGetEventSystemState and siblings) reap COMPLETE entries and the
+    // hard cap below bounds the list.
     enforceLimits(labels_in); // evict to make room under each labelled cap
-    // Bound the list itself (see max_tracked_instances): evict oldest first.
-    // g_instances is id-ordered, so the head is the oldest tracked instance.
+    // Bound the list (see max_tracked_instances): evict oldest first, which
+    // is the head since g_instances is id-ordered.
     if (g_instances.items.len >= max_tracked_instances) {
-        // One compaction, not orderedRemove(0) per excess entry (each shifting
-        // the whole list): evict the whole excess head in one pass.
+        // Evict the whole excess head in one compaction, not an
+        // orderedRemove(0) (a full shift) per entry.
         const excess = g_instances.items.len - max_tracked_instances + 1;
         for (g_instances.items[0..excess]) |inst| destroyInstance(inst);
         const keep = g_instances.items.len - excess;
@@ -618,17 +572,15 @@ pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []c
 
 // Shared walk over an event string's decoded steps: nextStep with a per-walk
 // scratch buffer, bounded at 256 steps so a corrupt/cyclic string cannot spin.
-// Steps whose decode fails end the walk (the partial step is not reported),
-// matching both call sites.
+// A failed decode ends the walk without reporting the partial step.
 pub const StepWalker = struct {
     step: event_mod.EVENT_STEP_INFO = undefined,
     scratch: [512]u8 align(8) = undefined,
     cur: ?[*:0]const u8,
     guard: u32 = 0,
 
-    // The walker is ~740 bytes (a step record plus a scratch buffer), and it is
-    // built once per enqueued event, so it is initialized in place rather than
-    // returned by value.
+    // The walker is ~740 bytes (step record plus scratch buffer), built once
+    // per enqueued event, so it is initialized in place, not returned by value.
     pub fn init(self: *StepWalker, event: ?[*]const u8) void {
         self.* = .{ .cur = @ptrCast(event) };
     }
@@ -643,9 +595,9 @@ pub const StepWalker = struct {
 };
 
 // Parse an event's bytecode and create an instance per start-sound step. The
-// whole parse runs under state_mutex: it allocates ids, appends instances and
-// edits the cache/presists/limits registries, and a game's worker thread
-// enqueueing while its main thread drains the queue is the ordinary case.
+// whole parse holds state_mutex: it allocates ids, appends instances and edits
+// the cache/persists/limits registries while a worker thread may enqueue as
+// the main thread drains.
 pub fn enqueueParse(event: ?[*]const u8, user_buffer: ?*anyopaque, ubl: i32, flags: i32) u64 {
     if (event == null) return 0;
     stateLock();
@@ -667,9 +619,9 @@ pub fn enqueueParse(event: ?[*]const u8, user_buffer: ?*anyopaque, ubl: i32, fla
             const pn = st.u.persist.name;
             if (pn.str) |sp| persistAdd(sp[0..@intCast(@max(pn.len, 0))]);
         } else if (st.type == @backingInt(event_mod.StepType.set_limits)) {
-            // Caps the event declares in its own text, not only the ones a game
-            // installs out of band with MilesSetSoundLabelLimits. The walk is in
-            // event order, so a limits step gates the start-sound steps after it.
+            // Caps the event declares itself, beside those installed via
+            // MilesSetSoundLabelLimits. In event order, a limits step gates
+            // the start-sound steps after it.
             const ls = st.u.limits.limits;
             if (ls.str) |lp| {
                 const dropped = setLimits(lp[0..@intCast(@max(ls.len, 0))]);
@@ -684,8 +636,7 @@ pub fn enqueueParse(event: ?[*]const u8, user_buffer: ?*anyopaque, ubl: i32, fla
 }
 
 // One event variable. The name is the map key, lowercased and owned by the
-// table, so a get or set is a hash lookup however many variables a game's
-// event script declares.
+// table, so get and set are hash lookups.
 const Var = struct {
     is_float: bool,
     i: i32 = 0,
@@ -729,10 +680,9 @@ pub fn setVar(sys: *EventSystem, name: [*:0]const u8, is_float: bool, ival: i32,
         root.setLastErrorFmt("MilesEvents: variable table holds {d} names (the ceiling); variable '{s}' is not set", .{ sys.vars.count(), name });
         return;
     }
-    // Not a name already in the table (the case-blind probe above would have
-    // found it), so the key is a copy the table owns. A new name past the
-    // cap is refused the same way an allocation failure is; updating a
-    // variable already in the table (above) is unaffected.
+    // A new name (the case-blind probe above missed), so the table owns a
+    // copy. Past the cap it is refused like an allocation failure; updates
+    // to stored variables (above) are unaffected.
     if (sys.vars.count() >= max_event_variables) {
         root.log("MilesEvents: variable cap ({d}) reached; '{s}' is not set\n", .{ max_event_variables, name });
         root.setLastErrorFmt("MilesEvents: variable cap ({d}) reached; '{s}' is not set", .{ max_event_variables, name });
@@ -818,8 +768,8 @@ test "event variables stay bounded past their cap" {
     defer freeSystem(sys);
     var buf: [25:0]u8 = @splat(0);
     var i: usize = 0;
-    // setVar refuses new names past max_vars_per_system first, so that
-    // bound is the effective cap of the table.
+    // setVar refuses new names past max_vars_per_system first, so that is
+    // the table's effective cap.
     while (i < max_vars_per_system + 4) : (i += 1) {
         _ = try std.fmt.bufPrint(&buf, "capvar{d}", .{i});
         setVar(sys, &buf, false, 1, 0);
@@ -865,18 +815,17 @@ test "setVar refuses new names past max_vars_per_system but updates stored ones"
 }
 
 test "glob: a retry after '*' restarts on a character boundary" {
-    // "*" then a lone continuation byte then "b" must not match "a<e-acute>b".
-    // The 0xA9 in the pattern is not the e-acute (U+00E9 is C3 A9), so the only
-    // way this could match is by lining the pattern byte up with the trailing
-    // byte of a character the pattern never named.
+    // "*", a lone continuation byte, "b" must not match "a<e-acute>b": 0xA9
+    // is not the e-acute (U+00E9 is C3 A9), so a match could only come from
+    // aligning it with the e-acute's trailing byte.
     try testing.expect(!globMatch("*\xA9b", "a\u{00e9}b"));
-    // The same pattern with the whole character does match, and so does a
-    // pattern that wildcards the character: the fix rejects only the split.
+    // The whole character matches, as does a wildcard over it: only the
+    // split is rejected.
     try testing.expect(globMatch("*\u{00e9}b", "a\u{00e9}b"));
     try testing.expect(globMatch("*\xe2\x98\x83b", "a\u{2603}b"));
     try testing.expect(globMatch("*?*", "a\u{00e9}b"));
-    // A continuation byte names no character, so a pattern holding one cannot
-    // match a text holding that character, whatever the wildcards do.
+    // A continuation byte names no character, so a pattern holding one never
+    // matches text holding that character, whatever the wildcards.
     try testing.expect(!globMatch("*?\xA9*", "a\u{00e9}b"));
 }
 

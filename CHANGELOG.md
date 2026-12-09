@@ -48,6 +48,18 @@ All notable changes to OpenMiles are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.10.27] - 2026-12-09
+
+### Changed
+
+- Docs and code comments condensed repo-wide; no code changed. `AGENTS.md`
+  holds the writing rules.
+
+### Fixed
+
+- `mss.h`: the `AIL_get_preference` comment named `MSS_*` preference
+  constants that do not exist; it now points at the preference slots block.
+
 ## [0.10.26] - 2026-12-08
 
 ### Breaking
@@ -2375,7 +2387,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.26...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.27...HEAD
+[0.10.27]: https://github.com/maci0/openmiles/compare/v0.10.26...v0.10.27
 [0.10.26]: https://github.com/maci0/openmiles/compare/v0.10.25...v0.10.26
 [0.10.25]: https://github.com/maci0/openmiles/compare/v0.10.24...v0.10.25
 [0.10.24]: https://github.com/maci0/openmiles/compare/v0.10.23...v0.10.24

@@ -1,5 +1,5 @@
-//! The `openmiles` module root: everything in the library except the exported
-//! C ABI hangs off this file.
+//! The `openmiles` module root: everything but the exported C ABI hangs off
+//! this file.
 //!
 //! Layering, outermost first:
 //!
@@ -9,25 +9,23 @@
 //!   rib/          the RIB plugin/provider registry
 //!   utils/*.zig   leaves: logging, wide strings, fs, dynlib, pure helpers
 //!
-//! Dependencies point inward from there. `api/` reaches the engine only
-//! through the symbols re-exported here, never by importing an `engine/`
-//! file directly. `utils/` is a leaf: it imports std and its own siblings,
-//! nothing else — so pure engine files that need only a shared limit or a
-//! static table (limits.zig, speaker.zig) take it from utils/ by relative
-//! import instead of pulling this hub (and its mutable global allocator)
-//! into themselves.
+//! Dependencies point inward. `api/` reaches the engine only through the
+//! symbols re-exported here, never by importing an `engine/` file. `utils/` is
+//! a leaf importing only std and its siblings, so pure engine files needing
+//! just a shared limit or static table (limits.zig, speaker.zig) import it
+//! from utils/ by relative path instead of pulling in this hub (and its
+//! mutable global allocator).
 //!
-//! This file is both the public surface and the home of the process-wide
-//! state every layer shares: the allocator, the two error buffers, the custom
-//! file-I/O callbacks, and the provider, timer, driver, and sequence
-//! registries. The engine modules reach those through `@import("../root.zig")`,
-//! so root and engine reference each other at the file level. Keeping the
-//! registries in this one hub rather than in `engine/` is what lets a driver
-//! module publish to the timer and sequence registries without importing those
-//! modules back.
+//! This file is the public surface and holds the process-wide state every
+//! layer shares: the allocator, the two error buffers, the custom file-I/O
+//! callbacks, and the provider, timer, driver, and sequence registries.
+//! Engine modules reach them via `@import("../root.zig")`, so root and engine
+//! reference each other at file level. Keeping the registries here rather
+//! than in `engine/` lets a driver module publish to the timer and sequence
+//! registries without importing those modules back.
 //!
-//! Section order below follows that: re-exports, then constants, then the
-//! shared state, each under a `// ---` banner.
+//! Sections, each under a `// ---` banner: re-exports, constants, shared
+//! state.
 const std = @import("std");
 const builtin = @import("builtin");
 const logger = @import("utils/logger.zig");
@@ -42,10 +40,9 @@ pub const satU32 = @import("utils/saturate.zig").satU32;
 pub const satU64 = @import("utils/saturate.zig").satU64;
 pub const unitToMidi127 = @import("utils/saturate.zig").unitToMidi127;
 /// The load-size ceiling, defined in utils/limits.zig so pure engine files
-/// can name it without importing this hub; re-exported here (see the old
-/// definition site further down, now removed). The speaker tables likewise
-/// live as a utils leaf and are re-exported so `openmiles.speaker` keeps
-/// its name for api/ and the tests.
+/// can name it without importing this hub. The speaker tables are likewise a
+/// utils leaf, re-exported so `openmiles.speaker` keeps its name for api/ and
+/// the tests.
 pub const max_file_load_bytes: u64 = @import("utils/limits.zig").max_file_load_bytes;
 pub const speaker = @import("utils/speaker.zig");
 
@@ -60,21 +57,18 @@ pub const DynLib = @import("utils/dynlib.zig").DynLib;
 pub const ma = @import("ma_c");
 pub const tsf = @import("tsf_c");
 
-/// Single-threaded Io implementation suitable for sync-primitive and fs usage
-/// inside this DLL. The DLL has no `main()` to receive a `std.process.Init`,
-/// so we point at the stdlib's preallocated single-threaded instance.
-/// Mutex lock/unlock and futex primitives do not require async/concurrent
-/// facilities, so this is safe for our use.
+/// Single-threaded Io for sync primitives and fs use in this DLL, which has no
+/// `main()` to receive a `std.process.Init`: the stdlib's preallocated
+/// instance. Safe because mutex lock/unlock and futex primitives need no
+/// async/concurrent facilities.
 pub const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
 /// Describe a miniaudio result code for the log.
 ///
-/// A bare `ma_result` in a log line is a number an operator cannot act on:
-/// -1003 means nothing to anyone who is not holding the miniaudio header, and
-/// the log is read precisely when there is no one holding anything. The code
-/// stays in the line next to the description so a reader can match it against
-/// upstream, and so a result miniaudio has no description for is still visible
-/// as something other than an empty string.
+/// A bare `ma_result` (-1003) is meaningless without the miniaudio header.
+/// Callers keep the code beside the description so a reader can match it
+/// against upstream, and a result miniaudio cannot describe still shows as
+/// more than an empty string.
 pub fn maResultDescription(result: c_int) []const u8 {
     const described = ma.ma_result_description(result);
     if (described == null) return "(no description)";
@@ -192,31 +186,29 @@ pub const deg2rad = std.math.pi / 180.0;
 /// a level at or below this is silent, a velocity inside it is at rest.
 pub const mss_epsilon: f32 = 0.0001;
 
-/// Clamp to the 0..1 range a gain or pan is specified in, with a non-finite
-/// input resolving to 0 rather than to the upper bound: std.math.clamp maps NaN
-/// to hi, so a NaN level would otherwise become full volume.
+/// Clamp a gain or pan to 0..1, non-finite input to 0: std.math.clamp maps
+/// NaN to hi, so a NaN level would otherwise become full volume.
 pub fn clampUnit(v: f32) f32 {
     if (!std.math.isFinite(v)) return 0.0;
     return std.math.clamp(v, 0.0, 1.0);
 }
 
-/// `clampUnit` with a caller-chosen NaN fallback (0 for volume, 0.5 for pan):
-/// std.math.clamp maps NaN to hi, so a NaN level would otherwise become full
-/// volume / hard right. Infinite inputs still clamp to the nearer bound.
+/// `clampUnit` with a caller-chosen NaN fallback (0 for volume, 0.5 for pan;
+/// clamp alone gives full volume / hard right). Infinite inputs clamp to the
+/// nearer bound.
 pub fn clampUnitOr(v: f32, nan_fallback: f32) f32 {
     if (std.math.isNan(v)) return nan_fallback;
     return std.math.clamp(v, 0.0, 1.0);
 }
 
 /// Slots in the per-handle user/system data array every AIL_/RIB_*_user_data
-/// call indexes. The MSS SDK stores eight per handle, and so do Sample,
-/// Sample3D, Sequence and Provider.
+/// call indexes: eight per handle, as in the MSS SDK, for Sample, Sample3D,
+/// Sequence and Provider.
 pub const user_data_slots: usize = 8;
 
-/// Fold a caller-supplied user/system data slot index into the range
-/// `0..user_data_slots`. The index crosses the C ABI, so a game is free to
-/// pass one that names no slot; the fold keeps every entry point reading the
-/// same array through the same bound instead of each spelling its own.
+/// Clamp a caller-supplied user/system data slot index into
+/// `0..user_data_slots`. The index crosses the C ABI and may name no slot;
+/// every entry point uses this one bound instead of spelling its own.
 pub fn userDataIndex(index: i32) usize {
     return @intCast(std.math.clamp(index, 0, @as(i32, @intCast(user_data_slots - 1))));
 }
@@ -244,10 +236,10 @@ pub fn resolveLoopBlock(sample: anytype, loop_start: i32, loop_end: i32) ?[2]i32
 
 /// The file-header scan bound and the AILSOUNDINFO wire layout, defined in
 /// utils/soundinfo.zig so pure engine files (audio_detect) can name them
-/// without importing this hub; re-exported here so `openmiles.AILSOUNDINFO`
-/// and `openmiles.max_file_header_size` keep their names. The leaf spells the
-/// version branch against `build_options` directly (same value `mss_version`
-/// carries above), which is what scripts/check_header.py's layout gate reads.
+/// without importing this hub; re-exported to keep `openmiles.AILSOUNDINFO`
+/// and `openmiles.max_file_header_size`. The leaf branches on `build_options`
+/// directly (the value `mss_version` carries), and scripts/check_header.py's
+/// layout gate reads it there.
 pub const max_file_header_size: usize = @import("utils/soundinfo.zig").max_file_header_size;
 pub const AILSOUNDINFO = @import("utils/soundinfo.zig").AILSOUNDINFO;
 
@@ -267,9 +259,9 @@ pub const ADPCMDATA = extern struct {
     moresamples: [16]u16 = @splat(0),
 };
 comptime {
-    // ADPCMDATA sizes the mss_adpcm member of AILMIXINFO, so its layout sets that
-    // struct's stride. Lock the mss.h field order (UINTa savesrc/destend/srcend are
-    // pointer-sized; the rest U32 + U16[16]).
+    // ADPCMDATA sizes AILMIXINFO.mss_adpcm and so that struct's stride. Lock
+    // the mss.h field order (UINTa savesrc/destend/srcend are pointer-sized;
+    // the rest U32 + U16[16]).
     const field_names = @typeInfo(ADPCMDATA).@"struct".field_names;
     const order = [_][]const u8{
         "blocksize",   "extrasamples", "blockleft", "step",     "savesrc",
@@ -293,10 +285,10 @@ pub const AILMIXINFO = extern struct {
     right_val: i32 = 0,
 };
 comptime {
-    // AIL_size_processed_digital_audio / AIL_process_digital_audio take an array
-    // of AILMIXINFO and stride it by @sizeOf, and they alias an AILSOUNDINFO* over
-    // the first source's Info -- so Info MUST be at offset 0 and the field order
-    // is ABI. Lock both (a leading-field change would mis-stride every source).
+    // AIL_size_processed_digital_audio / AIL_process_digital_audio stride an
+    // AILMIXINFO array by @sizeOf and alias an AILSOUNDINFO* over the first
+    // source's Info, so Info MUST be at offset 0 and the field order is ABI.
+    // Lock both (a leading-field change would mis-stride every source).
     if (@offsetOf(AILMIXINFO, "Info") != 0) @compileError("AILMIXINFO.Info must be at offset 0 (AILSOUNDINFO* aliases AILMIXINFO*)");
     const field_names = @typeInfo(AILMIXINFO).@"struct".field_names;
     const order = [_][]const u8{ "Info", "mss_adpcm", "src_fract", "left_val", "right_val" };
@@ -314,9 +306,9 @@ pub const provider_3d_attr_names = [_][*:0]const u8{
     "EAX environment selection",
 };
 
-// Every name AIL_3D_sample_attribute accepts, so a caller that walks the
-// enumeration and reads each attribute finds the whole surface. The list and
-// the getter are kept in step by the test that drives every name through it.
+// Every name AIL_3D_sample_attribute accepts, so walking the enumeration
+// finds the whole surface. A test drives every name through the getter to
+// keep the two in step.
 pub const sample_3d_attr_names = [_][*:0]const u8{
     "Position",
     "Velocity",
@@ -337,15 +329,15 @@ pub const sample_3d_attr_names = [_][*:0]const u8{
 };
 
 // --- Allocator ---
-// Lives here so all modules can reach it via `openmiles` without a
-// bidirectional dependency on main.zig.
+// Here so every module reaches it via `openmiles` without a bidirectional
+// dependency on main.zig.
 
-// Debug builds keep the DebugAllocator (double-free/leak diagnostics, and the
-// test suite swaps allocators per test). Every other mode uses the SMP
-// allocator: measured ~2.5x faster on small alloc/free pairs in ReleaseFast
-// (50ms vs 20ms per 1M pairs) and ~30x in ReleaseSafe, where the debug
-// allocator's safety checks and bucket metadata dominate. Nothing ever calls
-// deinit on either instance, so no leak report is lost by the swap.
+// Debug builds keep the DebugAllocator (double-free/leak diagnostics; the
+// test suite swaps allocators per test). Other modes use the SMP allocator:
+// measured ~2.5x faster on small alloc/free pairs in ReleaseFast (50ms vs
+// 20ms per 1M pairs) and ~30x in ReleaseSafe, where the debug allocator's
+// safety checks and bucket metadata dominate. Neither instance is ever
+// deinit'd, so the swap loses no leak report.
 var gpa_instance: std.heap.DebugAllocator(.{}) = .init;
 pub var global_allocator: std.mem.Allocator = if (builtin.mode == .debug)
     gpa_instance.allocator()
@@ -354,11 +346,10 @@ else
 
 // --- Error state ---
 
-// These two buffers are process-wide and every API entry point writes them
-// from whichever game thread called, while AIL_last_error / AIL_file_error
-// hand the caller a raw pointer into them. A writer that is mid-message and a
-// reader would otherwise see a body with no terminator, or two threads'
-// messages spliced. Serialized so a reader gets one whole message.
+// Both buffers are process-wide: every API entry point writes them from the
+// calling game thread, and AIL_last_error / AIL_file_error hand out raw
+// pointers into them. Serialized so a reader gets one whole message, not an
+// unterminated body or two threads' messages spliced.
 var error_buf_mutex: std.Io.Mutex = .init;
 
 pub var last_error_buf: [256:0]u8 = @splat(0);
@@ -369,9 +360,9 @@ pub fn setLastError(msg: []const u8) void {
     writeErrorLocked(&last_error_buf, msg);
 }
 
-/// Same as `setLastError`, for a message that names the offending value (a
-/// file, a sample, a byte count). A message that does not survive the buffer
-/// says so rather than leaving a truncated string that reads as the whole error.
+/// `setLastError` for a message naming the offending value (a file, a sample,
+/// a byte count). A message too long for the buffer says so instead of
+/// leaving a truncation that reads as the whole error.
 pub fn setLastErrorFmt(comptime fmt: []const u8, args: anytype) void {
     error_buf_mutex.lockUncancelable(io);
     defer error_buf_mutex.unlock(io);
@@ -399,9 +390,8 @@ pub fn setFileErrorFmt(comptime fmt: []const u8, args: anytype) void {
 
 /// Copy into one of the two error buffers. Callers hold error_buf_mutex.
 fn writeErrorLocked(buf: *[256:0]u8, msg: []const u8) void {
-    // Cut on a character boundary, not a byte one: a message naming a file
-    // outside ASCII otherwise ends in half a character, and the caller reading
-    // it as UTF-8 sees a broken sequence where the tail of the name should be.
+    // Cut on a character boundary, so a non-ASCII file name does not end in
+    // a broken UTF-8 sequence.
     const cut = wide.utf8Prefix(msg, buf.len - 1);
     const len = cut.len;
     @memcpy(buf[0..len], msg[0..len]);
@@ -410,11 +400,9 @@ fn writeErrorLocked(buf: *[256:0]u8, msg: []const u8) void {
 
 /// Name a failed open of `path` for `AIL_file_error`.
 ///
-/// Every open failure used to answer "File not found", which sent an operator
-/// hunting for a file that was there all along: a permission denial, a name
-/// the host rejects, and a path that is a directory all reported absence. The
-/// cases a caller can act on are split out; anything unrecognised carries its
-/// own name rather than being folded into absence.
+/// Actionable cases (permission denial, a name the host rejects, a
+/// directory) get their own message; anything unrecognised carries its error
+/// name rather than reading as "File not found".
 pub fn setOpenFileError(err: anyerror, path: []const u8) void {
     switch (err) {
         error.FileNotFound => setFileError("File not found"),
@@ -487,17 +475,16 @@ const VfsOpened = struct {
 
 /// Open `filename` through the installed VFS and resolve its length.
 /// A 0 size closes the handle and reports FileNotFound (open returns the
-/// length, so 0 names an unopenable file); an oversized report is capped
-/// exactly as the direct path caps it, so a lying or huge stat cannot turn
-/// into an allocation — or a caller-buffer write — of arbitrary size.
+/// length, so 0 names an unopenable file); an oversized report is capped as
+/// the direct path caps it, so a lying or huge stat cannot become an
+/// allocation, or a caller-buffer write, of arbitrary size.
 fn openVfsSized(filename: [*:0]const u8) !VfsOpened {
     const cbs = currentFileCallbacks() orelse return error.NoCallbacks;
     const open_fn = cbs.open orelse return error.NoCallbacks;
     const close_fn = cbs.close orelse return error.NoCallbacks;
     const read_fn = cbs.read orelse return error.NoCallbacks;
 
-    // open returns the file length and writes the handle to the out-param;
-    // a 0 length means the file could not be opened.
+    // open returns the length (0: not opened) and writes the handle out.
     var handle: u32 = 0;
     const file_size = resolveVfsSize(cbs, open_fn(filename, &handle), handle);
     if (file_size == 0) {
@@ -511,10 +498,9 @@ fn openVfsSized(filename: [*:0]const u8) !VfsOpened {
     return .{ .close_fn = close_fn, .read_fn = read_fn, .handle = handle, .size = file_size };
 }
 
-/// If file callbacks are set, open the file via the game's VFS, read it all into
-/// a freshly-allocated slice, and close it. The buffer comes from `allocator`
-/// and must be freed with it: a caller that hands it to a Sample hands over the
-/// free as well, so the two allocators have to be the same one.
+/// Read a whole file via the game's VFS (callbacks must be set) into a fresh
+/// slice from `allocator`, then close it. Free with that allocator: handing
+/// the buffer to a Sample hands over the free, so the allocators must match.
 pub fn fileCallbackReadAll(allocator: std.mem.Allocator, filename: [*:0]const u8) ![]u8 {
     const opened = try openVfsSized(filename);
     defer opened.close_fn(opened.handle);
@@ -526,11 +512,10 @@ pub fn fileCallbackReadAll(allocator: std.mem.Allocator, filename: [*:0]const u8
     return buf;
 }
 
-/// If file callbacks are set, open the file via the game's VFS, read it all
-/// into a freshly malloc'd buffer, and close it. The buffer is C-owned (free
-/// with `std.c.free`), and the read lands in it directly: the allocator-buffer
-/// form above would make a caller that hands out a malloc'd copy allocate the
-/// whole file twice and memcpy it once per read.
+/// Read a whole file via the game's VFS (callbacks must be set) straight into
+/// a fresh malloc'd buffer (free with `std.c.free`), then close it. Saves a
+/// caller handing out malloc'd memory the second allocation and memcpy the
+/// allocator form above would cost.
 pub fn fileCallbackReadAllMalloc(filename: [*:0]const u8) ![]u8 {
     const opened = try openVfsSized(filename);
     defer opened.close_fn(opened.handle);
@@ -545,9 +530,8 @@ pub fn fileCallbackReadAllMalloc(filename: [*:0]const u8) ![]u8 {
 }
 
 /// Read the whole VFS file into a caller buffer with room for its full length
-/// (the same capacity contract the direct path reads into `dest` under) and
-/// close it. Returns the byte count read. No allocation: the buffer is the
-/// caller's, so a whole-file read into it costs one read and no copy.
+/// (the direct path's `dest` capacity contract), then close it. Returns the
+/// byte count read. No allocation, one read, no copy.
 pub fn fileCallbackReadAllInto(filename: [*:0]const u8, dest: [*]u8) !usize {
     const opened = try openVfsSized(filename);
     defer opened.close_fn(opened.handle);
@@ -557,25 +541,20 @@ pub fn fileCallbackReadAllInto(filename: [*:0]const u8, dest: [*]u8) !usize {
     return opened.size;
 }
 
-/// `max_file_load_bytes` is defined in utils/limits.zig (re-exported at the
-/// top of this file) so pure engine files can name the same ceiling without
-/// importing this hub; see that file.
 /// Resolve the length `open` reported for the file it just opened on `handle`.
 ///
 /// Some VFS open fine but report length 0 until a seek-to-end names the size,
-/// so a 0 result is not yet "not found". Both read paths resolve it the same
-/// way; they used to carry a copy each, and the copies drifted into disagreeing
-/// about closing the handle on the unresolvable path.
+/// so a 0 result is not yet "not found". Shared by both read paths so they
+/// agree on closing the handle when the size is unresolvable.
 fn resolveVfsSize(cbs: FileCallbacks, reported: u32, handle: u32) u32 {
     if (reported != 0) return reported;
     const seek_fn = cbs.seek orelse return 0;
     const end_pos = seek_fn(handle, 0, SEEK_END);
     if (end_pos <= 0) return 0;
-    // Rewinding is the point of the probe: the read that follows starts at
-    // the file offset, so a seek back that reports failure (a negative
-    // position) means the read would start at end-of-file and deliver
-    // nothing. Refusing the size turns that into the callers FileNotFound
-    // instead of a silent zero-byte load logged as success.
+    // The following read starts at the file offset, so a failed rewind
+    // (negative position) would read nothing from end-of-file. Refusing the
+    // size makes that the callers' FileNotFound, not a silent zero-byte load
+    // logged as success.
     if (seek_fn(handle, 0, SEEK_SET) < 0) {
         log("resolveVfsSize: rewinding a {d}-byte VFS file to its start failed; the size is refused and the handle is closed by the caller\n", .{end_pos});
         return 0;
@@ -605,8 +584,7 @@ pub fn readWholeFile(path: []const u8) ![]u8 {
     if (sz == 0 or sz > max_file_load_bytes) return error.BadSize;
     const buf = try global_allocator.alloc(u8, @intCast(sz));
     errdefer global_allocator.free(buf);
-    // A truncated read stops short of the size stat reported, which is the
-    // shape of a write that never finished; the length check below rejects it.
+    // A read short of the stat size (an unfinished write) is rejected below.
     const read_len = fs_compat.readLength(path, buf.len);
     const n = f.readPositionalAll(io, buf[0..read_len], 0) catch |err| {
         log("readWholeFile: cannot read '{s}' ({any})\n", .{ path, err });
@@ -627,13 +605,11 @@ pub fn readWholeFile(path: []const u8) ![]u8 {
 pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
     clearFileError();
     if (currentFileCallbacks() != null) {
-        // With a caller buffer, read straight into it: the temp-then-copy
-        // shape allocated the whole file, read into the copy, memcpy'd it
-        // into dest and freed it — one allocation and one full copy per call
-        // that the caller's own buffer makes unnecessary.
+        // With a caller buffer, read straight into it: no temp allocation
+        // or full copy.
         if (dest) |d| {
-            // No allocation on this path, so no OutOfMemory arm: the only
-            // failures are the missing file and the short read.
+            // No allocation, so no OutOfMemory arm: only a missing file or a
+            // short read can fail.
             _ = fileCallbackReadAllInto(filename, @as([*]u8, @ptrCast(@alignCast(d)))) catch |err| {
                 setFileError(switch (err) {
                     error.FileNotFound => "File not found",
@@ -643,13 +619,10 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
             };
             return d;
         }
-        // Straight into the malloc'd buffer the caller frees, not through a
-        // second whole-file allocation and a memcpy: one allocation and one
-        // read per call.
+        // Straight into the malloc'd buffer the caller frees: one allocation,
+        // one read.
         const buf = fileCallbackReadAllMalloc(filename) catch |err| {
-            // Name the real failure mode: a blanket "not found" would send an
-            // operator chasing a missing file when the VFS read or its
-            // allocation actually failed.
+            // Name the real failure, not a blanket "not found".
             setFileError(switch (err) {
                 error.FileNotFound => "File not found",
                 error.OutOfMemory => "Out of memory",
@@ -674,10 +647,9 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
         return null;
     }
     const size: usize = @intCast(file_len);
-    // Through the injected length, so a schedule that models a write that never
-    // finished reaches this path as well as readWholeFile's: the read stops
-    // short and the tail is zero-filled below, the same shape a real short
-    // read has.
+    // Through the injected length, so a fault schedule modelling an unfinished
+    // write reaches this path as it does readWholeFile's: the read stops short
+    // and the tail is zero-filled below, as for a real short read.
     const read_len = fs_compat.readLength(path, size);
     if (dest) |d| {
         const buf: [*]u8 = @ptrCast(@alignCast(d));
@@ -706,11 +678,10 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
     }
 }
 
-/// AIL_file_size core: size in bytes via the app's callbacks when set, otherwise
-/// from the filesystem. Returns 0 and sets the file error on failure. A
-/// partial callback set is a failure too: the app's AIL_file_error is the only
-/// signal these calls give, and a silent 0 cannot be told from a zero-length
-/// file.
+/// AIL_file_size core: size in bytes via the app's callbacks when set, else
+/// from the filesystem. Returns 0 and sets the file error on failure,
+/// including a partial callback set: AIL_file_error is the only signal, and a
+/// silent 0 reads as a zero-length file.
 pub fn ailFileSize(filename: [*:0]const u8) u32 {
     clearFileError();
     if (currentFileCallbacks()) |cbs| {
@@ -722,10 +693,9 @@ pub fn ailFileSize(filename: [*:0]const u8) u32 {
             setFileError("Read failed");
             return 0;
         };
-        // open returns the file length and fills the handle out-param. From
-        // here on the handle may be live, so every path below must close it;
-        // returning early before the close leaked one VFS handle per
-        // AIL_file_size call on an empty/sizeless file.
+        // open returns the length and fills the handle out-param. The handle
+        // may now be live, so every path below must close it (an early return
+        // leaked one VFS handle per call on an empty/sizeless file).
         var handle: u32 = 0;
         const size = resolveVfsSize(cbs, open_fn(filename, &handle), handle);
         close_fn(handle);
@@ -754,38 +724,34 @@ pub fn ailFileSize(filename: [*:0]const u8) u32 {
 
 // --- Provider state ---
 
-// Atomic for the same reason as last_digital_driver below: AIL_startup and
-// AIL_shutdown run on whichever thread calls them, while provider enumeration
-// on another thread resolves and dereferences this pointer. A plain optional
-// pointer is two words, so a reader could see a non-null tag with a null
-// payload. Callers go through startupProvider().
+// Atomic, as last_digital_driver below: AIL_startup/AIL_shutdown run on any
+// thread while provider enumeration on another dereferences this pointer, and
+// a plain optional pointer is two words (a reader could see a non-null tag
+// with a null payload). Callers use startupProvider().
 var startup_provider: std.atomic.Value(?*Provider) = .init(null);
 
-// Serializes startup(), which a game drives from whichever thread it happens to
-// be on: AIL_startup and AIL_quick_startup both reach it, and a worker thread
-// bringing the audio up while the main thread does the same is ordinary. The
-// startup is check-then-act on the published provider, and an atomic load/store
-// does not make that pair one step: two threads that both read null before
-// either stored built two startup providers, and the one that lost the store
-// was unreachable from then on, so its interfaces and name stayed allocated for
-// the life of the process and shutdown freed only the winner.
+// Serializes startup(), reached from any thread via AIL_startup and
+// AIL_quick_startup (a worker and the main thread both starting audio is
+// ordinary). Startup is check-then-act on the published provider, which an
+// atomic load/store does not make one step: two threads reading null built two
+// providers, and the store's loser leaked its interfaces and name for the
+// process lifetime (shutdown freed only the winner).
 //
-// The lock is taken *after* the published-provider check, so the re-entrant
-// AIL_startup a plugin's RIB_Main may make (the provider is published before
-// the scan runs) still returns on the guard rather than deadlocking on a lock
-// the same thread already holds. Nothing reached from startup()'s body takes
-// this lock, so the nesting order against provider_mutex and the driver locks
-// is fixed by that. shutdown() does not take it: see the note on its own
-// teardown, where holding it across the timer-thread joins would deadlock.
+// The lock is taken *after* the published-provider check, so a re-entrant
+// AIL_startup from a plugin's RIB_Main (the provider is published before the
+// scan) returns on the guard instead of deadlocking on its own lock. Nothing
+// reached from startup()'s body takes this lock, which fixes the nesting order
+// against provider_mutex and the driver locks. shutdown() does not take it:
+// holding it across the timer-thread joins would deadlock (see its teardown).
 var startup_mutex: std.Io.Mutex = .init;
 
 pub fn startupProvider() ?*Provider {
     return startup_provider.load(.acquire);
 }
 
-// Guarded by provider_mutex. Grown by the plugin scan, read by provider
-// enumeration, emptied by shutdown; an append that reallocs frees the buffer a
-// concurrent reader is walking, so the slice is never handed out raw.
+// Guarded by provider_mutex. Grown by the plugin scan, read by enumeration,
+// emptied by shutdown; a reallocating append frees the buffer a concurrent
+// reader walks, so the slice is never handed out raw.
 var global_providers: std.ArrayList(*Provider) = .empty;
 var provider_mutex: std.Io.Mutex = .init;
 
@@ -808,21 +774,9 @@ pub fn isPluginExtension(name: []const u8) bool {
         std.ascii.eqlIgnoreCase(name[name.len - 4 ..], ".flt"));
 }
 
-/// Whether `path` may be handed to the module loader directly, the gate
-/// `RIB_load_provider_library` takes instead of a scan. A scan lists a
-/// directory and joins a vetted basename onto it, so separators and `..` in an
-/// entry name cannot occur; this entry point takes a whole game-supplied path,
-/// so the checks a scan gets for free are spelled out here: a plugin extension
-/// on the basename, no `..` segment, no NTFS stream, no DOS device name, and
-/// no bare name that the Windows loader would resolve through its search
-/// order instead of the directory the caller named. A drive-relative or
-/// root-relative path is refused for the same reason a bare name is: it makes
-/// the loaded file a function of the process working directory or drive
-/// rather than of the path the caller wrote.
-///
-/// Whether `path` carries a codepoint that makes its components render or
-/// resolve as something other than the bytes written (C0/C1 controls, bidi
-/// and zero-width format characters, invalid UTF-8) is the shared check below.
+/// Whether `name` carries a codepoint that makes it render or resolve as
+/// something other than the bytes written: C0/C1 controls, bidi and zero-width
+/// format characters, invalid UTF-8.
 fn hasForbiddenCodepoint(name: []const u8) bool {
     var view = std.unicode.Utf8View.init(name) catch return true;
     var dec_it = view.iterator();
@@ -838,33 +792,29 @@ fn hasForbiddenCodepoint(name: []const u8) bool {
 
 /// Whether a truncating whole-file write may use `path`. `AIL_file_write` and
 /// `AIL_WAV_file_write` create/truncate a caller-named path built from
-/// level/save strings, so a name that resolves to something other than the
-/// file it appears to name is the same confused-deputy write the `..`
-/// refusal already guards: a `..` anywhere, a forbidden codepoint anywhere,
-/// or a final component that is a DOS device, an NTFS stream (`name:stream`)
-/// in any component, or a component carrying a trailing dot or space the
-/// filesystem strips before storing or resolving the next one.
-/// An absolute path is accepted: the SDK contract is that the game names
-/// where its output goes, and the threat model records the truncating create
-/// itself as accepted risk; what is refused is only a spelling whose on-disk
-/// target differs from the name a reviewer reads.
+/// level/save strings, so a name resolving to a file other than the one it
+/// appears to name is a confused-deputy write. Refused: `..` or a forbidden
+/// codepoint anywhere, a DOS device final component, an NTFS stream
+/// (`name:stream`) in any component, or a component with a trailing dot or
+/// space the filesystem strips before storing or resolving the next one.
+/// Absolute paths are accepted: per the SDK the game names where its output
+/// goes, and the threat model records the truncating create as accepted risk;
+/// only a spelling whose on-disk target differs from the name a reviewer
+/// reads is refused.
 pub fn isSafeWritePath(path: []const u8) bool {
     if (path.len == 0) return false;
     if (path[0] == '~') return false;
     // A UNC path ("\\server\share\out.wav", "//server/share/out.wav") names a
-    // remote host, not a directory the caller is writing its own output into:
-    // a truncating create there overwrites a file on a machine the name only
-    // appears to be local to, and the same spelling is refused for a plugin
-    // load below for the identical reason.
+    // remote host: a truncating create would overwrite a file on a machine the
+    // name only appears local to. Refused for plugin loads below too.
     if (path.len >= 2 and ((path[0] == '\\' and path[1] == '\\') or (path[0] == '/' and path[1] == '/'))) return false;
     if (std.mem.indexOf(u8, path, "..") != null) return false;
     if (hasForbiddenCodepoint(path)) return false;
     // A colon in any component but the drive prefix opens an NTFS named
-    // stream on that component ("sub:stream/out.wav"), and a component
-    // ending in a dot or space is stripped by the filesystem before the
-    // next one resolves ("dir /out.wav"): the truncating create then lands
-    // on a file the written path does not name, in a directory component
-    // exactly as in the basename. Mirrors the provider gate below.
+    // stream ("sub:stream/out.wav"), and the filesystem strips a trailing dot
+    // or space before the next component resolves ("dir /out.wav"): either
+    // way, in a directory component as in the basename, the create lands on a
+    // file the written path does not name. Mirrors the provider gate below.
     {
         var rest = path;
         if (rest.len >= 2 and rest[1] == ':' and std.ascii.isAlphabetic(rest[0])) rest = rest[2..];
@@ -883,39 +833,44 @@ pub fn isSafeWritePath(path: []const u8) bool {
     return true;
 }
 
+/// Whether `path` may go to the module loader directly: the gate
+/// `RIB_load_provider_library` uses instead of a scan. A scan joins a vetted
+/// basename onto a listed directory, so separators and `..` cannot occur;
+/// this entry point takes a whole game-supplied path, so the checks are
+/// explicit: a plugin extension on the basename, no `..` segment, no NTFS
+/// stream, no DOS device name, and no bare name the Windows loader would
+/// resolve through its search order instead of the directory named. A
+/// drive-relative or root-relative path is refused like a bare name: the
+/// loaded file would depend on the process working directory or drive, not
+/// on the path written.
 pub fn isSafeProviderLibraryPath(path: []const u8) bool {
     if (path.len == 0) return false;
     // A "~" first component ("~/plugins/decoder.asi", "~root/plugins/...") is
     // expanded by shells and some path APIs to a home directory this gate
-    // never named; under a loader or shell that expands it, the module loaded
-    // is not the file the written path spells. No plugin legitimately lives
-    // under a tilde component, so refuse it rather than depend on the host
-    // not expanding it.
+    // never named. No plugin legitimately lives there, so refuse it rather
+    // than depend on the host not expanding it.
     if (path[0] == '~') return false;
-    // Forbidden codepoints anywhere (directory components included, not just
-    // the basename `isSafePluginFilename` checks): a U+202E in a directory
-    // component reverses the rendered path exactly as one in the basename does.
+    // Forbidden codepoints anywhere, not just the basename
+    // `isSafePluginFilename` checks: a U+202E in a directory component
+    // reverses the rendered path as one in the basename does.
     if (hasForbiddenCodepoint(path)) return false;
     // A colon in any component but the drive prefix opens an NTFS named
-    // stream on that component ("plugins/decoder.asi:evil/m.m3d",
-    // "sub:stream/decoder.asi"), so the loader's file is not the file the
-    // directory entry names. The basename check alone leaves directory
-    // streams open.
+    // stream ("plugins/decoder.asi:evil/m.m3d", "sub:stream/decoder.asi"), so
+    // the loader's file is not the directory entry's. The basename check
+    // alone misses directory streams.
     {
         var rest = path;
         if (rest.len >= 2 and rest[1] == ':' and std.ascii.isAlphabetic(rest[0])) rest = rest[2..];
         if (std.mem.indexOfScalar(u8, rest, ':') != null) return false;
     }
     // A UNC path ("\\server\share\decoder.asi", "//server/share/...") is
-    // anchored to a remote host the caller did not name in the path's first
-    // component; refuse it as the drive-relative and root-relative forms are.
+    // anchored to a remote host; refused like the drive- and root-relative
+    // forms.
     if (path.len >= 2 and ((path[0] == '\\' and path[1] == '\\') or (path[0] == '/' and path[1] == '/'))) return false;
-    // Every directory component: no "." component ("./plugins/..." was refused
-    // at the head for the working-directory reason; a later "." is the same
-    // spelling with the anchor one component thinner), no empty component
-    // except the leading one of a POSIX-absolute path, and no component
-    // ending in a dot or space, which the filesystem strips before resolving
-    // the next one.
+    // Every component: no "." (refused at the head for the working-directory
+    // reason, and a later one is the same spelling), no empty component except
+    // the leading one of a POSIX-absolute path, and no trailing dot or space,
+    // which the filesystem strips before resolving the next one.
     {
         var it = std.mem.splitAny(u8, path, "/\\");
         var component_index: usize = 0;
@@ -927,30 +882,29 @@ pub fn isSafeProviderLibraryPath(path: []const u8) bool {
             if (component[component.len - 1] == '.' or component[component.len - 1] == ' ') return false;
         }
     }
-    // A bare name ("decoder.asi", ".\decoder.asi") is resolved by the OS
-    // loader through the DLL search order, so the file loaded need not be the
-    // one in the directory the caller meant. Require an anchored path:
-    // absolute, or containing a directory separator with a real first
-    // component that is not "." or "..".
+    // The OS loader resolves a bare name ("decoder.asi", ".\decoder.asi")
+    // through the DLL search order, maybe not from the directory meant.
+    // Require an anchored path: absolute, or with a separator and a real first
+    // component other than "." or "..".
     const first_sep = std.mem.indexOfAny(u8, path, "/\\") orelse return false;
     const first = path[0..first_sep];
-    // An empty first component is a root-relative path ("\decoder.asi",
-    // "/decoder.asi"): anchored to a drive the working directory picks, so
-    // refused with the bare names. A drive prefix ("C:\...") is anchored.
+    // An empty first component is root-relative ("\decoder.asi",
+    // "/decoder.asi"): the working directory picks the drive, so refused with
+    // the bare names. A drive prefix ("C:\...") is anchored.
     const is_drive_prefix = first.len == 2 and first[1] == ':' and std.ascii.isAlphabetic(first[0]);
     const is_root_relative = first.len == 0;
     if (is_root_relative and path.len > 0 and path[0] == '/' and builtin.os.tag != .windows) {
-        // A POSIX-absolute path: anchored on every host that has one
-        // meaning, so it is not the drive-relative case below.
+        // POSIX-absolute: anchored on every host where it has one meaning,
+        // so not the drive-relative case below.
     } else if (!is_drive_prefix and (is_root_relative or std.mem.eql(u8, first, ".") or std.mem.eql(u8, first, ".."))) return false;
-    // A drive-relative path ("C:decoder.asi") hangs off the process's current
-    // directory on that drive, so it is not anchored either.
+    // Drive-relative ("C:decoder.asi") hangs off the process's current
+    // directory on that drive: not anchored either.
     if (!is_drive_prefix and path.len >= 2 and path[1] == ':' and std.ascii.isAlphabetic(path[0])) return false;
     if (std.mem.indexOf(u8, path, "..") != null) return false;
-    // The last component under either separator: std.fs.path.basename splits
-    // on the host separator only, so on a POSIX host a Windows path's
-    // "basename" is the whole path and its extension check and device-name
-    // check both read the wrong string.
+    // Last component under either separator: std.fs.path.basename splits on
+    // the host separator only, so on POSIX a Windows path's "basename" is the
+    // whole path and the extension and device-name checks read the wrong
+    // string.
     const last_sep = std.mem.lastIndexOfAny(u8, path, "/\\") orelse path.len;
     const base = path[last_sep + 1 ..];
     if (!isPluginExtension(base)) return false;
@@ -962,31 +916,29 @@ pub fn isSafePluginFilename(name: []const u8) bool {
     if (std.mem.indexOf(u8, name, "..") != null) return false;
     if (std.mem.indexOfScalar(u8, name, '/') != null) return false;
     if (std.mem.indexOfScalar(u8, name, '\\') != null) return false;
-    // Bidi/format and C0/C1 controls: a name carrying U+202E renders reversed
-    // in logs and file dialogs (ext-spoofing), and controls are never valid in
-    // a plugin basename. Reject rather than sanitize: the scan loads by
-    // joining this exact name.
+    // Bidi/format and C0/C1 controls: U+202E renders the name reversed in
+    // logs and file dialogs (ext-spoofing), and controls are never valid in a
+    // plugin basename. Reject, not sanitize: the scan loads this exact name.
     if (hasForbiddenCodepoint(name)) return false;
-    // A trailing dot or space is stripped by the Windows filesystem before the
-    // name is stored, so the entry a scan reads back is not the name the scan
-    // listed, and "decoder.asi " names a different file from "decoder.asi".
+    // Windows strips a trailing dot or space before storing the name, so the
+    // entry read back is not the name listed, and "decoder.asi " names a
+    // different file from "decoder.asi".
     if (name.len > 0 and (name[name.len - 1] == '.' or name[name.len - 1] == ' ')) return false;
     // ':' opens a named stream on NTFS ("decoder.asi:payload"), so what the
     // loader opens is not the file the directory entry named.
     if (std.mem.indexOfScalar(u8, name, ':') != null) return false;
-    // A DOS device name resolves to the device, not to the file. Under Wine,
-    // where the game directory is a POSIX path, "nul.asi" is a real entry that
-    // a scan lists and the loader then resolves to the null device.
+    // A DOS device name resolves to the device, not the file. Under Wine,
+    // with a POSIX game directory, "nul.asi" is a real entry a scan lists and
+    // the loader resolves to the null device.
     const stem_end = std.mem.indexOfScalar(u8, name, '.') orelse name.len;
     if (isDosDeviceName(name[0..stem_end])) return false;
     return true;
 }
 
-/// Longest prefix of `stem` that carries no trailing space. The path parser
-/// strips trailing spaces and dots from the last component before it decides
-/// what the name is, so "con .asi" is opened as the CON device and not as a
-/// file called "con ". The stem ends at the first dot, so a dot is not the
-/// issue here; the space is.
+/// `stem` without trailing spaces. The path parser strips trailing spaces
+/// and dots from the last component before naming it, so "con .asi" opens the
+/// CON device, not a file "con ". The stem ends at the first dot, so only
+/// spaces matter here.
 fn trimStemSpaces(stem: []const u8) []const u8 {
     var end = stem.len;
     while (end > 0 and stem[end - 1] == ' ') end -= 1;
@@ -1001,21 +953,19 @@ fn isDosDeviceName(raw_stem: []const u8) bool {
     for (fixed) |d| {
         if (std.ascii.eqlIgnoreCase(stem, d)) return true;
     }
-    // COM1-COM9 and LPT1-LPT9 are the numbered devices. COM0 and LPT0 name no
-    // device, so a file by that name is an ordinary file on every target.
+    // COM1-COM9 and LPT1-LPT9. COM0 and LPT0 name no device: ordinary files
+    // on every target.
     if (stem.len != 4) return false;
     if (!std.ascii.startsWithIgnoreCase(stem, "COM") and !std.ascii.startsWithIgnoreCase(stem, "LPT")) return false;
     return stem[3] >= '1' and stem[3] <= '9';
 }
 
 /// Owned copies of the plugin file names in `dir_path`, in ascending name
-/// order. A directory read hands entries back in whatever order the filesystem
-/// stored them, which differs between machines and between runs, so loading
-/// and enumerating in read order makes the provider list a function of the
-/// filesystem rather than of the directory's contents: a recorded run cannot
-/// be replayed provider-for-provider, and two builds of the same game can pick
-/// a different provider for the same query. Caller frees each name and the
-/// list.
+/// order. Directory read order varies between machines and runs, so read
+/// order would make the provider list depend on the filesystem, not the
+/// contents: a recorded run could not be replayed provider-for-provider, and
+/// two builds of one game could pick different providers for one query.
+/// Caller frees each name and the list.
 pub fn sortedPluginNames(allocator: std.mem.Allocator, dir_path: []const u8) !std.ArrayList([]u8) {
     var names: std.ArrayList([]u8) = .empty;
     errdefer {
@@ -1025,9 +975,8 @@ pub fn sortedPluginNames(allocator: std.mem.Allocator, dir_path: []const u8) !st
     var d = try fs_compat.openDir(io, dir_path, .{ .iterate = true });
     defer d.close(io);
     var it = d.iterate();
-    // A read error is logged and ends the scan: `catch null` would hide an
-    // unreadable directory behind an apparently complete enumeration, and the
-    // caller would report a plugin count that silently omits what it never saw.
+    // A read error is logged and ends the scan: `catch null` would pass off
+    // an unreadable directory as a complete enumeration with a short count.
     while ((it.next(io) catch |err| blk: {
         log("plugin directory scan: read of '{s}' failed, scan stopped ({any})\n", .{ dir_path, err });
         break :blk null;
@@ -1036,8 +985,7 @@ pub fn sortedPluginNames(allocator: std.mem.Allocator, dir_path: []const u8) !st
         const name = entry.name;
         if (!isPluginExtension(name)) continue;
         if (!isSafePluginFilename(name)) continue;
-        // The entry name borrows the iterator's buffer, which is gone once the
-        // scan ends, so the sort owns a copy.
+        // The entry name borrows the iterator's buffer, gone after the scan.
         try names.append(allocator, try allocator.dupe(u8, name));
     }
     std.mem.sort([]u8, names.items, {}, struct {
@@ -1067,25 +1015,19 @@ pub fn loadApplicationProviders(dir: []const u8) i32 {
             log("loadApplicationProviders: cannot build a path for '{s}' in '{s}' ({any})\n", .{ name, dir, err });
             continue;
         };
-        // Scoped so the path is released at the end of this entry rather than at
-        // the end of the scan: a defer directly in the loop body is scoped to the
-        // function, so a directory of N plugins held N path copies at once.
+        // Scoped so the path is freed per entry, not held for the whole scan.
         {
             defer alloc.free(full_path);
-            // A second scan of a directory that is already loaded (the game's own
-            // RIB_load_application_providers after our startup() already scanned it)
-            // must not register the same module twice: the duplicate would answer
-            // provider enumeration with the same codecs twice and keep a second
-            // copy of the module loaded for as long as the process runs.
+            // Rescanning a loaded directory (the game's own
+            // RIB_load_application_providers after our startup() scanned it)
+            // must not register a module twice: enumeration would answer each
+            // codec twice and a second copy would stay loaded for the process.
             //
-            // Both provider lists are searched, not only the application one. A
-            // game can set its redist directory and open a driver first, which
-            // puts every .asi in that directory in the driver's own list, and
-            // only then hand the same directory to RIB_load_application_providers.
-            // Checking the application list alone saw an empty one and loaded a
-            // second dlopen'd copy of each module, which is the same duplicate
-            // this check exists to prevent, in the one order the application
-            // check alone missed.
+            // Both provider lists are searched: a game can set its redist
+            // directory and open a driver first, putting every .asi there in
+            // the driver's own list, then pass the same directory to
+            // RIB_load_application_providers, which the application list alone
+            // misses.
             var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
             const resolved = fs_compat.maybeResolveCaseInsensitivePath(full_path, &resolved_buf) orelse full_path;
             const owned_providers: []const *Provider = if (lastDigitalDriver()) |drv| drv.providers.items else &.{};
@@ -1101,23 +1043,20 @@ pub fn loadApplicationProviders(dir: []const u8) i32 {
     return count;
 }
 
-/// Track a freshly loaded module in the list that owns it, or report that it
-/// was not tracked (after unloading it). `owned` is the driver's own list for a
-/// module loaded by a driver scan, null for one that belongs to the application
-/// list; the two lists stay separate, because only the application list is what
-/// RIB_enumerate_providers walks.
+/// Track a freshly loaded module in the list that owns it, or unload it and
+/// return false. `owned` is the driver's own list for a driver-scan load, null
+/// for the application list; they stay separate because only the application
+/// list is what RIB_enumerate_providers walks.
 ///
-/// The identity check the scan did before Provider.load is repeated here, under
-/// the lock both lists are guarded by: the module is loaded by running the
-/// plugin's RIB_Main, which takes arbitrarily long, and a scan of the same
-/// directory running alongside this one can register the module in between. The
-/// check-then-act pair is the whole dedup, so repeating it outside the lock
-/// leaves a second dlopen'd copy of the module in one of the lists, which
-/// answers provider enumeration with every codec twice and lives until
-/// AIL_shutdown. The redundant copy is unloaded here instead.
+/// The scan's pre-load identity check is repeated here under the lock guarding
+/// both lists: loading runs the plugin's RIB_Main, which takes arbitrarily
+/// long, and a concurrent scan of the same directory can register the module
+/// meanwhile. Outside the lock the check-then-act dedup would leave a second
+/// dlopen'd copy listed (every codec enumerated twice, until AIL_shutdown);
+/// the redundant copy is unloaded instead.
 ///
-/// The lists are appended under the lock because a concurrent
-/// RIB_enumerate_providers is indexing global_providers while this scan appends.
+/// Appends happen under the lock because a concurrent RIB_enumerate_providers
+/// indexes global_providers.
 pub fn adoptPlugin(p: *Provider, owned: ?*std.ArrayList(*Provider)) bool {
     provider_mutex.lockUncancelable(io);
     defer provider_mutex.unlock(io);
@@ -1145,10 +1084,9 @@ pub fn adoptPlugin(p: *Provider, owned: ?*std.ArrayList(*Provider)) bool {
     return true;
 }
 
-/// Whether `path` is a module one of `providers` was already loaded from, so a
-/// rescan of the directory holding it adds no second copy. `path` is the
-/// resolved form, which is what Provider.load records, so a differently cased
-/// name on Windows is recognised as the same plugin.
+/// Whether one of `providers` was loaded from `path`, so a rescan adds no
+/// second copy. `path` is the resolved form Provider.load records, so a
+/// differently cased name on Windows matches.
 pub fn isPluginAlreadyLoaded(providers: []const *Provider, path: []const u8) bool {
     for (providers) |p| {
         if (p.matchesSourcePath(path)) return true;
@@ -1156,13 +1094,12 @@ pub fn isPluginAlreadyLoaded(providers: []const *Provider, path: []const u8) boo
     return false;
 }
 
-/// Whether `path` names a module this process already holds open, in the
-/// application list or in `owned` (a driver's own list). A module is one
-/// instance per process: both lists live until AIL_shutdown, so a game whose
-/// redist directory is the directory startup already scanned would otherwise
-/// keep a second dlopen'd copy of every .asi for the life of the process, each
-/// with its own codec state. The application list is taken under
-/// `provider_mutex` here, as the deleted helper did.
+/// Whether `path` names a module already open, in the application list or in
+/// `owned` (a driver's own list). One instance per module per process: both
+/// lists live until AIL_shutdown, so a redist directory equal to the one
+/// startup scanned would otherwise keep a second dlopen'd copy of every .asi,
+/// each with its own codec state. Reads the application list under
+/// `provider_mutex`.
 pub fn isPluginLoadedAnywhere(owned: []const *Provider, path: []const u8) bool {
     if (isPluginAlreadyLoaded(owned, path)) return true;
     provider_mutex.lockUncancelable(io);
@@ -1170,20 +1107,19 @@ pub fn isPluginLoadedAnywhere(owned: []const *Provider, path: []const u8) bool {
     return isPluginAlreadyLoaded(global_providers.items, path);
 }
 
-/// The already-loaded provider for `path`, resolved the way Provider.load
-/// records it, or null when this process holds no module from that path.
-/// `RIB_load_provider_library` answers a repeat load from here instead of
-/// loading a second copy of one module. Taking the answer is an open of the
-/// module, so this call takes a file reference on it (`file_refs`): the free
-/// that drops the last one unloads it, and a provider this call finds whose
-/// last open is already gone is unloaded instead of handed out again.
+/// The already-loaded provider for `path` (resolved as Provider.load records
+/// it), or null. `RIB_load_provider_library` answers a repeat load from here
+/// instead of loading a second copy. The answer counts as an open, so this
+/// takes a file reference (`file_refs`): the free dropping the last one
+/// unloads the module, and a provider whose last open is gone is unloaded
+/// instead of handed out again.
 pub fn findLoadedProviderByPath(path: []const u8) ?*Provider {
     var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
     const resolved = fs_compat.maybeResolveCaseInsensitivePath(path, &resolved_buf) orelse path;
     provider_mutex.lockUncancelable(io);
-    // The driver's own list is read under this lock too (see unpublishProvider),
-    // so the answer and the reference it takes are one step: a free on another
-    // thread cannot unload the module between the search and `file_refs += 1`.
+    // The driver's list is read under this lock too (see unpublishProvider),
+    // so a free on another thread cannot unload the module between the search
+    // and `file_refs += 1`.
     if (lastDigitalDriver()) |driver| {
         for (driver.providers.items) |p| {
             if (p.matchesSourcePath(resolved)) {
@@ -1204,15 +1140,12 @@ pub fn findLoadedProviderByPath(path: []const u8) ?*Provider {
     return null;
 }
 
-/// Drop one open of a file-loaded provider, reporting whether that was the
-/// last one, which is when the module is unloaded and the provider freed.
-/// A provider with no file open (`file_refs == 0`: scan-adopted, or already
-/// answered by an earlier free) reports true straight away, as
-/// `Provider.releaseImage` does for an image provider, so a free of one is
-/// the unload the caller asked for. The count is taken under provider_mutex,
-/// the same lock `findLoadedProviderByPath` takes its reference under, so a
-/// repeat load and a free of one module cannot interleave into a freed copy
-/// being handed out.
+/// Drop one open of a file-loaded provider; true when it was the last (the
+/// module is then unloaded and the provider freed). With no file open
+/// (`file_refs == 0`: scan-adopted, or released by an earlier free) it returns
+/// true at once, as `Provider.releaseImage` does for an image provider. Counts
+/// under provider_mutex, as `findLoadedProviderByPath` takes its reference, so
+/// a repeat load and a free cannot interleave into handing out a freed copy.
 pub fn releaseFileProvider(p: *Provider) bool {
     provider_mutex.lockUncancelable(io);
     defer provider_mutex.unlock(io);
@@ -1224,35 +1157,30 @@ pub fn releaseFileProvider(p: *Provider) bool {
     return true;
 }
 
-/// Forget `p` before it is freed outside shutdown, which is the state
-/// RIB_free_provider_handle leaves: the module is unloaded, so nothing may
-/// hand the handle out again. A provider freed that way stayed in the
-/// application list and in the published startup slot, so the next
-/// RIB_enumerate_providers or RIB_provider_library_handle returned a pointer
-/// into freed memory. orderedRemove, not swapRemove: enumeration answers with
-/// the first provider holding an interface name, so a free must not reorder
-/// the providers around it. shutdown() holds provider_mutex and frees the same
-/// providers itself, so it unpublishes them where it stands rather than here.
+/// Forget `p` before it is freed outside shutdown (RIB_free_provider_handle):
+/// the module is unloaded, so nothing may hand the handle out again. Left in
+/// the application list or the published startup slot, the next
+/// RIB_enumerate_providers or RIB_provider_library_handle would return freed
+/// memory. orderedRemove, not swapRemove: enumeration answers with the first
+/// provider holding an interface name, so a free must not reorder the rest.
+/// shutdown() holds provider_mutex and frees the same providers itself, so it
+/// unpublishes them in place, not here.
 pub fn unpublishProvider(p: *Provider) void {
     _ = startup_provider.cmpxchgStrong(p, null, .acq_rel, .acquire);
-    // A module a driver scan loaded lives only in that driver's own list,
-    // which provider_mutex guards (see adoptPlugin), so it leaves there too:
-    // freed while still listed, the driver's deinit frees it a second time
-    // and a rescan is answered with the freed copy instead of loading afresh.
-    // The driver's list is an ownership list, not an enumeration order, so
-    // the swapRemove removeFirst uses is safe there. Every live driver is
-    // walked, not only the published one: DigitalDriver.init publishes each
-    // new driver as the last, so a second direct init leaves the first
-    // unpublished yet still tracked with its provider list intact, and a
-    // free narrowed to the last driver left that first driver holding the
-    // freed pointer for its own deinit to free again. The walk snapshots
-    // under driver_table_mutex -- the table closeAllDrivers drains -- then
-    // unlinks under provider_mutex, the lock both lists are guarded by, so a
-    // driver closing concurrently cannot be mutating its list underneath.
-    // driver_table_mutex is released before provider_mutex is taken: the
-    // table lock guards only the driver pointers (which deinit unregisters
-    // under it), and a driver unregistered after the snapshot is closing,
-    // its providers freed by its own deinit, never by this free.
+    // A driver-scan module lives only in that driver's list (guarded by
+    // provider_mutex, see adoptPlugin), so remove it there too: left listed,
+    // the driver's deinit frees it again and a rescan gets the freed copy.
+    // That list is ownership, not enumeration order, so removeFirst's
+    // swapRemove is safe. Every live driver is walked, not just the
+    // published one: DigitalDriver.init publishes each new driver as last, so
+    // an earlier directly-inited driver stays tracked, unpublished, with its
+    // provider list, and would free the pointer again in its own deinit.
+    // Snapshot under driver_table_mutex (the table closeAllDrivers drains),
+    // released before unlinking under provider_mutex (guarding both lists),
+    // so a concurrently closing driver cannot mutate its list underneath. The
+    // table lock guards only driver pointers (deinit unregisters under it);
+    // a driver unregistered after the snapshot is closing, and its own deinit
+    // frees its providers, never this free.
     driver_table_mutex.lockUncancelable(io);
     const drivers = global_allocator.dupe(*DigitalDriver, known_drivers.items) catch |err| blk: {
         log("snapshotProviderList: cannot snapshot the driver list ({any}); only the published driver is unlinked\n", .{err});
@@ -1265,8 +1193,8 @@ pub fn unpublishProvider(p: *Provider) void {
         defer global_allocator.free(snapshot);
         for (snapshot) |driver| removeFirst(&driver.providers, p);
     } else if (lastDigitalDriver()) |driver| {
-        // The snapshot failed: fall back to the published driver, the one
-        // every shipped path closes through, rather than skipping the unlink.
+        // Snapshot failed: unlink from the published driver (the one every
+        // shipped path closes through) rather than skip the unlink.
         removeFirst(&driver.providers, p);
     }
     for (global_providers.items, 0..) |q, i| {
@@ -1282,13 +1210,13 @@ pub fn unpublishProvider(p: *Provider) void {
 pub var global_timers: std.ArrayList(*Timer) = .empty;
 pub var global_timers_mutex: std.Io.Mutex = .init;
 
-// start()/stop() join a timer thread, and that thread is inside a game
-// callback free to call AIL_register_timer, which takes global_timers_mutex.
-// Holding the lock across the join is a hard deadlock: both threads wait on the
-// same mutex. So each of these snapshots the registry under the lock and does
-// the per-timer work with it released. A snapshot stays valid because deinit
-// unlinks and frees a timer under that same lock. releaseAllTimers is the one
-// exception: it detaches the list first and relies on shutdown being single-threaded.
+// start()/stop() join a timer thread, which may be in a game callback
+// calling AIL_register_timer (takes global_timers_mutex): holding the lock
+// across the join deadlocks. So each of these snapshots the registry under
+// the lock and works per timer with it released; the snapshot stays valid
+// because deinit unlinks and frees a timer under the same lock. Exception:
+// releaseAllTimers detaches the list first and relies on shutdown being
+// single-threaded.
 pub fn startAllTimers() void {
     const snapshot = snapshotTimers("startAllTimers") orelse return;
     defer global_allocator.free(snapshot);
@@ -1301,12 +1229,11 @@ pub fn stopAllTimers() void {
     for (snapshot) |t| t.stop();
 }
 
-/// One period of every running timer's callback, and one period of virtual
-/// time forward per timer. Under a virtual clock a started timer has no thread
-/// and never fires on its own, so a simulation that called AIL_start_all_timers
-/// rather than starting timers one handle at a time has no other way to reach
-/// them: this is the stepping counterpart of startAllTimers/stopAllTimers.
-/// Does nothing unless a virtual clock is installed.
+/// Run one period of every running timer's callback and advance virtual time
+/// one period per timer. Under a virtual clock a started timer has no thread
+/// and never fires itself, so this is how a simulation that called
+/// AIL_start_all_timers reaches them: the stepping counterpart of
+/// startAllTimers/stopAllTimers. No-op without a virtual clock.
 pub fn tickAllTimers() void {
     if (!clock.isVirtual()) return;
     const snapshot = snapshotTimers("tickAllTimers") orelse return;
@@ -1324,9 +1251,9 @@ pub fn releaseAllTimers() void {
     global_timers.items.len = 0;
     global_timers_mutex.unlock(io);
     defer global_allocator.free(snapshot);
-    // deinit, not stop + destroy: a timer that self-stopped inside its own
-    // callback still owns an unjoined thread handle, and stop() alone leaves
-    // the struct freed while that run loop is unwinding through it.
+    // deinit, not stop + destroy: a timer that self-stopped in its callback
+    // still owns an unjoined thread, and stop() alone frees the struct while
+    // that run loop unwinds through it.
     for (snapshot) |t| t.deinit();
 }
 
@@ -1341,10 +1268,10 @@ fn snapshotTimers(caller: []const u8) ?[]*Timer {
 
 // --- Driver state ---
 
-// The "current driver" handles are read by every API entry point and written by
-// driver open/close, which a game may drive from a worker thread while its main
-// thread is calling into the API. Atomic so a reader never sees a torn
-// pointer. Read them through lastDigitalDriver()/lastMidiDriver().
+// The "current driver" handles are read by every API entry point and written
+// by driver open/close, possibly on a worker thread while the main thread calls
+// the API. Atomic so a reader never sees a torn pointer. Read them through
+// lastDigitalDriver()/lastMidiDriver().
 pub var last_digital_driver: std.atomic.Value(?*DigitalDriver) = .init(null);
 pub var last_midi_driver: std.atomic.Value(?*MidiDriver) = .init(null);
 
@@ -1374,37 +1301,33 @@ pub fn clearLastMidiDriver(driver: *MidiDriver) void {
     _ = last_midi_driver.cmpxchgStrong(driver, null, .acq_rel, .acquire);
 }
 
-// Serializes the create-if-absent sequence in openDigitalDriver/openMidiDriver
-// so two threads calling AIL_open_digital_driver at once cannot both pass the
-// "already open" check and build two engines (the loser would be orphaned with
-// a live audio thread). Only ever held around create/publish; never around
-// deinit. Lock order is this one first, then driver_table_mutex, which driver creation takes both of.
+// Serializes create-if-absent in openDigitalDriver/openMidiDriver so two
+// concurrent AIL_open_digital_driver calls cannot both pass the "already open"
+// check and build two engines (the loser orphaned with a live audio thread).
+// Held only around create/publish, never deinit. Driver creation takes both:
+// this first, then driver_table_mutex.
 var driver_create_mutex: std.Io.Mutex = .init;
 
-/// Handles of every live digital driver. `isKnownDriver` uses this table to
-/// tell a driver handle from a Sample3D handle, so a driver that fails to land
-/// in it is misclassified and its handle is written through the wrong layout.
-/// The list is grown on demand rather than capped: a fixed cap turned "one game
-/// opened N drivers" into memory corruption in a 3D setter. Growth can still
-/// fail, and that case is reported rather than logged, because an untracked
-/// driver is exactly as unsafe as no driver at all.
-/// Guarded by driver_table_mutex: register/unregister run on whichever thread
-/// opened or closed the driver, and isKnownDriver is called from every 3D
-/// handle-dispatch entry point.
+/// Handles of every live digital driver. `isKnownDriver` uses it to tell a
+/// driver handle from a Sample3D handle, so an untracked driver is
+/// misclassified and written through the wrong layout. Grown on demand, not
+/// capped (a fixed cap turned N open drivers into memory corruption in a 3D
+/// setter). A failed growth is reported, not just logged: an untracked driver
+/// is as unsafe as none. Guarded by driver_table_mutex: register/unregister
+/// run on the opening/closing thread, and every 3D handle-dispatch entry
+/// point calls isKnownDriver.
 var known_drivers: std.ArrayList(*DigitalDriver) = .empty;
 
-/// Handles of every live MIDI driver, the digital table's counterpart.
-/// last_midi_driver names one driver, and every MidiDriver.init takes that slot,
-/// so the second device a game opens (AIL_DLS_open, AIL_create_wave_synthesizer)
-/// displaces the one it opened first. Shutdown could only reach the slot, so
-/// the displaced driver kept its allocation, its soundfont and its sequences for
-/// the life of the process. Guarded by the same mutex as the digital table.
+/// Handles of every live MIDI driver, the digital table's counterpart. Every
+/// MidiDriver.init takes the single last_midi_driver slot, so a second device
+/// (AIL_DLS_open, AIL_create_wave_synthesizer) displaces the first; this table
+/// lets shutdown reach the displaced one (its allocation, soundfont and
+/// sequences). Guarded by the digital table's mutex.
 var known_midi_drivers: std.ArrayList(*MidiDriver) = .empty;
 var driver_table_mutex: std.Io.Mutex = .init;
 
-/// Returns false when the handle could not be tracked. The caller must then
-/// tear the driver down instead of publishing it: an untracked handle is
-/// misclassified as a Sample3D by the 3D dispatch entry points.
+/// False when the handle could not be tracked; the caller must then tear the
+/// driver down, not publish it (3D dispatch would misread it as a Sample3D).
 pub fn registerDriver(driver: *DigitalDriver) bool {
     driver_table_mutex.lockUncancelable(io);
     defer driver_table_mutex.unlock(io);
@@ -1421,14 +1344,11 @@ pub fn unregisterDriver(driver: *DigitalDriver) void {
     removeFirst(&known_drivers, driver);
 }
 
-/// Take `driver` out of the MIDI table and report whether it was in it.
-/// The table entry is the claim token a close needs: it is removed under the
-/// same lock that guards the table, so of two closes of one handle only the
-/// first finds it. A close of a handle the table does not name is a close of a
-/// driver that is already gone, and tearing it down a second time uninitializes
-/// an engine and frees a struct the first close released. The digital driver
-/// does not claim its closes this way: its opens are counted, so a close is
-/// matched against the open count rather than against the table entry.
+/// Remove `driver` from the MIDI table; true if it was there. The entry is a
+/// close's claim token, removed under the table lock, so of two closes of one
+/// handle only the first finds it; a second teardown would uninitialize an
+/// engine and free a struct the first close released. Digital drivers match
+/// closes against an open count instead.
 pub fn claimMidiDriverClose(driver: *MidiDriver) bool {
     driver_table_mutex.lockUncancelable(io);
     defer driver_table_mutex.unlock(io);
@@ -1441,9 +1361,9 @@ pub fn claimMidiDriverClose(driver: *MidiDriver) bool {
     return false;
 }
 
-/// Returns false when the handle could not be tracked. The caller must then
-/// tear the driver down rather than hand it back: the table is what a close
-/// claims, so a device missing from it cannot be closed at all, not even once.
+/// False when the handle could not be tracked; the caller must then tear the
+/// driver down, not hand it back: a close claims the table entry, so an
+/// untracked device could never be closed.
 pub fn registerMidiDriver(driver: *MidiDriver) bool {
     driver_table_mutex.lockUncancelable(io);
     defer driver_table_mutex.unlock(io);
@@ -1460,24 +1380,23 @@ pub fn unregisterMidiDriver(driver: *MidiDriver) void {
     removeFirst(&known_midi_drivers, driver);
 }
 
-/// How many MIDI devices are live. Not an SDK surface: the test suite reads it
-/// to prove a second device (a DLS open, a wave synthesizer) is closed by the
-/// teardown and not only the one the "current driver" slot names.
+/// Live MIDI device count. Not SDK surface: tests use it to prove teardown
+/// closes a second device (a DLS open, a wave synthesizer), not only the
+/// "current driver" slot's.
 pub fn liveMidiDriverCount() usize {
     driver_table_mutex.lockUncancelable(io);
     defer driver_table_mutex.unlock(io);
     return known_midi_drivers.items.len;
 }
 
-/// Close every device still open, not only the ones the "current driver" slots
-/// name. AIL_waveOutOpen, AIL_DLS_open and AIL_create_wave_synthesizer each
-/// build a device and take that slot, so a game holding more than one leaves
-/// every older one unreachable from shutdown, its engine, soundfont and
-/// sequences still running past it.
+/// Close every open device, not only those the "current driver" slots name:
+/// AIL_waveOutOpen, AIL_DLS_open and AIL_create_wave_synthesizer each take
+/// that slot, so older devices (engine, soundfont, sequences) would outlive
+/// shutdown.
 ///
-/// Both tables are taken out whole under one lock, so the deinit each close
-/// runs (which unregisters) cannot mutate what this walks, and the backing
-/// store goes with the drain instead of being retained for the process.
+/// Both tables are taken whole under one lock, so each close's deinit (which
+/// unregisters) cannot mutate what this walks, and the backing store is freed
+/// with the drain.
 pub fn closeAllDrivers() void {
     driver_table_mutex.lockUncancelable(io);
     var midi_drivers = known_midi_drivers;
@@ -1485,37 +1404,32 @@ pub fn closeAllDrivers() void {
     var digital_drivers = known_drivers;
     known_drivers = .empty;
     driver_table_mutex.unlock(io);
-    // MIDI first: a sequence's voices are attached to the digital engine and
-    // have to be stopped before it is torn down. The tables were drained above,
-    // so these go through the teardown directly: a claim would find nothing
-    // there and read every one of them as a handle that is already closed.
+    // MIDI first: sequence voices attach to the digital engine and must stop
+    // before it is torn down. Teardown is direct: the tables are drained, so a
+    // claim would read every handle as already closed.
     for (midi_drivers.items) |m| destroyMidiDriver(m);
     for (digital_drivers.items) |d| destroyDigitalDriver(d);
     midi_drivers.deinit(global_allocator);
     digital_drivers.deinit(global_allocator);
 }
 
-/// AIL_serve: the per-frame tick the game drives. The mixer itself runs on the
-/// audio thread, so the work here is the part that needs the game's cadence:
-/// the sources that asked for automatic 3D dead reckoning advance by the time
-/// since the previous serve.
+/// AIL_serve: the game's per-frame tick. The mixer runs on the audio thread;
+/// here only work needing the game's cadence runs: sources with automatic 3D
+/// dead reckoning advance by the time since the previous serve.
 pub fn serveAllDrivers() void {
-    // Fast path for the overwhelmingly common case: the current driver is the
-    // only live one, so serve it unlocked. AIL_serve is the per-frame tick
-    // (see api/digital.zig), called from the game thread on every frame, while
-    // register/unregister take driver_table_mutex from driver open/close on
-    // any thread: the table walk held that mutex across every driver's serve
-    // (a clock read plus a walk of its 3D sources), so each frame paid the
-    // lock and each open/close waited out a frame. Here the mutex is held
-    // only for the sole-driver check and released before serve runs.
-    // Safety: a driver is registered in the table before it is published to
-    // the current-driver slot (DigitalDriver.init), and that slot is cleared
+    // Fast path for the common case: the current driver is the only live one,
+    // so serve it unlocked. AIL_serve runs every frame on the game thread
+    // (api/digital.zig) while driver open/close on any thread take
+    // driver_table_mutex; holding it across every serve (a clock read plus a
+    // 3D-source walk) made each frame pay the lock and each open/close wait a
+    // frame. The mutex is held only for the sole-driver check.
+    // Safety: a driver is registered before it is published to the
+    // current-driver slot (DigitalDriver.init), and the slot is cleared
     // (destroyDigitalDriver) before deinit unregisters it, so a driver read
-    // from the slot is live at the read; if a second driver has since been
-    // registered the check misses and the locked walk below covers both. A
-    // driver opened after the load is served from the next frame, exactly as
-    // a table walk that ran just before its registration would have missed
-    // it. With no driver, or more than one, fall back to the table walk.
+    // from the slot is live; if a second driver registered since, the check
+    // misses and the locked walk covers both. A driver opened after the load
+    // is served from the next frame, as a walk just before its registration
+    // would have missed it. No driver, or several: the locked table walk.
     if (lastDigitalDriver()) |only| {
         driver_table_mutex.lockUncancelable(io);
         const sole = known_drivers.items.len == 1 and known_drivers.items[0] == only;
@@ -1530,12 +1444,11 @@ pub fn serveAllDrivers() void {
     for (known_drivers.items) |d| d.serve();
 }
 
-/// The opened filter registered against `prov`, if any driver still
-/// holds one. AIL_filter_property keys on the provider handle
-/// AIL_open_filter was given (the SDK's HPROVIDER first argument), so it
-/// resolves through here rather than casting the handle to a Filter:
-/// nothing records an opened filter behind its provider except the
-/// driver's filter list, which is where Filter.init appended it.
+/// The opened filter registered against `prov`, if any driver still holds
+/// one. AIL_filter_property keys on the provider handle given to
+/// AIL_open_filter (the SDK's HPROVIDER first argument), so it resolves here
+/// rather than casting the handle to a Filter: only the driver's filter list
+/// (appended by Filter.init) maps a provider to its opened filter.
 pub fn filterForProvider(prov: *Provider) ?*Filter {
     driver_table_mutex.lockUncancelable(io);
     defer driver_table_mutex.unlock(io);
@@ -1548,10 +1461,9 @@ pub fn filterForProvider(prov: *Provider) ?*Filter {
 }
 
 pub fn isKnownDriver(ptr: *anyopaque) bool {
-    // Fast path: the current driver is always in the table (it is registered
-    // before it is published, and unregisterDriver runs after
-    // clearLastDigitalDriver), so the per-frame 3D setters can dispatch on an
-    // atomic load instead of taking the table mutex and walking it.
+    // Fast path: the current driver is always in the table (registered before
+    // publication, unregistered after clearLastDigitalDriver), so per-frame 3D
+    // setters dispatch on an atomic load instead of a locked walk.
     if (lastDigitalDriver()) |d| {
         if (@as(*anyopaque, @ptrCast(d)) == ptr) return true;
     }
@@ -1568,10 +1480,10 @@ pub fn isKnownDriver(ptr: *anyopaque) bool {
 var global_sequences: std.ArrayList(*Sequence) = .empty;
 var global_sequences_mutex: std.Io.Mutex = .init;
 
-/// Returns false when the sequence could not be tracked. The caller must then
-/// tear the sequence down instead of handing it back: an untracked sequence is
-/// skipped by closeMidiDriver, so its sound stays attached to an engine that is
-/// about to be uninitialized, and its handle cannot be released at all.
+/// False when the sequence could not be tracked; the caller must then tear it
+/// down, not hand it back: closeMidiDriver skips an untracked sequence, leaving
+/// its sound attached to an engine about to be uninitialized, and its handle
+/// could never be released.
 pub fn registerSequence(seq: *Sequence) bool {
     global_sequences_mutex.lockUncancelable(io);
     defer global_sequences_mutex.unlock(io);
@@ -1582,11 +1494,10 @@ pub fn registerSequence(seq: *Sequence) bool {
     return true;
 }
 
-/// Take `seq` out of the tracked table and report whether it was in it. The
-/// table entry is the ledger of handles that have not been released yet: a
-/// release claims the entry under the lock, so two releases of one handle, from
-/// one thread or from two, free it once, and a handle the table does not name
-/// is one whose memory is already gone.
+/// Remove `seq` from the tracked table; true if it was there. The table lists
+/// unreleased handles: a release claims the entry under the lock, so two
+/// releases of one handle (from one thread or two) free it once, and a handle
+/// not in the table is already freed.
 pub fn claimSequenceRelease(seq: *Sequence) bool {
     global_sequences_mutex.lockUncancelable(io);
     defer global_sequences_mutex.unlock(io);
@@ -1609,11 +1520,11 @@ pub fn getActiveSequenceCount() u32 {
     return count;
 }
 
-/// How many sequences are tracked, playing or not, and how many of those name a
-/// live driver. Not an SDK surface: the test suite reads them to prove a driver
-/// close orphaned its sequences rather than dropping the entries its releases
-/// are matched against. An orphaned handle stays tracked until the game releases
-/// it, so `total` counts a handle the game still holds.
+/// How many sequences are tracked (playing or not); `liveSequenceCount`: how
+/// many name a live driver. Not SDK surface: tests use them to prove a driver
+/// close orphans its sequences rather than dropping the entries releases match
+/// against. An orphaned handle stays tracked until the game releases it, so
+/// `total` counts a handle the game still holds.
 pub fn trackedSequenceCount() usize {
     global_sequences_mutex.lockUncancelable(io);
     defer global_sequences_mutex.unlock(io);
@@ -1632,39 +1543,32 @@ pub fn liveSequenceCount() usize {
 
 // --- Redist directory ---
 
-// AIL_set_redist_directory is documented as callable more than once per
-// session, and a game may drive it from a worker thread while its main thread
-// opens a driver and reads the same path. The compare-then-copy below is one
-// read-modify-write of a fixed buffer, so it is serialized; the scan itself
-// runs outside the lock on a private copy, since loadAllAsi does directory I/O
-// and the caller holds the path for the whole scan.
+// AIL_set_redist_directory may be called more than once per session, from a
+// worker thread while the main thread opens a driver and reads the path. The
+// compare-then-copy below is a read-modify-write of a fixed buffer, so it is
+// serialized; the scan runs outside the lock on a private copy, since
+// loadAllAsi does directory I/O and holds the path for the whole scan.
 
-/// MAX_PATH in UTF-16 units, the bound every open below this path shares: the
-/// SDK's redist-directory buffer holds a path that long and no longer.
+/// MAX_PATH in UTF-16 units, the bound every open under this path shares: the
+/// SDK's redist-directory buffer holds no longer a path.
 const redist_max_path_units: usize = 260;
 
-/// The stored directory is UTF-8, and one UTF-16 unit spells up to three UTF-8
-/// bytes, so a path MAX_PATH holds in units needs this many bytes. A buffer
-/// sized in units instead refuses a path Windows opens: 200 CJK characters are
-/// 200 units and 600 bytes, and the 256 bytes this used to allow turned that
-/// into a "path too long" report with the previous directory kept and no
-/// plugin loaded, for a path half the limit long.
+/// The stored directory is UTF-8, up to three bytes per UTF-16 unit, so a
+/// MAX_PATH path needs this many bytes. A unit-sized buffer would refuse paths
+/// Windows opens: 200 CJK characters are 200 units but 600 bytes.
 const redist_max_path_bytes: usize = redist_max_path_units * 3;
 
 var redist_directory: [redist_max_path_bytes:0]u8 = @splat(0);
 var redist_mutex: std.Io.Mutex = .init;
 
-/// Whether `path` is one the store below can hold: inside the byte buffer, and
-/// inside MAX_PATH as Windows states it, in UTF-16 units. A path in the process
-/// ANSI code page rather than UTF-8 (a game on a CJK or Cyrillic Windows spells
-/// its directory that way) has no unit count available, so the byte capacity is
-/// all there is to measure it against, and the path is not refused for a length
-/// nothing can be measured in.
+/// Whether the store below can hold `path`: within the byte buffer and within
+/// MAX_PATH in UTF-16 units. A path in the process ANSI code page, not UTF-8
+/// (as games on CJK or Cyrillic Windows spell it), has no unit count, so only
+/// the byte capacity applies.
 fn redistPathFits(path: []const u8) bool {
     if (path.len > redist_directory.len - 1) return false;
-    // toWide's own guard compares the input's byte count against the
-    // destination, so the destination is sized one unit per byte here and the
-    // unit count is what gets measured.
+    // toWide guards on input byte count vs destination size, so the
+    // destination has one unit per byte and the unit count is what's measured.
     var wbuf: [redist_max_path_bytes]u16 = undefined;
     const w = wide.toWide(path, &wbuf) catch |err| switch (err) {
         error.NoSpaceLeft => return false,
@@ -1675,14 +1579,12 @@ fn redistPathFits(path: []const u8) bool {
 
 pub fn setRedistDirectory(path: []const u8) void {
     log("Setting redist directory to: {s}\n", .{path});
-    // A path too long for MAX_PATH is refused, not cut. What is stored here is
-    // the directory the scan below loads and executes .asi/.m3d/.flt images
-    // from, and a byte prefix of a long path is very often a different real
-    // directory, most obviously a parent of the intended one, so storing the
-    // prefix would move the plugin search somewhere the game and the operator
-    // never named. The refusal goes to stderr, where the OPENMILES_DEBUG and
-    // TMPDIR reports go as well: a caller with a too-long path has no reason to
-    // have a debug log turned on.
+    // A path too long for MAX_PATH is refused, not cut: the scan below loads
+    // and executes .asi/.m3d/.flt images from this directory, and a byte prefix
+    // is often another real directory (a parent), moving the plugin search
+    // somewhere nobody named. The refusal goes to stderr, like the
+    // OPENMILES_DEBUG and TMPDIR reports: such a caller has no reason to have
+    // a debug log on.
     if (!redistPathFits(path)) {
         std.debug.print(
             "openmiles: AIL_set_redist_directory: refusing a {d}-byte path (MAX_PATH is {d} UTF-16 units, {d} bytes of UTF-8); the previous directory is kept and no plugins are loaded\n",
@@ -1695,10 +1597,9 @@ pub fn setRedistDirectory(path: []const u8) void {
     @memcpy(redist_directory[0..path.len], path);
     redist_directory[path.len] = 0;
     redist_mutex.unlock(io);
-    // The same directory set again is the same set of plugins: rescanning it
-    // would load a second copy of every .asi into a driver that already has
-    // them, so the reload only happens when the directory actually changed.
-    // Below first_plugin_version the directory is recorded but never scanned.
+    // Rescan only on change: the same directory would load a second copy of
+    // every .asi into a driver that has them. Below first_plugin_version the
+    // directory is recorded but never scanned.
     if (unchanged or mss_version < first_plugin_version) return;
     const driver = lastDigitalDriver() orelse return;
     const scan_path = global_allocator.dupe(u8, path) catch |err| {
@@ -1720,27 +1621,22 @@ fn getRedistDirectoryLocked() []const u8 {
     return std.mem.sliceTo(&redist_directory, 0);
 }
 
-/// An owned copy of the stored redist directory, taken under the lock. The
-/// caller frees it.
-///
-/// getRedistDirectory borrows the shared buffer and drops the lock before
-/// handing it back, so a caller that keeps the bytes (a scan walking the path
-/// for its whole run, the way openDigitalDriver does) reads them while
-/// setRedistDirectory may be rewriting them under it. A caller that only
-/// compares or formats the value can use the borrowing form; one that holds on
-/// to it needs this.
+/// An owned copy of the stored redist directory, taken under the lock; the
+/// caller frees it. getRedistDirectory borrows the shared buffer after dropping
+/// the lock, so setRedistDirectory may rewrite it underneath: fine to compare
+/// or format, but a caller keeping the bytes (a scan over the path, as in
+/// openDigitalDriver) needs this.
 pub fn getRedistDirectoryCopy(allocator: std.mem.Allocator) ![]u8 {
     redist_mutex.lockUncancelable(io);
     defer redist_mutex.unlock(io);
     return allocator.dupe(u8, getRedistDirectoryLocked());
 }
 
-/// NUL-terminated pointer to the stored redist directory, for the char* return
-/// of AIL_set_redist_directory. A snapshot in thread-local storage: the
-/// returned pointer has to stay stable (the SDK hands back the address of its
-/// own buffer), and redist_directory itself is rewritten by setRedistDirectory
-/// on whatever thread calls it, so a pointer into it would be read while
-/// another thread was mid-memcpy.
+/// NUL-terminated pointer to the stored redist directory, for the char*
+/// return of AIL_set_redist_directory. A thread-local snapshot: the pointer must
+/// stay stable (the SDK returns its own buffer's address), and a pointer into
+/// redist_directory could be read mid-memcpy by setRedistDirectory on another
+/// thread.
 threadlocal var redist_scratch: [redist_max_path_bytes:0]u8 = @splat(0);
 
 pub fn redistDirectoryZ() [*:0]const u8 {
@@ -1754,9 +1650,8 @@ pub fn redistDirectoryZ() [*:0]const u8 {
 
 // --- Preferences ---
 
-// Preference numbers for the MSS 3.x..8.x ABI (mss.h). 9.x renumbered the whole
-// table; see the version switch in `preferences` below. This enum is the old
-// layout and is used only to seed the old-layout defaults.
+// Preference numbers for the MSS 3.x..8.x ABI (mss.h), used only to seed
+// that layout's defaults. 9.x renumbered the table; see `preferences` below.
 pub const Pref = enum(u32) {
     DIG_RESAMPLING_TOLERANCE = 0,
     DIG_MIXER_CHANNELS = 1,
@@ -1775,14 +1670,13 @@ pub const Pref = enum(u32) {
     DIG_DECODE_BUFFER_SIZE = 32,
 };
 
-// The preference *numbers* are part of the ABI (games pass the mss.h constant as
-// an integer to AIL_set/get_preference). MSS 9.0 renumbered the entire table:
-// 3.x..8.x share one layout (DIG_MIXER_CHANNELS=1, MDI_DEFAULT_VOLUME=5, N_PREFS
-// =46), while 9.x uses another (DIG_MIXER_CHANNELS=3, MDI_DEFAULT_VOLUME=23,
-// N_PREFS=40). The cutoff is verified by disassembling init_preferences in the
-// reference DLLs: 6.5h/7.0k/8.0e write DEFAULT_DRT(131) and DEFAULT_DOBS(49152)
-// 11 slots apart (old: indices 0 and 11), 9.1d writes them 13 slots apart (new:
-// indices 5 and 18). So the defaults must sit at version-correct slots.
+// Preference *numbers* are ABI (games pass the mss.h constant as an integer
+// to AIL_set/get_preference), and MSS 9.0 renumbered the table: 3.x..8.x
+// (DIG_MIXER_CHANNELS=1, MDI_DEFAULT_VOLUME=5, N_PREFS=46) vs 9.x
+// (DIG_MIXER_CHANNELS=3, MDI_DEFAULT_VOLUME=23, N_PREFS=40). Cutoff verified
+// by disassembling init_preferences in the reference DLLs: 6.5h/7.0k/8.0e
+// write DEFAULT_DRT(131) and DEFAULT_DOBS(49152) 11 slots apart (indices 0 and
+// 11), 9.1d 13 apart (indices 5 and 18). Defaults sit at version-correct slots.
 var preferences: [512]i32 = init: {
     var p: [512]i32 = @splat(0);
     if (mss_version >= 90) {
@@ -1854,24 +1748,21 @@ pub fn setPreference(number: u32, value: i32) i32 {
 
 // --- Volume/pan conversion ---
 
-/// Convert an MSS 0-127 volume value to a linear gain (0.0-1.0) using a
-/// perceptual curve that approximates the original Miles Sound System
-/// attenuation behavior (~60 dB dynamic range).
-///
-/// The original MSS library used a heavily weighted scale where low values
-/// (e.g., 30/127) produced dramatic attenuation. The curve `(v/127)^(10/6)`
-/// matches `AIL_API_set_sample_volume_pan` (0.5 → −10 dB): value 30 → gain
-/// ~0.090 (vs linear ~0.236). See `volume_to_gain_table`.
-/// Miles 6.0/6.1 (before 6.5) work their integer volumes in 0..128: a 0..127
-/// sample or master volume v is scaled to v * 128 / 127, rounded down, and a
-/// sample's level is (sample * master) >> 7, over 128 -- measured from the
-/// real Miles 6.0i mss32.dll, every case within 0.01 dB. So a quiet sample
-/// under a master volume below full loses its fraction: with the master at
-/// 88, a sample at volume 1 is silent and one at 2 is a full 6 dB down.
+/// Miles 6.0/6.1 (before 6.5) work integer volumes in 0..128: a 0..127 sample
+/// or master volume v scales to v * 128 / 127, rounded down, and a sample's
+/// level is (sample * master) >> 7, over 128 (measured from the real Miles
+/// 6.0i mss32.dll, every case within 0.01 dB). So a quiet sample under a
+/// master below full loses its fraction: master 88, sample volume 1 is silent
+/// and 2 is a full 6 dB down.
 pub fn v6Scale128(value: i32) i32 {
     return @divTrunc(std.math.clamp(value, 0, 127) * 128, 127);
 }
 
+/// Convert an MSS 0-127 volume to a linear gain (0.0-1.0) with a perceptual
+/// curve approximating original MSS attenuation (~60 dB dynamic range), where
+/// low values (e.g. 30/127) attenuate dramatically. The curve `(v/127)^(10/6)`
+/// matches `AIL_API_set_sample_volume_pan` (0.5 -> -10 dB): value 30 -> gain
+/// ~0.090 (vs linear ~0.236). See `volume_to_gain_table`.
 pub fn mssVolumeToGain(value: i32) f32 {
     if (value <= 0) return 0.0;
     if (value >= 127) return 1.0;
@@ -1895,9 +1786,8 @@ pub fn gainToMssVolume(gain: f32) i32 {
             lo = mid + 1;
         }
     }
-    // gain below table[1]: the only neighbors left are 0 (silence) and 1, so
-    // compare against their midpoint instead of returning 1 unconditionally
-    // (a master gain of 1e-6 is nearer to 0).
+    // gain below table[1]: pick 0 or 1 by their midpoint (a master gain of
+    // 1e-6 is nearer 0).
     if (hi <= 0) return if (gain <= volume_to_gain_table[1] * 0.5) 0 else 1;
     const lo_clamped: usize = @intCast(@min(lo, 127));
     const g_lo = volume_to_gain_table[@intCast(hi)];
@@ -1906,11 +1796,10 @@ pub fn gainToMssVolume(gain: f32) i32 {
 }
 
 // Miles 6.0/6.1's integer 0..127 sample volume is linear in amplitude,
-// gain = volume / 127, as measured from the real Miles 6.0i mss32.dll (a
-// 440 Hz tone played through it at each volume and recorded): 64 is -6.0 dB,
-// 32 -12.0, 4 -30.0, where v^(10/6) gives -10, -20 and -50. With the steeper
-// curve every quiet sound in a Miles 6 game (a distant speaker, which the
-// game attenuates by lowering the volume) came out far too quiet.
+// gain = volume / 127, measured from the real Miles 6.0i mss32.dll (a 440 Hz
+// tone recorded at each volume): 64 is -6.0 dB, 32 -12.0, 4 -30.0, where
+// v^(10/6) gives -10, -20, -50. The steeper curve made every quiet sound in a
+// Miles 6 game (e.g. a distant speaker, attenuated by volume) far too quiet.
 const volume_to_gain_table: [128]f32 = blk: {
     @setEvalBranchQuota(200000);
     var table: [128]f32 = undefined;
@@ -1920,8 +1809,8 @@ const volume_to_gain_table: [128]f32 = blk: {
         if (mss_version < 65) {
             table[i] = @floatCast(n);
         } else {
-            // MSS volume curve: gain = volume^(10/6) (0.5 -> -10 dB), per
-            // AIL_API_set_sample_volume_pan in wavefile.cpp. (Was volume^3 = -18 dB.)
+            // gain = volume^(10/6) (0.5 -> -10 dB), per
+            // AIL_API_set_sample_volume_pan in wavefile.cpp (not volume^3, -18 dB).
             table[i] = @floatCast(std.math.pow(f64, n, 10.0 / 6.0));
         }
     }
@@ -1930,9 +1819,9 @@ const volume_to_gain_table: [128]f32 = blk: {
 
 // --- Clock ---
 
-/// The library's only source of monotonic time. Every deadline, period, and
-/// elapsed-counter read goes through here, so a test or simulation can install
-/// a virtual clock and get the same run back from the same step sequence.
+/// The library's only monotonic time source: every deadline, period, and
+/// elapsed-counter read goes through it, so a test or simulation can install a
+/// virtual clock and replay a run from the same step sequence.
 pub const Clock = struct {
     // A mutex, not an atomic: the 32-bit target has no 64-bit atomics, and
     // virtual time is only read while a virtual clock is installed.
@@ -1962,20 +1851,17 @@ pub const Clock = struct {
         return @intCast(std.Io.Timestamp.now(io, .awake).nanoseconds);
     }
 
-    /// Wait `dur`. Under a virtual clock this moves virtual time instead of
-    /// blocking, so a simulated run costs no wall time and its durations are
-    /// exact rather than "at least".
+    /// Wait `dur`. A virtual clock advances instead of blocking, so a simulated
+    /// run costs no wall time and durations are exact, not "at least".
     pub fn sleep(self: *Clock, dur: std.Io.Duration) void {
         if (self.isVirtual()) {
             self.advance(@intCast(@max(0, dur.nanoseconds)));
             return;
         }
-        // A refused sleep returns at once, so a caller looping on this one (the
-        // timer run loop is the production caller) spins a core instead of
-        // waiting. There is nothing to fall back on: the only other way to wait
-        // is a busy loop, which is the failure being reported. Say it once, then
-        // stop saying it: a run loop that logs per iteration would drown the
-        // thread that has to keep making progress.
+        // A refused sleep returns at once, so a looping caller (the timer run
+        // loop in production) spins a core; the only fallback would be a busy
+        // loop, the very failure reported. Logged once: per-iteration logging
+        // would drown the thread that must keep making progress.
         io.sleep(dur, .awake) catch |err| {
             if (!sleep_reported) {
                 sleep_reported = true;
@@ -1984,15 +1870,14 @@ pub const Clock = struct {
         };
     }
 
-    /// Set once the first refused platform sleep has been reported, so a caller
-    /// looping on sleep logs the condition once rather than every pass.
+    /// Set once the first refused platform sleep is reported.
     var sleep_reported: bool = false;
 };
 
 pub var clock: Clock = .{};
 
-/// Nanoseconds on the library clock. Virtual when a test or simulation has
-/// installed one.
+/// Nanoseconds on the library clock (virtual if a test or simulation
+/// installed one).
 pub fn nowNs() i64 {
     return clock.nowNs();
 }
@@ -2004,13 +1889,11 @@ pub fn sleep(dur: std.Io.Duration) void {
 
 // --- Simulation seed ---
 
-// The library's only source of run-to-run randomness that reaches observable
-// output: the name an ASI provider image is written under. A run that reads
-// its own bytes back cannot be replayed byte-for-byte while that name comes
-// from OS entropy, so the seed is the second half of what a simulated run
-// needs (the virtual clock is the first). Unseeded, the draw is secure
-// entropy and the name stays unguessable; seeded, it is a PRNG sequence, so
-// only a simulation ever gets a predictable name out of here.
+// The library's only run-to-run randomness reaching observable output: the
+// name an ASI provider image is written under. OS entropy there would block
+// byte-for-byte replay, so a simulated run needs this seed as well as the
+// virtual clock. Unseeded, the draw is secure entropy (name unguessable);
+// seeded, a PRNG sequence, so only a simulation gets a predictable name.
 var sim_prng: ?std.Random.DefaultPrng = null;
 var sim_prng_mutex: std.Io.Mutex = .init;
 
@@ -2021,10 +1904,8 @@ pub fn startSimulation(seed: u64) void {
     sim_prng = std.Random.DefaultPrng.init(seed);
     sim_prng_mutex.unlock(io);
     useVirtualClock(0);
-    // The seed is the run's replay key, and the caller is usually a test
-    // runner that only reports the failure, so the log line is the one place
-    // it survives to the report. A run whose seed was never written down
-    // cannot be replayed.
+    // The seed is the replay key, and a test runner usually reports only the
+    // failure, so this log line is where it survives.
     log("startSimulation: seed=0x{x}\n", .{seed});
 }
 
@@ -2043,9 +1924,9 @@ pub fn isSimulated() bool {
     return sim_prng != null;
 }
 
-/// Fill `buf` with bytes for a name that must not be predictable. Secure
-/// entropy in production, the seeded PRNG under a simulation, and an error
-/// rather than a guessable stand-in when entropy is unavailable.
+/// Fill `buf` with bytes for a name that must not be predictable: secure
+/// entropy in production, the seeded PRNG under a simulation, an error (not a
+/// guessable stand-in) when entropy is unavailable.
 pub fn randomNameBytes(buf: []u8) !void {
     sim_prng_mutex.lockUncancelable(io);
     if (sim_prng) |*prng| {
@@ -2097,14 +1978,12 @@ pub fn ensureStartupTime() void {
 }
 
 /// Install a virtual clock and re-base the elapsed counters on it, so
-/// AIL_ms_count and friends read from the simulated epoch rather than from
-/// the wall time the process happened to start at.
+/// AIL_ms_count and friends read from the simulated epoch, not the process
+/// start time.
 pub fn useVirtualClock(start_ns: i64) void {
-    // Replace the platform clock with one the caller drives. Tests and
-    // simulation only: the library always starts on the real clock, and
-    // production code never calls this. Install before starting a timer,
-    // whose thread loop would otherwise spin on a deadline no wall time
-    // reaches.
+    // Tests and simulation only: the library starts on the real clock and
+    // production never calls this. Install before starting a timer, whose
+    // thread loop would otherwise spin on a deadline no wall time reaches.
     clock.virtual_mutex.lockUncancelable(io);
     clock.virtual_ns = start_ns;
     clock.virtual_mutex.unlock(io);
@@ -2118,8 +1997,7 @@ pub fn useVirtualClock(start_ns: i64) void {
 /// Restore the platform clock and drop the elapsed-counter base, so the next
 /// count starts from the new clock.
 pub fn useRealClock() void {
-    // Back to the platform clock. Virtual time is kept, not discarded, so a
-    // test that restores the clock can still read where it left off.
+    // Virtual time is kept, so a test can still read where it left off.
     clock.virtual_enabled.store(false, .release);
     startup_ns_mutex.lockUncancelable(io);
     defer startup_ns_mutex.unlock(io);
@@ -2129,10 +2007,9 @@ pub fn useRealClock() void {
 
 fn elapsedNs() u64 {
     ensureStartupTime();
-    // Seqlock snapshot, not a mutex: getMsCount/getUsCount are per-frame
-    // polls, and locking here paid an uncontended mutex on every call plus
-    // serialized concurrent pollers. The base changes only when a clock is
-    // installed or restored, so a torn pair is retried rather than locked.
+    // Seqlock, not a mutex: getMsCount/getUsCount are per-frame polls, and a
+    // mutex cost every call and serialized concurrent pollers. The base
+    // changes only on clock install/restore, so a torn pair is retried.
     const base = loadStartupNs();
     return @intCast(@max(0, nowNs() - base));
 }
@@ -2154,18 +2031,17 @@ pub fn getUsCount64() u64 {
 }
 
 // --- Lifecycle functions ---
-// These encapsulate the startup/shutdown and driver open/close sequences so that
-// both the standard API (AIL_startup, AIL_open_digital_driver, …) and the Quick
-// API (AIL_quick_startup, AIL_quick_shutdown) share the same code path without
-// lateral dependencies between api/ modules. AIL_quick_shutdown only closes the two drivers; shutdown() also releases the timers, providers, and logger.
+// Startup/shutdown and driver open/close, shared by the standard API
+// (AIL_startup, AIL_open_digital_driver, ...) and the Quick API
+// (AIL_quick_startup, AIL_quick_shutdown) without lateral dependencies between
+// api/ modules. AIL_quick_shutdown only closes the two drivers; shutdown() also
+// releases the timers, providers, and logger.
 
 pub fn startup() void {
     clearLastError();
     if (startup_provider.load(.acquire) != null) return;
-    // Second execution of the same startup, whether it is a retry on the same
-    // thread or a second thread racing the first: the check above runs again
-    // under the lock, so the loser finds the published provider and returns
-    // without building a second one.
+    // A retry or a racing second thread rechecks under the lock, finds the
+    // published provider and returns without building another.
     startup_mutex.lockUncancelable(io);
     defer startup_mutex.unlock(io);
     if (startup_provider.load(.acquire) != null) return;
@@ -2174,10 +2050,10 @@ pub fn startup() void {
     log("startup: Provider.init\n", .{});
     const p = Provider.init(global_allocator) catch |err| {
         log("startup: Provider.init FAILED ({any})\n", .{err});
-        // AIL_startup returns a use count whatever this did, so a bring-up that
-        // never happened would look like a success and every later provider
-        // query would answer "absent" with nothing saying why. AIL_last_error is
-        // the one channel both startup entry points share.
+        // AIL_startup returns a use count regardless, so a failed bring-up
+        // would look like success with every later provider query answering
+        // "absent" unexplained. AIL_last_error is the one channel both startup
+        // entry points share.
         setLastError("Failed to initialize the startup provider");
         return;
     };
@@ -2191,20 +2067,18 @@ pub fn startup() void {
         setLastError("Failed to register the built-in ASI codec interface");
         return;
     };
-    // Also register the same built-in decoder under "ASI stream" — games
-    // query RIB_enumerate_providers("ASI stream", ...) to decide whether
-    // MP3/OGG streaming is available.  The built-in miniaudio decoder
-    // handles MP3, OGG, WAV and FLAC natively, so no external .asi plugins
-    // are required. Not fatal: streaming is a subset of what the codec
-    // interface above already serves, so the provider is published either way.
+    // Also register the built-in decoder as "ASI stream": games query
+    // RIB_enumerate_providers("ASI stream", ...) to decide whether MP3/OGG
+    // streaming is available. miniaudio decodes MP3, OGG, WAV and FLAC
+    // natively, so no external .asi is required. Not fatal: streaming is a
+    // subset of the codec interface above, so the provider is published anyway.
     _ = p.registerInterface("ASI stream", @intCast(src.len), &src) catch |err| {
         log("startup: registerInterface ASI stream FAILED ({any}); streaming formats are unavailable\n", .{err});
         setLastError("Streaming ASI interface unavailable");
     };
     startup_provider.store(p, .release);
-    // Scan for external plugins (.asi, .m3d, .flt) — games may ship
-    // proprietary codecs that we don't replace yet. These supplement (not
-    // replace) the built-in provider.
+    // Scan for external plugins (.asi, .m3d, .flt): games may ship proprietary
+    // codecs not yet replaced. They supplement the built-in provider.
     if (mss_version < first_plugin_version) return;
     log("startup: scanning CWD for external plugins\n", .{});
     const n = loadApplicationProviders(".");
@@ -2212,28 +2086,23 @@ pub fn startup() void {
 }
 
 pub fn shutdown() void {
-    // Deliberately not under startup_mutex, unlike startup(): the first thing
-    // this does is releaseAllTimers, which joins the timer threads, and a timer
-    // callback is free to call AIL_startup. Holding the lock across that join
-    // puts the two threads on opposite sides of it (the callback waits for the
-    // lock the teardown holds, the teardown waits for the callback to return)
-    // and a game that starts up from a timer callback would hang its shutdown
-    // forever. A shutdown racing a startup on another thread is the narrower
-    // window this leaves, and it costs no memory: the startup's provider is
-    // either already published (and so freed here) or the teardown wins and the
-    // startup is a fresh bring-up, which is what a caller that raced them asked
-    // for.
+    // Deliberately not under startup_mutex: releaseAllTimers joins the timer
+    // threads, and a timer callback may call AIL_startup, so holding the lock
+    // across the join would hang shutdown forever (callback waits on the lock,
+    // teardown waits on the callback). The remaining window, shutdown racing
+    // startup on another thread, leaks nothing: the provider is either already
+    // published (freed here) or the startup after teardown is a fresh bring-up,
+    // as the racing caller asked.
     //
     // MSS's AIL_shutdown releases everything startup acquired. Timer threads
-    // stop first (their callbacks may touch the drivers), then MIDI sequences
-    // (their voices are attached to the digital engine and must be stopped
-    // before it is torn down), then the drivers themselves.
+    // stop first (callbacks may touch the drivers), then MIDI sequences (their
+    // voices attach to the digital engine and must stop before it is torn
+    // down), then the drivers.
     releaseAllTimers();
     closeAllDrivers();
-    // The startup provider is unpublished before it is freed, and the
-    // application list is emptied under the lock, so a thread enumerating
-    // providers on another sees a null pointer instead of one into freed
-    // memory.
+    // Unpublish the startup provider before freeing it, and empty the
+    // application list under the lock, so a concurrent enumeration sees null,
+    // not freed memory.
     if (startup_provider.swap(null, .acq_rel)) |p| p.deinit();
     provider_mutex.lockUncancelable(io);
     defer provider_mutex.unlock(io);
@@ -2243,9 +2112,9 @@ pub fn shutdown() void {
     logger.deinit();
 }
 
-/// Opens the one digital driver for the process, or takes a reference on the
-/// one already open. Opens are counted, so every one of them needs its own
-/// closeDigitalDriver; the device goes away with the last one.
+/// Open the process's one digital driver, or take a reference on the open
+/// one. Each open needs its own closeDigitalDriver; the last close frees the
+/// device.
 pub fn openDigitalDriver(frequency: u32, bits: i32, channels: i32) ?*DigitalDriver {
     clearLastError();
     driver_create_mutex.lockUncancelable(io);
@@ -2260,9 +2129,9 @@ pub fn openDigitalDriver(frequency: u32, bits: i32, channels: i32) ?*DigitalDriv
         setLastError("Failed to initialize digital driver");
         return null;
     };
-    // Recorded so the guard above engages on the second open and so shutdown
-    // reaches this device; without it every AIL_open_digital_driver built
-    // another miniaudio engine and left it running past AIL_shutdown.
+    // Recorded so the guard above engages on the next open and shutdown
+    // reaches this device (else each open builds another miniaudio engine that
+    // outlives AIL_shutdown).
     last_digital_driver.store(driver, .release);
     if (mss_version < first_plugin_version) return driver;
     const rd = getRedistDirectoryCopy(global_allocator) catch |err| {
@@ -2274,23 +2143,21 @@ pub fn openDigitalDriver(frequency: u32, bits: i32, channels: i32) ?*DigitalDriv
     return driver;
 }
 
-/// Tear a digital driver down. The unconditional body; every caller has
-/// already established that the handle is live.
+/// Tear a digital driver down unconditionally; callers have established the
+/// handle is live.
 pub fn destroyDigitalDriver(driver: *DigitalDriver) void {
     clearLastDigitalDriver(driver);
     driver.deinit();
 }
 
-/// Close one open of the digital driver. Opens are counted (see
-/// `DigitalDriver.refs`), so the device goes away with the last close rather
-/// than the first: a game that opened through both `AIL_open_digital_driver`
-/// and `AIL_waveOutOpen` holds the same handle twice, and tearing it down on
-/// the first close would leave the other open pointing at an uninitialised
-/// engine over freed memory. A handle the table does not name is not a close
-/// of an open driver but a close of memory that is already gone, so it is
-/// reported and dropped. The driver stays in the table until the last close
-/// takes the open count to zero, so a live driver is never classified as a
-/// Sample3D by the 3D dispatch entry points.
+/// Close one open of the digital driver. Opens are counted
+/// (`DigitalDriver.refs`) and the last close frees the device: a game opening
+/// through both `AIL_open_digital_driver` and `AIL_waveOutOpen` holds the
+/// handle twice, and a first-close teardown would leave the other pointing at
+/// an uninitialised engine over freed memory. A handle not in the table is
+/// already freed, so the close is reported and dropped. The driver stays in
+/// the table until the count reaches zero, so 3D dispatch never classifies a
+/// live driver as a Sample3D.
 pub fn closeDigitalDriver(driver: *DigitalDriver) void {
     if (!isKnownDriver(driver)) {
         log("closeDigitalDriver: this handle is not an open digital driver; the close is ignored\n", .{});
@@ -2302,10 +2169,10 @@ pub fn closeDigitalDriver(driver: *DigitalDriver) void {
 
 pub fn openMidiDriver() ?*MidiDriver {
     clearLastError();
-    // Opening twice hands back the driver already open (MidiDriver.init records
-    // it); a second driver would take a second soundfont with no handle the
-    // caller could release. Under driver_create_mutex so two threads cannot
-    // both pass the "already open" check and build two drivers.
+    // A second open returns the open driver (MidiDriver.init records it); a
+    // second driver would hold a second soundfont with no releasable handle.
+    // driver_create_mutex stops two threads both passing the "already open"
+    // check.
     driver_create_mutex.lockUncancelable(io);
     defer driver_create_mutex.unlock(io);
     if (lastMidiDriver()) |existing| return existing;
@@ -2316,12 +2183,11 @@ pub fn openMidiDriver() ?*MidiDriver {
     };
 }
 
-/// Close the MIDI driver, once. A second close of the same handle frees the
-/// struct, the soundfont and the driver table entry the first close already
-/// released, and reads the sequences it stopped through a freed driver. The
-/// table entry is claimed first, so a close repeated from two threads, or from
-/// a game that closes the device on both a driver close and a DLS close, tears
-/// the driver down once and reports the repeat.
+/// Close the MIDI driver, once: a second close would free the struct,
+/// soundfont and table entry again and read stopped sequences through a freed
+/// driver. The table entry is claimed first, so a close repeated from two
+/// threads, or by both a driver close and a DLS close, tears down once and
+/// reports the repeat.
 pub fn closeMidiDriver(driver: *MidiDriver) void {
     if (!claimMidiDriverClose(driver)) {
         log("closeMidiDriver: this handle is not an open MIDI driver; the close is ignored\n", .{});
@@ -2330,30 +2196,27 @@ pub fn closeMidiDriver(driver: *MidiDriver) void {
     destroyMidiDriver(driver);
 }
 
-/// Tear a MIDI driver down. The unconditional body, for the callers that hold
-/// a driver the table no longer names.
+/// Tear a MIDI driver down unconditionally, for callers holding a driver the
+/// table no longer names.
 pub fn destroyMidiDriver(driver: *MidiDriver) void {
     clearLastMidiDriver(driver);
-    // The driver's sequences keep their table entries and are marked orphaned
-    // here, because that entry is the ledger a release is matched against:
-    // dropping it would leave a handle the game still holds unclaimable, and
-    // its release would then free the sequence a second time. Every walk skips
-    // an orphan, so the driver address the sequence keeps is never compared
-    // against a live one and cannot stop a new driver's sequences after this
-    // address is reused. The handle itself stays valid, so the game's own
-    // AIL_release_sequence_handle still frees it.
+    // The driver's sequences keep their table entries, marked orphaned: a
+    // release is matched against the entry, so dropping it would make a held
+    // handle unclaimable and its release a double free. Every walk skips
+    // orphans, so the kept driver address is never compared against a live
+    // one and cannot stop a new driver's sequences if the address is reused.
+    // The handle stays valid for the game's AIL_release_sequence_handle.
     //
-    // The marking happens under the lock the table is guarded by, so a release
-    // racing this close either claims the entry and frees the sequence before
-    // the stop below touches it, or sees the orphan and is left alone. The stop
-    // itself runs with the lock released: it synchronizes with the audio
-    // thread, and holding the table across that blocks every handle operation.
+    // Marking happens under the table lock, so a racing release either claims
+    // the entry and frees the sequence before the stop below, or sees the
+    // orphan and leaves it. The stop runs unlocked: it synchronizes with the
+    // audio thread, and holding the table across it blocks every handle
+    // operation.
     global_sequences_mutex.lockUncancelable(io);
     const snapshot = global_allocator.dupe(*Sequence, global_sequences.items) catch |err| {
-        // Fallback: stop sequences while holding the lock (less ideal but correct).
-        // The sequences are still stopped, so the engine teardown below is safe;
-        // what changes is that the driver close now blocks any thread that
-        // allocates or releases a sequence handle for the duration.
+        // Fallback: stop sequences under the lock. Still correct (the engine
+        // teardown below stays safe), but the close blocks sequence handle
+        // allocation and release for its duration.
         log("closeMidiDriver: cannot snapshot the sequence list ({any}); the driver's sequences are stopped under the lock\n", .{err});
         for (global_sequences.items) |seq| {
             if (seq.driver != driver) continue;
@@ -2376,9 +2239,9 @@ pub fn destroyMidiDriver(driver: *MidiDriver) void {
     driver.deinit();
 }
 
-// Test entry points live in test_root.zig (the test build's root module), which
-// imports this file as the shared "openmiles" module so tests and the C-ABI api
-// wrappers reference one set of types.
+// Tests live in test_root.zig (the test build's root module), which imports
+// this file as the shared "openmiles" module so tests and the C-ABI api
+// wrappers share one set of types.
 
 // Declared past every line docs/THREAT_MODEL.md anchors into this file, so
 // adding it moves no anchor.

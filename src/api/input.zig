@@ -20,9 +20,9 @@ pub fn AIL_close_input(input_ptr: ?*openmiles.Input) callconv(.winapi) void {
     input.deinit();
 }
 // 5.0g..5.0r ABI: AIL_input_open(AIL_INPUT_INFO*, ?, ?)@12, renamed to the 1-arg
-// AIL_open_input@4 in v6. The 5.0h disassembly shows three @12 slots (the info
-// struct plus two further values); we open the capture device the same way and
-// ignore the extra two. AIL_input_close@4 is the 5.0 spelling of AIL_close_input.
+// AIL_open_input@4 in v6. The 5.0h disassembly shows three @12 slots (info
+// struct plus two values); we open the capture device as usual and ignore the
+// extra two. AIL_input_close@4 is the 5.0 spelling of AIL_close_input.
 pub fn AIL_input_open(info: ?*anyopaque, a1: usize, a2: usize) callconv(.winapi) ?*openmiles.Input {
     _ = info;
     _ = a1;
@@ -44,11 +44,9 @@ pub fn AIL_set_input_state(input_ptr: ?*openmiles.Input, state: i32) callconv(.w
     const cur = @atomicLoad(i32, &input.state, .acquire);
     if (cur == want) return cur;
     if (want != 0) input.start() else input.stop();
-    // A device that fails to start leaves state 0; report the state reached,
-    // not the intent, so the caller does not read "enabled" from a dead capture.
-    // A stop is confirmed by the transition, since the state it reaches is the
-    // 0 the caller just asked for: reporting it would answer a successful
-    // disable with a failure.
+    // A failed start leaves state 0: report the state reached, not the intent,
+    // so a dead capture does not read as enabled. A stop returns 1, since its
+    // reached state 0 would report a successful disable as a failure.
     return if (want == 0) 1 else @atomicLoad(i32, &input.state, .acquire);
 }
 pub fn AIL_input_info(input_ptr: ?*openmiles.Input) callconv(.winapi) u32 {

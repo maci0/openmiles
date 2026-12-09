@@ -72,10 +72,10 @@ from gate_common import ROOT, deterministic_env, main_guard, version_scan, zig_u
 PROG = "check_test_collection.py"
 EXPECTED_TEST_BINARIES = 2  # test_root.zig + engine_test_root.zig
 TEST_DECL = re.compile(r'^\s*test\s+"([^"]*)"', re.MULTILINE)
-# Fully-qualified test names embedded in a test binary: the runner prints
-# `<decl path>.test.<name>`, and the binary carries that string
-# NUL-terminated. The capture stops at the terminator, so a type fragment
-# appended to a name reads as part of that fragment, itself never a test.
+# Fully-qualified test names in a test binary: the runner prints
+# `<decl path>.test.<name>`, stored NUL-terminated. The capture stops at the
+# NUL, so a type fragment appended to a name reads as that fragment, never a
+# test.
 EMBEDDED_NAME = re.compile(rb"[A-Za-z0-9_]+\.test\.([^\x00-\x1f\x7f]{1,200}?)\x00")
 
 
@@ -90,9 +90,8 @@ def declared_tests():
 
 def embedded_names(data):
     """Declared-name suffixes embedded as collected names in one binary."""
-    # Decode failures are the rule, not the exception, in a captured
-    # fragment (binary bytes end mid-name); the set keeps only the
-    # decodable suffixes either way.
+    # Captured fragments often fail to decode (binary bytes end mid-name);
+    # keep only decodable suffixes.
     names = set()
     for raw in EMBEDDED_NAME.findall(data):
         try:
@@ -105,10 +104,9 @@ def embedded_names(data):
 def checked_zig():
     """Path to zig, requiring the version build.zig.zon pins.
 
-    The collection is read from binaries this zig builds, so a stray zig
-    would collect with a runner nobody audited; assert the zon pin here
-    rather than trusting a `make` preflight ran first. The --no-run and
-    explicit-binary modes invoke no zig and stay exempt.
+    A stray zig would build binaries with an unaudited runner, so assert
+    the zon pin here instead of trusting a `make` preflight. The --no-run
+    and explicit-binary modes invoke no zig and are exempt.
     """
     zig = shutil.which("zig")
     if zig is None:
@@ -141,11 +139,11 @@ def checked_zig():
 def build_test_binaries():
     """Build the pair through the build-only `test-binaries` step.
 
-    That step installs each root's binary under zig-out/test-binaries/
-    without running either, on a cache hit as surely as on a miss, so
-    the two files are this build's own output named by root. No trace
-    parsing and no cache scanning: a stale artifact cannot stand in,
-    and a dropped import's missing marker cannot misroute the pick.
+    It installs each root's binary under zig-out/test-binaries/ without
+    running it, on cache hit or miss, so both files are this build's
+    output named by root. No trace parsing or cache scanning: a stale
+    artifact cannot stand in, and a dropped import's missing marker
+    cannot misroute the pick.
     """
     zig = checked_zig()
     # S603 - fixed argv list, no shell, running the zig resolved above.
@@ -153,9 +151,9 @@ def build_test_binaries():
         [zig, "build", "test-binaries", "--summary", "all"],
         cwd=ROOT,
         capture_output=True,
-        # UTF-8 whatever the console code page is, as in check_header.py:
-        # this output is printed on failure, and a Windows run on a legacy
-        # code page would otherwise fail to decode it first.
+        # UTF-8 whatever the console code page, as in check_header.py: this
+        # output is printed on failure, and a legacy Windows code page would
+        # fail to decode it.
         encoding="utf-8",
         errors="replace",
         timeout=1800,
@@ -218,9 +216,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog=PROG,
         allow_abbrev=False,
-        # The docstring is laid out as prose and a two-option usage block; the
-        # default formatter reflows both into run-on text, and would drop the
-        # module's own Usage lines behind argparse's generated ones.
+        # Keep the docstring's two-option usage block; the default formatter
+        # reflows it into run-on text behind argparse's generated usage.
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=__doc__,
         epilog="Exit status: 0 every declared test ran, 1 a declared test ran nowhere "
@@ -255,13 +252,10 @@ def main(argv=None):
         binaries = [Path(a) for a in args.binaries] or pick_test_binaries()
         collected = collected_names(binaries)
 
-    # Collected names are fully qualified; a declared name matches as the
-    # `.test.<name>` suffix (or the whole name, for anonymous tests the
-    # runner names by their enclosing decl). Embedded names are already
-    # suffixes; only a stdin capture (full listing lines) needs the split.
+    # A declared name matches a collected one as its `.test.<name>` suffix,
+    # or whole for anonymous tests (named by their enclosing decl). Embedded
+    # names are already suffixes; only stdin captures need the split.
     def suffixes(full: str) -> set[str]:
-        # `...test.<declared>` -> the declared string; anything else is
-        # itself (an anonymous test the runner names by its decl).
         return {full.split(".test.", 1)[-1]} if ".test." in full else {full}
 
     collected_declared = set()
@@ -269,8 +263,8 @@ def main(argv=None):
         collected_declared.update(suffixes(full))
     missing = sorted(set(declared) - collected_declared)
     # Undeclared extras are reported only for captures: the embedded set
-    # carries type-name fragments containing a collected name, which are
-    # not tests nobody declared, so they never fail the gate.
+    # holds type-name fragments containing collected names, not undeclared
+    # tests.
     extra = sorted(collected_declared - set(declared)) if args.no_run else []
     for name in missing:
         where = ", ".join(declared[name])

@@ -1,9 +1,8 @@
 //! RIB provider/interface registry tests.
 //!
-//! The contract under test is that a game replaying a recorded run sees the
-//! same interfaces and the same entries in the same order every time, so
-//! enumeration walks the provider's registration order rather than whatever
-//! order a hash map happens to store its keys in.
+//! Contract: a game replaying a recorded run sees the same interfaces and
+//! entries in the same order every time, so enumeration walks the provider's
+//! registration order, not a hash map's key order.
 
 const std = @import("std");
 const testing = std.testing;
@@ -83,10 +82,9 @@ test "RIB entry lookup is filtered by the registered type and reports its subtyp
 }
 
 test "RIB_enumerate_interface entry names stay readable after later registrations" {
-    // A name handed to a C caller is a raw pointer, and a caller is entitled to
-    // read it after the provider registers more entries. Storing names in a
-    // hash map fails this, because growing the map frees the key storage the
-    // pointer refers to.
+    // A name handed to a C caller is a raw pointer the caller may read after
+    // the provider registers more entries. Hash-map name storage fails this:
+    // growing the map frees the key storage the pointer refers to.
     const p = try openmiles.Provider.init(testing.allocator);
     defer p.deinit();
 
@@ -113,9 +111,8 @@ test "RIB_enumerate_interface entry names stay readable after later registration
 }
 
 test "a repeated entry name updates its token in place" {
-    // A provider whose entry array names the same entry twice resolves to the
-    // later token, and the name keeps its first slot so the enumeration order
-    // of the surrounding entries is unaffected.
+    // An entry named twice resolves to the later token and keeps its first
+    // slot, so the surrounding entries' enumeration order is unaffected.
     const iface = try openmiles.Interface.init(testing.allocator, "filter");
     defer iface.deinit();
 
@@ -166,12 +163,11 @@ test "RIB_enumerate_interface on an unknown interface reports exhaustion" {
 
 test "an entry type a module wrote outside the enum is read as a function entry" {
     // The entry array is the loaded module's memory: RIB_load_provider_library
-    // takes a game-named path and runs whatever RIB_Main is in it, so the
-    // entry_type word is a value this library never validated. Reading it
-    // through the enum and comparing it would be an operation on a value the
-    // type does not admit, and the stored entry would carry that value into
-    // every later type-filtered lookup and enumeration. The wire view re-types
-    // the field, so the value the registry holds is always one the enum has.
+    // runs whatever RIB_Main a game-named path holds, so entry_type is
+    // unvalidated. Reading it through the enum would operate on a value the
+    // type does not admit, and the stored entry would carry it into every
+    // later type-filtered lookup and enumeration. The wire view re-types the
+    // field, so the registry only ever holds a value the enum has.
     const Wire = extern struct {
         entry_type: u32,
         name: [*c]const u8,
@@ -190,8 +186,8 @@ test "an entry type a module wrote outside the enum is read as a function entry"
         _ = try p.registerInterface("ASI codec", @intCast(entries.len), @ptrCast(@constCast(&entries[0])));
 
         const iface = p.interfaces.items[0];
-        // The function-typed lookup the RIB entry points drive still finds the
-        // entry, and the type it stored is a value the enum admits.
+        // The RIB entry points' function-typed lookup still finds the entry,
+        // and its stored type is one the enum admits.
         try testing.expectEqual(@as(?usize, 0x10), iface.tokenForType("ASI stream open", .RIB_FUNCTION));
         try testing.expectEqual(@as(?usize, 0x20), iface.tokenForType("ASI stream rate", .RIB_ATTRIBUTE));
         for (iface.order.items) |e| {
@@ -201,9 +197,8 @@ test "an entry type a module wrote outside the enum is read as a function entry"
 }
 
 test "temp image name pattern matches only images this module writes" {
-    // The orphan sweep deletes by this pattern alone, so a name it accepts
-    // must be exactly "om_asi_" + 16 hex digits + ".dll" and nothing a game
-    // could own.
+    // The orphan sweep deletes by this pattern alone, so it must accept
+    // exactly "om_asi_" + 16 hex digits + ".dll", nothing a game could own.
     try testing.expect(rib.isTempImageName("om_asi_0123456789abcdef.dll"));
     try testing.expect(rib.isTempImageName("om_asi_0123456789ABCDEF.dll"));
     try testing.expect(!rib.isTempImageName("om_asi_0123456789abcde.dll"));

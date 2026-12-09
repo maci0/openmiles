@@ -1,8 +1,7 @@
-//! Filesystem compatibility shim. Wraps file/directory operations over std.Io
-//! with native Windows calls for the path handling std.Io does not cover, so
-//! the rest of the codebase has one portable surface (open a file, open a
-//! directory, create a file, and the read and write length a whole-file
-//! transfer asks for) regardless of target OS.
+//! Filesystem compatibility shim: file/directory operations over std.Io, plus
+//! native Windows calls for path handling std.Io lacks, giving the codebase one
+//! portable surface on every OS (open a file or directory, create a file, and
+//! the read and write length of a whole-file transfer).
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -35,19 +34,19 @@ const win = if (is_windows) struct {
 
     pub const invalid_handle_value: HANDLE = @ptrFromInt(std.math.maxInt(usize));
 
-    /// MAX_PATH, the bound on cFileName; a UTF-8 form of a name that long can
-    /// need up to three bytes per unit.
+    /// MAX_PATH, the bound on cFileName; its UTF-8 form can need up to three
+    /// bytes per unit.
     pub const MAX_PATH: usize = 260;
 
-    // The W entry point, so a component whose name carries characters outside
-    // the process ANSI code page is queried as written instead of mangled.
+    // W entry point: a component with characters outside the process ANSI
+    // code page is queried as written, not mangled.
     extern "kernel32" fn FindFirstFileW(lpFileName: [*:0]const u16, lpFindFileData: *WIN32_FIND_DATAW) callconv(.winapi) HANDLE;
     extern "kernel32" fn FindClose(hFindFile: HANDLE) callconv(.winapi) i32;
 } else struct {};
 
-/// The name as it is spelled on disk, component by component, or null when
-/// there is nothing to resolve it to: a non-Windows target, an empty or
-/// oversized name, a wildcard, or a component the directory walk cannot find.
+/// The name as spelled on disk, component by component, or null for a
+/// non-Windows target, an empty or oversized name, a wildcard, or a component
+/// the directory walk cannot find.
 pub fn maybeResolveCaseInsensitivePath(path: []const u8, out_buf: []u8) ?[]const u8 {
     if (!is_windows or path.len == 0 or path.len >= out_buf.len) return null;
     if (std.mem.indexOfAny(u8, path, "*?") != null) return null;
@@ -135,14 +134,14 @@ pub fn maybeResolveCaseInsensitivePath(path: []const u8, out_buf: []u8) ?[]const
     return out_buf[0..out_len];
 }
 
-/// Whether two paths a caller recorded name the same file on this host.
-/// Windows accepts both separators and folds case, so `Plugins\Mock.asi`,
-/// `plugins/mock.asi` and `C:\Games\mock.asi` vs `c:/games/MOCK.ASI` are one
-/// file there. The case resolver above only rewrites a path it can stat
-/// component by component: a path through a directory that does not resolve
-/// keeps the caller's spelling, and an exact compare then treats one module
-/// as two. Compare separator- and case-insensitively on Windows for that
-/// fallback; elsewhere a path is its bytes, so `A.asi` and `a.asi` differ.
+/// Whether two caller-recorded paths name the same file on this host. Windows
+/// accepts both separators and folds case, so `Plugins\Mock.asi` and
+/// `plugins/mock.asi`, or `C:\Games\mock.asi` and `c:/games/MOCK.ASI`, are one
+/// file there. The case resolver above rewrites only paths it can stat per
+/// component; one through an unresolvable directory keeps the caller's
+/// spelling, and an exact compare would treat one module as two. So Windows
+/// compares separator- and case-insensitively; elsewhere a path is its bytes
+/// (`A.asi` and `a.asi` differ).
 pub fn pathEql(a: []const u8, b: []const u8) bool {
     if (!is_windows) return std.mem.eql(u8, a, b);
     if (a.len != b.len) return false;
@@ -162,10 +161,10 @@ fn logResolvedPath(original: []const u8, resolved: []const u8) void {
     }
 }
 
-/// The name to retry `path` under after an open failed, or null when there is
-/// nothing to retry: the resolver found nothing (a non-Windows target, a
-/// wildcard, a name longer than the buffer), or it resolved to the name
-/// already tried. `buf` holds the result and must outlive the call.
+/// The name to retry `path` under after a failed open, or null when the
+/// resolver found nothing (non-Windows target, wildcard, name longer than the
+/// buffer) or resolved to the name already tried. `buf` holds the result and
+/// must outlive the call.
 fn retryPath(path: []const u8, buf: []u8) ?[]const u8 {
     const resolved = maybeResolveCaseInsensitivePath(path, buf) orelse return null;
     if (std.mem.eql(u8, resolved, path)) return null;
@@ -173,28 +172,27 @@ fn retryPath(path: []const u8, buf: []u8) ?[]const u8 {
     return resolved;
 }
 
-/// Fault injection at the library's file-I/O seam. The opens, creates, deletes,
-/// and whole-file reads and writes the engine performs go through this module's
-/// `openFile`, `openDir`, `createFile`, `createFileAbsolute`, `deleteFile`,
-/// `readLength`, and `writeAll`, so a schedule installed here is what a
-/// simulation replays to produce a failing open, a read that comes up short, or
-/// a delete that cannot land. Null in production: one load of a global per call.
+/// Fault injection at the library's file-I/O seam. The engine's opens,
+/// creates, deletes, and whole-file reads and writes go through `openFile`,
+/// `openDir`, `createFile`, `createFileAbsolute`, `deleteFile`, `readLength`,
+/// and `writeAll`, so a simulation replays a schedule installed here to
+/// produce a failing open, a short read, or a delete that cannot land. Null in
+/// production: one global load per call.
 pub const Fault = struct {
     /// Fails the open of `path` with the error returned. Null lets it pass.
     open: ?*const fn (path: []const u8) ?anyerror = null,
-    /// Bytes a whole-file read of `path` actually delivers, fewer than the
-    /// file holds. Models a write that never finished, which a real disk
-    /// cannot be made to do on demand. Null for no truncation.
+    /// Bytes a whole-file read of `path` delivers, fewer than the file holds.
+    /// Models an unfinished write, which a real disk cannot produce on demand.
+    /// Null for no truncation.
     truncate_read: ?*const fn (path: []const u8) ?usize = null,
-    /// Bytes a whole-file write of `path` actually stores, fewer than the
-    /// caller offered. The complement of `truncate_read`: a short write leaves
-    /// a file whose tail was never written, so a later read of it is short too.
-    /// Null writes the whole buffer.
+    /// Bytes a whole-file write of `path` stores, fewer than offered. The
+    /// complement of `truncate_read`: the unwritten tail makes a later read
+    /// short too. Null writes the whole buffer.
     truncate_write: ?*const fn (path: []const u8) ?usize = null,
-    /// Fails the removal of `path` with the error returned. Models the delete
-    /// that fails because the image is still mapped or the directory is not
-    /// writable, which otherwise only happens under a load the simulation
-    /// cannot reproduce. Null lets the removal pass.
+    /// Fails the removal of `path` with the error returned. Models a delete
+    /// failing because the image is still mapped or the directory is not
+    /// writable, otherwise only seen under load the simulation cannot
+    /// reproduce. Null lets the removal pass.
     remove: ?*const fn (path: []const u8) ?anyerror = null,
 };
 
@@ -218,9 +216,9 @@ pub fn writeLength(path: []const u8, len: usize) usize {
     return @min(want, len);
 }
 
-/// The error an installed `open` fault names for `path`, or null when the
-/// schedule lets the open proceed. One spelling for every verb that opens,
-/// so a schedule cannot fail one route to a file and pass another.
+/// The error an installed `open` fault names for `path`, or null to proceed.
+/// One spelling for every opening verb, so a schedule cannot fail one route
+/// to a file and pass another.
 fn checkOpenFault(path: []const u8) ?anyerror {
     const f = fault orelse return null;
     const hook = f.open orelse return null;
@@ -229,15 +227,15 @@ fn checkOpenFault(path: []const u8) ?anyerror {
 
 /// Write `bytes` to `file` in full, or to the length an installed schedule
 /// names for `path`. `file` must be positioned at the write offset. Returns
-/// the number of bytes stored, so the caller can tell a short write from a
-/// complete one exactly as it would from the real call.
+/// the bytes stored, so the caller tells a short write from a complete one as
+/// it would from the real call.
 pub fn writeAll(io: std.Io, file: std.Io.File, path: []const u8, bytes: []const u8) !usize {
     const len = writeLength(path, bytes.len);
     try file.writeStreamingAll(io, bytes[0..len]);
-    // Sync before reporting the bytes stored: `close` is void in Zig 0.17, so a
-    // failed flush at close would otherwise read as a successful write. The
-    // whole-file writers (AIL_file_write, WAV, temp ASI image) report through
-    // this return, so a sync failure here is the durability signal they need.
+    // Sync before reporting: `close` is void in Zig 0.17, so a failed flush at
+    // close would read as success. The whole-file writers (AIL_file_write, WAV,
+    // temp ASI image) report through this return; a sync failure is their
+    // durability signal.
     try file.sync(io);
     return len;
 }
@@ -255,11 +253,10 @@ pub fn openFile(io: std.Io, path: []const u8, options: std.Io.Dir.OpenFileOption
     };
 }
 
-/// Name both failures when a case-insensitive retry also fails. The retry's
-/// error is the one returned, so the first is otherwise gone: a path that
-/// failed AccessDenied and a resolved spelling the OS does not agree with are
-/// then reported as a plain absence, and the caller writes "File not found" for
-/// a file whose only problem was permission.
+/// Name both failures when a case-insensitive retry also fails. Only the
+/// retry's error is returned, so otherwise a path that failed AccessDenied and
+/// a resolved spelling the OS rejects read as plain absence, and the caller
+/// writes "File not found" for a file whose only problem was permission.
 fn reportRetryFailure(original: []const u8, first: anyerror, resolved: []const u8, retry: anyerror) void {
     log("fs_compat: '{s}' failed ({any}); the retry as '{s}' failed too ({any})\n", .{ original, first, resolved, retry });
 }
@@ -282,11 +279,11 @@ pub fn createFile(io: std.Io, path: []const u8, flags: std.Io.Dir.CreateFileOpti
     if (std.fs.path.isAbsolute(path)) {
         return std.Io.Dir.createFileAbsolute(io, path, flags);
     }
-    // The case-insensitive retry the opens above get, and for the same reason:
-    // MSS resolves names case-insensitively on Windows, so a game writing
-    // "C:\Juegos\x.wav" into a directory spelled "juegos" creates the file, and
-    // AIL_file_read of the same name has to find it. Without this, the read
-    // succeeds and the write of the identical name fails.
+    // Same case-insensitive retry as the opens: MSS resolves names
+    // case-insensitively on Windows, so a game writing "C:\Juegos\x.wav" into a
+    // directory spelled "juegos" creates the file, and AIL_file_read of that
+    // name must find it. Without this the read succeeds and the identical
+    // write fails.
     return std.Io.Dir.cwd().createFile(io, path, flags) catch |err| {
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved = retryPath(path, &resolved_buf) orelse return err;
@@ -297,31 +294,23 @@ pub fn createFile(io: std.Io, path: []const u8, flags: std.Io.Dir.CreateFileOpti
     };
 }
 
-/// Create `path` by absolute route only. AIL_open_ASI_provider tries the temp
-/// directory first and the process directory second, so it needs the absolute
-/// create on its own rather than through `createFile`, which dispatches on
-/// `isAbsolute` and would silently turn the first attempt into the second.
-/// It carries the same `open` fault, so a schedule that fails this path fails
-/// the attempt that would have created the file.
-/// Create or truncate `path` for a whole-file write, refusing a final
-/// component that is a symlink (or any non-regular file) instead of
-/// following it. The two whole-file write exports name their file from
-/// level/save strings, so a link planted at that name would redirect the
-/// truncating create onto its target with the game user's authority: the
-/// same confused-deputy write `isSafeWritePath` refuses for `..`, through
-/// the filesystem instead of the spelling. An existing regular file is
-/// truncated in place (the overwrite-the-save contract), and a missing
-/// name is created. The refusal error is `PathAlreadyExists`, which no
-/// caller here distinguishes from other create failures.
+/// Create or truncate `path` for a whole-file write, refusing (instead of
+/// following) a final component that is a symlink or any non-regular file.
+/// The two whole-file write exports name their file from level/save strings,
+/// so a planted link would redirect the truncating create onto its target with
+/// the game user's authority: the confused-deputy write `isSafeWritePath`
+/// refuses for `..`, via the filesystem instead of the spelling. An existing
+/// regular file is truncated (the overwrite-the-save contract); a missing name
+/// is created. Refusal is `PathAlreadyExists`, which no caller here
+/// distinguishes from other create failures.
 ///
-/// Atomicity: the exclusive create refuses a link or regular file alike,
-/// so a regular-file overwrite goes exclusive-create-temp, check the
-/// target is regular without following it, then rename over it. The
-/// rename replaces the link itself rather than its target, so even a
-/// link swapped in after the check cannot redirect the bytes; it is
-/// replaced, which is the directory-write authority the caller already
-/// has over that name. On Windows the rename also replaces the link, and
-/// the no-follow stat reports a reparse point as `sym_link` there too.
+/// Atomicity: the exclusive create refuses a link and a regular file alike, so
+/// an overwrite exclusive-creates a temp, checks the target is regular without
+/// following it, then renames over it. The rename replaces the link itself,
+/// not its target, so a link swapped in after the check cannot redirect the
+/// bytes; replacing it needs only the directory-write authority the caller
+/// already has. On Windows the rename also replaces the link, and the
+/// no-follow stat reports a reparse point as `sym_link`.
 pub fn createFileTruncating(io: std.Io, path: []const u8) !std.Io.File {
     if (fault) |f| if (f.open) |hook| if (hook(path)) |err| return err;
     return createFile(io, path, .{ .exclusive = true }) catch |first_err| createRegularOverwrite(io, path, first_err);
@@ -329,34 +318,26 @@ pub fn createFileTruncating(io: std.Io, path: []const u8) !std.Io.File {
 
 /// The overwrite half of `createFileTruncating`: `path` exists, so only a
 /// no-follow stat showing a regular file may be replaced, by renaming an
-/// empty exclusive-created neighbour over it. The rename replaces the
-/// name itself, never a link target. Any other create failure (a missing
-/// directory, a permission refusal) is returned unchanged rather than
-/// masked as an existing file.
+/// empty exclusive-created neighbour over it (replacing the name, never a
+/// link target). Any other create failure (missing directory, permission
+/// refusal) is returned unchanged, not masked as an existing file.
 fn createRegularOverwrite(io: std.Io, path: []const u8, first_err: anyerror) !std.Io.File {
     if (first_err != error.PathAlreadyExists) return first_err;
-    // The name exists (or the create failed for another reason): only a
-    // no-follow stat showing a regular file may be overwritten, by rename.
-    // A symlink, directory, or missing name never reaches that rename.
+    // A symlink, directory, or missing name never reaches the rename.
     const st = std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false }) catch |e| return e;
     if (st.kind != .file and st.kind != .unknown) return error.PathAlreadyExists;
     var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
     const tmp = std.fmt.bufPrint(&tmp_buf, "{s}.omtmp{d}", .{ path, @intFromPtr(&tmp_buf) }) catch return error.NameTooLong;
-    // The neighbour must still exist when it is renamed: deleting it
-    // first (to close the handle) leaves the rename source missing on
-    // POSIX, so every regular-file overwrite failed instead of
-    // replacing. Close, rename the empty neighbour over path, then
-    // open the replaced file truncating.
+    // Close, rename the empty neighbour over path, then open it truncating.
+    // The neighbour must exist at rename: deleting it first (to close the
+    // handle) made every regular-file overwrite fail at rename (ENOENT on
+    // POSIX) after the create had reported PathAlreadyExists.
     const tmpf = createFile(io, tmp, .{ .exclusive = true }) catch |e| return e;
     tmpf.close(io);
-    // The temp neighbour must survive until the rename: deleting it first
-    // made every overwrite of an existing regular file fail at rename
-    // (ENOENT) after the create had already reported PathAlreadyExists.
-    // Clean it up only on the error paths after its creation; a successful
-    // rename moves it onto `path`, so the flag disarms the cleanup.
-    // Rename the empty neighbour over `path` (replacing the name itself,
-    // never following it): the exclusive create above proved the name is
-    // a regular file or absent, so no link target can be redirected onto.
+    // Delete the neighbour only on error paths after its creation; a
+    // successful rename moves it onto `path` and the flag disarms cleanup.
+    // The rename replaces the name itself, never following it, so no link
+    // target can be redirected onto.
     var renamed = false;
     errdefer if (!renamed) {
         std.Io.Dir.cwd().deleteFile(io, tmp) catch |del_err| {
@@ -368,12 +349,17 @@ fn createRegularOverwrite(io: std.Io, path: []const u8, first_err: anyerror) !st
     return createFile(io, path, .{});
 }
 
+/// Create `path` by absolute route only. AIL_open_ASI_provider tries the temp
+/// directory, then the process directory, so it cannot use `createFile`,
+/// whose `isAbsolute` dispatch would silently turn the first attempt into the
+/// second. Carries the same `open` fault, so a schedule failing this path
+/// fails the attempt that would have created the file.
 pub fn createFileAbsolute(io: std.Io, path: []const u8, flags: std.Io.Dir.CreateFileOptions) !std.Io.File {
     if (fault) |f| if (f.open) |hook| if (hook(path)) |err| return err;
     // Same case-insensitive retry as createFile: an exclusive create against a
     // differently-cased spelling of an existing file still reports
-    // PathAlreadyExists, so the retry cannot manufacture a name that the
-    // caller did not ask for.
+    // PathAlreadyExists, so the retry cannot invent a name the caller did not
+    // ask for.
     return std.Io.Dir.createFileAbsolute(io, path, flags) catch |err| {
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved = retryPath(path, &resolved_buf) orelse return err;
@@ -384,15 +370,14 @@ pub fn createFileAbsolute(io: std.Io, path: []const u8, flags: std.Io.Dir.Create
     };
 }
 
-/// Delete `path`, by absolute route when it is absolute and process-directory
-/// route when it is not, so a temp image written under either root is found. A
-/// schedule that fails the removal fails both forms, which is what a real
-/// locked image does: the file stays on disk and the caller reports it. Less
-/// the fault, a miss retries under the on-disk spelling like every other verb
-/// here: the engine resolves names case-insensitively on Windows, so a game
-/// deleting the spelling it wrote ("C:\\Juegos\\x.wav") must find the file a
-/// create under that same name made, which the retry in `createFile` above
-/// already guarantees the write side of.
+/// Delete `path` by absolute route if absolute, else by process-directory
+/// route, so a temp image written under either root is found. A failing
+/// schedule fails both forms, as a real locked image does: the file stays and
+/// the caller reports it. Absent a fault, a miss retries under the on-disk
+/// spelling like every verb here: names resolve case-insensitively on Windows,
+/// so deleting the spelling a game wrote ("C:\\Juegos\\x.wav") must find the
+/// file a create under that name made (the write side `createFile`'s retry
+/// guarantees).
 pub fn deleteFile(io: std.Io, path: []const u8) !void {
     if (fault) |f| if (f.remove) |hook| if (hook(path)) |err| return err;
     const absolute = std.fs.path.isAbsolute(path);
@@ -431,10 +416,9 @@ test "writeAll stores the bytes and syncs before reporting" {
 }
 
 test "writeAll reports the truncated length a fault schedule names" {
-    // A short write must surface as a short return, not as success: both
-    // whole-file writers (AIL_file_write, WAV) compare the return against
-    // the offered length and refuse a prefix. Reporting `bytes.len` here
-    // would let a truncated file read as complete.
+    // A short write must return short, not succeed: both whole-file writers
+    // (AIL_file_write, WAV) compare the return to the offered length and
+    // refuse a prefix; reporting `bytes.len` would pass a truncated file.
     const Hooks = struct {
         fn short(p: []const u8) ?usize {
             return if (std.mem.endsWith(u8, p, "short.bin")) @as(?usize, 2) else null;
@@ -483,8 +467,8 @@ test "readLength and writeLength clamp to len and honor per-path hooks" {
     // Shorter than the hook's answer: length wins, never grows past the buffer.
     try testing.expectEqual(@as(usize, 2), readLength("clip/short.wav", 2));
 
-    // Hook overshoots: clamped to len, so a schedule cannot promise more
-    // bytes than the caller asked for (which would over-read).
+    // Hook overshoots: clamped to len, so a schedule cannot promise more bytes
+    // than asked for (an over-read).
     fault = &.{ .truncate_read = Hooks.over, .truncate_write = Hooks.over };
     try testing.expectEqual(@as(usize, 10), readLength("any", 10));
     try testing.expectEqual(@as(usize, 10), writeLength("any", 10));
@@ -513,11 +497,10 @@ test "pathEql folds separator and case on Windows only" {
 }
 
 test "createFileTruncating refuses a pre-planted symlink and leaves its target intact" {
-    // The whole-file write exports create/truncate a name built from level
-    // or save strings. A symlink planted at that name (by whatever wrote the
-    // level) must not redirect the truncating create onto its target: that
-    // is the same confused-deputy write the '..' refusal guards, through
-    // the filesystem instead of the spelling. A plain new file still works.
+    // The whole-file write exports create/truncate a name built from level or
+    // save strings. A symlink planted there (by whatever wrote the level) must
+    // not redirect the truncating create onto its target (the '..' refusal's
+    // confused-deputy write, via the filesystem). A plain new file still works.
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();

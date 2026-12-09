@@ -1,10 +1,10 @@
 //! API coverage smoke test.
 //!
-//! Invokes the exported C-ABI functions of the api modules imported below at
-//! least once, so they are verified to link, be reachable, and survive a
-//! benign/null call without crashing. Deep behavior + adversarial input is
-//! covered by fuzz_test.zig and main_test.zig; scripts/check_exports.py and
-//! main_test.zig carry the rest of the export table.
+//! Calls each exported C-ABI function of the api modules imported below at
+//! least once, verifying it links, is reachable, and survives a benign/null
+//! call. Deep behavior and adversarial input are in fuzz_test.zig and
+//! main_test.zig; scripts/check_exports.py and main_test.zig cover the rest of
+//! the export table.
 //!
 //! Convention: nullable handles are passed null (exercises the guard path);
 //! non-optional pointer params get a scratch buffer or a real handle where the
@@ -34,15 +34,14 @@ fn dummyTimerCb(_: u32) callconv(.winapi) void {}
 extern fn AIL_debug_printf(fmt: [*:0]const u8, ...) callconv(.c) void;
 extern fn AIL_sprintf(buf: [*:0]u8, fmt: [*:0]const u8, ...) callconv(.c) [*:0]u8;
 
-// Crash-verification smoke test: use a plain allocator (no leak abort). Leak
-// checking of the parsing paths is done in fuzz_test.zig with testing.allocator.
+// Crash-verification smoke test: plain allocator (no leak abort). fuzz_test.zig
+// leak-checks the parsing paths with testing.allocator.
 const alloc = std.heap.page_allocator;
 
-// Module-level scratch shared by the whole file: one buffer, one set of
-// out-params, one enumeration cursor. Tests below run in declaration order, so
-// this is deterministic, not racy, but a cursor left over from an earlier test
-// makes a test's first enumerate call start mid-list. resetEnumerators() gives
-// every test the same starting enumeration state.
+// File-wide scratch: one buffer, one set of out-params, one enumeration
+// cursor. Tests run in declaration order, so this is deterministic, but a
+// cursor left by an earlier test starts the next enumerate call mid-list;
+// resetEnumerators() gives every test the same starting state.
 var scratch: [512]u8 align(64) = @splat(0);
 var u32o: u32 = 0;
 var i32o: i32 = 0;
@@ -69,9 +68,8 @@ fn freeLock(p: ?*anyopaque) void {
 test "coverage: digital.zig exports" {
     resetEnumerators();
     // Lifecycle / globals. Each startup bumps the process use count by one
-    // (main_test pins the incrementing contract); the count's leak is this
-    // test's to balance with one shutdown at the end, which the lifecycle
-    // test below also relies on.
+    // (pinned in main_test); this test balances it with one shutdown at the
+    // end, which the lifecycle test below relies on.
     const uses_before = dg.startupUseCount();
     try testing.expectEqual(uses_before + 1, dg.AIL_startup());
     // last_error is a stable buffer pointer: the same address every call,
@@ -82,9 +80,9 @@ test "coverage: digital.zig exports" {
     dg.AIL_set_error(null); // null clears, per the SDK
     try testing.expectEqualStrings("", std.mem.span(dg.AIL_last_error()));
     _ = dg.AIL_get_preference(0);
-    // The preference table is a process global that outlives this test, and
-    // main_test asserts shipped defaults against it, so put back what was
-    // there before writing a value the exporter would not be called with.
+    // The preference table is a process global that outlives this test and
+    // main_test asserts shipped defaults against it, so restore the prior
+    // value after writing one the exporter would not be called with.
     const old_pref = dg.AIL_set_preference(0, 0);
     defer _ = dg.AIL_set_preference(0, old_pref);
     // Monotonic counters never go backwards across consecutive reads.
@@ -103,13 +101,13 @@ test "coverage: digital.zig exports" {
     dg.AIL_serve();
     // Redist directory round-trips through the returned stored pointer.
     try testing.expectEqualStrings("x", std.mem.span(dg.AIL_set_redist_directory("x")));
-    // Reset: this global outlives the test binary's other files, and main_test
-    // asserts a cleared directory reads back empty ("getRedistDirectory is
-    // empty when none is set").
+    // Reset: this global is shared with the test binary's other files, and
+    // main_test asserts a cleared directory reads back empty
+    // ("getRedistDirectory is empty when none is set").
     openmiles.setRedistDirectory("");
 
-    // A real device-less driver + initialized sample + filter for the params
-    // that get dereferenced.
+    // A real device-less driver, initialized sample and filter for
+    // dereferenced params.
     const drv = try openmiles.DigitalDriver.init(alloc, 44100, 16, 2);
     defer drv.deinit();
     const pcm: [64]u8 align(2) = @splat(0);
@@ -122,9 +120,9 @@ test "coverage: digital.zig exports" {
     try s.loadFromMemory(wav, false);
     const myprov = try openmiles.Provider.init(alloc);
     defer myprov.deinit();
-    // Filter.init appends to the driver and builds a miniaudio node, so a null
-    // here is a real failure; skipping the filter block silently would drop
-    // every filter export from this file's coverage.
+    // Filter.init appends to the driver and builds a miniaudio node, so null
+    // is a real failure; silently skipping the filter block would drop every
+    // filter export from this file's coverage.
     const filt = flt.AIL_open_filter(myprov, drv) orelse return error.NoFilter;
 
     // Driver-level.
@@ -185,12 +183,11 @@ test "coverage: digital.zig exports" {
     dg.AIL_set_sample_loop_count(s, 1);
     dg.AIL_set_sample_position(s, 0);
     dg.AIL_set_sample_ms_position(s, 0);
-    // Every getter must read back exactly what its setter stored: a getter
-    // wired to a neighbouring field (volume for pan, rate for length) or a
-    // setter that drops its value passed the old discard version. Volume
-    // 64/pan 100 are distinct so a swap shows up. Position 0 is the seek
-    // target just set; status is SMP_DONE (2) for a loaded, never-started
-    // sample (pinned in main_test).
+    // Every getter must read back exactly what its setter stored, catching a
+    // getter wired to a neighbouring field (volume for pan, rate for length)
+    // or a setter that drops its value. Volume 64/pan 100 differ so a swap
+    // shows. Position 0 is the seek target just set; status is SMP_DONE (2)
+    // for a loaded, never-started sample (pinned in main_test).
     try testing.expectEqual(@as(i32, 64), dg.AIL_sample_volume(s));
     try testing.expectEqual(@as(i32, 100), dg.AIL_sample_pan(s));
     try testing.expectEqual(@as(i32, 22050), dg.AIL_sample_playback_rate(s));
@@ -204,9 +201,9 @@ test "coverage: digital.zig exports" {
     try testing.expectEqual(@as(i32, -1), dg.AIL_sample_loop_count(null));
     try testing.expectEqual(@as(u32, 0), dg.AIL_sample_position(null));
     try testing.expectEqual(@as(u32, 0), dg.AIL_sample_user_data(null, 0));
-    // F32 volume/pan form: 0.5/0.25 land on the i32 getters as 64/32
-    // (nearest-step rounding of 0.5*127 / 0.25*127), proving the float setter reaches
-    // the same stored fields instead of a side table.
+    // F32 volume/pan: 0.5/0.25 read back on the i32 getters as 64/32
+    // (nearest-step rounding of 0.5*127 / 0.25*127), proving the float setter
+    // reaches the same stored fields, not a side table.
     dg.AIL_set_sample_volume_pan(s, 0.5, 0.0);
     try testing.expectEqual(@as(i32, 64), dg.AIL_sample_volume(s));
     dg.AIL_set_sample_volume_pan(s, 0.0, 0.25);
@@ -219,9 +216,9 @@ test "coverage: digital.zig exports" {
     dg.AIL_set_sample_reverb(s, 1, 0.5, 0.1);
     dg.AIL_set_sample_loop_block(s, 0, -1);
     dg.AIL_set_sample_adpcm_block_size(s, 512);
-    // This sample was started/stopped/ended above (not at end of stream and
-    // not done), so no buffer slot is ready: -1. Info still reports the
-    // loaded length without starving.
+    // This sample was started/stopped/ended above (not at end of stream, not
+    // done), so no buffer slot is ready: -1. Info still reports the loaded
+    // length without starving.
     try testing.expectEqual(@as(i32, -1), dg.AIL_sample_buffer_ready(s));
     try testing.expectEqual(@as(i32, 0), dg.AIL_sample_buffer_ready(null));
     try testing.expectEqual(@as(i32, 0), dg.AIL_sample_buffer_info(s, 0, &u32o, &u32o, &i32o, &i32o));
@@ -242,8 +239,8 @@ test "coverage: digital.zig exports" {
     dg.AIL_stop_sample(s);
     dg.AIL_end_sample(s);
     dg.AIL_set_sample_address(s, sc(), 0);
-    // Both take the complete WAV image built above, so a 0 here means the load
-    // failed and the calls that follow would run against an empty sample.
+    // Both take the complete WAV image built above, so 0 means the load failed
+    // and the following calls would run against an empty sample.
     try testing.expectEqual(@as(i32, 1), dg.AIL_set_sample_file(s, @ptrCast(wav.ptr), -1));
     try testing.expectEqual(@as(i32, 1), dg.AIL_set_named_sample_file(s, "wav", @ptrCast(wav.ptr), @intCast(wav.len), 0));
     // Null sample refuses a buffer load with the SDK's -1.
@@ -257,9 +254,9 @@ test "coverage: digital.zig exports" {
     flt.AIL_set_filter_attribute(filt, "Cutoff", sc());
     flt.AIL_set_filter_preference(filt, "Cutoff", sc());
     // Enumeration contract (filter_attr_names = Cutoff, Order): each step
-    // returns 1 with the next name, and the terminal call returns 0,
-    // clears the cursor, and blanks the name. Discarding the returns let
-    // an always-1 walk (infinite loop for a following caller) pass.
+    // returns 1 with the next name; the terminal call returns 0, clears the
+    // cursor, and blanks the name. Asserting the returns catches an always-1
+    // walk (an infinite loop for a following caller).
     try testing.expectEqual(@as(i32, 1), flt.AIL_enumerate_filter_attributes(filt, &next, &namep));
     try testing.expectEqualStrings("Cutoff", std.mem.span(namep));
     try testing.expectEqual(@as(i32, 1), flt.AIL_enumerate_filter_attributes(filt, &next, &namep));
@@ -273,8 +270,8 @@ test "coverage: digital.zig exports" {
     flt.AIL_set_sample_filter(s, filt, 0);
     flt.AIL_close_filter(filt);
     // Filter enumeration yields the startup provider exactly once, then
-    // exhausts with a cleared cursor. resetEnumerators ran startup above,
-    // so the first call must report it; the second must report 0.
+    // exhausts with a cleared cursor (resetEnumerators ran startup above, so
+    // the first call reports it, the second 0).
     next = null;
     try testing.expectEqual(@as(i32, 1), flt.AIL_enumerate_filters(&next, &prov, &namep));
     try testing.expectEqual(openmiles.startupProvider(), prov);
@@ -288,17 +285,17 @@ test "coverage: digital.zig exports" {
     _ = mem.AIL_mem_use_malloc(null);
     _ = mem.AIL_mem_use_free(null);
     mem.AIL_set_mem_callbacks(null, null);
-    // Dropping this handle on the floor leaked a driver-owned Sample per run;
-    // assert the allocation happened and hand it back.
+    // Dropping this handle leaks a driver-owned Sample per run; assert the
+    // allocation and hand it back.
     const fs = dg.AIL_allocate_file_sample(drv, @ptrCast(wav.ptr), 0) orelse return error.NoFileSample;
     try testing.expect(fs.is_initialized);
     fs.deinit();
 
     // WAV info / encoders.
     var info: openmiles.AILSOUNDINFO = undefined;
-    // The image above was written by buildWavFromPcm, so every field the
-    // header carries is known: an unparsed header reads as zeroes and would
-    // pass a bare "did not crash" check.
+    // buildWavFromPcm wrote the image above, so every header field is known:
+    // an unparsed header reads as zeroes and would pass a bare "did not
+    // crash" check.
     try testing.expectEqual(@as(i32, 1), dg.AIL_WAV_info(@ptrCast(wav.ptr), &info));
     try testing.expectEqual(@as(u32, 8000), info.rate);
     try testing.expectEqual(@as(i32, 16), info.bits);
@@ -310,8 +307,8 @@ test "coverage: digital.zig exports" {
     if (dg.AIL_decompress_ADPCM(&info, &outp, &u32o) != 0) mem.AIL_mem_free_lock(outp);
 
     // Wave synth: creation on a live driver must succeed (only allocation
-    // failure refuses), and creating then destroying must balance the live
-    // MIDI-driver count. A null here silently dropped both exports.
+    // failure refuses), and create+destroy must balance the live MIDI-driver
+    // count. Tolerating null would silently drop both exports.
     {
         const before_synth = openmiles.liveMidiDriverCount();
         const synth = md.AIL_create_wave_synthesizer(drv, null, null, 0) orelse return error.NoSynth;
@@ -330,16 +327,16 @@ test "coverage: 3d.zig exports" {
     const drv = try openmiles.DigitalDriver.init(alloc, 44100, 16, 2);
     defer drv.deinit();
     const dp: *anyopaque = @ptrCast(drv); // our 3D provider handle IS the driver
-    // A real WAV image for the size-less set_3D_sample_file (it reads up to the
-    // streaming sentinel from the pointer, so a tiny scratch would overread).
+    // A real WAV image for the size-less set_3D_sample_file, which reads up
+    // to the streaming sentinel, so a tiny scratch would overread.
     const pcm3: [64]u8 align(2) = @splat(0);
     const wav3 = try openmiles.buildWavFromPcm(alloc, &pcm3, 1, 8000, 16);
     defer alloc.free(wav3);
 
     // Enumeration yields the startup provider first when startup() has run
-    // (the full suite leaves it up; a filtered run of this test alone has
-    // not started it) and reports exhaustion with 0 + a cleared cursor and
-    // handle either way. Discarding the result let an always-1 walk pass.
+    // (the full suite leaves it up; a filtered run of this test alone does
+    // not) and either way exhausts with 0 and a cleared cursor and handle,
+    // catching an always-1 walk.
     next = null;
     const enum1 = td.AIL_enumerate_3D_providers(&next, &prov, &namep);
     if (openmiles.startupProvider() != null) {
@@ -378,7 +375,7 @@ test "coverage: 3d.zig exports" {
     td.AIL_set_3D_speaker_type(drv, 2);
     try testing.expectEqual(@as(i32, 2), td.AIL_3D_speaker_type(drv));
     // A null driver reports 0.0 for the float factors (SDK mssds3d.cpp), not
-    // the 1.0 default, so the value must be read back as 0.0.
+    // the 1.0 default.
     try testing.expectEqual(@as(f32, 0.0), td.AIL_3D_distance_factor(null));
     try testing.expectEqual(@as(f32, 0.0), td.AIL_3D_doppler_factor(null));
     try testing.expectEqual(@as(f32, 0.0), td.AIL_3D_rolloff_factor(null));
@@ -404,8 +401,7 @@ test "coverage: 3d.zig exports" {
     _ = td.AIL_set_3D_provider_preference(dp, "x", sc());
     // The enumeration must yield every name provider_attribute answers,
     // including the read-only pair above: a walk that sizes its UI from this
-    // list never discovers them, so they were settable only by readers who
-    // already knew the literal.
+    // list otherwise never discovers them.
     next = null;
     var saw_max_samples = false;
     var saw_eax_env = false;
@@ -421,13 +417,13 @@ test "coverage: 3d.zig exports" {
     // Sample3D object (real handle `s3`).
     const s3 = td.AIL_allocate_3D_sample_handle(drv) orelse return error.No3D;
     defer td.AIL_release_3D_sample_handle(s3);
-    // wav3 is a well-formed mono 16-bit 8000 Hz file with 64 PCM bytes: a 0
-    // here means the load failed and every getter below would read an empty
-    // sample. Length must then be the PCM byte count and rate the file's.
+    // wav3 is a well-formed mono 16-bit 8000 Hz file with 64 PCM bytes: 0
+    // means the load failed and every getter below would read an empty
+    // sample. Length must be the PCM byte count and rate the file's.
     try testing.expectEqual(@as(i32, 1), td.AIL_set_3D_sample_file(s3, @ptrCast(wav3.ptr)));
     try testing.expectEqual(@as(u32, pcm3.len), td.AIL_3D_sample_length(s3));
-    // Distinct, non-zero spatial values (the old zeros round-tripped through
-    // a no-op setter too). Velocity setter scales by its factor argument.
+    // Distinct, non-zero spatial values (zeros round-trip through a no-op
+    // setter too). The velocity setter scales by its factor argument.
     td.AIL_set_3D_position(s3, 1, 2, 3);
     td.AIL_set_3D_velocity(s3, 0.5, 1, -1, 2);
     td.AIL_set_3D_orientation(s3, 0, 0, 1, 0, 1, 0);
@@ -494,10 +490,10 @@ test "coverage: 3d.zig exports" {
     try testing.expectEqual(@as(u32, 0), td.AIL_3D_user_data(null, 0));
     td.AIL_set_3D_sample_loop_block(s3, 0, -1);
     td.AIL_set_3D_sample_cone(s3, 0, 360, 64);
-    // The cone is stored in radians and handed back in degrees, so the round
-    // trip exercises the conversion on both sides. Distinct angles catch a
-    // getter that swapped the two; the volume out-param is 0..127 while the
-    // field holds 0..1, so it catches a missing rescale.
+    // The cone is stored in radians and returned in degrees, so the round
+    // trip exercises both conversions. Distinct angles catch a getter that
+    // swaps them; the volume out-param is 0..127 while the field holds 0..1,
+    // catching a missing rescale.
     td.AIL_set_3D_sample_cone(s3, 30, 90, 64);
     var cone_inner: f32 = 0;
     var cone_outer: f32 = 0;
@@ -534,8 +530,8 @@ test "coverage: 3d.zig exports" {
     // The enumeration must yield the whole declared attribute surface in
     // order, then exhaust with a cleared cursor: a walk that sizes its UI
     // from this list never discovers a name the table dropped, and an
-    // always-1 walk loops forever for a following caller. The first step
-    // alone (the old check) passed with a one-name or non-terminating table.
+    // always-1 walk loops forever for a following caller. Checking only the
+    // first step passes a one-name or non-terminating table.
     next = null;
     for (openmiles.sample_3d_attr_names) |want| {
         try testing.expectEqual(@as(i32, 1), td.AIL_enumerate_3D_sample_attributes(s3, &next, &namep));
@@ -544,8 +540,8 @@ test "coverage: 3d.zig exports" {
     try testing.expectEqual(@as(i32, 0), td.AIL_enumerate_3D_sample_attributes(s3, &next, &namep));
     try testing.expectEqual(@as(?*anyopaque, null), next);
     // A valid PCM AILSOUNDINFO loads (1); a zero-length one refuses (0)
-    // without disturbing the loaded sample. Discarding both let a setter
-    // that always returned 0 -- or always loaded silence -- pass.
+    // without disturbing the loaded sample, catching a setter that always
+    // returns 0 or always loads silence.
     var sinfo: openmiles.AILSOUNDINFO = .{ .format = 0, .data_ptr = sc(), .data_len = 16, .rate = 8000, .bits = 16, .channels = 1, .samples = 0, .block_size = 0, .initial_ptr = null };
     try testing.expectEqual(@as(i32, 1), td.AIL_set_3D_sample_info(s3, &sinfo));
     try testing.expectEqual(@as(u32, 16), td.AIL_3D_sample_length(s3));
@@ -561,8 +557,8 @@ test "coverage: stream.zig exports" {
     // Null filename + null stream_mem is refused, not a silent empty stream.
     try testing.expectEqual(@as(?*openmiles.Sample, null), st.AIL_open_stream(drv, null, 0));
     try testing.expectEqual(@as(?*openmiles.Sample, null), st.AIL_open_stream(null, null, 0));
-    // A missing backing file must also refuse rather than hand back an
-    // uninitialized handle callers then start/pause/read position from.
+    // A missing backing file must also refuse, not return an uninitialized
+    // handle callers then start/pause/read position from.
     try testing.expectEqual(@as(?*openmiles.Sample, null), st.AIL_open_stream(drv, "/nonexistent_om_stream.wav", 0));
     const n: ?*openmiles.Sample = null;
     st.AIL_close_stream(n);
@@ -571,8 +567,8 @@ test "coverage: stream.zig exports" {
     st.AIL_set_stream_volume(n, 64);
     st.AIL_set_stream_loop_count(n, 1);
     // Null-handle getters have documented SDK sentinels (-1 status/loop/
-    // position/service, 0 scalars, null callbacks/processors); discarding
-    // them passed a guard that returned 0 for status or crashed on write.
+    // position/service, 0 scalars, null callbacks/processors); asserting them
+    // catches a guard that returns 0 for status or crashes on write.
     try testing.expectEqual(@as(?*anyopaque, null), st.AIL_register_stream_callback(n, null));
     st.AIL_auto_service_stream(n, 1);
     st.AIL_set_stream_playback_rate(n, 22050);
@@ -604,8 +600,8 @@ test "coverage: stream.zig exports" {
     st.AIL_filter_stream_attribute(n, "Cutoff", sc());
     st.AIL_set_filter_stream_preference(n, "Cutoff", sc());
     // Positive path: a real handle's setters must read back through the
-    // getters (volume/pan/loop/user-data/reverb are stored fields; a setter
-    // wired to the wrong field or a no-op passed the null-only version).
+    // getters (volume/pan/loop/user-data/reverb are stored fields), catching
+    // a setter wired to the wrong field or a no-op.
     const real = try openmiles.Sample.init(drv);
     defer real.deinit();
     st.AIL_set_stream_volume(real, 64);
@@ -633,10 +629,9 @@ test "coverage: stream.zig exports" {
 
 test "coverage: quick.zig exports" {
     const n: ?*openmiles.Sample = null;
-    // Every one of these is a null handle, so each must answer with the value
-    // its SDK signature promises instead of writing through the handle; a
-    // dropped guard here would read through null and take the test binary down
-    // rather than fail an assertion, so the return values are what is checked.
+    // Each is a null handle, so each must return its SDK-promised value
+    // instead of writing through the handle; a dropped guard reads through
+    // null and crashes the test binary. The return values are checked.
     try testing.expectEqual(@as(?*openmiles.Sample, null), qk.AIL_quick_copy(n));
     qk.AIL_quick_unload(n);
     try testing.expectEqual(@as(i32, 0), qk.AIL_quick_play(n, 1));
@@ -659,22 +654,22 @@ test "coverage: quick.zig exports" {
     try testing.expectEqual(@as(?*openmiles.Sample, null), qs);
     // All-null out-params are a no-op rather than a write through null.
     qk.AIL_quick_handles(null, null, null);
-    // load_mem with a too-short/garbage buffer (no driver open) -> null, and
-    // the same buffer with a stated length is rejected on its content rather
-    // than accepted as silence.
+    // load_mem with a too-short/garbage buffer (no driver open) -> null; the
+    // same buffer with a stated length is rejected on content, not accepted
+    // as silence.
     try testing.expectEqual(@as(?*openmiles.Sample, null), qk.AIL_quick_load_mem(sc(), 0));
     try testing.expectEqual(@as(?*openmiles.Sample, null), qk.AIL_quick_load_mem(sc(), 16));
 }
 
 test "coverage: redbook.zig exports" {
-    // Redbook.init only fails on allocation failure, so a null here means the
-    // allocator is broken; a bare `return` would report a green run with every
-    // redbook export below untested.
+    // Redbook.init fails only on allocation failure, so null means a broken
+    // allocator; a bare `return` would report green with every redbook export
+    // below untested.
     const h = rb.AIL_redbook_open(0) orelse return error.NoRedbook;
     defer rb.AIL_redbook_close(h);
     // State machine, asserted at each transition (REDBOOK_* codes from
-    // mss.h: STOPPED=0, PLAYING=1, PAUSED=2). The discarded version passed
-    // a pause that never paused and a resume that never resumed.
+    // mss.h: STOPPED=0, PLAYING=1, PAUSED=2), catching a pause that never
+    // pauses and a resume that never resumes.
     try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_status(h));
     try testing.expectEqual(@as(u32, 1), rb.AIL_redbook_play(h, 1, 2));
     try testing.expectEqual(@as(u32, 1), rb.AIL_redbook_status(h));
@@ -693,8 +688,8 @@ test "coverage: redbook.zig exports" {
     try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_status(h));
     rb.AIL_redbook_retract(h);
     try testing.expectEqualStrings("", std.mem.span(rb.AIL_redbook_id(h)));
-    // Position counts from the play offset (1 ms here, plus elapsed ms the
-    // clock may add between calls, so a range not an exact value).
+    // Position counts from the play offset (1 ms here, plus any elapsed ms
+    // between calls, so a range, not an exact value).
     try testing.expectEqual(@as(u32, 1), rb.AIL_redbook_play(h, 1, 2));
     const pos = rb.AIL_redbook_position(h);
     try testing.expect(pos >= 1 and pos <= 2);
@@ -707,8 +702,8 @@ test "coverage: redbook.zig exports" {
     try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_position(null));
     try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_track(null));
     try testing.expectEqual(@as(i32, 0), rb.AIL_redbook_volume(null));
-    // Track info has no drive to read, so both out-params must be zeroed
-    // rather than left holding whatever the caller had in them.
+    // Track info has no drive to read, so both out-params must be zeroed,
+    // not left holding the caller's values.
     u32o = 0xDEAD_BEEF;
     rb.AIL_redbook_track_info(h, 1, &u32o, &u32o);
     try testing.expectEqual(@as(u32, 0), u32o);
@@ -719,15 +714,15 @@ test "coverage: redbook.zig exports" {
     try testing.expectEqual(@as(i32, 1), rb.AIL_redbook_set_volume(h, 200));
     try testing.expectEqual(@as(i32, 127), rb.AIL_redbook_volume(h));
     // A fresh emulated drive has no disc: no tracks, stopped, position 0.
-    // Same fail-loud rule as `h` above: a conditional block would report
-    // green with the fresh-state and null-sentinel checks never run.
+    // Fail loud as for `h` above: a conditional block would report green
+    // with the fresh-state and null-sentinel checks never run.
     const h2 = rb.AIL_redbook_open(0) orelse return error.NoRedbook;
     defer rb.AIL_redbook_close(h2);
     try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_status(h2));
     try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_tracks(h2));
     try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_position(h2));
-    // The null-handle path reports the error status and zero counts rather
-    // than dereferencing the missing drive.
+    // The null-handle path reports the error status and zero counts instead
+    // of dereferencing the missing drive.
     try testing.expectEqual(openmiles.redbook_status_error, rb.AIL_redbook_status(null));
     try testing.expectEqual(@as(u32, 0), rb.AIL_redbook_tracks(null));
     try testing.expectEqual(@as(i32, 0), rb.AIL_redbook_set_volume(null, 64));
@@ -738,8 +733,8 @@ test "coverage: timer.zig exports" {
     const tt: *openmiles.Timer = @ptrCast(@alignCast(t));
     // Period conversions pinned exactly: frequency 60 Hz -> 16666.67 us
     // rounded to 16667 us, period verbatim, PIT divisor 1 -> 0.838 us
-    // rounded to 1 us (the engine floor). A swapped conversion (e.g. freq
-    // treated as period) passed the discard version.
+    // rounded to 1 us (the engine floor). Catches a swapped conversion (e.g.
+    // freq treated as period).
     tm.AIL_set_timer_frequency(tt, 60);
     try testing.expectEqual(@as(u32, 16667), tt.getPeriodUs());
     tm.AIL_set_timer_frequency(tt, 0);
@@ -791,43 +786,40 @@ test "coverage: timer.zig exports" {
 }
 
 test "coverage: file/input.zig exports" {
-    // A missing file is the negative path every one of these has to answer
-    // without inventing a result: size 0, read null, write into a directory
-    // that does not exist -> 0 with a named file error. Asserting that is the
-    // point of the call; discarding the return leaves the guards unverified.
+    // A missing file is the negative path each must answer without inventing
+    // a result: size 0, read null, write into a nonexistent directory -> 0
+    // with a named file error. The returns are asserted to verify the guards.
     _ = fl.AIL_file_error();
     try testing.expectEqual(@as(u32, 0), fl.AIL_file_size("/nonexistent_om_test"));
     try testing.expect(fl.AIL_file_type(sc(), 16) == 0); // all-zero scratch: unknown
     try testing.expect(fl.AIL_file_read("/nonexistent_om_test", null) == null);
-    // Bytes this test owns, not the shared scratch buffer: the read-back below
-    // can only be compared against a pattern no other test can overwrite. A
-    // var, because AIL_file_write takes the `void FAR *` mss.h declares and a
-    // @ptrCast off a const pointer to it does not compile.
+    // Bytes this test owns, not the shared scratch, so the read-back compares
+    // against a pattern no other test can overwrite. A var because
+    // AIL_file_write takes mss.h's `void FAR *`, and a @ptrCast from a const
+    // pointer to it does not compile.
     var payload = [_]u8{ 0xDE, 0xAD, 0xBE, 0xEF };
     // Registered before the write asserts: a failure below still removes the
     // scratch file instead of leaving it in the working directory.
     defer std.Io.Dir.cwd().deleteFile(openmiles.io, "om_cov_test.bin") catch {};
     try testing.expectEqual(@as(i32, 1), fl.AIL_file_write("om_cov_test.bin", &payload, payload.len));
     try testing.expectEqual(@as(u32, payload.len), fl.AIL_file_size("om_cov_test.bin"));
-    // The read-back path: the file just written must hand back its own bytes.
-    // Without the comparison a read that returned a short, empty, or stale
-    // buffer would still pass, and AIL_file_type/ailFileRead consumers would
-    // parse whatever came back.
+    // Read-back: the file just written must return its own bytes. Without the
+    // comparison a short, empty, or stale read would pass, and
+    // AIL_file_type/ailFileRead consumers would parse whatever came back.
     const read_back = fl.AIL_file_read("om_cov_test.bin", null) orelse return error.NoReadBack;
     defer mem.AIL_mem_free_lock(read_back);
     try testing.expectEqualSlices(u8, &payload, @as([*]const u8, @ptrCast(read_back))[0..payload.len]);
-    // A write into a nonexistent directory is the one failure that must leave a
-    // message behind: a bare 0 with "No error" leaves the caller no way to tell
-    // a missing directory from a full disk.
+    // A write into a nonexistent directory must leave a message: a bare 0
+    // with "No error" cannot tell a missing directory from a full disk.
     try testing.expectEqual(@as(i32, 0), fl.AIL_file_write("om_cov_missing_dir/x.bin", &payload, payload.len));
     try testing.expect(!std.mem.eql(u8, "No error", std.mem.span(fl.AIL_file_error())));
     fl.AIL_set_file_callbacks(null, null, null, null);
     fl.AIL_set_file_async_callbacks(null, null, null, null, null);
 
     // input: opening needs a real capture device, which a headless CI host
-    // may not have — so the handle path is exercised when one exists (state
-    // 0 starts disabled; setting it reports the current state 0), and the
-    // null-handle sentinels are asserted unconditionally either way.
+    // may lack, so the handle path runs only when one exists (state 0 starts
+    // disabled; setting it reports the current state 0); the null-handle
+    // sentinels are asserted unconditionally.
     if (inp.AIL_open_input(sc())) |ip| {
         const ipt: *openmiles.Input = @ptrCast(@alignCast(ip));
         try testing.expectEqual(@as(i32, 0), inp.AIL_set_input_state(ipt, 0));
@@ -842,10 +834,10 @@ test "coverage: file/input.zig exports" {
 test "coverage: midi.zig exports" {
     const mdi = md.AIL_open_midi_driver(0) orelse return error.NoMidiDriver;
     defer md.AIL_close_midi_driver(mdi);
-    // XMIDI open is the same open under the legacy name: it hands back the
-    // driver already open, not a second one. Closing it here would close
-    // `mdi` too (both names alias one driver), so the subject below would
-    // be a freed handle; reopen after the close-check and use the fresh one.
+    // XMIDI open is the same open under the legacy name: it returns the
+    // driver already open, not a second one. Closing it closes `mdi` too
+    // (both alias one driver), leaving the subject below freed; reopen after
+    // the close-check and use the fresh handle.
     const mx = md.AIL_open_XMIDI_driver(0);
     try testing.expect(mx != null);
     if (mx) |x| md.AIL_close_XMIDI_driver(x);
@@ -856,11 +848,10 @@ test "coverage: midi.zig exports" {
     defer md.AIL_release_sequence_handle(seq);
 
     // A loadable SMF: format 0, one track, 96 ticks per quarter, holding a
-    // tempo, a note-on/note-off pair and the end-of-track marker. An
-    // end-of-track-only track parses to zero messages, and tml_load reports
-    // that as a load failure, so the track has to carry real events for
-    // init_sequence to succeed. The size-less ABI also needs a real declared
-    // length here: 14 + 8 + 16 bytes.
+    // tempo, a note-on/note-off pair and the end-of-track marker. tml_load
+    // reports an end-of-track-only track (zero messages) as a load failure,
+    // so real events are needed for init_sequence to succeed. The size-less
+    // ABI also needs a real declared length: 14 + 8 + 16 bytes.
     const smf = [_]u8{
         'M', 'T', 'h', 'd', 0, 0, 0, 6, // MThd, 6-byte header
         0, 0, 0, 1, 0, 0x60, // format 0, 1 track, division 96
@@ -870,9 +861,9 @@ test "coverage: midi.zig exports" {
         0x60, 0x80, 0x3C, 0x40, // +96 ticks, note off C4
         0, 0xFF, 0x2F, 0, // end of track
     };
-    // The SMF above is loadable, so init must report success: a bare 0
-    // (unrecognized image, or a load failure) would leave every sequence call
-    // below running against an empty sequence and still pass.
+    // The SMF above is loadable, so init must succeed: a 0 (unrecognized
+    // image or load failure) would leave every sequence call below running
+    // against an empty sequence and still passing.
     try testing.expectEqual(@as(i32, 1), md.AIL_init_sequence(seq, @ptrCast(@constCast(&smf)), 0));
 
     md.AIL_start_sequence(seq);
@@ -899,21 +890,20 @@ test "coverage: midi.zig exports" {
     md.AIL_set_sequence_tempo(seq, 90, 0);
     try testing.expectEqual(@as(i32, 90), md.AIL_sequence_tempo(seq));
     // The count tracks *playing* sequences process-wide (main_test pins the
-    // exact rise/fall around start/release); ours was stopped+ended above,
-    // so it contributes 0, and a sibling test's still-playing sequence is
-    // the only thing that could make this non-zero. The driver argument is
-    // ignored: a real driver handle and a garbage pointer must agree, and
-    // both must equal the process-wide count main_test's contract names.
-    // Discarding let a per-driver count (or garbage dereference) pass.
+    // exact rise/fall around start/release); ours was stopped+ended above and
+    // contributes 0, so only a sibling test's still-playing sequence could
+    // make it non-zero. The driver argument is ignored: a real handle and a
+    // garbage pointer must agree with each other and with that process-wide
+    // count, catching a per-driver count or a garbage dereference.
     try testing.expectEqual(md.AIL_active_sequence_count(mp), md.AIL_active_sequence_count(sc()));
     try testing.expectEqual(openmiles.getActiveSequenceCount(), md.AIL_active_sequence_count(mp));
     md.AIL_sequence_position(seq, &i32o, &i32o);
     md.AIL_set_sequence_user_data(seq, 0, 0xABCD);
     try testing.expectEqual(@as(u32, 0xABCD), md.AIL_sequence_user_data(seq, 0));
     try testing.expectEqual(@as(u32, 0), md.AIL_sequence_user_data(null, 0));
-    // Unmapped channel is its own physical channel; mapping 0 -> 1 shows
-    // through the true-channel query (0 and 1 chosen distinct from the
-    // identity so a no-op map cannot pass).
+    // An unmapped channel is its own physical channel; mapping 0 -> 1 shows
+    // through the true-channel query (distinct from the identity, so a no-op
+    // map cannot pass).
     try testing.expectEqual(@as(i32, 0), md.AIL_true_sequence_channel(seq, 0));
     md.AIL_map_sequence_channel(seq, 0, 1);
     try testing.expectEqual(@as(i32, 1), md.AIL_true_sequence_channel(seq, 0));
@@ -935,16 +925,16 @@ test "coverage: midi.zig exports" {
     md.AIL_send_channel_voice_message(mdi2, seq, 0x90, 60, 64);
     md.AIL_send_sysex_message(mdi2, sc());
     md.AIL_send_sysex_message(null, sc());
-    // Locking hands out the first free non-drum channel and release frees
-    // exactly it: lock again and the same channel must come back.
+    // Lock hands out the first free non-drum channel and release frees
+    // exactly it, so locking again returns the same channel.
     const locked = md.AIL_lock_channel(mdi2);
     try testing.expect(locked >= 0 and locked < 16 and locked != 9);
     md.AIL_release_channel(mdi2, locked);
     try testing.expectEqual(locked, md.AIL_lock_channel(mdi2));
     md.AIL_release_channel(mdi2, locked);
     try testing.expectEqual(@as(i32, -1), md.AIL_lock_channel(null));
-    // Each register_* returns the previous callback for its slot: install a
-    // dummy, then clearing it must hand the dummy back.
+    // Each register_* returns its slot's previous callback: install a dummy,
+    // and clearing must return it.
     try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_beat_callback(seq, sc()));
     try testing.expectEqual(@as(*anyopaque, sc()), md.AIL_register_beat_callback(seq, null).?);
     try testing.expectEqual(@as(?*anyopaque, null), md.AIL_register_event_callback(mdi2, sc()));
@@ -971,17 +961,16 @@ test "coverage: midi.zig exports" {
     var out_len: u32 = scratch.len;
     var xmi_out: ?*anyopaque = null;
     try testing.expectEqual(@as(i32, 1), md.AIL_MIDI_to_XMI(@ptrCast(@constCast(&smf)), smf.len, &xmi_out, &out_len, 0));
-    // The conversion is a verbatim copy, so the reported size and the bytes
-    // themselves are both known: a truncation or a null output would otherwise
-    // go unnoticed.
+    // The conversion is a verbatim copy, so size and bytes are both checked,
+    // catching a truncation or null output.
     try testing.expectEqual(@as(u32, smf.len), out_len);
     try testing.expect(xmi_out != null);
     try testing.expectEqualSlices(u8, &smf, @as([*]const u8, @ptrCast(xmi_out.?))[0..smf.len]);
     freeLock(xmi_out);
     var lst: ?*anyopaque = null;
     var lsz: u32 = 0;
-    // The listing is built from the header: format 0, one track, 96 ticks per
-    // quarter note, all three of which are spelled out in the SMF above.
+    // The listing comes from the header: format 0, one track, 96 ticks per
+    // quarter note, all spelled out in the SMF above.
     try testing.expectEqual(@as(i32, 1), md.AIL_list_MIDI(@ptrCast(&smf), smf.len, &lst, &lsz, 0));
     try testing.expect(lst != null and lsz > 0);
     const listing = @as([*:0]const u8, @ptrCast(lst.?))[0..lsz];
@@ -993,14 +982,14 @@ test "coverage: midi.zig exports" {
 
 test "coverage: dls.zig exports" {
     const nd: ?*openmiles.MidiDriver = null;
-    // Every load takes the driver first, so a null handle is refused before the
-    // file is touched: the loader never reports a bank it cannot own.
+    // Every load takes the driver first, so a null handle is refused before
+    // the file is touched: the loader never reports a bank it cannot own.
     try testing.expectEqual(@as(?*anyopaque, null), dl.AIL_DLS_load_file(nd, "/nonexistent", 0));
     try testing.expectEqual(@as(?*anyopaque, null), dl.AIL_DLS_load_memory(nd, sc(), 0));
     try testing.expectEqual(@as(?*anyopaque, null), dl.DLSLoadFile(nd, "/nonexistent", 0));
     try testing.expectEqual(@as(?*anyopaque, null), dl.DLSLoadMemFile(nd, sc(), 0));
-    // The reverb out-params are the caller's to fill; with no driver they must
-    // be left exactly as they were rather than zeroed or written through null.
+    // With no driver the caller's reverb out-params stay exactly as they
+    // were, neither zeroed nor written through null.
     f32o = 2.5;
     dl.AIL_DLS_get_reverb(nd, &f32o, &f32o, &f32o);
     try testing.expectEqual(@as(f32, 2.5), f32o);
@@ -1027,9 +1016,9 @@ test "coverage: dls.zig exports" {
     var a: ?*anyopaque = null;
     var b: ?*anyopaque = null;
     var c: ?*anyopaque = null;
-    // A buffer with no DLS or XMI in it reports failure with every out-param
-    // cleared, so a caller branching on the return cannot be handed a stale
-    // pointer or a length from a previous call.
+    // A buffer with no DLS or XMI reports failure with every out-param
+    // cleared, so a caller branching on the return never gets a stale pointer
+    // or length from a previous call.
     a = @ptrFromInt(1);
     b = @ptrFromInt(1);
     u32o = 0xDEAD_BEEF;
@@ -1040,9 +1029,9 @@ test "coverage: dls.zig exports" {
     a = null;
     b = null;
     // All-zero scratch is neither XMI nor DLS, so every container op must
-    // refuse (0) with its outputs cleared — the old `if (call != 0) free`
-    // passed on either answer, including a bogus success handing back
-    // uninitialized pointers. Positive paths are pinned in main_test.
+    // refuse (0) with its outputs cleared; `if (call != 0) free` would pass
+    // either answer, including a bogus success returning uninitialized
+    // pointers. Positive paths are pinned in main_test.
     u32o = 0xDEAD_BEEF;
     try testing.expectEqual(@as(i32, 0), dl.AIL_extract_DLS(sc(), 16, &a, &u32o, &b, &u32o, null));
     try testing.expectEqual(@as(?*anyopaque, null), a);
@@ -1071,23 +1060,22 @@ test "coverage: dls.zig exports" {
 test "coverage: rib.zig exports" {
     const np: ?*openmiles.Provider = null;
     // Null provider: every query answers its empty value and every mutator is
-    // a no-op; discarding these let a dropped null guard pass until a game
-    // dereferenced the handle.
+    // a no-op; asserted so a dropped null guard fails here, not in a game.
     try testing.expectEqual(@as(i32, 0), rib.RIB_request_interface(np, "ASI codec", 0, sc()));
     _ = rib.RIB_find_files_provider("ASI codec", "x", "x", ".", "x");
     rib.RIB_register_interface(np, "x", 0, sc());
     rib.RIB_unregister_interface(np, "x", 0, sc());
     // RIB_error reports the shared last-error buffer: empty reads "No error",
-    // a recorded failure reads back its text rather than masking it.
+    // a recorded failure reads back its text unmasked.
     openmiles.clearLastError();
     try testing.expectEqualStrings("No error", std.mem.span(rib.RIB_error()));
     openmiles.setLastError("om_rib_err_probe");
     try testing.expectEqualStrings("om_rib_err_probe", std.mem.span(rib.RIB_error()));
     openmiles.clearLastError();
-    // find_* resolves purely by interface name (findFirstProvider): the
-    // startup provider registers "ASI codec" as soon as any earlier test in
-    // this binary opens a driver, so the answer is order-dependent. Pin the
-    // order-independent contract with an unregistered name instead.
+    // find_* resolves purely by interface name (findFirstProvider), and the
+    // startup provider registers "ASI codec" once any earlier test here opens
+    // a driver, so that answer is order-dependent; an unregistered name pins
+    // the order-independent contract.
     try testing.expectEqual(@as(?*openmiles.Provider, null), rib.RIB_find_file_provider("no_such_interface_om", "x", "x"));
     try testing.expectEqual(@as(?*openmiles.Provider, null), rib.RIB_load_provider_library("/nonexistent"));
     rib.RIB_free_provider_library(np);
@@ -1132,8 +1120,8 @@ test "coverage: rib.zig exports" {
     // Too-short / non-MZ in-memory images are refused before any temp file.
     try testing.expectEqual(@as(?*openmiles.Provider, null), rib.AIL_open_ASI_provider(sc(), 0));
     try testing.expectEqual(@as(?*openmiles.Provider, null), rib.AIL_open_ASI_provider(sc(), 16));
-    // In-memory provider image: the temp-image path must create a file, attempt
-    // the load (fails on a non-PE payload), and clean the image up.
+    // In-memory provider image: the temp-image path must create a file,
+    // attempt the load (fails on a non-PE payload), and remove the image.
     {
         const mz_img = "MZ\x90\x00not-a-pe-image";
         try testing.expectEqual(@as(?*openmiles.Provider, null), rib.AIL_open_ASI_provider(@ptrCast(&mz_img), mz_img.len));
@@ -1148,12 +1136,11 @@ test "coverage: rib.zig exports" {
     try testing.expectEqual(@as(?*anyopaque, null), asi_out);
     try testing.expectEqual(@as(i32, 0), rib.AIL_decompress_ASI(null, 0, "wav", &asi_out, &asi_sz, null));
     try testing.expectEqual(@as(i32, 0), rib.AIL_decompress_ASI(sc(), 0, "wav", &asi_out, &asi_sz, null));
-    // Library handle forwards the startup provider; a fresh process's
-    // startup provider is created lazily by the first driver open, so before
-    // any open it may legitimately be null — pin only that it does not crash
-    // and returns the same value on a repeat call (no fresh provider per
-    // call). Scanning "." (no .asi plugins in cwd) registers 0 and never a
-    // negative; main_test pins the positive plugin-scan path.
+    // The library handle forwards the startup provider, created lazily by the
+    // first driver open, so before any open it may be null: pin only that it
+    // does not crash and repeats the same value (no fresh provider per call).
+    // Scanning "." (no .asi plugins in cwd) registers 0, never a negative;
+    // main_test pins the positive plugin-scan path.
     try testing.expectEqual(rib.RIB_provider_library_handle(), rib.RIB_provider_library_handle());
     try testing.expectEqual(@as(i32, 0), rib.RIB_load_application_providers("."));
 }
@@ -1165,17 +1152,17 @@ fn dg_request_eob() void {
 
 test "coverage: lifecycle / driver open-close exports" {
     // Digital driver open/close + sample handle alloc/release. openDigitalDriver
-    // only fails on an engine init failure, and both handles below only fail on
-    // allocation, so a null here is a real defect: swallowing it would report a
-    // green run with the whole open/close pair untested.
+    // fails only on engine init failure and both handles below only on
+    // allocation, so null is a real defect; swallowing it would report green
+    // with the open/close pair untested.
     const drv = dg.AIL_open_digital_driver(44100, 16, 2, 0) orelse return error.NoDriver;
     const sh = dg.AIL_allocate_sample_handle(drv) orelse return error.NoSample;
     dg.AIL_release_sample_handle(sh);
     dg.AIL_close_digital_driver(drv);
 
-    // waveOut wrappers: MMSYSERR_NOERROR (0) and the driver out-param filled.
-    // Discarding both let a waveOutOpen that returned an error code (or never
-    // wrote the handle) pass; the close below then closed nothing.
+    // waveOut wrappers: MMSYSERR_NOERROR (0) and the driver out-param filled,
+    // catching a waveOutOpen that returns an error code or never writes the
+    // handle (the close below would then close nothing).
     var wdrv: ?*openmiles.DigitalDriver = null;
     try testing.expectEqual(@as(u32, 0), dg.AIL_waveOutOpen(&wdrv, null, 0, null));
     try testing.expect(wdrv != null);
@@ -1204,9 +1191,9 @@ test "coverage: lifecycle / driver open-close exports" {
     const xm = md.AIL_open_XMIDI_driver(0) orelse return error.NoXmidi;
     md.AIL_close_XMIDI_driver(xm);
 
-    // Quick API lifecycle + file loads (nonexistent -> graceful null). The
-    // startup is void; a load of a missing file must answer null rather than
-    // a handle holding silence callers cannot tell apart from audio.
+    // Quick API lifecycle + file loads. Startup is void; loading a missing
+    // file must return null, not a handle holding silence callers cannot
+    // tell from audio.
     qk.AIL_quick_startup(1, 0, 44100, 16, 2);
     try testing.expectEqual(@as(?*openmiles.Sample, null), qk.AIL_quick_load("/nonexistent_om"));
     try testing.expectEqual(@as(?*openmiles.Sample, null), qk.AIL_quick_load_and_play("/nonexistent_om", 1, 0));
@@ -1219,9 +1206,9 @@ test "coverage: lifecycle / driver open-close exports" {
 
     // Variadic C exports.
     AIL_debug_printf("coverage %d", @as(c_int, 1));
-    // AIL_sprintf carries no length (the SDK signature), and the C
-    // implementation bounds the write at 4096 bytes, so the destination has to
-    // be that large; a short buffer here would overrun the stack frame.
+    // AIL_sprintf takes no length (SDK signature) and the C implementation
+    // bounds the write at 4096 bytes, so the destination must be that large;
+    // a shorter buffer would overrun the stack frame.
     var sbuf: [4096]u8 = undefined;
     const formatted = AIL_sprintf(@ptrCast(&sbuf), "v=%d", @as(c_int, 7));
     try testing.expectEqualStrings("v=7", std.mem.span(formatted));
@@ -1243,9 +1230,9 @@ test "coverage: v7.zig unified exports" {
     try s.loadFromMemory(wav7, false);
 
     // Unified 3D on the sample. Every getter mirrors the S3D field verbatim,
-    // so each setter is read back with distinct values (a swapped component
-    // or a no-op setter passed the discard version). Velocity is asserted
-    // before the update step below moves the position.
+    // so each setter is read back with distinct values, catching a swapped
+    // component or no-op setter. Velocity is asserted before the update step
+    // below moves the position.
     v7.AIL_set_sample_3D_position(s, 1, 2, 3);
     v7.AIL_set_sample_3D_velocity(s, 4, 5, 6, 1);
     {
@@ -1310,15 +1297,15 @@ test "coverage: v7.zig unified exports" {
     try testing.expectEqual(@as(f32, 1), v7.AIL_sample_low_pass_cut_off(null, 0)); // null = fully open
     v7.AIL_set_sample_low_pass_cut_off(s, 0, 8000);
     _ = v7.AIL_sample_low_pass_cut_off(s, 0);
-    // A normalized cutoff in range reads back verbatim, so a setter that drops
-    // the value or a getter that answers a constant fails here rather than at
-    // the next call site. 8000 above is out of the 0..1 range and pins to fully
-    // open, which is a separate rule and left to the engine tests.
+    // An in-range normalized cutoff reads back verbatim, so a setter that
+    // drops the value or a constant getter fails here, not at the next call
+    // site. 8000 above is outside 0..1 and pins to fully open, a separate
+    // rule left to the engine tests.
     v7.AIL_set_sample_low_pass_cut_off(s, 0, 0.25);
     try testing.expectApproxEqAbs(@as(f32, 0.25), v7.AIL_sample_low_pass_cut_off(s, 0), 1e-6);
-    // Reverb is stored verbatim (the engine is driven with a clamped wet, but
-    // the getter returns what the app set), so dry and wet come back unchanged
-    // and independently. One out-param for both would hide a swap.
+    // Reverb is stored verbatim (the engine gets a clamped wet, the getter
+    // returns what the app set), so dry and wet read back unchanged and
+    // independently; one out-param for both would hide a swap.
     v7.AIL_set_sample_reverb_levels(s, 0.7, 0.3);
     var dry_lvl: f32 = 0;
     var wet_lvl: f32 = 0;
@@ -1334,8 +1321,8 @@ test "coverage: v7.zig unified exports" {
     try testing.expectApproxEqAbs(@as(f32, 0.25), v7.AIL_sample_occlusion(s), 1e-6);
     v7.AIL_set_sample_exclusion(s, 0.75);
     try testing.expectApproxEqAbs(@as(f32, 0.75), v7.AIL_sample_exclusion(s), 1e-6);
-    // Distinct values on the three setters: read each one back and a getter
-    // wired to a neighbour's field shows up as a cross-check failure.
+    // Distinct values on the three setters, so a getter wired to a
+    // neighbour's field fails the read-back.
 
     // Listener + master + room. Listener getters mirror the engine listener;
     // drive them through the v6 3D setters with distinct values first.
@@ -1392,9 +1379,9 @@ test "coverage: v7.zig unified exports" {
     try testing.expectEqual(@as(i32, 0), v7.AIL_room_type(null, 0));
 
     // Redbook + quick + bridges + stubs. A null open fails the test (as at
-    // the two sibling opens above): wrapping these asserts in `if (h)` let a
-    // regression that made AIL_redbook_open always return null pass green
-    // with every volume assert silently skipped.
+    // the two sibling opens above): wrapping these asserts in `if (h)` would
+    // let an always-null AIL_redbook_open pass with every volume assert
+    // skipped.
     const hh = rb.AIL_redbook_open(0) orelse return error.NoRedbook;
     defer rb.AIL_redbook_close(hh);
     // set_volume_level returns the PREVIOUS level: default 127/127 = 1.0,
@@ -1418,9 +1405,9 @@ test "coverage: v7.zig unified exports" {
     try testing.expectEqual(@as(*anyopaque, @ptrCast(s)), v7.AIL_stream_sample_handle(s).?);
     try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_stream_sample_handle(null));
     try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_DLS_sample_handle(null));
-    // Unknown filter name fails with a cleared out-param; the built-in name
-    // succeeds only once startup() has registered it (order-dependent, so
-    // pin the failure arm exactly and the success arm conditionally).
+    // An unknown filter name fails with a cleared out-param; the built-in
+    // name succeeds only once startup() registered it (order-dependent: the
+    // failure arm is pinned exactly, the success arm conditionally).
     {
         var fp: ?*openmiles.Provider = @ptrCast(@alignCast(sc()));
         try testing.expectEqual(@as(i32, 0), v7.AIL_find_filter("no_such_filter_om", &fp));
@@ -1437,8 +1424,8 @@ test "coverage: v7.zig unified exports" {
     try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_sample_processor(s, 0));
     try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_sample_processor(null, 0));
     // Setters return the previous processor: null on first install, the
-    // installed pointer when cleared. Discarding let a setter that stored
-    // without reporting (or reported the new value) pass via the getter.
+    // installed pointer when cleared, catching a setter that stores without
+    // reporting or reports the new value.
     try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_set_sample_processor(s, 0, sc()));
     try testing.expectEqual(@as(*anyopaque, sc()), v7.AIL_sample_processor(s, 0).?);
     try testing.expectEqual(@as(*anyopaque, sc()), dg.AIL_set_sample_processor(s, 0, null).?);
@@ -1448,8 +1435,8 @@ test "coverage: v7.zig unified exports" {
     try testing.expectEqual(@as(*anyopaque, sc()), dg.AIL_set_digital_driver_processor(drv, 0, null).?);
     v7.AIL_sample_stage_attribute(s, "x", sc());
     v7.AIL_set_sample_stage_preference(s, "x", sc());
-    // Stage attributes enumerate as empty (next cleared, 0): discarding let
-    // an always-1 stub pass, sending a following caller into an endless walk.
+    // Stage attributes enumerate as empty (next cleared, 0), catching an
+    // always-1 stub that sends a following caller into an endless walk.
     next = sc();
     try testing.expectEqual(@as(i32, 0), v7.AIL_enumerate_sample_stage_attributes(s, &next, sc()));
     try testing.expectEqual(@as(?*anyopaque, null), next);
@@ -1487,10 +1474,10 @@ test "coverage: v7.zig unified exports" {
 }
 
 test "AIL_destroy_wave_synthesizer releases the device it takes" {
-    // The synthesizer is built through the same path a game's DLS device is,
-    // and its destroy has to answer the registration the open made: a teardown
-    // that only cleared the "current driver" slot left the device, its
-    // soundfont borrow and its sequences alive past the close.
+    // The synthesizer is built through the same path as a game's DLS device,
+    // and destroy must undo the open's registration: a teardown that only
+    // clears the "current driver" slot leaves the device, its soundfont
+    // borrow and its sequences alive past the close.
     defer openmiles.closeAllDrivers();
     openmiles.setLastMidiDriver(null);
     _ = openmiles.openMidiDriver() orelse return error.NoDriver;

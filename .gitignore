@@ -2,12 +2,9 @@
 zig-out/
 .zig-cache/
 .zig-global-cache/
-# Release packaging output. scripts/package_release.sh writes the archive and
-# its checksum file into the tree it is run from; the release workflow publishes
-# them as release assets, so committing a copy of either only risks shipping a
-# stale build. The archive digest file (*.zip.sha256) is beside the archive on
-# every local packaging run, so it is ignored with it rather than left to be
-# committed by a stray `git add -A`.
+# Release packaging output: scripts/package_release.sh writes the archive and
+# its *.zip.sha256 into the tree; the release workflow publishes them, so a
+# committed copy only risks shipping a stale build.
 *.zip
 *.zip.sha256
 release/
@@ -24,13 +21,12 @@ release/
 # Debug/temp artifacts
 .scratch/
 .scratch_*
-# Python bytecode: the scripts/*.py gates are run in place, and an interpreter
-# writes a cache next to each of them the first time it imports one.
+# Python bytecode from importing the in-place scripts/*.py gates.
 __pycache__/
 *.pyc
-# The virtual environments: `.venv/` for scripts/requirements.txt (the one
-# package `make parity` needs) and `.venv-tools/`, created by
-# `make setup-tools`, for the pinned ruff/yamllint `make lint` runs.
+# Virtual environments: `.venv/` for scripts/requirements.txt (the one package
+# `make parity` needs); `.venv-tools/` (`make setup-tools`) for the pinned
+# ruff/yamllint `make lint` runs.
 .venv/
 .venv-tools/
 europa_dump.txt
@@ -57,7 +53,7 @@ plugins/
 # Copyrighted reference materials (NOT distributable)
 references/
 
-# Game directories (test data — NOT part of the project)
+# Game directories (test data, NOT part of the project)
 Guild/
 test_games/
 

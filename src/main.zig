@@ -1,16 +1,15 @@
 //! DLL entry point: root module of the mss32 shared library.
 //!
-//! This file owns the pieces that exist only because the project builds a
-//! Windows DLL:
+//! Owns only what building a Windows DLL requires:
 //!   * DllMain, and
-//!   * the PE export table — the comptime `@export` loop below resolves every
+//!   * the PE export table: the comptime `@export` loop below resolves every
 //!     decorated stdcall name (`_AIL_init_sample@8`, ...) against its
-//!     implementation across the api/*.zig modules, gated per entry by
+//!     implementation in the api/*.zig modules, gated per entry by
 //!     `.ver`/`.ver_max` so each -Dmss-version build ships that release's
 //!     exact export set.
 //!
-//! No other state lives here — shared state is in root.zig (the `openmiles`
-//! module) to keep the dependency graph one-way:
+//! Shared state lives in root.zig (the `openmiles` module), keeping the
+//! dependency graph one-way:
 //!   main.zig  -->  api/*.zig  -->  openmiles (root.zig)
 
 const std = @import("std");
@@ -21,8 +20,7 @@ pub fn DllMain(hinstDLL: *anyopaque, fdwReason: u32, lpvReserved: ?*anyopaque) c
     _ = hinstDLL;
     _ = fdwReason;
     _ = lpvReserved;
-    // BOOL is a non-exclusive enum in Zig 0.17.1, not an integer; .TRUE is its
-    // canonical truthy value.
+    // BOOL is a non-exclusive enum in Zig 0.17.1, not an integer.
     return .TRUE;
 }
 comptime {
@@ -31,26 +29,24 @@ comptime {
     if (is_x86_windows) {
         const Target = struct {
             name: []const u8,
-            // stdcall argument bytes, which is what the decorated `_NAME@N` ends
-            // in. Zig derives the suffix from each function's own arity, so the
-            // two must agree: a mismatch is what `make check-header` catches
-            // against the declarations in src/mss.h.
+            // stdcall argument bytes, the `N` in decorated `_NAME@N`. Zig
+            // derives the suffix from the function's arity, so the two must
+            // agree; `make check-header` catches a mismatch against src/mss.h.
             stack_size: u8,
             ver: u16 = 30, // MSS version (major*10+minor) the export first appeared in
             ver_max: u16 = 999, // last version that still exports it (for renamed/dropped APIs)
-            // Optional COFF symbol to alias when it differs from `name` (e.g. a
-            // renamed export sharing another function's implementation).
+            // COFF symbol to alias when it differs from `name` (e.g. a renamed
+            // export sharing another function's implementation).
             symbol: ?[]const u8 = null,
-            // The real DLL exports the public RIB-interface and DLS APIs under
-            // __cdecl (undecorated: no leading `_`, no `@N`) up to v7; v8 is the
-            // changeover, so the 8.0+ `_std` entries below are stdcall. The
-            // AIL_* surface is __stdcall apart from the v8 AIL_debug/
-            // debug_log/indent/sys_debug helpers, the v9
+            // The real DLL exports the public RIB-interface and DLS APIs as
+            // __cdecl (undecorated: no leading `_`, no `@N`) through v7; the
+            // 8.0+ `_std` entries below are stdcall. AIL_* is __stdcall except
+            // the v8 AIL_debug/debug_log/indent/sys_debug helpers, the v9
             // MilesEventSetAuditionFunctions and the variadic AIL_sprintf/
             // AIL_debug_printf/AIL_mem_printf (/EXPORT: directives, not rows).
-            // The RIB provider-management calls stay stdcall in every
-            // version, so `cdecl` is set per target rather than derived from
-            // the name. When set, emit the bare name and the backing fn must be callconv(.c).
+            // RIB provider-management calls are stdcall in every version, so
+            // `cdecl` is per target, not derived from the name. When set, the
+            // bare name is emitted and the backing fn must be callconv(.c).
             cdecl: bool = false,
         };
         const targets = [_]Target{
@@ -118,8 +114,7 @@ comptime {
             .{ .name = "AIL_sample_loop_count", .stack_size = 4 },
             .{ .name = "AIL_register_EOS_callback", .stack_size = 8 },
             .{ .name = "AIL_open_stream", .stack_size = 12 },
-            // Undocumented internal. In never_export below: no reference DLL
-            // carries it, so the entry never becomes a PE export.
+            // Undocumented internal; in never_export (no reference DLL has it).
             .{ .name = "AIL_open_stream_by_sample", .stack_size = 16, .ver = 61, .ver_max = 61 },
             .{ .name = "AIL_close_stream", .stack_size = 4 },
             .{ .name = "AIL_start_stream", .stack_size = 4 },
@@ -130,9 +125,8 @@ comptime {
             .{ .name = "AIL_auto_service_stream", .stack_size = 8 },
             .{ .name = "AIL_set_stream_playback_rate", .stack_size = 8, .ver_max = 66 },
             .{ .name = "AIL_set_stream_pan", .stack_size = 8, .ver_max = 61 },
-            // Combined F32 volume/pan stream setter. Exported for 6.5-6.6 only:
-            // the other releases in the v4+ line that some games ship (e.g.
-            // Midnight Club II's v6 mss32.dll) do not carry the name.
+            // Combined F32 volume/pan stream setter, 6.5-6.6 only: other v4+
+            // releases games ship (e.g. Midnight Club II's v6 mss32.dll) lack it.
             .{ .name = "AIL_set_stream_volume_pan", .stack_size = 12, .ver = 65, .ver_max = 66 },
             .{ .name = "AIL_set_stream_ms_position", .stack_size = 8, .ver = 40 },
             .{ .name = "AIL_stream_status", .stack_size = 4 },
@@ -168,9 +162,9 @@ comptime {
             .{ .name = "AIL_set_3D_position", .stack_size = 16, .ver = 50, .ver_max = 66 },
             .{ .name = "AIL_set_3D_velocity", .stack_size = 20, .ver = 50, .ver_max = 66 },
             .{ .name = "AIL_set_3D_orientation", .stack_size = 28, .ver = 50, .ver_max = 66 },
-            // v6+ simplified the distances calls to 3 args (@12); v5 used the
-            // wider 5-arg (@20) form; 5.0m..5.0r add a float_distances @20 pair
-            // (in never_export: 5.0b, the v5 surface, lacks it).
+            // distances: v6+ 3 args (@12), v5 5 args (@20); 5.0m..5.0r add a
+            // float_distances @20 pair (in never_export: 5.0b, the v5 surface,
+            // lacks it).
             .{ .name = "AIL_set_3D_sample_distances", .stack_size = 12, .ver = 60, .ver_max = 69 },
             .{ .name = "AIL_set_3D_sample_distances", .stack_size = 20, .ver = 50, .ver_max = 59, .symbol = "AIL_set_3D_sample_distances_v5" },
             .{ .name = "AIL_set_3D_sample_float_distances", .stack_size = 20, .ver = 50, .ver_max = 59, .symbol = "AIL_set_3D_sample_float_distances_v5" },
@@ -196,10 +190,9 @@ comptime {
             .{ .name = "AIL_quick_play", .stack_size = 8, .ver = 30, .ver_max = 70 },
             .{ .name = "AIL_quick_stop", .stack_size = 4, .ver = 40 },
             .{ .name = "AIL_quick_status", .stack_size = 4, .ver = 30, .ver_max = 70 },
-            // Volume args switch S32 (0..127) -> F32 (0.0..1.0) in the Miles-7 API.
-            // quick_set_volume took S32 0..127 through 6.1 but switched to F32 in
-            // 6.5: disassembly of the debug-log format string is "%ld,%ld" in 6.1d,
-            // "%f,%f" in 6.5h, and "%s,%s" (float->string) in 7.0k. So the float
+            // Volume args are S32 (0..127) through 6.1 and F32 (0.0..1.0) from
+            // 6.5: the debug-log format string disassembles as "%ld,%ld" in 6.1d,
+            // "%f,%f" in 6.5h, "%s,%s" (float->string) in 7.0k. So the float
             // variant starts at 6.2, not 7.0.
             .{ .name = "AIL_quick_set_volume", .stack_size = 12, .ver = 30, .ver_max = 61 },
             .{ .name = "AIL_quick_set_volume", .stack_size = 12, .ver = 62, .symbol = "AIL_quick_set_volume_f32" },
@@ -407,13 +400,11 @@ comptime {
             .{ .name = "RIB_enumerate_interface", .stack_size = 20, .ver = 80, .symbol = "RIB_enumerate_interface_std" },
             .{ .name = "RIB_type_string", .stack_size = 8, .ver = 50, .cdecl = true, .ver_max = 79 },
             .{ .name = "RIB_type_string", .stack_size = 8, .ver = 80, .symbol = "RIB_type_string_std" },
-            // v9-only: 6.5 through v8 export MIX_RIB_MAIN@8 (a different ASI
-            // entry arity), and no build before v9 exports
-            // MSS_alloc_info/MSS_free_info at all.
+            // v9-only: 6.5..v8 export MIX_RIB_MAIN@8 (a different ASI entry
+            // arity); MSS_alloc_info/MSS_free_info exist only from v9.
             .{ .name = "MIX_RIB_MAIN", .stack_size = 20, .ver = 90 },
             .{ .name = "MIX_RIB_MAIN", .stack_size = 8, .ver = 65, .ver_max = 80, .symbol = "MIX_RIB_MAIN_v7" },
-            // Intermittent export: present in v8 (8.0j), absent from v5, v6,
-            // v7, and v9.
+            // Present in v8 (8.0j); absent from v5, v6, v7, v9.
             .{ .name = "MSSDisableThreadLibraryCalls", .stack_size = 4, .ver = 80, .ver_max = 89 },
             .{ .name = "MSS_alloc_info", .stack_size = 16, .ver = 90 },
             .{ .name = "MSS_free_info", .stack_size = 16, .ver = 90 },
@@ -461,16 +452,16 @@ comptime {
             .{ .name = "AIL_set_mem_callbacks", .stack_size = 8, .ver = 40 },
             .{ .name = "AIL_compress_ADPCM", .stack_size = 12, .ver = 40, .ver_max = 70 },
             .{ .name = "AIL_decompress_ADPCM", .stack_size = 12, .ver = 40 },
-            // 5.0g..5.0r export AIL_input_open@12 / AIL_input_close@4; v6 renamed
-            // them to the 1-arg AIL_open_input@4 / AIL_close_input@4. 5.0b, the
-            // v5 build's surface, has neither, so both are in never_export.
+            // 5.0g..5.0r export AIL_input_open@12 / AIL_input_close@4; v6
+            // renamed them to 1-arg AIL_open_input@4 / AIL_close_input@4. 5.0b,
+            // the v5 build's surface, has neither: both are in never_export.
             .{ .name = "AIL_input_open", .stack_size = 12, .ver = 50, .ver_max = 59 },
             .{ .name = "AIL_input_close", .stack_size = 4, .ver = 50, .ver_max = 59, .symbol = "AIL_close_input" },
             .{ .name = "AIL_open_input", .stack_size = 4, .ver = 60 },
             .{ .name = "AIL_close_input", .stack_size = 4, .ver = 60 },
             .{ .name = "AIL_set_input_state", .stack_size = 8, .ver = 60 },
-            // 6.0-only spelling: 6.0a-6.0m export AIL_input_info@4; from 6.1 the
-            // same shape ships as get_input_info (below). Never in 7.x+.
+            // 6.0a-6.0m export AIL_input_info@4; 6.1+ ships the same shape as
+            // get_input_info (below). Never in 7.x+.
             .{ .name = "AIL_input_info", .stack_size = 4, .ver = 60, .ver_max = 60 },
             .{ .name = "AIL_get_input_info", .stack_size = 4, .ver = 61, .symbol = "AIL_input_info" },
             .{ .name = "AIL_set_file_callbacks", .stack_size = 16, .ver = 61 },
@@ -479,10 +470,10 @@ comptime {
             .{ .name = "AIL_create_wave_synthesizer", .stack_size = 16, .ver_max = 70 },
             .{ .name = "AIL_destroy_wave_synthesizer", .stack_size = 4, .ver_max = 70 },
             .{ .name = "AIL_waveOutClose", .stack_size = 4, .ver_max = 66 },
-            // EOB ASI reset: v7 @8 (HSAMPLE, buff_num); v8+ added new_stream_position.
-            // Arity oscillates across point releases: 6.0 @8, 6.1 @12, 7.0b-d
-            // @8, 7.0h+/8.x @12. We target the dominant families — the 6.0
-            // mainline (@8) for v6, and 7.0h+ (@12) for v7+.
+            // EOB ASI reset: v7 @8 (HSAMPLE, buff_num); v8+ added
+            // new_stream_position. Arity varies by point release: 6.0 @8, 6.1
+            // @12, 7.0b-d @8, 7.0h+/8.x @12. Targets the dominant families: 6.0
+            // mainline (@8) for v6, 7.0h+ (@12) for v7+.
             .{ .name = "AIL_request_EOB_ASI_reset", .stack_size = 8, .ver = 60, .ver_max = 69, .symbol = "AIL_request_EOB_ASI_reset_v7" },
             .{ .name = "AIL_request_EOB_ASI_reset", .stack_size = 12, .ver = 70 },
             // DLS utilities
@@ -523,10 +514,9 @@ comptime {
             .{ .name = "AIL_set_sample_volume_levels", .stack_size = 12, .ver = 65 },
             .{ .name = "AIL_sample_volume_levels", .stack_size = 12, .ver = 65 },
             .{ .name = "AIL_sample_volume_pan", .stack_size = 12, .ver = 65 },
-            // low-pass cutoff first appears in 6.5 as the narrow no-channel
-            // form (set @8 / get @4), carried through 7.x. v8 widened it with a
-            // channel parameter (set @12 / get @8), kept through v9. 6.0/6.1
-            // never exported it, so it is gated to 65+.
+            // low-pass cutoff: 6.5-7.x narrow no-channel form (set @8 / get
+            // @4); v8+ adds a channel parameter (set @12 / get @8). Absent from
+            // 6.0/6.1, so gated to 65+.
             .{ .name = "AIL_set_sample_low_pass_cut_off", .stack_size = 12, .ver = 80 },
             .{ .name = "AIL_set_sample_low_pass_cut_off", .stack_size = 8, .ver = 65, .ver_max = 70, .symbol = "AIL_set_sample_low_pass_cut_off_v7" },
             .{ .name = "AIL_sample_low_pass_cut_off", .stack_size = 8, .ver = 80 },
@@ -566,9 +556,9 @@ comptime {
             .{ .name = "AIL_quick_set_low_pass_cut_off", .stack_size = 8, .ver = 65, .ver_max = 70, .symbol = "AIL_quick_set_low_pass_cut_off_v7" },
             .{ .name = "AIL_quick_set_low_pass_cut_off", .stack_size = 12, .ver = 80 },
             .{ .name = "AIL_quick_set_reverb_levels", .stack_size = 12, .ver = 65, .ver_max = 70 },
-            // 6.5/6.6-only APIs (added in 6.5, dropped in 7.x): per-stream
-            // volume/pan/reverb/low-pass, H3DSAMPLE exclusion, DLS reverb-level
-            // pair, and the 6.x master room-type spelling.
+            // 6.5/6.6-only (dropped in 7.x): per-stream volume/pan/reverb/
+            // low-pass, H3DSAMPLE exclusion, DLS reverb-level pair, and the 6.x
+            // master room-type spelling.
             .{ .name = "AIL_set_stream_volume_levels", .stack_size = 12, .ver = 65, .ver_max = 66 },
             .{ .name = "AIL_stream_volume_levels", .stack_size = 12, .ver = 65, .ver_max = 66 },
             .{ .name = "AIL_stream_volume_pan", .stack_size = 12, .ver = 65, .ver_max = 66 },
@@ -576,7 +566,7 @@ comptime {
             .{ .name = "AIL_stream_reverb_levels", .stack_size = 12, .ver = 65, .ver_max = 66 },
             .{ .name = "AIL_set_stream_low_pass_cut_off", .stack_size = 8, .ver = 65, .ver_max = 66 },
             .{ .name = "AIL_stream_low_pass_cut_off", .stack_size = 4, .ver = 65, .ver_max = 66 },
-            // First appeared in the 6.1d patch (absent in 6.1a/6.1c), present through 6.6.
+            // 6.1d patch (absent in 6.1a/6.1c) through 6.6.
             .{ .name = "AIL_set_3D_sample_exclusion", .stack_size = 8, .ver = 61, .ver_max = 66 },
             .{ .name = "AIL_3D_sample_exclusion", .stack_size = 4, .ver = 61, .ver_max = 66 },
             .{ .name = "AIL_DLS_set_reverb_levels", .stack_size = 12, .ver = 65, .ver_max = 66 },
@@ -694,8 +684,7 @@ comptime {
             .{ .name = "AIL_sample_playback_delay", .stack_size = 4, .ver = 80 },
             .{ .name = "AIL_sample_playback_rate_factor", .stack_size = 4, .ver = 80 },
             .{ .name = "AIL_sample_speaker_scale_factors", .stack_size = 16, .ver = 80 },
-            // Arity dips in v7: 8.x+ take the 7-arg @28 form; v7 takes a 6-arg
-            // @24 form. 6.x does not export this name at all.
+            // v7 6-arg @24, 8.x+ 7-arg @28; absent from 6.x.
             .{ .name = "AIL_sample_stage_property", .stack_size = 24, .ver = 70, .ver_max = 79, .symbol = "AIL_sample_stage_property_v7" },
             .{ .name = "AIL_sample_stage_property", .stack_size = 28, .ver = 80 },
             .{ .name = "AIL_set_sample_51_volume_levels", .stack_size = 28, .ver = 80 },
@@ -790,11 +779,11 @@ comptime {
             .{ .name = "AIL_add_enable_limit_event_step", .stack_size = 8, .ver = 90 },
             .{ .name = "AIL_add_move_var_event_step", .stack_size = 20, .ver = 90 },
             .{ .name = "AIL_add_set_lfo_event_step", .stack_size = 40, .ver = 90 },
-            // Miles 9.x event-system C-ABI (the 9.x SDK aliases AIL_* event names
-            // onto these). Real mss32.dll 9.x exports the Miles* set.
-            // @16 (4-arg) in v9. v8 carried a fifth slot (@20), and
-            // MilesStartupEventSystem_v8 in api/miles.zig matches that arity,
-            // but it has no entry here: a v8 build still exports the @16 form.
+            // Miles 9.x event-system C ABI (the 9.x SDK aliases AIL_* event
+            // names onto these; real 9.x mss32.dll exports the Miles* set).
+            // @16 (4-arg) in v9. v8 had a fifth slot (@20), matched by
+            // MilesStartupEventSystem_v8 in api/miles.zig, but that has no
+            // entry here: a v8 build still exports the @16 form.
             .{ .name = "MilesStartupEventSystem", .stack_size = 16, .ver = 80 },
             .{ .name = "MilesShutdownEventSystem", .stack_size = 0, .ver = 80 },
             .{ .name = "MilesAddEventSystem", .stack_size = 4, .ver = 90 },
@@ -841,8 +830,7 @@ comptime {
             .{ .name = "MilesAsyncFileStatus", .stack_size = 8, .ver = 90 },
             .{ .name = "MilesAsyncSetPaused", .stack_size = 4, .ver = 90 },
             .{ .name = "MilesRequeueAsyncs", .stack_size = 0, .ver = 90 },
-            // Quick-API mem loader with a filename format hint (7.0 only; the
-            // 6.x-only embedded-library exports are the next block).
+            // Quick-API mem loader with a filename format hint, 7.0 only.
             .{ .name = "AIL_quick_load_named_mem", .stack_size = 12, .ver = 70, .ver_max = 70 },
             // 6.x-only embedded-library + sample-attribute exports (gone by 7.0).
             .{ .name = "AIL_open_library", .stack_size = 8, .ver = 60, .ver_max = 69 },
@@ -851,25 +839,22 @@ comptime {
             .{ .name = "AIL_load_sample_attributes", .stack_size = 8, .ver = 60, .ver_max = 69 },
             .{ .name = "AIL_save_sample_attributes", .stack_size = 8, .ver = 60, .ver_max = 69 },
         };
-        // Emit one PE export per active target, as the MSVC-decorated stdcall
-        // name `_NAME@stack`, via @export rather than `export fn`. A bare
-        // `export fn` would ALSO leak the underscore-less `NAME@stack` symbol,
-        // doubling the table and shifting the alphabetical ordinal numbering
-        // away from the reference DLL. With @export only the decorated name is
-        // emitted; Zig appends the `@stack` suffix from each function's own
-        // arity, so the per-version arity variants resolve automatically. The
-        // function is located by name (or `symbol` override) across the api
-        // modules plus this file itself (which owns DllMain) — none of which
-        // import this one, so there is no cycle.
+        // One PE export per active target, as the MSVC-decorated stdcall name
+        // `_NAME@stack`, via @export: `export fn` would also leak an
+        // underscore-less `NAME@stack`, doubling the table and shifting the
+        // alphabetical ordinals away from the reference DLL. Zig appends
+        // `@stack` from each function's arity, so per-version arity variants
+        // resolve automatically. The function is found by name (or `symbol`)
+        // in the api modules and this file (which owns DllMain); none import
+        // this one, so there is no cycle.
         const mods = .{@This()} ++ @import("api_modules.zig").api_modules;
-        // API families dropped wholesale in MSS 8.0. The 8.0e/9.1d DLLs export
-        // none of these symbols (all are present through 7.0k), so emitting them
-        // would bloat the export table beyond the reference. Each token below was
-        // verified to occur in zero 8.0e/9.1d exports and >0 7.0k exports, so a
-        // substring match is safe and only suppresses these from 8.0 on. Covered:
-        // the Quick API, Redbook (CD audio), the whole XMIDI/MIDI-sequencer stack
-        // (sequences, channels, MIDI/XMIDI drivers, midiOut, the MIDI callback
-        // registrations, the software wave synthesizer) and the DLS API.
+        // API families dropped wholesale in MSS 8.0: present through 7.0k,
+        // absent from the 8.0e/9.1d DLLs. Each token was verified to occur in
+        // zero 8.0e/9.1d exports and >0 7.0k exports, so the substring match
+        // suppresses only these, from 8.0 on. Covers the Quick API, Redbook (CD
+        // audio), the whole XMIDI/MIDI-sequencer stack (sequences, channels,
+        // MIDI/XMIDI drivers, midiOut, MIDI callback registrations, the
+        // software wave synthesizer) and the DLS API.
         const removed_at_80 = [_][]const u8{
             "redbook",           "quick",              "sequence",
             "DLS",               "midiOut",            "XMIDI",
@@ -880,11 +865,11 @@ comptime {
             "controller_value",  "branch_index",       "wave_synthesizer",
             "map_sequence",      "true_sequence",
         };
-        // Export names no build emits. Most appear in NO reference DLL (3.6a..9.1d)
-        // and nowhere in the 9.3b SDK (headers + source): table mistakes no real
-        // Miles release exported. The group marked below is real but absent from
-        // the release its build reproduces. Implementations remain callable internally
-        // and from tests; they are simply never emitted as PE exports.
+        // Export names no build emits. Most appear in no reference DLL
+        // (3.6a..9.1d) and nowhere in the 9.3b SDK (headers + source): table
+        // mistakes. The group marked below is real but absent from the release
+        // its build reproduces. Implementations stay callable internally and
+        // from tests.
         const never_export = [_][]const u8{
             "AIL_pause_sample",
             "AIL_open_ASI_provider",
@@ -897,10 +882,9 @@ comptime {
             "AIL_set_sample_filter",
             "AIL_set_mem_callbacks",
             "AIL_set_timer_user_data",
-            // Wrong-name duplicates: a real Miles export exists under a different
-            // name (open_XMIDI_driver, quick_halt, DLS_unload, ...). We already
-            // export the correct names (parity MISSING stays 0); these aliases
-            // are emitted by no real release.
+            // Wrong-name duplicates of real exports we already emit under the
+            // correct name (open_XMIDI_driver, quick_halt, DLS_unload, ...;
+            // parity MISSING stays 0). No real release emits these aliases.
             "AIL_open_midi_driver",
             "AIL_close_midi_driver",
             "AIL_quick_stop",
@@ -911,17 +895,17 @@ comptime {
             "AIL_start_sample_at",
             "AIL_get_DirectSound3D_info",
             // Real later-5.0 exports (input 5.0g..5.0r, float distances
-            // 5.0m..5.0r), absent from 5.0b, the surface the v5 build
-            // reproduces. Their table rows carry the later-5.0 arity, so
-            // dropping a name here exports it from the v5 build.
+            // 5.0m..5.0r), absent from 5.0b, the v5 build's surface. Their rows
+            // carry the later-5.0 arity, so removing a name here exports it
+            // from the v5 build.
             "AIL_input_open",
             "AIL_input_close",
             "AIL_3D_sample_float_distances",
             "AIL_set_3D_sample_float_distances",
-            // The v6 "resource library" and sample-attribute persistence names,
-            // and the filter/stage *_attribute / *_preference spellings: none
-            // appear in any reference DLL or SDK header (the real DSP-property
-            // surface uses *_property, handled elsewhere).
+            // v6 "resource library" and sample-attribute persistence names, and
+            // filter/stage *_attribute / *_preference spellings: in no reference
+            // DLL or SDK header (the real DSP-property surface is *_property,
+            // handled elsewhere).
             "AIL_open_library",
             "AIL_close_library",
             "AIL_library_resource_filename",
@@ -954,21 +938,20 @@ comptime {
                 }
             }
         }
-        // (The CRT entry DllMainCRTStartup is not ours to suppress: it is the PE
-        // entry point. never_export only filters this targets loop, so an older
-        // build's _DllMainCRTStartup@12 export was tolerated as an EXTRA, not a
+        // (The CRT entry DllMainCRTStartup is the PE entry point, not ours to
+        // suppress; never_export filters only this loop. An older build's
+        // _DllMainCRTStartup@12 export was tolerated as an EXTRA, not a
         // MISSING; the current build does not export it.)
-        // Variadic functions use callconv(.c), generating `_FuncName` in COFF (not `_FuncName@N`).
-        // They are NOT in the stdcall targets loop, so they need explicit /EXPORT renames so the
-        // DLL export table contains the bare name (AIL_debug_printf) rather than _AIL_debug_printf.
-        // The linker automatically prepends `_` to the symbol reference in /EXPORT:name=symbol,
-        // so we use the bare name (without leading underscore) as the symbol. A table export's
-        // COFF symbol is `__NAME@N` (the table names it `_NAME`, stdcall adds another `_`), so
-        // an alias of one names `_NAME@N` and gets the second underscore the same way.
-        // AIL_sprintf was introduced in 5.0 (3.6a exports neither it nor
-        // AIL_debug_printf); AIL_debug_printf runs 5.0..8.0 and is gone by 9.1d.
-        // AIL_mem_printf arrives with the other memory-stream calls
-        // (AIL_mem_open, AIL_mem_write, ...) in 8.0.
+        // Variadic functions are callconv(.c), so COFF names them `_FuncName`
+        // (no `@N`) and they are outside the stdcall loop: explicit /EXPORT
+        // renames give the table the bare name (AIL_debug_printf, not
+        // _AIL_debug_printf). The linker prepends `_` to the symbol in
+        // /EXPORT:name=symbol, so the symbol is written bare. A table export's
+        // COFF symbol is `__NAME@N` (table `_NAME` plus stdcall's `_`), so an
+        // alias of one names `_NAME@N` and gets the second `_` the same way.
+        // AIL_sprintf: 5.0+ (3.6a exports neither it nor AIL_debug_printf).
+        // AIL_debug_printf: 5.0..8.0, gone by 9.1d. AIL_mem_printf: 8.0+, with
+        // the other memory-stream calls (AIL_mem_open, AIL_mem_write, ...).
         if (openmiles.mss_version >= 50) {
             asm (".section .drectve\n .ascii \" /EXPORT:AIL_sprintf=AIL_sprintf\"\n .text\n");
         }
@@ -983,13 +966,12 @@ comptime {
         if (openmiles.mss_version >= 40 and openmiles.mss_version < 50) {
             asm (".section .drectve\n .ascii \" /EXPORT:AIL_startup=_AIL_startup@0 /EXPORT:AIL_shutdown=_AIL_shutdown@0 /EXPORT:AIL_get_preference=_AIL_get_preference@4 /EXPORT:AIL_set_preference=_AIL_set_preference@8\"\n .text\n");
         }
-        // `stream_background`: an undocumented internal symbol that leaked into
-        // the 6.1-6.6 export tables. Its decoration varies *within* a minor
-        // version: fastcall `@stream_background@0` in 6.1 and 6.5a-c, but
-        // undecorated `stream_background` from 6.5d onward (and all of 6.6),
-        // confirming it is an accidental export, not an API. Our canonical 6.5
-        // reference is 6.5h (a 6.5d+ patch), which exports the undecorated form
-        // only, so for v65 we emit just that and match it exactly.
+        // `stream_background`: an undocumented internal symbol leaked into the
+        // 6.1-6.6 export tables, with decoration varying within a minor
+        // version (an accidental export, not an API): fastcall
+        // `@stream_background@0` in 6.1 and 6.5a-c, undecorated from 6.5d on
+        // (and all of 6.6). The canonical 6.5 reference, 6.5h, exports only
+        // the undecorated form, so v65 emits just that.
         if (openmiles.mss_version == 61) {
             asm (".section .drectve\n .ascii \" /EXPORT:@stream_background@0=mss_stream_background_stub\"\n .text\n");
         } else if (openmiles.mss_version == 65 or openmiles.mss_version == 66) {

@@ -8,17 +8,15 @@ const log = root.log;
 /// Fallback ceiling for the low-pass cutoff when the engine rate is unusable.
 const DEFAULT_CUTOFF_HZ: f64 = 22050.0;
 
-/// Name the built-in low-pass filter enumerates itself under. Owned here,
-/// beside the Filter it names, so the v6 enumeration (api/filter.zig) and
-/// the v7 by-name lookup (api/v7.zig) both read it through root instead of
-/// one api module reaching into a sibling.
+/// Name the built-in low-pass filter enumerates under. Owned here so the v6
+/// enumeration (api/filter.zig) and v7 by-name lookup (api/v7.zig) read it
+/// through root, not from a sibling api module.
 pub const builtin_filter_name: [*:0]const u8 = "OpenMiles Low-Pass Filter";
 
-/// MSS Filter handle backed by miniaudio's ma_lpf_node for low-pass filtering.
-/// Filters are created via AIL_open_filter and attached to samples via
-/// AIL_set_sample_filter (not exported by any build; see never_export in
-/// main.zig). When attached, the sample's audio routes through the filter
-/// node before reaching the engine endpoint.
+/// MSS Filter handle backed by miniaudio's ma_lpf_node. Created via
+/// AIL_open_filter, attached via AIL_set_sample_filter (exported by no build;
+/// see never_export in main.zig). An attached sample routes through the
+/// filter node before the engine endpoint.
 pub const Filter = struct {
     provider: *root.Provider,
     driver: *root.DigitalDriver,
@@ -29,9 +27,8 @@ pub const Filter = struct {
     order: u32 = 2, // 2nd-order = 12dB/octave rolloff
     attached_samples: std.ArrayListUnmanaged(*root.Sample),
 
-    /// If true, this filter is being torn down as part of DigitalDriver.deinit.
-    /// In that path we skip updating the driver's filters list (which is being
-    /// cleared anyway) and avoid touching the engine (already uninit'd).
+    /// Set while torn down by DigitalDriver.deinit: skip the driver's filters
+    /// list (being cleared) and the engine (already uninit'd).
     driver_is_dead: bool = false,
 
     pub fn init(provider: *root.Provider, driver: *root.DigitalDriver) !*Filter {
@@ -53,10 +50,9 @@ pub const Filter = struct {
     fn initLpfNode(self: *Filter) !void {
         const sample_rate = self.driver.engine_sample_rate;
         const channels = self.driver.engine_channels;
-        // "Fully open" is the device's Nyquist, not a fixed 22050 Hz: MSS's
+        // "Fully open" is the driver's Nyquist, not a fixed 22050 Hz: MSS's
         // normalized 1.0 maps to cutoff * Nyquist (Sample.setLowPassNormalized),
-        // so the untouched filter has to sit at the driver's Nyquist to make a
-        // normalized cutoff of 1.0 mean "no filtering" on any sample rate.
+        // so 1.0 means "no filtering" at any sample rate.
         self.cutoff_frequency = @as(f64, @floatFromInt(@max(sample_rate, 2))) / 2.0;
         const config = ma.ma_lpf_node_config_init(channels, sample_rate, self.cutoff_frequency, self.order);
         const result = ma.ma_lpf_node_init(
@@ -85,12 +81,11 @@ pub const Filter = struct {
     }
 
     pub fn deinit(self: *Filter) void {
-        // Unregister from driver's filter list so DigitalDriver.deinit doesn't
-        // try to free us again. Skip if driver_is_dead (driver is already
-        // iterating its filters list and will free us directly).
+        // Unregister so DigitalDriver.deinit doesn't free us again. Skip if
+        // driver_is_dead (the driver is iterating its list and frees us).
         if (!self.driver_is_dead) root.removeFirst(&self.driver.filters, self);
-        // Clear each attached sample's back-reference so they don't dangle.
-        // Only re-route through the engine endpoint if the driver is still alive.
+        // Clear attached samples' back-references; re-route to the engine
+        // endpoint only if the driver is alive.
         for (self.attached_samples.items) |sample| {
             sample.attached_filter = null;
             if (!self.driver_is_dead and sample.is_initialized) {
@@ -116,11 +111,10 @@ pub const Filter = struct {
     pub fn attachSample(self: *Filter, sample: *root.Sample) void {
         if (!self.lpf_initialized or !sample.is_initialized) return;
         if (sample.attached_filter == self) return;
-        // If attached to a different filter, detach from that one first so
-        // the attached_samples lists stay consistent. A detach that could
-        // not reroute keeps the sample on the old filter; attaching it here
-        // too would leave its single output bus torn between two nodes and
-        // both tracking lists claiming it.
+        // Detach from a different filter first so attached_samples lists stay
+        // consistent. A detach that could not reroute keeps the sample on the
+        // old filter; attaching here too would split its single output bus
+        // between two nodes, both lists claiming it.
         if (sample.attached_filter) |prev| {
             if (prev != self and !prev.detachSample(sample)) {
                 log("Filter.attachSample: sample stays on its previous filter; detach failed, attachment refused\n", .{});
@@ -137,11 +131,10 @@ pub const Filter = struct {
             log("Filter.attachSample failed: {d} ({s})\n", .{ result, root.maResultDescription(result) });
             return;
         }
-        // Track the sample for cleanup BEFORE setting the back-reference: if the
-        // tracking append fails, an attached_filter left pointing at this filter
-        // would dangle once this Filter is deinit'd (Sample.deinit calls
-        // attached_filter.detachSample). Also undo the audio re-route so the
-        // sample never feeds a filter node that no longer knows about it.
+        // Track the sample BEFORE setting the back-reference: if the append
+        // fails, attached_filter would dangle once this Filter is deinit'd
+        // (Sample.deinit calls attached_filter.detachSample). Also undo the
+        // re-route so the sample never feeds a node that does not track it.
         self.attached_samples.append(self.allocator, sample) catch |err| {
             log("Filter.attachSample: failed to track sample ({any})\n", .{err});
             _ = ma.ma_node_attach_output_bus(
@@ -167,9 +160,9 @@ pub const Filter = struct {
             if (attach != ma.MA_SUCCESS) {
                 // Keep the back-reference and tracking entry: the sample
                 // still feeds this filter, so reporting it detached would
-                // free this node out from under a live sound (Sample
-                // removeReverb keeps its node on the same failure) and a
-                // later deinit would re-route it again.
+                // free the node under a live sound (Sample removeReverb keeps
+                // its node on the same failure) and a later deinit would
+                // re-route it again.
                 log("Filter.detachSample: reattaching the sample to the endpoint failed ({d}: {s}); it stays attached to this filter\n", .{ attach, root.maResultDescription(attach) });
                 return false;
             }
@@ -181,12 +174,11 @@ pub const Filter = struct {
 
     /// Set the low-pass cutoff frequency in Hz and reinitialize the filter.
     pub fn setCutoff(self: *Filter, frequency: f64) void {
-        // MSS's low-pass cutoff is a normalized 0..1 value (1.0 = fully open) and
-        // Sample.setLowPassNormalized converts it with cutoff * Nyquist, so the
-        // ceiling has to be the live engine rate's Nyquist: a fixed 22.05 kHz cap
-        // clipped every cutoff above 0.919 on a 48 kHz (or higher) driver.
-        // A zero or negative rate (uninitialized engine) falls back to that same
-        // 22.05 kHz so the clamp still has a finite bound.
+        // MSS's cutoff is normalized 0..1 (1.0 = fully open), converted by
+        // Sample.setLowPassNormalized as cutoff * Nyquist, so the ceiling is the
+        // live engine rate's Nyquist (a fixed 22.05 kHz cap clips cutoffs above
+        // 0.919 at 48 kHz+). A zero or negative rate (uninitialized engine)
+        // falls back to 22.05 kHz so the clamp stays finite.
         const engine_rate = self.driver.engine_sample_rate;
         const nyquist: f64 = if (engine_rate > 0)
             @as(f64, @floatFromInt(engine_rate)) / 2.0
@@ -202,12 +194,10 @@ pub const Filter = struct {
         }
     }
 
-    /// Rebuild the LPF node from the current cutoff and order. Both setters go
-    /// through here so changing either one takes effect. A node that refuses
-    /// the new config is left as it was and its result returned, because the
-    /// setters above report what the filter is doing and cannot say so for a
-    /// rewire that did not happen. Null when the node took the config, or when
-    /// there is no node yet to take it.
+    /// Rebuild the LPF node from the current cutoff and order (both setters
+    /// use this). A node refusing the config is left as it was and the result
+    /// returned, so the setters can report what the filter actually does. Null
+    /// when the node took the config or no node exists yet.
     fn reinitLpf(self: *Filter) ?ma.ma_result {
         if (!self.lpf_initialized) return null;
         const engine_rate = self.driver.engine_sample_rate;
@@ -224,11 +214,10 @@ pub const Filter = struct {
     }
 
     /// Rebuild the LPF node from the current cutoff and order, keeping the
-    /// cutoff. miniaudio's ma_lpf_node_reinit refuses a change of filter order
-    /// (the sub-filter counts are fixed when the node is created, so a reinit
-    /// with different ones returns MA_INVALID_OPERATION), which is why an
-    /// order change cannot go through reinitLpf. Null when the node took the
-    /// config, or when there is no node yet to take it.
+    /// cutoff. ma_lpf_node_reinit refuses an order change (sub-filter counts
+    /// are fixed at creation; it returns MA_INVALID_OPERATION), so order
+    /// changes cannot use reinitLpf. Null when the node took the config or no
+    /// node exists yet.
     fn rebuildLpfNode(self: *Filter) ?ma.ma_result {
         if (!self.lpf_initialized) return null;
         const engine_rate = self.driver.engine_sample_rate;
@@ -249,11 +238,10 @@ pub const Filter = struct {
             return attach;
         }
         self.lpf_initialized = true;
-        // A sample's output bus pointed at the node that just went away, so
-        // every attached sample is re-pointed at its replacement. One that
-        // cannot be re-pointed keeps feeding the uninit'd node: routing it
-        // back to the engine keeps it audible and makes the loss visible in
-        // the log instead of silence reported as a successful rebuild.
+        // Re-point every attached sample from the old node to the new one. One
+        // that cannot be re-pointed would feed the uninit'd node; routing it
+        // to the engine keeps it audible and logs the loss instead of
+        // reporting silence as a successful rebuild.
         for (self.attached_samples.items) |sample| {
             const repoint = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, @ptrCast(&self.lpf_node), 0);
             if (repoint != ma.MA_SUCCESS) {
@@ -280,10 +268,9 @@ pub const Filter = struct {
                     self.order = previous;
                     if (self.rebuildLpfNode()) |restore| {
                         // The restore rebuild destroyed the working node and
-                        // could not replace it: the filter is now dead while
-                        // order/cutoff claim otherwise. Say so; leaving
-                        // lpf_initialized false is what keeps a later attach
-                        // from routing samples into the gone node.
+                        // could not replace it: the filter is dead though
+                        // order/cutoff say otherwise. Log it; lpf_initialized
+                        // false keeps a later attach out of the gone node.
                         log("Filter.setAttribute: restoring order {d} also failed ({d}: {s}); the filter node is gone and its samples are rerouted to the engine endpoint\n", .{ previous, restore, root.maResultDescription(restore) });
                         for (self.attached_samples.items) |sample| {
                             _ = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
@@ -298,10 +285,9 @@ pub const Filter = struct {
         }
     }
 
-    /// True when `name` names a property this filter actually carries
-    /// ("Cutoff" / "Order", case-insensitively, as get/set match them).
-    /// The v7+ *_property entry points need this to tell a miss from a
-    /// value that reads as 0: getAttribute alone answers 0 for both.
+    /// True when `name` is a property this filter carries ("Cutoff"/"Order",
+    /// case-insensitive like get/set). The v7+ *_property entry points use it
+    /// to tell a miss from a 0 value; getAttribute answers 0 for both.
     pub fn hasAttribute(_: *const Filter, name: []const u8) bool {
         return std.ascii.eqlIgnoreCase(name, "cutoff") or std.ascii.eqlIgnoreCase(name, "order");
     }

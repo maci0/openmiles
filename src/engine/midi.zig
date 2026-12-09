@@ -20,10 +20,9 @@ extern fn openmiles_tml_get_program(m: *tsf.tml_message) u8;
 extern fn openmiles_tml_get_pitch_bend(m: *tsf.tml_message) u16;
 
 /// (Image identity is pointer+length, recorded at adopt time; see
-/// soundfontFromImage. No content hash is kept: hashing a multi-MB bank on
-/// every load and repeat-load cost O(image) SHA-256 for an identity the
-/// pointer+length pair already claims, and forgetSoundfontImage covers the
-/// freed-buffer alias case.)
+/// soundfontFromImage. No content hash: SHA-256 of a multi-MB bank per load
+/// costs O(image) for what pointer+length already identifies, and
+/// forgetSoundfontImage covers the freed-buffer alias case.)
 /// Wall-clock nanoseconds, for a deadline that has to expire on its own.
 fn platformNowNs() i64 {
     return @intCast(std.Io.Timestamp.now(io, .awake).nanoseconds);
@@ -32,36 +31,32 @@ fn platformNowNs() i64 {
 pub const MidiDriver = struct {
     allocator: std.mem.Allocator,
     // The audio thread renders from this pointer while the game thread can
-    // replace or close the bank. tsf_close frees it, so a swap that closed the
-    // displaced bank inline is a use-after-free the moment a sequence is playing.
+    // replace or close the bank. tsf_close frees it, so closing the displaced
+    // bank inline in a swap is a use-after-free while a sequence plays.
     //
-    // A renderer claims the bank by bumping render_readers before it loads the
-    // pointer, and drops the claim when it is done. A swap publishes the
-    // replacement first, then waits until the claim count is zero before
-    // closing what it displaced. Only the swapping thread waits, so the audio
-    // thread never blocks. Every write goes through swapSoundfont.
+    // A renderer claims the bank by bumping render_readers before loading the
+    // pointer and drops the claim when done. A swap publishes the replacement,
+    // then waits for zero claims before closing what it displaced. Only the
+    // swapping thread waits; the audio thread never blocks. Every write goes
+    // through swapSoundfont.
     //
-    // Read it through currentSoundfont(): the audio thread loads this pointer
-    // on every render while a game thread publishes a replacement, so a plain
-    // field read is a data race with the swap, whatever the width of the
-    // pointer. The release store in swapSoundfont pairs with the acquire load,
-    // and with the claim counter the reader bumps first.
+    // Read via currentSoundfont(): a plain field read races the swap whatever
+    // the pointer width. swapSoundfont's release store pairs with the acquire
+    // load, and with the claim counter the reader bumps first.
     soundfont: ?*tsf.tsf = null,
     render_readers: std.atomic.Value(u32) = .init(0),
     soundfont_mutex: std.Io.Mutex = .init,
-    // Banks a swap displaced while a render still held a claim on them. The
-    // swap could not close one without waiting out a render that may itself be
-    // waiting on the swapping thread, so it is recorded here instead and closed
-    // by the next swap that finds the render threads idle, or left to the
-    // driver's teardown. A bank sitting here is not freed, only delayed, and
-    // the delay is logged.
+    // Banks a swap displaced while a render still held a claim. Closing one
+    // would wait on a render that may itself wait on the swapping thread, so
+    // it is queued here and closed by the next swap finding renders idle, or
+    // by driver teardown. Delayed, not leaked; the delay is logged.
     // One pointer per displaced bank: a render that never drains grows this by
     // a pointer per swap instead of dropping a bank unclosed.
     pending_closes: std.ArrayListUnmanaged(*tsf.tsf) = .empty,
     master_volume: f32 = 1.0,
     sample_rate: u32 = 44100,
     owns_soundfont: bool = true, // false when soundfont is borrowed (AIL_create_wave_synthesizer)
-    // DLS reverb state (stored; not actively applied — TSF has no global reverb bus)
+    // DLS reverb state (stored, not applied: TSF has no global reverb bus)
     dls_reverb_room_type: f32 = 0.0,
     dls_reverb_level: f32 = 0.0,
     dls_reverb_reflect_time: f32 = 0.0,
@@ -70,41 +65,37 @@ pub const MidiDriver = struct {
     dls_reverb_dry_level: f32 = 1.0,
     // Approximate soundfont memory footprint, captured at load time
     soundfont_size_bytes: u32 = 0,
-    // Identity of the soundfont in `soundfont`, so a load naming the same
-    // source again is answered with the bank already in place. A bank handle
-    // stays valid until it is unloaded, so a second load of one file (a retry
-    // after a read error, a scene reloaded, a "is it loaded?" check) used to
-    // close the bank the game was still holding and hand back a second copy,
-    // leaving one dangling handle per repeat. `soundfont_path` is the resolved
-    // path, owned; the image pair records a load from memory. A borrowed bank
-    // (AIL_create_wave_synthesizer) records neither, so a borrow never answers
-    // a load of its own.
+    // Source identity of `soundfont`, so a repeat load of the same source
+    // returns the bank in place. A bank handle stays valid until unloaded, so
+    // a second load of one file (a retry after a read error, a scene reload,
+    // an "is it loaded?" check) must not close the bank the game holds and
+    // return a second copy (one dangling handle per repeat). `soundfont_path`
+    // is the owned resolved path; the image pair records a memory load. A
+    // borrowed bank (AIL_create_wave_synthesizer) records neither, so a borrow
+    // never answers a load.
     soundfont_path: ?[:0]u8 = null,
-    // Address and length of the image the bank was loaded from, so a retry
-    // that hands the same buffer back is recognised. forgetSoundfontImage
-    // clears this when the caller's buffer is being freed, which is what
-    // stops a *different* image the allocator later placed at the same
-    // address from being answered with this bank.
+    // Address and length of the source image, so a retry with the same buffer
+    // is recognised. forgetSoundfontImage clears this when the caller frees
+    // the buffer, so a *different* image later allocated at that address is
+    // not answered with this bank.
     soundfont_image_ptr: usize = 0,
     soundfont_image_size: u32 = 0,
-    // Loads of the bank in `soundfont` that no unload has answered yet. A
-    // repeated load of the same source takes one, so N loads of one bank need
-    // N unloads before it closes: the state after load/load/unload/unload is
-    // the state one load and one unload left.
+    // Loads of `soundfont` not yet answered by an unload. Each repeat load
+    // takes one, so N loads need N unloads before it closes:
+    // load/load/unload/unload leaves the state one load and unload did.
     soundfont_refs: u32 = 0,
     // DLS processor callback (stored but not invoked; TSF has its own pipeline)
     dls_processor: usize = 0,
-    // The driver AIL_DLS_open displaced when it published itself as the current
-    // MIDI driver, so AIL_DLS_close can hand that one back instead of leaving
-    // the process with no "current" driver at all.
+    // The driver AIL_DLS_open displaced as current MIDI driver, so
+    // AIL_DLS_close can restore it instead of leaving no current driver.
     displaced_driver: ?*MidiDriver = null,
     // Driver-level MIDI callbacks (MSS registers these on HMDIDRIVER, not a
     // sequence): AILEVENTCB(hmi, seq, status, d1, d2) and AILTIMBRECB(hmi, bank, patch).
     // Fired from the audio thread (onRead), registered from the game thread.
     event_callback: std.atomic.Value(usize) = .init(0),
     timbre_callback: std.atomic.Value(usize) = .init(0),
-    // DLS filter preferences — stored name/value pairs for AIL_set_filter_DLS_preference
-    // and AIL_filter_DLS_attribute round-tripping. Simple last-set wins.
+    // DLS filter preferences stored for AIL_set_filter_DLS_preference /
+    // AIL_filter_DLS_attribute round-tripping; last set wins.
     dls_filter_pref_cutoff: f32 = 0.0,
     dls_filter_pref_compression: f32 = 0.0,
 
@@ -114,12 +105,10 @@ pub const MidiDriver = struct {
             .allocator = allocator,
             .soundfont = null,
         };
-        // The table is what a close claims, so a device that could not be
-        // tracked could not be closed at all: handing it back would leave the
-        // game holding a handle whose close is refused as already-closed, with
-        // the driver and its soundfont alive for the life of the process. The
-        // open fails instead, as a digital driver whose table append failed
-        // already does.
+        // A close claims through the table, so an untracked device could never
+        // be closed (refused as already-closed, driver and soundfont alive for
+        // the process life). Fail the open instead, as a digital driver whose
+        // table append failed does.
         if (!root.registerMidiDriver(self)) {
             self.deinit();
             return error.MidiDriverUntrackable;
@@ -132,10 +121,9 @@ pub const MidiDriver = struct {
         root.clearLastMidiDriver(self);
         root.unregisterMidiDriver(self);
         releaseAllChannels(@ptrCast(self));
-        // swapSoundfont queues the displaced bank for closeWhenIdle; at
-        // teardown no later swap can drain it, so close every pending bank
-        // here. A driver close stops its sequences first (destroyMidiDriver),
-        // so no render claim remains by this point.
+        // No later swap can drain pending_closes at teardown, so close every
+        // pending bank here. A driver close stops its sequences first
+        // (destroyMidiDriver), so no render claim remains.
         self.swapSoundfont(null, true);
         for (self.pending_closes.items) |sf| tsf.tsf_close(sf);
         self.pending_closes.deinit(self.allocator);
@@ -144,8 +132,8 @@ pub const MidiDriver = struct {
     }
 
     /// Claim the soundfont for rendering, or null when none is loaded. Every
-    /// non-null claim pairs with releaseSoundfontClaim, which is what lets a
-    /// concurrent swap know the bank is idle enough to close.
+    /// non-null claim pairs with releaseSoundfontClaim, which tells a
+    /// concurrent swap the bank is idle enough to close.
     pub fn claimSoundfont(self: *MidiDriver) ?*tsf.tsf {
         _ = self.render_readers.fetchAdd(1, .seq_cst);
         const sf = self.currentSoundfont();
@@ -157,24 +145,22 @@ pub const MidiDriver = struct {
         _ = self.render_readers.fetchSub(1, .seq_cst);
     }
 
-    /// The bank the driver holds, or null. The load is the pairing half of the
-    /// release store swapSoundfont makes, so a renderer either sees the bank
-    /// that was loaded when it took its claim or the one that replaced it, and
-    /// never a half-written pointer.
+    /// The bank the driver holds, or null. Acquire pairs with swapSoundfont's
+    /// release store, so a renderer sees the bank loaded at its claim or its
+    /// replacement, never a half-written pointer.
     pub fn currentSoundfont(self: *const MidiDriver) ?*tsf.tsf {
         return @atomicLoad(?*tsf.tsf, &self.soundfont, .acquire);
     }
 
-    /// Publish `next` as the driver's soundfont and close the one it replaces,
-    /// after in-flight renders finish with it. The displaced bank is closed
-    /// only when it was owned, which is the flag as it stood before this call.
+    /// Publish `next` as the driver's soundfont and close the one it replaces
+    /// once in-flight renders finish with it. The displaced bank is closed only
+    /// if owned (the flag as it stood before this call).
     pub fn swapSoundfont(self: *MidiDriver, next: ?*tsf.tsf, next_owned: bool) void {
-        // Publish under the lock, so two concurrent swaps cannot both read the
-        // same displaced bank, then release it: the wait below is for a render
-        // thread, and that thread is free to call back into a swap of its own
-        // from a sequence or driver callback. Holding the lock across the wait
-        // is a deadlock: the render blocks on this mutex, this thread blocks on
-        // the render's claim, and neither ever moves again.
+        // Publish under the lock so two concurrent swaps cannot both take the
+        // same displaced bank, then unlock before waiting: a render thread may
+        // call into its own swap from a sequence or driver callback, so holding
+        // the lock across the wait deadlocks (render blocks on the mutex, this
+        // thread on the render's claim).
         self.soundfont_mutex.lockUncancelable(io);
         const previous = @atomicLoad(?*tsf.tsf, &self.soundfont, .acquire);
         const previous_owned = self.owns_soundfont;
@@ -186,15 +172,13 @@ pub const MidiDriver = struct {
     }
 
     /// Close `candidate` (and any bank an earlier swap could not close) once no
-    /// render holds a claim. A render that outlives the budget is not waited
-    /// for: it may be a render inside a callback that is itself blocked on this
-    /// thread, and a bounded return beats a process wedged with its audio
-    /// thread spinning. The bank is then closed by whichever swap or teardown
-    /// next finds the render threads idle.
+    /// render holds a claim. A render outliving the budget is not waited for:
+    /// it may sit in a callback blocked on this thread, and a bounded return
+    /// beats a wedged process with a spinning audio thread. The next swap or
+    /// teardown finding renders idle closes the bank.
     fn closeWhenIdle(self: *MidiDriver, candidate: ?*tsf.tsf) void {
-        // A bank whose queue append fails stays in this call's hands instead
-        // of being dropped: the drain below closes it when the readers go
-        // idle, so one allocation failure does not strand it forever.
+        // A bank whose queue append fails stays with this call, not dropped:
+        // the drain below closes it when readers go idle.
         var stranded: ?*tsf.tsf = null;
         if (candidate) |sf| {
             self.soundfont_mutex.lockUncancelable(io);
@@ -205,9 +189,8 @@ pub const MidiDriver = struct {
             };
         }
 
-        // Take the whole list under the lock and close outside it: tsf_close
-        // runs the bank's teardown, and a callback it reaches must not find the
-        // driver lock held.
+        // Take the list under the lock, close outside it: a callback reached
+        // from tsf_close's teardown must not find the driver lock held.
         var to_close: std.ArrayListUnmanaged(*tsf.tsf) = .empty;
         defer to_close.deinit(self.allocator);
         self.soundfont_mutex.lockUncancelable(io);
@@ -215,31 +198,22 @@ pub const MidiDriver = struct {
         self.pending_closes = .empty;
         self.soundfont_mutex.unlock(io);
         if (to_close.items.len == 0) {
-            // stranded holds a bank whose queue append failed, so the
-            // queue is empty by construction: no drain runs, and leaving
-            // it strands the whole bank. Close it here, outside the lock.
+            // A stranded bank's append failed, so the queue is empty and no
+            // drain runs; close it here, outside the lock.
             if (stranded) |sf| tsf.tsf_close(sf);
             return;
         }
 
         if (!self.waitForIdleReaders()) {
             self.soundfont_mutex.lockUncancelable(io);
-            // A bank whose requeue append fails has no later swap owed a
-            // close, and `to_close`'s backing is freed on return, so leaving
-            // it only there strands it. Collect those banks and close them
-            // after the unlock, outside the lock like the success path:
-            // still a close under a possibly-live render, the same trade
-            // deinit makes for banks still pending at teardown, but never
-            // with soundfont_mutex held.
-            // Reserve room for every requeued bank before moving any: both
-            // lists are only mutated under this lock, so appendAssumeCapacity
-            // below cannot fail. The old fallback collected banks whose
-            // requeue append failed into a second list whose own append could
-            // fail too, and that `catch {}` stranded the bank (leaked, never
-            // closed). When the reservation itself fails, close the whole
-            // taken list (plus `stranded`) after the unlock instead: still a
-            // close under a possibly-live render, the same trade deinit
-            // makes, but never with soundfont_mutex held and never stranded.
+            // `to_close`'s backing is freed on return, so a bank left only
+            // there is stranded (leaked, never closed). Reserve room for every
+            // requeued bank before moving any: both lists mutate only under
+            // this lock, so appendAssumeCapacity cannot fail. If the
+            // reservation fails, close the whole taken list (plus `stranded`)
+            // after the unlock: a close under a possibly-live render, the
+            // trade deinit makes for banks pending at teardown, but never with
+            // soundfont_mutex held and never stranded.
             const stranded_count: usize = @intFromBool(stranded != null);
             const needed = self.pending_closes.items.len +| to_close.items.len +| stranded_count;
             var close_all = false;
@@ -267,27 +241,24 @@ pub const MidiDriver = struct {
         for (to_close.items) |sf| tsf.tsf_close(sf);
     }
 
-    /// How long a swap waits for in-flight renders before it gives up on
-    /// closing the bank it displaced. One render is a single audio buffer, so a
-    /// budget this far past that is a render parked on something, not one that
-    /// is still rendering.
+    /// How long a swap waits for in-flight renders before giving up on closing
+    /// the displaced bank. One render is a single audio buffer, so a render
+    /// this far past it is parked, not rendering.
     pub const swap_wait_budget_ms: u64 = 500;
     const swap_wait_budget_ns: i64 = @intCast(swap_wait_budget_ms * std.time.ns_per_ms);
-    // Gap between claim checks. Long enough that the wait is not a spin on a
-    // core the audio thread needs, short enough that the common case (a render
-    // that is already on its way out) still closes the bank promptly.
+    // Gap between claim checks: long enough not to spin a core the audio
+    // thread needs, short enough that a render already on its way out still
+    // lets the bank close promptly.
     const swap_retry_sleep_ns: i64 = @intCast(100 * std.time.ns_per_us);
 
-    /// Whether every render claim has been dropped within the budget. The
-    /// deadline runs on the platform clock, not the library clock: virtual time
-    /// only moves when a test steps it, so a wait measured against it would
-    /// never time out.
+    /// Whether every render claim dropped within the budget. The deadline uses
+    /// the platform clock, not the library clock: virtual time moves only when
+    /// a test steps it, so a wait on it would never time out.
     fn waitForIdleReaders(self: *const MidiDriver) bool {
         const deadline = platformNowNs() +| swap_wait_budget_ns;
-        // A refused sleep must not spin the loop (and must not be read as
-        // "the renders finished"): report it once, then keep waiting on the
-        // deadline alone. The budget still bounds the wait, so a broken
-        // clock cannot wedge the swap forever.
+        // A refused sleep must not be read as "renders finished": report it
+        // once, then keep waiting on the deadline alone, which still bounds
+        // the wait.
         var sleep_reported = false;
         while (self.render_readers.load(.seq_cst) != 0) {
             if (platformNowNs() >= deadline) return false;
@@ -301,11 +272,10 @@ pub const MidiDriver = struct {
         return true;
     }
 
-    /// Forget which source the loaded soundfont came from, so the next load of
-    /// that source is a real load rather than a repeat of this one. The reported
-    /// size goes with it: AIL_DLS_get_info answers with it unconditionally, so
-    /// leaving the previous bank's length in place reports the size of a bank
-    /// that is no longer loaded whenever the new one's size cannot be read.
+    /// Forget the loaded soundfont's source, so the next load of it is a real
+    /// load, not a repeat. The reported size goes too: AIL_DLS_get_info returns
+    /// it unconditionally, so a stale length would report an unloaded bank's
+    /// size whenever the new one's cannot be read.
     pub fn clearSoundfontSource(self: *MidiDriver) void {
         if (self.soundfont_path) |p| self.allocator.free(p);
         self.soundfont_path = null;
@@ -315,65 +285,57 @@ pub const MidiDriver = struct {
         self.soundfont_refs = 0;
     }
 
-    /// The bank already loaded from `filename`, resolved the way loadSoundfont
-    /// records a path, or null. A load that reaches the driver over the file
-    /// callbacks carries no image identity: the buffer it read the bytes into
-    /// is released when the call returns, and forgetSoundfontImage has already
-    /// dropped the record of it. The name is what survives that, so it is what
-    /// a repeated load of one file is matched on.
+    /// The bank already loaded from `filename` (resolved as loadSoundfont
+    /// records paths), or null. A load via the file callbacks has no image
+    /// identity (its buffer is released on return and forgetSoundfontImage
+    /// dropped the record), so repeat loads match on the name.
     pub fn soundfontFromFilename(self: *const MidiDriver, filename: []const u8) ?*tsf.tsf {
         if (self.soundfont_path == null) return null;
-        // Resolve into a stack buffer and compare there: this lookup runs on
-        // every repeated load of an already-loaded file, and the heap copy it
-        // used to make (dupe + free per call) was pure churn next to the path
-        // compare it fed. A name that does not fit the resolver's buffer (or
-        // cannot be resolved) falls back to the recorded path verbatim, which
-        // is what the resolver returns for them anyway.
+        // Resolve into a stack buffer: this runs on every repeat load, and a
+        // heap dupe + free per call is churn. A name that does not fit or
+        // cannot be resolved is compared verbatim, which is what the resolver
+        // returns for it anyway.
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved = fs_compat.maybeResolveCaseInsensitivePath(filename, &resolved_buf) orelse filename;
-        // The bank already loaded from `resolved`, or null. A load that finds
-        // one keeps it: the handle the earlier load returned is still live.
+        // A match keeps the bank: the earlier load's handle is still live.
         const p = self.soundfont_path orelse return null;
         if (!std.mem.eql(u8, p, resolved)) return null;
         return self.currentSoundfont();
     }
 
-    /// The bank `filename` names if the driver already has it, taking a
-    /// reference on it, and null when it has to be loaded. This is the check
-    /// AIL_DLS_load_file makes before it reads the file: without it a second
-    /// load of a file the driver already has read the bytes again, closed the
-    /// bank the game was still holding, and handed back a second copy of it.
+    /// The bank `filename` names if already loaded, with a reference taken, or
+    /// null when it must be loaded. AIL_DLS_load_file checks this before
+    /// reading, so a second load neither rereads the file nor closes the bank
+    /// the game holds and returns a second copy.
     pub fn retainSoundfontForFile(self: *MidiDriver, filename: []const u8) ?*anyopaque {
         const sf = self.soundfontFromFilename(filename) orelse return null;
         self.soundfont_refs += 1;
         return @ptrCast(sf);
     }
 
-    /// Record `filename` as the source of the bank now loaded, so a later load
-    /// of that file is a repeat of this one and not a load of its own. Called
-    /// after the bank is in place, since loadSoundfontImage clears the record
-    /// as it installs one.
+    /// Record `filename` as the loaded bank's source, so a later load of it is
+    /// a repeat. Call after the bank is in place, since loadSoundfontImage
+    /// clears the record as it installs one.
     pub fn adoptSoundfontFilename(self: *MidiDriver, filename: []const u8) !void {
         const resolved = try fs_compat.dupeResolvedPathZ(self.allocator, filename);
         if (self.soundfont_path) |p| self.allocator.free(p);
         self.soundfont_path = resolved;
     }
 
-    /// Record `data` of `size` bytes as the source of the bank now loaded, so
-    /// a later load of the same buffer is a repeat of this one. Called after
-    /// the bank is in place, since a load clears the record as it installs one.
+    /// Record `data` of `size` bytes as the loaded bank's source, so a later
+    /// load of the same buffer is a repeat. Call after the bank is in place,
+    /// since a load clears the record as it installs one.
     pub fn adoptSoundfontImage(self: *MidiDriver, data: [*c]const u8, size: u32) void {
         self.soundfont_image_ptr = @intFromPtr(data);
         self.soundfont_image_size = size;
     }
 
     /// The bank already loaded from the image at `data` of `size` bytes, or
-    /// null. Same pointer and length as adoptSoundfontImage recorded is the
-    /// identity; re-hashing the whole (multi-MB) image with SHA-256 on every
-    /// repeat load answered that at O(image) cost. A different image the
-    /// allocator placed at this address after the source buffer was freed is
-    /// told apart by forgetSoundfontImage clearing the record, and a
-    /// different-size image by the length check.
+    /// null. Identity is the pointer and length adoptSoundfontImage recorded
+    /// (SHA-256 of a multi-MB image per repeat load cost O(image)). A different
+    /// image later allocated at this address is excluded by
+    /// forgetSoundfontImage clearing the record, a different size by the
+    /// length check.
     pub fn soundfontFromImage(self: *const MidiDriver, data: [*c]const u8, size: u32) ?*tsf.tsf {
         if (self.soundfont_image_ptr != @intFromPtr(data)) return null;
         if (self.soundfont_image_size != size) return null;
@@ -382,13 +344,11 @@ pub const MidiDriver = struct {
     }
 
     /// Drop the image identity of a bank whose source buffer the caller is
-    /// about to free, keeping the bank itself. AIL_DLS_load_file's VFS path
-    /// reads an image into a buffer it releases when it returns, so leaving
-    /// that address recorded keyed a live bank to memory that no longer
-    /// existed. Dropping the record here is what stops a different image the
-    /// allocator later places at that address from being answered with this
-    /// bank. The refs the loads took are untouched, so the bank still closes
-    /// on the unload that answers the last of them.
+    /// about to free, keeping the bank. AIL_DLS_load_file's VFS path frees its
+    /// image buffer on return; a recorded address would key a live bank to
+    /// freed memory and answer a different image later allocated there with
+    /// this bank. Refs are untouched, so the bank still closes on the last
+    /// matching unload.
     pub fn forgetSoundfontImage(self: *MidiDriver, data: [*c]const u8, size: u32) void {
         if (self.soundfont_image_ptr != @intFromPtr(data)) return;
         if (self.soundfont_image_size != size) return;
@@ -396,40 +356,35 @@ pub const MidiDriver = struct {
         self.soundfont_image_size = 0;
     }
 
-    /// Milliseconds of MIDI time one output frame carries. A driver with no
-    /// output rate has no frame time at all, and the unguarded 1000/rate it
-    /// would otherwise yield is an infinity: the render loop would add it to
-    /// `time_ms`, and every position read afterwards would be INF, NaN, or
-    /// saturated to the counter maximum. Reports 0, which renders the buffer
-    /// without advancing MIDI time.
+    /// Milliseconds of MIDI time per output frame. With no output rate,
+    /// 1000/rate is infinity, which the render loop would add to `time_ms`,
+    /// making later positions INF, NaN, or saturated. Reports 0 then, which
+    /// renders the buffer without advancing MIDI time.
     pub fn msPerFrame(self: *const MidiDriver) f64 {
         if (self.sample_rate == 0) return 0;
         return 1000.0 / @as(f64, @floatFromInt(self.sample_rate));
     }
 
-    /// Every hydra index the vendored tsf dereferences has to name a record
-    /// that exists, in ascending order, before tsf_load_memory sees the image.
-    /// tsf walks preset->bag->gen and inst->bag->gen chains with indices read
-    /// straight from the file (`pphdr[1].presetBagNdx`, `ppbag[1].genNdx`, and
-    /// `&hydra->shdrs[genAmount]` for a GenSampleID generator, which it does
-    /// not bound-check at all) and treats each record's index field as the
-    /// next record's start. A bank whose GenSampleID names sample 9999 of a
-    /// two-record shdr table does not fail that load: it reads a fabricated
-    /// tsf_hydra_shdr out of adjacent heap into the region the game then
-    /// synthesizes from, and a bag index past the table walks the preset
-    /// tables the same way. The check is the SF2 spec's own shape — each
-    /// index field names the first record of the next level, the tables end
-    /// with a terminal record, and the fields only ever ascend — so a bank
-    /// that conforms passes unchanged and one that does not is refused here,
-    /// with the previous bank in place, instead of inside tsf. An image that
-    /// is not an `sfbk` RIFF is left to tsf, which rejects it itself.
+    /// Every hydra index the vendored tsf dereferences must name an existing
+    /// record, in ascending order, before tsf_load_memory sees the image. tsf
+    /// walks preset->bag->gen and inst->bag->gen chains with indices straight
+    /// from the file (`pphdr[1].presetBagNdx`, `ppbag[1].genNdx`, and
+    /// `&hydra->shdrs[genAmount]` for GenSampleID, never bound-checked),
+    /// treating each record's index as the next record's start. A GenSampleID
+    /// naming sample 9999 of a two-record shdr table does not fail the load: it
+    /// reads a fabricated tsf_hydra_shdr from adjacent heap into the region the
+    /// game synthesizes from; a bag index past its table walks the preset
+    /// tables the same way. The check is the SF2 spec's shape (each index names
+    /// the next level's first record, tables end with a terminal record,
+    /// fields only ascend), so a conforming bank passes and a non-conforming
+    /// one is refused here, with the previous bank in place. A non-`sfbk` RIFF
+    /// image is left to tsf, which rejects it.
     fn validateSf2Hydra(image: []const u8) bool {
         if (image.len < 12 or !std.mem.eql(u8, image[0..4], "RIFF") or !std.mem.eql(u8, image[8..12], "sfbk")) return true;
         const riff_end: usize = @min(image.len, 8 +| @as(usize, std.mem.readInt(u32, image[4..8], .little)));
-        // The pdta subchunk payloads, located the way tsf's chunk walk finds
-        // them: a LIST whose type is `pdta`, with each record table the last
-        // chunk of its name (a repeated chunk replaces the earlier table in
-        // tsf, allocation aside).
+        // pdta subchunk payloads, found as tsf's chunk walk does: a LIST of
+        // type `pdta`, each table the last chunk of its name (tsf replaces an
+        // earlier table with a repeated chunk, allocation aside).
         const Chunk = struct { data: []const u8 = &.{}, seen: bool = false };
         var phdr: Chunk = .{};
         var pbag: Chunk = .{};
@@ -438,9 +393,9 @@ pub const MidiDriver = struct {
         var ibag: Chunk = .{};
         var igen: Chunk = .{};
         var shdr: Chunk = .{};
-        // The sample count tsf converts from the first `smpl` chunk of the
-        // first `sdta` list: later `smpl` chunks are skipped by its walk, so
-        // a bank's samples are bounded by this one length, in 16-bit samples.
+        // Sample count (16-bit samples) tsf converts from the first `smpl`
+        // chunk of the first `sdta` list; its walk skips later ones, so this
+        // length bounds the bank's samples.
         var smpl_samples: ?u32 = null;
         var pos: usize = 12;
         while (pos + 8 <= riff_end) {
@@ -478,10 +433,9 @@ pub const MidiDriver = struct {
             }
             pos += 8 + size + (size & 1);
         }
-        // tsf only builds presets when every table it indexes exists, and
-        // only reads a table whose size is a whole number of records, so a
-        // missing or ragged table is a load tsf refuses on its own. pmod and
-        // imod are never dereferenced, so they are not required here.
+        // tsf builds presets only when every indexed table exists and reads
+        // only whole-record tables, so it refuses a missing or ragged table
+        // itself. pmod and imod are never dereferenced, so not required.
         const Table = struct {
             data: []const u8,
             rec_size: usize,
@@ -521,10 +475,9 @@ pub const MidiDriver = struct {
         const n_ibag = counts[4];
         const n_igen = counts[5];
         const n_shdr = counts[6];
-        // Each index field, read at its record offset, has to stay inside the
-        // table it indexes and never descend: tsf's end pointer for one
-        // record is the next record's field, and a descent walks its loop
-        // forward through memory that is not the table at all.
+        // Each index field must stay inside the table it indexes and never
+        // descend: tsf's end pointer for a record is the next record's field,
+        // so a descent walks its loop through memory outside the table.
         const IndexChain = struct {
             fn ok(table: Table, records: usize, off: usize, limit: usize) bool {
                 var prev_ok: ?u16 = null;
@@ -539,16 +492,16 @@ pub const MidiDriver = struct {
                 return true;
             }
         };
-        // The bag fields name a bag tsf dereferences (and reads the bag after
-        // it), so they stay inside their tables. The gen fields are only ever
-        // used as an end pointer — the terminal bag's gen index is the gen
-        // count itself in a conforming bank — so they may reach it.
+        // Bag fields name a bag tsf dereferences (plus the one after), so they
+        // stay inside their tables. Gen fields are only end pointers (the
+        // terminal bag's gen index is the gen count in a conforming bank), so
+        // they may equal it.
         if (!IndexChain.ok(phdr_t, n_phdr, 24, n_pbag)) return false;
         if (!IndexChain.ok(pbag_t, n_pbag, 0, n_pgen + 1)) return false;
         if (!IndexChain.ok(inst_t, n_inst, 20, n_ibag)) return false;
         if (!IndexChain.ok(ibag_t, n_ibag, 0, n_igen + 1)) return false;
-        // The two generator operands tsf turns into table lookups. Instrument
-        // it bounds itself; sample it does not, which is the read above.
+        // The two generator operands tsf turns into table lookups. It bounds
+        // Instrument itself but not sample (the read above).
         for (0..n_pgen) |r| {
             if (pgen_t.u16at(r, 0) == 41 and pgen_t.u16at(r, 2) >= n_inst) return false;
         }
@@ -557,18 +510,16 @@ pub const MidiDriver = struct {
         }
         // Sample extents tsf trusts at render time. Its region fixup adds a
         // sample's start/end/loop offsets to the zone's address generators
-        // (unsigned, unchecked) and clamps only the loop end and the sample
-        // end down to the converted sample count; a start past the buffer
-        // leaves the voice position past the end (silent), but a start
-        // inside with an end at or past the count reads one float past the
-        // allocation when the interpolation step touches the last sample
-        // (the fixup's own `end++` makes even `count - 1` read past it),
-        // and a negative address offset wraps the start below zero into a
-        // wild read. Bound every non-terminal sample header to the `smpl`
-        // data leaving the two samples that step needs, and bound the
-        // signed address offsets the same way. A bank with no `smpl` chunk
-        // is one tsf refuses for missing sample data, so its headers are
-        // left alone.
+        // (unsigned, unchecked) and clamps only loop end and sample end to the
+        // converted sample count. A start past the buffer is silent, but a
+        // start inside with end at or past the count reads one float past the
+        // allocation at the last-sample interpolation step (the fixup's own
+        // `end++` makes even `count - 1` read past), and a negative address
+        // offset wraps the start below zero into a wild read. So bound every
+        // non-terminal sample header to the `smpl` data less the two samples
+        // that step needs, and the signed address offsets likewise. tsf
+        // refuses a bank with no `smpl` chunk itself, so its headers are left
+        // alone.
         if (smpl_samples) |n_smpl| {
             const u32at = struct {
                 fn f(t: Table, record: usize, off: usize) u32 {
@@ -590,13 +541,11 @@ pub const MidiDriver = struct {
                     0, 1, 2, 3 => {
                         const amt: i16 = @bitCast(igen_t.u16at(r, 2));
                         // Shdr fields are at most n_smpl - 2 (checked above
-                        // for every sample this generator can name), so an
-                        // offset that still lands inside the buffer needs
-                        // its magnitude bounded by the buffer length less
-                        // that headroom: a larger negative wraps the
-                        // unsigned sum past the buffer, and a larger
-                        // positive pushes a start that was inside past the
-                        // clamped end into the interpolation read.
+                        // for every nameable sample), so bound the offset's
+                        // magnitude by that: a larger negative wraps the
+                        // unsigned sum past the buffer, a larger positive
+                        // pushes an inside start past the clamped end into
+                        // the interpolation read.
                         const bound: i64 = @as(i64, @intCast(n_smpl)) - 2;
                         const amt64: i64 = amt;
                         if (amt64 < -bound or amt64 > bound) return false;
@@ -612,33 +561,29 @@ pub const MidiDriver = struct {
         const path_z = try fs_compat.dupeResolvedPathZ(self.allocator, filename);
         const already = if (self.soundfont_path) |p| std.mem.eql(u8, p, path_z) and self.currentSoundfont() != null else false;
         if (already) {
-            // The same file is already loaded. Keep the bank: replacing it
-            // closed the handle the first load returned while the game was
-            // still holding it, so every repeat of the load cost one dangling
-            // handle and a second copy of the bank's memory. Nothing else the
-            // load does applies here either, the bank already has it.
+            // Already loaded: keep the bank. Replacing it would close the
+            // handle the game holds, costing one dangling handle and a second
+            // bank copy per repeat. Nothing else the load does applies.
             log("loadSoundfont: '{s}' is already loaded; the bank in place is kept\n", .{filename});
             self.allocator.free(path_z);
             self.soundfont_refs += 1;
             return;
         }
-        // The image is read here rather than handed to tsf_load_filename: that
-        // opens the file with fopen, which reads its name in the process ANSI
-        // code page on Windows, so a bank under "Juegos\Aventura Épica\" was
-        // looked for under a name every character outside that code page had
-        // been replaced in, and the load failed on a file that was there. The
-        // reader below takes the UTF-8 path the rest of the library speaks and
-        // opens it as UTF-16, and tsf_load_memory keeps the bytes only for the
-        // duration of the load, so the buffer is released on the way out.
+        // Read here, not via tsf_load_filename: its fopen reads the name in
+        // the process ANSI code page on Windows, so a bank under
+        // "Juegos\Aventura Épica\" was looked up with every character outside
+        // that code page replaced and failed on an existing file. This reader
+        // takes the library's UTF-8 path and opens it as UTF-16;
+        // tsf_load_memory keeps the bytes only during the load, so the buffer
+        // is freed on the way out.
         const image = root.readWholeFile(path_z) catch |err| {
             log("loadSoundfont: cannot read '{s}' ({any})\n", .{ filename, err });
             self.allocator.free(path_z);
             return error.SoundFontLoadFailed;
         };
         defer root.global_allocator.free(image);
-        // tsf_load_memory takes a C `int`; a bank that large cannot be loaded
-        // through this call at all, and truncating the length would hand tsf a
-        // header without the chunks it indexes.
+        // tsf_load_memory takes a C `int`; a larger bank cannot go through
+        // it, and truncating would hand tsf a header without its chunks.
         if (image.len > std.math.maxInt(c_int)) {
             log("loadSoundfont: '{s}' is {d} bytes, past what a C int length carries\n", .{ filename, image.len });
             self.allocator.free(path_z);
@@ -649,44 +594,37 @@ pub const MidiDriver = struct {
             self.allocator.free(path_z);
             return error.SoundFontLoadFailed;
         }
-        // Load the replacement before releasing the one being replaced: a
-        // load that fails leaves the driver exactly as a single run left it,
-        // still playing the previous soundfont, rather than silent with no bank.
+        // Load the replacement before releasing the old one: a failed load
+        // leaves the driver playing the previous soundfont, not silent.
         const loaded = tsf.tsf_load_memory(image.ptr, @intCast(image.len));
         if (loaded == null) {
             self.allocator.free(path_z);
             return error.SoundFontLoadFailed;
         }
         self.adoptOutputRate();
-        // Configure the bank before it is published, not after. A sequence that
-        // renders the moment the swap lands reads the bank's output format, and
-        // setting it once the audio thread can see the bank is a data race
-        // against that render.
+        // Configure before publishing: a render the moment the swap lands
+        // reads the output format, so setting it afterwards races that render.
         tsf.tsf_set_output(loaded, tsf.TSF_STEREO_INTERLEAVED, @intCast(self.sample_rate), 0);
         self.swapSoundfont(loaded, true);
         self.clearSoundfontSource();
         self.soundfont_path = path_z;
         self.soundfont_refs = 1;
-        // The image just read in full is the size AIL_DLS_get_info reports, so
-        // record it instead of re-opening and re-stat'ing the same file for a
-        // number the read already produced. `image.len` is the read count the
-        // loader accepted, already within the file cap readWholeFile enforces;
-        // the u32 clamp is the only step a stat length would have needed.
+        // AIL_DLS_get_info reports the image size; record it rather than
+        // re-stat the file. `image.len` is already within readWholeFile's
+        // cap; the u32 clamp is the only step a stat length would need.
         self.soundfont_size_bytes = @intCast(@min(image.len, @as(usize, std.math.maxInt(u32))));
     }
 
-    /// Load a DLS/SF2 image, or hand back the bank already loaded from this
-    /// same buffer. The handle the first load returned stays the live bank, so
-    /// a retried memory load cannot leave the game holding a closed one.
+    /// Load a DLS/SF2 image, or return the bank already loaded from this
+    /// buffer. The first load's handle stays live, so a retried memory load
+    /// cannot leave the game holding a closed one.
     pub fn loadSoundfontImage(self: *MidiDriver, data: [*c]const u8, size: u32) !*tsf.tsf {
         if (self.soundfontFromImage(data, size)) |sf| {
             log("loadSoundfontImage: this image is already loaded; the bank in place is kept\n", .{});
             self.soundfont_refs += 1;
             return sf;
         }
-        // tsf_load_memory takes a C `int`; an image past that cannot be handed
-        // to it, and truncating the length would give tsf a header without the
-        // chunks it indexes. See loadSoundfont for the file-path form.
+        // C `int` length limit, as in loadSoundfont.
         if (size > std.math.maxInt(c_int)) {
             log("loadSoundfontImage: image is {d} bytes, past what a C int length carries\n", .{size});
             return error.SoundFontLoadFailed;
@@ -698,32 +636,29 @@ pub const MidiDriver = struct {
         const loaded = tsf.tsf_load_memory(data, @intCast(size));
         if (loaded == null) return error.SoundFontLoadFailed;
         const bank = loaded.?;
-        // Same rate the file path adopts: the data source hands the engine
-        // frames at self.sample_rate, so a fixed 44100 here played a
-        // 22050 Hz device at half speed. Applied before the bank is published,
-        // for the reason the file path sets its output there.
+        // Adopt the rate as the file path does: the data source hands frames
+        // at self.sample_rate, so a fixed 44100 played a 22050 Hz device at
+        // half speed. Set before publishing, as in the file path.
         self.adoptOutputRate();
         tsf.tsf_set_output(bank, tsf.TSF_STEREO_INTERLEAVED, @intCast(self.sample_rate), 0);
         self.swapSoundfont(bank, true);
         self.clearSoundfontSource();
         self.adoptSoundfontImage(data, size);
         self.soundfont_refs = 1;
-        // `size` is already u32, so it is the record verbatim; the u64 clamp
-        // The length is already in hand here; the file path records the same
-        // number from the image it read.
+        // `size` is already u32, recorded verbatim; the file path records the
+        // same number from the image it read.
         self.soundfont_size_bytes = size;
         return bank;
     }
 
-    /// Take the output rate from the open playback device, if it has one. An
-    /// engine with no device reports a rate of 0, and adopting it would leave
-    /// every ms-per-frame conversion dividing by zero on the audio thread, so
-    /// keep the last rate that can actually time anything.
+    /// Take the output rate from the open playback device, if any. A
+    /// deviceless engine reports 0, which would make every ms-per-frame
+    /// conversion divide by zero on the audio thread, so keep the last usable
+    /// rate.
     fn adoptOutputRate(self: *MidiDriver) void {
         if (root.lastDigitalDriver()) |dig| {
-            // The digital driver caches its engine rate at init (see
-            // DigitalDriver.engine_sample_rate); reading it back here is
-            // the same value miniaudio would recompute through the device.
+            // Cached at init (DigitalDriver.engine_sample_rate); the same value
+            // miniaudio would recompute through the device.
             const rate = dig.engine_sample_rate;
             if (rate > 0) self.sample_rate = rate;
         }
@@ -738,9 +673,8 @@ pub const MidiDriver = struct {
         const sf: *tsf.tsf = @ptrCast(@alignCast(bank));
         if (self.currentSoundfont()) |current_sf| {
             if (current_sf == sf) {
-                // A load of this bank that no unload has answered yet keeps it
-                // loaded: the game may still be holding the handle the first
-                // load returned.
+                // An unanswered load keeps the bank: the game may still hold
+                // the first load's handle.
                 if (self.soundfont_refs > 1) {
                     self.soundfont_refs -= 1;
                     return;
@@ -784,13 +718,11 @@ pub fn releaseChannel(owner: *anyopaque, channel: i32) void {
     }
 }
 
-/// Drop every lock held by `owner`. A lock outlives the handle that took it
-/// unless the owner is torn down explicitly: a game that closes its MIDI
-/// driver (or frees a sequence that locked a channel) otherwise leaves the
-/// slots reserved by a freed pointer, and each leak costs one of the 15
-/// lockable channels for the life of the process, until AIL_lock_channel
-/// answers -1 forever. Releasing by owner is also the only form a teardown
-/// path can use, since a single release call names one channel.
+/// Drop every lock held by `owner`. Without this, closing a MIDI driver (or
+/// freeing a sequence that locked a channel) leaves slots reserved by a freed
+/// pointer, each leak costing one of the 15 lockable channels for the process
+/// life until AIL_lock_channel answers -1 forever. Teardown can only release
+/// by owner, since a single release call names one channel.
 pub fn releaseAllChannels(owner: *anyopaque) void {
     locked_channels_mutex.lockUncancelable(io);
     defer locked_channels_mutex.unlock(io);
@@ -814,28 +746,26 @@ const XmidiLoopEntry = struct {
 };
 
 /// Smallest BPM a SET_TEMPO microseconds value can express. Above 60_000_000 us
-/// per beat (a 60 s beat) the 60000/ms_per_beat quotient falls under 1 and
-/// truncates to 0, which AIL_tempo then reports and every tempo-ratio
-/// consumer reads as "no tempo". Clamp instead of storing a zero beat rate.
+/// per beat (a 60 s beat) 60000/ms_per_beat falls under 1 and truncates to 0,
+/// which AIL_tempo reports and every tempo-ratio consumer reads as "no tempo".
+/// Clamp instead of storing a zero beat rate.
 const min_tempo_bpm: i32 = 1;
 
-/// A file's tempo in whole BPM, from its microseconds-per-beat value. Both
-/// callers of this derivation (the live event and the initial-tempo scan)
-/// would otherwise truncate a slow tempo to zero. Any width: the TML accessor
-/// returns a C int while a test literal reads more naturally unsigned.
+/// A file's tempo in whole BPM from its microseconds-per-beat value, for both
+/// callers (the live event and the initial-tempo scan), which would otherwise
+/// truncate a slow tempo to zero. Any width: the TML accessor returns a C int,
+/// test literals read better unsigned.
 ///
-/// The quotient is rounded to nearest, not truncated: a standard tempo meta
-/// encodes 120 BPM as 500000 us, but a file written for 121 BPM carries
-/// 495868 us (60e6/121 = 495867.77 rounded), and the true quotient
-/// 120.99999... truncates to 120, understating every such tempo by one
-/// beat. The reported BPM is also the base of the user-tempo ratio, so the
-/// error scaled playback speed. Half values round up (`@round`), matching
-/// the volume getter's nearest-int convention elsewhere.
+/// Rounded to nearest, not truncated: 120 BPM is 500000 us, but 121 BPM is
+/// 495868 us (60e6/121 = 495867.77 rounded), whose quotient 120.99999...
+/// truncates to 120. The reported BPM is the base of the user-tempo ratio, so
+/// that error scaled playback speed. Halves round up (`@round`), matching the
+/// volume getter's nearest-int convention.
 fn bpmFromUsPerBeat(us_per_beat: anytype) i32 {
-    // Zero (and any non-positive) us/beat has no finite quotient: 60000/0 is
-    // +Inf, which satI32 saturates to maxInt(i32) -- a tempo ratio of 2^31
-    // that the caller's `> 0` guard normally keeps out, but the helper must
-    // not manufacture it. Read it as the slowest tempo instead.
+    // Non-positive us/beat has no finite quotient: 60000/0 is +Inf, which
+    // satI32 saturates to maxInt(i32), a 2^31 tempo ratio the caller's `> 0`
+    // guard normally keeps out but the helper must not manufacture. Read it
+    // as the slowest tempo.
     if (us_per_beat <= 0) return min_tempo_bpm;
     const ms_per_beat = @as(f64, @floatFromInt(us_per_beat)) / 1000.0;
     return @max(min_tempo_bpm, root.satI32(@round(60_000.0 / ms_per_beat)));
@@ -845,14 +775,14 @@ fn bpmFromUsPerBeat(us_per_beat: anytype) i32 {
 const max_xmidi_loop_depth = 8;
 
 /// XMIDI FOR/NEXT jumps one buffer refill may take before the loop is dropped.
-/// A jump costs no frames, so a body that never advances the clock (CC116 with
-/// count 0 whose next message is CC117) would otherwise re-dispatch that NEXT
-/// forever. Real bodies advance; the budget only bounds the degenerate one.
+/// A jump costs no frames, so a body that never advances the clock (CC116
+/// count 0 followed directly by CC117) would re-dispatch that NEXT forever.
+/// Real bodies advance; the budget only bounds the degenerate one.
 const max_xmidi_jumps_per_buffer: u32 = 256;
 
 /// True when an XMIDI NEXT should jump back to its FOR. `budget` is the jumps
-/// still allowed in this buffer; a finished loop (count 1) and an exhausted
-/// budget both decline, and only a taken jump spends the budget.
+/// left in this buffer; a finished loop (count 1) or exhausted budget
+/// declines, and only a taken jump spends budget.
 fn xmidiShouldJump(count: i32, budget: *u32) bool {
     if (!((count == 0) or (count > 1))) return false;
     if (budget.* == 0) return false;
@@ -860,13 +790,11 @@ fn xmidiShouldJump(count: i32, budget: *u32) bool {
     return true;
 }
 
-/// Truncate an f64 beat count into i32 with floor (round toward -inf) rounding,
-/// clamping the high side one unit below maxInt so every caller's `+ 1`
-/// (beat/measure bookkeeping) stays overflow-free. ms_per_beat can be as small
-/// as 0.001 (a crafted 1-us-per-beat tempo event), pushing time/ms_per_beat
-/// far past i32 range where @intFromFloat would panic. Saturated first: a beat
-/// count far below minInt(i32) must not have a whole negative magnitude added
-/// to it, which would leave the range.
+/// Floor (toward -inf) an f64 beat count into i32, clamping the high side one
+/// below maxInt so every caller's `+ 1` (beat/measure bookkeeping) cannot
+/// overflow. ms_per_beat can be 0.001 (a crafted 1-us-per-beat tempo), pushing
+/// time/ms_per_beat far past i32 range where @intFromFloat would panic.
+/// Saturated first, so a count far below minInt(i32) stays in range.
 fn satBeatsFloor(v: f64) i32 {
     if (std.math.isNan(v)) return 0;
     return @min(root.satI32(@floor(v)), std.math.maxInt(i32) - 1);
@@ -874,26 +802,24 @@ fn satBeatsFloor(v: f64) i32 {
 
 pub const Sequence = struct {
     driver: *MidiDriver,
-    // The allocator the driver was built with, held here rather than read back
-    // through `driver`: a game releases its sequence handles after closing the
-    // driver as often as before it, and reading the driver to free the sequence
-    // then dereferenced the driver the close had already freed.
+    // The driver's allocator, held here, not read through `driver`: games
+    // release sequences after closing the driver as often as before, and
+    // reading the driver then dereferences freed memory.
     allocator: std.mem.Allocator,
-    // Set by a driver close, which stops the sequence and leaves its handle
-    // alive for the game to release. The sequence stays in the tracked table
-    // until then: the table is what tells a repeated release that the handle is
-    // gone, and a flag inside the struct is read from memory the first release
-    // already freed. An orphaned entry is skipped by every walk, so its stale
-    // driver address is never compared against a live one.
+    // Set by a driver close, which stops the sequence and leaves the handle
+    // for the game to release. It stays in the tracked table until then: the
+    // table tells a repeated release the handle is gone (a flag in the struct
+    // would be read from freed memory). Every walk skips orphaned entries, so
+    // a stale driver address is never compared against a live one.
     orphaned: bool = false,
     midi: ?*tsf.tml_message = null,
     current_msg: ?*tsf.tml_message = null,
     time_ms: f64 = 0,
     total_ms: f64 = 0,
-    // Playback flags are written under state_mutex but read without it: by
-    // status() on the caller's thread and by the root registry's active-sequence
-    // count. Atomic so those reads are race-free without taking a lock the audio
-    // thread may already hold. is_paused has no unlocked reader and is plain.
+    // Playback flags are written under state_mutex but read without it (by
+    // status() on the caller's thread and the root registry's active-sequence
+    // count). Atomic so those reads need no lock the audio thread may hold.
+    // is_paused has no unlocked reader and is plain.
     is_playing: std.atomic.Value(bool) = .init(false),
     is_paused: bool = false,
     is_done: std.atomic.Value(bool) = .init(false),
@@ -912,10 +838,9 @@ pub const Sequence = struct {
     tempo_ratio: f64 = 1.0, // user_bpm / file_bpm; scales time advancement in onRead
     initial_tempo: i32 = 120, // file's initial BPM (from first TML_SET_TEMPO at time 0)
     initial_ms_per_beat: f64 = 500.0, // file's initial ms/beat (reset on start/loop)
-    // Read back by the game's sequence callbacks, which the audio thread fires
-    // while holding state_mutex, so this cannot be a plain field: the game
-    // calls AIL_set_sequence_user_data from that same callback and would
-    // deadlock on the mutex.
+    // Atomic, not mutex-guarded: the audio thread fires sequence callbacks
+    // holding state_mutex, and a callback calling AIL_set_sequence_user_data
+    // would deadlock on it.
     user_data: [root.user_data_slots]std.atomic.Value(u32) = @splat(.init(0)),
     // Beat/measure tracking
     ms_per_beat: f64 = 500.0, // current ms/beat (MIDI-time units = file BPM based)
@@ -926,22 +851,22 @@ pub const Sequence = struct {
     current_beat_in_measure: std.atomic.Value(i32) = .init(1),
     current_measure: std.atomic.Value(i32) = .init(1),
     beats_per_measure: i32 = 4,
-    // Callbacks (per-sequence: beat/prefix/trigger/sequence take HSEQUENCE).
-    // event/timbre are driver-level and live on MidiDriver instead. Registered
-    // from the game's thread and read by the audio thread, so atomic.
+    // Per-sequence callbacks (beat/prefix/trigger/sequence take HSEQUENCE);
+    // event/timbre are driver-level on MidiDriver. Atomic: registered from the
+    // game thread, read by the audio thread.
     beat_callback: std.atomic.Value(usize) = .init(0),
     prefix_callback: std.atomic.Value(usize) = .init(0),
     trigger_callback: std.atomic.Value(usize) = .init(0),
     sequence_callback: std.atomic.Value(usize) = .init(0),
     // Per-channel bank select (CC0 MSB) for timbre_callback
     channel_bank: [16]i32 = @splat(0),
-    // XMIDI FOR/NEXT loop stack. A deeper FOR is ignored; the NEXT that would
-    // have closed it then finds the enclosing loop instead.
+    // XMIDI FOR/NEXT loop stack. A deeper FOR is ignored; its NEXT then closes
+    // the enclosing loop.
     xmidi_loop_depth: usize = 0,
     xmidi_loop_stack: [max_xmidi_loop_depth]XmidiLoopEntry = @splat(.{}),
     // Channel mapping: channel_map[logical] = physical. Identity by default.
-    // AIL_map_sequence_channel writes it from the game's thread while the audio
-    // thread resolves channels in onRead, so each slot is atomic.
+    // Each slot atomic: AIL_map_sequence_channel writes from the game thread
+    // while onRead resolves on the audio thread.
     channel_map: [16]std.atomic.Value(i32) = .{
         .init(0), .init(1), .init(2),  .init(3),  .init(4),  .init(5),  .init(6),  .init(7),
         .init(8), .init(9), .init(10), .init(11), .init(12), .init(13), .init(14), .init(15),
@@ -957,11 +882,10 @@ pub const Sequence = struct {
     // methods (start/stop/setMsPosition/setLoopCount/etc.) use lock.
     state_mutex: std.Io.Mutex = .init,
 
-    /// Beat callbacks one fireBeatCallbacks call may fire before it resyncs
-    /// the clock. The sibling of max_xmidi_jumps_per_buffer: a tempo so short
-    /// that more beats than this fell between two calls would re-fire the
-    /// capped run on every later call, so past the budget the clock is derived
-    /// from the elapsed time instead.
+    /// Beat callbacks one fireBeatCallbacks call may fire before resyncing the
+    /// clock. Sibling of max_xmidi_jumps_per_buffer: with a tempo short enough
+    /// for more beats than this between calls, the capped run would re-fire
+    /// every call, so past the budget the clock derives from elapsed time.
     const max_beat_callbacks_per_call: u32 = 16;
 
     /// Resolve a logical MIDI channel to its physical (mapped) channel.
@@ -987,18 +911,17 @@ pub const Sequence = struct {
         self.user_data[userDataSlotIndex(index)].store(value, .release);
     }
 
-    /// Fold an unsigned slot index into `0..user_data_slots`, the same clamp
-    /// `root.userDataIndex` applies to the signed ABI value, so both spellings
-    /// land on the same slot. Takes `u32` because the C ABI index is already
-    /// folded by `userDataIndex` before it reaches here; the clamp is the
-    /// guard for any other caller.
+    /// Fold an unsigned slot index into `0..user_data_slots`, the clamp
+    /// `root.userDataIndex` applies to the signed ABI value, so both land on
+    /// the same slot. `u32` because `userDataIndex` already folds the C ABI
+    /// index; the clamp guards other callers.
     fn userDataSlotIndex(index: u32) usize {
         return @intCast(@min(index, @as(u32, @intCast(root.user_data_slots - 1))));
     }
 
     /// Send CC 123 (All Notes Off) on all 16 MIDI channels to avoid stuck notes.
-    /// Claims the bank the way render does: this runs from the audio thread and
-    /// from control methods, and a swap must not free the bank under either.
+    /// Claims the bank as render does: it runs from the audio thread and
+    /// control methods, and a swap must not free the bank under either.
     fn allNotesOff(self: *Sequence) void {
         const sf = self.driver.claimSoundfont() orelse return;
         defer self.driver.releaseSoundfontClaim();
@@ -1017,37 +940,32 @@ pub const Sequence = struct {
             self.tempo = file_bpm;
             self.ms_per_beat = file_ms_per_beat;
             self.recalcTempoRatio(file_bpm);
-            // The new grid is anchored at time_ms, not carried over from the old
-            // one. A pending beat deadline set at the old tempo can sit many
-            // beats past time_ms under a faster one, so leaving it would skip
-            // every beat between the tempo change and it, and the reported
-            // measure would run behind the music for the rest of the sequence.
+            // Anchor the new grid at time_ms: a beat deadline set at the old
+            // tempo can sit many beats ahead under a faster one, skipping every
+            // beat until it and leaving the reported measure behind the music
+            // for the rest of the sequence.
             self.resyncBeatClock();
         }
     }
 
-    /// Re-derive the beat and measure counters, and the next beat deadline,
-    /// from `at_ms` under the current `ms_per_beat`. Every point that moves the
-    /// beat grid mid-sequence (a TML_SET_TEMPO event, an XMIDI loop-back, a
-    /// seek) or falls out of the fire budget goes through here, so the reported
-    /// position is always the one the file's tempo implies rather than an
-    /// accumulation from whenever the grid last changed.
+    /// Re-derive the beat and measure counters and next beat deadline from
+    /// `at_ms` under the current `ms_per_beat`. Everything that moves the beat
+    /// grid mid-sequence (TML_SET_TEMPO, XMIDI loop-back, seek) or exceeds the
+    /// fire budget goes through here, so the reported position is what the
+    /// file's tempo implies, not an accumulation since the last grid change.
     fn resyncBeatClockAt(self: *Sequence, at_ms: f64) void {
         if (self.ms_per_beat <= 0) return;
-        // Floor the beat count, not truncate toward zero. The counters below
-        // pair `@mod` (Euclidean) with `@divFloor`, and the deadline must be the
-        // next boundary at or after `at_ms`; truncating a negative, fractional
-        // quotient skipped a beat that was still in the future (ms_per_beat is
-        // fractional for any tempo meta whose us/beat is not a multiple of
+        // Floor, not truncate: the counters pair `@mod` (Euclidean) with
+        // `@divFloor`, and the deadline must be the next boundary at or after
+        // `at_ms`; truncating a negative fractional quotient skipped a future
+        // beat (ms_per_beat is fractional when us/beat is not a multiple of
         // 1000, e.g. 333333).
         const beats = satBeatsFloor(at_ms / self.ms_per_beat);
         self.next_beat_ms = @as(f64, @floatFromInt(beats + 1)) * self.ms_per_beat;
-        // Both counters floor the beat count. `@mod` is already Euclidean, so
-        // pairing it with `@divTrunc` disagreed below zero: a seek to a negative
-        // ms (AIL_set_sequence_ms_position passes the value through verbatim)
-        // put beat -10 in a 4/4 bar at beat 3 of measure -1, where the two
-        // counters describe different bars. `@divFloor` makes the pair agree.
-        // The divisor is floored at 1 so no time signature can divide by zero.
+        // Both counters floor. `@mod` with `@divTrunc` disagreed below zero: a
+        // negative seek (AIL_set_sequence_ms_position passes it verbatim) put
+        // beat -10 of 4/4 at beat 3 of measure -1, two different bars.
+        // `@divFloor` agrees. Divisor floored at 1 against division by zero.
         const per_measure: i64 = @max(self.beats_per_measure, 1);
         const b: i64 = beats;
         self.current_beat_in_measure.store(@intCast(@mod(b, per_measure) + 1), .release);
@@ -1058,9 +976,9 @@ pub const Sequence = struct {
         self.resyncBeatClockAt(self.time_ms);
     }
 
-    /// Clamp a raw user/file BPM ratio into the range every consumer can
-    /// divide by: games request extreme values, and onRead needs a non-zero
-    /// divisor. onRead guards the same lower bound inline on its render path.
+    /// Clamp a raw user/file BPM ratio to a range every consumer can divide
+    /// by: games request extreme values. onRead guards the same lower bound
+    /// inline on its render path.
     fn clampedTempoRatio(raw: f64) f64 {
         return @max(0.01, @min(raw, 100.0));
     }
@@ -1099,7 +1017,7 @@ pub const Sequence = struct {
         }
         self.user_bpm = target_bpm;
         self.tempo_fade_start_ratio = self.tempo_ratio;
-        // Past the early return above, self.tempo is already known positive.
+        // self.tempo is positive past the early return.
         if (target_bpm > 0) {
             const raw = @as(f64, @floatFromInt(target_bpm)) / @as(f64, @floatFromInt(self.tempo));
             self.tempo_fade_target_ratio = clampedTempoRatio(raw);
@@ -1152,10 +1070,9 @@ pub const Sequence = struct {
             return error.DataSourceInitFailed;
         }
 
-        // Track the handle before handing it back: closeMidiDriver stops the
-        // sequences it holds before uninitializing the engine, so a sequence
-        // missing from that table would leave its sound attached to an engine
-        // that is being torn down under it.
+        // Track before returning: closeMidiDriver stops tracked sequences before
+        // uninitializing the engine, so an untracked one would keep its sound
+        // attached to an engine torn down under it.
         if (!root.registerSequence(self)) {
             ma.ma_data_source_uninit(&self.data_source);
             driver.allocator.destroy(self);
@@ -1164,12 +1081,11 @@ pub const Sequence = struct {
         return self;
     }
 
-    /// Release the handle. A second release of it, and a release from two
-    /// threads, frees the sequence once: the tracked-table entry is the claim
-    /// token, taken under the lock that guards the table, and a handle the table
-    /// does not name is one that is already gone. The free behind it is not
-    /// idempotent, so a repeat uninitializes a sound and a data source over
-    /// freed memory and hands the allocator an address it has released.
+    /// Release the handle. A repeat release, or releases from two threads,
+    /// free it once: the tracked-table entry is the claim token, taken under
+    /// the table lock, and a handle the table does not name is already gone.
+    /// The free is not idempotent; a repeat would uninit a sound and data
+    /// source in freed memory and double-free.
     pub fn deinit(self: *Sequence) void {
         if (!root.claimSequenceRelease(self)) {
             log("Sequence.deinit: this handle has already been released; the release is ignored\n", .{});
@@ -1187,26 +1103,25 @@ pub const Sequence = struct {
     }
 
     fn onRead(pDataSource: ?*ma.ma_data_source, pFramesOut: ?*anyopaque, frameCount: ma.ma_uint64, pFramesRead: ?*ma.ma_uint64) callconv(.c) ma.ma_result {
-        // Pointer arithmetic, not @fieldParentPtr: on a 32-bit target
-        // `data_source` sits at a 2-aligned offset, so recovering the parent
-        // through the field pointer's type (alignment 2) to the parent type
-        // (alignment @alignOf(Sequence)) is a compile error there even though
-        // the allocation really is Sequence-aligned (`create(Sequence)`).
+        // Pointer arithmetic, not @fieldParentPtr: on 32-bit `data_source` is
+        // at a 2-aligned offset, so recovering the parent (alignment
+        // @alignOf(Sequence)) from the field pointer type (alignment 2) is a
+        // compile error, though `create(Sequence)` aligns the allocation.
         const self: *Sequence = @ptrFromInt(@intFromPtr(pDataSource.?) - @offsetOf(Sequence, "data_source"));
         if (!self.is_playing.load(.acquire)) {
             if (pFramesRead) |pr| pr.* = 0;
             return ma.MA_SUCCESS;
         }
-        // tryLock so the audio thread never blocks waiting for a control-path
-        // method (start/stop/setMsPosition/etc.). If contended, render silence
-        // for this buffer. The next callback retries.
+        // tryLock: the audio thread never blocks on a control-path method
+        // (start/stop/setMsPosition/etc.). Contended: render silence for this
+        // buffer; the next callback retries.
         if (!self.state_mutex.tryLock()) {
             if (pFramesRead) |pr| pr.* = 0;
             return ma.MA_SUCCESS;
         }
         defer self.state_mutex.unlock(io);
-        // Hold the bank for the whole callback, so a game thread that swaps it
-        // waits out this render instead of freeing the bank mid-callback.
+        // Hold the bank for the whole callback so a swap waits out this render
+        // instead of freeing it mid-callback.
         const soundfont = self.driver.claimSoundfont() orelse {
             if (pFramesRead) |pr| pr.* = 0;
             return ma.MA_SUCCESS;
@@ -1240,9 +1155,8 @@ pub const Sequence = struct {
                         tsf.TML_PROGRAM_CHANGE => {
                             const prog = openmiles_tml_get_program(msg);
                             var allow: i32 = 1;
-                            // One load, one call: a second load inside the guard
-                            // can observe an unregister that landed between the
-                            // two and hand @ptrFromInt(0) to the call.
+                            // One load, one call: a second load could see an
+                            // unregister in between and call @ptrFromInt(0).
                             const timbre_raw = self.driver.timbre_callback.load(.acquire);
                             if (timbre_raw != 0) {
                                 // AILTIMBRECB(HMDIDRIVER hmi, S32 bank, S32 patch)
@@ -1289,7 +1203,7 @@ pub const Sequence = struct {
                                     }
                                 }
                             } else if (ctrl == 112) {
-                                // XMIDI prefix event — notify game.
+                                // XMIDI prefix event: notify game.
                                 // AILPREFIXCB: S32 cb(HSEQUENCE seq, S32 log, S32 data)
                                 const prefix_raw = self.prefix_callback.load(.acquire);
                                 if (prefix_raw != 0) {
@@ -1297,7 +1211,7 @@ pub const Sequence = struct {
                                     _ = cb(self, @intCast(val), @intCast(msg.*.channel));
                                 }
                             } else if (ctrl == 119) {
-                                // XMIDI trigger marker — notify game.
+                                // XMIDI trigger marker: notify game.
                                 // AILTRIGGERCB: void cb(HSEQUENCE seq, S32 log, S32 data)
                                 const trigger_raw = self.trigger_callback.load(.acquire);
                                 if (trigger_raw != 0) {
@@ -1325,12 +1239,10 @@ pub const Sequence = struct {
                         },
                         tsf.TML_SET_TEMPO => {
                             self.applyTempoEvent(msg);
-                            // Only a tempo event (via applyTempoEvent) rewrites
-                            // tempo_ratio between renders: advanceTempoFade runs
-                            // after a render, never here, and no other switch arm
-                            // touches tempo fields. Refresh the clamped product
-                            // so this next chunk divides by it, instead of
-                            // recomputing the invariant product per event.
+                            // Only a tempo event rewrites tempo_ratio between
+                            // renders (advanceTempoFade runs after a render; no
+                            // other arm touches tempo), so refresh the clamped
+                            // product here rather than per event.
                             msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
                         },
                         else => {},
@@ -1343,10 +1255,7 @@ pub const Sequence = struct {
                 const rawFramesUntilEvent = @max(0.0, @min(timeToNextEvent / msPerFrameEffective, @as(f64, @floatFromInt(frameCount))));
                 const framesUntilEvent = @as(ma.ma_uint64, @intFromFloat(rawFramesUntilEvent));
                 const framesToRender = @min(framesRemaining, @max(1, framesUntilEvent));
-                // One conversion per chunk: framesToRender is converted from
-                // u64 to f64 twice below (realMs, time_ms); hoisting it
-                // verbatim removes one conversion from every chunk of every
-                // buffer on the audio thread.
+                // Converted once, used twice (realMs, time_ms).
                 const render_f: f64 = @floatFromInt(framesToRender);
                 tsf.tsf_render_float(soundfont, buffer + (@as(usize, @intCast(framesProcessed)) * 2), @intCast(@as(usize, @intCast(framesToRender))), 0);
                 const realMs = render_f * msPerFrame;
@@ -1423,10 +1332,9 @@ pub const Sequence = struct {
     }
 
     /// Advance the beat clock to the current time, firing the beat callback for
-    /// every beat crossed. The clock advances whether or not a callback is
-    /// registered: AIL_sequence_position reports these same beat/measure
-    /// counters, and returning early with no callback left them frozen at 1,1
-    /// for the whole of a playing sequence.
+    /// every beat crossed. The clock advances even with no callback registered:
+    /// AIL_sequence_position reports these counters, which an early return
+    /// froze at 1,1 for the whole sequence.
     fn fireBeatCallbacks(self: *Sequence) void {
         if (self.ms_per_beat <= 0) return;
         const cb_ptr = self.beat_callback.load(.acquire);
@@ -1446,10 +1354,10 @@ pub const Sequence = struct {
                 self.current_measure.store(measure + 1, .release);
             }
         }
-        // A buffer longer than the budget (a very fast tempo, or a tempo change
-        // that shortened the beat) leaves next_beat_ms behind time_ms, so every
-        // later call re-fires the same capped run and the reported beat stays
-        // wrong forever. Resync the clock to the derived position instead.
+        // More beats than the budget (a very fast tempo, or a tempo change that
+        // shortened the beat) leaves next_beat_ms behind time_ms, so every later
+        // call would re-fire the capped run with a wrong beat forever. Resync to
+        // the derived position.
         if (budget == 0 and self.time_ms >= self.next_beat_ms) {
             self.resyncBeatClock();
         }
@@ -1479,23 +1387,21 @@ pub const Sequence = struct {
             break :blk data;
         };
 
-        // Parse into a local first: only swap (and free the old sequence) once
-        // the new data has parsed. Failing mid-swap would leave current_msg
-        // pointing at freed TML memory while a playing sequence kept rendering.
-        // tml_load_memory takes a C `int`; a length past that cannot be narrowed
-        // without the @intCast panicking, so reject it as the file paths do.
+        // Parse into a local first; swap (and free the old sequence) only after
+        // a successful parse, or current_msg could point at freed TML memory
+        // while playback renders. tml_load_memory takes a C `int`; a longer
+        // length would panic the @intCast, so reject it as the file paths do.
         if (smf_data.len > std.math.maxInt(c_int)) {
             log("loadMidi: sequence is {d} bytes, past what a C int length carries\n", .{smf_data.len});
             return error.MidiLoadFailed;
         }
         const loaded = tsf.tml_load_memory(smf_data.ptr, @intCast(smf_data.len));
         if (loaded == null) return error.MidiLoadFailed;
-        // state_mutex across the swap and the fields rewritten from the new
-        // list below. onRead holds it for the whole of each render block, and
-        // clears is_playing only at the end of this function, so without it the
-        // audio thread can still be walking the old chain when tml_free runs:
-        // current_msg is followed through msg.*.next while it is freed. The
-        // parse above stays outside the lock; it touches nothing shared.
+        // Hold state_mutex across the swap and the field rewrites below. onRead
+        // holds it per render block, and is_playing clears only at the end of
+        // this function, so otherwise the audio thread could follow
+        // current_msg through msg.*.next while tml_free frees the old chain.
+        // The parse above touches nothing shared, so it stays outside.
         self.state_mutex.lockUncancelable(io);
         defer self.state_mutex.unlock(io);
         if (self.midi) |m| {
@@ -1529,25 +1435,22 @@ pub const Sequence = struct {
             self.tempo = self.initial_tempo;
             self.recalcTempoRatio(self.initial_tempo);
         }
-        // Loading a new sequence stops playback (MSS: init_sequence → stopped).
-        // The status goes back to SEQ_DONE, not SEQ_STOPPED: was_stopped is only
-        // set by AIL_stop_sequence, and SEQ_DONE also covers "not yet played".
+        // Loading stops playback (MSS: init_sequence → stopped). Status returns
+        // to SEQ_DONE, not SEQ_STOPPED: only AIL_stop_sequence sets
+        // was_stopped, and SEQ_DONE covers "not yet played".
         self.is_playing.store(false, .release);
         self.is_paused = false;
         self.is_done.store(false, .release);
         self.was_stopped.store(false, .release);
-        // The new file starts at zero, so the position its predecessor left
-        // behind goes with it: rewindToStart resets the beat clock, the XMIDI
-        // loop stack and any tempo fade on every pass, and resetToBeginning
-        // reseeds loops_remaining from loop_count. Without the same reset
-        // here a reused handle reports the old file's beat/measure and
-        // remaining loops until it is started again.
+        // The new file starts at zero, so reset what the predecessor left (as
+        // rewindToStart does for beat clock, XMIDI loop stack and tempo fade,
+        // and resetToBeginning for loops_remaining); otherwise a reused handle
+        // reports the old file's beat/measure and loops until restarted.
         self.loops_remaining = self.loop_count;
-        // A user tempo set on the predecessor file (AIL_set_sequence_tempo) is
-        // file state like the beat clock above, not a handle preference like
-        // volume/loop_count: keeping it made recalcTempoRatio apply the old
-        // file's ratio to this one and AIL_sequence_tempo report it. Clearing
-        // it (0 = follow the file) alongside the fade it drove restores both.
+        // A user tempo (AIL_set_sequence_tempo) is file state like the beat
+        // clock, not a handle preference like volume/loop_count: kept, it made
+        // recalcTempoRatio apply the old file's ratio and AIL_sequence_tempo
+        // report it. Clear it (0 = follow the file) and the fade it drove.
         self.user_bpm = 0;
         self.tempo_ratio = 1.0;
         self.tempo_fade_active = false;
@@ -1559,17 +1462,17 @@ pub const Sequence = struct {
         self.resyncBeatClockAt(0);
     }
 
-    /// Everything a pass back to the start of the sequence has to restore,
-    /// shared by the first start and a loop restart. `loops_remaining` is left
-    /// alone: the first pass seeds it from `loop_count`, a restart spends one.
+    /// What a pass back to the start must restore, shared by the first start
+    /// and a loop restart. `loops_remaining` is untouched: the first pass seeds
+    /// it from `loop_count`, a restart spends one.
     fn rewindToStart(self: *Sequence) void {
         self.allNotesOff();
         self.current_msg = self.midi;
         self.time_ms = 0;
         self.ms_per_beat = self.initial_ms_per_beat;
-        // The next pass starts at the file's own tempo: a tempo change applied
-        // during the pass finished must not leak into it, or ms_per_beat and
-        // tempo disagree and the loop plays at the wrong speed.
+        // Restart at the file's tempo: a tempo change from the finished pass
+        // must not leak in, or ms_per_beat and tempo disagree and the loop
+        // plays at the wrong speed.
         self.tempo = self.initial_tempo;
         self.tempo_fade_active = false;
         self.recalcTempoRatio(self.initial_tempo);
@@ -1598,9 +1501,9 @@ pub const Sequence = struct {
         self.resetToBeginning();
         const start_result = ma.ma_sound_start(&self.sound);
         if (start_result != ma.MA_SUCCESS) {
-            // Same contract as pause/resume below: a failed start must not be
-            // recorded as playing, or status() reports SEQ_PLAYING for a
-            // silent sequence and the game waits forever for its end callback.
+            // As in pause/resume: a failed start is not playing, or status()
+            // reports SEQ_PLAYING for a silent sequence and the game waits
+            // forever for its end callback.
             log("Sequence.start: ma_sound_start failed ({d}: {s}); the sequence stays stopped\n", .{ start_result, root.maResultDescription(start_result) });
             self.is_playing.store(false, .release);
             self.is_done.store(false, .release);
@@ -1628,9 +1531,9 @@ pub const Sequence = struct {
         self.state_mutex.lockUncancelable(io);
         defer self.state_mutex.unlock(io);
         if (self.is_initialized) {
-            // A failed stop leaves the voice playing: clearing is_playing and
-            // rewinding would report SEQ_STOPPED over audible playback, the
-            // same lie pause() refuses on this handle.
+            // A failed stop leaves the voice playing; clearing is_playing and
+            // rewinding would report SEQ_STOPPED over audible playback (pause()
+            // refuses the same).
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
                 log("Sequence.stop: ma_sound_stop failed ({d}: {s}); the sequence keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
@@ -1649,9 +1552,8 @@ pub const Sequence = struct {
         defer self.state_mutex.unlock(io);
         if (self.is_playing.load(.acquire) and !self.is_paused) {
             if (self.is_initialized) {
-                // Setting is_paused on a failed stop would report a
-                // still-playing sequence as paused; only record it when the
-                // stop landed.
+                // Set is_paused only if the stop landed, or a playing
+                // sequence reports paused.
                 const stop_result = ma.ma_sound_stop(&self.sound);
                 if (stop_result != ma.MA_SUCCESS) {
                     log("Sequence.pause: ma_sound_stop failed ({d}: {s}); the sequence keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
@@ -1667,8 +1569,8 @@ pub const Sequence = struct {
         defer self.state_mutex.unlock(io);
         if (self.is_playing.load(.acquire) and self.is_paused) {
             if (self.is_initialized) {
-                // Clearing is_paused on a failed start would report a stopped
-                // sequence as playing; only clear it when the voice starts.
+                // Clear is_paused only if the voice starts, or a stopped
+                // sequence reports playing.
                 const start_result = ma.ma_sound_start(&self.sound);
                 if (start_result != ma.MA_SUCCESS) {
                     log("Sequence.resumePlayback: ma_sound_start failed ({d}: {s}); the sequence stays paused\n", .{ start_result, root.maResultDescription(start_result) });
@@ -1682,10 +1584,9 @@ pub const Sequence = struct {
     pub fn status(self: *Sequence) MidiStatus {
         if (self.is_playing.load(.acquire)) return .playing; // includes paused state
         if (self.is_done.load(.acquire)) return .done;
-        // Loaded-but-never-played -> SEQ_DONE; only after AIL_stop_sequence is it
-        // SEQ_STOPPED (SEQ_DONE covers "finished or not yet played"). A
-        // sequence that never reached a sound is still reportable as stopped:
-        // AIL_stop_sequence marks it whether or not start() got that far.
+        // Loaded-but-never-played -> SEQ_DONE ("finished or not yet played");
+        // SEQ_STOPPED only after AIL_stop_sequence, which marks it even if
+        // start() never reached a sound.
         return if (self.was_stopped.load(.acquire)) .stopped else .done;
     }
 
@@ -1712,10 +1613,9 @@ pub const Sequence = struct {
         return root.gainToMssVolume(self.volume);
     }
 
-    // One MsPosition for every getMsPosition() surface: Sample defines it
-    // (engine/digital.zig) and Sample3D already aliases that definition, so
-    // Sequence aliases it too rather than restating an identical struct that
-    // can drift from the sample one.
+    // One MsPosition for every getMsPosition(): defined by Sample
+    // (engine/digital.zig), aliased by Sample3D and here so copies cannot
+    // drift.
     pub const MsPosition = root.Sample.MsPosition;
 
     pub fn getMsPosition(self: *Sequence) MsPosition {
@@ -1733,23 +1633,20 @@ pub const Sequence = struct {
         self.allNotesOff();
         const target_ms = @as(f64, @floatFromInt(ms));
         self.time_ms = target_ms;
-        // Replay all non-note events before the target position to restore instrument/channel state
-        // (program changes, control changes, pitch bends, tempo changes).  This ensures channels have
-        // the correct patches, volumes, pans etc. after seeking — as if the MIDI had played through.
+        // Replay non-note events before the target (program, control, pitch
+        // bend, tempo) so channels have the patches, volumes, pans etc. they
+        // would have had playing through.
         self.current_msg = self.midi;
         const soundfont = self.driver.claimSoundfont();
         defer if (soundfont != null) self.driver.releaseSoundfontClaim();
         while (self.current_msg) |msg| {
             if (@as(f64, @floatFromInt(msg.*.time)) >= target_ms) break;
-            // Update tempo so beat/measure recalculation below uses the tempo
-            // that was active at the seek point, not the file's initial tempo.
-            // The seek consumes every event it passes, so this cannot sit
-            // behind the soundfont claim: a driver with no bank loaded still
-            // needs the tempo clock the seek point implies.
+            // Track tempo so the beat/measure recalculation uses the tempo at
+            // the seek point, not the initial one. Outside the soundfont check:
+            // a driver with no bank still needs the seek point's tempo clock.
             if (msg.*.type == tsf.TML_SET_TEMPO) self.applyTempoEvent(msg);
             if (soundfont) |sf| {
-                // Apply channel mapping so seek-replay state targets the same
-                // physical channel that onRead will use for live events.
+                // Map channels as onRead does for live events.
                 const phys_ch = self.mapChannel(msg.*.channel);
                 switch (msg.*.type) {
                     tsf.TML_PROGRAM_CHANGE => {
@@ -1801,13 +1698,11 @@ pub const Sequence = struct {
     }
 
     pub fn load(self: *Sequence, data: *anyopaque, size: i32) !void {
-        // Guard the narrowing like Sample.load does: a negative size panics on
-        // the i32 -> usize cast in safe modes and becomes a ~4 GB slice in
-        // ReleaseFast. The shared whole-file bound applies for the same reason
-        // Sample.load carries it: a caller-supplied length is a claim about a
-        // buffer this module cannot measure, so anything past the bound every
-        // file load carries is a lying length that would slice (and hand the
-        // MIDI parser) far past the allocation.
+        // Guarded as in Sample.load: a negative size panics the i32 -> usize
+        // cast in safe modes and becomes a ~4 GB slice in ReleaseFast. The
+        // caller's length is unmeasurable here, so one past the whole-file
+        // bound is a lie that would slice (and feed the MIDI parser) far past
+        // the allocation.
         if (size <= 0) return error.InvalidParam;
         if (@as(u64, @intCast(size)) > root.max_file_load_bytes) return error.InvalidParam;
         try self.loadMidi(@as([*]const u8, @ptrCast(data))[0..@intCast(size)], 0);
@@ -1815,12 +1710,11 @@ pub const Sequence = struct {
 
     pub fn ensureSoundInitialized(self: *Sequence) !void {
         if (self.is_initialized) return;
-        // Auto-create a digital driver if none exists (game may only have opened
-        // a MIDI driver). Go through openDigitalDriver: init() alone leaves the
-        // new driver out of the current-driver handle, so this branch would run
-        // again for every sequence and each one would build another miniaudio
-        // engine that nothing can close. A null return already logged the reason;
-        // the branch below reports it to the caller as error.NoDigitalDriver.
+        // Auto-create a digital driver if none exists (the game may have opened
+        // only a MIDI driver), via openDigitalDriver: init() alone leaves it
+        // out of the current-driver handle, so every sequence would build
+        // another unclosable miniaudio engine. A null return already logged
+        // why; the branch below returns error.NoDigitalDriver.
         _ = root.openDigitalDriver(44100, 16, 2);
         if (root.lastDigitalDriver()) |driver| {
             const result = ma.ma_sound_init_from_data_source(&driver.engine, @ptrCast(&self.data_source), ma.MA_SOUND_FLAG_NO_SPATIALIZATION, null, &self.sound);
@@ -1836,19 +1730,19 @@ pub const Sequence = struct {
 test "bpmFromUsPerBeat never truncates a slow tempo to zero" {
     try testing.expectEqual(@as(i32, 120), bpmFromUsPerBeat(500_000)); // 500 ms/beat
     try testing.expectEqual(@as(i32, 1), bpmFromUsPerBeat(60_000_000)); // exactly 60 s/beat
-    // Past 60 s/beat the quotient falls under 1: 0 BPM is a value AIL_tempo
-    // reports and no tempo-ratio consumer can divide by.
+    // Past 60 s/beat the quotient is under 1: AIL_tempo would report 0 BPM,
+    // which no tempo-ratio consumer can divide by.
     try testing.expectEqual(@as(i32, 1), bpmFromUsPerBeat(60_000_001));
     try testing.expectEqual(@as(i32, 1), bpmFromUsPerBeat(std.math.maxInt(u32)));
-    // Zero us/beat divides by zero: the quotient is +Inf, which saturated to
-    // maxInt(i32) BPM. A non-positive value reads as the slowest tempo.
+    // Zero us/beat gives +Inf, which saturated to maxInt(i32) BPM.
+    // Non-positive reads as the slowest tempo.
     try testing.expectEqual(@as(i32, 1), bpmFromUsPerBeat(0));
     try testing.expectEqual(@as(i32, 1), bpmFromUsPerBeat(-500_000));
 }
 
 test "bpmFromUsPerBeat rounds to nearest instead of understating by one" {
-    // 121 BPM written as whole microseconds: 60e6/121 = 495867.77 -> 495868.
-    // The true quotient is 120.99999..., which truncation reported as 120.
+    // 121 BPM in whole us: 60e6/121 = 495867.77 -> 495868, whose quotient
+    // 120.99999... truncation reported as 120.
     try testing.expectEqual(@as(i32, 121), bpmFromUsPerBeat(495_868));
     try testing.expectEqual(@as(i32, 60), bpmFromUsPerBeat(1_000_001));
     // And a quotient just below .5 still rounds down.
@@ -1908,9 +1802,8 @@ test "beat clock resyncs after the per-call beat budget is spent" {
     seq.next_beat_ms = 1.0;
     seq.time_ms = 1000.0;
     seq.fireBeatCallbacks();
-    // Resynced to the derived position rather than left 984 ms behind the clock,
-    // which would make every later call re-run the capped loop and report the
-    // same stale beat.
+    // Resynced to the derived position, not left 984 ms behind, which would
+    // re-run the capped loop every call with the same stale beat.
     try testing.expectEqual(@as(i32, 1), seq.current_beat_in_measure.load(.acquire));
     try testing.expectEqual(@as(i32, 251), seq.current_measure.load(.acquire));
     try testing.expectEqual(@as(f64, 1001.0), seq.next_beat_ms);
@@ -1922,8 +1815,7 @@ test "a mid-sequence tempo change re-anchors the beat grid" {
     const seq = try Sequence.init(driver);
     defer seq.deinit();
 
-    // 60 BPM, four beats into the song, with the next beat still a full beat
-    // away on the old 1000 ms grid.
+    // 60 BPM, four beats in, next beat a full beat away on the 1000 ms grid.
     seq.ms_per_beat = 1000.0;
     seq.initial_ms_per_beat = 1000.0;
     seq.tempo = 60;
@@ -1935,9 +1827,8 @@ test "a mid-sequence tempo change re-anchors the beat grid" {
     try testing.expectEqual(@as(i32, 1), seq.current_beat_in_measure.load(.acquire));
     try testing.expectEqual(@as(i32, 2), seq.current_measure.load(.acquire));
 
-    // The file doubles the tempo at this point. Beats 4.5 and 4.9 of the old
-    // grid have to fall where the new grid puts them, not where the pending
-    // old-grid deadline sat.
+    // The file doubles the tempo here. Old-grid beats 4.5 and 4.9 must fall
+    // where the new grid puts them, not at the pending old-grid deadline.
     seq.time_ms = 4100.0;
     seq.ms_per_beat = 500.0;
     seq.resyncBeatClock();
@@ -1953,14 +1844,13 @@ test "beat and measure agree on a position before the start of the sequence" {
     const seq = try Sequence.init(driver);
     defer seq.deinit();
 
-    // AIL_set_sequence_ms_position hands a negative ms straight through, so
-    // -5000 ms at 500 ms/beat is beat -10, ten beats before the first one.
+    // AIL_set_sequence_ms_position passes negative ms through: -5000 ms at
+    // 500 ms/beat is beat -10, ten beats before the first.
     seq.ms_per_beat = 500.0;
     seq.beats_per_measure = 4;
     seq.resyncBeatClockAt(-5000.0);
     // Measure -2 spans beats -10..-7, so -10 is its third beat. Truncating
-    // division put it at beat 3 of measure -1, a bar the beat does not belong
-    // to.
+    // division put it at beat 3 of measure -1, the wrong bar.
     try testing.expectEqual(@as(i32, 3), seq.current_beat_in_measure.load(.acquire));
     try testing.expectEqual(@as(i32, -2), seq.current_measure.load(.acquire));
     try testing.expectEqual(@as(f64, -4500.0), seq.next_beat_ms);
@@ -1975,17 +1865,15 @@ test "beat and measure agree on a position before the start of the sequence" {
 }
 
 test "a swap whose bank is still rendering returns instead of waiting forever" {
-    // The state a swap can deadlock in: a render holds a claim and is parked
-    // inside a game callback that is itself waiting on this thread. The swap
-    // has to publish the replacement, come back within its budget, and leave
-    // the bank it could not close for a later swap.
+    // The deadlock-prone state: a render holds a claim, parked in a game
+    // callback waiting on this thread. The swap must publish the replacement,
+    // return within budget, and leave the unclosed bank for a later swap.
     //
-    // The wall-clock bound below is a shipped-mode figure: only
-    // ReleaseFast is the shipped mode, so asserting elapsed time in Debug
-    // or ReleaseSafe judges that build's wait loop, not the swap that
-    // ships. Skip there before allocating (a pass would read as the bound
-    // having been checked, and a mid-test skip would leak the driver);
-    // the shipped run still asserts it.
+    // The wall-clock bound holds for ReleaseFast, the only shipped mode;
+    // timing Debug or ReleaseSafe judges their wait loop, not the shipped
+    // swap. Skip there before allocating (a pass would read as the bound
+    // checked, and a mid-test skip would leak the driver); the shipped run
+    // still asserts it.
     if (@import("builtin").mode != .fast) return error.SkipZigTest;
     const driver = try MidiDriver.init(testing.allocator);
     var bank: u8 = 0;
@@ -2003,8 +1891,7 @@ test "a swap whose bank is still rendering returns instead of waiting forever" {
     try testing.expect(elapsed_ns < 4 * @as(i64, @intCast(MidiDriver.swap_wait_budget_ms)) * std.time.ns_per_ms);
     try testing.expectEqual(@as(usize, 1), driver.pending_closes.items.len);
 
-    // The claim is the stuck render's, and this test is not it: drop the list
-    // rather than let deinit close a pointer that is not a bank.
+    // Not a real bank: drop the list so deinit does not close it.
     driver.pending_closes.clearRetainingCapacity();
     driver.releaseSoundfontClaim();
     driver.deinit();

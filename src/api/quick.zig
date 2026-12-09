@@ -9,8 +9,8 @@ const Sample = openmiles.Sample;
 
 pub fn AIL_quick_startup(use_dig: i32, use_midi: i32, rate: u32, bits: i32, channels: i32) callconv(.winapi) void {
     log("AIL_quick_startup(use_dig={d}, use_midi={d}, rate={d}, bits={d}, channels={d})\n", .{ use_dig, use_midi, rate, bits, channels });
-    // Ensure the startup provider exists so plugins can call RIB_provider_library_handle()
-    // to register themselves (AIL_startup is not always called when using the Quick API).
+    // Create the startup provider so plugins can register via
+    // RIB_provider_library_handle(); Quick API users may skip AIL_startup.
     openmiles.startup();
     if (use_dig != 0) _ = openmiles.openDigitalDriver(rate, bits, channels);
     if (use_midi != 0) _ = openmiles.openMidiDriver();
@@ -31,7 +31,7 @@ fn newQuickSample(d: *DigitalDriver, what: []const u8) ?*Sample {
 
 // Read `filename` into a fresh quick sample: through the app's VFS callbacks
 // when it installed any, off disk otherwise. A failure sets the last error and
-// releases the partial sample, so every caller gets the same outcome.
+// releases the partial sample.
 fn loadQuickSample(d: *DigitalDriver, filename: [*:0]const u8) ?*Sample {
     const s = newQuickSample(d, "Failed to allocate sample for quick load") orelse return null;
     if (openmiles.currentFileCallbacks() != null) {
@@ -45,10 +45,9 @@ fn loadQuickSample(d: *DigitalDriver, filename: [*:0]const u8) ?*Sample {
             };
             return s;
         } else |err| {
-            // The app replaced the filesystem, so a read it could not serve is a
-            // failed load, not a hint to read a different file off disk: falling
-            // through loaded an unrelated same-named file, or reported a disk
-            // failure for an asset the VFS never had.
+            // The app replaced the filesystem: a read it cannot serve fails the
+            // load rather than falling through to an unrelated same-named file
+            // on disk.
             log("AIL_quick_load: callback read of '{s}' failed ({any})\n", .{ filename, err });
             openmiles.setLastErrorFmt("AIL_quick_load: callback cannot read '{s}' ({any})", .{ filename, err });
             s.deinit();
@@ -74,11 +73,9 @@ pub fn AIL_quick_load_mem(data: *anyopaque, size: u32) callconv(.winapi) ?*Sampl
     openmiles.clearLastError();
     const d = openmiles.lastDigitalDriver() orelse return null;
     const s = newQuickSample(d, "Failed to allocate sample for quick load") orelse return null;
-    // The handle owns its image. A quick sample is a self-contained asset
-    // the game plays, copies, and unloads independently of the buffer it
-    // passed in: borrowing the caller's memory left AIL_quick_copy with
-    // nothing to duplicate (it returned a handle holding no audio at all)
-    // and left the sample reading memory the app was free to reuse.
+    // The handle owns a copy of its image: a quick sample is played, copied
+    // and unloaded independently of the caller's buffer, which the app may
+    // reuse, and AIL_quick_copy needs an image to duplicate.
     if (size == 0) {
         // No length given: fall back to header/bounded detection, which has
         // no image to copy from.
@@ -89,9 +86,8 @@ pub fn AIL_quick_load_mem(data: *anyopaque, size: u32) callconv(.winapi) ?*Sampl
             return null;
         };
     } else if (@as(u64, size) > openmiles.max_file_load_bytes) {
-        // Past the bound every file load carries: duplicating `size` bytes
-        // from the caller's pointer would copy (and own) up to 4 GiB over an
-        // image of unknown extent. Refuse as an over-cap file load fails.
+        // Past the file-load bound: copying `size` bytes would own up to
+        // 4 GiB from an image of unknown extent. Refuse like an over-cap load.
         log("AIL_quick_load_mem: refusing {d} bytes, past the {d}-byte image cap\n", .{ size, openmiles.max_file_load_bytes });
         openmiles.setLastErrorFmt("AIL_quick_load_mem: {d} bytes exceeds the size limit", .{size});
         s.deinit();
@@ -109,8 +105,8 @@ pub fn AIL_quick_load_mem(data: *anyopaque, size: u32) callconv(.winapi) ?*Sampl
     return s;
 }
 // AIL_quick_load_named_mem(void const *mem, char const *filename, U32 size) -> HAUDIO
-// Like AIL_quick_load_mem, but the filename supplies a format hint. Our loader
-// auto-detects the format from the data, so the name is advisory only.
+// AIL_quick_load_mem plus a filename format hint; the loader detects the
+// format from the data, so the name is advisory.
 pub fn AIL_quick_load_named_mem(data: ?*anyopaque, filename: ?[*:0]const u8, size: u32) callconv(.winapi) ?*Sample {
     const d = data orelse return null;
     if (filename) |f| {
@@ -128,9 +124,8 @@ pub fn AIL_quick_copy(s_opt: ?*Sample) callconv(.winapi) ?*Sample {
     const new_s = newQuickSample(d, "Failed to allocate sample for quick copy") orelse return null;
     const buf = s.owned_buffer orelse {
         // A sample with no owned image (a bounded streaming mount, or one
-        // loaded from a bare pointer) has nothing to duplicate. Handing back
-        // an empty handle instead reported success and the copy then played
-        // silence forever, with no way for the caller to tell.
+        // loaded from a bare pointer) has nothing to duplicate; an empty
+        // handle would report success and play silence.
         openmiles.setLastError("Cannot copy a sample that holds no image");
         new_s.deinit();
         return null;
@@ -149,8 +144,8 @@ pub fn AIL_quick_unload(s_opt: ?*Sample) callconv(.winapi) void {
     s.deinit();
 }
 pub fn AIL_quick_play(s_opt: ?*Sample, loop_count: i32) callconv(.winapi) i32 {
-    // SDK: S32 result — 0 on a null/invalid handle, non-zero once the sample is
-    // playing. A loaded quick-audio sample always starts here, so report 1.
+    // SDK: S32, 0 on a null/invalid handle, non-zero once playing. A loaded
+    // quick-audio sample always starts here, so report 1.
     const s = s_opt orelse return 0;
     log("AIL_quick_play(s={*}, loop_count={d})\n", .{ s, loop_count });
     s.setLoopCount(loop_count);
@@ -166,9 +161,8 @@ pub fn AIL_quick_status(s_opt: ?*Sample) callconv(.winapi) i32 {
     const s = s_opt orelse return 0;
     // The Quick API uses its own QSTAT_* enum (DONE=1, LOADED=2, PLAYING=3),
     // NOT the SMP_* sample-status bitmask (FREE=1/DONE=2/PLAYING=4/STOPPED=8).
-    // A loaded-but-never-played sample is SMP_DONE at the sample level, but the
-    // Quick API reports it as QSTAT_LOADED; only after it has actually played and
-    // finished is it QSTAT_DONE.
+    // A never-played sample is SMP_DONE but QSTAT_LOADED; QSTAT_DONE only
+    // after it has played and finished.
     const st: i32 = switch (s.status()) {
         .playing, .playing_but_released => @backingInt(openmiles.QuickStatus.playing),
         .done => if (s.has_played) @backingInt(openmiles.QuickStatus.done) else @backingInt(openmiles.QuickStatus.loaded),
@@ -185,14 +179,13 @@ pub fn AIL_quick_set_volume(s_opt: ?*Sample, volume: i32, extravol: i32) callcon
     const scaled: i32 = @intCast(@divTrunc(@as(i64, std.math.clamp(volume, 0, 127)) * ev, 127));
     s.setVolume(scaled);
 }
-// 6.2 and later (6.5h, 7.0k): the float API uses F32 volume/extravol on the
-// 0.0..1.0 scale. See the version split at the export table in src/main.zig.
+// 6.2 and later (6.5h, 7.0k): F32 volume/extravol on the 0.0..1.0 scale. See
+// the version split at the export table in src/main.zig.
 pub fn AIL_quick_set_volume_f32(s_opt: ?*Sample, volume: f32, extravol: f32) callconv(.winapi) void {
     const s = s_opt orelse return;
     log("AIL_quick_set_volume_f32(s={*}, volume={d}, extravol={d})\n", .{ s, volume, extravol });
-    // NaN fails safe (silence): clamp() maps NaN to the upper bound, so a
-    // garbage float would otherwise come out at full volume, as the other
-    // volume entry points already avoid.
+    // NaN fails safe (silence), as in the other volume entry points:
+    // clamp() maps NaN to the upper bound, i.e. full volume.
     const v = openmiles.clampUnitOr(volume, 0.0) *
         openmiles.clampUnitOr(extravol, 0.0);
     s.setVolume(openmiles.unitToMidi127(v));
@@ -218,15 +211,14 @@ pub fn AIL_quick_set_ms_position(s_opt: ?*Sample, ms: i32) callconv(.winapi) voi
 pub fn AIL_quick_halt(s_opt: ?*Sample) callconv(.winapi) void {
     const s = s_opt orelse return;
     log("AIL_quick_halt(s={*})\n", .{s});
-    // Real MSS AIL_quick_halt calls AIL_end_sample (stop + mark done) and then
-    // clears the HAUDIO's handle reference — it does NOT free the sample. The
-    // backing handle stays valid so the title can reload/replay it. Freeing
-    // here would dangle every later AIL_quick_* call on the same handle.
+    // Real MSS AIL_quick_halt calls AIL_end_sample (stop + mark done) and
+    // clears the HAUDIO's handle reference; it does NOT free the sample, so
+    // later AIL_quick_* calls on the handle (reload/replay) stay valid.
     s.end();
 }
 // SDK (mss.h): AIL_quick_set_reverb(HAUDIO, F32 reverb_level,
-// F32 reverb_reflect_time, F32 reverb_decay_time) -- no "room_type". The engine's
-// setReverb takes (decay, wet level, delay), so map accordingly.
+// F32 reverb_reflect_time, F32 reverb_decay_time), no "room_type". Mapped onto
+// the engine's setReverb(decay, wet level, delay).
 pub fn AIL_quick_set_reverb(s_opt: ?*Sample, reverb_level: f32, reverb_reflect_time: f32, reverb_decay_time: f32) callconv(.winapi) void {
     const s = s_opt orelse return;
     s.setReverb(reverb_decay_time, reverb_level, reverb_reflect_time);
@@ -248,8 +240,8 @@ pub fn AIL_quick_handles(quick_ptr: ?*?*Sample, dig_ptr: ?*?*DigitalDriver, midi
     if (dig_ptr) |p| p.* = openmiles.lastDigitalDriver();
     if (midi_ptr) |p| p.* = openmiles.lastMidiDriver();
 }
-// MSS 3.x form: 2 args @8 (digital + MIDI driver handles, no DLS slot).
-// Exported as _AIL_quick_handles@8 for v3 only.
+// MSS 3.x form, @8 (digital + MIDI driver handles, no DLS slot). Exported as
+// _AIL_quick_handles@8 for v3 only.
 pub fn AIL_quick_handles_v3(dig_ptr: ?*?*DigitalDriver, midi_ptr: ?*?*openmiles.MidiDriver) callconv(.winapi) void {
     if (dig_ptr) |p| p.* = openmiles.lastDigitalDriver();
     if (midi_ptr) |p| p.* = openmiles.lastMidiDriver();

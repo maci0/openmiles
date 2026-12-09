@@ -48,7 +48,7 @@ pub fn AIL_set_3D_sample_file(s: ?*anyopaque, data: ?*anyopaque) callconv(.winap
     };
     return 1;
 }
-// MSS uses the same function for both listener and sample positioning; the obj handle determines which.
+// MSS positions listener and sample with one function; the obj handle decides.
 pub fn AIL_set_3D_position(obj: ?*anyopaque, x: f32, y: f32, z: f32) callconv(.winapi) void {
     const o = obj orelse return;
     if (openmiles.isKnownDriver(o)) {
@@ -88,13 +88,12 @@ pub fn AIL_set_3D_sample_distances(s: ?*anyopaque, max_dist: f32, min_dist: f32)
 }
 // v5 ABI (4.0 has no 3D sample API): AIL_(set_)3D_sample_distances were
 // 5-arg (@20); 5.0m..5.0r add a *_float_distances @20 pair, which no build
-// exports (never_export: 5.0b lacks it). Disassembly of 5.0h confirms
-// the H3DSAMPLE handle plus four trailing slots (the v6 max/min and two further
-// distance-model values whose meaning no available SDK documents). The two
-// _distances_v5 variants satisfy the @20 imports, applying the known max/min
-// in v6 argument order and ignoring the extra two, so v5 games link and get
-// approximately correct distance falloff. The v6+ build exports the 3-arg
-// (@12) form above.
+// exports (never_export: 5.0b lacks it). 5.0h disassembly shows the H3DSAMPLE
+// handle plus four slots (the v6 max/min and two distance-model values no
+// available SDK documents). The _distances_v5 variants satisfy the @20
+// imports, applying max/min in v6 argument order and ignoring the extra two,
+// so v5 games link and get approximately correct falloff. The v6+ build
+// exports the 3-arg (@12) form above.
 pub fn AIL_set_3D_sample_distances_v5(s: ?*anyopaque, max_dist: f32, min_dist: f32, a3: f32, a4: f32) callconv(.winapi) void {
     _ = a3;
     _ = a4;
@@ -162,10 +161,9 @@ pub fn AIL_set_3D_sample_volume(s: ?*anyopaque, volume: i32) callconv(.winapi) v
 pub fn AIL_3D_sample_loop_count(s: ?*anyopaque) callconv(.winapi) i32 {
     const p = s orelse return 0;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    // The SDK field this reads is S->loop_count, the count that decrements during
-    // playback, so it reports the remaining plays -- exactly as
-    // AIL_sample_loop_count and AIL_stream_loop_count do. Reading our stored
-    // original instead froze the value at the count the app set.
+    // The SDK reads S->loop_count, which decrements during playback: report
+    // the remaining plays, as AIL_sample_loop_count and AIL_stream_loop_count
+    // do, not the count the app set.
     return sample.loops_remaining.load(.acquire);
 }
 pub fn AIL_set_3D_sample_loop_count(s: ?*anyopaque, count: i32) callconv(.winapi) void {
@@ -235,13 +233,10 @@ pub fn AIL_set_3D_sample_info(s: ?*anyopaque, info: ?*anyopaque) callconv(.winap
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
     const si: *openmiles.AILSOUNDINFO = @ptrCast(@alignCast(i));
     if (si.data_ptr == null or si.data_len == 0) return 0;
-    // data_len is a caller-supplied u32 and the only other bound on this buffer
-    // is the caller's word: channels and bits are clamped just below, but a
-    // length was not, so a game with a bad AILSOUNDINFO asks loadFromPcm to
-    // build a 4 GiB slice over a pointer of unknown extent. The cap is the one
-    // every other untrusted image in the library is held to (see
-    // root.max_file_load_bytes); a PCM image past it is not one this call can
-    // have been handed.
+    // data_len is a caller-supplied u32 with no other bound: a bad
+    // AILSOUNDINFO would have loadFromPcm slice up to 4 GiB over a pointer of
+    // unknown extent. Hold it to the cap every untrusted image gets
+    // (root.max_file_load_bytes).
     if (@as(u64, si.data_len) > openmiles.max_file_load_bytes) {
         log("AIL_set_3D_sample_info: data_len {d} is over the {d}-byte image cap; the sample is not loaded\n", .{ si.data_len, openmiles.max_file_load_bytes });
         openmiles.setLastErrorFmt("AIL_set_3D_sample_info: data_len {d} exceeds the {d}-byte image cap", .{ si.data_len, openmiles.max_file_load_bytes });
@@ -270,10 +265,9 @@ pub fn AIL_set_3D_sample_loop_block(s: ?*anyopaque, loop_start: i32, loop_end: i
 pub fn AIL_set_3D_sample_cone(s: ?*anyopaque, inner_angle: f32, outer_angle: f32, outer_volume: i32) callconv(.winapi) void {
     const p = s orelse return;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    // A non-finite angle keeps the stored cone. A finite but huge angle
-    // saturates via satConeRad (engine/digital.zig) instead of storing
-    // deg*deg2rad verbatim, so the getter and the spatializer see a
-    // bounded value (1.0e6 degrees) rather than ~1e38.
+    // A non-finite angle keeps the stored cone. A huge finite angle
+    // saturates via satConeRad (engine/digital.zig), so the getter and the
+    // spatializer see at most 1.0e6 degrees rather than ~1e38.
     if (std.math.isFinite(inner_angle)) sample.cone_inner_rad = openmiles.satConeRad(inner_angle * openmiles.deg2rad);
     if (std.math.isFinite(outer_angle)) sample.cone_outer_rad = openmiles.satConeRad(outer_angle * openmiles.deg2rad);
     const clamped: f32 = @floatFromInt(@min(@max(outer_volume, 0), 127));
@@ -286,11 +280,9 @@ pub fn AIL_3D_sample_cone(s: ?*anyopaque, inner_angle: ?*f32, outer_angle: ?*f32
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
     if (inner_angle) |a| a.* = openmiles.coneDegFromRad(sample.cone_inner_rad);
     if (outer_angle) |a| a.* = openmiles.coneDegFromRad(sample.cone_outer_rad);
-    // Round to nearest through clampUnitOr + unitToMidi127 (the pair every
-    // other unit->127 path uses) instead of truncating after a hand-added
-    // 0.5: the +0.5 form handed back 381 for a cone volume of 3.0 and -126
-    // for -1.0, both reachable verbatim-finite writes through the attribute
-    // path, where the MSS 0..127 domain's answer is 127 and 0.
+    // Round through clampUnitOr + unitToMidi127, like every unit->127 path:
+    // the attribute path can store finite values such as 3.0 or -1.0, which
+    // must read back as 127 and 0, not 381 and -126.
     if (outer_volume) |a| a.* = openmiles.unitToMidi127(openmiles.clampUnitOr(sample.cone_outer_volume, 0.0));
 }
 pub fn AIL_set_3D_sample_effects_level(s: ?*anyopaque, effects_level: f32) callconv(.winapi) void {
@@ -323,10 +315,10 @@ pub fn AIL_3D_sample_occlusion(s: ?*anyopaque) callconv(.winapi) f32 {
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
     return sample.occlusion;
 }
-// 6.1 through 6.6 only: H3DSAMPLE exclusion attenuation hint (stored, queried
-// back; the gate is ver 61..66 in src/main.zig).
-// SDK m3d.cpp AIL_API_set_sample_exclusion stores `S->exclusion = exclusion`
-// verbatim (no clamp), so the getter must round-trip out-of-range values.
+// 6.1 through 6.6 only (gate ver 61..66 in src/main.zig): H3DSAMPLE exclusion
+// attenuation hint, stored and queried back. SDK m3d.cpp
+// AIL_API_set_sample_exclusion stores `S->exclusion = exclusion` verbatim (no
+// clamp), so the getter must round-trip out-of-range values.
 pub fn AIL_set_3D_sample_exclusion(s: ?*anyopaque, exclusion: f32) callconv(.winapi) void {
     const p = s orelse return;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
@@ -349,9 +341,8 @@ pub fn AIL_set_3D_sample_preference(s: ?*anyopaque, name: [*:0]const u8, val: *a
         sample.setOcclusion(v.*);
     } else if (std.mem.eql(u8, n, "Effects level")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
-        // Same clamp as AIL_set_3D_sample_effects_level: two entry points
-        // writing one field, and the unclamped one let a preference file
-        // raise it past 1.0 while the setter could not.
+        // Same clamp as AIL_set_3D_sample_effects_level, which writes the
+        // same field, so a preference file cannot raise it past 1.0.
         sample.effects_level = openmiles.clampUnit(v.*);
     } else if (std.mem.eql(u8, n, "Exclusion")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
@@ -361,10 +352,9 @@ pub fn AIL_set_3D_sample_preference(s: ?*anyopaque, name: [*:0]const u8, val: *a
         sample.setPosition(v.*[0], v.*[1], v.*[2]);
     } else if (std.mem.eql(u8, n, "Velocity")) {
         const v: *const [4]f32 = @ptrCast(@alignCast(val));
-        // The 4th component is the magnitude, as the getter writes it (1.0
-        // there, since the getter has no magnitude out-param): scale by it,
-        // like AIL_set_3D_velocity scales by its factor. Dropping it made a
-        // [dir, 2] write land at unit speed.
+        // The 4th component is the magnitude (the getter writes 1.0, having
+        // no magnitude out-param): scale by it, as AIL_set_3D_velocity scales
+        // by its factor, so [dir, 2] is not unit speed.
         sample.setVelocity(v.*[0] * v.*[3], v.*[1] * v.*[3], v.*[2] * v.*[3]);
     } else if (std.mem.eql(u8, n, "Orientation")) {
         const v: *const [6]f32 = @ptrCast(@alignCast(val));
@@ -377,9 +367,9 @@ pub fn AIL_set_3D_sample_preference(s: ?*anyopaque, name: [*:0]const u8, val: *a
         sample.setVolume(v.*);
     } else if (std.mem.eql(u8, n, "Minimum distance")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
-        // Through the pair setter, so the SDK's min <= max swap applies here as
-        // it does in AIL_set_3D_sample_distances: writing the field alone left
-        // min > max, the regime the spatializer leaves undefined.
+        // Through the pair setter, so the SDK's min <= max swap applies as in
+        // AIL_set_3D_sample_distances; min > max is undefined in the
+        // spatializer.
         sample.setMinMaxDistance(v.*, sample.max_distance);
     } else if (std.mem.eql(u8, n, "Maximum distance")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
@@ -394,9 +384,8 @@ pub fn AIL_set_3D_sample_preference(s: ?*anyopaque, name: [*:0]const u8, val: *a
         sample.applyCone();
     } else if (std.mem.eql(u8, n, "Cone outer volume")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
-        // Same non-finite guard as the two angle branches above: @min/@max
-        // below would skip a NaN and leave a silent full-volume cone, and an
-        // Inf gain would hand the spatializer an infinite multiplier.
+        // Non-finite guard as for the angles above: @min/@max would skip a
+        // NaN (a silent full-volume cone), and Inf is an infinite multiplier.
         if (std.math.isFinite(v.*)) sample.cone_outer_volume = v.*;
         sample.applyCone();
     } else if (std.mem.eql(u8, n, "Loop count")) {
@@ -418,8 +407,8 @@ pub fn AIL_3D_sample_attribute(s: ?*anyopaque, name: [*:0]const u8, val: *anyopa
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = sample.effects_level;
     } else if (std.mem.eql(u8, n, "Position")) {
-        // Read the stored MSS-space position (the ma_sound copy carries a negated
-        // Z for miniaudio's right-handed space, so reading it back would flip Z).
+        // Stored MSS-space position; the ma_sound copy has Z negated for
+        // miniaudio's right-handed space.
         const v: *[3]f32 = @ptrCast(@alignCast(val));
         v.*[0] = sample.pos_x;
         v.*[1] = sample.pos_y;
@@ -467,9 +456,8 @@ pub fn AIL_3D_sample_attribute(s: ?*anyopaque, name: [*:0]const u8, val: *anyopa
         v.* = @backingInt(sample.status());
     } else if (std.mem.eql(u8, n, "Loop count")) {
         const v: *i32 = @ptrCast(@alignCast(val));
-        // The remaining count, matching AIL_3D_sample_loop_count: the SDK field
-        // behind this name decrements during playback, so returning the stored
-        // original made the two readers of one field disagree while playing.
+        // The remaining count, as AIL_3D_sample_loop_count (the SDK field
+        // decrements during playback).
         v.* = sample.loops_remaining.load(.acquire);
     }
 }
@@ -481,12 +469,10 @@ pub fn AIL_auto_update_3D_position(s: ?*anyopaque, onoff: i32) callconv(.winapi)
 pub fn AIL_update_3D_position(s: ?*anyopaque, dt: f32) callconv(.winapi) void {
     const p = s orelse return;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    // SDK m3d.cpp: dt is milliseconds and velocity is per-millisecond, so the
-    // position advances by velocity * dt directly (no unit conversion). This
-    // call is the dead-reckoning step itself, so it advances the source whether
-    // or not AIL_auto_update_3D_position was asked for; the flag only selects
-    // whether the driver advances it on its own as well. Gating it on the flag
-    // left a moving source frozen whenever a game only called this.
+    // SDK m3d.cpp: dt is ms and velocity per ms, so the position advances by
+    // velocity * dt (no unit conversion). This is the dead-reckoning step, so
+    // it advances regardless of AIL_auto_update_3D_position, which only
+    // selects whether the driver also advances it on its own.
     sample.updatePositionExplicit(dt);
 }
 pub fn AIL_set_3D_velocity_vector(s: ?*anyopaque, x: f32, y: f32, z: f32) callconv(.winapi) void {
@@ -497,8 +483,7 @@ pub fn AIL_set_3D_velocity_vector(s: ?*anyopaque, x: f32, y: f32, z: f32) callco
 pub fn AIL_set_3D_distance_factor(dig_opt: ?*DigitalDriver, factor: f32) callconv(.winapi) void {
     const dig = dig_opt orelse return;
     // A non-finite factor would poison every sample's doppler factor for the
-    // driver's life (the product stays NaN/Inf); keep the current one, as the
-    // rate-factor setter does.
+    // driver's life; keep the current one, as the rate-factor setter does.
     if (!std.math.isFinite(factor)) return;
     dig.distance_factor = factor;
     // MSS folds distance_factor into the Doppler velocity scale; push the
@@ -557,10 +542,10 @@ pub fn AIL_3D_speaker_type(dig_opt: ?*DigitalDriver) callconv(.winapi) i32 {
     const dig = dig_opt orelse return 0;
     return dig.speaker_type;
 }
-// Real MSS: M3DRESULT AIL_open_3D_provider(HPROVIDER lib) @4 — initialize the
-// 3D provider, returning M3D_NOERR (0) on success. Our miniaudio engine is
-// always the 3D provider and 3D objects are created against the active digital
-// driver (see AIL_open_3D_object), so this just validates and reports success.
+// Real MSS: M3DRESULT AIL_open_3D_provider(HPROVIDER lib) @4 initializes the
+// provider, M3D_NOERR (0) on success. Our miniaudio engine is always the 3D
+// provider and 3D objects bind to the active digital driver (see
+// AIL_open_3D_object), so this reports success.
 pub fn AIL_open_3D_provider(lib: ?*anyopaque) callconv(.winapi) i32 {
     _ = lib;
     return 0; // M3D_NOERR
@@ -600,11 +585,10 @@ pub fn AIL_close_3D_object(obj: *anyopaque) callconv(.winapi) void {
     const s: *openmiles.Sample3D = @ptrCast(@alignCast(obj));
     s.deinit();
 }
-// A provider handle from AIL_enumerate_3D_providers is a *Provider (the RIB
-// registration), not a driver, so reading driver fields off it would walk off
-// the end of the provider. Resolve the active driver the way
-// AIL_open_3D_object does, and only treat the handle as a driver when it
-// really is one.
+// A handle from AIL_enumerate_3D_providers is a *Provider (the RIB
+// registration), not a driver; reading driver fields off it would overrun it.
+// Treat it as a driver only when it is one, else resolve the active driver
+// as AIL_open_3D_object does.
 fn providerDriver(provider: *anyopaque) ?*DigitalDriver {
     if (openmiles.isKnownDriver(provider)) return @ptrCast(@alignCast(provider));
     return openmiles.lastDigitalDriver();
@@ -622,15 +606,12 @@ pub fn AIL_3D_provider_attribute(provider: *anyopaque, name: [*:0]const u8, val:
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = dig.distance_factor;
     } else if (std.mem.eql(u8, n, "Maximum supported samples")) {
-        // How many 3D sample handles the provider can play at once. Games
-        // size their 3D voice pool from it (LithTech Talon's sound manager,
-        // AvP2), reading it into an uninitialised local: left unanswered,
-        // the pool was whatever the stack held -- one voice, so one sound
-        // at a time. OpenMiles mixes any number; report the software
-        // mixer's default channel count. The DIG_MIXER_CHANNELS preference
-        // is the single source: report its live value, not a second copy
-        // of its default, so a game that raised the preference sizes its
-        // pool to match the mixer it actually got.
+        // How many 3D samples the provider plays at once. Games (LithTech
+        // Talon's sound manager, AvP2) size their 3D voice pool from it,
+        // read into an uninitialised local, so it must be answered.
+        // OpenMiles mixes any number; report the live DIG_MIXER_CHANNELS
+        // preference (the single source), so a game that raised it sizes
+        // its pool to the mixer it got.
         const v: *i32 = @ptrCast(@alignCast(val));
         v.* = openmiles.getPreference(if (openmiles.mss_version >= 90) 3 else @backingInt(openmiles.Pref.DIG_MIXER_CHANNELS));
     } else if (std.mem.eql(u8, n, "EAX environment selection")) {
@@ -642,8 +623,8 @@ pub fn AIL_3D_provider_attribute(provider: *anyopaque, name: [*:0]const u8, val:
 pub fn AIL_set_3D_provider_preference(provider: *anyopaque, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const dig = providerDriver(provider) orelse return;
     const n = std.mem.span(name);
-    // Delegate to the dedicated setters so these also propagate to live samples
-    // (ma rolloff / doppler), exactly like the AIL_set_3D_*_factor entry points.
+    // Delegate to the AIL_set_3D_*_factor setters so these also propagate to
+    // live samples (ma rolloff / doppler).
     if (std.mem.eql(u8, n, "Rolloff factor")) {
         AIL_set_3D_rolloff_factor(dig, @as(*const f32, @ptrCast(@alignCast(val))).*);
     } else if (std.mem.eql(u8, n, "Doppler factor")) {
@@ -722,13 +703,11 @@ pub fn AIL_3D_velocity(obj: *anyopaque, x: ?*f32, y: ?*f32, z: ?*f32) callconv(.
         if (z) |p| p.* = s.velocity_z;
     }
 }
-// NOTE: this is the v6+ 3-arg ABI (`_AIL_3D_sample_distances@12`, matching the
-// 6.1 and combined SDK headers). The 5.0 mss32.dll exports a wider `@20`
-// (5-arg) variant, and 5.0m..5.0r add `AIL_3D_sample_float_distances@20`; their
-// two extra parameters are not documented by any available SDK header. The
-// `AIL_3D_sample_distances@20` import is satisfied by
-// AIL_3D_sample_distances_v5 above, which forwards the known max/min and
-// drops the two undocumented slots.
+// NOTE: the v6+ 3-arg ABI (`_AIL_3D_sample_distances@12`, per the 6.1 and
+// combined SDK headers). The 5.0 `AIL_3D_sample_distances@20` (5-arg) import,
+// and 5.0m..5.0r's `AIL_3D_sample_float_distances@20`, carry two parameters
+// no available SDK header documents; AIL_3D_sample_distances_v5 above
+// satisfies the former, forwarding max/min and dropping the two slots.
 pub fn AIL_3D_sample_distances(s_opt: ?*openmiles.Sample3D, max_dist: ?*f32, min_dist: ?*f32) callconv(.winapi) void {
     const sample = s_opt orelse return;
     if (sample.is_initialized) {

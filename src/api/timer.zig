@@ -16,11 +16,10 @@ pub fn AIL_register_timer(callback: *const fn (u32) callconv(.winapi) void) call
 pub fn AIL_set_timer_frequency(timer_opt: ?*openmiles.Timer, hertz: u32) callconv(.winapi) void {
     const timer = timer_opt orelse return;
     log("AIL_set_timer_frequency(timer={*}, hertz={d})\n", .{ timer, hertz });
-    // Round to nearest microsecond, not truncate: 60 Hz is 16666.67 us, and
-    // truncation drifts every period by up to 1 us (60 Hz -> 60.00024 Hz,
-    // 1193180 Hz divisor 1 -> 0 us clamped to 1 us, +19% fast). Adding half
-    // the divisor before dividing keeps the error under 0.5 us; a period
-    // that still rounds to 0 clamps in setPeriodUs as before.
+    // Round to nearest microsecond: truncation drifts each period by up to
+    // 1 us (60 Hz is 16666.67 us -> 60.00024 Hz; 1193180 Hz divisor 1 -> 0 us
+    // clamped to 1 us, +19% fast). The +half term keeps the error under
+    // 0.5 us; a period still rounding to 0 clamps in setPeriodUs.
     if (hertz > 0) timer.setPeriodUs((1_000_000 + @as(u64, hertz) / 2) / @as(u64, hertz));
 }
 pub fn AIL_set_timer_period(timer_opt: ?*openmiles.Timer, us: u32) callconv(.winapi) void {
@@ -62,14 +61,12 @@ pub fn AIL_get_timer_highest_delay() callconv(.winapi) u32 {
 pub fn AIL_set_timer_divisor(timer_opt: ?*openmiles.Timer, divisor: u32) callconv(.winapi) void {
     const timer = timer_opt orelse return;
     log("AIL_set_timer_divisor(timer={*}, divisor={d})\n", .{ timer, divisor });
-    // Legacy 8254 PIT rate: the timer fires every `divisor` ticks of the
-    // ~1193180 Hz PC interval-timer clock, i.e. period = divisor / 1193180 s.
-    // A divisor of 0 means the full 16-bit reload value (65536), per the PIT.
+    // Legacy 8254 PIT rate: period = divisor / 1193180 s. Divisor 0 is the
+    // full 16-bit reload value (65536), per the PIT.
     const div: u64 = if (divisor == 0) 65536 else divisor;
-    // Round to nearest microsecond (half the PIT rate), not truncate:
-    // divisor 1 is 0.838 us and truncated to the 1 us floor; divisor 600 is
-    // 502.9 us and truncated to 502. The +half term keeps the error under
-    // 0.5 us; the product fits u64 for every u32 divisor.
+    // Round to nearest microsecond (+half the PIT rate), not truncate
+    // (divisor 1 is 0.838 us, divisor 600 is 502.9 us): error under 0.5 us.
+    // The product fits u64 for every u32 divisor.
     timer.setPeriodUs((div * 1_000_000 + 1_193_180 / 2) / 1_193_180);
 }
 pub fn AIL_set_timer_user(timer_opt: ?*openmiles.Timer, user: u32) callconv(.winapi) u32 {

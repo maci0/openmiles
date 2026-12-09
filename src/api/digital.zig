@@ -10,25 +10,19 @@ const Sequence = openmiles.Sequence;
 const Filter = openmiles.Filter;
 const AILSOUNDINFO = openmiles.AILSOUNDINFO;
 
-/// Channel ceiling AIL_WAV_file_write will put in a WAV header. Miniaudio's
-/// MA_MAX_CHANNELS, the widest the engine mixes; a header claiming more is a
-/// file the decoder cannot open. Taken from the constant so a vendored-header
-/// bump moves it with the library.
+/// Channel ceiling AIL_WAV_file_write puts in a WAV header: miniaudio's
+/// MA_MAX_CHANNELS, the widest the engine mixes; a header claiming more is
+/// undecodable. Tied to the constant so a vendored-header bump moves it.
 const max_wav_channels: u16 = @intCast(openmiles.ma.MA_MAX_CHANNELS);
 
 // Miles startup is reference-counted: AIL_startup returns the new use count (1
-// on the first call), and the public AIL_startup maps to AIL_startup_reg/_stack
-// in mss.h. AIL_shutdown stays void. We don't re-init the engine on nested
-// calls, so the count is what both ends of the pair act on.
+// on the first call); the public AIL_startup maps to AIL_startup_reg/_stack in
+// mss.h. AIL_shutdown stays void. Nested calls do not re-init the engine.
 //
-// The shutdown side of the count is honoured too. Several games (and the
-// Quick API's own users) call AIL_startup more than once and AIL_shutdown
-// once per startup; tearing the engine down on the first shutdown left those
-// processes with no startup provider, no drivers and a count that still said
-// one use was outstanding, so the same sequence of calls left a different
-// state depending on how many times startup had run. The teardown is what a
-// shutdown at count zero means and stays harmless when repeated, since
-// openmiles.shutdown() releases nothing that is already gone.
+// Shutdown honours the count: games (and Quick API users) pair each of several
+// AIL_startup calls with an AIL_shutdown, so only the shutdown reaching zero
+// tears down. Repeated teardown is harmless: openmiles.shutdown() releases
+// nothing already gone.
 var g_startup_count: std.atomic.Value(i32) = .init(0);
 pub fn AIL_startup() callconv(.winapi) i32 {
     log("ENTER AIL_startup\n", .{});
@@ -44,11 +38,10 @@ pub fn AIL_shutdown() callconv(.winapi) void {
 }
 
 /// Drop one use and report whether this call should tear the engine down.
-/// The decrement and the decision are one compare-exchange: two threads
-/// shutting down the last use would otherwise both read 1, both store 0, and
-/// both run teardown. A count that is already 0 still reports teardown,
-/// because startup() can publish a provider without AIL_startup, and
-/// openmiles.shutdown releases nothing that is already gone.
+/// Decrement and decision are one compare-exchange, so two threads releasing
+/// the last use cannot both tear down. A count already 0 still reports
+/// teardown: startup() can publish a provider without AIL_startup, and
+/// openmiles.shutdown releases nothing already gone.
 fn releaseStartupUse() bool {
     const first = g_startup_count.load(.acquire);
     if (first <= 0) return true;
@@ -68,25 +61,23 @@ fn releaseStartupUse() bool {
     return false;
 }
 
-/// The outstanding AIL_startup uses. Not an SDK export: the test suite drains
-/// the count through AIL_shutdown to prove the teardown lands on the last use,
-/// and a hardcoded number of shutdowns would not survive a suite whose earlier
-/// tests left uses of their own behind.
+/// Outstanding AIL_startup uses. Not an SDK export: tests drain the count via
+/// AIL_shutdown to prove teardown lands on the last use, which a hardcoded
+/// shutdown count would miss when earlier tests left uses behind.
 pub fn startupUseCount() i32 {
     return g_startup_count.load(.acquire);
 }
 pub fn AIL_set_redist_directory(path: [*:0]const u8) callconv(.winapi) [*:0]const u8 {
-    // SDK returns char* — a pointer to the stored redist directory so callers
-    // can read it back. (EAX was previously left undefined as a void return.)
+    // SDK returns char*, the stored redist directory, so callers can read it
+    // back (a void return leaves EAX undefined).
     log("AIL_set_redist_directory(path={s})\n", .{path});
     openmiles.setRedistDirectory(std.mem.span(path));
     return openmiles.redistDirectoryZ();
 }
 pub fn AIL_last_error() callconv(.winapi) [*:0]const u8 {
     // SDK (genericmss.cpp) always returns &AIL_error, a stable pointer to the
-    // 256-byte buffer that is the empty string when no error is set. Returning a
-    // distinct "" literal when empty would hand back an unstable pointer that
-    // never reflects later errors for callers that cache it.
+    // 256-byte buffer ("" when no error is set). A separate "" literal would
+    // not reflect later errors for callers that cache the pointer.
     return &openmiles.last_error_buf;
 }
 pub fn AIL_get_preference(number: u32) callconv(.winapi) i32 {
@@ -99,11 +90,10 @@ pub fn AIL_set_preference(number: u32, value: i32) callconv(.winapi) i32 {
 pub fn AIL_waveOutOpen(drvr_ptr: ?*?*DigitalDriver, lphwo: ?*u32, device_id: i32, format: ?*anyopaque) callconv(.winapi) u32 {
     log("AIL_waveOutOpen(drvr_ptr={*}, lphwo={*}, device_id={d}, format={*})\n", .{ drvr_ptr, lphwo, device_id, format });
     if (drvr_ptr) |ptr| {
-        // The same process-wide device AIL_open_digital_driver hands back, by
-        // the same counted open. Building a second engine here gave a game that
-        // mixes the two entry points two miniaudio devices on one output, which
-        // the second open can fail outright, and left the waveOutClose side of
-        // the pair as the only way to release the first one.
+        // The same process-wide device and counted open as
+        // AIL_open_digital_driver: a second engine would put two miniaudio
+        // devices on one output (the second open can fail) and leave
+        // waveOutClose as the only release of the first.
         const driver = openmiles.openDigitalDriver(44100, 16, 2) orelse {
             log("Error: digital driver init failed\n", .{});
             return 1;
@@ -165,8 +155,8 @@ pub fn AIL_sample_playback_rate(s_opt: ?*Sample) callconv(.winapi) i32 {
     const s = s_opt orelse return 0;
     return s.playbackRate();
 }
-// SDK: AIL_set_sample_volume_pan(HSAMPLE, F32 volume, F32 pan) — floats in 0.0..1.0,
-// not the S32 0..127 of the separate set_sample_volume/set_sample_pan.
+// SDK: AIL_set_sample_volume_pan(HSAMPLE, F32 volume, F32 pan): floats in 0.0..1.0,
+// not the S32 0..127 of set_sample_volume/set_sample_pan.
 pub fn AIL_set_sample_volume_pan(s_opt: ?*Sample, volume: f32, pan: f32) callconv(.winapi) void {
     const s = s_opt orelse return;
     log("AIL_set_sample_volume_pan(s={*}, volume={d}, pan={d})\n", .{ s, volume, pan });
@@ -198,9 +188,9 @@ pub fn AIL_set_sample_position(s_opt: ?*Sample, pos: u32) callconv(.winapi) void
 }
 pub fn AIL_sample_loop_count(s_opt: ?*Sample) callconv(.winapi) i32 {
     const s = s_opt orelse return -1; // SDK (wavefile.cpp) returns -1 on null, not 0
-    // SDK returns S->loop_count, which decrements during playback (remaining
-    // loops), while orig_loop_count (AIL_sample_loop_block) holds the original.
-    // Our loops_remaining tracks the same value (reset to loop_count on start).
+    // SDK returns S->loop_count, the remaining loops (decrements in playback);
+    // orig_loop_count (AIL_sample_loop_block) holds the original.
+    // loops_remaining tracks the same value (reset to loop_count on start).
     return s.loops_remaining.load(.acquire);
 }
 pub fn AIL_register_EOS_callback(s_opt: ?*Sample, callback: ?*anyopaque) callconv(.winapi) ?*anyopaque {
@@ -223,12 +213,12 @@ pub fn AIL_serve() callconv(.winapi) void {
 pub fn AIL_set_digital_master_volume(driver_opt: ?*DigitalDriver, master_volume: i32) callconv(.winapi) void {
     const driver = driver_opt orelse return;
     log("AIL_set_digital_master_volume(driver={*}, volume={d})\n", .{ driver, master_volume });
-    // The master volume is a LINEAR final gain (the F32 AIL_set_digital_master_
-    // volume_level sets dig->master_volume directly with no curve, per
-    // wavefile.cpp), unlike the perceptual ^(10/6) sample-volume curve.
+    // Master volume is a LINEAR final gain (AIL_set_digital_master_volume_level
+    // sets dig->master_volume with no curve, wavefile.cpp), unlike the
+    // perceptual ^(10/6) sample-volume curve.
     if (openmiles.mss_version < 65) {
-        // Miles 6: the master in 0..128, which each sample's level is worked
-        // out with (root.v6Scale128), so the samples' gains follow it.
+        // Miles 6: master in 0..128; each sample's level is computed with it
+        // (root.v6Scale128), so sample gains follow it.
         driver.v6_master_volume = std.math.clamp(master_volume, 0, 127);
         driver.setMasterVolume(@as(f32, @floatFromInt(openmiles.v6Scale128(driver.v6_master_volume))) / 128.0);
         for (driver.samples.items) |s| s.setVolume(s.original_volume);
@@ -279,9 +269,8 @@ pub fn AIL_set_sample_file(s_opt: ?*Sample, data: *anyopaque, block: i32) callco
     const s = s_opt orelse return 0;
     log("AIL_set_sample_file(s={*}, data={*}, block={d})\n", .{ s, data, block });
     openmiles.clearLastError();
-    // set_sample_file always loads a complete file image. Chunked double-buffered
-    // streaming uses AIL_set_sample_type + AIL_load_sample_buffer instead, so the
-    // block parameter is not meaningful here.
+    // Always loads a complete file image; chunked double-buffered streaming
+    // uses AIL_set_sample_type + AIL_load_sample_buffer, so block is unused.
     s.load(data, -1) catch |err| {
         log("AIL_set_sample_file: load failed ({any})\n", .{err});
         openmiles.setLastError("Failed to load sample file");
@@ -383,17 +372,16 @@ pub fn AIL_set_sample_adpcm_block_size(s_opt: ?*Sample, block_size: u32) callcon
     const s = s_opt orelse return;
     s.adpcm_block_size = block_size;
 }
-// SDK: AIL_sample_granularity(HSAMPLE S) -- the seek granularity in bytes:
-// the ADPCM block size for ADPCM samples, else bytes-per-frame (SS_granularity:
-// 1 for mono-8, 2 for mono-16/stereo-8, 4 for stereo-16). NOT a driver-level
-// constant.
+// SDK: AIL_sample_granularity(HSAMPLE S): seek granularity in bytes, the
+// ADPCM block size for ADPCM samples, else bytes-per-frame (SS_granularity).
+// NOT a driver-level constant.
 pub fn AIL_sample_granularity(s_opt: ?*Sample) callconv(.winapi) u32 {
     const s = s_opt orelse return 0;
     if (s.adpcm_block_size > 0) return s.adpcm_block_size;
-    // SDK SS_granularity is the SOURCE sample-format frame size (mono-8=1,
-    // mono-16/stereo-8=2, stereo-16=4), not whatever miniaudio decodes to. Use
-    // the WAV-parsed source bpf when known (stable across reverb/level changes
-    // that rebuild the decoded node), else fall back to the decoded frame size.
+    // SDK SS_granularity is the SOURCE frame size (mono-8=1, mono-16/stereo-8=2,
+    // stereo-16=4), not miniaudio's decoded one. Use the WAV-parsed source bpf
+    // when known (stable across reverb/level changes that rebuild the decoded
+    // node), else the decoded frame size.
     if (s.src_bpf > 0) return s.src_bpf;
     const bpf = s.bytesPerFrame();
     return if (bpf == 0) 1 else bpf;
@@ -403,11 +391,10 @@ pub fn AIL_minimum_sample_buffer_size(driver_opt: ?*DigitalDriver, rate: i32, fo
     _ = driver;
     _ = rate;
     _ = format;
-    // The SDK derives this from the driver's hardware_buffer_size, DMA_rate, and
-    // bytes_per_channel (wavefile.cpp) -- values our miniaudio backend doesn't
-    // expose. Return a conservative constant: it is used as a "minimum
-    // sufficient" streaming-buffer hint, so over-estimating is safe whereas a
-    // guessed formula could under-estimate and glitch playback.
+    // The SDK derives this from hardware_buffer_size, DMA_rate and
+    // bytes_per_channel (wavefile.cpp), which miniaudio does not expose. It is
+    // a "minimum sufficient" streaming-buffer hint, so a conservative constant
+    // is safe; a guessed formula could under-estimate and glitch playback.
     return 2048;
 }
 pub fn AIL_allocate_file_sample(driver_opt: ?*DigitalDriver, data: *anyopaque, flags: u32) callconv(.winapi) ?*Sample {
@@ -420,9 +407,9 @@ pub fn AIL_allocate_file_sample(driver_opt: ?*DigitalDriver, data: *anyopaque, f
         return null;
     };
     const raw: [*]const u8 = @ptrCast(@alignCast(data));
-    // A streaming format's sentinel is a bound, not a length: slicing it
-    // would copy 16 MiB past a shorter caller's buffer. Route it through
-    // the bounded-callback loader, which needs no real length.
+    // A streaming sentinel is a bound, not a length: slicing it would copy
+    // 16 MiB past a shorter buffer. Use the bounded-callback loader, which
+    // needs no real length.
     const cls = openmiles.detectImageClass(raw) orelse return s; // unknown format, return empty sample
     switch (cls) {
         .sized => |size| s.loadFromMemory(raw[0..size], true) catch |err| {
@@ -454,18 +441,17 @@ pub fn AIL_load_sample_buffer(s_opt: ?*Sample, buff_num: i32, data: ?*anyopaque,
     if (bn == MSS_BUFFER_HEAD) {
         const n = if (s.n_buffers > 0) s.n_buffers else 1;
         bn = s.stream_head;
-        // The cursor moves only once the slot it names has been taken, so a
-        // refusal leaves it where it was and the head keeps naming the slot
-        // AIL_sample_buffer_ready reports.
+        // The cursor moves only once its slot is taken, so after a refusal the
+        // head still names the slot AIL_sample_buffer_ready reports.
         head_next = @mod(bn + 1, n);
         head_advanced = true;
     }
     if (bn < 0) return -1; // defensive: SDK would index buf[<0]; we stay safe
     if (s.pcm_format != null) {
-        // Raw PCM + a known format = MSS double-buffer streaming. Feed the buffer
-        // into the ping-pong stream source (zero-copy; the app owns it until EOB).
-        // A null buffer is the end-of-stream marker the transport speaks, which
-        // is how the slot is taken out of the ring without dropping what it holds.
+        // Raw PCM + known format = MSS double-buffer streaming: feed the ping-pong
+        // stream source (zero-copy; the app owns the buffer until EOB). A null
+        // buffer is the end-of-stream marker, which removes the slot from the
+        // ring without dropping what it holds.
         s.loadStreamBuffer(@intCast(bn), data, if (data == null) 0 else len) catch |err| {
             log("AIL_load_sample_buffer: stream feed failed: {any}\n", .{err});
             openmiles.setLastErrorFmt("AIL_load_sample_buffer: buffer {d} rejected ({any})", .{ bn, err });
@@ -473,8 +459,7 @@ pub fn AIL_load_sample_buffer(s_opt: ?*Sample, buff_num: i32, data: ?*anyopaque,
         };
     } else {
         if (data == null) {
-            // Nothing was loaded and nothing was removed: a whole-image sample
-            // has no ring slot to take, so the call reports no load.
+            // A whole-image sample has no ring slot: nothing loaded or removed.
             openmiles.setLastErrorFmt("AIL_load_sample_buffer: buffer {d} has nothing to load", .{bn});
             return -1;
         }
@@ -486,12 +471,11 @@ pub fn AIL_load_sample_buffer(s_opt: ?*Sample, buff_num: i32, data: ?*anyopaque,
         };
     }
     if (head_advanced) s.stream_head = head_next;
-    // The slot is only reported once the submission was accepted, so a
-    // rejected feed leaves AIL_sample_buffer_ready describing the ring that is
-    // really there.
+    // Reported only after acceptance, so a rejected feed leaves
+    // AIL_sample_buffer_ready describing the real ring.
     s.last_loaded_buffer.store(bn, .release);
-    // Fire SOB (Start Of Buffer) callback now that a new buffer is accepted.
-    // AILSAMPLECB: void callback(HSAMPLE S), single arg; the app queries buffer state separately.
+    // Fire SOB (Start Of Buffer) callback for the accepted buffer.
+    // AILSAMPLECB: void callback(HSAMPLE S); the app queries buffer state separately.
     openmiles.fireSampleCallback(&s.sob_callback, s);
     return bn;
 }
@@ -504,7 +488,7 @@ pub fn AIL_sample_buffer_ready(s_opt: ?*Sample) callconv(.winapi) i32 {
     if (openmiles.ma.ma_sound_at_end(&s.sound) != 0) return 0;
     return -1;
 }
-// v3-v7 form: 5 args @20 — both double-buffer slots (pos/len each). Exported as
+// v3-v7 form: 5 args @20, both double-buffer slots (pos/len each). Exported as
 // _AIL_sample_buffer_info@20 for v3-v7.
 pub fn AIL_sample_buffer_info_old(s_opt: ?*Sample, pos0: ?*u32, len0: ?*u32, pos1: ?*u32, len1: ?*u32) callconv(.winapi) void {
     if (pos0) |p| p.* = 0;
@@ -523,17 +507,15 @@ pub fn AIL_sample_buffer_info_old(s_opt: ?*Sample, pos0: ?*u32, len0: ?*u32, pos
         if (pos1) |p| p.* = p1;
         if (len1) |p| p.* = l1;
     } else if (s.owned_buffer) |buf| {
-        // Same saturating narrowing as the v8+ form below: the two copies had
-        // drifted, this one panicking/wrapping past 4 GiB where that one clamps.
+        // Same saturating narrowing as the v8+ form below (clamps past 4 GiB).
         if (len0) |p| p.* = @intCast(@min(buf.len, std.math.maxInt(u32)));
     }
 }
 // v8+ form: S32 AIL_sample_buffer_info(HSAMPLE S, S32 buff_num, U32 *pos,
-// U32 *len, S32 *head, S32 *tail) @24 — report the play position/length for the
-// requested buffer slot, plus the ring head/tail indices.
-// SDK (wavefile.cpp): pos/len of buffer buff_num, the ring head/tail indices,
-// and the return is S->starved (0 when healthy) — NOT a success flag. A null
-// sample yields pos/len 0 and head/tail -1.
+// U32 *len, S32 *head, S32 *tail) @24.
+// SDK (wavefile.cpp): pos/len of buffer buff_num, the ring head/tail indices;
+// returns S->starved (0 when healthy), NOT a success flag. A null sample
+// yields pos/len 0 and head/tail -1.
 pub fn AIL_sample_buffer_info(s_opt: ?*Sample, buff_num: i32, pos: ?*u32, len: ?*u32, head: ?*i32, tail: ?*i32) callconv(.winapi) i32 {
     const s = s_opt orelse {
         if (pos) |p| p.* = 0;
@@ -579,14 +561,11 @@ pub fn AIL_primary_digital_driver(new_primary: ?*DigitalDriver) callconv(.winapi
 }
 pub fn AIL_digital_CPU_percent(driver_opt: ?*DigitalDriver) callconv(.winapi) i32 {
     const driver = driver_opt orelse return 0;
-    // Estimate CPU load from the ratio of active sounds to a nominal budget.
-    // miniaudio doesn't expose CPU usage directly; this approximation is
-    // sufficient for games that throttle sound spawning based on this value.
-    // SDK returns S32 (integer percent in EAX), not F32.
-    // The nominal budget is the cap: past 32 the percent is 100 either way, so
-    // the count need not resolve the tail of two long handle lists. One
-    // combined cap: 32 playing 2D samples already saturate the budget, and
-    // walking the 3D list after that could only repeat the capped answer.
+    // Estimate CPU load as active sounds over a nominal budget of 32; miniaudio
+    // exposes no CPU usage, and this suffices for games that throttle sound
+    // spawning on it. SDK returns S32 (integer percent in EAX), not F32.
+    // Past 32 the answer is 100, so one combined cap stops counting there,
+    // skipping the 3D list once 2D samples saturate it.
     return driver.cpuPercent();
 }
 pub fn AIL_digital_latency(driver_opt: ?*DigitalDriver) callconv(.winapi) u32 {
@@ -597,22 +576,21 @@ pub fn AIL_digital_latency(driver_opt: ?*DigitalDriver) callconv(.winapi) u32 {
         const periods = @max(device.playback.internalPeriods, 1);
         const rate = device.playback.internalSampleRate;
         if (rate > 0 and period > 0) {
-            // SDK (genericdig.cpp) reports TOTAL output buffering, not one period:
-            // (hw_buffer_ms) * DIG_DS_MIX_FRAGMENT_CNT. Our equivalent is the full
-            // device buffer = all internalPeriods of internalPeriodSizeInFrames, so
-            // multiply by the period count.
-            // 64-bit intermediate: period*periods*1000 overflows u32 for
-            // large-device configs (e.g. 384000-frame periods x 32).
+            // SDK (genericdig.cpp) reports TOTAL output buffering,
+            // (hw_buffer_ms) * DIG_DS_MIX_FRAGMENT_CNT, not one period: the full
+            // device buffer, internalPeriods x internalPeriodSizeInFrames.
+            // 64-bit intermediate: period*periods*1000 overflows u32 for large
+            // devices (e.g. 384000-frame periods x 32).
             const total_frames = @as(u64, period) * periods;
             return @intCast(@min(total_frames *| 1000 / rate, std.math.maxInt(u32)));
         }
     }
-    // Fallback for no-device engines (tests) or if period info unavailable
+    // Fallback for no-device engines (tests) or missing period info
     return 10;
 }
 // Real MSS: AIL_digital_configuration(HDIGDRIVER dig, S32 *rate, S32 *format,
-// char *string) — rate is the mixer output rate, format a DIG_F code, and
-// string receives a short human-readable driver description.
+// char *string): mixer output rate, a DIG_F code, and a short human-readable
+// driver description.
 pub fn AIL_digital_configuration(driver_opt: ?*DigitalDriver, rate: ?*i32, format: ?*i32, string: ?[*]u8) callconv(.winapi) void {
     const driver = driver_opt orelse return;
     if (rate) |p| p.* = @intCast(driver.engine_sample_rate);
@@ -624,8 +602,8 @@ pub fn AIL_digital_configuration(driver_opt: ?*DigitalDriver, rate: ?*i32, forma
         buf[name.len] = 0;
     }
 }
-// Legacy 3.x exports. The DirectSound-specific ones have no meaning on the
-// miniaudio backend (no DirectSound buffers/DS3D), so they report "unsupported".
+// Legacy 3.x exports. DirectSound-specific ones report "unsupported": the
+// miniaudio backend has no DirectSound buffers/DS3D.
 pub fn AIL_get_DirectSound3D_info(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: u32) callconv(.winapi) void {}
 pub fn AIL_set_direct_buffer_control(s_opt: ?*Sample, command: u32) callconv(.winapi) i32 {
     _ = s_opt;
@@ -638,15 +616,14 @@ pub fn AIL_start_sample_at(s_opt: ?*Sample, offset: u32) callconv(.winapi) void 
     s.start();
 }
 // void AIL_get_DirectSound_info(HSAMPLE S, AILLPDIRECTSOUND *lplpDS, AILLPDIRECTSOUNDBUFFER *lplpDSB)
-// OpenMiles renders through miniaudio/WASAPI, not DirectSound, so report that no
-// DirectSound object/buffer is available by nulling the out-pointers.
+// No DirectSound object/buffer exists (miniaudio/WASAPI): null the out-pointers.
 pub fn AIL_get_DirectSound_info(s_opt: ?*Sample, lplpDS: ?*?*anyopaque, lplpDSB: ?*?*anyopaque) callconv(.winapi) void {
     _ = s_opt;
     if (lplpDS) |p| p.* = null;
     if (lplpDSB) |p| p.* = null;
 }
-// SDK (mss.h 3.x/6.1): S32 return -- hands back a success status (1; 0 for a null
-// driver). We have no DirectSound backend, so it is a no-op that still reports OK.
+// SDK (mss.h 3.x/6.1): S32 status (1; 0 for a null driver). No DirectSound
+// backend, so a no-op that reports OK.
 pub fn AIL_set_DirectSound_HWND(driver_opt: ?*DigitalDriver, hwnd: *anyopaque) callconv(.winapi) i32 {
     const driver = driver_opt orelse return 0;
     _ = driver;
@@ -667,17 +644,15 @@ const MixSrc = struct {
     channels: u32 = 1,
     points: usize = 0, // per-channel sample count
     rate: u32 = 0,
-    // An 8-bit source, still unsigned. widenU8Prefix converts it once the
-    // output length is known, so the conversion covers the samples the mix
-    // reaches rather than the whole source.
+    // An 8-bit source, still unsigned. widenU8Prefix converts only the samples
+    // the mix reaches, once the output length is known.
     pending_u8: ?[]const u8 = null,
 };
 
 // A mixer input plus the resample cursor the mix loop advances. The source
-// position for output frame j is floor(j * rate / dest_rate); carrying it
-// forward via the quotient/remainder decomposition of rate/dest_rate keeps the
-// mix loop division-free (one add + compare per source per frame instead of a
-// 64-bit divide, which dominates the loop on the software-mixer hot path).
+// position for output frame j is floor(j * rate / dest_rate); carrying the
+// quotient/remainder of rate/dest_rate keeps the hot loop division-free (one
+// add + compare per source per frame instead of a dominating 64-bit divide).
 const MixCursor = struct {
     src: MixSrc,
     step_q: u64, // floor(rate / dest_rate): whole source points per output frame
@@ -685,9 +660,8 @@ const MixCursor = struct {
     rem: u64 = 0, // accumulated remainder, always < dest_rate
     pos: u64 = 0, // current source position == floor(j * rate / dest_rate)
 
-    // Move from frame j's position floor(j*rate/dest_rate) to frame j+1's: the
-    // whole-point quotient, plus one more when the carried remainder crosses
-    // dest_rate.
+    // Advance from frame j's position to j+1's: the quotient, plus one when
+    // the carried remainder crosses dest_rate.
     fn advance(self: *MixCursor, dest_rate: u64) void {
         self.pos += self.step_q;
         self.rem += self.step_r;
@@ -702,9 +676,9 @@ const MixCursor = struct {
 // the same wrap-and-decode path as AIL_decompress_ADPCM.
 fn decodeAdpcmSource(info: *const AILSOUNDINFO) ?MixSrc {
     if (info.data_ptr == null or info.data_len == 0 or info.samples == 0) return null;
-    // Same lying-length guard as AIL_decompress_ADPCM: data_len is header-
-    // derived with no extent proof, so a value past the load bound would
-    // slice past the caller's buffer before wrapAdpcmInWav ever runs.
+    // Lying-length guard as in AIL_decompress_ADPCM: data_len is a header
+    // value with no extent proof; past the load bound the slice would read
+    // past the caller's buffer before wrapAdpcmInWav runs.
     if (@as(u64, info.data_len) > openmiles.max_file_load_bytes or @as(u64, info.samples) * 2 * 2 > openmiles.max_file_load_bytes) return null;
     const adpcm: []const u8 = @as([*]const u8, @ptrCast(@alignCast(info.data_ptr.?)))[0..info.data_len];
     const ch: u16 = @intCast(@max(1, @min(2, info.channels)));
@@ -727,28 +701,24 @@ fn decodeAdpcmSource(info: *const AILSOUNDINFO) ?MixSrc {
     };
 }
 
-/// Widen every 8-bit source in `part` to 16-bit, covering only the samples the
-/// mix can reach in `dest_points` output frames. The last source point read is
-/// floor((dest_points - 1) * rate / dest_rate) and a point spans `channels`
-/// interleaved samples, so a source longer than that is converted (and
-/// allocated) only as far as it is consumed. A failed allocation drops that
-/// source, which the mix loop does by finding it exhausted.
+/// Widen every 8-bit source in `part` to 16-bit, only as far as the mix reaches
+/// in `dest_points` output frames: the last point read is
+/// floor((dest_points - 1) * rate / dest_rate), each spanning `channels`
+/// interleaved samples. A failed allocation drops that source (the mix loop
+/// finds it exhausted).
 fn widenU8Prefix(part: []MixCursor, dest_points: usize, dest_rate: u64) void {
     for (part) |*c| {
         const u8d = c.src.pending_u8 orelse continue;
         const last_frame: u64 = @intCast(dest_points - 1);
-        // Saturating: dest_points comes from dest_size and rate from the
-        // source, so the product can pass what usize holds on the 32-bit
-        // target. The clamp to points below keeps the result in range either
-        // way, since no frame past the source's own length is ever read.
+        // Saturating: dest_points (from dest_size) times the source rate can
+        // overflow usize on the 32-bit target. The clamp to points below keeps
+        // the result in range; no frame past the source's length is read.
         const last_pos: u64 = @min(last_frame *| c.src.rate / dest_rate, std.math.maxInt(usize));
         const total = c.src.points * @as(usize, c.src.channels);
         const needed: usize = @min(last_pos *| c.src.channels +| c.src.channels, total);
         const buf = openmiles.global_allocator.alloc(i16, needed) catch {
-            // Dropping the source is the only option left (the mix reads
-            // 16-bit), but a source that vanishes from a mix with nothing said
-            // reads as a source that was never queued, so name the sample count
-            // the allocation was for.
+            // The source must be dropped (the mix reads 16-bit); log the
+            // allocation size so it does not look as if it was never queued.
             log("AILMIXINFO mixer: cannot allocate {d} bytes to widen an 8-bit source; that source is omitted from this mix\n", .{needed * @sizeOf(i16)});
             c.src.points = 0; // exhausted: the mix loop drops it, owning nothing
             continue;
@@ -766,25 +736,22 @@ const max_mix_operations: usize = 256;
 
 // S32 AIL_process_digital_audio(void *dest, S32 dest_size, U32 dest_rate, U32 dest_format, S32 num_srcs, AILMIXINFO *src)
 // Offline software mixer (wavefile.cpp): resample each source to dest_rate, sum,
-// and write dest_format into dest, returning the byte count produced. MSS's exact
-// per-sample interpolation/mix lives in the closed mixer RIB, so — like the rest
-// of OpenMiles' DSP — we mix functionally (nearest-neighbor resample, summed with
-// clipping) rather than byte-identically. The dest_points / nbytes_written
-// contract matches the SDK.
+// write dest_format into dest, and return the byte count. MSS's exact mix lives
+// in the closed mixer RIB, so, like the rest of OpenMiles' DSP, this mixes
+// functionally (nearest-neighbor resample, clipped sum), not byte-identically.
+// The dest_points / nbytes_written contract matches the SDK.
 pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u32, dest_format: u32, num_srcs: i32, src: ?*anyopaque) callconv(.winapi) i32 {
     if (dest == null or src == null or num_srcs <= 0 or dest_rate == 0 or dest_size <= 0) return 0;
-    // dest_size is the write bound below: past the load bound it is a lying
-    // length over a shorter caller buffer (every source extent carries the
-    // same refusal), so refuse before any frame is mixed into dest.
+    // dest_size is the write bound: past the load bound it lies about a
+    // shorter buffer (as each source extent is also checked), so refuse
+    // before mixing into dest.
     if (@as(u64, @intCast(dest_size)) > openmiles.max_file_load_bytes) return 0;
     const n: usize = @min(@as(usize, @intCast(num_srcs)), max_mix_operations);
     const srcs: [*]const openmiles.AILMIXINFO = @ptrCast(@alignCast(src.?));
 
-    // Cursors are partitioned by channel count at build time: the mix loop is
-    // per output frame over every source, and a mono/stereo test inside it
-    // kept the accumulation scalar and branchy. Each partition also drops
-    // exhausted cursors (pos only grows) instead of re-testing them every
-    // frame.
+    // Cursors are partitioned by channel count at build time, keeping the
+    // mono/stereo test out of the per-frame loop. Each partition drops
+    // exhausted cursors (pos only grows) instead of re-testing them.
     var stereo: [max_mix_operations]MixCursor = undefined;
     var nstereo: usize = 0;
     var mono: [max_mix_operations]MixCursor = undefined;
@@ -803,9 +770,8 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
     while (i < n) : (i += 1) {
         const info = &srcs[i].Info;
         var ms: MixSrc = .{ .channels = @intCast(@max(1, @min(2, info.channels))), .rate = if (info.rate == 0) dest_rate else info.rate };
-        // data_len is a header field with no extent proof: past the load
-        // bound the slices below would read past the caller's buffer, as
-        // decodeAdpcmSource already refuses for its ADPCM arm.
+        // data_len has no extent proof: past the load bound the slices would
+        // read past the caller's buffer (decodeAdpcmSource refuses the same).
         if (info.data_ptr != null and info.data_len > 0 and @as(u64, info.data_len) <= openmiles.max_file_load_bytes) {
             if (info.format == 0x0011 and info.bits == 4) {
                 if (decodeAdpcmSource(info)) |dec| ms = dec;
@@ -817,15 +783,14 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
             } else if (info.bits == 8) {
                 const u8d: [*]const u8 = @ptrCast(info.data_ptr.?);
                 const total: usize = info.data_len;
-                // Left unsigned here: dest_points is not known until every
-                // source has been sized, and an 8-bit source routinely outruns
-                // the output. widenU8Prefix converts the reached prefix once.
+                // Left unsigned until dest_points is known (an 8-bit source
+                // often outruns the output); widenU8Prefix converts the prefix.
                 ms.pending_u8 = u8d[0..total];
                 ms.points = total / ms.channels;
             }
         }
-        // A zero-point source contributes to no output frame; drop it here so
-        // the mix loop never revisits it (freeing any owned decode buffer now).
+        // A zero-point source contributes nothing: drop it now (freeing any
+        // owned decode buffer) so the mix loop never visits it.
         if (ms.points == 0) {
             if (ms.owned) |owned| openmiles.global_allocator.free(owned);
             continue;
@@ -838,9 +803,9 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
             mono[nmono] = cursor;
             nmono += 1;
         }
-        // Saturating multiply, then clamped to usize: a source rate far below
-        // dest_rate makes pts exceed 2^32, and the @intCast below would panic
-        // on the 32-bit target. dest_size caps the real output anyway.
+        // Saturating multiply clamped to usize: a source rate far below
+        // dest_rate pushes pts past 2^32, and @intCast would panic on the
+        // 32-bit target. dest_size caps the real output.
         const pts: u64 = @min(@as(u64, ms.points) *| dest_rate / ms.rate, std.math.maxInt(usize));
         if (pts > max_points) max_points = pts;
     }
@@ -865,12 +830,10 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
         var si: usize = 0;
         while (si < nstereo) {
             const c = &stereo[si];
-            // Exhausted sources stay exhausted (pos only grows), so they are
-            // dropped from the partition instead of being re-tested each frame.
-            // Dropping moves the last cursor into this slot, so the source that
-            // leaves the partition is no longer covered by the deferred sweep
-            // over [0, nstereo): free its owned decode buffer here or it is
-            // leaked on every mix call that outruns the shortest source.
+            // Exhausted sources (pos only grows) are dropped by moving the last
+            // cursor into this slot, which takes the source out of the deferred
+            // sweep over [0, nstereo): free its owned decode buffer here or it
+            // leaks on every mix that outruns the shortest source.
             if (c.pos >= c.src.points) {
                 if (c.src.owned) |owned_buf| openmiles.global_allocator.free(owned_buf);
                 nstereo -= 1;
@@ -900,10 +863,9 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
         }
         const L: i32 = std.math.clamp(accL, -32768, 32767);
         const R: i32 = std.math.clamp(accR, -32768, 32767);
-        // Format is fixed for the call: hoist the branch out of the per-frame
-        // path with const guards so the 16-bit forms skip writeSample's
-        // dest_bps test and its pointer write per sample. Byte-identical:
-        // writeSample with dest_bps==2 writes the same little-endian i16.
+        // Format is fixed per call: const guards hoist the branch so 16-bit
+        // forms skip writeSample's per-sample dest_bps test and pointer write.
+        // Byte-identical: writeSample with dest_bps==2 writes the same LE i16.
         if (dest_stereo16) {
             std.mem.writeInt(i16, out[o..][0..2], @intCast(L), .little);
             std.mem.writeInt(i16, out[o + 2 ..][0..2], @intCast(R), .little);
@@ -927,29 +889,28 @@ fn writeSample(out: [*]u8, o: *usize, dest_bps: usize, v: i32) void {
         std.mem.writeInt(i16, out[o.*..][0..2], @intCast(v), .little);
         o.* += 2;
     } else {
-        // 16-bit -> 8-bit unsigned. Floor, not truncation toward zero: the
-        // signed -> unsigned mapping is an arithmetic shift, so v = -1 is code
-        // 127, not 128 (digital silence). divTrunc biased the whole negative
-        // half of the waveform up by one code.
+        // 16-bit -> 8-bit unsigned by arithmetic shift (floor): v = -1 is code
+        // 127, not 128 (silence). Truncation (divTrunc) biases the negative
+        // half up by one code.
         out[o.*] = @intCast((@divFloor(v, 256)) + 128);
         o.* += 1;
     }
 }
 // Real MSS: S32 AIL_size_processed_digital_audio(U32 dest_rate, U32 dest_format,
-// S32 num_srcs, AILMIXINFO const* src) @16 — size the buffer that
-// AIL_process_digital_audio will write for the given source(s) resampled to the
-// destination rate/format, including the SDK's 256 bytes of slop. This is an
-// upper bound to allocate, not the exact byte count that call will return.
+// S32 num_srcs, AILMIXINFO const* src) @16: buffer size for what
+// AIL_process_digital_audio writes for these sources at the destination
+// rate/format, including the SDK's 256 bytes of slop. An upper bound to
+// allocate, not that call's exact byte count.
 pub fn AIL_size_processed_digital_audio(dest_rate: u32, dest_format: u32, num_srcs: i32, src: ?*const anyopaque) callconv(.winapi) i32 {
     if (num_srcs <= 0 or dest_rate == 0) return 0;
     const sp = src orelse return 0;
     // Mirror AIL_API_size_processed_digital_audio (wavefile.cpp): a "point" is one
     // time position (mono sample / stereo pair). ADPCM packs 2 samples/byte,
-    // 16-bit uses 2 bytes/sample, a stereo point is 2 samples. Take the largest
-    // source's point count after resampling to dest_rate, then size the dest.
+    // 16-bit is 2 bytes/sample, a stereo point 2 samples. Size the dest from the
+    // largest source's point count resampled to dest_rate.
     const srcs: [*]const openmiles.AILMIXINFO = @ptrCast(@alignCast(sp));
-    // Same SDK cap as AIL_process_digital_audio: the caller's array is
-    // operations[num_srcs], and num_srcs is attacker-supplied.
+    // SDK cap as in AIL_process_digital_audio: num_srcs (attacker-supplied)
+    // sizes operations[].
     const n: usize = @min(@as(usize, @intCast(num_srcs)), max_mix_operations);
     var max_points: u64 = 0;
     var i: usize = 0;
@@ -1006,12 +967,11 @@ pub fn AIL_set_error(msg: ?[*:0]const u8) callconv(.winapi) void {
 // Zig's LLVM backend refuses C varargs (std.lang.VaList) on x86_64-windows.
 
 pub fn AIL_WAV_info(data: *anyopaque, info: *anyopaque) callconv(.winapi) i32 {
-    // Size-less SDK ABI: the caller passes a bare pointer and guarantees the
-    // buffer spans the declared RIFF size, so there is no true length to bound
-    // against. Internal callers that know the real buffer length must use
-    // wavInfoBounded (openmiles facade) with it. Here the bound is the
-    // declared-image ceiling: a hostile RIFF or chunk size field must not walk
-    // the parse past that, and a chunk larger than it is not a real image.
+    // Size-less SDK ABI: the caller guarantees the bare pointer spans the
+    // declared RIFF size. Internal callers that know the real length must use
+    // wavInfoBounded (openmiles facade). The bound here is the declared-image
+    // ceiling: no hostile RIFF or chunk size walks the parse past it, and a
+    // larger chunk is not a real image.
     return openmiles.wavInfoBounded(
         @ptrCast(@alignCast(data)),
         openmiles.max_declared_image_size,
@@ -1025,32 +985,28 @@ pub fn AIL_WAV_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32, r
     if (rate <= 0) return 0;
     openmiles.clearFileError();
     const out_path = std.mem.span(filename);
-    // The ABI carries (pointer, len) with no extent proof, so a len past the
-    // whole-file load bound is a lying length over a shorter buffer: refuse
-    // it before the slice/copy reads past the caller's allocation, exactly
-    // as Sample.load and AIL_compress_ADPCM refuse theirs. The `..` refusal
-    // below is the same confused-deputy guard AIL_file_write carries: a
-    // name built from level/save strings must not walk out of the caller's
-    // directory tree into an arbitrary .wav overwrite.
+    // (pointer, len) has no extent proof: a len past the whole-file load bound
+    // lies about a shorter buffer, so refuse it before reading past the
+    // allocation, as Sample.load and AIL_compress_ADPCM do. The `..` refusal is
+    // AIL_file_write's confused-deputy guard: a name built from level/save
+    // strings must not leave the caller's tree to overwrite an arbitrary .wav.
     if (@as(u64, len) > openmiles.max_file_load_bytes) return 0;
     if (!openmiles.isSafeWritePath(out_path)) {
         openmiles.setFileErrorFmt("AIL_WAV_file_write: '{s}' contains '..' or names a device/stream", .{out_path});
         return 0;
     }
-    // A write that fails partway leaves a short file behind; the caller is told
-    // which file, so a later AIL_file_size does not read it as complete.
+    // A partial write leaves a short file; naming it keeps a later
+    // AIL_file_size from reading it as complete.
     errdefer openmiles.setFileErrorFmt("AIL_WAV_file_write: '{s}' is incomplete", .{out_path});
     // MSS 8.0+ (msssys.c AIL_API_WAV_file_write) honors DIG_F_MULTICHANNEL_MASK
-    // (bit 16): the real channel count is packed in the high 16 bits. Pre-8.0 has
-    // no multichannel path -- and there bit 16 meant DIG_F_USING_ASI, an unrelated
-    // state flag -- so only the stereo bit applies. Gate to match each release.
+    // (bit 16): the channel count is in the high 16 bits. Pre-8.0 has no
+    // multichannel path (bit 16 was DIG_F_USING_ASI, unrelated), so only the
+    // stereo bit applies. Gated per release.
     const channels: u16 = blk: {
-        // The multichannel half of `format` is app-supplied and unvalidated, so it
-        // can be 0 (bit 16 set, high word empty) or up to 65535. buildWavFromPcm
-        // then writes byte_rate 0 and block_align 0, and a count past the engine's
-        // channel cap saturates both fields into a header no decoder agrees with.
-        // Hold the count to the range the writer can actually represent, with the
-        // same one-channel floor the stereo arm uses.
+        // The app-supplied channel count can be 0 (bit 16 set, high word empty)
+        // or up to 65535: 0 makes buildWavFromPcm write byte_rate and block_align
+        // 0, and past the channel cap both saturate into an undecodable header.
+        // Clamp to the writable range, with the stereo arm's one-channel floor.
         const raw: u16 = if (openmiles.mss_version >= 80 and (format & @as(i32, @bitCast(openmiles.dig_f_multichannel_mask))) != 0)
             @intCast(@as(u32, @bitCast(format)) >> 16)
         else if (format & @as(i32, @bitCast(openmiles.dig_f_stereo_mask)) != 0) 2 else 1;
@@ -1070,8 +1026,8 @@ pub fn AIL_WAV_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32, r
         openmiles.setFileErrorFmt("AIL_WAV_file_write: cannot create '{s}'", .{out_path});
         return 0;
     };
-    // Through fs_compat.writeAll like AIL_file_write, so an injected short
-    // write is reported here too instead of a truncated WAV returning 1.
+    // Via fs_compat.writeAll like AIL_file_write, so an injected short write
+    // is reported, not a truncated WAV returning 1.
     const written = openmiles.fs_compat.writeAll(io, file, out_path, wav) catch |err| {
         log("AIL_WAV_file_write: writing {d} bytes to '{s}' failed ({any}); the partial file is removed\n", .{ wav.len, out_path, err });
         file.close(io);
@@ -1106,12 +1062,12 @@ fn adoptWavOut(wav: []const u8, outdata: **anyopaque, outsize: *u32) i32 {
     return 1;
 }
 
-/// Allocates a new buffer which must be freed by the caller using AIL_mem_free_lock.
+/// Allocates a buffer the caller frees with AIL_mem_free_lock.
 pub fn AIL_compress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, outsize: *u32) callconv(.winapi) i32 {
     if (info.data_ptr == null or info.data_len == 0) return 0;
-    // data_len bounds both the source reads below and the 16-bit promotion
-    // allocation; refuse past the file-load bound like every other
-    // caller-sized image (see AIL_set_3D_sample_info).
+    // data_len bounds the source reads and the 16-bit promotion allocation;
+    // refuse past the file-load bound like every caller-sized image (see
+    // AIL_set_3D_sample_info).
     if (@as(u64, info.data_len) > openmiles.max_file_load_bytes) {
         openmiles.setLastError("AIL_compress_ADPCM: source exceeds the size limit");
         return 0;
@@ -1122,8 +1078,8 @@ pub fn AIL_compress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, outsi
     const channels: u16 = @intCast(info.channels);
     const bytes_per_sample: usize = if (info.bits == 8) 1 else 2;
     const total_per_ch: usize = @as(usize, info.data_len) / (bytes_per_sample * @as(usize, channels));
-    // Fewer bytes than one whole frame: nothing to encode, and a header-only
-    // image handed back under a success code decodes as a file of silence.
+    // Under one frame: nothing to encode, and a header-only image returned as
+    // success would decode as silence.
     if (total_per_ch == 0) {
         openmiles.setLastError("AIL_compress_ADPCM: source holds less than one sample frame");
         return 0;
@@ -1157,15 +1113,14 @@ pub fn AIL_compress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, outsi
 /// Decodes the ADPCM image described by `info` to a 16-bit PCM WAV. Allocates
 /// `outdata` (free with AIL_mem_free_lock) and sets `outsize`. Returns 1 on success.
 pub fn AIL_decompress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, outsize: *u32) callconv(.winapi) i32 {
-    // SDK (miscutil.cpp): info->data_ptr is the RAW IMA ADPCM block data (as
-    // AIL_WAV_info reports it), not a WAV image. Validate exactly as the SDK:
-    // need data, samples, and an IMA ADPCM 4-bit source.
+    // SDK (miscutil.cpp): info->data_ptr is RAW IMA ADPCM block data (as
+    // AIL_WAV_info reports it), not a WAV image. Validate as the SDK: data,
+    // samples, and an IMA ADPCM 4-bit source.
     if (info.data_ptr == null or info.data_len == 0 or info.samples == 0) return 0;
     if (info.format != 0x0011 or info.bits != 4) return 0; // "Data is not IMA compressed."
-    // Both lengths are header-derived (AIL_WAV_info over an untrusted file):
-    // data_len bounds the slice below and samples bounds the zero-extended
-    // output allocation after the decode, so a lying header must not turn
-    // either into an allocation past the file-load bound.
+    // Both lengths come from an untrusted header (AIL_WAV_info): data_len
+    // bounds the slice, samples the zero-extended output allocation; neither
+    // may pass the file-load bound.
     if (@as(u64, info.data_len) > openmiles.max_file_load_bytes or @as(u64, info.samples) * 2 * 2 > openmiles.max_file_load_bytes) {
         openmiles.setLastError("AIL_decompress_ADPCM: declared size exceeds the size limit");
         return 0;
@@ -1195,21 +1150,18 @@ pub fn AIL_decompress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, out
     const rate = pcm.rate;
     const decoded: []const u8 = std.mem.sliceAsBytes(pcm.samples);
 
-    // SDK (miscutil.cpp): the output is sized to exactly info->samples frames
-    // (size = samples*channels*16/8). IMA block padding makes the decoder emit up
-    // to spb-1 extra frames in the final block, so clamp the decoded PCM to the
-    // declared sample count to match MSS byte-for-byte. A short decode is zero-
-    // extended to the same declared size (MSS allocates `size` and leaves the
-    // unfilled tail; we use deterministic silence instead of its uninitialized
-    // bytes).
+    // SDK (miscutil.cpp): output is exactly info->samples frames
+    // (size = samples*channels*16/8). IMA block padding can add up to spb-1
+    // frames in the final block, so clamp to the declared count to match MSS
+    // byte-for-byte. A short decode is zero-extended to that size (MSS leaves
+    // the tail uninitialized; we write deterministic silence).
     const target_bytes: usize = @intCast(@min(@as(u64, info.samples) *| @as(u64, channels) *| 2, std.math.maxInt(usize)));
     const kept = @min(decoded.len, target_bytes);
     var resized: ?[]u8 = null;
     defer if (resized) |r| openmiles.global_allocator.free(r);
     if (kept != target_bytes) {
-        // The zero-extension is what makes the output exactly the declared
-        // sample count. Losing it to an allocation failure would hand back a
-        // shorter image than info->samples promises, with nothing to say so.
+        // Without the zero-extension the output silently falls short of
+        // info->samples, so its allocation failure fails the call.
         resized = openmiles.global_allocator.alloc(u8, target_bytes) catch {
             log("AIL_decompress_ADPCM: cannot zero-extend to {d} bytes (short by {d})\n", .{ target_bytes, target_bytes - kept });
             return 0;

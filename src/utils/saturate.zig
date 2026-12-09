@@ -1,17 +1,15 @@
 //! Saturating float-to-integer conversions.
 //!
-//! These guard the `@intFromFloat` panic against adversarial floats, which
-//! reach the engine from decoded images, plugin-supplied lengths, and the
-//! i32 -> f32 -> i32 round trip that carries an out-of-range value. A leaf
-//! module: nothing here touches engine state, so any layer may use it.
+//! Guard the `@intFromFloat` panic against adversarial floats from decoded
+//! images, plugin-supplied lengths, and out-of-range i32 -> f32 -> i32 round
+//! trips. Leaf module: touches no engine state, so any layer may use it.
 
 const std = @import("std");
 
-/// Saturating float -> i32 (NaN -> 0, out-of-range -> clamped). Guards the
-/// `@intFromFloat` panic when callers feed adversarial floats -- including the
-/// i32 -> f32 -> i32 round trip where INT_MAX rounds up to 2^31 (out of range),
-/// and TML event times (u32 milliseconds) that can exceed maxInt(i32) on
-/// long/crafted sequences. f32 arguments widen losslessly.
+/// Saturating float -> i32 (NaN -> 0, out-of-range -> clamped). Covers the
+/// i32 -> f32 -> i32 round trip where INT_MAX rounds up to 2^31, and TML event
+/// times (u32 ms) that exceed maxInt(i32) on long or crafted sequences. f32
+/// arguments widen losslessly.
 pub fn satI32(v: f64) i32 {
     if (std.math.isNan(v)) return 0;
     if (v >= 2147483647.0) return std.math.maxInt(i32);
@@ -27,18 +25,17 @@ pub fn satU32(v: f64) u32 {
     return @intFromFloat(v);
 }
 
-/// Unit float (0..1) -> MIDI 0..127 step, rounded to nearest. Truncation put
-/// a stored 0.5 at 63, one step below the 64 the S32 setter's centre uses,
-/// and made set-then-get through the two domains drift by a step. The
-/// caller clamps first (clampUnitOr), so the product is in [0,127] and
-/// satI32 only guards the conversion; NaN maps to 0 here, so callers apply
-/// their fallback before calling.
+/// Unit float (0..1) -> MIDI 0..127, rounded to nearest (truncation put 0.5 at
+/// 63, one below the S32 setter's centre 64, so set-then-get across domains
+/// drifted a step). Callers clamp first (clampUnitOr), so the product is in
+/// [0,127] and satI32 only guards the conversion; NaN maps to 0, so callers
+/// apply their fallback before calling.
 pub fn unitToMidi127(v: f32) i32 {
     return satI32(@round(@as(f64, v) * 127.0));
 }
 
-/// Saturating float -> u64 (NaN/negative -> 0, overflow -> clamped). Guards the
-/// `@intFromFloat` panic when external callers pass negative/huge positions.
+/// Saturating float -> u64 (NaN/negative -> 0, overflow -> clamped), for
+/// negative or huge positions from external callers.
 pub fn satU64(v: f64) u64 {
     if (!(v >= 0)) return 0; // false for NaN and negatives
     if (v >= 1.8446744e19) return std.math.maxInt(u64);
