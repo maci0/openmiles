@@ -4,8 +4,8 @@
 The vendored headers are downloaded from upstream, not resolved through a
 package manager, so nothing else in the tree records which bytes were reviewed.
 A header swapped in without a matching line in SHA256SUMS, or a line edited to
-match a header that arrived from somewhere unexpected, both compile and both
-ship. This check closes that gap: `make lint` runs it, so CI rejects either.
+match a header from somewhere unexpected, both compile and ship. `make lint`
+runs this check, so CI rejects either.
 
 deps/README.md documents where each file comes from and under which license,
 including the upstream commit each vendored header was taken from; this script
@@ -13,11 +13,9 @@ is the machine-readable half of the same record. It rejects a vendored header
 whose entry names no commit, whose version disagrees with the version in its own
 bytes, or whose Source is not one of the approved upstream hosts.
 
-The shipped README.md states the same three facts a second time, in a table a
-reader sees before anything else. Nothing cross-checked the two, so a header
-swap left the front page naming the version that shipped before it. This asserts
-that table against the record deps/README.md keeps, which is the one gen_sbom.py
-derives SBOM.cdx.json from.
+The shipped README.md restates the same three facts in a table; this asserts
+it against deps/README.md (the record gen_sbom.py derives SBOM.cdx.json from),
+so a header swap cannot leave the front page naming the old version.
 
 --update rewrites deps/SHA256SUMS from the files on disk, for a deliberate
 header swap. Review the diff before committing it: the point of the check is

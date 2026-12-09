@@ -623,9 +623,7 @@ const Decoder = struct {
         const str_len: usize = @intFromPtr(pp) - @intFromPtr(start);
         const ptr_size = @sizeOf(usize);
         const w = (@intFromPtr(self.wp) + ptr_size - 1) & ~@as(usize, ptr_size - 1);
-        // Saturating: ncount and str_len come from a bank-supplied string, so
-        // on the 32-bit target a large field wraps the sum below and the bound
-        // passes a write past wlimit.
+        // Saturating for the same reason: str_len is bank-chosen too.
         const list_bytes = ncount *| ptr_size;
         if (w +| list_bytes +| str_len + 1 >= @intFromPtr(self.wlimit)) {
             self.overflow = true;

@@ -733,7 +733,7 @@ test "fuzz AIL_set_3D_sample_info with adversarial AILSOUNDINFO" {
             .data_ptr = &buf,
             .data_len = len,
             .rate = if (rand.boolean()) 44100 else rand.int(u32),
-            .bits = rand.int(i32), // adversarial; was @intCast'd to u16 unguarded
+            .bits = rand.int(i32), // adversarial
             .channels = rand.int(i32), // adversarial
             .samples = rand.int(u32),
             .block_size = rand.int(u32),

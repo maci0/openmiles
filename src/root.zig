@@ -513,9 +513,9 @@ pub fn fileCallbackReadAll(allocator: std.mem.Allocator, filename: [*:0]const u8
 }
 
 /// Read a whole file via the game's VFS (callbacks must be set) straight into
-/// a fresh malloc'd buffer (free with `std.c.free`), then close it. Saves a
-/// caller handing out malloc'd memory the second allocation and memcpy the
-/// allocator form above would cost.
+/// a fresh malloc'd buffer (free with `std.c.free`), then close it. A caller
+/// handing out malloc'd memory skips the allocator form's second allocation
+/// and memcpy.
 pub fn fileCallbackReadAllMalloc(filename: [*:0]const u8) ![]u8 {
     const opened = try openVfsSized(filename);
     defer opened.close_fn(opened.handle);
@@ -695,7 +695,7 @@ pub fn ailFileSize(filename: [*:0]const u8) u32 {
         };
         // open returns the length and fills the handle out-param. The handle
         // may now be live, so every path below must close it (an early return
-        // leaked one VFS handle per call on an empty/sizeless file).
+        // would leak one VFS handle per empty or sizeless file).
         var handle: u32 = 0;
         const size = resolveVfsSize(cbs, open_fn(filename, &handle), handle);
         close_fn(handle);
@@ -733,9 +733,9 @@ var startup_provider: std.atomic.Value(?*Provider) = .init(null);
 // Serializes startup(), reached from any thread via AIL_startup and
 // AIL_quick_startup (a worker and the main thread both starting audio is
 // ordinary). Startup is check-then-act on the published provider, which an
-// atomic load/store does not make one step: two threads reading null built two
-// providers, and the store's loser leaked its interfaces and name for the
-// process lifetime (shutdown freed only the winner).
+// atomic load/store does not make one step: unlocked, two threads reading null
+// build two providers, and the store's loser leaks its interfaces and name for
+// the process lifetime (shutdown frees only the winner).
 //
 // The lock is taken *after* the published-provider check, so a re-entrant
 // AIL_startup from a plugin's RIB_Main (the provider is published before the
@@ -1311,7 +1311,7 @@ var driver_create_mutex: std.Io.Mutex = .init;
 /// Handles of every live digital driver. `isKnownDriver` uses it to tell a
 /// driver handle from a Sample3D handle, so an untracked driver is
 /// misclassified and written through the wrong layout. Grown on demand, not
-/// capped (a fixed cap turned N open drivers into memory corruption in a 3D
+/// capped (a fixed cap turns excess open drivers into memory corruption in a 3D
 /// setter). A failed growth is reported, not just logged: an untracked driver
 /// is as unsafe as none. Guarded by driver_table_mutex: register/unregister
 /// run on the opening/closing thread, and every 3D handle-dispatch entry
@@ -1421,8 +1421,8 @@ pub fn serveAllDrivers() void {
     // so serve it unlocked. AIL_serve runs every frame on the game thread
     // (api/digital.zig) while driver open/close on any thread take
     // driver_table_mutex; holding it across every serve (a clock read plus a
-    // 3D-source walk) made each frame pay the lock and each open/close wait a
-    // frame. The mutex is held only for the sole-driver check.
+    // 3D-source walk) would make each frame pay the lock and each open/close
+    // wait a frame. The mutex is held only for the sole-driver check.
     // Safety: a driver is registered before it is published to the
     // current-driver slot (DigitalDriver.init), and the slot is cleared
     // (destroyDigitalDriver) before deinit unregisters it, so a driver read
@@ -2008,7 +2008,7 @@ pub fn useRealClock() void {
 fn elapsedNs() u64 {
     ensureStartupTime();
     // Seqlock, not a mutex: getMsCount/getUsCount are per-frame polls, and a
-    // mutex cost every call and serialized concurrent pollers. The base
+    // mutex would cost every call and serialize concurrent pollers. The base
     // changes only on clock install/restore, so a torn pair is retried.
     const base = loadStartupNs();
     return @intCast(@max(0, nowNs() - base));

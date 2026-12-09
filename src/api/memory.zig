@@ -1,7 +1,7 @@
-//! Memory API. `AIL_mem_alloc_lock` / `AIL_mem_free_lock` ship from v3, the
-//! callback hooks (`AIL_mem_use_malloc`, `AIL_mem_use_free`) from v6.1;
-//! `AIL_set_mem_callbacks` is in no build (`never_export`). Version gating
-//! is per-export in `src/main.zig`; this module is in every build.
+//! Every build compiles this module. `src/main.zig` gates exports individually:
+//! `AIL_mem_alloc_lock` / `AIL_mem_free_lock` from v3, callback hooks
+//! `AIL_mem_use_malloc` / `AIL_mem_use_free` from v6.1, and
+//! `AIL_set_mem_callbacks` never (`never_export`).
 
 const std = @import("std");
 const openmiles = @import("openmiles");

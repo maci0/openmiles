@@ -21,9 +21,8 @@ pub fn RIB_alloc_provider_handle(module: *anyopaque) callconv(.c) ?*Provider {
 pub fn RIB_free_provider_handle(provider_opt: ?*Provider) callconv(.c) void {
     const provider = provider_opt orelse return;
     log("RIB_free_provider_handle(provider={*})\n", .{provider});
-    // Unpublish before unloading, so no later enumeration or
-    // RIB_provider_library_handle returns a dead module. Each free drops only
-    // its own open; the last one unloads.
+    // Each free drops its own open. On the last, unpublish before unloading so
+    // enumeration and RIB_provider_library_handle cannot return a dead module.
     if (!openmiles.releaseFileProvider(provider)) return;
     openmiles.unpublishProvider(provider);
     provider.deinit();
@@ -48,8 +47,8 @@ pub fn RIB_provider_library_handle() callconv(.winapi) ?*anyopaque {
 pub fn RIB_load_application_providers(dir: [*:0]const u8) callconv(.winapi) i32 {
     const dir_str = std.mem.span(dir);
     log("RIB_load_application_providers(dir={s})\n", .{dir_str});
-    // Return the count, not a sign test: a caller falling back to its own
-    // codec search on 0 must see a directory with no .asi.
+    // Return the count, including 0 for no .asi, so callers can fall back
+    // to their own codec search.
     const count = openmiles.loadApplicationProviders(dir_str);
     return if (count > 0) count else 0;
 }

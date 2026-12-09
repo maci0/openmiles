@@ -1,6 +1,7 @@
 # Miles Sound System (MSS) Standard Plugins & Codecs
 
-MSS uses external providers for 3D audio, DSP filters, and compressed audio decoders. These files typically sit in the application directory or a `redist` folder.
+MSS uses external providers for 3D audio, DSP filters and compressed audio
+decoding, usually in the application directory or a `redist` folder.
 
 ## 1. 3D Audio Providers (`.m3d`)
 These plugins implement 3D spatialization. MSS typically ships software fallbacks and hardware-specific wrappers.
@@ -101,11 +102,12 @@ On consoles like PS2, Xbox, and Wii, providers often managed specific hardware D
 
 ### How It Works
 
-During `AIL_startup()`, OpenMiles registers a **built-in ASI provider** under both `"ASI codec"` and `"ASI stream"` interface names. It decodes with **miniaudio** instead of external `.asi` DLLs.
-
-A game querying `RIB_enumerate_providers("ASI stream", ...)` finds the built-in provider and calls `AIL_open_stream`, which decodes natively through miniaudio. Supported formats need no proprietary plugin files.
-
-External `.asi` files in the game directory are **also** scanned and loaded as a fallback, so games shipping proprietary codecs OpenMiles does not cover can still use them.
+`AIL_startup()` registers the built-in ASI provider as `"ASI codec"` and
+`"ASI stream"`. Games can find it with
+`RIB_enumerate_providers("ASI stream", ...)` before calling `AIL_open_stream`,
+which decodes supported formats with miniaudio. OpenMiles also scans and loads
+external `.asi` files in the game directory as a fallback for unsupported
+proprietary codecs.
 
 ### Coverage Matrix
 
@@ -128,7 +130,25 @@ External `.asi` files in the game directory are **also** scanned and loaded as a
 | Environmental Reverb | `Mssreverb.flt` | Not implemented as a `.flt` plugin | Per-sample reverb available via `AIL_set_sample_reverb` (ma_delay_node) |
 | General DSP | `Mssdsp.flt` | Not implemented | Falls back to external `.flt` if present |
 
-The built-in low-pass filter supports real-time cutoff frequency (20 Hz up to the driver rate's Nyquist) and order control via `AIL_filter_attribute`, on a filter opened with `AIL_open_filter`. `AIL_filter_attribute` is 6.x-only (`MSS_BEFORE(67)` in `src/mss.h`); the v7+ spelling `AIL_filter_property` (HFILTER's provider handle, name, before/new/after triplet) drives the same clamped set and reports `RIB_NOERR` (0), or `RIB_NOT_FOUND` (2) for an unknown property or a provider with no opened filter. `AIL_sample_stage_property` at a filter stage (`SP_FILTER_0..7`) does the same against the sample's attached filter, and the `AIL_enumerate_*_properties` walkers fill `RIB_INTERFACE_ENTRY` records (name, index token, `RIB_FLOAT` subtype) for Cutoff and Order. No build exports a way to attach a filter to a sample: the 6.x `AIL_set_sample_filter` and `AIL_set_filter_attribute` spellings are in `never_export`, since no Miles release emitted them; the exported setters are `AIL_set_filter_preference` (6.x) and the per-sample/stream preference spellings, which act on an attached filter an external caller cannot attach. Per-sample low-pass through the exported unified API (`AIL_set_sample_low_pass_cut_off`, v6.5+) stores the normalized cutoff and forwards it to the sample's attached filter when one exists; with no attachable filter an external caller gets the stored value, not filtered audio. `src/mss.h` says the same where it declares the filter API.
+Open the built-in low-pass filter with `AIL_open_filter`. It supports
+real-time cutoff (20 Hz to the driver's Nyquist) and order control via
+`AIL_filter_attribute` (6.x only, `MSS_BEFORE(67)` in `src/mss.h`).
+The v7+ `AIL_filter_property` takes the HFILTER's provider handle, name and
+before/new/after triplet. It applies the same clamping and returns
+`RIB_NOERR` (0), or `RIB_NOT_FOUND` (2) for an unknown property or a provider
+without an open filter. `AIL_sample_stage_property` does the same for the
+sample's attached filter at `SP_FILTER_0..7`. `AIL_enumerate_*_properties`
+fills Cutoff and Order `RIB_INTERFACE_ENTRY` records with a name, index token,
+and `RIB_FLOAT` subtype.
+
+No Miles release exported 6.x `AIL_set_sample_filter` or
+`AIL_set_filter_attribute`, so both are in `never_export`. No build exports
+sample filter attachment. The exported `AIL_set_filter_preference` (6.x)
+and per-sample/stream preference setters operate on attached filters.
+`AIL_set_sample_low_pass_cut_off` (v6.5+) stores the normalized cutoff and
+forwards it if a filter is attached. External callers can read the stored
+value but cannot attach a filter to get filtered audio. See the filter
+declarations in `src/mss.h`.
 
 Per-sample reverb (via `AIL_set_sample_reverb`/`AIL_set_stream_reverb`/`AIL_quick_set_reverb`) uses a `ma_delay_node` that maps `room_type`→decay, `level`→wet/dry mix, `reflect_time`→delay frames. It is independent of the Filter API.
 
@@ -152,4 +172,5 @@ graph TD
     D["miniaudio ma_engine<br/>WASAPI / PulseAudio / CoreAudio"]
 ```
 
-The RIB system (`"ASI stream"` registration) exists only so the **game's own code** can verify codec support before calling `AIL_open_stream`. OpenMiles decoding bypasses RIB entirely and goes straight through miniaudio.
+RIB's `"ASI stream"` registration only lets games check codec support before
+calling `AIL_open_stream`. OpenMiles decodes directly through miniaudio.

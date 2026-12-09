@@ -21,8 +21,7 @@ const max_wav_channels: u16 = @intCast(openmiles.ma.MA_MAX_CHANNELS);
 //
 // Shutdown honours the count: games (and Quick API users) pair each of several
 // AIL_startup calls with an AIL_shutdown, so only the shutdown reaching zero
-// tears down. Repeated teardown is harmless: openmiles.shutdown() releases
-// nothing already gone.
+// tears down.
 var g_startup_count: std.atomic.Value(i32) = .init(0);
 pub fn AIL_startup() callconv(.winapi) i32 {
     log("ENTER AIL_startup\n", .{});

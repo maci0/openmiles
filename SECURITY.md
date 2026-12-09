@@ -2,24 +2,22 @@
 
 ## What this project is
 
-OpenMiles is a drop-in `mss32.dll` replacement for the Miles Sound System: a
-library loaded into a game process. It opens no network port and has no server
-component or user accounts. It can capture microphone audio when the game opens
-the input device (`AIL_open_input`); that PCM stays in process memory and is
-handed to the caller. Its input surface is the data files a game opens through
-it (audio, MIDI/XMIDI, DLS, MSS soundbanks) and the `.asi`/`.m3d`/`.flt` plugin
-DLLs it loads from the game's directory.
+OpenMiles replaces the Miles Sound System's `mss32.dll` in the game process.
+It opens no network ports and has no server or user accounts. If the game
+opens the capture device with `AIL_open_input`, microphone PCM stays in
+process memory and goes to the caller. Inputs include game-opened audio,
+MIDI/XMIDI, DLS and MSS soundbanks, plus `.asi`/`.m3d`/`.flt` plugin DLLs
+loaded from the game directory.
 
-The full model, including the current risk ranking, is in
-[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). It cites every control it claims
-as a `file:line anchor`, and `make check-threat-model` (also run by
-`make lint`) fails when an anchor no longer sits on that line, so a moved
-control cannot keep a "mitigated" verdict.
+[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) ranks current risks and cites
+each claimed control as a `file:line anchor`. `make check-threat-model` (also
+run by `make lint`) fails on moved anchors so stale citations cannot support
+a "mitigated" verdict.
 
 ## Supported versions
 
-Only the current default branch build is supported. This repository has no LTS
-or long-term-support branches.
+Support covers only the current default branch build. There are no LTS
+branches.
 
 ## Reporting a vulnerability
 

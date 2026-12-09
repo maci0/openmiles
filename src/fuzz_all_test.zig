@@ -51,8 +51,8 @@ test "fuzz: invoke every export with adversarial inputs" {
     const ht_h = api_timer.AIL_register_timer(dummyTimerCb);
     const ht: ?*openmiles.Timer = if (ht_h) |t| @ptrCast(@alignCast(t)) else null;
     defer if (ht) |t| api_timer.AIL_release_timer_handle(t);
-    // Sweep several PRNG seeds to explore more input space than one sequence.
-    // The driver/timer handles above are reused across all rounds.
+    // Several PRNG seeds widen the input space; the driver/timer handles above
+    // are reused across all rounds.
     //
     // The loop runs on a virtual clock. AIL_start_all_timers/AIL_start_timer,
     // the only exports here that reach the OS, spawn a thread per call on the

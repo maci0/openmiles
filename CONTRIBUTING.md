@@ -8,7 +8,7 @@ Nine tools, all version-pinned in the tree:
 |------|---------|-------------|---------------------------------|
 | Zig | 0.17.1 | `.minimum_zig_version` in `build.zig.zon` | <https://ziglang.org/download/> |
 | uv | 0.12.19 | `UV_VERSION` in the `Makefile` | pinned tarball from `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${UV_ASSET}` with the asset named per platform, verified with `sha256sum -c` against `UV_SHA256` in the `Makefile` before unpacking (the order `.github/workflows/ci.yml` asserts; the `/install.sh` at <https://docs.astral.sh/uv/getting-started/installation/> fetches this same binary but is never itself verified, so it is not prescribed here) |
-| ruff | 0.16.4 | `RUFF_VERSION` in the `Makefile` | `make setup-tools` (or `uv venv --no-config .venv-tools --python 3.12 --no-python-downloads --clear && VIRTUAL_ENV=.venv-tools uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt`, then no activation needed: `make` puts `.venv-tools/bin` (`.venv-tools/Scripts` on Windows) on PATH) |
+| ruff | 0.16.4 | `RUFF_VERSION` in the `Makefile` | `make setup-tools` (or `uv venv --no-config .venv-tools --python 3.12 --no-python-downloads --clear && VIRTUAL_ENV=.venv-tools uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt`) |
 | yamllint | 1.38.0 | `YAMLLINT_VERSION` in the `Makefile` | `make setup-tools` (same venv as ruff; see above) |
 | shellcheck | 0.9.0 | `SHELLCHECK_VERSION` in the `Makefile` | pinned binary download in `.github/workflows/ci.yml` (a package-manager build at any other version is refused by `make lint`) |
 | objdump | 2.42 | `OBJDUMP_VERSION` in the `Makefile` | binutils 2.42 (`release.yml` refuses any other version when it smoke-tests the shipped DLL) |
@@ -16,33 +16,31 @@ Nine tools, all version-pinned in the tree:
 | zip | 3.0 | `ZIP_VERSION` in the `Makefile` | Info-ZIP 3.0 (`scripts/package_release.sh` refuses any other version when it writes the release archive) |
 | git | 2.43.0 | `GIT_MIN_VERSION` in the `Makefile` (a floor, `>=`) | <https://git-scm.com/downloads> (`make lint` reads this clone's history through it and refuses any older release) |
 
-`uv` only installs the two pinned linters (CI brings it in the same way);
-nothing else in the tree needs it. `make setup-tools` creates `.venv-tools/`
-(gitignored) at the pinned Python minor (`.python-version`, read by
-pyenv/uv/mise) with both linters hash-pinned; when it exists, the Makefile puts
-its bin directory (`.venv-tools/bin`, or `.venv-tools/Scripts` on Windows) on
-PATH for its recipes, so no activation or global install is needed.
+The tree needs `uv` only to install the two hash-pinned linters, locally and
+in CI. `make setup-tools` creates the gitignored `.venv-tools/`
+at the Python minor pinned in `.python-version` (read by pyenv/uv/mise).
+Make adds `.venv-tools/bin` (`.venv-tools/Scripts` on Windows) to its recipes'
+PATH when present, so activation and global installs are unnecessary.
 
-`make` reads the Zig version out of `build.zig.zon` and refuses any other;
-`make check-pins` (part of `make lint`) fails when a workflow types a tool
-version instead of reading it from the Makefile, when the Makefile and
-`build.zig.zon` disagree, and when the C warning set in
-`scripts/check_header.py` drifts from `c_flags` in `build.zig`. Nothing else is
-fetched: every dependency is a vendored header under `deps/`, verified by
-`make check-vendored` against `deps/SHA256SUMS`, and listed for consumers in
-`SBOM.cdx.json`, which `make check-sbom` compares without writing (regenerate
-with `make update-sbom`, i.e. `python3 scripts/gen_sbom.py` under the pinned
-interpreter). `make lint` also needs full git history: the release-version gate
-fails closed on a shallow clone (`git clone --depth 1`), so run
-`git fetch --unshallow` if it reports it cannot find a cut commit.
+Make accepts only the Zig version in `build.zig.zon`. `make check-pins`
+(part of `make lint`) rejects inline workflow tool pins, disagreement
+between the Makefile and `build.zig.zon`, and C warnings in
+`scripts/check_header.py` that differ from `c_flags` in `build.zig`.
 
-`make parity` is the one exception. It diffs each `-Dmss-version` build against
-a reference DLL under `references/`, which is copyrighted and not distributed,
-so it never runs in CI and is not part of `make check`. It also needs one
-third-party Python package, declared in `scripts/requirements.txt`. `uv pip
-install` refuses to run outside a virtual environment, so create one first;
-activating it puts its `python3` (`python.exe` on Windows) on PATH, which is
-the one `make parity` and `scripts/check_all_versions.sh` resolve:
+No build dependencies are fetched. `make check-vendored` verifies the
+vendored `deps/` headers against `deps/SHA256SUMS`. `make check-sbom`
+compares the consumer inventory `SBOM.cdx.json` without writing. Regenerate
+with `make update-sbom` (`python3 scripts/gen_sbom.py` under the pinned
+interpreter). `make lint` requires full git history. The release-version
+gate fails closed on shallow clones (`git clone --depth 1`). Run
+`git fetch --unshallow` if it cannot find a cut commit.
+
+`make parity` diffs each swept `-Dmss-version` build against a copyrighted
+reference DLL under `references/`. These DLLs are undistributed, so CI and
+`make check` omit parity. Its one third-party Python package is declared in
+`scripts/requirements.txt`. Create a venv because `uv pip install` requires
+one. Activate it so `make parity` and `scripts/check_all_versions.sh` find
+its `python3` (`python.exe` on Windows) on PATH.
 
 ```bash
 uv venv --no-config --python 3.12 --no-python-downloads
@@ -53,10 +51,9 @@ uv pip install --no-config --require-hashes --default-index https://pypi.org/sim
 
 Run `deactivate` when done. `.venv/` is gitignored.
 
-Optional: a `test_media/` directory holding `test.wav`, `test.mid`, and
-`test.sf2`. The build installs it next to the test binaries; fixtures that need
-it skip themselves when it is absent, so a clone without it still builds and
-tests green.
+The build installs optional `test_media/` (`test.wav`, `test.mid`,
+`test.sf2`) beside the test binaries. Tests that need it skip when it is
+absent, so a clone can build and pass without it.
 
 ## The loop
 
@@ -74,37 +71,32 @@ make harnesses            # the native plugin harness in tests/
 make check                # everything CI runs, in CI's order
 ```
 
-`make help` lists every target. A filtered run is the edit-test loop: it
-rebuilds only the test artifacts and skips the rest of the suite; a filter
-that matches no test name is refused, not reported as a pass. Test output is
-quiet by default; set `OPENMILES_DEBUG=1` for the engine trace and the
-`openmiles.log` it writes.
+`make help` lists every target. For the edit-test loop, a filter rebuilds only
+test artifacts, runs only matching tests and fails if none match. Tests run
+quietly by default. Set `OPENMILES_DEBUG=1` to enable tracing and write
+`openmiles.log`.
 
-An unfiltered `make test` ends with a `failed command: ... --listen=-` line and
-still exits 0 whenever a test wrote to stderr. Zig 0.17.1 emits it for a passing
-run (reproducible in an empty project whose only test prints a line), so the
-exit status and the `N/N tests passed` summary the recipe asks for decide the
-outcome, not that line.
+Judge unfiltered `make test` by its exit status and requested
+`N/N tests passed` summary. Zig 0.17.1 prints
+`failed command: ... --listen=-` even when a run exits 0 if a test writes to
+stderr. An otherwise empty project with one test that prints a line reproduces it.
 
-`make test-shipped` is `zig build test -Doptimize=ReleaseFast`: the suite in
-the mode that ships. Debug keeps the safety checks, so an overflow it traps
-on is silent UB in the shipped DLL, and a branch on the optimize mode runs
-differently there; this is the only gate that sees either. It compiles slower
-than `make test`, so it is its own step.
+`make test-shipped` runs `zig build test -Doptimize=ReleaseFast`, the shipped
+mode. Only this gate sees silent UB from checks Debug would trap (e.g.
+overflow) and optimize-mode branch differences. Slower compilation makes
+it a separate step.
 
-`make check-tests-collected` compares the test names embedded in the suite's
-two test binaries with every `test "name"` declared under `src/`. Tests are
-collected by import (`_ = @import(...)` in `src/test_root.zig` and
-`src/engine_test_root.zig`), so a file nothing imports runs nowhere while the
-suite stays green. See `scripts/check_test_collection.py`.
+`make check-tests-collected` compares names embedded in both test binaries
+with every `test "name"` under `src/`. Collection relies on imports
+(`_ = @import(...)` in `src/test_root.zig` and `src/engine_test_root.zig`),
+so an unimported file can silently skip its tests. See
+`scripts/check_test_collection.py`.
 
-`make sanitize` is `zig build test -Dsanitize`: it instruments every C
-translation unit (the bindings, the vendored headers translate-C pulls in, the
-`tests/*.c` harnesses) with the undefined-behaviour sanitizer and forces Debug.
-Zig's own safety checks are already on in the Debug build `make test` uses;
-this adds the UB the C code and the vendored third-party code can hit. It takes
-noticeably longer than a plain run, so it is its own CI step rather than part of
-`make test`.
+`make sanitize` runs `zig build test -Dsanitize` in Debug. It adds the
+undefined-behaviour sanitizer to every C translation unit (bindings, vendored
+headers pulled in by translate-C, and `tests/*.c` harnesses). Debug
+`make test` already enables Zig safety checks. C instrumentation takes
+longer, so CI runs it separately.
 
 ## Before you push
 
@@ -116,22 +108,21 @@ on Ubuntu. CI also builds and tests on Windows; nothing in the library is
 Linux-only, but a change that builds on only one host shows up there rather
 than locally.
 
-Through `zig build`, the library builds on every Zig host, aarch64 included.
-Through `zig build test`, it tests on x86 and x86_64 hosts (32-bit x86
-included), not on aarch64, riscv64, or 32-bit ARM. Zig maps
-`callconv(.winapi)` to `aapcs_win` by architecture, not target OS, and stage2
-does not implement it, so an aarch64 host of any OS compiles the library (no
-stdcall export is emitted off x86-Windows) but fails to compile the test
-binaries; read the README's note on that before filing a bug against an ARM
-machine. The `make` targets and the two `scripts/*.sh` gates also need a POSIX
-shell (`sh`, GNU make, `sed`, `command -v`), plus `bash`, `shellcheck`, and
-Python 3.12 (the pinned minor; see `PYTHON_VERSION` in the `Makefile`) named
-`python3` or `python`. The two shell gates carry a `#!/usr/bin/env bash`
-shebang and use bash arrays, so `sh` covers `make` and the recipe shells, not
-those two. On Windows that means MSYS2, Cygwin, or Git Bash, none of which the
-Windows runner has, so CI runs `make lint` on Ubuntu only. The gates are
-ordinary Python invoked as `$(PYTHON) scripts/<name>.py`, so they run
-unchanged under a Windows Python; only their launcher is platform-specific.
+`zig build` builds the library on every Zig host, including aarch64.
+`zig build test` supports x86 (including 32-bit) and x86_64. It excludes
+aarch64, riscv64 and 32-bit ARM. On any aarch64 OS, Zig maps
+`callconv(.winapi)` to `aapcs_win` by architecture, which stage2 lacks.
+Only x86-Windows emits stdcall exports, so the aarch64 library builds but
+the test binaries do not. Read the README before reporting an ARM build bug.
+
+Make recipes need POSIX tooling (`sh`, GNU make, `sed`, `command -v`),
+`shellcheck` and Python 3.12 (`PYTHON_VERSION` in the `Makefile`), named
+`python3` or `python`. The two `scripts/*.sh` gates additionally require
+`bash` for arrays (`#!/usr/bin/env bash`). Windows needs MSYS2, Cygwin
+or Git Bash for the shell tooling. The Windows runner lacks them, so CI
+runs `make lint` on Ubuntu only. The Python gates
+(`$(PYTHON) scripts/<name>.py`) run unchanged on Windows Python. Only the
+launcher is platform-specific.
 
 `make lint` is `zig fmt --check`, `ruff check`, `ruff format --check`,
 `shellcheck scripts/*.sh`, `shellcheck` over every `run:` block in `.github`,
@@ -166,17 +157,14 @@ Windows build. A plain `zig build` does not install the harnesses:
 `zig build harnesses` compiles all five (so they cannot break unnoticed) and
 `zig build install-harness` installs `native_rib_test` plus `mock.asi`.
 
-The other four, `play_test`, `midi_test`, `full_suite`, and `rib_test`, are
-Windows harnesses that `LoadLibrary` the built `mss32.dll` and call its
-exports. Nothing runs them, here or in CI, so verify a change to them by hand
-on Windows, from `zig-out/bin` so each finds `mss32.dll` next to itself.
-`zig build harnesses` compiles them and installs nothing, so a broken one fails
-to compile here rather than on Windows. `make check` runs that step after
-`make cross`; its `make harnesses` step runs only `zig build install-harness`,
-which never builds the four C harnesses, so the `zig build harnesses` line in
-the `check` target is what compile-checks them. Running one on Windows needs
-its exe next to the DLL, which no step installs; copy it from the cache beside
-`mss32.dll`:
+The four Windows C harnesses (`play_test`, `midi_test`, `full_suite`, and
+`rib_test`) use `LoadLibrary` to call exports from the built `mss32.dll`.
+Neither local gates nor CI run them. `make check` compile-checks them with
+`zig build harnesses` after `make cross`, since `make harnesses` only runs
+`zig build install-harness`, which never builds them. No step installs their
+executables (for x86-windows, `install-harness` installs only
+`native_rib_test.exe` and `plugins/mock.asi`). To verify changes by hand on Windows, copy the executable from
+the cache beside `mss32.dll` and run it from `zig-out/bin`:
 
 ```
 zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
@@ -185,21 +173,16 @@ cp "$(find .zig-cache -name full_suite.exe | head -n 1)" zig-out/bin/
 cd zig-out/bin && full_suite.exe
 ```
 
-`install-harness` installs only `native_rib_test.exe` and `plugins/mock.asi`
-for that target, never the four C harnesses.
+`play_test` and `midi_test` require positional fixture paths
+(`test_media/test.wav`, `test_media/test.mid`, `test_media/test.sf2`) and
+name missing files. `full_suite` takes those paths in that order and uses
+the fixture for each omitted path. `rib_test` takes no arguments.
 
-`play_test` and `midi_test` take the fixture paths as required positional
-arguments (`test_media/test.wav`, `test_media/test.mid`,
-`test_media/test.sf2`) and name the file that is absent; `full_suite` takes
-the same three, in that order, defaulting each one left out to the fixture.
-`rib_test` takes none.
-
-All four answer the command line the same way: `-h` or `--help` prints the
-usage on stdout and exits 0; a mistyped flag or surplus argument prints it on
-stderr and exits 2; the checks report on stdout and the diagnostic that stops
-a run goes to stderr, so a piped report never carries the reason a run could
-not finish. On Linux they build but cannot run: `deps/windows_stub.h` resolves
-no export, so every call is a null pointer.
+All four print usage to stdout and exit 0 for `-h` or `--help`. Bad flags
+or extra arguments print usage to stderr and exit 2. Checks report to stdout,
+keeping fatal diagnostics on stderr and outside piped reports. Linux builds
+compile but cannot run because `deps/windows_stub.h` resolves no exports and
+every call would use a null pointer.
 
 ## What a change is expected to carry
 
@@ -214,7 +197,7 @@ no export, so every call is a null pointer.
 
 ## Generated and vendored files
 
-`deps/` is vendored upstream source, pinned by `deps/SHA256SUMS`; the update
-procedure is in `deps/README.md`. `make check-header` checks `src/mss.h`
-against the export table in `src/main.zig` for every `-Dmss-version`, so
-adding an export means declaring it in the header in the same change.
+`deps/SHA256SUMS` pins vendored source under `deps/`. Follow
+`deps/README.md` to update it. Declare new exports in `src/mss.h` in the
+same change. `make check-header` compares it with `src/main.zig`'s export
+table for every `-Dmss-version`.

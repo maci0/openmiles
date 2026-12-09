@@ -7,33 +7,24 @@ run and CI's green run only mean the same thing if the pins agree.
 build.zig.zon names the zig version once, and the Makefile and both workflows
 read it from there; the uv, ruff, and yamllint versions are Makefile literals
 that ci.yml and release.yml each read out of the Makefile rather than repeat.
-Nothing otherwise keeps them in step, and a stale pin is invisible: CI installs
-the old tool, the old tool is happy with the old tree, and the merge goes
-green. A release cut from a tag with no merge gate in front of it is the case
-that hides longest, which is why both workflows are held to reading the
-Makefile rather than typing a version of their own.
+A stale pin is otherwise invisible: CI installs the old tool, which passes the
+old tree. A release cut from a tag, with no merge gate in front, hides it
+longest, so both workflows must read the Makefile rather than type a version.
 
 The same drift applies to the C warning set, which build.zig declares once and
 the two gates that compile C on their own repeat: check_header.py for mss.h,
 check_examples.py for the snippets in the documentation.
 
-The README names the Zig version in prose, and nothing else reads a version
-out of prose. It is also the page that decides whether a contributor's first
-command works, so a pin bump that stops there leaves the front page asking for
-a compiler every gate in the tree refuses, and the drift is invisible to all
-of them. The badge at the top of the README and the lint-tool versions in its
-text restate pins the same way, and CONTRIBUTING.md's setup table restates
-every pin in one place, so all three are read back and compared here too: a
-bump that lands in build.zig.zon or the Makefile but not in the documents a
-contributor installs from is exactly the drift this gate exists to catch.
+The README names the Zig version in prose, in its badge, and the lint-tool
+versions in its text; CONTRIBUTING.md's setup table restates every pin. No
+other gate reads prose, so a bump missing there leaves contributors installing
+a compiler every gate refuses. All three are compared here too.
 
-The gates themselves run on whatever `python3` the host resolves, so the
-interpreter is the fourth pin: ruff.toml names the floor the scripts need, and
-this asserts the one running is at or above it. Below it, a gate dies halfway
-through with a TypeError from its own annotations, and the other gates report
-nothing at all.
+The gates run on whatever `python3` the host resolves, so the interpreter is
+the fourth pin: ruff.toml names the floor, and this asserts the running one
+meets it. Below it, a gate dies with a TypeError from its own annotations.
 
-So this reads the pins back out of each file and compares them, reporting:
+This reads the pins back out of each file and compares them, reporting:
 
   DRIFT     a file that must derive its pin, or names a different version
   UNPINNED  a file that must name a version does not

@@ -2,17 +2,13 @@
 """Check that the documented runtime configuration is the configuration read.
 
 The library reads its runtime configuration from the environment and its build
-configuration from build.zig. Every value of either is written down in prose in
-the README, and the values the code reads are constants in the sources. Nothing
-otherwise joins the two: a limit widened in a Zig source and a README still
-quoting the old number is a document that sends an operator down a path the
-library has stopped taking, and every gate in the tree passes, because the
-number that drifted is a sentence rather than a value anything computes.
+configuration from build.zig. The README states every value in prose; the code
+reads constants in the sources. A limit widened in a Zig source while the
+README quotes the old number misleads an operator, and no other gate notices,
+because the drifted number is a sentence nothing computes.
 
-So this reads the constants back out of the sources and asserts the documents
-name the values that are actually there. A prose number that is wrong is worth
-exactly as much as a constant that is wrong, and cheaper to fix: this is the
-only place in the tree where the two are compared.
+This reads the constants out of the sources and asserts the documents name
+them. It is the only place in the tree where the two are compared.
 
   src/utils/logger.zig   max_log_bytes, max_log_path_bytes, default_log_name,
                          the OPENMILES_DEBUG spellings

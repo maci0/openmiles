@@ -16,7 +16,13 @@
 
 OpenMiles is a clean-room reimplementation of the **Miles Sound System (MSS)** in [Zig](https://ziglang.org/): a drop-in `mss32.dll` replacement for legacy Windows games on modern systems and under [Wine](https://www.winehq.org/).
 
-One `-Dmss-version` flag selects which historical MSS release the export table mimics. Every swept version (**v3, v4, v5, v6.1, v6.5, v7, v8, v9**) reproduces its reference `mss32.dll`'s decorated stdcall export table with **zero missing exports**, verified by `scripts/check_all_versions.sh`, which parses each PE export table and diffs the decorated names. The unswept values `6`, `6.0`, and `6.6` have no committed reference DLL; `scripts/check_versions.py` lists them as unswept and `scripts/check_header.py` checks them against the export table.
+`-Dmss-version` selects the historical MSS export table. Every swept build
+(**v3, v4, v5, v6.1, v6.5, v7, v8, v9**) reproduces its reference
+`mss32.dll`'s decorated stdcall table with **zero missing exports**.
+`scripts/check_all_versions.sh` verifies this by diffing decorated names parsed
+from the PE tables. `6`, `6.0`, and `6.6` lack committed reference DLLs.
+`scripts/check_versions.py` lists them as unswept, and `scripts/check_header.py`
+checks them against the export table.
 
 It replaces the proprietary MSS audio stack with [miniaudio](https://miniaud.io/) for output, [TinySoundFont](https://github.com/schellingb/TinySoundFont) for MIDI synthesis, and native MP3, OGG, and WAV decoders in place of MSS's proprietary ASI plugins, plus FLAC, which the original MSS lacks.
 
@@ -60,47 +66,41 @@ zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
 zig build -Dtarget=x86-windows -Doptimize=ReleaseFast -Dmss-version=5
 ```
 
-`make` wraps the same commands (`make help` lists the targets): `make test`;
-`make test-shipped`, the suite in the shipped `ReleaseFast` mode and the only
-gate that sees behavior there; `make sanitize`, i.e. `zig build test
--Dsanitize`, the suite with the C undefined-behaviour sanitizer on and the only
-gate that sees UB in the bindings and in the vendored headers `translate-C`
-pulls in; `make lint`; and `make parity`, the per-version export-table sweep
-(`scripts/check_all_versions.sh`; needs the reference DLLs under
-`references/`, not checked in).
+`make help` lists targets, including `make test` and `make lint`.
+Only `make test-shipped` exercises the shipped `ReleaseFast` mode.
+Only `make sanitize` (`zig build test -Dsanitize`) checks C undefined
+behaviour in the bindings and vendored headers pulled in by translate-C.
+`make parity` sweeps versioned export tables through
+`scripts/check_all_versions.sh` and requires uncommitted reference DLLs under
+`references/`.
 
-`make check` runs every check CI runs, in CI's order: `make lint`, `make build`,
-`make test`, `make test-shipped`, `make check-tests-collected`,
+Before pushing, run `make check`. It follows CI's order: `make lint`,
+`make build`, `make test`, `make test-shipped`, `make check-tests-collected`,
 `make check-install-set`, `make sanitize`, `make harnesses`, the Windows
-cross-compile, and `zig build harnesses` (compile-checking the four C
-harnesses). Run it before pushing. A plain `zig build` ships `mss32` and
-`include/mss.h` only. The test harnesses under `tests/` are compiled by
-`zig build harnesses`, which installs nothing (`zig build install-harness`, run
-by `make harnesses`, installs only native_rib_test plus plugins/mock.asi), so
-they cannot break unnoticed and no build pays for a link nobody runs from that
-install. `make check-tests-collected` asserts every `test "name"` a source
-declares ran in one of the two test binaries, so a file nothing imports cannot
-silently drop its tests.
+cross-compile, and `zig build harnesses` to compile-check the four C harnesses
+under `tests/`. That last step installs nothing. Plain `zig build` installs
+only `mss32` and `include/mss.h`, skipping unused harness links.
+`make harnesses` runs `zig build install-harness`, which installs only
+`native_rib_test` and `plugins/mock.asi`. `make check-tests-collected`
+verifies each declared `test "name"` appears in one of the two test binaries
+so missing imports cannot silently omit tests.
 
-Besides Zig, `make lint` needs Python 3.12 (the minor pinned in
-`PYTHON_VERSION` in the Makefile; the gates run under `python3`, or `python`
-where that is the name on PATH),
+`make lint` checks tool versions before running and names missing tools.
+Besides Zig it needs Python 3.12 (`PYTHON_VERSION` in the Makefile,
+`python3` or `python` on PATH),
 [ruff](https://docs.astral.sh/ruff/) 0.16.4,
 [yamllint](https://github.com/adrienverge/yamllint) 1.38.0 and
-[shellcheck](https://www.shellcheck.net/) 0.9.0 (pinned versions, checked
-before they run), since the `scripts/` gate and the workflows are linted too.
-It names any that is missing. `make setup-tools` installs the two Python
-linters into the project-local `.venv-tools/` (needs `uv`; the Makefile puts
-that venv on PATH for its recipes, no activation needed). CI installs the same
-tools at the same pins: Zig as the release archive at the `build.zig.zon`
-version, verified against `ZIG_LINUX_SHA256`/`ZIG_WINDOWS_SHA256` in the
-`Makefile` before unpacking; ruff and yamllint through
-`uv pip install --require-hashes` from `scripts/requirements-tools.txt` (every
-artifact hash-pinned, the file digest recorded as
-`TOOLS_REQUIREMENTS_SHA256`); shellcheck as the pinned binary whose release
-tarball both workflows verify against `SHELLCHECK_SHA256` in the `Makefile`
-before unpacking; and uv itself the same way against `UV_SHA256`, so the
-installer of the hash-pinned tools is verified before it resolves anything.
+[shellcheck](https://www.shellcheck.net/) 0.9.0 to lint `scripts/` and the
+workflows. `make setup-tools` uses `uv` to install the two Python linters in
+`.venv-tools/`. Make adds that venv to its recipes' PATH automatically.
+
+CI uses the same pins. It verifies the Zig release archive for the
+`build.zig.zon` version against the Makefile's
+`ZIG_LINUX_SHA256`/`ZIG_WINDOWS_SHA256` before unpacking. Both workflows
+likewise verify ShellCheck and uv tarballs against `SHELLCHECK_SHA256` and
+`UV_SHA256` before unpacking. The verified uv installs Ruff and yamllint via
+`uv pip install --require-hashes` from `scripts/requirements-tools.txt`,
+which pins every artifact hash and has digest `TOOLS_REQUIREMENTS_SHA256`.
 `make lint` checks `zig fmt`, shellchecks `scripts/*.sh` and every `run:` block
 in `.github`, lints `.github`, and asserts that every declaration in
 `src/mss.h` agrees with the export table for each `-Dmss-version` (return type,
@@ -124,14 +124,13 @@ make test FILTER=redbook           # or: zig build test -Dtest-filter=redbook
 make test-shipped FILTER=redbook   # same test, in the shipped mode
 ```
 
-A filter that matches no test name is a typo, so both routes refuse it and name
-the problem: `zig build` rejects such a `-Dtest-filter` before any compile
-work, because zig otherwise exits 0 on a zero-test run.
+Both routes report an unmatched filter as an error. `zig build` rejects an
+unmatched `-Dtest-filter` before compilation because Zig otherwise exits 0
+with no tests run.
 
-Test runs are quiet: the test build does not enable the debug log by default
-(a Debug library build does), so a run neither floods the terminal nor appends
-to `openmiles.log`. Set `OPENMILES_DEBUG=1` for the engine trace and the log
-file.
+Debug library builds enable logging by default. Test builds default to no
+terminal trace or writes to `openmiles.log`. Set `OPENMILES_DEBUG=1` to
+enable both.
 
 Contributor setup, the edit-test loop, and what a change carries are in
 [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -146,21 +145,19 @@ miniaudio audio thread running the device callback, and one thread per running
   `deinit()` joins and unregisters it. `AIL_stop_timer` or `AIL_set_timer`
   called from a callback on its own timer returns without a join (joining the
   current thread is fatal); the next external stop reaps the handle.
-- The audio thread reads the driver's SoundFont pointer through
-  `currentSoundfont()`, an atomic load. Loading, unloading, or replacing a bank
-  publishes a new pointer and closes the displaced one only after in-flight
-  renders release their claim, so a render never runs against freed memory. A
-  swap waits up to `MidiDriver.swap_wait_budget_ms` (500 ms) for those claims,
-  then returns with the bank left pending for the next swap, because the
-  render holding it may be inside a callback waiting on the swapping thread.
-- A sequence's state is guarded by its own mutex. The audio callback takes it
-  with `tryLock` and renders silence while a control call holds it, so playback
-  never blocks on the game's thread. Fields a callback can read from inside
-  itself (user data, beat and measure, channel mapping) are atomic for that
-  reason.
-- Module-level state every API call needs (the current driver handles, the
-  timer registry, the driver table, the locked-channel table, the debug log)
-  each has one mutex or atomic and is read through it.
+- The audio thread loads the driver's SoundFont pointer atomically via
+  `currentSoundfont()`. Loading, unloading or replacing a bank publishes a
+  new pointer and closes the displaced bank only after in-flight renders
+  release it. A swap waits up to `MidiDriver.swap_wait_budget_ms` (500 ms),
+  then leaves the bank pending for the next swap. A render's callback may be
+  waiting on the swapping thread.
+- Each sequence has a state mutex. The audio callback uses `tryLock`,
+  rendering silence while a control call holds it so playback never blocks on
+  the game thread. User data, beat and measure, and channel mapping are
+  atomic so callbacks can read them from within the callback.
+- Each shared module-level state item (current driver handles, timer registry,
+  driver table, locked-channel table and debug log) is read through its own
+  mutex or atomic.
 
 ### Driving time in tests
 
@@ -174,27 +171,24 @@ openmiles.clock.advance(ns);          // move simulated time forward
 openmiles.sleep(.fromMilliseconds(250)); // advances it instead of blocking
 ```
 
-`AIL_sleep`, `AIL_delay`, `AIL_ms_count`, and `AIL_us_count` follow the
-installed clock, so a test that sleeps 250 ms spends no wall time and reads
-back exactly 250. A `Timer` started under a virtual clock spawns no thread:
-call `timer.tick()` once per period to elapse, and the callback sees the exact
-simulated timestamp. Timers started through `AIL_start_all_timers` step with
-`openmiles.tickAllTimers()`, which fires every registered timer once and
-advances the clock by the sum of their periods. The same step sequence replays
-the same run, so a failing sequence is reproducible.
+`AIL_sleep`, `AIL_delay`, `AIL_ms_count` and `AIL_us_count` use the
+installed clock. A virtual sleep of 250 ms advances exactly 250 ms without
+waiting. A virtual `Timer` spawns no thread. Call `timer.tick()` once per
+elapsed period to give the callback its exact simulated timestamp. For
+`AIL_start_all_timers`, use `openmiles.tickAllTimers()` to fire every
+registered timer once and advance by the sum of their periods. Replay the
+same steps to reproduce a failure.
 
-A run that also invents names (today only the temporary file an ASI provider
-image is written under) needs a seed as well. `openmiles.startSimulation(seed)`
-installs both and logs the seed for replay; `endSimulation()` restores the
-platform clock and secure entropy. Unseeded, those names come from OS entropy
-and are unpredictable, as production wants.
+Runs that generate names (currently only ASI provider image temp files) also
+need a seed. `openmiles.startSimulation(seed)` installs the simulated clock and
+seeded entropy and logs the seed for replay. `endSimulation()` restores the
+platform clock and secure OS entropy for unpredictable names.
 
 ### Injecting disk faults
 
-Every file the library opens, writes, or removes goes through
-`openmiles.fs_compat`, which carries an optional fault schedule naming the
-paths it applies to and the fault to produce, so faults a real disk will not
-produce on demand can be replayed:
+All library file opens, writes and deletes go through
+`openmiles.fs_compat`. Its optional schedule pairs paths with faults for
+deterministic replay.
 
 ```zig
 const schedule: openmiles.fs_compat.Fault = .{
@@ -207,81 +201,66 @@ openmiles.fs_compat.fault = &schedule; // null in production
 ```
 
 `open` covers `AIL_file_read`, `Sample.loadFromFile`, soundfont and soundbank
-loads, the plugin directory scans, and both routes that create the ASI temp
-image. `truncate_read` covers every whole-file read: `readWholeFile` refuses
-the short read, and `AIL_file_read` zero-fills the unread tail.
-`truncate_write` covers the ASI temp image, the only file the library writes; a
-short write there is discarded rather than loaded as a module the caller never
-handed over. `remove` covers deleting that image, so the locked-image case
-(the file stays on disk for the life of the process) is a scheduled step, not
-luck. With no schedule installed, each is a plain whole-file read, write, or
-delete.
+loads, plugin directory scans and both ASI temp-image creation routes.
+`truncate_read` covers every whole-file read. `readWholeFile` refuses short
+reads, and `AIL_file_read` zero-fills the unread tail. `truncate_write`
+covers the ASI temp image, the only file the library writes. It discards
+a short write before the incomplete image can load. `remove` simulates
+deletion failure, including a locked image that stays on disk for the
+process lifetime. Without a schedule, reads, writes and deletes run normally.
 
 ### Replaying plugin discovery
 
-Both plugin scans (`openmiles.loadApplicationProviders` and
-`DigitalDriver.loadAllAsi`) sort the directory's plugin names before loading,
-so the provider list `RIB_enumerate_providers` walks is a function of the
-directory's contents. A directory read returns entries in filesystem order,
-which differs per machine and per run; loading in that order made enumeration
-unreplayable and could hand a query to a different provider on each install.
+`openmiles.loadApplicationProviders` and `DigitalDriver.loadAllAsi` sort
+plugin names before loading. `RIB_enumerate_providers` order therefore depends
+on directory contents. Filesystem order varies across machines and runs, so
+it prevented replay and could route the same query to different providers
+across installs.
 
 ### Release archive
 
 `scripts/package_release.sh <out.zip> [sha256sums]` packages
-`zig-out/bin/mss32.dll` with the header consumers compile against (`mss.h`),
-the license, this README, the changelog, the security policy, the contributor
-guide, the vendored headers with their attribution and digests (`deps/`), the
-`docs/` this README links (so every relative link in it resolves in an
-unpacked archive), and the third-party inventory (`SBOM.cdx.json`). It
-generates one entry: `BUILDINFO.txt`, the Zig version, target and optimize mode
-the DLL was built with, read from `build.zig.zon`, since the other records name
-the third-party code and the vendored-header hashes but not the toolchain a
-rebuild needs. It needs `zip` 3.0 on PATH (the `ZIP_VERSION` pin in the
-`Makefile`) and says so if it is missing or another version; it takes the
-checksum-file digests from `sha256sum` or, where that is not the name (GNU vs
-BSD), from `shasum -a 256`. `--help` prints the same usage.
+`zig-out/bin/mss32.dll`, the consumer header (`mss.h`), license, README,
+changelog, security policy, contributor guide, vendored headers with
+attribution and digests (`deps/`), linked `docs/`, and the third-party
+inventory (`SBOM.cdx.json`). Relative links resolve after unpacking. The
+only generated entry, `BUILDINFO.txt`, records the DLL's Zig version,
+target and optimize mode from `build.zig.zon` for rebuilds. The script
+reports a missing or mismatched `zip` 3.0 on PATH (`ZIP_VERSION` in the
+`Makefile`). It hashes with `sha256sum` or BSD's `shasum -a 256`.
+`--help` prints the usage.
 
-The optional second argument writes a `SHA256SUMS` naming exactly the archive
-entries, so `sha256sum -c` passes on an unpacked download; the script creates
-that file's directory, but the archive's own directory must exist. Every run
-also writes `<output.zip>.sha256` beside the archive, because `SHA256SUMS`
-covers the files *inside* the zip: `sha256sum -c <output.zip>.sha256` in the
-download directory checks the fetched bytes without unpacking. The release
-publishes it beside the zip.
+The optional second argument writes a `SHA256SUMS` covering exactly the
+archive entries for `sha256sum -c` after unpacking. The script creates the
+manifest directory. The archive directory must already exist. Every run
+writes `<output.zip>.sha256` beside the zip, and the release publishes both.
+Run `sha256sum -c <output.zip>.sha256` in the download directory to verify
+the zip before unpacking.
 
-The archive is reproducible: fixed entry order, one timestamp for every entry
-(`SOURCE_DATE_EPOCH`, defaulting to the HEAD commit time) pinned to UTC, no
-host metadata. Packaging twice yields byte-identical files on any host
-timezone and locale; the release workflow checks this with `cmp` after
-repackaging under a different `TZ` and `LC_ALL`. The script refuses a
-`zig-out/bin/mss32.dll` that is not the 32-bit PE the x86-windows ReleaseFast
-cross-compile produces, since a Debug build, another target's build, or a
-leftover from an earlier run can sit at that path. A raw `zig build` pins
-`LC_ALL=C`, `TZ=UTC` and `PYTHONHASHSEED=0` for its subprocesses (as the
-Makefile and CI do), so compiling takes no locale or timezone from the host;
-the release workflow also rebuilds the DLL from a second path under a
-different timezone and locale and requires byte-identical output.
+The packager fixes entry order and timestamps (`SOURCE_DATE_EPOCH` in UTC,
+defaulting to the HEAD commit time) and strips host metadata. The release
+workflow uses `cmp` to verify byte-identical archives under different
+`TZ` and `LC_ALL`. The packager requires the x86-windows ReleaseFast 32-bit
+PE at `zig-out/bin/mss32.dll`, where a Debug, other-target or leftover
+DLL could sit. Raw `zig build`, the Makefile and CI pin subprocesses to
+`LC_ALL=C`, `TZ=UTC` and `PYTHONHASHSEED=0`, independent of host locale
+and timezone. The release workflow also requires a byte-identical DLL
+when rebuilt from a second path with different locale and timezone.
 
-`deps/SHA256SUMS` and `SBOM.cdx.json` name the vendored headers, so the
-headers ship beside them and `cd deps && sha256sum -c SHA256SUMS` passes on an
-unpacked archive. The packager stages only what its entry list names, so
-`make check-release-archive` reads that list out of `package_release.sh` and
-fails when the archive would drop a file `deps/SHA256SUMS` records or a file
-the shipped docs link. It runs in `make lint`, so CI rejects a vendored header
-or doc the next release would not carry.
+Vendored headers ship with `deps/SHA256SUMS` and `SBOM.cdx.json`, so
+`cd deps && sha256sum -c SHA256SUMS` passes after unpacking.
+`package_release.sh` stages only its listed entries. In CI, `make lint`
+runs `make check-release-archive` to verify that list includes every file
+recorded in `deps/SHA256SUMS` or linked by the shipped docs.
 
-Publishing is a tag push: set `.version` in `build.zig.zon`, push `v<version>`,
-and the workflow builds, smoke-tests the DLL, verifies the archive is
-reproducible, attests it, and publishes the GitHub release (created as a
-draft, then flipped live, so the attestation exists before anyone can fetch
-the assets). It refuses a tag whose version does not match `build.zig.zon`.
-Retry a failed run by manually dispatching the same tag from the Actions tab.
-Both triggers refuse a tag whose release is already published, because a
-consumer may have pinned the archive and its recorded checksum; a fix to a
-published release ships as a new version. A failure after the draft was
-created leaves only that unpublished draft, which a retry deletes and
-recreates; nobody can fetch a draft, so nothing is pinned to its bytes.
+Set `.version` in `build.zig.zon` and push the matching `v<version>` tag.
+The workflow rejects mismatches, builds and smoke-tests the DLL, checks
+archive reproducibility, and attests the archive before publishing the
+draft GitHub release so the attestation precedes downloads. Retry via
+the Actions tab by manually dispatching the same tag. Retries delete and
+recreate any leftover draft, whose assets are unavailable to consumers.
+Both triggers reject published tags to preserve pinned archives and
+checksums. Ship fixes as new versions.
 
 ### Targeting an MSS version
 
@@ -337,47 +316,33 @@ built for any of those releases loads into any v5+ build. v3 and v4 builds
 load no plugins.
 
 > **Note:** `zig build test` is not supported on an **aarch64** host, on any
-> operating system. Zig maps `callconv(.winapi)` to `aarch64_aapcs_win` by
-> architecture, not target OS, and its stage2 backend does not implement that
-> convention, so the test binaries fail to compile in `src/engine/digital.zig`
-> at the first `.winapi` declaration. A plain `zig build` of the library for
-> `aarch64-linux` succeeds (the export table is gated to x86-Windows, so no
-> stdcall export is emitted there); only the test build is blocked. The
-> constraint is the architecture, not the OS: Linux and Windows hosts build the
-> tree and cross-compile the shipped DLL normally; only an ARM test host is
-> blocked. The `.winapi` mapping also has no case for riscv64 or 32-bit ARM,
-> and thumb's function pointers fail their casts, so `zig build test` (and
-> `harnesses` / `install-harness`) on any non-x86/x86_64 target stops with a
-> message naming the target instead of `reached unreachable code` in
-> `std.lang.callconv`; `zig build` of the library succeeds on all of them. Test
-> hosts are x86 and x86_64; 32-bit x86 (`-Dtarget=x86-linux`) runs the full
-> suite.
+> operating system. Zig selects `aarch64_aapcs_win` for
+> `callconv(.winapi)` by architecture. Stage2 lacks it, so test compilation
+> fails at the first `.winapi` in `src/engine/digital.zig`. Plain
+> `zig build` succeeds on `aarch64-linux` because only x86-Windows emits
+> stdcall exports. Linux and Windows can still build the library and
+> cross-compile the shipped DLL. Zig also lacks a `.winapi` mapping for
+> riscv64 and 32-bit ARM, and thumb function-pointer casts fail.
+> `zig build test`, `harnesses` and `install-harness` reject non-x86/x86_64
+> targets by name before `std.lang.callconv` can hit
+> `reached unreachable code`. The library builds on all those targets.
+> 32-bit x86 (`-Dtarget=x86-linux`) runs the full suite.
 
 The output DLL is at `zig-out/bin/mss32.dll`.
 
 ## Versioning and compatibility
 
-`0.1.0` is the first tagged release. Under `0.x`, SemVer promises nothing: a
-minor **or patch** bump may change behaviour (0.10.16 shipped a Zig-API break
-in a patch), so pin by the `-Dmss-version` you build and check the changelog
-**Breaking** section for the tag you upgrade to; do not infer safety from the
-bump digit.
+The first tag, `0.1.0`, carries no stability promise. Under `0.x`, even a
+patch can change behaviour (0.10.16 broke the Zig API). Pin your
+`-Dmss-version` and read the target release's changelog **Breaking** section.
+The export table defines compatibility. Unchanged swept export counts retain
+the previous release's game support (`make check-header` /
+`make check-versions`). A lower count breaks that MSS version and must be
+listed under **Breaking**.
 
-The export table, not the version number, is the compatibility contract. A
-release that holds the export counts its `-Dmss-version` values are swept
-against drops into the same game set as the release before it;
-`make check-header` / `make check-versions` check that. A release that lowers a
-count is breaking for that MSS version and says so in a **Breaking** section of
-the changelog.
-
-`0.1.0` does not freeze that promise. From `1.0`, every `-Dmss-version`
-surface and the struct layouts `mss.h` declares are stable: any later change
-to one is a major bump naming the MSS version it affects. The Zig API under
-`src/` carries no promise before `1.0`; its breaks are listed under
-**Breaking** in the changelog.
-
-A published version is immutable: a fix to a release that already has a GitHub
-release ships as a new version, never as a rebuilt archive under the old tag.
+From `1.0`, changing any `-Dmss-version` surface or `mss.h` struct layout
+requires a major bump naming the affected MSS version. The Zig API in `src/`
+has no stability promise before `1.0`. Its breaks go under **Breaking**.
 
 ## Usage
 
@@ -577,17 +542,16 @@ const openmiles_dep = b.dependency("openmiles", .{ .mss_version = 9 });
 exe.root_module.addImport("openmiles", openmiles_dep.module("openmiles"));
 ```
 
-The dependency field is `mss_version`, not `mss-version`: `b.dependency` turns
-a struct field into a `-D` flag and a field name cannot hold a hyphen, so the
-option answers to both spellings. `zig fetch --save=openmiles <url>` (or a
-`.path` entry for a local checkout) puts it in `build.zig.zon`.
+`b.dependency` maps struct fields to `-D` options. Its `mss_version` field
+aliases `mss-version` because the field name cannot contain a hyphen. Add the
+dependency to `build.zig.zon` with `zig fetch --save=openmiles <url>` or a
+`.path` entry for a local checkout.
 
 ### Configuration
 
-The library reads runtime configuration from the process environment: three
-variables of its own, no config file. On Windows the platform resolves the
-temporary directory rather than the library reading it, so `TMP` and `TEMP`
-are in the table too. Nothing else in the environment changes its behaviour.
+Runtime configuration uses three process environment variables and no config
+file. Windows also uses `TMP` and `TEMP` through platform temp-directory
+resolution. Other environment variables have no effect.
 
 | Variable | Values | Default | Effect |
 |----------|--------|---------|--------|
@@ -596,9 +560,7 @@ are in the table too. Nothing else in the environment changes its behaviour.
 | `TMPDIR` | an absolute directory path of at most 778 bytes | unused on Windows, the game directory on other systems | Where the in-memory ASI plugin image is unpacked before it is loaded |
 | `TMP`, then `TEMP` (Windows only) | a directory path, at most 259 UTF-16 units | the user profile directory | The same directory on Windows, through `GetTempPathW`; a `%TEMP%` too long to hold the image name is reported and the image goes to the game directory |
 
-`TMPDIR` is not read on Windows and `TMP`/`TEMP` are not read elsewhere: each
-platform resolves the temporary directory by its own convention, and one name
-for both would have an operator set a variable the running system ignores.
+Windows ignores `TMPDIR`. Other platforms ignore `TMP` and `TEMP`.
 
 An `OPENMILES_DEBUG` value outside that set (including an empty one) is
 reported on stderr and leaves the default in place, rather than silently
@@ -627,16 +589,11 @@ Under Wine the path is a Unix path. Native Windows has no `/tmp`; name an
 existing directory, e.g. `set OPENMILES_LOG_PATH=C:\Games\openmiles.log` in
 `cmd`, or `$env:OPENMILES_LOG_PATH = 'C:\Games\openmiles.log'` in PowerShell.
 
-The log's first line is the effective configuration: whether
-`OPENMILES_DEBUG` or the build default decided it, which file it appends to, and
-which `-Dmss-version` the loaded DLL was built for. So a log that never appears
-reads back as a configuration answer, and a game compiled against a different
-`OPENMILES_MSS_VERSION` than the DLL it loads shows in the first line.
-
-A run that exports `OPENMILES_DEBUG` also gets that line on stderr once,
-whether the value turned logging on or off: with `off` there is no log to read
-it from, and an operator who exported the variables is asking what the library
-resolved them to.
+The first log line reports whether `OPENMILES_DEBUG` or the build default
+set logging, the append path, and the loaded DLL's `-Dmss-version`. Compare
+that version with the game's `OPENMILES_MSS_VERSION` to spot a mismatch.
+Exporting `OPENMILES_DEBUG` also prints that line to stderr once, even when
+logging is off and there is no log file.
 
 Every record opens with a fixed-width UTC timestamp, so a log can be sorted by
 time and a window cut out of a capped one:
@@ -673,20 +630,18 @@ graph TD
 
 ## API Coverage
 
-The default (v9) DLL exports **393** functions spanning the v3–v9 API surface.
-Matching the reference DLLs, the legacy `waveOut` calls stop at 6.6 and the
-`midiOut` calls at 7.0, so neither is in this table; the `DIG_`/`MDI_` prefix
-aliases are not exported. The Zig unit and fuzz suites reach every exported
-function; the four Windows C harnesses in `tests/` are an extra layer CI does
-not run (only `native_rib_test` runs there, via `make harnesses`; see
-[CONTRIBUTING.md](CONTRIBUTING.md)). See
-[docs/API_STATUS.md](docs/API_STATUS.md) for the per-function implementation matrix.
+The default v9 DLL exports **393** functions from the v3–v9 API.
+As in the reference DLLs, `waveOut` ends at 6.6 and `midiOut` at 7.0, so
+neither appears here. No build exports `DIG_`/`MDI_` aliases. Zig unit and
+fuzz suites reach every export. Of the harnesses in `tests/`, CI runs only
+`native_rib_test` via `make harnesses` and skips the four Windows C harnesses.
+[CONTRIBUTING.md](CONTRIBUTING.md)
 
-Beyond export-table parity, behaviour is cross-checked against the MSS SDK
-source: getter round-trips, null/error return sentinels, init defaults, and the
-sample/stream lifecycle state machines are verified function by function against
-`wavefile.cpp`/`m3d.cpp`/`mssstrm.cpp` (see the *Behavioural fidelity audit*
-section of [docs/API_STATUS.md](docs/API_STATUS.md)).
+See the per-function matrix in [docs/API_STATUS.md](docs/API_STATUS.md).
+The *Behavioural fidelity audit* checks getter round-trips, null/error
+sentinels, init defaults and sample/stream lifecycle function by function
+against MSS SDK `wavefile.cpp`/`m3d.cpp`/`mssstrm.cpp`. See the audit in
+[docs/API_STATUS.md](docs/API_STATUS.md).
 
 | Category | Status |
 |----------|--------|
@@ -735,12 +690,11 @@ file, and [`deps/README.md`](deps/README.md) records the upstream commit each
 was fetched from and the update procedure; `make check-vendored`, run by
 `make lint` and CI, verifies both.
 
-[`SBOM.cdx.json`](SBOM.cdx.json) is the same inventory as CycloneDX: the
-vendored headers above with their licenses and digests, plus the pip pins the
-parity sweep and the lint gate need. `scripts/gen_sbom.py` generates it from
-the same records, and it ships inside the release archive, so a consumer can
-tell what third-party code the DLL carries without cloning this repository.
-`make check-sbom` fails when it no longer matches the tree.
+[`SBOM.cdx.json`](SBOM.cdx.json) inventories the vendored headers, licenses,
+digests and pip pins for parity and lint in CycloneDX format.
+`scripts/gen_sbom.py` generates it from those records. The release archive
+includes it so consumers can identify third-party code without cloning the
+repository. `make check-sbom` fails on drift from the tree.
 
 ## License
 

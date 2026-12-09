@@ -7,10 +7,9 @@ const log = root.log;
 const fs_compat = root.fs_compat;
 const audio_encoding = @import("audio_encoding.zig");
 
-// Decoded output format: 16-bit PCM at the source's channel count and rate,
-// as Miles' MP3 decoder gives it (reported by the OUTPUT CHANNELS and OUTPUT
-// RATE attributes). The ASI ABI moves raw bytes, so process and seek scale by
-// that frame size (bytesPerFrame).
+// Match Miles' MP3 decoder: 16-bit PCM at the source's channels and rate
+// (OUTPUT CHANNELS and OUTPUT RATE attributes). ASI process and seek use raw
+// bytes and scale by bytesPerFrame.
 const output_bits: u16 = 16;
 
 /// Built-in ASI (Audio Stream Interface) codec implementation backed by miniaudio.

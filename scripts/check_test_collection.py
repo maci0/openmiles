@@ -10,37 +10,30 @@ suite stays green. This gate names that case directly: it reads every
 current build graph produced, and compares the declared names with the
 fully-qualified names embedded in those binaries.
 
-The zig 0.17.1 test runner has no `--list`, and its server mode (what
-`zig build test` drives) prints nothing per test, hit or miss. The
-terminal listing this gate used to read by executing each binary is also
-what `zig build test` itself just ran, so re-executing the pair doubled
-the suite's run time in the gate sequence (`make check` ran the suite
-three times). The runner instead embeds every collected test's
-fully-qualified name as a NUL-terminated string
-(`utils.wide.test.ascii round trip`), and a name is in that set only
-when the test was collected into the binary: an unimported file's tests
-never reach it. Reading the strings collects no test again; executing
-them stays `zig build test`'s job. Measured against a terminal listing,
-every name the runner prints is in the embedded set, with no exception,
-so a declared test absent from both binaries ran nowhere. The embedded
-set also carries type-name fragments that merely contain a collected
-name (`...test.<name>.H.readWav` style), so an extra fragment is never
-a finding: only a declared test missing from every binary fails.
+The zig 0.17.1 test runner has no `--list`, its server mode (what
+`zig build test` drives) prints nothing per test, and executing the
+binaries for a terminal listing would rerun the suite `zig build test`
+just ran. Instead the gate reads the strings the runner embeds: every
+collected test's fully-qualified name, NUL-terminated
+(`utils.wide.test.ascii round trip`), present only when the test was
+collected, so an unimported file's tests never appear. Measured against
+a terminal listing, every name the runner prints is in the embedded
+set, so a declared test absent from both binaries ran nowhere. The set
+also carries type-name fragments containing a collected name
+(`...test.<name>.H.readWav` style), so an extra fragment is never a
+finding: only a declared test missing from every binary fails.
 
-Which binary is current is the other half. Zig names cached
-artifacts by content hash and a cache hit rewrites nothing, so the
-cache holds superseded builds' binaries beside the current pair, and
-the verbose trace names a run's artifact only on a miss, only for the
-root that recompiled, in nondeterministic order. Picking by size, as
-this gate did, misread two declared tests as missing in a long-lived
-cache: the largest binary was an older build predating them; picking
-by embedded marker fails the dropped-import case itself, because
-dropping the import removes the marker with it. So the gate builds
-the pair through the build-only `test-binaries` step, which installs
-each root's binary under zig-out/test-binaries/ on hit and miss
-alike: those two files are this build's own output, named by root,
-and no other cached binary is ever consulted. A binary embedding no
-test names at all fails here, never as an empty collection.
+The binaries must be the current build's. Zig names cached artifacts by
+content hash and a cache hit rewrites nothing, so the cache holds
+superseded binaries beside the current pair, and the verbose trace names
+an artifact only on a miss, only for the recompiled root, in
+nondeterministic order. Picking by size misreads tests as missing when
+an older build is larger; picking by embedded marker fails the
+dropped-import case, since dropping the import drops the marker. So the
+gate builds the pair through the build-only `test-binaries` step, which
+installs each root's binary under zig-out/test-binaries/ on hit and miss
+alike; no other cached binary is consulted. A binary embedding no test
+names fails here, never as an empty collection.
 
 Fully qualified names end with the declared string (`utils.wide.test.ascii
 round trip`); the declared name is matched as that suffix, so a rename

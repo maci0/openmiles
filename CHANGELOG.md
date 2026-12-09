@@ -1,40 +1,33 @@
 # Changelog
 
-All notable changes to OpenMiles are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases follow
+OpenMiles records notable changes using
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and releases using
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Release process
 
 - `build.zig.zon`'s `.version` is the single source of truth for the release
   version. Bump it in the same commit as the change, never on the tag itself.
-- A release is a git tag `v<version>` matching that version exactly. The release
-  workflow fails if the tag and `.version` disagree, so a build can never be
-  published under a name the package does not claim. It fails the same way when
-  `CHANGELOG.md` has no `## [<version>]` section, so a version cannot be tagged
-  with its notes still sitting under `## [Unreleased]`.
-- The release workflow runs the same analysis gate as `make lint`, the test
-  suite, cross-compiles the DLL, and smoke tests the produced binary (32-bit PE,
-  core exports present) before packaging.
-- The published release notes are that `## [<version>]` section verbatim, not
-  a generated commit list: the tag check already fails without it, and an
-  empty section fails the publish rather than shipping a release whose notes
-  say nothing.
-- A published version is immutable. A `workflow_dispatch` re-run of a tag is the
-  retry for a run that failed before it published. Either trigger refuses a tag
-  that already has a release, so neither a retry nor a re-pushed tag can
-  replace the archive a consumer has already fetched and recorded against
-  `SHA256SUMS`. A fix to a published release ships as a new version.
-- Compatibility is per `-Dmss-version`, not per OpenMiles release. Each value
-  swept by `scripts/check_all_versions.sh` (`3`, `4`, `5`, `6.1`, `6.5`, `7`,
-  `8`, `9`) reproduces its reference `mss32.dll` export table with zero missing
-  exports, so an OpenMiles release that keeps those counts is a drop-in
-  replacement for the same game set as the previous one. A release that changes
-  a count below is breaking for the affected version and must say so in its
-  Breaking section. `6` / `6.6` (66) and `6.0` (60) have no committed reference
-  DLL and are not swept; `scripts/check_header.py` checks them against the
-  export table, and `scripts/check_versions.py` fails if a `-Dmss-version`
-  value is neither swept nor listed as unswept with a reason.
+- The tag check requires `v<version>` to match `.version` exactly and
+  `CHANGELOG.md` to contain `## [<version>]`; `## [Unreleased]` cannot
+  substitute. The workflow publishes that section verbatim and fails
+  publication if it is empty.
+- Before packaging, the workflow runs the `make lint` analysis gate and test
+  suite, cross-compiles the DLL, and checks for a 32-bit PE with core exports.
+- Published versions are immutable. Retry a pre-publication failure with
+  `workflow_dispatch` on the existing tag. Both dispatch and tag pushes
+  refuse tags with releases, preserving downloaded archives and their
+  recorded `SHA256SUMS`. Ship fixes as new versions.
+- Compatibility is per `-Dmss-version`. Each build swept by
+  `scripts/check_all_versions.sh` (`3`, `4`, `5`, `6.1`, `6.5`, `7`, `8`,
+  `9`) matches its reference `mss32.dll` with zero missing exports.
+  Preserving those counts preserves drop-in support for the same games.
+  A changed count below breaks compatibility for that MSS version. Document
+  it in **Breaking**.
+  `6` / `6.6` (66) and `6.0` (60) lack committed reference DLLs.
+  `scripts/check_header.py` checks them against the export table, and
+  `scripts/check_versions.py` requires every `-Dmss-version` value to be swept
+  or listed as unswept with a reason.
 - The first tagged release decides the stability promise. While the version is
   `0.x`, SemVer promises nothing: a minor **or patch** bump may carry a
   behavioural break (0.10.16 shipped a Zig-API break in a patch), and the

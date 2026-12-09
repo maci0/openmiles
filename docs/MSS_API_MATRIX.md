@@ -1,13 +1,12 @@
 # Miles Sound System (MSS) API Support Matrix
 
-Availability of the major API groups across historical MSS versions, and their implementation status in **OpenMiles**.
+Major API groups by historical MSS version and **OpenMiles** support.
 
-> **Export ABI:** every swept `-Dmss-version` build (v3, v4, v5, v6.1, v6.5, v7,
-> v8, v9) reproduces its reference `mss32.dll`'s decorated export table with
-> **zero missing exports**; `6`, `6.0`, and `6.6` are unswept (no committed
-> reference DLL) and are checked against the export table by
-> `scripts/check_header.py`. The "OpenMiles" column below tracks *behaviour*,
-> not symbol presence; every swept symbol is present.
+> **Export ABI:** Swept `-Dmss-version` builds (v3, v4, v5, v6.1, v6.5, v7,
+> v8, v9) match their reference `mss32.dll` decorated tables with **zero missing
+> exports**. Unswept `6`, `6.0`, and `6.6` lack committed reference DLLs.
+> `scripts/check_header.py` checks them against the export table. The
+> OpenMiles column rates *behaviour*. Every swept symbol is present.
 
 ## Support Legend
 - 🟢 **Full:** Functionally implemented and verified.

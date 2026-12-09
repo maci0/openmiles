@@ -39,8 +39,7 @@ DOCS = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
 # Fenced C blocks: from a ```c line to the closing fence.
 BLOCK_RE = re.compile(r"^```c[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 
-# The version a block selects, if any; otherwise it is checked against the
-# default build's declarations.
+# Compile against the block's selected version or the default declarations.
 VERSION_RE = re.compile(r"^\s*#\s*define\s+OPENMILES_MSS_VERSION\s+(\d+)", re.MULTILINE)
 
 # build.zig's C warning set, also check_header.py's, so a passing snippet is

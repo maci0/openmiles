@@ -1,23 +1,25 @@
 # Agent rules for OpenMiles
 
-`CLAUDE.md` is a symlink to this file. Setup, the dev loop and the gates are in
-[CONTRIBUTING.md](CONTRIBUTING.md); the release process is in
-[CHANGELOG.md](CHANGELOG.md).
+`CLAUDE.md` is a symlink to this file. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup,
+the dev loop and gates, and [CHANGELOG.md](CHANGELOG.md) for releases.
 
 ## Writing docs and comments
 
-Applies to every Markdown file and code comment, on every edit that touches one.
+Review every Markdown file and comment you touch against these rules.
 
-- Minimum words, same meaning. Cut redundancy, qualifiers and verbose phrasing;
-  merge overlapping statements without changing their scope or precedence.
-- Never drop or weaken a constraint, invariant, requirement, prohibition,
-  exception, verification step, path, command, reference, status or decision.
-- Add no assumptions. Write only what the code or a run shows.
-- Leave machine-read text and code unchanged: `file:line` anchors in
-  `docs/THREAT_MODEL.md` (`make update-threat-model`, then verify ambiguous
-  ones), table layouts and markers other gates parse, shell and code examples.
-- Released `CHANGELOG.md` sections are the published release notes: never edit
-  them. New entries go in the unreleased section.
-- No em dashes, filler or marketing words.
-- After a comment-only change, run `make lint` and `make test`; comments shift
-  line numbers that the threat-model anchors track.
+- Cut redundancy, needless qualifiers and wordiness. Merge overlaps without
+  changing meaning, technical precision, intent, scope or precedence.
+- Preserve every constraint, invariant, requirement, prohibition, exception,
+  verification step, path, command, reference, status and decision.
+- Never add assumptions, weaken a requirement or drop actionable information.
+  Prefer compact structure and unambiguous wording.
+- Preserve behavior. State only what the code or a run shows. Omit em dashes,
+  filler and marketing language.
+- Preserve functional code, shell and code examples, and machine-read text
+  (including parsed tables and markers). Refresh moved `file:line` references in
+  `docs/THREAT_MODEL.md` with `make update-threat-model` and verify ambiguous
+  matches.
+- Published `CHANGELOG.md` sections are immutable. Add entries under
+  `Unreleased`.
+- Run `make lint` and `make test` after comment-only edits, which can shift
+  threat-model references.

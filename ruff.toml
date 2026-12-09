@@ -1,73 +1,43 @@
-# Lint and format config for the Python under scripts/. Those scripts are the
-# `make lint` gate itself: one that crashes, swallows an exception, or stops
-# reporting stops the gate silently, so they are held to the same bar as the
-# code they check.
+# scripts/ get the same lint and format standards as the code they check:
+# crashes, swallowed exceptions and missing reports can silently disable
+# `make lint` gates.
 #
 # Enforced by `make lint` (ruff check + ruff format --check); run directly with
 #   ruff check . && ruff format --check .
 #
-# Not selected, and why: T20 (printing the report is the job), ANN001/201
-# and D in full (annotating 60-line scripts and documenting every three-line
-# accessor is a separate pass). ANN202/ANN205/ANN206 run: the tree's only
-# private function now carries its `-> set[str]`, and no static or class
-# method lacks a return type. The D400 family, D205/D209/D301 run beside
-# them (first-line punctuated, summary separated from its description,
-# closing quotes on their own line, a raw prefix where a docstring holds a
-# backslash, section headers and blank lines around sections already
-# conform; D420/D421 stay out as preview rules). COM812/COM819
-# are ignored below (they fight the formatter over trailing commas, and the
-# formatter wins); every other COM rule is selected. ANN002/ANN003/ANN204/
-# ANN401 are selected (see below). S is selected: the scripts parse vendored
-# C headers and a DLL, which is exactly the untrusted-shape input worth
-# checking, and the
-# tree passes it. So are BLE, PGH, SLF and T10: a swallowed exception, a bare
-# `# noqa` that silences every rule on the line, a reach into another object's
-# private member, and a leftover breakpoint are all defects a gate should
-# catch, and none of them is present.
+# Not selected: T20/T201 (printing the report is the job), ANN001/ANN201 and
+# D103/D401 (annotating 60-line scripts and documenting every three-line
+# accessor is a separate pass), D203/D213 (incompatible halves of D211/D212),
+# D420/D421 (preview), CPY (no file carries a copyright notice, so it would
+# fail every script), DOC (DOC201/DOC501/DOC402 are doc-completeness gaps
+# owned by the docstring pass). COM812/COM819 are ignored below (they fight
+# the formatter over trailing commas; the formatter wins).
 #
-# TCH, ASYNC, FAST, PD, FA, SLOT, TD and YTT used to sit out on the grounds
-# that nothing in the tree could trip them yet, which is a reason to leave a
-# rule off until it has something to say, not a reason to leave it off for
-# good: the next script that blocks an import inside a function, or opens a
-# socket without a timeout, is the first thing they would have caught, and by
-# then nothing does. The tree passes all eight today, so they run.
+# Everything else the tree passes runs, including categories nothing can trip
+# yet: a rule left off until it bites leaves the gate blind to the first
+# script that needs it (an import blocked inside a function, a socket opened
+# without a timeout). That covers every other COM rule; ANN002/ANN003/ANN202/
+# ANN204/ANN205/ANN206/ANN401; S (the scripts parse vendored C headers and a
+# DLL, untrusted-shape input); BLE, PGH, SLF, T10 and T203 (a swallowed
+# exception, a bare `# noqa`, a reach into another object's private member,
+# a leftover breakpoint or `pprint` in a gate whose stdout is the report);
+# TCH, ASYNC, FAST, PD, FA, SLOT, TD, YTT, AIR, DJ, FIX, INT, INP, NPY, RSE
+# and TC; and the stable D rules D100/D101/D102/D104/D105/D106/D107,
+# D200/D201/D202/D204/D205/D206/D207/D208/D209/D210/D211/D212/D214/D215/
+# D300/D301/D407/D417 and the D400 family.
 #
-# AIR, DJ, FIX, INT, INP, NPY, RSE and TC run for the same reason: the tree
-# passes every one today (no Airflow, Django, gettext, NumPy, pandas-raise or
-# implicit-namespace code, no leftover FIXME, no typing-only import left at
-# runtime), and leaving a category off until it bites is leaving the gate
-# blind to the first script that needs it.
-#
-# C90 runs for the same reason: at max-complexity 10 it flags five
-# functions (check_exports.main, check_header.resolve_header,
-# check_release_archive.main, check_threat_model_refs.main,
-# check_vendored.main), measured at 13, 14, 12, 13 and 11 respectively.
-# Each carries a scoped `# noqa: C901` on its def line rather than a
-# file-wide ignore, so a new complex function in the same file still
-# fails, and regrowth is visible by re-measuring in
-# `ruff check --isolated --select C901`. CPY stays out: no file here
-# carries a copyright notice, so the rule would fail every script.
-#
-# T203 runs beside T10: a stray `pprint` is a debugger left in a gate whose
-# stdout is the report, and nothing in the tree uses it. T201 stays out with
-# T20 above: printing the report is these scripts' job.
-#
-# The remaining stable D rules run too: D100/D101/D102/D104/D105/D106/D107
-# (every module, class, method, and magic method documented), D200/D201/
-# D202/D204/D206/D207/D208/D210/D211/D212/D214/D215/D300/D407/D417 (blank
-# lines, indentation, quoting, section underlines, and documented
-# parameters). The tree passes every one today; D103/D401 stay out with
-# ANN001/ANN201 above, and D203/D213 stay out as the incompatible halves
-# of D211/D212. DOC stays out: its DOC201/DOC501/DOC402 findings are
-# doc-completeness gaps owned by the docstring pass, not a reason to leave
-# the stable D set half-selected.
+# C90 at max-complexity 10 flags five functions (check_exports.main,
+# check_header.resolve_header, check_release_archive.main,
+# check_threat_model_refs.main, check_vendored.main), measured at 13, 14, 12,
+# 13 and 11. Each carries a scoped `# noqa: C901` on its def line, not a
+# file-wide ignore, so a new complex function in the same file still fails;
+# re-measure with `ruff check --isolated --select C901`.
 
 line-length = 100
-# The floor the scripts/ gates need, not a guess. Entry, a typing.NamedTuple in
-# check_vendored.py, annotates its fields `str | None`, and a class body's
-# annotations run when the class is created, so importing that module on 3.9
-# raises TypeError. 3.10 is the floor PEP 604 puts on the tree, and naming a
-# lower one had ruff applying 3.8 rules to code that cannot run on 3.8.
+# The floor scripts/ needs: Entry, a typing.NamedTuple in check_vendored.py,
+# annotates fields `str | None`, and class-body annotations run at class
+# creation, so importing it on 3.9 raises TypeError (PEP 604). A lower target
+# had ruff applying 3.8 rules to code that cannot run on 3.8.
 # check_toolchain_pins.py asserts the interpreter is at least this.
 target-version = "py310"
 extend-exclude = ["deps", "zig-out", ".zig-cache", ".scratch", ".venv", ".venv-tools"]

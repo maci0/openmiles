@@ -43,10 +43,10 @@ pub const RIB_Main_ptr = *const fn (HPROVIDER, u32, RIB_alloc_provider_handle_pt
 
 // The provider whose RIB_Main is running, so the three plugin callbacks know
 // which provider they register into. Thread-local: RIB_Main runs synchronously
-// on the thread that called Provider.load, and a process-wide slot let a
-// concurrent load on another thread overwrite it, so RIB_alloc_provider_handle
-// returned the other provider's handle and interfaces registered into a
-// provider about to be released.
+// on the thread that called Provider.load. A process-wide slot lets a
+// concurrent load on another thread overwrite it: RIB_alloc_provider_handle
+// returns the other provider's handle and interfaces register into a provider
+// about to be released.
 threadlocal var current_loading_provider: ?*Provider = null;
 
 pub fn getCurrentLoadingProvider() ?*Provider {
@@ -84,9 +84,9 @@ fn rib_register_interface(provider_handle: HPROVIDER, name: [*c]const u8, entry_
     return 0;
 }
 
-/// Drop the interface `handle` names. Without this, a plugin's shutdown left
-/// its entries in the registry, and RIB_request_interface or
-/// AIL_ASI_provider_attribute still resolved tokens for a torn-down module.
+/// Drop the interface `handle` names, so after a plugin's shutdown
+/// RIB_request_interface and AIL_ASI_provider_attribute stop resolving tokens
+/// for the torn-down module.
 ///
 /// Resolved against the thread's loading provider, so a handle cannot
 /// unregister another provider's interface. An unknown handle (including a
@@ -253,8 +253,7 @@ pub const Provider = struct {
             lib.close();
         }
         // Delete the temp image only after unload: Windows locks loaded DLLs,
-        // so an earlier delete fails and leaked one file per
-        // AIL_open_ASI_provider.
+        // so an earlier delete fails, leaking one file per AIL_open_ASI_provider.
         if (self.temp_path) |tmp| {
             // The path is freed below, so a failed delete can never be
             // retried; log it.

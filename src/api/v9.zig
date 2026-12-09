@@ -1,10 +1,9 @@
-//! MSS v9 additive API: soundbank/event/preset system, in-memory I/O, util
-//! helpers. Gated at v9+ by the `src/main.zig` export table (`.ver = 90`);
-//! builds select one `-Dmss-version` surface, so this file is reachable only
-//! through its v9 exports. Signatures from the MSS 9.x SDK mss.h. The
-//! event-step builders, bank loader and 3D/level state are real; the raw
-//! environment and sound preset application calls have no engine equivalent
-//! and return 0. 5.1 surround and WAV marker calls are 8.x-era (api/v8.zig).
+//! MSS v9 additions: soundbanks, events, presets, memory I/O and utilities.
+//! Signatures follow the MSS 9.x SDK mss.h. `src/main.zig` gates access at
+//! `.ver = 90` for the selected `-Dmss-version`.
+//! Event builders, bank loading and 3D/level state are implemented.
+//! Raw environment and sound preset application lack engine equivalents
+//! and return 0. See api/v8.zig for 8.x surround (5.1) and WAV markers.
 const std = @import("std");
 const openmiles = @import("openmiles");
 const log = openmiles.log;

@@ -1,7 +1,5 @@
-//! Filesystem compatibility shim: file/directory operations over std.Io, plus
-//! native Windows calls for path handling std.Io lacks, giving the codebase one
-//! portable surface on every OS (open a file or directory, create a file, and
-//! the read and write length of a whole-file transfer).
+//! Portable std.Io file and directory opens, file creation, and whole-file
+//! read/write lengths. Native Windows calls cover path handling std.Io lacks.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -330,14 +328,12 @@ fn createRegularOverwrite(io: std.Io, path: []const u8, first_err: anyerror) !st
     const tmp = std.fmt.bufPrint(&tmp_buf, "{s}.omtmp{d}", .{ path, @intFromPtr(&tmp_buf) }) catch return error.NameTooLong;
     // Close, rename the empty neighbour over path, then open it truncating.
     // The neighbour must exist at rename: deleting it first (to close the
-    // handle) made every regular-file overwrite fail at rename (ENOENT on
-    // POSIX) after the create had reported PathAlreadyExists.
+    // handle) would fail every regular-file overwrite at rename (ENOENT on
+    // POSIX) after the create reported PathAlreadyExists.
     const tmpf = createFile(io, tmp, .{ .exclusive = true }) catch |e| return e;
     tmpf.close(io);
     // Delete the neighbour only on error paths after its creation; a
     // successful rename moves it onto `path` and the flag disarms cleanup.
-    // The rename replaces the name itself, never following it, so no link
-    // target can be redirected onto.
     var renamed = false;
     errdefer if (!renamed) {
         std.Io.Dir.cwd().deleteFile(io, tmp) catch |del_err| {

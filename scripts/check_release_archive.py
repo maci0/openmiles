@@ -3,17 +3,14 @@
 
 scripts/package_release.sh ships deps/SHA256SUMS and SBOM.cdx.json beside the
 DLL, and both name digests of the vendored headers. An archive holding those
-records without the files they describe is not a package a consumer can check:
-unpacking it and running `sha256sum -c deps/SHA256SUMS` fails on every entry,
-and the digests are decoration. The same holds for the documentation: a
-relative link from a shipped file to one the archive does not hold is dead on
-arrival.
+records without the files they describe cannot be checked: `sha256sum -c
+deps/SHA256SUMS` fails on every entry. Likewise a relative link from a shipped
+file to one the archive lacks is dead.
 
-Both are silent. The packaging script stages what its list names and never
-looks at what those files point at, and a header vendored or a doc written
-after the list was last edited ships an archive nobody notices is incomplete
-until a consumer hits it. This gate closes the gap: `make lint` runs it, so CI
-rejects either.
+The packaging script stages what its list names and never looks at what those
+files point at, so a header vendored or a doc written after the list was last
+edited ships silently incomplete. `make lint` runs this gate, so CI rejects
+either.
 
 The entry list is read out of package_release.sh rather than restated here, so
 the gate and the packager cannot disagree about what ships.

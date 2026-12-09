@@ -22,12 +22,12 @@ export PYTHONDONTWRITEBYTECODE = 1
 export LC_ALL := C
 export TZ := UTC
 
-# The pinned linters live in .venv-tools (`make setup-tools`); when it exists
-# its bin is prepended to PATH for recipe shells, so no activation or global
-# install is needed. Prepended so a stray global ruff/yamllint cannot shadow
-# the pinned pair (`check-setup` would refuse the wrong version it finds
-# first, and setup-tools would fix nothing). The venv wins whenever it exists,
-# over CI's ~/.local/bin symlinks too. On Windows it is .venv-tools/Scripts.
+# The pinned linters live in .venv-tools (`make setup-tools`; .venv-tools/
+# Scripts on Windows). When it exists its bin is prepended to PATH for recipe
+# shells, so no activation or global install is needed and no stray global
+# ruff/yamllint (or CI's ~/.local/bin symlinks) shadows the pinned pair
+# (`check-setup` would refuse the wrong version it finds first, and
+# setup-tools would fix nothing).
 ifneq ($(wildcard .venv-tools/bin/ruff),)
 export PATH := $(CURDIR)/.venv-tools/bin:$(PATH)
 endif
@@ -46,9 +46,8 @@ EXE_SUFFIX := $(if $(filter MINGW% MSYS% CYGWIN% Windows%,$(HOST_OS)),.exe,)
 # the caller's argument into recipe text.
 export FILTER
 
-# Pin locale and timezone for every recipe shell, as package_release.sh does:
-# an ambient LC_ALL/TZ reaching zig or the gates would make a local build
-# differ from CI's (collation in sort-backed gates, local dates in
+# Pin locale and timezone for every recipe shell, as package_release.sh does,
+# so a local build matches CI's (collation in sort-backed gates, dates in
 # diagnostics). Exported globally so a new target cannot forget it.
 export LC_ALL := C
 export TZ := UTC
@@ -88,13 +87,12 @@ build: check-toolchain
 # Every run asks for --summary all: Zig 0.17.1 prints a "failed command: ...
 # --listen=-" line after a test artifact writes to stderr and exits 0, so a
 # green run otherwise ends on a line that reads as a failure; "N/N tests
-# passed" settles it. A quiet filtered pass names no count, so a filter the
-# runner matched nothing in would read green. The summary is per binary for
-# the two test roots. A cached run prints no count at all, so the recipes
-# first match the filter against each root's declared test names
-# (scripts/filter_roots.py) and name the binary that runs zero tests;
-# grepping the summary's wording fired on every cached run and would retire
-# silently if a Zig upgrade renamed the line.
+# passed" settles it. The summary is per binary for the two test roots, and a
+# cached run prints no count, so a filter matching nothing in one root would
+# read green. The recipes therefore first match the filter against each
+# root's declared test names (scripts/filter_roots.py) and name the binary
+# that runs zero tests; grepping the summary's wording fired on every cached
+# run and would retire silently if a Zig upgrade renamed the line.
 #
 # One test (src/engine/midi.zig, "a swap whose bank ...") asserts a
 # wall-clock bound that holds only in shipped ReleaseFast mode and skips in
@@ -106,16 +104,12 @@ build: check-toolchain
 # unfiltered run leaves it out and its skip note says so (test-shipped drops
 # that note, since the test runs there).
 #
-# The summary's skipped count names no tests, so the unfiltered run first
-# prints every conditional skip that fires here: scripts/print_test_skips.sh
-# lists the SkipZigTest sites under src/ (the soundfont fixture, the three
-# Miles 6.0/6.1 measurements the default mss-version 9 build skips, the
-# Windows-only stream test, the dynlib engine tests) and prints each only
-# where its condition holds. A filtered run prints the notes whose test name
-# contains the filter: a named test can skip in its body (the Miles 6
-# measurements at the default mss-version), and a cached summary has no
-# count, so without the note the pass reads as the test having run. Its
-# summary still prints.
+# The summary counts skips without naming them. scripts/print_test_skips.sh
+# lists src/ SkipZigTest sites and reports active skips: the soundfont fixture,
+# three Miles 6.0/6.1 measurements on default v9, the Windows-only stream
+# test and the dynlib engine tests. Filtered runs print matching skip notes
+# and the summary, so a test that skips in its body cannot appear to have
+# run when a cached summary omits counts.
 test: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  case "$$FILTER" in *"a swap whose bank"*) echo "error: 'a swap whose bank...' asserts its wall-clock bound only in the shipped ReleaseFast mode and skips in Debug; run: make test-shipped FILTER='a swap whose bank'" >&2; exit 1 ;; esac; \
@@ -296,17 +290,15 @@ check-release-version: check-interpreter
 check-vendored: check-interpreter
 	$(PYTHON) scripts/check_vendored.py
 
-# The CycloneDX inventory of the release's third-party code, derived from
-# deps/README.md, deps/SHA256SUMS, scripts/requirements.txt,
-# scripts/requirements-tools.txt and build.zig.zon. Checked, not written: a
-# header swap or pip bump that does not regenerate it fails rather than
-# publishing a stale inventory. See scripts/gen_sbom.py.
+# Check the CycloneDX release inventory without writing. scripts/gen_sbom.py
+# reads deps/README.md, deps/SHA256SUMS, scripts/requirements.txt,
+# scripts/requirements-tools.txt and build.zig.zon. Header or pip changes
+# without regeneration fail before publishing stale inventory.
 check-sbom: check-interpreter
 	$(PYTHON) scripts/gen_sbom.py --check
 
-# Regenerate SBOM.cdx.json (the write side of check-sbom) after a
-# vendored-header or pip-pin change. Same generator the docs name as
-# `python3 scripts/gen_sbom.py`, run under the pinned interpreter.
+# After vendored-header or pip-pin changes, regenerate SBOM.cdx.json with
+# `python3 scripts/gen_sbom.py` under the pinned interpreter.
 update-sbom: check-interpreter
 	$(PYTHON) scripts/gen_sbom.py
 
@@ -413,16 +405,14 @@ REQUIREMENTS_SHA256 := aec39642f13bfd73341f326cfed82160020e6dbbeaf8f1a731a5998c1
 check-pins: check-interpreter
 	$(PYTHON) scripts/check_toolchain_pins.py
 
-# The threat model names a file:line and anchor for every control it claims.
-# Edits move those lines, and a stale reference reads like a verified one.
-# Assert each anchor still sits where the model says.
+# Check each claimed threat-model control's file:line anchor so moved code
+# cannot leave a stale citation that appears verified.
 check-threat-model: check-interpreter
 	$(PYTHON) scripts/check_threat_model_refs.py
 
-# The write side of check-threat-model: re-aims each stale `path:line anchor`
-# at its anchor's new line and prints every rewrite; a reference the majority
-# shift does not explain is left alone and reported (read it before
-# committing).
+# Rewrite stale `path:line anchor` references and print each move. Report
+# references the majority shift cannot explain without rewriting them.
+# Review those before committing.
 update-threat-model: check-interpreter
 	$(PYTHON) scripts/check_threat_model_refs.py --update
 
@@ -512,8 +502,7 @@ check-parity-tools:
 	@if command -v sha256sum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | shasum -a 256 -c - >/dev/null; else echo "error: neither sha256sum nor shasum found on PATH (needed to verify scripts/requirements.txt)" >&2; exit 1; fi || { echo "error: scripts/requirements.txt digest does not match REQUIREMENTS_SHA256; bump it with the pefile pin" >&2; exit 1; }
 	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'uv venv --no-config --python $(PYTHON_VERSION) --no-python-downloads --clear', then activate '.venv' (.venv/Scripts/activate.bat on Windows, '.venv/bin/activate' elsewhere), 'uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt'" >&2; exit 1; }
 
-# check-toolchain first: `zig fmt` from a stray zig would make a green run
-# meaningless.
+# Verify the Zig pin before trusting `zig fmt`.
 lint: check-toolchain check-host-tools check-interpreter
 	zig fmt --check .
 	shellcheck --enable=$(SHELLCHECK_ENABLE) scripts/*.sh
@@ -538,11 +527,9 @@ format: check-toolchain
 	zig fmt .
 	ruff format .
 
-# Installs hash-pinned ruff+yamllint into .venv-tools (the venv the errors
-# above name), at the pinned Python minor so `make lint`'s interpreter check
-# and the linters agree. Needs uv at UV_VERSION; zig/shellcheck stay
-# host-installed (check-toolchain/check-host-tools name them). Idempotent:
-# recreates the venv and reinstalls the same pins.
+# Recreate .venv-tools at lint's pinned Python minor and reinstall hash-pinned
+# ruff and yamllint. Requires UV_VERSION. Zig and ShellCheck stay host-installed
+# (checked by check-toolchain and check-host-tools).
 setup-tools:
 	@command -v uv >/dev/null 2>&1 || { echo "error: uv $(UV_VERSION) not found on PATH; see CONTRIBUTING.md Setup" >&2; exit 1; }
 	@v=`uv --version | cut -d' ' -f2`; [ "$$v" = "$(UV_VERSION)" ] || { echo "error: uv $(UV_VERSION) required, found $$v; the .venv-tools tree is pinned to it (see UV_VERSION); see CONTRIBUTING.md Setup" >&2; exit 1; }

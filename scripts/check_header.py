@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """Check src/mss.h against the export table src/main.zig actually builds.
 
-main.zig is the single source of truth for the mss32 export table: it lists
-every symbol with the stdcall stack size (4 bytes per argument on x86) and the
-MSS version range the symbol appears in. mss.h is the C declaration of a subset
-of that table, so nothing stops the two from drifting apart -- a renamed return
-type, a wrong argument count, or a declaration for a symbol a given
--Dmss-version build never exports all produce a header that compiles and then
-corrupts the stack or fails to link.
+main.zig is the single source of truth for the mss32 export table: every
+symbol with its stdcall stack size (4 bytes per argument on x86) and MSS
+version range. mss.h declares a subset of it in C and can drift: a renamed
+return type, a wrong argument count, or a declaration for a symbol a given
+-Dmss-version build never exports all compile, then corrupt the stack or fail
+to link.
 
-This resolves the header's version guards once per supported version and, for
-each resulting declaration, reports:
+The header's version guards are resolved once per supported version; each
+resulting declaration is checked for:
 
   UNDECLARED  the header declares a symbol the export table never provides
   RETURN      the declared return type disagrees with the implementation

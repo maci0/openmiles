@@ -14,9 +14,8 @@ const mss_version_map = [_]struct { k: []const u8, v: u16 }{
     .{ .k = "9", .v = 90 },
 };
 
-/// The accepted values as one comma-separated string, derived from the map so
-/// help text and rejection message name the same set. A global const, not a
-/// comptime var: a slice into a comptime var is not allowed at container scope.
+/// Join the map's accepted values with commas for help and rejection messages.
+/// Use a global const because container scope forbids slices into comptime vars.
 const mss_version_help_buf: [mss_version_map.len * 8]u8 = blk: {
     var buf: [mss_version_map.len * 8]u8 = @splat(0);
     var n: usize = 0;
@@ -40,19 +39,15 @@ fn parseMssVersion(s: []const u8) ?u16 {
     return null;
 }
 
-/// A quoted build.zig.zon field read at configure time. An unreadable zon
-/// yields an empty value instead of failing configure over a display string;
-/// the caller decides if that is fatal (the pinned-Zig gate does,
-/// projectVersion does not).
+/// Read a quoted build.zig.zon field at configure time. On read failure,
+/// return empty. The Zig pin gate treats that as fatal, projectVersion permits it.
 fn zonField(b: *std.Build, marker: []const u8) []const u8 {
     const io = b.graph.io;
-    // Read this package's zon via b.root, not the cwd: as a dependency the
-    // cwd is the consumer's root, so the pin gate would enforce the
-    // consumer's pin (or pass vacuously) and build_options.version would name
-    // the consumer's release. b.root is this package's Cache.Path (build root
-    // directly, the fetched tree as a dependency); its handle plus sub_path is
-    // what Path.openFile joins. Tracked so a cached configuration cannot go
-    // stale when the zon changes.
+    // Use b.root's Cache.Path (build root or fetched dependency tree).
+    // Path.openFile joins its handle and sub_path. A dependency's cwd is the
+    // consumer's root, which would supply its Zig pin (or skip enforcement)
+    // and set build_options.version to its release. Track zon changes to
+    // invalidate cached configuration.
     b.dependOnFileContents(b.path("build.zig.zon"));
     var sub: []const u8 = "build.zig.zon";
     if (b.root.sub_path.len != 0) {
@@ -67,10 +62,9 @@ fn zonField(b: *std.Build, marker: []const u8) []const u8 {
     return rest[open + 1 .. close];
 }
 
-/// The project version from build.zig.zon's `.version`, the one place it is
-/// declared (see scripts/check_release_version.py). The tests/ harnesses
-/// print it on --version via the build_options module and -DTEST_VERSION
-/// below instead of a literal that drifts one release behind.
+/// Read the sole project version declaration, build.zig.zon's `.version`
+/// (see scripts/check_release_version.py). The tests/ harnesses use
+/// build_options and -DTEST_VERSION for --version so they stay current.
 fn projectVersion(b: *std.Build) []const u8 {
     return zonField(b, ".version");
 }
@@ -373,12 +367,9 @@ fn addOpenmilesModule(
 }
 
 pub fn build(b: *std.Build) void {
-    // Exact toolchain pin on every path, including raw `zig build`: Zig
-    // enforces `.minimum_zig_version` only as a floor, so a newer zig would
-    // silently build output no gate compared against the references.
-    // Makefile's check-toolchain refuses earlier with a shorter message; this
-    // covers callers who never run make (README's raw commands, CI's direct
-    // `zig build` steps, a consumer's `zig build`).
+    // Exact toolchain pin (see pinnedZigVersion). Makefile's check-toolchain
+    // refuses earlier; this covers callers who never run make (README's raw
+    // commands, CI's direct `zig build` steps, a consumer's `zig build`).
     {
         const want = pinnedZigVersion(b);
         if (want.len == 0) {
@@ -610,11 +601,9 @@ pub fn build(b: *std.Build) void {
             },
             .link_libc = true,
             .stack_protector = stackCanariesFor(build_optimize),
-            // Even in ReleaseFast the image carries a CodeView directory
-            // pointing at a PDB whose GUID derives from the compile
-            // directory, so one commit built at two paths gives different
-            // DLL bytes. Stripping drops it, making the artifact path
-            // independent.
+            // Even in ReleaseFast, the CodeView directory's PDB GUID derives
+            // from the compile directory; stripping makes the bytes
+            // path-independent.
             .strip = true,
         }),
     });

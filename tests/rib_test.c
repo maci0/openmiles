@@ -60,7 +60,6 @@ int play_test_main(int argc, char** argv) {
         }
         printf("Found Filter/ASI Provider: %s\n", name);
 
-        // Try to get an attribute
         if (p_AIL_ASI_provider_attribute) {
             void* attr = p_AIL_ASI_provider_attribute(dest, "Input data type");
             if (attr) {

@@ -25,9 +25,9 @@ pub fn satU32(v: f64) u32 {
     return @intFromFloat(v);
 }
 
-/// Unit float (0..1) -> MIDI 0..127, rounded to nearest (truncation put 0.5 at
-/// 63, one below the S32 setter's centre 64, so set-then-get across domains
-/// drifted a step). Callers clamp first (clampUnitOr), so the product is in
+/// Unit float (0..1) -> MIDI 0..127, rounded to nearest (truncation puts 0.5
+/// at 63, one below the S32 setter's centre 64, so set-then-get across domains
+/// drifts a step). Callers clamp first (clampUnitOr), so the product is in
 /// [0,127] and satI32 only guards the conversion; NaN maps to 0, so callers
 /// apply their fallback before calling.
 pub fn unitToMidi127(v: f32) i32 {

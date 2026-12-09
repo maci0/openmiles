@@ -19,10 +19,6 @@ extern fn openmiles_tml_get_control_value(m: *tsf.tml_message) u8;
 extern fn openmiles_tml_get_program(m: *tsf.tml_message) u8;
 extern fn openmiles_tml_get_pitch_bend(m: *tsf.tml_message) u16;
 
-/// (Image identity is pointer+length, recorded at adopt time; see
-/// soundfontFromImage. No content hash: SHA-256 of a multi-MB bank per load
-/// costs O(image) for what pointer+length already identifies, and
-/// forgetSoundfontImage covers the freed-buffer alias case.)
 /// Wall-clock nanoseconds, for a deadline that has to expire on its own.
 fn platformNowNs() i64 {
     return @intCast(std.Io.Timestamp.now(io, .awake).nanoseconds);

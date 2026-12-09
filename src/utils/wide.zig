@@ -6,10 +6,9 @@
 //! with an accented, CJK, or Cyrillic character fails to open. The W entry
 //! points take UTF-16 and need no transliteration.
 //!
-//! Both std converters index their output unchecked, so these wrappers
-//! validate the destination first and fail rather than overrun it. Bounds are
-//! worst case: one UTF-16 unit per UTF-8 byte, one to three UTF-8 bytes per
-//! UTF-16 unit.
+//! Both std converters index output unchecked. Reject undersized destinations
+//! first, using worst-case bounds of one UTF-16 unit per UTF-8 byte and up to
+//! three UTF-8 bytes per UTF-16 unit.
 
 const std = @import("std");
 

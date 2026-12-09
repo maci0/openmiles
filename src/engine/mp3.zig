@@ -1,8 +1,7 @@
-//! Faithful port of the Miles MP3 frame inspector (AIL_inspect_MP3 /
-//! AIL_enumerate_MP3_frames, MSS 9.x SDK mssutil.cpp). Walks an MP3 image frame
-//! by frame, decoding MPEG-1/2/2.5 Layer III headers (sync search,
-//! bitrate/sample-rate tables, frame size) and the LAME/Xing/Info VBR tag.
-//! MP3_INFO matches the SDK layout byte-for-byte.
+//! Ports AIL_inspect_MP3 / AIL_enumerate_MP3_frames (MSS 9.x SDK mssutil.cpp).
+//! Scans MPEG-1/2/2.5 Layer III frames for sync, bitrate and sample-rate
+//! indices, frame size, and LAME/Xing/Info VBR tags. MP3_INFO matches the
+//! SDK layout byte-for-byte.
 
 const std = @import("std");
 

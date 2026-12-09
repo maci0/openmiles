@@ -13,25 +13,23 @@ pub const Timer = struct {
     period_us: u32 = 10000,
     is_running: bool = false,
     thread: ?std.Thread = null,
-    // OS id of the timer thread once run() enters (0 while unknown), so stop()
-    // detects a self-stop from the callback: joining the current thread would
-    // deadlock, so deinit() or a later external stop reaps the handle.
+    // run() records the OS thread ID (0 until known). stop() detects a
+    // callback stopping itself to avoid self-join deadlock. deinit() or a
+    // later external stop reaps the handle.
     thread_id: std.atomic.Value(std.Thread.Id) = .init(0),
-    // Set when deinit runs inside the callback on the timer thread. The run
-    // loop still writes this struct on the way out, so it, not deinit, does
-    // the destroy. Never cleared: a retiring timer never runs again.
+    // Set permanently when the timer callback calls deinit on its own
+    // thread. The run loop still writes this struct, so it destroys the
+    // struct on exit. A retiring timer cannot restart.
     retiring: std.atomic.Value(bool) = .init(false),
-    // Serializes start/stop/deinit so concurrent AIL_start_timer/AIL_stop_timer
-    // calls from different threads cannot both pass the is_running check (two
-    // run loops firing the callback, one leaked handle) or race the
-    // self.thread read against the join. Never taken by the run loop; always
-    // acquired *after* global_timers_mutex when nested.
+    // Serialize start/stop/deinit so concurrent AIL_start_timer/AIL_stop_timer
+    // calls cannot both pass is_running (duplicate callbacks, leaked handle)
+    // or race the self.thread read against join. The run loop never takes it.
+    // When nested, acquire it after global_timers_mutex.
     state_mutex: std.Io.Mutex = .init,
     allocator: std.mem.Allocator,
 
-    /// Shortest period the run loop honors. A zero period fires the callback
-    /// back-to-back and pins a core; rate-to-period conversions (hertz, PIT
-    /// divisor) truncate to 0 below this floor.
+    /// Minimum run-loop period. Hertz and PIT divisor conversions can
+    /// truncate to 0, which would fire callbacks continuously and pin a core.
     pub const min_period_us: u32 = 1;
 
     pub fn getPeriodUs(self: *Timer) u32 {

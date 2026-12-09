@@ -1,14 +1,12 @@
 //! MSS v7+ unified API.
 //!
-//! Miles 7 merged the 2D/3D sample models: 3D, low-pass and reverb live on the
-//! normal `HSAMPLE`. Exports are gated by the `src/main.zig` export table
-//! (`.ver = 70`); a build selects one `-Dmss-version` surface. They reuse the
-//! engine methods the v6 wrappers call. Signatures follow the unified `mss.h`
-//! of the MSS 9.x SDK.
+//! Miles 7 merged 2D/3D, low-pass and reverb on `HSAMPLE`. These exports
+//! reuse the v6 wrappers' engine methods and follow the MSS 9.x SDK's unified
+//! `mss.h` signatures. The `src/main.zig` table gates them at `.ver = 70`
+//! for the selected `-Dmss-version`.
 //!
-//! The two subsystems with no engine equivalent (output-filter providers and
-//! pipeline-stage processors) are stubbed with sane defaults so v7 titles link
-//! and run.
+//! Output-filter providers and pipeline-stage processors lack engine
+//! equivalents. Stubs return safe defaults so v7 titles link and run.
 
 const std = @import("std");
 const openmiles = @import("openmiles");
@@ -21,10 +19,9 @@ const MidiDriver = openmiles.MidiDriver;
 const AILSOUNDINFO = openmiles.AILSOUNDINFO;
 const speaker = openmiles.speaker;
 
-// EAX environment-preset reverb parameters, indexed by EAX_ENVIRONMENT_* room
-// type. Verbatim from m3d.cpp `static ROOM_PARAMS rooms[]` ("MSS 6 values", the
-// active #if 1 table): { wet level, decay time, predelay, damping }. The
-// software-reverb path of AIL_set_room_type applies these to the master reverb.
+// EAX_ENVIRONMENT_* indexes wet level, decay time, predelay and damping
+// copied verbatim from m3d.cpp's `static ROOM_PARAMS rooms[]` ("MSS 6 values",
+// active #if 1). AIL_set_room_type applies them to software master reverb.
 const RoomParams = struct { level: f32, time: f32, predelay: f32, damping: f32 };
 const eax_rooms = [_]RoomParams{
     .{ .level = 0.0, .time = 1.493, .predelay = 0.5, .damping = 0.011 }, // GENERIC

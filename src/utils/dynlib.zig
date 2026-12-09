@@ -12,8 +12,7 @@
 //! so plugin data pointers keep link-time addresses and crash on first
 //! dereference. `applyElfFixups` repairs both after the map so RIB plugins
 //! register. The condition is std's own (`dynamic_library.zig`), not an
-//! arch-narrowed copy: a gate naming one architecture left every other Linux
-//! build broken and unrepaired.
+//! arch-narrowed copy, so every Linux build gets the repair.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -280,7 +279,7 @@ const WindowsDynLib = struct {
         // LoadLibraryW's null covers three causes the caller must tell apart:
         // module absent, one of its imports absent (ERROR_MOD_NOT_FOUND with
         // the module on disk), or DllMain refused. Reporting all as
-        // FileNotFound sent operators hunting a file that is there.
+        // FileNotFound sends operators hunting a file that is there.
         // GetLastError is valid only until the next Win32 call, so capture it
         // here for the caller that knows the plugin's name.
         const module = LoadLibraryW(path_w.ptr) orelse {

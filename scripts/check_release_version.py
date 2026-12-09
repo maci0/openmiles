@@ -38,10 +38,9 @@ The Unreleased-vs-tagged check needs `git`: the last `v*` tag reachable from
 HEAD names the shipped version. Where git reads history and finds no such
 tag, only the static checks run, and the script says so. Where git itself
 cannot be read (no git, a failed or timed-out `describe`), the check fails
-closed like the post-cut check below: unread history is not "no tag", and
-passing on it would let a stale `.version` merge green on a shallow or
-broken checkout. The post-cut
-check is also git-based: it finds the commit that introduced
+closed like the post-cut check: unread history is not "no tag", and passing
+on it would let a stale `.version` merge green on a shallow or broken
+checkout. The post-cut check finds the commit that introduced
 `## [<version>]` and requires a CHANGELOG.md commit at or after the newest
 consumer-facing (driver API/header/bindings) commit past that cut, so a
 section cannot be frozen and then quietly outrun by the code it claims to
@@ -322,10 +321,9 @@ def _git(*args: str) -> str | None:
 def post_cut_problems(version: str) -> list[str]:
     cut = _git("log", "--reverse", "--format=%H", "-S", f"## [{version}]", "--", "CHANGELOG.md")
     if cut is None:
-        # Unreadable history (no git, failed or timed-out call) is not "no cut
-        # yet": returning [] would pass a STALE changelog, the shallow-checkout
-        # class ci.yml documents for this gate. Name the likely cause and fix:
-        # a `--depth 1` clone lacks the cut commit whether or not one exists.
+        # Fail closed if git is missing, fails or times out. Returning []
+        # could pass a STALE changelog, as ci.yml notes for shallow checkouts.
+        # Report the likely cause and fix: `--depth 1` can hide a cut commit.
         shallow = _git("rev-parse", "--is-shallow-repository") == "true"
         remedy = (
             "this looks like a shallow clone (git fetch --unshallow, or re-clone "

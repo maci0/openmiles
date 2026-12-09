@@ -10,8 +10,8 @@
 #define TML_IMPLEMENTATION
 #include "tml.h"
 
-// Count active voices on a specific MIDI channel.
-// TSF's internal voice array isn't cleanly exposed to Zig, so we iterate here.
+// Active voices on one MIDI channel; in C because TSF does not expose its
+// voice array to Zig.
 int openmiles_tsf_channel_note_count(tsf* f, int channel) {
     if (!f) return 0;
     int count = 0;
@@ -76,8 +76,8 @@ int AIL_mem_printf(void* mem, const char* fmt, ...) {
 // it, so a no-op is faithful.
 void mss_stream_background_stub(void) {}
 
-// tml_message uses anonymous unions; Zig's @cImport cannot access anonymous
-// union fields, so we provide these named accessor functions.
+// Named accessors for tml_message's anonymous-union fields, which Zig's
+// @cImport cannot reach.
 unsigned char openmiles_tml_get_key(tml_message* m) { return m->key; }
 unsigned char openmiles_tml_get_velocity(tml_message* m) { return m->velocity; }
 unsigned char openmiles_tml_get_control(tml_message* m) { return m->control; }

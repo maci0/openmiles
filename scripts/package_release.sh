@@ -19,9 +19,9 @@
 # digest and timestamp tools (`shasum`, `touch` without `-d`) give the same
 # bytes.
 #
-# BUILDINFO.txt is generated, not copied: the compiler, target and optimize mode
-# of the shipped DLL, so the archive says how to rebuild itself. Its fields come
-# from build.zig.zon and the epoch, never the host, keeping it reproducible.
+# Generate BUILDINFO.txt with the shipped DLL's compiler, target and optimize
+# mode for rebuilds. Use build.zig.zon and the epoch instead of host data
+# to keep it reproducible.
 #
 # Before staging, the DLL must be the 32-bit PE the x86-windows ReleaseFast
 # cross-compile produces: any build can leave a file at zig-out/bin/mss32.dll.
@@ -321,11 +321,10 @@ for e in "${entries[@]}"; do
   fi
 done
 
-# The staged mss32.dll must be the 32-bit PE the cross-compile produces: a
-# plain `zig build` on Windows, a Debug or ReleaseSafe build, or another target
-# all leave a file at zig-out/bin/mss32.dll. The release workflow checks with
-# objdump, but the README documents this script as the local path, so it reads
-# the file too.
+# The 32-bit PE check from the header: a plain `zig build` on Windows, a Debug
+# or ReleaseSafe build, or another target also leave zig-out/bin/mss32.dll.
+# release.yml checks with objdump; the README documents this script as the
+# local path, so it checks too.
 #
 # od, not `file` (output varies by locale and version); multi-byte fields are
 # assembled from hex by hand so big-endian hosts read the same values.

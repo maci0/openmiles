@@ -17,8 +17,6 @@ Makefile text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
 
-# Vendored third-party headers are kept byte-for-byte. tsf.h and tml.h ship
-# from upstream with CRLF line endings, and their SHA-256 digests in
-# deps/SHA256SUMS are only reproducible if git does not rewrite line endings
-# on checkout. This overrides *.h text eol=lf above.
+# Preserve vendored headers byte-for-byte. tsf.h and tml.h use upstream CRLF.
+# Override *.h text eol=lf so checkout preserves their deps/SHA256SUMS digests.
 deps/* -text

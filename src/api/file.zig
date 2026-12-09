@@ -17,9 +17,8 @@ pub fn AIL_file_size(filename: [*:0]const u8) callconv(.winapi) u32 {
     return openmiles.ailFileSize(filename);
 }
 pub fn AIL_file_type(data: ?*anyopaque, len: u32) callconv(.winapi) i32 {
-    // SDK: data == 0 asks for an unknown type; detectFileType only
-    // short-circuits on a short length, so guard the raw ABI null here
-    // (AIL_file_type_named already does).
+    // The SDK returns unknown for null data. Guard it here as in
+    // AIL_file_type_named because detectFileType only checks short lengths.
     const d = data orelse return 0;
     // Same bound as every caller-length slice: a larger len lies about a
     // shorter buffer, and detectFileType walks the whole extent (WAV walk,

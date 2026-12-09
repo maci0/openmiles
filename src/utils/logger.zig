@@ -20,9 +20,8 @@ const default_log_name = "openmiles.log";
 /// Process-lifetime path buffer size. Accepted paths are strictly shorter.
 const max_log_path_bytes = 1024;
 
-// Width of every record's prefix "2026-09-28T08:27:37.123Z ". Fixed so the
-// timestamp holds the same columns in every line, letting a reader sort
-// records and cut a window out of a 64 MiB log.
+// Fixed prefix width ("2026-09-28T08:27:37.123Z ") keeps timestamps aligned
+// for sorting records and extracting time windows from a 64 MiB log.
 const stamp_bytes = 25;
 
 // One formatted record, sized for a long path plus context. An oversized
@@ -37,7 +36,7 @@ const max_log_record_bytes = max_log_message_bytes + stamp_bytes + 128 + 1;
 
 // A record's body budget after the stamp. The configuration line renders into
 // a buffer of this size, not max_log_record_bytes: it is copied behind the
-// stamp, so a whole-record-length line wrote past the record's end. A line
+// stamp, so a whole-record-length line would write past the record's end. A line
 // over budget is dropped (writeConfigLine returns an empty slice), as an
 // oversized message is.
 const max_log_body_bytes = max_log_record_bytes - stamp_bytes;
@@ -334,8 +333,8 @@ pub fn deinit() void {
     config_line_reported = false;
     @atomicStore(bool, &wide_error_reported, false, .release);
     // The flag describes the environment of the run just ended. Carried into
-    // the next init, it made a run that exported nothing print a configuration
-    // line with no exporter to explain it.
+    // the next init, it would make a run that exported nothing print a
+    // configuration line with no exporter to explain it.
     debug_from_env = false;
 }
 
@@ -564,8 +563,7 @@ fn secondPrefix(epoch_secs: u64, out: *[stamp_second_bytes]u8) void {
 /// Render the current time as the fixed-width stamp that opens every record.
 ///
 /// UTC, marked `Z`: reading the host time zone needs per-platform libc or
-/// Win32 calls, and an unstated zone is worse than a stated one. Converting to
-/// local time is one step; guessing wrong is not.
+/// Win32 calls, and an unstated zone is worse than a stated one.
 ///
 /// `Clock.real`, not monotonic: logs are read afterwards against a wall clock,
 /// and a mid-session NTP adjustment is a smaller problem than stamps that
@@ -748,8 +746,8 @@ test "OPENMILES_LOG_PATH selects the file and rejects an empty or oversized valu
 }
 
 test "the configuration line fits behind the stamp it is written with" {
-    // A whole-record-size render buffer once let a long path yield a line up
-    // to stamp_bytes longer than the space behind the stamp. Walk every path
+    // A whole-record-size render buffer lets a long path yield a line up to
+    // stamp_bytes longer than the space behind the stamp. Walk every path
     // applyLogPath accepts: each result is dropped (empty, as an over-long
     // message) or short enough to copy. Not applyLogPath(logPath()) to
     // restore: that slice is log_path_buf itself, a memcpy onto itself.
@@ -767,7 +765,7 @@ test "the configuration line fits behind the stamp it is written with" {
 
 test "an environment read that Windows cannot decode by length alone is classified" {
     // Zero length is "unset" only when the last error says the variable does
-    // not exist; set-to-empty leaves it at success. Conflating them turned an
+    // not exist; set-to-empty leaves it at success. Conflating them turns an
     // exported-but-empty value into a silent "nobody asked" on Windows while
     // other systems report it.
     try testing.expectEqual(EnvRead.unset, classifyEnvRead(0, 256, true));

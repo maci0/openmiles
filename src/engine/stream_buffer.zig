@@ -1,17 +1,14 @@
 //! Double-buffered streaming source for the MSS buffer-feed API.
 //!
-//! MSS lets an app stream raw PCM by ping-ponging app-owned buffers: it polls
-//! `AIL_sample_buffer_ready` for a free slot, fills it with
-//! `AIL_load_sample_buffer`, and the mixer drains the ring in order, firing the
-//! End-Of-Buffer callback per drained buffer so the app can refill it. A
-//! zero-length buffer signals end-of-stream. The SDK ring depth is configurable
-//! (AIL_set_sample_buffer_count, 2..8); this source carries that many slots so
-//! ring count and transport never disagree (else a submission past the
-//! transport is silently dropped while the loader reports success).
+//! Apps stream raw PCM by polling `AIL_sample_buffer_ready` for a slot and
+//! filling it with `AIL_load_sample_buffer`. The mixer drains slots in order
+//! and fires an End-Of-Buffer callback per slot so the app can refill it.
+//! A zero-length buffer signals end of stream. Match the SDK ring depth
+//! (AIL_set_sample_buffer_count, 2..8) so the loader cannot report success
+//! for submissions beyond the transport's slots.
 //!
-//! Implemented as a custom `ma_data_source`: buffers are referenced in place
-//! (never copied; the app owns them until its EOB fires) and the engine's
-//! resampler/converter adapts the format to the device.
+//! The custom `ma_data_source` uses buffers in place. Apps own them until EOB,
+//! and the engine resamples and converts the format for the device.
 //!
 //! A slot is single-assignment: see `loadBuffer` for repeated submissions.
 

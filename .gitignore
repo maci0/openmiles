@@ -2,9 +2,8 @@
 zig-out/
 .zig-cache/
 .zig-global-cache/
-# Release packaging output: scripts/package_release.sh writes the archive and
-# its *.zip.sha256 into the tree; the release workflow publishes them, so a
-# committed copy only risks shipping a stale build.
+# scripts/package_release.sh writes the archive and *.zip.sha256 here.
+# The release workflow publishes them. Committed copies risk stale releases.
 *.zip
 *.zip.sha256
 release/

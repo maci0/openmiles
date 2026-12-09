@@ -72,11 +72,9 @@ fn registryAdd(bank: *Bank) ?*Bank {
         root.log("soundbank: refusing bank '{s}': {d} banks are already loaded (the ceiling); close one before loading another\n", .{ bank.source_path, g_registry.items.len });
         return null;
     }
-    // Fallible append, not appendAssumeCapacity: reservation and append take
-    // separate lock acquisitions, so two concurrent loads can reserve against
-    // the same length and the second append land past capacity.
-    // registryReserve stays as the early failure (a doomed load builds no
-    // metadata), but the publishing append must report its own failure.
+    // Fallible, not appendAssumeCapacity: two concurrent loads can reserve
+    // against the same length (see registryReserve), landing the second
+    // append past capacity.
     g_registry.append(registry_alloc, bank) catch |err| {
         root.log("soundbank: cannot register bank '{s}' ({any}); the load fails rather than hold an untracked bank\n", .{ bank.source_path, err });
         return null;
@@ -534,13 +532,8 @@ pub const Bank = struct {
     }
 
     /// Bytes writeSoundAssetPath needs for `sfn`, or 0 when over
-    /// `max_asset_path_bytes`.
-    ///
-    /// Both lengths come from the bank file and neither C entry point takes a
-    /// buffer size, so a megabyte sound file name would otherwise be written
-    /// into a buffer the game sized for what real Miles produces. The cap is
-    /// the MAX_PATH bounding the loader's own file opens, so no consumer could
-    /// have opened a rejected path anyway.
+    /// `max_asset_path_bytes` (a megabyte bank-supplied name would otherwise
+    /// overrun a buffer sized for what real Miles produces).
     fn soundAssetPathBytes(self: *const Bank, sfn: []const u8) i32 {
         const need: usize = 1 + self.filename.len + sfn.len + 1;
         if (need > max_asset_path_bytes) return 0;

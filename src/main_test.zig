@@ -1106,7 +1106,7 @@ test "detectImageClass separates sized extents from the streaming sentinel" {
 }
 
 test "AIL_filter_DLS_with_XMI and merge refuse a streaming-format source" {
-    // `api_dls` (file-scope, line ~6754) is this module; use it directly.
+    // `api_dls` (file-scope) is this module; use it directly.
     const dls = api_dls;
     // An OggS header is streaming: its "size" is the sentinel bound, not a
     // length, so copying would read 16 MiB past this short buffer. Both
@@ -1466,7 +1466,7 @@ test "a WAV declaring a 4 GiB RIFF body is inspected, not trapped" {
     var info: openmiles.AILSOUNDINFO = undefined;
     try testing.expectEqual(@as(i32, 0), openmiles.wavInfoBounded(&hdr, hdr.len, &info));
     // With a data chunk inside the declared body, the parse still succeeds and
-    // reports only the bytes actually present.
+    // reports only the bytes present.
     const full = [_]u8{
         'R', 'I', 'F', 'F', 0xFF, 0xFF, 0xFF, 0xFF, 'W', 'A', 'V', 'E', //
         'f', 'm', 't', ' ', 16, 0, 0, 0, //
@@ -2502,9 +2502,8 @@ test "an application scan of a directory the driver already scanned loads no sec
     // to its own path so no other test in this process registered its identity.
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
-    // Per-test tmp dir, not a fixed cwd name: a leftover from a killed run
-    // under a fixed name would be silently reused, so a stale module copy
-    // could change the identity under test.
+    // Per-test tmp dir: a killed run's leftover under a fixed cwd name would be
+    // reused, and its stale module copy could change the identity under test.
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
@@ -2550,16 +2549,15 @@ test "adopting a module already in the plugin list unloads the second copy" {
     // lock both lists share, so the second copy is unloaded instead of tracked
     // and held for the life of the process.
     //
-    // The fixture is installed by `zig build` and the test step depends on that
-    // install, so a missing file is broken wiring; returning quietly here would
-    // report a green run with adoptPlugin untested.
+    // The test step depends on the fixture's install, so a missing file is
+    // broken wiring; returning quietly would report adoptPlugin as tested.
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
     // A copy under its own path, so no other test in this process registered
     // its identity. The copy needs a directory component: the loader resolves
-    // a bare file name as a system library. Per-test tmp dir, not a fixed cwd
-    // name: a killed run's leftover under a fixed name would be silently
-    // reused, so a stale module copy could change the identity under test.
+    // a bare file name as a system library. Per-test tmp dir: a killed run's
+    // fixed-name leftover would be reused, and its stale module copy could
+    // change the identity under test.
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
@@ -2601,8 +2599,8 @@ test "RIB plugin loading registers the mock provider's interface end to end" {
         if (!std.mem.eql(u8, iface.name, "ASI digital audio engine")) continue;
         found_engine = true;
         // mock_asi.c registers exactly one entry; its token must survive the
-        // load intact (a broken segment copy or missing relocation pass used
-        // to crash or corrupt this data before registration completed).
+        // load intact (a broken segment copy or missing relocation pass
+        // crashes or corrupts it before registration completes).
         const token = iface.tokenFor("Input data type") orelse return error.MissingEntry;
         try testing.expectEqual(@as(usize, 0x1234), token);
     }
@@ -2618,9 +2616,8 @@ test "a freed provider handle is not handed out again" {
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
     // A copy under a path of its own, so this provider is one no other test in
     // the binary registered; adopting the shared one is refused as a duplicate.
-    // Per-test tmp dir, not a fixed cwd name: a leftover from a killed run
-    // under a fixed name would be silently reused, so a stale module copy
-    // could change the identity under test.
+    // Per-test tmp dir: a killed run's leftover under a fixed cwd name would be
+    // reused, and its stale module copy could change the identity under test.
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
@@ -2651,9 +2648,8 @@ test "a freed driver-listed provider handle is not handed out again" {
     const api_rib = @import("api/rib.zig");
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
-    // Per-test tmp dir, not a fixed cwd name: a leftover from a killed run
-    // under a fixed name would be silently reused, so a stale module copy
-    // could change the identity under test.
+    // Per-test tmp dir: a killed run's leftover under a fixed cwd name would be
+    // reused, and its stale module copy could change the identity under test.
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
@@ -2685,9 +2681,8 @@ test "a freed provider handle is unlinked from a non-last driver's list" {
     const api_rib = @import("api/rib.zig");
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
-    // Per-test tmp dir, not a fixed cwd name: a leftover from a killed run
-    // under a fixed name would be silently reused, so a stale module copy
-    // could change the identity under test.
+    // Per-test tmp dir: a killed run's leftover under a fixed cwd name would be
+    // reused, and its stale module copy could change the identity under test.
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
@@ -3549,7 +3544,7 @@ test "AIL_quick_load_mem owns its image, so AIL_quick_copy duplicates the audio"
 
 test "AIL_startup returns an incrementing use count (SDK refcount)" {
     // Order-independent: each call bumps the use count by 1 and returns the new
-    // value. (openmiles.startup() itself is idempotent, so this is safe to repeat.)
+    // value. (startup() is idempotent, so repeating is safe.)
     const c1 = api_digital.AIL_startup();
     const c2 = api_digital.AIL_startup();
     try testing.expect(c1 >= 1);
@@ -3977,7 +3972,7 @@ test "timer can stop itself from inside its callback without deadlocking" {
     t.setPeriodUs(1_000);
     t.start();
     // The callback stops the timer on its first fire; give it a generous
-    // window, then require that the thread actually wound down.
+    // window, then require that the thread wound down.
     var waited: u32 = 0;
     while (fired.load(.monotonic) == 0 and waited < 5000) : (waited += 10) {
         pollSleep();
@@ -4530,7 +4525,7 @@ test "AIL_WAV_info computes IMA ADPCM sample count via the SDK block formula" {
 
 test "AIL_WAV_info clamps a data chunk longer than the image (no over-read)" {
     // A crafted WAV declares a 4 GiB data chunk but carries 4 bytes of audio.
-    // info.data_len must be the bytes actually present, so a consumer that
+    // info.data_len must be the bytes present, so a consumer that
     // decodes or copies data_len bytes stays inside the caller's buffer.
     var buf: [48]u8 = undefined;
     @memset(&buf, 0);
@@ -4705,7 +4700,7 @@ test "v8 AIL_sample_buffer_available follows the ring, not just an active stream
     try testing.expectEqual(@as(i32, 0), api_v8.AIL_sample_buffer_available(s));
 
     // An active stream is not on its own the answer: mss.h says 1 only when a
-    // slot is actually free to refill, so an active-but-full ring must read 0.
+    // slot is free to refill, so an active-but-full ring must read 0.
     try s.stream_src.init(16, 1, 22050, null, null);
     s.stream_active = true;
     defer {
@@ -6774,7 +6769,7 @@ test "AIL_sample_3D_distances round-trips via the S3D struct (uninitialized too)
     try testing.expectApproxEqAbs(@as(f32, 1.0), mind, 0.001);
     try testing.expectEqual(@as(i32, 0), atten);
 
-    // Round-trip on an uninitialized sample (the bug: previously returned 0/0).
+    // Round-trip on an uninitialized sample (previously returned 0/0).
     api_v7.AIL_set_sample_3D_distances(s, 100.0, 5.0, 1);
     api_v7.AIL_sample_3D_distances(s, &maxd, &mind, &atten);
     try testing.expectApproxEqAbs(@as(f32, 100.0), maxd, 0.001);
@@ -8247,7 +8242,7 @@ test "AIL_DLS_load_memory rejects an implausibly-large header size (no panic)" {
     // panic on the cast or hand tsf an out-of-range size.
     var buf = [_]u8{ 'R', 'I', 'F', 'F', 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0 };
     try testing.expect(api_dls.AIL_DLS_load_memory(md, &buf, 0) == null);
-    // A valid 'RIFF' size that simply isn't a soundfont also returns null safely.
+    // A valid 'RIFF' size that is not a soundfont also returns null.
     std.mem.writeInt(u32, buf[4..8], 4, .little); // body=4 -> total 12 == buf len
     try testing.expect(api_dls.AIL_DLS_load_memory(md, &buf, 0) == null);
     // A streaming-format header (OggS) has no sized extent: its sentinel must
@@ -8756,9 +8751,9 @@ test "MP3 inspector parses real Layer III frames" {
     try testing.expectEqual(@as(i32, 0), api_v7.AIL_enumerate_MP3_frames(&es));
 }
 
-// A free-format header (bitrate_index 0) computes to a zero-byte frame. It used
-// to be clamped to 0 and reported as a valid frame, which advanced neither the
-// cursor nor the remaining-byte count: AIL_enumerate_MP3_frames returned 1
+// A free-format header (bitrate_index 0) computes to a zero-byte frame.
+// Reported as a valid frame, it advanced neither the cursor nor the
+// remaining-byte count: AIL_enumerate_MP3_frames returned 1
 // forever on the same header, so the app's `while (AIL_enumerate_MP3_frames(&s))`
 // loop never terminated. The enumerator must skip past it and reach the end.
 test "MP3 inspector refuses an image_size past the load bound" {
@@ -10223,7 +10218,7 @@ test "volume/pan match the exact MSS curve (gain = volume^(10/6))" {
     try testing.expectApproxEqAbs(@as(f32, 0.8123), s.volume, 0.01);
 
     // AIL_sample_pan must still report the 0..127 pan the app set, not the
-    // internal balance-panner value (regression guard for the curve change).
+    // internal balance-panner value.
     s.setVolumePanF(1.0, 0.25);
     try testing.expectEqual(@as(i32, 32), dg.AIL_sample_pan(s)); // 0.25*127 = 31.75, rounded
     dg.AIL_set_sample_pan(s, 100);
@@ -11398,9 +11393,8 @@ test "a repeat direct load answers with the loaded module and one free keeps it"
     // no other test in this process registered its identity.
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
-    // Per-test tmp dir, not a fixed cwd name: a leftover from a killed run
-    // under a fixed name would be silently reused, so a stale module copy
-    // could change the identity under test.
+    // Per-test tmp dir: a killed run's leftover under a fixed cwd name would be
+    // reused, and its stale module copy could change the identity under test.
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;

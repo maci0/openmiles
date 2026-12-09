@@ -13,8 +13,7 @@ on:
         type: string
 
 concurrency:
-  # Keyed on the tag, not the ref, so a manual re-run cannot race the push
-  # trigger.
+  # Group by tag so manual re-runs cannot race push-triggered runs.
   group: ${{ github.workflow }}-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
@@ -73,10 +72,9 @@ jobs:
           # by construction.
           fetch-depth: 0
 
-      # Pin SOURCE_DATE_EPOCH to the tagged commit time for later steps.
-      # package_release.sh would default to the same value here; pinning it
-      # keeps both packaging runs (and a local repackage of the tag)
-      # identical even if HEAD moves.
+      # package_release.sh defaults to the same value; pinning it keeps both
+      # packaging runs (and a local repackage of the tag) identical even if
+      # HEAD moves.
       - name: Pin SOURCE_DATE_EPOCH to the tagged commit
         run: |
           set -euo pipefail

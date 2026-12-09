@@ -2753,8 +2753,7 @@ test "fuzz: SMF time-signature reader" {
 // header and the allocation crossing the trust boundary. Caller invariants: a
 // refusal leaves the out-parameters empty; a returned listing is
 // NUL-terminated inside the block the caller frees, its length equals the
-// reported size, and the three numbers it prints are the header's bytes (a
-// differential against the image's own header).
+// reported size, and the three numbers it prints are the header's bytes.
 
 const list_midi_ctx = struct {
     data: [2048]u8 = undefined,

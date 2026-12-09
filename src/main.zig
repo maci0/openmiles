@@ -1,15 +1,9 @@
-//! DLL entry point: root module of the mss32 shared library.
+//! mss32 shared-library root. Owns DllMain and the PE export table.
+//! The comptime `@export` loop resolves decorated names (e.g.
+//! `_AIL_init_sample@8`) to api/*.zig implementations. Per-entry
+//! `.ver`/`.ver_max` gates reproduce the selected -Dmss-version export set.
 //!
-//! Owns only what building a Windows DLL requires:
-//!   * DllMain, and
-//!   * the PE export table: the comptime `@export` loop below resolves every
-//!     decorated stdcall name (`_AIL_init_sample@8`, ...) against its
-//!     implementation in the api/*.zig modules, gated per entry by
-//!     `.ver`/`.ver_max` so each -Dmss-version build ships that release's
-//!     exact export set.
-//!
-//! Shared state lives in root.zig (the `openmiles` module), keeping the
-//! dependency graph one-way:
+//! Shared state lives in root.zig. Dependencies run one way:
 //!   main.zig  -->  api/*.zig  -->  openmiles (root.zig)
 
 const std = @import("std");
@@ -29,9 +23,8 @@ comptime {
     if (is_x86_windows) {
         const Target = struct {
             name: []const u8,
-            // stdcall argument bytes, the `N` in decorated `_NAME@N`. Zig
-            // derives the suffix from the function's arity, so the two must
-            // agree; `make check-header` catches a mismatch against src/mss.h.
+            // stdcall argument bytes (N in _NAME@N) must match Zig's
+            // arity-derived suffix. `make check-header` verifies src/mss.h.
             stack_size: u8,
             ver: u16 = 30, // MSS version (major*10+minor) the export first appeared in
             ver_max: u16 = 999, // last version that still exports it (for renamed/dropped APIs)
@@ -939,9 +932,7 @@ comptime {
             }
         }
         // (The CRT entry DllMainCRTStartup is the PE entry point, not ours to
-        // suppress; never_export filters only this loop. An older build's
-        // _DllMainCRTStartup@12 export was tolerated as an EXTRA, not a
-        // MISSING; the current build does not export it.)
+        // suppress; never_export filters only this loop.)
         // Variadic functions are callconv(.c), so COFF names them `_FuncName`
         // (no `@N`) and they are outside the stdcall loop: explicit /EXPORT
         // renames give the table the bare name (AIL_debug_printf, not

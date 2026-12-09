@@ -610,8 +610,8 @@ pub fn AIL_3D_provider_attribute(provider: *anyopaque, name: [*:0]const u8, val:
         // Talon's sound manager, AvP2) size their 3D voice pool from it,
         // read into an uninitialised local, so it must be answered.
         // OpenMiles mixes any number; report the live DIG_MIXER_CHANNELS
-        // preference (the single source), so a game that raised it sizes
-        // its pool to the mixer it got.
+        // preference, so a game that raised it sizes its pool to the mixer
+        // it got.
         const v: *i32 = @ptrCast(@alignCast(val));
         v.* = openmiles.getPreference(if (openmiles.mss_version >= 90) 3 else @backingInt(openmiles.Pref.DIG_MIXER_CHANNELS));
     } else if (std.mem.eql(u8, n, "EAX environment selection")) {
@@ -703,11 +703,8 @@ pub fn AIL_3D_velocity(obj: *anyopaque, x: ?*f32, y: ?*f32, z: ?*f32) callconv(.
         if (z) |p| p.* = s.velocity_z;
     }
 }
-// NOTE: the v6+ 3-arg ABI (`_AIL_3D_sample_distances@12`, per the 6.1 and
-// combined SDK headers). The 5.0 `AIL_3D_sample_distances@20` (5-arg) import,
-// and 5.0m..5.0r's `AIL_3D_sample_float_distances@20`, carry two parameters
-// no available SDK header documents; AIL_3D_sample_distances_v5 above
-// satisfies the former, forwarding max/min and dropping the two slots.
+// The v6+ 3-arg ABI (`_AIL_3D_sample_distances@12`, per the 6.1 and combined
+// SDK headers). The 5.0 @20 forms are covered by AIL_3D_sample_distances_v5.
 pub fn AIL_3D_sample_distances(s_opt: ?*openmiles.Sample3D, max_dist: ?*f32, min_dist: ?*f32) callconv(.winapi) void {
     const sample = s_opt orelse return;
     if (sample.is_initialized) {

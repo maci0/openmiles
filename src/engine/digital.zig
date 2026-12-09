@@ -19,14 +19,13 @@ pub fn coneRadFromDeg(deg: f32) f32 {
     if (!std.math.isFinite(deg)) return 360.0 * deg2rad;
     return std.math.clamp(deg, -1.0e6, 1.0e6) * deg2rad;
 }
-/// coneRadFromDeg's saturation for Sample3D's radian fields, without a degree
-/// round-trip.
+/// Apply coneRadFromDeg's saturation directly to Sample3D's radian fields.
 pub fn satConeRad(rad: f32) f32 {
     if (!std.math.isFinite(rad)) return 360.0 * deg2rad;
     return std.math.clamp(rad, -1.0e6 * deg2rad, 1.0e6 * deg2rad);
 }
-/// Inverse of coneRadFromDeg for the 3D getter. A stored radian value is
-/// external state, so saturate it too rather than return Inf/NaN degrees.
+/// Invert coneRadFromDeg for the 3D getter, saturating external radian state
+/// to avoid Inf/NaN degrees.
 pub fn coneDegFromRad(rad: f32) f32 {
     if (!std.math.isFinite(rad)) return 360.0;
     return std.math.clamp(rad / deg2rad, -1.0e6, 1.0e6);
@@ -49,8 +48,7 @@ pub const FalloffGraphPoint = extern struct { x: f32, y: f32, itx: f32, ity: f32
 pub const max_falloff_points: usize = 5;
 /// The four S3D falloff graphs a sample carries: volume, exclusion, lowpass, spread.
 pub const FalloffKind = enum(usize) { volume = 0, exclusion = 1, lowpass = 2, spread = 3 };
-/// Width of the per-sample falloff arrays, from the enum so a new variant
-/// widens the storage.
+/// Derive per-sample falloff array width from the enum so variants widen storage.
 pub const falloff_kind_count: usize = @typeInfo(FalloffKind).@"enum".field_names.len;
 comptime {
     const info = @typeInfo(FalloffKind).@"enum";

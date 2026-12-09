@@ -3,23 +3,18 @@
 
 `make test FILTER=...` runs two test binaries (src/test_root.zig and
 src/engine_test_root.zig). Zig's `--summary all` names a per-binary
-count on a fresh run and prints no count at all on a cached one, so the
-recipes used to grep the summary's wording to print a "matched in one
-binary only" note. That grep is wrong twice over: a cached run carries
-neither "N pass" line, so the note fired even when the filter matched
-in both binaries, and it keys on printed wording a Zig upgrade can
-rename, after which it passes checking nothing.
+count on a fresh run and none on a cached one, and its wording can change
+with a Zig upgrade, so the summary cannot say which binary a filter
+matched in.
 
-This helper answers the same question from the declared test names in
-each root's own files, read the way build.zig's filter scan and
+This helper answers from the declared test names in each root's own
+files, read the way build.zig's filter scan and
 scripts/check_test_collection.py read them: the `_ = @import(...)`
 list in each root file, plus `@import(...)` entries in any file that
 list names (api_modules.zig). It prints one line per root the filter
-does NOT match in, naming the binary, so a filtered run states which
-binary ran zero tests before the run (and therefore also on a cached
-run, where the summary states nothing). No line means the filter
-matches in both binaries. It never reads build output, so no summary
-wording can silently retire it.
+does NOT match in, naming the binary, before the run (so also on a
+cached run). No line means the filter matches in both binaries. It
+never reads build output.
 
 Usage: filter_roots.py FILTER
 

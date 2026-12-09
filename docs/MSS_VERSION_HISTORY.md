@@ -17,7 +17,8 @@
 ---
 
 ## 0. The AIL Era (v1.x - v2.x)
-Before the "Miles Sound System" name, the library was the **Audio Interface Library (AIL)**, the industry standard for DOS games (e.g., *Doom*, *Warcraft*, *Dune II*).
+MSS began as the **Audio Interface Library (AIL)**, the DOS game industry
+standard used by *Doom*, *Warcraft* and *Dune II*, among others.
 
 - **Naming Convention:** `DIG_` for digital audio, `MDI_` for MIDI.
 - **Drivers:** External `.DIG` and `.MDI` driver files for specific sound cards (Sound Blaster, Gravis Ultrasound, etc.).
@@ -37,9 +38,11 @@ Focused on low-level hardware abstraction (Sound Blaster, AdLib) and early Windo
 The most common target for legacy game mods and wrappers (e.g., GTA III, Vice City, early CoD).
 
 - **Filter System:** Introduced `AIL_open_filter` and `AIL_filter_attribute` for real-time DSP effects.
-- **ASI (Audio Stream Interface):** A plugin system for compressed formats, present since 5.0. `AIL_open_stream` started supporting MP3 and early Bink Audio via ASI providers.
-- **RIB (RAD Interface Broker):** The backend for loading providers (`.flt`, `.asi`, `.m3d`), present since 5.0.
-- **3D Audio:** `AIL_set_3D_position` (present since 5.0) and early EAX support.
+- **ASI (Audio Stream Interface):** Compressed-format plugins since 5.0.
+  `AIL_open_stream` gained MP3 and early Bink Audio through ASI providers.
+- **RIB (RAD Interface Broker):** Loads `.flt`, `.asi` and `.m3d` providers
+  since 5.0.
+- **3D audio:** `AIL_set_3D_position` since 5.0, plus early EAX support.
 
 ## 3. Console Transition Era (v7.x)
 
@@ -70,6 +73,10 @@ The most common target for legacy game mods and wrappers (e.g., GTA III, Vice Ci
 ---
 
 ## Implementation Guidance for OpenMiles
-To replace a specific game's `mss32.dll`, check the **Version String** in the original DLL's metadata and build with the matching `-Dmss-version` (every swept value from v3 to v9 reproduces that release's export table with zero missing exports; `6`, `6.0`, and `6.6` have no reference DLL, so `scripts/check_all_versions.sh` lists them under `UNSWEPT` and only `src/mss.h` is checked against them).
+Read the original `mss32.dll` metadata's **Version String** and build with
+the matching `-Dmss-version`. Swept v3–v9 values match their release's export
+table with zero missing exports. `6`, `6.0`, and `6.6` lack reference DLLs,
+so `scripts/check_all_versions.sh` lists them under `UNSWEPT` and only
+`src/mss.h` is checked against them.
 - **v6.x**: the filter and sample-management path is fully implemented.
 - **v8.x/v9.x**: the event-text constructor/decoder and soundbank query API are implemented, and the event *execution* VM parses enqueued events into tracked sound instances (lifecycle, durations, label filtering/caps, state counts). Routing those instances through the mixer for audio output remains: they are tracked and queryable but silent.

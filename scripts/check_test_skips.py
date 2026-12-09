@@ -4,19 +4,16 @@
 `zig build test --summary all` reports only a skipped count, so
 `make test` prints scripts/print_test_skips.sh before the run: one note
 per `error.SkipZigTest` site whose condition holds in this configuration.
-That list is hand-maintained, and the header comment in the script names
-the failure it guards against without enforcing it: a new conditional
-skip added to src/ that nobody adds to the list goes back to showing
-only as a count, and a green gate stops stating which tests it did not
-run.
+That list is hand-maintained: a new conditional skip nobody adds to it
+shows only as a count, and a green gate stops stating which tests it did
+not run.
 
 This gate reads every `error.SkipZigTest` site under src/, takes the
 test name each guarded block declares, and asserts that name appears in
 scripts/print_test_skips.sh. A site whose test is named nowhere there
 fails here, so the fix is the note, never a weaker gate. A name the
-script prints that no site declares anymore is reported too: a stale
-note claims a test was skipped that ran, which is the same silent-gap
-problem in the other direction. Comments are not code, so a mention of
+script prints that no site declares is reported too: a stale note claims
+a test that ran was skipped. Comments are not code, so a mention of
 SkipZigTest in a comment does not count as a site. The arch list in
 the probe is held to the relative_reloc_type switch in
 src/utils/dynlib.zig the same way, so an arch added there without a

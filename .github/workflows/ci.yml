@@ -17,9 +17,8 @@ jobs:
   test:
     name: Build and Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The Ubuntu leg compiles the tree several times (native build, Debug,
-    # shipped-mode and sanitizer test runs, Windows cross-compile); at 15
-    # minutes a slow runner timed out with no failed step to point at.
+    # Ubuntu compiles native, Debug, shipped, sanitizer and Windows builds.
+    # A slow runner hit the old 15-minute timeout without a failed step.
     timeout-minutes: 30
     env:
       # The Makefile's deterministic exports, for steps that call gates or
@@ -30,8 +29,7 @@ jobs:
       TZ: UTC
     strategy:
       fail-fast: false
-      # Pinned runner images, not -latest: a floating label drifts the
-      # OS/toolchain under a green run. Bump deliberately.
+      # Pin runner images to prevent silent OS and toolchain drift. Bump deliberately.
       matrix:
         os: [ubuntu-24.04, windows-2025]
     steps:
@@ -57,9 +55,8 @@ jobs:
           [ -n "$v" ] || { echo "no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
-      # Pin SOURCE_DATE_EPOCH to the HEAD commit time for later steps (as
-      # release.yml does for the tag): direct `zig build` steps bypass the
-      # Makefile's export, so local and CI builds would stamp differently.
+      # Direct zig builds bypass Make's SOURCE_DATE_EPOCH export. Pin the
+      # HEAD commit time to match local stamps, as release.yml does for tags.
       - name: Pin SOURCE_DATE_EPOCH to the HEAD commit
         shell: bash
         run: |
@@ -237,10 +234,9 @@ jobs:
           have=$(python3 --version 2>&1 | sed 's/^Python //' | cut -d. -f1-2)
           [ "$have" = "$version" ] || { echo "python $version required, found $have" >&2; exit 1; }
 
-      # Log cache reuse: a cache that never hits (key drift, eviction) looks
-      # like a warm one otherwise. `cache-hit` is true only for the exact
-      # key; a restore-keys prefix hit reports a miss, so say it may still
-      # have restored.
+      # Log cache reuse, else a never-hitting cache (key drift, eviction)
+      # looks warm. `cache-hit` is true only for the exact key; a
+      # restore-keys prefix hit reports a miss, so say it may have restored.
       - name: Report cache reuse
         if: ${{ !cancelled() }}
         shell: bash

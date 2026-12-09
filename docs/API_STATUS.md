@@ -11,8 +11,7 @@ export table. The Zig unit and fuzz suites reach every exported function. The
 four Windows C harnesses in `tests/` load the built DLL through
 `GetProcAddress` as the outer layer, but CI runs none of them; only
 `native_rib_test` runs there, via `make harnesses` (see `CONTRIBUTING.md`).
-The status below describes *behaviour*: whether a function does real work, has
-known limitations, or is a compatibility stub.
+Status tracks *behaviour*, including known limits and compatibility stubs.
 
 **A listed function is not necessarily callable.** 36 names are never
 exported: 32 appear in no Miles export table and 4 are later-5.0 exports that
@@ -36,8 +35,8 @@ resolve the exported XMIDI-spelled pair (`AIL_open_XMIDI_driver` /
 never_export names; `make check-header` enforces that. The tables here cover
 behaviour, not linkability.
 
-`src/main.zig` is the authoritative list of what a build exports; each entry's
-`ver` / `ver_max` says which `-Dmss-version` values provide it.
+The authoritative export list in `src/main.zig` uses each entry's
+`ver` / `ver_max` to select its `-Dmss-version` range.
 
 ## Core System
 *(v3 base, with the redist, latency and file-callback entries from v6+)*
@@ -295,7 +294,7 @@ behaviour, not linkability.
 | `AIL_set_3D_sample_loop_block` | 🟢 Implemented | |
 | `AIL_set_3D_sample_preference` | 🟢 Implemented | |
 | `AIL_set_3D_velocity_vector` | 🟢 Implemented | |
-| `AIL_update_3D_position` | 🟢 Implemented | Dead-reckoning step: advances the source by its stored velocity over `dt_ms`, whether or not automatic updating is on |
+| `AIL_update_3D_position` | 🟢 Implemented | Dead-reckons the source over `dt_ms` at its stored velocity, regardless of automatic updating |
 | `AIL_allocate_3D_sample_handle` | 🟢 Implemented | Allocates Sample3D with full spatial audio support |
 | `AIL_release_3D_sample_handle` | 🟢 Implemented | Frees Sample3D handle |
 | `AIL_set_3D_sample_file` | 🟢 Implemented | Loads audio data from memory buffer into Sample3D |
@@ -503,13 +502,12 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
 - Build: `zig build -Dtarget=x86-windows -Doptimize=ReleaseFast`
 
 ## Toolchain Notes (2026-05-29, Zig 0.16; current toolchain Zig 0.17.1)
-- Ported to Zig 0.16 (the tree is now on Zig 0.17.1; see `build.zig.zon`).
-  `std.DynLib` dropped its Windows backend (the inner-type switch now
-  `@compileError`s on the `else`/Windows branch), breaking the RIB/ASI addon
-  loader that loads real `.asi`/`.m3d`/`.flt` MSS plugin DLLs into games.
-  Replaced with `src/utils/dynlib.zig`: a Win32
-  `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` loader on Windows, delegating
-  to `std.DynLib` elsewhere. Plugin/addon loading works again.
+- The Zig 0.16 port (now 0.17.1, see `build.zig.zon`) restored RIB/ASI
+  loading of original MSS `.asi`/`.m3d`/`.flt` plugin DLLs.
+  `std.DynLib` dropped its Windows backend (`@compileError` in the
+  inner-type switch's `else` branch). `src/utils/dynlib.zig` uses
+  `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows and delegates
+  to `std.DynLib` elsewhere.
 - Windows (`x86-windows` ReleaseFast) and native `libmss32.so` both build
   clean. The native test suite runs 646 declared unit tests (7 skipped in the
   default native build on this host; `make check-tests-collected` asserts
@@ -518,7 +516,7 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
   a glibc host plain `zig build test` suffices: build.zig retargets the native
   test executables to musl (same architecture, host CPU) to avoid a
   host-toolchain linker error (gcc `crt1.o` `.sframe` relocations the Zig
-  self-linker rejects). This affects only native test-exe linking, not the
+  self-linker rejects). Only native test-exe linking is affected, not the
   library or any source code.
 
 ## Export-ABI parity (2026-05-31)
@@ -539,10 +537,10 @@ reference `mss32.dll` (decorated stdcall names, via `scripts/check_exports.py`):
 The reference column is the canonical per-version set
 `scripts/check_all_versions.sh` sweeps against. `-Dmss-version=6` and
 `-Dmss-version=6.6` both encode 66, a surface of its own (the 6.5/6.6
-sub-line), and `6.0` encodes 60; none of the three is swept, because no 6.0 or
-6.6 reference DLL is committed. `scripts/check_versions.py` keeps that set in
-step with `scripts/check_all_versions.sh`, and `scripts/check_header.py` still
-checks all three against the export table.
+sub-line), and `6.0` encodes 60; none of the three is swept (no 6.0 or 6.6
+reference DLL is committed). `scripts/check_versions.py` keeps that set in step
+with `scripts/check_all_versions.sh`; `scripts/check_header.py` still checks
+all three against the export table.
 
 Per-version export aliases reproduce arity differences exactly (e.g.
 `AIL_init_sample` `@4→@12→@8`, the v5 5-arg `AIL_3D_sample_distances@20`, the

@@ -1,9 +1,8 @@
 # Export Parity vs Real Miles DLLs
 
-The real `mss32.dll` export table is the ABI ground truth: the import library
-games linked against resolves its decorated names (e.g. `_AIL_init_sample@8`)
-by name, stdcall byte-count `@N` included. A faithful build must export the
-same names with the same decoration.
+The original `mss32.dll` export table defines the ABI. Games' import libraries
+resolve decorated names such as `_AIL_init_sample@8`. Builds must match those
+names exactly, including the stdcall byte count `@N`.
 
 ## Tooling
 
@@ -48,17 +47,13 @@ cdecl.
 
 ## Result: v5 / v6 / v7 / v8 / v9 are byte-for-byte exact (historical runs)
 
-These rows record past sweeps against the mainline DLLs named below, not the
-shipped sweep: `scripts/check_all_versions.sh` diffs the swept builds (`3`,
-`4`, `5`, `6.1`, `6.5`, `7`, `8`, `9`) against its own `REF_ENTRIES` (3.6a,
-4.0g, 5.0b, 6.1d, 6.5h, 7.0k, 8.0e, 9.1d; see Tooling) and reports 0 missing /
-0 decoration mismatch for each. The live verdict is that script's output, not
-this table. The v6 row (a 6.0 mainline binary) and the 5.0m/5.0r row name
-references the shipped sweep does not use, and the v4 row and v4 result below
-were diffed against `4.0h-mss32.dll`, which is 5.0h.
-
-In those runs each major version's export table matched its representative
-mainline DLL exactly (0 missing, 0 decoration mismatch):
+Each historical run below matched its representative mainline DLL (0 missing,
+0 decoration mismatch). For the live verdict, `scripts/check_all_versions.sh`
+checks `3`, `4`, `5`, `6.1`, `6.5`, `7`, `8` and `9` against its
+`REF_ENTRIES` (3.6a, 4.0g, 5.0b, 6.1d, 6.5h, 7.0k, 8.0e, 9.1d, see
+Tooling), reporting 0 missing and 0 decoration mismatch each. The historical
+5.0m/5.0r and mainline 6.0 references are outside that sweep. The historical
+v4 row and result used `4.0h-mss32.dll`, which is 5.0h.
 
 - v5 vs `MSS-5.x/5.0m-mss32.dll` (also 5.0r): 0 / 0
 - v6 vs `MSS-6.0/6.0m-mss32.dll` (also 6.0k): 0 / 0
@@ -112,11 +107,7 @@ release on `AIL_init_sample` and `AIL_sample_buffer_info`.
 > 6.0 mainline binary, not one `scripts/check_all_versions.sh` names, so the
 > shipped sweep cannot reproduce that row.
 
-In those runs `MISSING` and `DECORATION MISMATCH` were both 0 for v5-v9, so
-every function a game *calls* resolved with the correct name and stdcall
-byte-count. The remaining axis was EXTRA exports: symbols we exported that the
-diffed version's DLL lacked. The table is that past run; its "ours" column is
-not the current count (see the note above):
+`EXTRA` counts symbols absent from the reference.
 
 | ver | ours | reference | EXTRA |
 |-----|------|-----------|-------|

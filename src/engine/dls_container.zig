@@ -1,11 +1,9 @@
 //! MSS bundled-resource container helpers.
 //!
-//! MSS ships music as XMIDI sequences (IFF: `FORM XDIR` + `CAT  XMID`), optionally
-//! bundled with a DLS instrument bank (RIFF: `RIFF .... DLS `); the merged image
-//! is the XMI image directly followed by the DLS image. These helpers locate and
-//! measure each sub-image by signature so `AIL_find_DLS` / `AIL_extract_DLS` /
-//! `AIL_merge_DLS_with_XMI` split and join them like MSS: pure container work,
-//! no codec.
+//! MSS bundles XMIDI (IFF: `FORM XDIR` + `CAT  XMID`) by appending an optional
+//! DLS instrument bank (RIFF: `RIFF .... DLS `). Signature-based bounds let
+//! `AIL_find_DLS`, `AIL_extract_DLS` and `AIL_merge_DLS_with_XMI` split or
+//! join the images like MSS, without decoding.
 
 const std = @import("std");
 const limits = @import("../utils/limits.zig");
