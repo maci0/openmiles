@@ -41,12 +41,17 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
-## [0.10.27] - 2026-12-09
+## [0.11.0] - 2026-12-09
 
 ### Changed
 
 - Docs and code comments condensed repo-wide; no code changed. `AGENTS.md`
   holds the writing rules.
+
+### Dependencies
+
+- ruff 0.17.6, actions/attest-build-provenance 4.2.2,
+  softprops/action-gh-release 3.0.5.
 
 ### Fixed
 
@@ -2380,8 +2385,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.10.27...HEAD
-[0.10.27]: https://github.com/maci0/openmiles/compare/v0.10.26...v0.10.27
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/maci0/openmiles/compare/v0.10.26...v0.11.0
 [0.10.26]: https://github.com/maci0/openmiles/compare/v0.10.25...v0.10.26
 [0.10.25]: https://github.com/maci0/openmiles/compare/v0.10.24...v0.10.25
 [0.10.24]: https://github.com/maci0/openmiles/compare/v0.10.23...v0.10.24
