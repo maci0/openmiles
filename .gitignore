@@ -23,6 +23,9 @@ release/
 # Python bytecode from importing the in-place scripts/*.py gates.
 __pycache__/
 *.pyc
+# Ruff cache from `make lint` (self-ignored by ruff; listed so a fresh
+# clone's git status stays clean before the first lint run creates it).
+.ruff_cache/
 # Virtual environments: `.venv/` for scripts/requirements.txt (the one package
 # `make parity` needs); `.venv-tools/` (`make setup-tools`) for the pinned
 # ruff/yamllint `make lint` runs.

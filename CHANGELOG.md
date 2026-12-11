@@ -108,6 +108,13 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- The repeat-close handle registries (`src/utils/handle_registry.zig`) keep
+  fixed process-lifetime storage and no longer grow a list from the
+  caller's allocator, so a leak-checked test allocator no longer reports
+  the registries' growth as that test's leaks and leaves the lists
+  pointing into freed memory for the next test; a filtered
+  `make test FILTER=redbook` crashed on that dangling list while the full
+  suite passed by ordering. Output unchanged.
 - Scrub the `AIL_last_error` and `AIL_file_error` buffers of control and bidi
   characters, so a game-named path cannot forge log lines or render reversed
   in the message a game logs or shows; stage the `AIL_file_write` and
