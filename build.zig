@@ -445,11 +445,13 @@ pub fn build(b: *std.Build) void {
     const sanitize = b.option(bool, "sanitize", "Instrument the C sources with the undefined-behaviour sanitizer (forces Debug)") orelse false;
     const sanitize_c: ?std.zig.SanitizeC = if (sanitize) .full else null;
     const build_optimize: std.lang.Optimize = if (sanitize) .debug else optimize;
-    // -Doptimize is ignored under -Dsanitize; a build asking for both says so
-    // rather than producing an uninstrumented release reported as a sanitizer
-    // run.
+    // -Doptimize and -Dsanitize contradict each other: refuse, as an invalid
+    // -Dmss-version or -Dtest-filter is refused, rather than silently
+    // downgrading a ReleaseFast request to Debug and reporting success.
     if (sanitize and optimize != .debug) {
-        std.debug.print("note: -Dsanitize forces -Doptimize=Debug (requested {s})\n", .{@tagName(optimize)});
+        std.debug.print("error: -Dsanitize forces -Doptimize=Debug (requested {s})\n", .{@tagName(optimize)});
+        std.debug.print("       drop -Doptimize, or drop -Dsanitize to run at {s}\n", .{@tagName(optimize)});
+        std.process.exit(2);
     }
 
     // The native test executables (C harnesses, native_rib_test) pull the

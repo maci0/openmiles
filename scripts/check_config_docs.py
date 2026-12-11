@@ -11,7 +11,7 @@ This reads the constants out of the sources and asserts the documents name
 them. It is the only place in the tree where the two are compared.
 
   src/utils/logger.zig   max_log_bytes, max_log_path_bytes, default_log_name,
-                         the OPENMILES_DEBUG spellings
+                         the OPENMILES_DEBUG spellings, build_default_debug
   src/api/rib.zig        max_temp_path_units, and the TMPDIR cap derived from it
 
   README.md              the Configuration table, and the default log name the
@@ -185,6 +185,36 @@ def main():
         readme,
         [("the longest TMPDIR", f"at most {longest_tmpdir} bytes")],
     )
+    # The Windows row quotes the buffer itself, in UTF-16 units: a widened
+    # MAX_PATH buffer with a stale row misleads whoever stages %TEMP%.
+    problems += document_problems(
+        README,
+        readme,
+        [("the Windows temp-path limit", f"at most {temp_units - 1} UTF-16 units")],
+    )
+    # The stated DEBUG default: "logging on in a Debug build, off otherwise"
+    # is true only while the conjunction keeps both halves. The mode half is
+    # pinned here; the flag half by the unit test beside build_default_debug.
+    if "builtin.mode == .debug" not in logger:
+        rel = LOGGER.relative_to(ROOT)
+        print(f"{rel} STALE     the OPENMILES_DEBUG default: no Debug-mode gate")
+        problems.append(f"{LOGGER.name} build default")
+    problems += document_problems(
+        README,
+        readme,
+        [
+            (
+                "the OPENMILES_DEBUG default",
+                "logging on in a Debug build, off otherwise",
+            )
+        ],
+    )
+    # A refused value is reported, never silently dropped: the docs promise it.
+    problems += document_problems(
+        README,
+        readme,
+        [("the refused-value report", "leaves the default in place")],
+    )
     problems += document_problems(
         README,
         readme,
@@ -215,7 +245,8 @@ def main():
 
     print(
         f"configuration documentation agrees: log cap {cap_mib} MiB, log path "
-        f"{longest_log_path} bytes, TMPDIR {longest_tmpdir} bytes, log {log_name}"
+        f"{longest_log_path} bytes, TMPDIR {longest_tmpdir} bytes, "
+        f"Windows temp {temp_units - 1} units, log {log_name}"
     )
     return 0
 

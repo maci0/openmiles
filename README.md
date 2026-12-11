@@ -597,8 +597,8 @@ existing directory, e.g. `set OPENMILES_LOG_PATH=C:\Games\openmiles.log` in
 The first log line reports whether `OPENMILES_DEBUG` or the build default
 set logging, the append path, and the loaded DLL's `-Dmss-version`. Compare
 that version with the game's `OPENMILES_MSS_VERSION` to spot a mismatch.
-Exporting `OPENMILES_DEBUG` also prints that line to stderr once, even when
-logging is off and there is no log file.
+Exporting `OPENMILES_DEBUG` or `OPENMILES_LOG_PATH` also prints that line to
+stderr once, even when logging is off and there is no log file.
 
 Every record opens with a fixed-width UTC timestamp, so a log can be sorted by
 time and a window cut out of a capped one:

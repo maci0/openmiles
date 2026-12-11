@@ -61,6 +61,16 @@ OpenMiles records notable changes using
   a CR before `;` inside a numeric field was already trimmed.
 - `scripts/check_examples.py` and `scripts/check_header.py`: temp C files are
   written with `newline="\n"`, so text mode does not CRLF them on Windows.
+- `-Dsanitize` with a non-Debug `-Doptimize` is now refused (exit 2) instead
+  of silently downgrading to Debug with a note, matching invalid
+  `-Dmss-version` and `-Dtest-filter` handling.
+- The configuration line's stated build default is the applied default
+  (Debug mode and the build flag), not the flag alone: a ReleaseFast build
+  no longer claims "default on".
+- Exporting `OPENMILES_LOG_PATH` alone prints the effective-configuration
+  line to stderr once, as exporting `OPENMILES_DEBUG` already did.
+- `scripts/check_config_docs.py` also pins the Windows temp-path unit limit
+  and the stated `OPENMILES_DEBUG` default.
 
 ## [0.11.0] - 2026-12-09
 

@@ -52,7 +52,15 @@ var config_echoed = false;
 // has the same issue in a longer buffer, so it is read only under the lock.
 var debug_enabled = false;
 var debug_from_env = false;
+// The environment asked for a log path (valid or rejected with a report), so
+// the resolved configuration is owed on stderr even with OPENMILES_DEBUG unset.
+var log_path_from_env = false;
 var debug_source: []const u8 = "the build default";
+
+/// Whether logging is on before the environment is read. The build flag alone
+/// is not the default: only a Debug build logs without an export, so a
+/// ReleaseFast build naming the flag would claim a default it never applies.
+const build_default_debug: bool = builtin.mode == .debug and build_options.log_by_default;
 var log_path_buf: [max_log_path_bytes]u8 = undefined;
 var log_path_len: usize = default_log_name.len;
 var write_error_reported = false;
@@ -112,15 +120,17 @@ fn setDefaultLogPath() void {
 /// echo is owed yet. Sets every resolved field, so nothing left from a previous
 /// init describes the starting run.
 fn applyBuildDefaults() void {
-    @atomicStore(bool, &debug_enabled, builtin.mode == .debug and build_options.log_by_default, .release);
+    @atomicStore(bool, &debug_enabled, build_default_debug, .release);
     debug_source = "the build default";
     debug_from_env = false;
+    log_path_from_env = false;
     setDefaultLogPath();
 }
 
 /// Install `value` as the log path, or keep the default and say why. Empty
 /// and oversized values are misconfiguration, not a request to write nowhere.
 fn applyLogPath(value: []const u8) void {
+    log_path_from_env = true;
     if (value.len == 0 or value.len >= max_log_path_bytes) {
         std.debug.print(
             "openmiles: ignoring OPENMILES_LOG_PATH ({s}); using {s} in the current directory\n",
@@ -276,6 +286,7 @@ pub fn init() void {
                 .value => if (wide.toUtf8(path_w[0..len], &path_utf8)) |val| {
                     applyLogPath(val);
                 } else |_| {
+                    log_path_from_env = true;
                     std.debug.print(
                         "openmiles: ignoring OPENMILES_LOG_PATH (not valid UTF-8); using {s} in the current directory\n",
                         .{default_log_name},
@@ -314,9 +325,9 @@ pub fn init() void {
     }
     @atomicStore(bool, &initialized, true, .release);
     // Only runs with logging on have a log to record the configuration in. An
-    // operator who exported the variables needs the resolved answer even when
-    // it is "logging off", where no file exists to read it from.
-    if (debug_from_env) echoConfigOnce();
+    // operator who exported either variable needs the resolved answer even
+    // when it is "logging off", where no file exists to read it from.
+    if (debug_from_env or log_path_from_env) echoConfigOnce();
 }
 
 pub fn deinit() void {
@@ -336,6 +347,7 @@ pub fn deinit() void {
     // the next init, it would make a run that exported nothing print a
     // configuration line with no exporter to explain it.
     debug_from_env = false;
+    log_path_from_env = false;
 }
 
 /// The effective configuration in one line: debug log on/off, what decided it,
@@ -358,7 +370,7 @@ fn writeConfigLine(buf: []u8) []const u8 {
         if (debug_enabled) "on" else "off",
         debug_source,
         @tagName(builtin.mode),
-        if (build_options.log_by_default) "on" else "off",
+        if (build_default_debug) "on" else "off",
         build_options.mss_version,
         logPath(),
         max_log_bytes,
@@ -850,9 +862,11 @@ test "the effective configuration names the source, the version and the file" {
 
 test "the configuration a run starts from owes no echo to a run that has ended" {
     const from_env_before = debug_from_env;
+    const log_path_before = log_path_from_env;
     const source_before = debug_source;
     defer {
         debug_from_env = from_env_before;
+        log_path_from_env = log_path_before;
         debug_source = source_before;
     }
 
@@ -868,7 +882,44 @@ test "the configuration a run starts from owes no echo to a run that has ended" 
     applyDebugEnvValue("0");
     applyBuildDefaults();
     try testing.expect(!debug_from_env);
+    try testing.expect(!log_path_from_env);
     try testing.expectEqualStrings("the build default", debug_source);
+}
+
+test "a log path from the environment owes a configuration echo" {
+    const from_env_before = debug_from_env;
+    const log_path_before = log_path_from_env;
+    defer {
+        debug_from_env = from_env_before;
+        log_path_from_env = log_path_before;
+        setDefaultLogPath();
+    }
+    // OPENMILES_LOG_PATH alone: no debug export, but an operator chose where
+    // the log goes, so init must echo the resolved file (an empty or
+    // oversized value counts too: it was exported and refused).
+    applyBuildDefaults();
+    try testing.expect(!log_path_from_env);
+    applyLogPath("traces/echo.log");
+    try testing.expect(log_path_from_env);
+    try testing.expectEqualStrings("traces/echo.log", logPath());
+    applyLogPath("");
+    try testing.expect(log_path_from_env);
+    try testing.expectEqualStrings(default_log_name, logPath());
+}
+
+test "the stated build default is the default init applies" {
+    // The config line names this default. A shipped ReleaseFast build carries
+    // log_by_default true yet defaults off (only Debug logs unasked), so the
+    // line must not claim "default on" for a mode that never applies it.
+    if (builtin.mode == .debug) {
+        try testing.expectEqual(build_options.log_by_default, build_default_debug);
+    } else {
+        try testing.expect(!build_default_debug);
+    }
+    const enabled_before = debug_enabled;
+    defer @atomicStore(bool, &debug_enabled, enabled_before, .release);
+    applyBuildDefaults();
+    try testing.expectEqual(build_default_debug, @atomicLoad(bool, &debug_enabled, .acquire));
 }
 
 test "the configuration line scrubs a log path that carries control characters" {

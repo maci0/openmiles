@@ -245,14 +245,14 @@ use, and a rejected one is reported on stderr with the reason; the Windows temp
 path is the platform call's own result, checked for length and UTF-8
 convertibility at `src/api/rib.zig:187 GetTempPathW`.
 
-- `OPENMILES_DEBUG` (`src/utils/logger.zig:253 GetEnvironmentVariableW`):
+- `OPENMILES_DEBUG` (`src/utils/logger.zig:263 GetEnvironmentVariableW`):
   enables verbose logging, capped at 64 MiB (`src/utils/logger.zig:15 max_log_bytes`).
-  Debug builds enable it by default (`src/utils/logger.zig:115 builtin.mode`),
+  Debug builds enable it by default (`src/utils/logger.zig:63 builtin.mode`),
   so a debug build in a shared directory discloses asset names, file paths, and
   internal state to any local user who can read the file. A value outside the
   documented set is refused, not read as off, so a typo cannot silently
-  suppress the only trace a failure leaves (`src/utils/logger.zig:80 parseDebugFlag`).
-- `OPENMILES_LOG_PATH` (`src/utils/logger.zig:271 GetEnvironmentVariableW`):
+  suppress the only trace a failure leaves (`src/utils/logger.zig:88 parseDebugFlag`).
+- `OPENMILES_LOG_PATH` (`src/utils/logger.zig:281 GetEnvironmentVariableW`):
   chooses the debug log file. Unset, empty, or 1024 bytes or longer keeps
   `openmiles.log` in the current directory; otherwise any path the process can
   write is followed, so the log can live outside a shared game directory.
@@ -276,11 +276,11 @@ convertibility at `src/api/rib.zig:187 GetTempPathW`.
 
 A run that exports `OPENMILES_DEBUG` also gets the effective configuration on
 stderr once, whether the value turned the log on or off
-(`src/utils/logger.zig:405 echoConfigOnce`); `off` has no log to read it from.
+(`src/utils/logger.zig:417 echoConfigOnce`); `off` has no log to read it from.
 The line carries the build mode, the `mss_version` the image was built for, and
 the log path: no secret, since the library takes only paths and a boolean, and
 the path is scrubbed of control characters first
-(`src/utils/logger.zig:356 writeConfigLine`).
+(`src/utils/logger.zig:368 writeConfigLine`).
 
 ## 4. Deployment artifact boundary
 
@@ -515,7 +515,7 @@ Gaps:
 | 256 MiB bounds single-sourced, comptime equality assert | `src/utils/limits.zig:12 max_file_load_bytes`, `src/root.zig:152 max_declared_image_size` | Declared/pointer/converted caps drifting apart as independent literals |
 | Plugin extension allowlist and separator rejection | `src/root.zig:772 isPluginExtension` | Directory traversal in the CWD plugin scan |
 | Direct provider-load path gate: anchored `.asi`/`.m3d`/`.flt`, no `..`/forbidden codepoint/NTFS stream in any component/DOS device/UNC/`.`-or-empty-or-trailing-dot-or-space component, already-loaded dedup | `src/root.zig:847 isSafeProviderLibraryPath`, `src/api/rib.zig:558 isSafeProviderLibraryPath`, `src/root.zig:1117 findLoadedProviderByPath` | A data-built path reaching `RIB_load_provider_library` as an arbitrary extension, a search-order-relative or UNC name, a traversal/codepoint/stream/device name, or a second copy of a held module |
-| Log-record forge neutralization: CR/LF/ESC/C1/bidi controls in names scrubbed, only the call-site terminator survives | `src/utils/logger.zig:430 sanitizeText`, `src/utils/logger.zig:467 neutralizeCodepoint`, `src/utils/logger.zig:619 formatRecord` | A crafted asset/VFS name forging a second log line or driving a terminal escape when the debug log is read |
+| Log-record forge neutralization: CR/LF/ESC/C1/bidi controls in names scrubbed, only the call-site terminator survives | `src/utils/logger.zig:442 sanitizeText`, `src/utils/logger.zig:479 neutralizeCodepoint`, `src/utils/logger.zig:631 formatRecord` | A crafted asset/VFS name forging a second log line or driving a terminal escape when the debug log is read |
 | Step-type range check, header depth limit, `wlimit`-bounded string copies | `src/engine/event.zig:487 copyString` | Crafted event bytecode |
 | Vendored-header provenance gate (40-hex commit, approved host and repository, digest, SBOM in lint) | `scripts/check_vendored.py:63 COMMIT_RE`, `scripts/check_vendored.py:92 SOURCE_HOSTS`, `scripts/check_vendored.py:93 SOURCE_REPOS` | Swapped header shipping silently. Digest proves bytes, not origin; commit+host+repo bind reviewed upstream. Rewriting digests to match is a reviewed-diff gate, not prevented by code alone. |
 | Capture ring bounded, pre-allocated, no allocation on audio thread | `src/engine/input.zig:21 max_buffer_bytes`, `src/engine/input.zig:106 captureCallback` | Unbounded mic retention, callback allocator stall. Does not mitigate consent/privacy. |
@@ -683,7 +683,7 @@ bound individual registries, not the process.
 7. `TMPDIR` chooses the directory the ASI image is written to
    (`src/api/rib.zig:220 TMPDIR`).
 8. Debug logging of paths and asset names. A freshly created log is owner-only
-   (`0600` on POSIX; `src/utils/logger.zig:148 log_file_permissions`), so a
+   (`0600` on POSIX; `src/utils/logger.zig:158 log_file_permissions`), so a
    second local user cannot read it; a pre-existing log file keeps its
    permissions.
 9. The `AIL_mem_*` in-memory stream family (`src/api/v8.zig:489 AIL_mem_close`)
