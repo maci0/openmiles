@@ -1910,7 +1910,10 @@ pub const Sample = struct {
         // FileNotFound for a file that exists.
         const file = fs_compat.openFile(io, path, .{}) catch |err| switch (err) {
             error.FileNotFound => return error.FileNotFound,
-            else => return error.FileOpenFailed,
+            else => {
+                log("Sample.loadFromFile: cannot open '{s}' ({any})\n", .{ path, err });
+                return error.FileOpenFailed;
+            },
         };
         defer file.close(io);
         const file_len = file.length(io) catch |err| {

@@ -342,6 +342,8 @@ pub fn AIL_extract_DLS(src: ?*const anyopaque, src_len: u32, xmi_out: ?*?*anyopa
             if (cmemdup(img)) |c| {
                 pp.* = c;
                 delivered = true;
+            } else {
+                log("AIL_extract_DLS: cannot allocate {d} bytes for the DLS copy; it is not delivered\n", .{img.len});
             }
         }
         if (delivered) {
@@ -355,6 +357,8 @@ pub fn AIL_extract_DLS(src: ?*const anyopaque, src_len: u32, xmi_out: ?*?*anyopa
             if (cmemdup(img)) |c| {
                 pp.* = c;
                 delivered = true;
+            } else {
+                log("AIL_extract_DLS: cannot allocate {d} bytes for the XMI copy; it is not delivered\n", .{img.len});
             }
         }
         if (delivered) {
@@ -434,7 +438,10 @@ pub fn AIL_list_DLS(dls: ?*const anyopaque, lst: ?*?*anyopaque, lst_size: ?*u32,
     };
     defer openmiles.global_allocator.free(text);
     // Allocated only for a given out-pointer; otherwise nobody could free it.
-    if (lst) |pp| pp.* = cmemdup(text[0 .. text.len + 1]) orelse return 0; // include NUL
+    if (lst) |pp| pp.* = cmemdup(text[0 .. text.len + 1]) orelse {
+        openmiles.setLastError("AIL_list_DLS: cannot allocate the listing");
+        return 0;
+    }; // include NUL
     if (lst_size) |p| p.* = @intCast(text.len);
     return 1;
 }

@@ -1175,6 +1175,7 @@ pub fn AIL_decompress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, out
         // info->samples, so its allocation failure fails the call.
         resized = openmiles.global_allocator.alloc(u8, target_bytes) catch {
             log("AIL_decompress_ADPCM: cannot zero-extend to {d} bytes (short by {d})\n", .{ target_bytes, target_bytes - kept });
+            openmiles.setLastError("AIL_decompress_ADPCM: cannot allocate the zero-extended output");
             return 0;
         };
         @memcpy(resized.?[0..kept], decoded[0..kept]);

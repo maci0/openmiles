@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const limits = @import("../utils/limits.zig");
+const log = @import("../utils/logger.zig").log;
 
 // XMIDI → Standard MIDI (SMF) converter. XMIDI is IFF-based: FORM/XDIR →
 // CAT /XMID → repeated FORM/XMID blocks, each with an EVNT chunk of MIDI-like
@@ -348,7 +349,7 @@ fn evntDataToSmf(allocator: std.mem.Allocator, evnt: []const u8) ![]u8 {
     // Pre-allocate ~4-8 bytes per event (VLQ delta + data) plus header/footer.
     // A size hint: a failed reserve is not an error, the appends grow the list.
     track.ensureTotalCapacity(allocator, events.items.len *| 6 +| 11) catch |err| {
-        std.debug.print("xmidi: reserving {d} track bytes failed ({any}); the track grows on demand\n", .{ events.items.len *| 6 +| 11, err });
+        log("xmidi: reserving {d} track bytes failed ({any}); the track grows on demand\n", .{ events.items.len *| 6 +| 11, err });
     };
 
     // XMIDI uses 120 ticks/second.  With PPQ=120, tempo must be 60 BPM = 1 000 000 µs/beat
