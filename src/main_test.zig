@@ -12705,6 +12705,30 @@ test "perf: enumerating instances is linear, not quadratic" {
     const walk4_bound: usize = N + (2 * many_terms - 1) * N + 2 * walk4_attempt_bound;
     try testing.expect(ev.enumerate_for_test_visits >= many_terms * walk4_label_bytes);
     try testing.expect(ev.enumerate_for_test_visits <= walk4_bound);
+
+    // Multi-term query: labelMatch tokenizes each entry's labels once
+    // per query term (inner tokenize loop), so the tokenize charge must
+    // grow with the term count, not only the query bytes. Eight
+    // no-match terms against every entry: each term that fails to match
+    // an entry still tokenized its labels. The lower bound carries the
+    // per-term label bytes plus one glob attempt per term per entry
+    // (patterns hold no '*', so each attempt exits on its first
+    // mismatch: at most a few steps each, covered by the query-bytes
+    // slack); charging the labels once per entry, as before, stays far
+    // below it.
+    const multi_query: [*:0]const u8 = "za zb zc zd ze zf zg zh";
+    ev.enumerate_for_test_visits = 0;
+    var nx5: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
+    var seen5: usize = 0;
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx5, 0, multi_query, 0, @ptrCast(&info)) == 1) {
+        seen5 += 1;
+        if (seen5 > N + 1) return error.TooMany;
+    }
+    try testing.expectEqual(@as(usize, 0), seen5);
+    var term_labels_bytes: usize = 0;
+    for (ev.g_instances.items) |inst| term_labels_bytes += inst.labels.len;
+    try testing.expect(ev.enumerate_for_test_visits >= 8 * term_labels_bytes + 8 * N);
+    try testing.expect(ev.enumerate_for_test_visits <= 8 * walk3_label_bytes + walk3_bound);
 }
 
 fn milesLiveInstanceCount() usize {

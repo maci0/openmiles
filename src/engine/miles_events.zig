@@ -67,8 +67,9 @@ pub const SoundInstance = struct {
 };
 
 // Case-insensitive glob with '*' (any run) and '?' (one character).
-// Each loop step charges `enumerate_for_test_visits`, star retries and
-// '?' continuation skips included: charging only the attempt (see
+// Each loop step charges `enumerate_for_test_visits`, star retries,
+// '?' continuation skips and the trailing-star skip included: charging
+// only the attempt (see
 // `labelMatch`) let a glob body that rescans per retry pass the
 // enumeration perf gate on its short test labels, where the retry cost
 // is invisible whatever its shape on a long label.
@@ -111,7 +112,12 @@ fn globMatch(pat: []const u8, text: []const u8) bool {
             ti = star_ti;
         } else return false;
     }
-    while (pi < pat.len and pat[pi] == '*') pi += 1;
+    while (pi < pat.len and pat[pi] == '*') : (pi += 1) {
+        // The tail skip charges one step per star, like the main loop:
+        // it is the whole match on empty text, so leaving it uncharged
+        // passes a tail-walking shape the perf gate uncounted.
+        enumerate_for_test_visits += 1;
+    }
     return pi == pat.len;
 }
 
@@ -134,6 +140,7 @@ fn labelMatch(labels: []const u8, query: ?[*:0]const u8) bool {
     enumerate_for_test_visits += q.len + labels.len;
     var qit = std.mem.tokenizeAny(u8, q, ", ");
     while (qit.next()) |qterm| {
+        enumerate_for_test_visits += labels.len;
         var lit = std.mem.tokenizeAny(u8, labels, ", ");
         while (lit.next()) |lbl| {
             // One attempt (the glob itself charges its steps below) plus
@@ -167,19 +174,20 @@ var state_mutex: std.Io.Mutex = .init;
 /// reset: one per binary-search probe past the cursor, one per entry the
 /// scan visits, one per `globMatch` attempt `labelMatch` runs for a
 /// visited entry plus one per `globMatch` loop step (star retries and
-/// '?' continuation skips included), plus the query bytes `labelMatch`
-/// spans per visited entry and one labels-tokenize sweep (`labels.len`)
-/// per term x label attempt. Test-only work counter: it lets a test fail
-/// when enumeration rescans entries at or before the walk cursor,
-/// whatever path rescans them, and when the per-entry label work itself
-/// grows (e.g. re-tokenizing the query per entry is charged here, not
-/// hidden inside a visit; a glob body that rescans per retry on a long
-/// label moves the step charge, not only the attempt; a label tokenize
-/// repeated per query term moves it per attempt). `labelMatch` runs on
-/// more than enumeration (stop/pause/resume share it), so the counter
-/// also moves there where nobody reads it. Incremented under
-/// `stateLock`; production code never reads it. `globMatch` itself also
-/// runs outside enumeration (its own unit tests), where the charge is
+/// '?' continuation skips and the trailing-star skip included), plus
+/// the query bytes `labelMatch` spans per visited entry and one
+/// labels-tokenize sweep (`labels.len`) per term x label attempt.
+/// Test-only work counter: it lets a test fail when enumeration
+/// rescans entries at or before the walk cursor, whatever path rescans
+/// them, and when the per-entry label work itself grows (e.g.
+/// re-tokenizing the query per entry is charged here, not hidden inside
+/// a visit; a glob body that rescans per retry on a long label moves
+/// the step charge, not only the attempt; a label tokenize repeated
+/// per query term moves it per attempt). `labelMatch` runs on more
+/// than enumeration (stop/pause/resume share it), so the counter also
+/// moves there where nobody reads it. Incremented under `stateLock`;
+/// production code never reads it. `globMatch` itself also runs
+/// outside enumeration (its own unit tests), where the charge is
 /// unread.
 pub var enumerate_for_test_visits: usize = 0;
 
@@ -989,6 +997,21 @@ test "glob: a retry after '*' restarts on a character boundary" {
     // A continuation byte names no character, so a pattern holding one never
     // matches text holding that character, whatever the wildcards.
     try testing.expect(!globMatch("*?\xA9*", "a\u{00e9}b"));
+}
+
+test "glob: trailing stars charge the perf counter" {
+    // A pattern of only stars over empty text never enters the main loop,
+    // so the tail skip is the whole match: it must charge one step per
+    // star, or a tail-walking shape passes the enumeration perf gate
+    // uncharged. The "*a***" case reaches the tail after matching.
+    var stars: [51:0]u8 = @splat('*');
+    stars[50] = 0;
+    enumerate_for_test_visits = 0;
+    try testing.expect(globMatch(stars[0..50], ""));
+    try testing.expect(enumerate_for_test_visits >= 50);
+    enumerate_for_test_visits = 0;
+    try testing.expect(globMatch("*a***", "a"));
+    try testing.expect(enumerate_for_test_visits >= 5);
 }
 
 test "glob: '?' consumes one character, '*' any run" {
