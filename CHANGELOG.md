@@ -86,6 +86,18 @@ OpenMiles records notable changes using
   from the file-tail license bytes in `deps/miniaudio.h` and checked
   against the project license, instead of being typed into the SBOM
   generator; a header swap dropping the tail grant fails `make lint`.
+- Repeat soundbank close is safe: `registryRelease` no longer
+  dereferences the bank to decide, tests membership by address under
+  the registry lock, and only the last reference unregisters and frees
+  (`src/engine/soundbank.zig`).
+- Broken builds restored and zig env leaks sealed: digital engine and
+  root registry fixes, `Makefile` and `scripts/package_release.sh`
+  environment handling (`Makefile`, `scripts/gate_common.py`,
+  `scripts/package_release.sh`, `src/engine/digital.zig`,
+  `src/root.zig`).
+- Saturate clock and 3D pitch overflow: virtual clock clamps at
+  `maxInt(i64)`, Sample3D pitch saturates instead of storing an
+  infinite ratio (`src/engine/digital.zig`, `src/utils/clock.zig`).
 
 ## [0.11.8] - 2026-12-11
 
