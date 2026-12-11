@@ -132,6 +132,12 @@ pub fn labelMatch(labels: []const u8, query: ?[*:0]const u8) bool {
 // and no public entry point is called while it is held.
 var state_mutex: std.Io.Mutex = .init;
 
+/// Entries visited by `MilesEnumerateSoundInstances` since it was last
+/// reset. Test-only work counter: it lets a test fail when enumeration
+/// rescans entries at or before the walk cursor. Incremented under
+/// `stateLock`; production code never reads it.
+pub var enumerate_for_test_visits: usize = 0;
+
 pub fn stateLock() void {
     state_mutex.lockUncancelable(root.io);
 }

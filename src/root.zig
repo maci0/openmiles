@@ -334,10 +334,11 @@ pub const sample_3d_attr_names = [_][*:0]const u8{
 
 // Debug builds keep the DebugAllocator (double-free/leak diagnostics; the
 // test suite swaps allocators per test). Other modes use the SMP allocator:
-// measured ~2.5x faster on small alloc/free pairs in ReleaseFast (50ms vs
-// 20ms per 1M pairs) and ~30x in ReleaseSafe, where the debug allocator's
-// safety checks and bucket metadata dominate. Neither instance is ever
-// deinit'd, so the swap loses no leak report.
+// no per-allocation safety checks or bucket metadata, and thread-safe for
+// the multi-threaded timer/driver callbacks. No figure is recorded here: a
+// past ~2.5x (ReleaseFast) / ~30x (ReleaseSafe) alloc/free claim had no
+// harness, base or hardware kept, so it decides nothing. Neither instance
+// is ever deinit'd, so the swap loses no leak report.
 var gpa_instance: std.heap.DebugAllocator(.{}) = .init;
 pub var global_allocator: std.mem.Allocator = if (builtin.mode == .debug)
     gpa_instance.allocator()

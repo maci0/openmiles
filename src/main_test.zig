@@ -10930,10 +10930,11 @@ test "concurrent Miles starts, drains and queries lose no instance" { // A game'
 // number checked is the one a game would see.
 test "perf: enumerating instances is linear, not quadratic" {
     // Each enumerate call must not rescan every instance: a full walk over
-    // N instances should visit each entry about once, so the second
-    // same-size walk cannot cost more than the first by a factor that
-    // grows with N. Assert only the count and order here; timing is
-    // measured by the benchmark that drove this fix.
+    // N instances should visit each entry about once, not once per call.
+    // The visit counter below is the verdict, not a wall clock and not a
+    // benchmark (none is kept in this tree): it counts the entries a walk
+    // examines, so a rescan that returns to the head on every call fails
+    // here even on a loaded machine.
     const ev = openmiles.miles_events;
     api_miles.MilesShutdownEventSystem();
     defer api_miles.MilesShutdownEventSystem();
@@ -10963,6 +10964,9 @@ test "perf: enumerating instances is linear, not quadratic" {
     for (ev.g_instances.items[0 .. ev.g_instances.items.len - 1], ev.g_instances.items[1..]) |a, b| {
         try testing.expect(a.instance_id < b.instance_id);
     }
+    // Full walk: each live entry visited once. A rescan-from-head walk
+    // visits the already-handed-out prefix on every call (quadratic).
+    ev.enumerate_for_test_visits = 0;
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
     var info: api_miles.MILESEVENTSOUNDINFO = undefined;
     var seen: usize = 0;
@@ -10974,6 +10978,22 @@ test "perf: enumerating instances is linear, not quadratic" {
         if (seen > N) return error.TooMany;
     }
     try testing.expectEqual(N - 1, seen);
+    try testing.expectEqual(N - 1, ev.enumerate_for_test_visits);
+
+    // Re-walk with a label matching only the last entry (w299; w0 was
+    // stopped above). Linear walk: the first call scans every entry to
+    // find it, the terminating call scans nothing past the cursor:
+    // N-1 visits. A rescan-from-head walk re-examines every entry on
+    // the terminating call too: 2*(N-1) visits.
+    ev.enumerate_for_test_visits = 0;
+    var nx2: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
+    var seen2: usize = 0;
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx2, 0, cstr2("w299"), 0, @ptrCast(&info)) == 1) {
+        seen2 += 1;
+        if (seen2 > N) return error.TooMany;
+    }
+    try testing.expectEqual(@as(usize, 1), seen2);
+    try testing.expectEqual(N - 1, ev.enumerate_for_test_visits);
 }
 
 fn milesLiveInstanceCount() usize {

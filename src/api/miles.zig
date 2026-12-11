@@ -366,6 +366,7 @@ pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque,
         start = lo;
     }
     for (ev.g_instances.items[start..]) |inst| {
+        ev.enumerate_for_test_visits += 1;
         ev.expireInstanceAt(inst, now);
         if (!ev.matchFilter(inst, labels, filter)) continue;
         found = inst;
