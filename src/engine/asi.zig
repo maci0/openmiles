@@ -1,10 +1,15 @@
 //! ASI plugin stream decoder: decoded plugin output presented as a miniaudio source.
 
 const std = @import("std");
+// Hub import kept for the allocator and RIB_INTERFACE_ENTRY; leaf-only
+// needs (log, fs, ceiling, result text) come from their utils owners so
+// this file does not reach them through the hub (root.zig pattern).
 const root = @import("../root.zig");
-const ma = root.ma;
-const log = root.log;
-const fs_compat = root.fs_compat;
+const ma = @import("ma_c");
+const log = @import("../utils/logger.zig").log;
+const fs_compat = @import("../utils/fs_compat.zig");
+const limits = @import("../utils/limits.zig");
+const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
 const audio_encoding = @import("audio_encoding.zig");
 
 // Match Miles' MP3 decoder: 16-bit PCM at the source's channels and rate
@@ -40,8 +45,8 @@ const ASI_Stream_Impl = struct {
             log("ASI_Stream_Impl.open: cannot stat '{s}' ({any})\n", .{ filename, err });
             return error.DecoderInitFailed;
         };
-        if (file_len == 0 or file_len > root.max_file_load_bytes) {
-            log("ASI_Stream_Impl.open: '{s}' is {d} bytes, past the {d}-byte image cap; refusing it\n", .{ filename, file_len, root.max_file_load_bytes });
+        if (file_len == 0 or file_len > limits.max_file_load_bytes) {
+            log("ASI_Stream_Impl.open: '{s}' is {d} bytes, past the {d}-byte image cap; refusing it\n", .{ filename, file_len, limits.max_file_load_bytes });
             return error.DecoderInitFailed;
         }
         // Channels and rate 0: the decoder's own, so callers sizing buffers
@@ -53,7 +58,7 @@ const ASI_Stream_Impl = struct {
         if (result != ma.MA_SUCCESS) {
             // Log the file and status: error.DecoderInitFailed does not tell a
             // missing file from a corrupt one or a device/format rejection.
-            log("ASI_Stream_Impl.open: ma_decoder_init_file('{s}') failed with {d} ({s})\n", .{ filename, result, root.maResultDescription(result) });
+            log("ASI_Stream_Impl.open: ma_decoder_init_file('{s}') failed with {d} ({s})\n", .{ filename, result, maResultDescription(result) });
             return error.DecoderInitFailed;
         }
         root.trackLiveHandle(.asi_stream, @intFromPtr(self));
@@ -99,7 +104,7 @@ fn openmiles_ASI_stream_process(stream: *ASI_stream, buffer: *anyopaque, len: i3
     // A read error leaves frames_read at 0, which reads as end of stream; log
     // the status so a corrupt file is not taken for one that ended.
     if (result != ma.MA_SUCCESS and result != ma.MA_AT_END) {
-        log("openmiles.ASI_stream_process: ma_decoder_read_pcm_frames failed with {d} ({s})\n", .{ result, root.maResultDescription(result) });
+        log("openmiles.ASI_stream_process: ma_decoder_read_pcm_frames failed with {d} ({s})\n", .{ result, maResultDescription(result) });
         return 0;
     }
     return @intCast(@min(frames_read *| @as(u64, @intCast(bytes_per_frame)), std.math.maxInt(i32)));
@@ -115,7 +120,7 @@ fn openmiles_ASI_stream_seek(stream: *ASI_stream, pos: i32) callconv(.c) i32 {
     // offset: the stream did not move.
     const result = ma.ma_decoder_seek_to_pcm_frame(&s.decoder, frame);
     if (result != ma.MA_SUCCESS) {
-        log("openmiles.ASI_stream_seek: seek to frame {d} failed with {d} ({s})\n", .{ frame, result, root.maResultDescription(result) });
+        log("openmiles.ASI_stream_seek: seek to frame {d} failed with {d} ({s})\n", .{ frame, result, maResultDescription(result) });
         return 0;
     }
     return @intCast(@min(frame *| @as(u64, @intCast(bytes_per_frame)), std.math.maxInt(i32)));
@@ -200,7 +205,7 @@ test "ASI stream open refuses a file past the image cap" {
     defer f.close(root.io);
     var zeros: [4096]u8 = @splat(0);
     var written: u64 = 0;
-    const target = root.max_file_load_bytes + 1;
+    const target = limits.max_file_load_bytes + 1;
     while (written < target) {
         const want: usize = @intCast(@min(target - written, @as(u64, zeros.len)));
         try f.writePositionalAll(root.io, zeros[0..want], written);

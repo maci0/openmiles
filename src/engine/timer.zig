@@ -1,8 +1,12 @@
 //! Periodic timer callbacks on a background thread (inline under a virtual clock).
 
 const std = @import("std");
+// Hub import kept for the timer registry and allocator; clock and list
+// leaves are taken directly so this file does not reach them via the hub.
 const root = @import("../root.zig");
 const io = root.io;
+const clock_mod = @import("../utils/clock.zig");
+const removeFirst = @import("../utils/list.zig").removeFirst;
 
 /// High-resolution periodic timer callbacks on a dedicated background thread.
 /// Under a virtual clock no thread is spawned; tick() fires the callback from
@@ -102,7 +106,7 @@ pub const Timer = struct {
     fn unlinkFromGlobalList(self: *Timer, free_self: bool) void {
         root.global_timers_mutex.lockUncancelable(io);
         defer root.global_timers_mutex.unlock(io);
-        root.removeFirst(&root.global_timers, self);
+        removeFirst(&root.global_timers, self);
         if (free_self) self.allocator.destroy(self);
     }
     pub fn start(self: *Timer) void {
@@ -133,7 +137,7 @@ pub const Timer = struct {
         // No thread under a virtual clock: nothing advances time, so the run
         // loop would spin. The timer still counts as running; tick() drives it
         // one period at a time.
-        if (root.clock.isVirtual()) return;
+        if (clock_mod.clock.isVirtual()) return;
         self.thread = std.Thread.spawn(.{}, run, .{self}) catch |err| {
             @atomicStore(bool, &self.is_running, false, .release);
             // A dead timer thread means callbacks never fire; games polling
@@ -166,7 +170,7 @@ pub const Timer = struct {
     /// callbacks depend on the step sequence alone. No-op unless a virtual
     /// clock is installed and the timer is running.
     pub fn tick(self: *Timer) void {
-        if (!root.clock.isVirtual()) return;
+        if (!clock_mod.clock.isVirtual()) return;
         if (!@atomicLoad(bool, &self.is_running, .acquire)) return;
         // Mark this as the run loop's thread so a callback releasing the handle
         // takes deinit's self-deinit branch (unlink, no destroy) instead of
@@ -177,7 +181,7 @@ pub const Timer = struct {
             if (self.retiring.load(.acquire)) self.allocator.destroy(self);
         }
         self.callback(self.getUserData());
-        root.clock.advance(@as(i64, self.getPeriodUs()) * std.time.ns_per_us);
+        clock_mod.clock.advance(@as(i64, self.getPeriodUs()) * std.time.ns_per_us);
     }
 
     pub fn getUserData(self: *Timer) u32 {
@@ -204,7 +208,7 @@ pub const Timer = struct {
             // still unwinding through this struct.
             if (self.retiring.load(.acquire)) self.allocator.destroy(self);
         }
-        var next_ns: i128 = root.nowNs();
+        var next_ns: i128 = clock_mod.nowNs();
         while (@atomicLoad(bool, &self.is_running, .acquire)) {
             self.callback(self.getUserData());
             const period_ns: i128 = @as(i128, self.getPeriodUs()) * std.time.ns_per_us;
@@ -212,19 +216,19 @@ pub const Timer = struct {
             // A callback overrunning its period leaves next_ns in the past, and
             // later iterations would fire back-to-back. Resync to now so a late
             // callback delays one tick instead of spinning.
-            const after_cb: i128 = root.nowNs();
+            const after_cb: i128 = clock_mod.nowNs();
             if (next_ns < after_cb) next_ns = after_cb;
             // Sleep toward next_ns in bounded slices; bail once stop() clears
             // is_running.
             while (@atomicLoad(bool, &self.is_running, .acquire)) {
                 // A virtual clock installed under a running thread has no wall
                 // time to wait on; exit rather than spin on a stepped deadline.
-                if (root.clock.isVirtual()) return;
-                const now: i128 = root.nowNs();
+                if (clock_mod.clock.isVirtual()) return;
+                const now: i128 = clock_mod.nowNs();
                 const remaining = next_ns - now;
                 if (remaining <= 0) break;
                 const slice = @min(remaining, max_slice_ns);
-                root.sleep(std.Io.Duration.fromNanoseconds(@intCast(slice)));
+                clock_mod.sleep(std.Io.Duration.fromNanoseconds(@intCast(slice)));
             }
         }
     }

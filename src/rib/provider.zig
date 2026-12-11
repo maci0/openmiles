@@ -435,7 +435,7 @@ pub const Provider = struct {
             // loaded copy and unloads it on close, so nothing leaks past
             // the ceiling. The key stays unset, so releaseImage/deinit
             // treat this copy as never published.
-            root.log("Provider.publishImage: {d} plugin images are already open (the ceiling); this copy stays untracked and a repeat open reloads it\n", .{g_image_providers.items.len});
+            log("Provider.publishImage: {d} plugin images are already open (the ceiling); this copy stays untracked and a repeat open reloads it\n", .{g_image_providers.items.len});
             return self;
         }
         self.image_key = key;

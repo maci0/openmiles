@@ -1,9 +1,13 @@
 //! Low-pass filter node attached to digital samples and drivers.
 
 const std = @import("std");
+// Hub import kept for Provider/DigitalDriver/Sample types; leaf-only needs
+// (ma, log, result text, list removal) come from their owners directly.
 const root = @import("../root.zig");
-const ma = root.ma;
-const log = root.log;
+const ma = @import("ma_c");
+const log = @import("../utils/logger.zig").log;
+const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
+const removeFirst = @import("../utils/list.zig").removeFirst;
 
 /// Fallback ceiling for the low-pass cutoff when the engine rate is unusable.
 const DEFAULT_CUTOFF_HZ: f64 = 22050.0;
@@ -76,7 +80,7 @@ pub const Filter = struct {
             &self.lpf_node,
         );
         if (result != ma.MA_SUCCESS) {
-            log("Filter.initLpfNode failed: {d} ({s})\n", .{ result, root.maResultDescription(result) });
+            log("Filter.initLpfNode failed: {d} ({s})\n", .{ result, maResultDescription(result) });
             return error.FilterInitFailed;
         }
         // Connect filter output to the engine endpoint
@@ -87,7 +91,7 @@ pub const Filter = struct {
             0,
         );
         if (attach_result != ma.MA_SUCCESS) {
-            log("Filter: failed to attach to endpoint: {d} ({s})\n", .{ attach_result, root.maResultDescription(attach_result) });
+            log("Filter: failed to attach to endpoint: {d} ({s})\n", .{ attach_result, maResultDescription(attach_result) });
             ma.ma_lpf_node_uninit(&self.lpf_node, null);
             return error.FilterAttachFailed;
         }
@@ -106,7 +110,7 @@ pub const Filter = struct {
         if (!self.driver_is_dead) {
             self.driver.registry_mutex.lockUncancelable(root.io);
             defer self.driver.registry_mutex.unlock(root.io);
-            root.removeFirst(&self.driver.filters, self);
+            removeFirst(&self.driver.filters, self);
         }
         // Clear attached samples' back-references; re-route to the engine
         // endpoint only if the driver is alive.
@@ -157,7 +161,7 @@ pub const Filter = struct {
             0,
         );
         if (result != ma.MA_SUCCESS) {
-            log("Filter.attachSample failed: {d} ({s})\n", .{ result, root.maResultDescription(result) });
+            log("Filter.attachSample failed: {d} ({s})\n", .{ result, maResultDescription(result) });
             return;
         }
         // Track the sample BEFORE setting the back-reference: if the append
@@ -195,12 +199,12 @@ pub const Filter = struct {
                 // free the node under a live sound (Sample removeReverb keeps
                 // its node on the same failure) and a later deinit would
                 // re-route it again.
-                log("Filter.detachSample: reattaching the sample to the endpoint failed ({d}: {s}); it stays attached to this filter\n", .{ attach, root.maResultDescription(attach) });
+                log("Filter.detachSample: reattaching the sample to the endpoint failed ({d}: {s}); it stays attached to this filter\n", .{ attach, maResultDescription(attach) });
                 return false;
             }
         }
         sample.attached_filter = null;
-        root.removeFirst(&self.attached_samples, sample);
+        removeFirst(&self.attached_samples, sample);
         return true;
     }
 
@@ -277,10 +281,10 @@ pub const Filter = struct {
         for (self.attached_samples.items) |sample| {
             const repoint = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, @ptrCast(&self.lpf_node), 0);
             if (repoint != ma.MA_SUCCESS) {
-                log("Filter.rebuildLpfNode: re-pointing a sample at the rebuilt node failed ({d}: {s}); it is rerouted to the engine endpoint\n", .{ repoint, root.maResultDescription(repoint) });
+                log("Filter.rebuildLpfNode: re-pointing a sample at the rebuilt node failed ({d}: {s}); it is rerouted to the engine endpoint\n", .{ repoint, maResultDescription(repoint) });
                 const reroute = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
                 if (reroute != ma.MA_SUCCESS) {
-                    log("Filter.rebuildLpfNode: rerouting sample {*} to the engine endpoint also failed ({d}: {s}); it stays wired to the rebuilt node\n", .{ sample, reroute, root.maResultDescription(reroute) });
+                    log("Filter.rebuildLpfNode: rerouting sample {*} to the engine endpoint also failed ({d}: {s}); it stays wired to the rebuilt node\n", .{ sample, reroute, maResultDescription(reroute) });
                 }
             }
         }
@@ -306,7 +310,7 @@ pub const Filter = struct {
                         // could not replace it: the filter is dead though
                         // order/cutoff say otherwise. Log it; lpf_initialized
                         // false keeps a later attach out of the gone node.
-                        log("Filter.setAttribute: restoring order {d} also failed ({d}: {s}); the filter node is gone and its samples are rerouted to the engine endpoint\n", .{ previous, restore, root.maResultDescription(restore) });
+                        log("Filter.setAttribute: restoring order {d} also failed ({d}: {s}); the filter node is gone and its samples are rerouted to the engine endpoint\n", .{ previous, restore, maResultDescription(restore) });
                         for (self.attached_samples.items) |sample| {
                             const reroute = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
                             if (reroute != ma.MA_SUCCESS) {
