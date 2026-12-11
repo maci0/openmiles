@@ -194,9 +194,14 @@ pub fn AIL_sample_ms_lookup(s_opt: ?*Sample, milliseconds: i32, actualms: ?*i32)
     const d = s.decoder orelse return 0;
     // f64 from the start, as in msPosition/seekMsPosition: the rate*factor
     // product in f32 overflows to Inf for a large finite factor (1e35 at
-    // 48 kHz), which satU32 reads as maxInt instead of the true product,
-    // and f32 spacing near 2^24 rates drops whole bytes on ordinary
-    // positions. Widening the rounded f32 product to f64 repairs neither.
+    // 48 kHz, past ~7.8e33 in general), which satU32 reads as maxInt instead
+    // of the true product, and f32 spacing near 2^24 rates (16777217 Hz
+    // rounds in f32) drops whole bytes on ordinary positions. The product
+    // reaches ~1e14 bytes on a long position, where f32 spacing is tens of
+    // kilobytes and the offset would no longer match the app's own
+    // AIL_set_sample_position. Widening the rounded f32 product to f64
+    // repairs neither; satU32 would still saturate a long position alike,
+    // but the intermediate must stay the engine's f64 effective rate.
     const native = @as(f64, @floatFromInt(d.outputSampleRate));
     const base: f64 = if (s.target_rate) |tr| @as(f64, tr) else native;
     const effective = base * @as(f64, s.v7_rate_factor);

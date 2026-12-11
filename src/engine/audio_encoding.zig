@@ -114,7 +114,12 @@ pub fn buildWavFromPcm(allocator: std.mem.Allocator, pcm_data: []const u8, chann
     if (channels == 0 or bits == 0 or bits % 8 != 0) return error.InvalidParam;
     const bytes_per_sample: u32 = @as(u32, bits) / 8;
     if (@as(u32, channels) *| bytes_per_sample > std.math.maxInt(u16)) return error.InvalidParam;
-    const byte_rate: u32 = sample_rate *| @as(u32, channels) *| bytes_per_sample;
+    // byte_rate must also fit its u32 field exactly: 2e9 Hz stereo 16-bit is
+    // 8e9 B/s, and saturating the field to u32max would write a header whose
+    // byte_rate disagrees with rate*channels*bytes_per_sample.
+    const byte_rate_wide: u64 = @as(u64, sample_rate) * @as(u64, channels) * @as(u64, bytes_per_sample);
+    if (byte_rate_wide > std.math.maxInt(u32)) return error.InvalidParam;
+    const byte_rate: u32 = @intCast(byte_rate_wide);
     const block_align: u16 = @intCast(@as(u32, channels) * bytes_per_sample);
     const data_len: u32 = @intCast(pcm_data.len);
     const riff_size: u32 = 36 + data_len;

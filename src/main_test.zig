@@ -996,6 +996,13 @@ test "buildWavFromPcm rejects parameters no PCM header can represent exactly" {
     try testing.expectError(error.InvalidParam, openmiles.buildWavFromPcm(allocator, &pcm, 0, 22050, 16));
     // 32768 channels * 2 bytes = 65536, one past the u16 block_align.
     try testing.expectError(error.InvalidParam, openmiles.buildWavFromPcm(allocator, &pcm, 32768, 22050, 16));
+    // 2e9 Hz stereo 16-bit: byte_rate 8e9 B/s is past the u32 field;
+    // saturating it wrote a header disagreeing with rate*channels*2.
+    try testing.expectError(error.InvalidParam, openmiles.buildWavFromPcm(allocator, &pcm, 2, 2_000_000_000, 16));
+    // The largest representable byte_rate still builds (u32max exactly).
+    const max_rate_wav = try openmiles.buildWavFromPcm(allocator, &pcm, 1, std.math.maxInt(u32), 8);
+    defer allocator.free(max_rate_wav);
+    try testing.expectEqual(std.math.maxInt(u32), std.mem.readInt(u32, max_rate_wav[28..32], .little));
     // The largest representable frame still builds: 32767 * 2 = 65534.
     const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 32767, 22050, 16);
     defer allocator.free(wav);
@@ -5879,6 +5886,18 @@ test "AIL_sample_ms_lookup keeps full precision past f32 effective rate" {
     api_v8.AIL_set_sample_playback_rate_factor(s2, 1e35);
     try testing.expectEqual(@as(u32, 0), api_v9.AIL_sample_ms_lookup(s2, 0, null));
     try testing.expectEqual(@as(u32, std.math.maxInt(u32)), api_v9.AIL_sample_ms_lookup(s2, 1000, null));
+}
+
+test "AIL_sample_ms_lookup keeps the effective rate in f64" {
+    // 8000 * 1.1f32 is 8800.00019... in f64 but rounds to 8800.0 in f32;
+    // at 60,000,000 ms the f32 effective rate put the byte position 22
+    // bytes short of the engine's own ms-position conversion.
+    const s = try loadedSample(testing.allocator, 4, 1, 8000);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+    api_v8.AIL_set_sample_playback_rate_factor(s, 1.1);
+    try testing.expectEqual(@as(u32, 1_056_000_022), api_v9.AIL_sample_ms_lookup(s, 60_000_000, null));
 }
 
 test "ms_position uses the effective playback rate (rate*factor) round-trip" {
