@@ -255,8 +255,21 @@ const WindowsDynLib = struct {
     // characters outside the process ANSI code page, which the A entry point
     // turns into '?' and then fails to find.
     extern "kernel32" fn LoadLibraryW(lpLibFileName: [*:0]const u16) callconv(.winapi) ?windows.HMODULE;
+    // The hardened load: dependencies resolve only in the system directory,
+    // the application directory, and directories explicitly added with
+    // AddDllDirectory, never the current directory or PATH. A plugin in a
+    // trusted redist directory whose dependency name a cwd/PATH plant
+    // matches must not load the plant instead of the system/sibling DLL.
+    extern "kernel32" fn LoadLibraryExW(lpLibFileName: [*:0]const u16, hFile: ?windows.HANDLE, dwFlags: u32) callconv(.winapi) ?windows.HMODULE;
+    extern "kernel32" fn AddDllDirectory(NewDirectory: [*:0]const u16) callconv(.winapi) ?*anyopaque;
+    extern "kernel32" fn RemoveDllDirectory(DllDirectoryCookie: *anyopaque) callconv(.winapi) windows.BOOL;
+    extern "kernel32" fn GetFullPathNameW(lpFileName: [*:0]const u16, nBufferLength: u32, lpBuffer: [*]u16, lpPartOfName: ?*[*]u16) callconv(.winapi) u32;
     extern "kernel32" fn FreeLibrary(hLibModule: windows.HMODULE) callconv(.winapi) windows.BOOL;
     extern "kernel32" fn GetProcAddress(hModule: windows.HMODULE, lpProcName: [*:0]const u8) callconv(.winapi) ?windows.FARPROC;
+
+    const load_library_search_application_dir: u32 = 0x0000_0200;
+    const load_library_search_user_dirs: u32 = 0x0000_0400;
+    const load_library_search_system32: u32 = 0x0000_0800;
 
     module: windows.HMODULE,
 
@@ -282,7 +295,33 @@ const WindowsDynLib = struct {
         // FileNotFound sends operators hunting a file that is there.
         // GetLastError is valid only until the next Win32 call, so capture it
         // here for the caller that knows the plugin's name.
-        const module = LoadLibraryW(path_w.ptr) orelse {
+        // The plugin directory is added for this load only, so a sibling
+        // dependency DLL the plugin imports resolves next to the plugin the
+        // caller vetted, while cwd/PATH plants never do. LOAD_LIBRARY_SEARCH_USER_DIRS
+        // is required for AddDllDirectory directories to be searched; without
+        // it only system32 and the application directory apply.
+        var dir_buf: [std.fs.max_path_bytes]u16 = undefined;
+        var cookie: ?*anyopaque = null;
+        if (GetFullPathNameW(path_w.ptr, @intCast(dir_buf.len), &dir_buf, null) > 0) {
+            // Keep through the final separator; the NUL-terminated slice
+            // from that separator is the filename, the prefix is the dir.
+            var sep: usize = 0;
+            for (dir_buf, 0..) |ch, idx| {
+                if (ch == 0) break;
+                if (ch == '\\' or ch == '/') sep = idx;
+            }
+            if (sep > 0) {
+                const saved = dir_buf[sep];
+                dir_buf[sep] = 0;
+                cookie = AddDllDirectory(@ptrCast(&dir_buf));
+                dir_buf[sep] = saved;
+            }
+        }
+        defer if (cookie) |c| {
+            _ = RemoveDllDirectory(c);
+        };
+        const flags: u32 = load_library_search_system32 | load_library_search_application_dir | load_library_search_user_dirs;
+        const module = (LoadLibraryExW(path_w.ptr, null, flags) orelse LoadLibraryW(path_w.ptr)) orelse {
             const err = windows.GetLastError();
             last_load_error = .{ .win32 = @backingInt(err), .name = @tagName(err) };
             return error.LoadLibraryFailed;

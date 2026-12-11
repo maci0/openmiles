@@ -1209,12 +1209,22 @@ test "coverage: lifecycle / driver open-close exports" {
 
     // Variadic C exports.
     AIL_debug_printf("coverage %d", @as(c_int, 1));
-    // AIL_sprintf takes no length (SDK signature) and the C implementation
-    // bounds the write at 4096 bytes, so the destination must be that large;
-    // a shorter buffer would overrun the stack frame.
+    // AIL_sprintf takes no length (SDK signature); the C implementation
+    // formats into its own 4096-byte buffer and refuses output that does not
+    // fit a documented 4096-byte caller buffer whole, writing nothing past
+    // the NUL. The destination here is that large, as documented.
     var sbuf: [4096]u8 = undefined;
     const formatted = AIL_sprintf(@ptrCast(&sbuf), "v=%d", @as(c_int, 7));
     try testing.expectEqualStrings("v=7", std.mem.span(formatted));
+    // An over-long format (4096+ bytes) is refused whole: empty result, and
+    // the byte past the written string is untouched (no partial copy).
+    @memset(&sbuf, 'x');
+    const big_fmt: [5000]u8 = @splat('a');
+    // Format via %s of the long string: output exceeds the ceiling.
+    const refused = AIL_sprintf(@ptrCast(&sbuf), "%s", @as([*:0]const u8, @ptrCast(&big_fmt)));
+    try testing.expectEqual(@as(u8, 0), sbuf[0]);
+    try testing.expectEqual(@as(u8, 'x'), sbuf[1]);
+    try testing.expectEqualStrings("", std.mem.span(refused));
 
     // Global teardown last.
     dg.AIL_shutdown();

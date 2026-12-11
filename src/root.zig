@@ -33,6 +33,10 @@ const builtin = @import("builtin");
 const logger = @import("utils/logger.zig");
 
 pub const log = logger.log;
+/// Scrubbed copy for one stderr report: a direct `std.debug.print` of an
+/// untrusted path or value forges lines and drives terminal escapes exactly
+/// as a log record would, so stderr reports scrub like records do.
+pub const scrubForStderr = logger.scrubErrorCopy;
 /// Handle registry, defined in utils/handle_registry.zig so pure engine
 /// files (input.zig, redbook.zig) can name it without importing this hub;
 /// re-exported here so `openmiles.HandleKind` / `.trackLiveHandle` /

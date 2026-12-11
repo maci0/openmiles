@@ -275,7 +275,11 @@ fn reportTempDir(source: []const u8, reason: []const u8) void {
     }
     temp_dir_reported = .{ .source = source, .reason = reason };
     temp_dir_mutex.unlock(io);
-    std.debug.print("openmiles: ignoring {s} ({s}); the ASI image is written to the current directory instead\n", .{ source, reason });
+    // Scrubbed like a log record: a future caller passing a path or value
+    // must not forge a second stderr line or drive a terminal escape.
+    var src_buf: [256]u8 = undefined;
+    var reason_buf: [256]u8 = undefined;
+    std.debug.print("openmiles: ignoring {s} ({s}); the ASI image is written to the current directory instead\n", .{ openmiles.scrubForStderr(&src_buf, source), openmiles.scrubForStderr(&reason_buf, reason) });
 }
 
 fn appendSeparator(buf: []u8, dir: []const u8) ?[]const u8 {
@@ -969,6 +973,15 @@ test "a rejected TMPDIR returns null instead of a partial path" {
     if (builtin.os.tag == .windows) {
         try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("\\Temp", &buf));
     }
+}
+
+test "a temp-dir stderr report scrubs forged lines and escapes" {
+    var buf: [256]u8 = undefined;
+    const forged = "TMPDIR\n2026-01-01 openmiles: forged \x1b[31m";
+    const scrubbed = openmiles.scrubForStderr(&buf, forged);
+    try testing.expect(std.mem.indexOfScalar(u8, scrubbed, 10) == null);
+    try testing.expect(std.mem.indexOfScalar(u8, scrubbed, 27) == null);
+    try testing.expect(std.mem.indexOf(u8, scrubbed, "forged") != null);
 }
 
 test "a temp directory is used only while the image name still fits the limit" {

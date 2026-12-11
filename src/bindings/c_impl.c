@@ -37,9 +37,15 @@ int openmiles_tsf_channel_note_count(tsf* f, int channel) {
 #include <stdio.h>
 #include <stdarg.h>
 
-// AIL_sprintf takes no buffer length (as in the SDK), so this cap is the only
-// bound: the caller's buffer must hold 4096 bytes, as MSS documents. A smaller
-// buffer overruns, here and in the original.
+// AIL_sprintf takes no buffer length (as in the SDK). Formatting into a
+// fixed 4096-byte stack buffer and copying back at most the caller's documented
+// minimum would silently truncate honest 4096-byte callers; copying the full
+// formatted length overruns a smaller caller buffer. So: refuse any format
+// whose output does not fit the documented 4096-byte caller buffer whole
+// (writing nothing past the NUL), rather than truncate or overrun. A caller
+// with a smaller buffer than documented still overruns on short output, which
+// no length-less ABI can prevent; this removes the game-data-driven overflow
+// (a long %s from an asset name) that the cap was meant to bound.
 #define AIL_SPRINTF_MAX 4096
 
 void AIL_debug_printf(const char* fmt, ...) {
@@ -48,11 +54,16 @@ void AIL_debug_printf(const char* fmt, ...) {
 
 char* AIL_sprintf(char* buf, const char* fmt, ...) {
     if (!buf || !fmt) return buf;
+    char tmp[AIL_SPRINTF_MAX];
     va_list args;
     va_start(args, fmt);
-    int written = vsnprintf(buf, AIL_SPRINTF_MAX, fmt, args);
+    int written = vsnprintf(tmp, sizeof(tmp), fmt, args);
     va_end(args);
-    if (written < 0) buf[0] = '\0';
+    if (written < 0 || written >= (int)sizeof(tmp)) {
+        buf[0] = '\0';
+        return buf;
+    }
+    memcpy(buf, tmp, (size_t)written + 1);
     return buf;
 }
 
