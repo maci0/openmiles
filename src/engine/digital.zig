@@ -970,7 +970,24 @@ pub const DigitalDriver = struct {
         const self: *DigitalDriver = @ptrCast(@alignCast(user orelse return));
         if (frames != null and frame_count > 0) {
             const total: usize = @intCast(frame_count * self.engine_channels);
-            for (frames[0..total]) |*v| v.* = clipToFullScale(v.*);
+            const vals = frames[0..total];
+            // Single scan with early exit: a block already in range (the
+            // common case) is only read, never stored; clipToFullScale would
+            // return every sample verbatim there (-0.0 included), so skipping
+            // its stores leaves the block byte-identical. The scan breaks at
+            // the first sample that needs clipping (out of range or NaN,
+            // which fails `>= -1.0 and <= 1.0` exactly as in clipToFullScale),
+            // then the full clip pass runs unchanged.
+            var needs_clip = false;
+            for (vals) |v| {
+                if (!(v >= -1.0 and v <= 1.0)) {
+                    needs_clip = true;
+                    break;
+                }
+            }
+            if (needs_clip) {
+                for (vals) |*v| v.* = clipToFullScale(v.*);
+            }
         }
         // Atomic: written on the app thread by AIL_register_mix_callback.
         if (@atomicLoad(?*const fn (?*DigitalDriver) callconv(.winapi) void, &self.mix_callback, .acquire)) |cb| cb(self);
@@ -2828,7 +2845,8 @@ pub const Sample3D = struct {
         ma.ma_sound_set_looping(&self.sound, 0);
         _ = ma.ma_sound_set_end_callback(&self.sound, Sample3D.eosCallbackBridge, self);
         if (self.driver.rolloff_factor != 1.0) ma.ma_sound_set_rolloff(&self.sound, self.driver.rolloff_factor);
-        if (self.driver.effectiveDoppler() != 1.0) ma.ma_sound_set_doppler_factor(&self.sound, self.driver.effectiveDoppler());
+        const doppler = self.driver.effectiveDoppler();
+        if (doppler != 1.0) ma.ma_sound_set_doppler_factor(&self.sound, doppler);
         ma.ma_sound_set_position(&self.sound, self.pos_x, self.pos_y, -self.pos_z);
         ma.ma_sound_set_velocity(&self.sound, self.velocity_x, self.velocity_y, -self.velocity_z);
         ma.ma_sound_set_min_distance(&self.sound, self.min_distance);

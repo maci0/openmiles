@@ -53,6 +53,11 @@ pub const MidiDriver = struct {
     pending_closes: std.ArrayListUnmanaged(*tsf.tsf) = .empty,
     master_volume: f32 = 1.0,
     sample_rate: u32 = 44100,
+    // 1000.0 / sample_rate, recomputed only when the rate is adopted (and on
+    // struct init): onRead reads it once per audio buffer, so the division
+    // is frame-constant work per block. 0 when the rate is 0, as the
+    // former msPerFrame() reported.
+    ms_per_frame: f64 = 1000.0 / 44100.0,
     owns_soundfont: bool = true, // false when soundfont is borrowed (AIL_create_wave_synthesizer)
     // DLS reverb state (stored, not applied: TSF has no global reverb bus)
     dls_reverb_room_type: f32 = 0.0,
@@ -359,8 +364,12 @@ pub const MidiDriver = struct {
     /// making later positions INF, NaN, or saturated. Reports 0 then, which
     /// renders the buffer without advancing MIDI time.
     pub fn msPerFrame(self: *const MidiDriver) f64 {
-        if (self.sample_rate == 0) return 0;
-        return 1000.0 / @as(f64, @floatFromInt(self.sample_rate));
+        return self.ms_per_frame;
+    }
+
+    pub fn setSampleRate(self: *MidiDriver, rate: u32) void {
+        self.sample_rate = rate;
+        self.ms_per_frame = if (rate == 0) 0 else 1000.0 / @as(f64, @floatFromInt(rate));
     }
 
     /// Every hydra index the vendored tsf dereferences must name an existing
@@ -665,7 +674,7 @@ pub const MidiDriver = struct {
             // Cached at init (DigitalDriver.engine_sample_rate); the same value
             // miniaudio would recompute through the device.
             const rate = dig.engine_sample_rate;
-            if (rate > 0) self.sample_rate = rate;
+            if (rate > 0) self.setSampleRate(rate);
         }
     }
 
