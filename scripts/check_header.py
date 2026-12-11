@@ -694,7 +694,11 @@ def compile_version(zig, version):
         # check_examples.py.
         tu.write_text(
             f"#define OPENMILES_MSS_VERSION {version}\n"
-            f'#include "{MSS_H}"\n'
+            # as_posix(): on Windows str(MSS_H) spells the path with
+            # backslashes, and a header-name carrying them only resolves
+            # by lexer/OS accident; forward slashes name the same file
+            # on every host compiler.
+            f'#include "{MSS_H.as_posix()}"\n'
             "int main(void) { return 0; }\n",
             encoding="utf-8",
             newline="\n",

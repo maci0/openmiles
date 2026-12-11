@@ -69,7 +69,7 @@ make test-shipped         # the same suite in the shipped ReleaseFast mode
 make test-v4              # the same suite at the pre-5.0 surface (-Dmss-version=4)
 make test-baseline        # the conversion tests at the shipped baseline ISA level
 make check-tests-collected  # every declared test ran in a test binary
-make check-install-set    # plain native install is exactly libmss32.so + include/mss.h
+make check-install-set    # plain native install is exactly the platform library + include/mss.h
 make sanitize             # the same suite with the C undefined-behaviour sanitizer
 make harnesses            # the native plugin harness in tests/
 make check                # everything CI runs, in CI's order
