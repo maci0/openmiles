@@ -33,6 +33,7 @@ comptime {
     _ = @import("utils/limits.zig");
     _ = @import("utils/list.zig");
     _ = @import("utils/logger.zig");
+    _ = @import("utils/mss_math.zig");
     _ = @import("utils/saturate.zig");
     _ = @import("utils/soundinfo.zig");
     _ = @import("utils/speaker.zig");

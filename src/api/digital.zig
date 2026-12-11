@@ -217,7 +217,7 @@ pub fn AIL_set_digital_master_volume(driver_opt: ?*DigitalDriver, master_volume:
     // perceptual ^(10/6) sample-volume curve.
     if (openmiles.mss_version < 65) {
         // Miles 6: master in 0..128; each sample's level is computed with it
-        // (root.v6Scale128), so sample gains follow it.
+        // (mss_math.v6Scale128), so sample gains follow it.
         // Miles 6 master is 0..128 (128 = full); the getter clamps to 127.
         driver.v6_master_volume = std.math.clamp(master_volume, 0, 128);
         driver.setMasterVolume(@as(f32, @floatFromInt(openmiles.v6Scale128(driver.v6_master_volume))) / 128.0);

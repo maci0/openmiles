@@ -11,6 +11,8 @@ const fs_compat = root.fs_compat;
 const io = root.io;
 const testing = std.testing;
 const xmidi = @import("xmidi.zig");
+const mss_math = @import("../utils/mss_math.zig");
+const saturate = @import("../utils/saturate.zig");
 
 extern fn openmiles_tml_get_key(m: *tsf.tml_message) u8;
 extern fn openmiles_tml_get_velocity(m: *tsf.tml_message) u8;
@@ -764,7 +766,7 @@ fn bpmFromUsPerBeat(us_per_beat: anytype) i32 {
     // as the slowest tempo.
     if (us_per_beat <= 0) return min_tempo_bpm;
     const ms_per_beat = @as(f64, @floatFromInt(us_per_beat)) / 1000.0;
-    return @max(min_tempo_bpm, root.satI32(@round(60_000.0 / ms_per_beat)));
+    return @max(min_tempo_bpm, saturate.satI32(@round(60_000.0 / ms_per_beat)));
 }
 
 /// Nested XMIDI FOR loops a sequence may keep open at once.
@@ -793,7 +795,7 @@ fn xmidiShouldJump(count: i32, budget: *u32) bool {
 /// Saturated first, so a count far below minInt(i32) stays in range.
 fn satBeatsFloor(v: f64) i32 {
     if (std.math.isNan(v)) return 0;
-    return @min(root.satI32(@floor(v)), std.math.maxInt(i32) - 1);
+    return @min(saturate.satI32(@floor(v)), std.math.maxInt(i32) - 1);
 }
 
 pub const Sequence = struct {
@@ -837,7 +839,7 @@ pub const Sequence = struct {
     // Atomic, not mutex-guarded: the audio thread fires sequence callbacks
     // holding state_mutex, and a callback calling AIL_set_sequence_user_data
     // would deadlock on it.
-    user_data: [root.user_data_slots]std.atomic.Value(u32) = @splat(.init(0)),
+    user_data: [mss_math.user_data_slots]std.atomic.Value(u32) = @splat(.init(0)),
     // Beat/measure tracking
     ms_per_beat: f64 = 500.0, // current ms/beat (MIDI-time units = file BPM based)
     next_beat_ms: f64 = 500.0,
@@ -912,7 +914,7 @@ pub const Sequence = struct {
     /// the same slot. `u32` because `userDataIndex` already folds the C ABI
     /// index; the clamp guards other callers.
     fn userDataSlotIndex(index: u32) usize {
-        return @intCast(@min(index, @as(u32, @intCast(root.user_data_slots - 1))));
+        return @intCast(@min(index, @as(u32, @intCast(mss_math.user_data_slots - 1))));
     }
 
     /// Send CC 123 (All Notes Off) on all 16 MIDI channels to avoid stuck notes.
@@ -1599,7 +1601,7 @@ pub const Sequence = struct {
     }
 
     pub fn setVolume(self: *Sequence, volume: i32, ms: i32) void {
-        const new_vol = root.mssVolumeToGain(volume);
+        const new_vol = mss_math.mssVolumeToGain(volume);
         self.volume = new_vol;
         if (self.is_initialized) {
             if (ms > 0) {
@@ -1618,7 +1620,7 @@ pub const Sequence = struct {
     }
 
     pub fn getVolume(self: *Sequence) i32 {
-        return root.gainToMssVolume(self.volume);
+        return mss_math.gainToMssVolume(self.volume);
     }
 
     // One MsPosition for every getMsPosition(): defined by Sample
@@ -1630,8 +1632,8 @@ pub const Sequence = struct {
         return .{
             // Saturating: total_ms comes from TML u32 event times and can
             // exceed maxInt(i32); time_ms accumulates unbounded in playback.
-            .current = root.satI32(self.time_ms),
-            .total = root.satI32(self.total_ms),
+            .current = saturate.satI32(self.time_ms),
+            .total = saturate.satI32(self.total_ms),
         };
     }
 

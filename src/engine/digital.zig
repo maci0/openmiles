@@ -7,7 +7,9 @@ const log = root.log;
 const fs_compat = root.fs_compat;
 const io = root.io;
 
-const deg2rad = root.deg2rad;
+const mss_math = @import("../utils/mss_math.zig");
+const saturate = @import("../utils/saturate.zig");
+const deg2rad = mss_math.deg2rad;
 /// Cone angle degrees -> radians, saturated at +-1.0e6 degrees. Any angle far
 /// past 360 is a full cone to miniaudio, so this keeps the audible cone while
 /// bounding the radians passed to ma_sound_set_cone; an unbounded angle (up to
@@ -66,7 +68,7 @@ pub fn fireSampleCallback(slot: *const std.atomic.Value(usize), sample: *anyopaq
     cb(sample);
 }
 
-const satU64 = root.satU64;
+const satU64 = saturate.satU64;
 
 /// Map a non-finite app-supplied float to 0. A NaN axis fails every comparison
 /// and keeps a position or Doppler computation NaN for the sound's life; an
@@ -96,7 +98,7 @@ fn normalize3(v: *[3]f32) void {
     const y: f64 = v[1];
     const z: f64 = v[2];
     const len = @sqrt(x * x + y * y + z * z);
-    if (len > root.mss_epsilon) {
+    if (len > mss_math.mss_epsilon) {
         v[0] = @floatCast(x / len);
         v[1] = @floatCast(y / len);
         v[2] = @floatCast(z / len);
@@ -284,8 +286,8 @@ fn msPosition(self: anytype, rate_factor: f32) Sample.MsPosition {
             if (effective > 0) {
                 // Round, not truncate: frame 7999 at 8000 Hz is 999.875 ms;
                 // 999 seeks back 7 frames early. Matches seekBytePosition.
-                pos.current = root.satI32(@round(@as(f64, @floatFromInt(cursor)) * 1000.0 / effective));
-                pos.total = root.satI32(@round(@as(f64, @floatFromInt(self.cached_length_frames)) * 1000.0 / effective));
+                pos.current = saturate.satI32(@round(@as(f64, @floatFromInt(cursor)) * 1000.0 / effective));
+                pos.total = saturate.satI32(@round(@as(f64, @floatFromInt(self.cached_length_frames)) * 1000.0 / effective));
             }
         }
     }
@@ -770,7 +772,7 @@ pub const DigitalDriver = struct {
     timers: std.ArrayListUnmanaged(*root.Timer),
     samples: std.ArrayListUnmanaged(*Sample),
     // Miles 6 master volume, 0..127 as given; scaled to 0..128
-    // (root.v6Scale128) on use.
+    // (mss_math.v6Scale128) on use.
     v6_master_volume: i32 = 127,
     // v9 system-state stack: master volume saved per push; depth is the level
     // count and pop restores its push's value. Capacity reserved in init,
@@ -1246,7 +1248,7 @@ pub const init_sample_default_rate: i32 = 11025;
 /// The rate getters report for Sample and Sample3D: the app-set rate, else
 /// the decoder's native rate, else the AIL_init_sample seed.
 fn resolvePlaybackRate(target_rate: ?f32, decoder: ?*ma.ma_decoder) i32 {
-    if (target_rate) |tr| return root.satI32(tr);
+    if (target_rate) |tr| return saturate.satI32(tr);
     // outputSampleRate is a u32 file-header value that can exceed i32.
     if (decoder) |d| return std.math.cast(i32, d.outputSampleRate) orelse std.math.maxInt(i32);
     return init_sample_default_rate;
@@ -1313,7 +1315,7 @@ pub const Sample = struct {
     stream_head: i32 = 0,
     // Slot last resolved by AIL_load_sample_buffer or last drained.
     last_loaded_buffer: std.atomic.Value(i32) = .init(0),
-    user_data: [root.user_data_slots]u32 = @splat(0),
+    user_data: [mss_math.user_data_slots]u32 = @splat(0),
     // Memory context for streaming formats loaded from raw pointers (freed on
     // deinit).
     bounded_mem_ctx: ?*BoundedMemCtx = null,
@@ -1505,7 +1507,7 @@ pub const Sample = struct {
         ma.ma_sound_set_position(&self.sound, self.s3d_pos[0], self.s3d_pos[1], -self.s3d_pos[2]);
         ma.ma_sound_set_velocity(&self.sound, self.s3d_vel[0], self.s3d_vel[1], -self.s3d_vel[2]);
         ma.ma_sound_set_direction(&self.sound, self.s3d_face[0], self.s3d_face[1], -self.s3d_face[2]);
-        ma.ma_sound_set_cone(&self.sound, coneRadFromDeg(self.s3d_cone_inner_deg), coneRadFromDeg(self.s3d_cone_outer_deg), root.clampUnit(self.s3d_cone_outer_vol));
+        ma.ma_sound_set_cone(&self.sound, coneRadFromDeg(self.s3d_cone_inner_deg), coneRadFromDeg(self.s3d_cone_outer_deg), mss_math.clampUnit(self.s3d_cone_outer_vol));
         ma.ma_sound_set_spatialization_enabled(&self.sound, if (self.is_3D != 0) ma.MA_TRUE else ma.MA_FALSE);
     }
 
@@ -1774,7 +1776,7 @@ pub const Sample = struct {
         if (self.pcm_format) |fmt| {
             // Without an app-set rate, wrap at the seed rate
             // AIL_sample_playback_rate reports, so the two agree.
-            const rate: u32 = if (self.target_rate) |r| root.satU32(@floatCast(r)) else @intCast(init_sample_default_rate);
+            const rate: u32 = if (self.target_rate) |r| saturate.satU32(@floatCast(r)) else @intCast(init_sample_default_rate);
             const wav = try buildWavFromPcm(self.driver.allocator, raw, fmt.channels, rate, fmt.bits);
             // No errdefer free: loadFromOwnedMemory owns the image on failure too.
             try self.loadFromOwnedMemory(wav);
@@ -1811,7 +1813,7 @@ pub const Sample = struct {
             self.cleanupPlaybackState();
             const fmt = self.pcm_format orelse SamplePcmFormat{ .channels = 2, .bits = 16 };
             // Seed rate as in setAddress.
-            const rate: u32 = if (self.target_rate) |r| root.satU32(@floatCast(r)) else @intCast(init_sample_default_rate);
+            const rate: u32 = if (self.target_rate) |r| saturate.satU32(@floatCast(r)) else @intCast(init_sample_default_rate);
             try self.stream_src.init(fmt.bits, fmt.channels, rate, streamEobBridge, self);
             // Ring sized to n_buffers so every slot AIL_load_sample_buffer
             // accepts is storable.
@@ -2099,13 +2101,13 @@ pub const Sample = struct {
         self.save_vol_f = @as(f32, @floatFromInt(self.original_volume)) / 127.0;
         if (root.mss_version < 65) {
             // Miles 6: (sample * master) >> 7 over 128, in integers (see
-            // root.v6Scale128). The engine volume carries master / 128, so the
+            // mss_math.v6Scale128). The engine volume carries master / 128, so the
             // sample gain is the level over that.
-            const m = root.v6Scale128(self.driver.v6_master_volume);
-            const level = (root.v6Scale128(self.original_volume) * m) >> 7;
+            const m = mss_math.v6Scale128(self.driver.v6_master_volume);
+            const level = (mss_math.v6Scale128(self.original_volume) * m) >> 7;
             self.volume = if (m > 0) @as(f32, @floatFromInt(level)) / @as(f32, @floatFromInt(m)) else 0.0;
         } else {
-            self.volume = root.mssVolumeToGain(volume);
+            self.volume = mss_math.mssVolumeToGain(volume);
         }
         log("Sample.setVolume: s={*}, i32={d}, gain={d}\n", .{ self, volume, self.volume });
         if (self.is_initialized) ma.ma_sound_set_volume(&self.sound, self.volume);
@@ -2138,10 +2140,10 @@ pub const Sample = struct {
     pub fn setVolumePanF(self: *Sample, volume: f32, pan: f32) void {
         // NaN -> silence, centre; clamp() would map NaN to the upper bound
         // (@min/@max skip NaN), i.e. full volume.
-        const v = root.clampUnitOr(volume, 0.0);
-        const p = root.clampUnitOr(pan, 0.5);
-        self.original_volume = root.unitToMidi127(v);
-        self.original_pan = root.unitToMidi127(p);
+        const v = mss_math.clampUnitOr(volume, 0.0);
+        const p = mss_math.clampUnitOr(pan, 0.5);
+        self.original_volume = saturate.unitToMidi127(v);
+        self.original_pan = saturate.unitToMidi127(p);
         // SDK AIL_API_set_sample_volume_pan stores save_volume =
         // pow(volume,10/6) and save_pan = pan verbatim (no clamp); the getter
         // returns pow(save_volume,6/10) == volume (volume>=0) and save_pan.
@@ -2200,7 +2202,7 @@ pub const Sample = struct {
     pub fn setVolumeLevels(self: *Sample, left: f32, right: f32) void {
         var save_pan: f32 = 0.5;
         var save_volume: f32 = 0;
-        if (left > root.mss_epsilon) {
+        if (left > mss_math.mss_epsilon) {
             // A negative level's ratio is negative, and pow(negative, 10/3)
             // is NaN, which would leave save_volume 0 while the engine plays
             // the peak (left). Clamp a finite negative ratio at 0 (pan to
@@ -2216,39 +2218,39 @@ pub const Sample = struct {
                 save_volume = right;
             } else if (!std.math.isNan(ratio)) {
                 save_pan = ratio / (ratio + 1);
-                save_volume = if (save_pan < root.mss_epsilon) left else right * std.math.pow(f32, save_pan, -0.3);
+                save_volume = if (save_pan < mss_math.mss_epsilon) left else right * std.math.pow(f32, save_pan, -0.3);
             }
             // NaN ratio (non-finite input levels): keep the neutral defaults.
-        } else if (right > root.mss_epsilon) {
+        } else if (right > mss_math.mss_epsilon) {
             save_pan = 1.0;
             save_volume = right;
         }
         const center_level: f32 = if (std.math.isFinite(save_volume)) save_volume else blk: {
             const p = @max(left, right);
-            break :blk root.clampUnitOr(p, 0.0);
+            break :blk mss_math.clampUnitOr(p, 0.0);
         };
         self.v51_levels = .{ left, right, left, right, center_level, center_level };
         self.v51_fb_pan = 0.5;
         // NaN -> silence, centre, as in setVolumePanF.
         const peak = @max(left, right);
-        const vol = root.clampUnitOr(peak, 0.0);
-        self.setVolume(root.unitToMidi127(vol)); // rounded: 0.5 -> 64, not truncated 63
+        const vol = mss_math.clampUnitOr(peak, 0.0);
+        self.setVolume(saturate.unitToMidi127(vol)); // rounded: 0.5 -> 64, not truncated 63
         const sum = left + right;
-        if (sum > root.mss_epsilon) {
+        if (sum > mss_math.mss_epsilon) {
             // Two infinite levels give a NaN ratio, which clamp() would make
             // hard right; use centre, as setVolumePanF.
             const balance = right / sum;
-            self.setPan(root.unitToMidi127(root.clampUnitOr(balance, 0.5)));
+            self.setPan(saturate.unitToMidi127(mss_math.clampUnitOr(balance, 0.5)));
         }
         // setVolume/setPan clobbered save_*; restore the exact reconstruction.
         // A non-finite save_volume (Inf level) falls back to the clamped peak
         // the engine plays, as setVolumePanF.
-        self.save_pan_f = root.clampUnitOr(save_pan, 0.5);
+        self.save_pan_f = mss_math.clampUnitOr(save_pan, 0.5);
         self.save_vol_f = if (std.math.isFinite(save_volume)) std.math.pow(f32, @max(save_volume, 0.0), 6.0 / 10.0) else vol;
         // 0..127 getters read original_*, float getters save_*; keep them in
         // step, as the 5.1 twin does. save_* are unit-clamped, so no NaN.
-        self.original_pan = root.unitToMidi127(self.save_pan_f);
-        self.original_volume = root.unitToMidi127(root.clampUnitOr(self.save_vol_f, 0.0));
+        self.original_pan = saturate.unitToMidi127(self.save_pan_f);
+        self.original_volume = saturate.unitToMidi127(mss_math.clampUnitOr(self.save_vol_f, 0.0));
     }
 
     /// The 6.5/6.6 dry/wet reverb pair (AIL_set_sample_reverb_levels and its
@@ -2258,7 +2260,7 @@ pub const Sample = struct {
     pub fn setReverbLevels(self: *Sample, dry_level: f32, wet_level: f32) void {
         self.reverb_dry_level = dry_level;
         // NaN wet drives 0, not clamp()'s upper bound (full wet).
-        self.setReverb(self.reverb_room_type, root.clampUnitOr(wet_level, 0.0), if (self.reverb_reflect_time > 0) self.reverb_reflect_time else default_reverb_reflect_time);
+        self.setReverb(self.reverb_room_type, mss_math.clampUnitOr(wet_level, 0.0), if (self.reverb_reflect_time > 0) self.reverb_reflect_time else default_reverb_reflect_time);
         self.reverb_level = wet_level; // verbatim for the getter (engine used the clamped value)
     }
 
@@ -2293,8 +2295,8 @@ pub const Sample = struct {
         // (removeReverb keeps the voice playing across the rewire).
         // The stored level is unclamped for the getter; the node gets it
         // clamped to 0..1 so wet never exceeds dry. NaN wet -> 0, not 1.
-        const wet: f32 = root.clampUnitOr(level, 0.0);
-        const dry: f32 = root.clampUnitOr(self.reverb_dry_level, 1.0);
+        const wet: f32 = mss_math.clampUnitOr(level, 0.0);
+        const dry: f32 = mss_math.clampUnitOr(self.reverb_dry_level, 1.0);
         const rebuild_delay = self.reverb_node != null and self.reverb_delay_frames != delay_frames;
         if (rebuild_delay) {
             self.removeReverb();
@@ -2539,7 +2541,7 @@ pub const Sample3D = struct {
     orient_ux: f32 = 0.0,
     orient_uy: f32 = 1.0,
     orient_uz: f32 = 0.0,
-    user_data: [root.user_data_slots]u32 = @splat(0),
+    user_data: [mss_math.user_data_slots]u32 = @splat(0),
     bounded_mem_ctx: ?*Sample.BoundedMemCtx = null,
     cached_length_frames: u64 = 0,
 
@@ -2837,7 +2839,7 @@ pub const Sample3D = struct {
     pub fn setVolume(self: *Sample3D, volume: i32) void {
         // Clamped: AIL_3D_sample_volume reports 0..127.
         self.original_volume = std.math.clamp(volume, 0, 127);
-        self.volume = root.mssVolumeToGain(volume);
+        self.volume = mss_math.mssVolumeToGain(volume);
         self.applyVolume();
     }
 
@@ -2950,7 +2952,7 @@ pub const Sample3D = struct {
     /// ignores `auto_update`.
     pub fn updatePositionExplicit(self: *Sample3D, dt_ms: f32) void {
         // Velocity ~0 early-out, as AIL_API_update_listener_3D_position.
-        const eps: f32 = root.mss_epsilon;
+        const eps: f32 = mss_math.mss_epsilon;
         if (@abs(self.velocity_x) < eps and @abs(self.velocity_y) < eps and @abs(self.velocity_z) < eps) return;
         self.advancePosition(dt_ms);
     }

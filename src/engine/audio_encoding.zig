@@ -1,8 +1,12 @@
 //! WAV/IMA-ADPCM encoding helpers shared by the digital engine and audio detection.
 
 const std = @import("std");
-const root = @import("../root.zig");
-const log = root.log;
+// Leaf imports, not the root hub: `audio_detect` imports this file and root
+// imports both, so taking `ma`, `log` and the load ceiling from their leaf
+// owners keeps the edge one-way (the limits.zig/speaker.zig pattern).
+const ma = @import("ma_c");
+const log = @import("../utils/logger.zig").log;
+const limits = @import("../utils/limits.zig");
 
 /// Bytes an IMA ADPCM WAV header occupies before its payload.
 pub const adpcm_header_size: usize = 8 + 4 + 8 + 20 + 8 + 4 + 8;
@@ -262,6 +266,17 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
     return buf;
 }
 
+/// Describe a miniaudio result code, as `root.maResultDescription` does for
+/// its callers. Local so this leaf stays off the hub: an empty description
+/// still reads as "(no description)", never as an empty log field.
+fn maResultDescription(result: c_int) []const u8 {
+    const described = ma.ma_result_description(result);
+    if (described == null) return "(no description)";
+    const text = std.mem.span(described);
+    if (text.len == 0) return "(no description)";
+    return text;
+}
+
 pub const DecodedPcm = struct {
     samples: []i16, // owned; free with the allocator passed to decodeWavToPcm
     channels: u32,
@@ -273,12 +288,12 @@ pub const DecodedPcm = struct {
 /// raw blocks and drive the same miniaudio decode. The channel count is
 /// clamped to at least 1 so the frames-per-chunk division cannot divide by 0.
 pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm {
-    var decoder: root.ma.ma_decoder = undefined;
-    var cfg = root.ma.ma_decoder_config_init(root.ma.ma_format_s16, 0, 0);
-    if (root.ma.ma_decoder_init_memory(wav.ptr, wav.len, &cfg, &decoder) != root.ma.MA_SUCCESS) {
+    var decoder: ma.ma_decoder = undefined;
+    var cfg = ma.ma_decoder_config_init(ma.ma_format_s16, 0, 0);
+    if (ma.ma_decoder_init_memory(wav.ptr, wav.len, &cfg, &decoder) != ma.MA_SUCCESS) {
         return error.DecoderInitFailed;
     }
-    defer _ = root.ma.ma_decoder_uninit(&decoder);
+    defer _ = ma.ma_decoder_uninit(&decoder);
 
     const channels = @max(@as(u32, decoder.outputChannels), 1);
     const rate = @as(u32, decoder.outputSampleRate);
@@ -290,12 +305,12 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
     // audio can be claimed in a kilobyte), so the hint is capped at the decoded
     // bound below; the loop's cap bounds only appends, not the reservation.
     var length_frames: u64 = 0;
-    const length_result = root.ma.ma_decoder_get_length_in_pcm_frames(&decoder, &length_frames);
-    if (length_result != root.ma.MA_SUCCESS) {
-        log("decodeWavToPcm: measuring the decoded length failed ({d}: {s}); the decode grows on demand\n", .{ length_result, root.maResultDescription(length_result) });
+    const length_result = ma.ma_decoder_get_length_in_pcm_frames(&decoder, &length_frames);
+    if (length_result != ma.MA_SUCCESS) {
+        log("decodeWavToPcm: measuring the decoded length failed ({d}: {s}); the decode grows on demand\n", .{ length_result, maResultDescription(length_result) });
     }
     if (length_frames > 0) {
-        const hint: u64 = @min(@min(length_frames *| @as(u64, channels), std.math.maxInt(usize)), root.max_file_load_bytes / 2);
+        const hint: u64 = @min(@min(length_frames *| @as(u64, channels), std.math.maxInt(usize)), limits.max_file_load_bytes / 2);
         list.ensureTotalCapacity(allocator, @intCast(hint)) catch |err| {
             log("decodeWavToPcm: reserving {d} samples failed ({any}); the decode grows on demand\n", .{ hint, err });
         };
@@ -308,17 +323,17 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
     const chunk_frames: u64 = chunk.len / channels;
     while (true) {
         var fr: u64 = 0;
-        const read_result = root.ma.ma_decoder_read_pcm_frames(&decoder, chunk.ptr, chunk_frames, &fr);
+        const read_result = ma.ma_decoder_read_pcm_frames(&decoder, chunk.ptr, chunk_frames, &fr);
         // A decoder error leaves fr at 0 like a clean end of stream. Fail and
         // log the status rather than return a silently truncated image.
-        if (read_result != root.ma.MA_SUCCESS and read_result != root.ma.MA_AT_END) {
-            log("decodeWavToPcm: ma_decoder_read_pcm_frames failed with {d} ({s})\n", .{ read_result, root.maResultDescription(read_result) });
+        if (read_result != ma.MA_SUCCESS and read_result != ma.MA_AT_END) {
+            log("decodeWavToPcm: ma_decoder_read_pcm_frames failed with {d} ({s})\n", .{ read_result, maResultDescription(read_result) });
             return error.DecodeFailed;
         }
         if (fr == 0) break;
         // Cap decoded PCM at the file-load bound: a crafted header/length must
         // not expand a small image without limit (decompression bomb).
-        if (@as(u64, @intCast(list.items.len)) + fr * channels > root.max_file_load_bytes / 2) {
+        if (@as(u64, @intCast(list.items.len)) + fr * channels > limits.max_file_load_bytes / 2) {
             return error.DecodeFailed;
         }
         list.appendSlice(allocator, chunk[0..@intCast(fr * channels)]) catch return error.OutOfMemory;

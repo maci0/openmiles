@@ -8,6 +8,7 @@ const ma = root.ma;
 const tsf = root.tsf;
 const log = root.log;
 const fs_compat = root.fs_compat;
+const mss_math = @import("../utils/mss_math.zig");
 
 pub const RIB_ENTRY_TYPE = enum(u32) {
     RIB_FUNCTION = 0,
@@ -119,8 +120,8 @@ pub const Provider = struct {
     // the free dropping the last one unloads the module, so a second load's
     // free cannot unload a module the first caller holds.
     file_refs: u32 = 0,
-    user_data: [root.user_data_slots]usize = @splat(0),
-    system_data: [root.user_data_slots]usize = @splat(0),
+    user_data: [mss_math.user_data_slots]usize = @splat(0),
+    system_data: [mss_math.user_data_slots]usize = @splat(0),
     // Source of interface handles. Monotonic and never reused, so a held
     // handle cannot name a later interface. usize to match `Interface.handle`
     // and the pointer-width token a plugin passes to unregister; a u64 does
