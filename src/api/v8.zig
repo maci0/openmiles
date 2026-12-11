@@ -872,12 +872,12 @@ pub fn AIL_sample_stage_property_v7(sample: ?*anyopaque, stage: i32, name_p: ?*a
 fn recon51Volume(save_pan: f32, save_fb_pan: f32, f_left: f32, f_right: f32, b_left: f32, b_right: f32) f32 {
     if (save_pan > openmiles.mss_epsilon) {
         return if (save_fb_pan > openmiles.mss_epsilon)
-            b_right * std.math.pow(f32, save_pan * save_fb_pan, -0.3)
+            b_right * openmiles.invPanPow03(save_pan * save_fb_pan)
         else
-            f_right * std.math.pow(f32, save_pan, -0.3);
+            f_right * openmiles.invPanPow03(save_pan);
     } else {
         return if (save_fb_pan > openmiles.mss_epsilon)
-            b_left * std.math.pow(f32, save_fb_pan, -0.3)
+            b_left * openmiles.invPanPow03(save_fb_pan)
         else
             f_left;
     }
@@ -897,7 +897,7 @@ fn panRatioPow(numerator: f32, denominator: f32) f32 {
     // Finite negative ratios clamp at 0; non-finite ratios (Inf/Inf NaN,
     // overflow +Inf) pass through to panFromRatio's neutral/limit handling.
     const rl = if (std.math.isFinite(raw)) @max(raw, 0.0) else raw;
-    return std.math.pow(f32, rl, 10.0 / 3.0);
+    return openmiles.panRatioPow10_3(rl);
 }
 // SDK header order: (S, f_left, f_right, b_left, b_right, center, sub).
 pub fn AIL_set_sample_51_volume_levels(s_opt: ?*Sample, f_left: f32, f_right: f32, b_left: f32, b_right: f32, center: f32, sub: f32) callconv(.winapi) void {
@@ -921,7 +921,7 @@ pub fn AIL_set_sample_51_volume_levels(s_opt: ?*Sample, f_left: f32, f_right: f3
     } else if (f_right > openmiles.mss_epsilon) {
         save_fb_pan = panFromRatio(panRatioPow(b_right, f_right));
         save_pan = 1.0;
-        save_volume = if (save_fb_pan > openmiles.mss_epsilon) b_right * std.math.pow(f32, save_fb_pan, -0.3) else f_right;
+        save_volume = if (save_fb_pan > openmiles.mss_epsilon) b_right * openmiles.invPanPow03(save_fb_pan) else f_right;
     } else if (b_right > openmiles.mss_epsilon) {
         save_pan = 1.0;
         save_fb_pan = 1.0;
@@ -962,7 +962,7 @@ pub fn AIL_set_sample_51_volume_levels(s_opt: ?*Sample, f_left: f32, f_right: f3
     // A non-finite save_volume would be handed back verbatim while the engine
     // plays the clamped peak above.
     s.save_pan_f = openmiles.clampUnitOr(save_pan, 0.5);
-    s.save_vol_f = if (std.math.isFinite(save_volume)) std.math.pow(f32, @max(save_volume, 0.0), 6.0 / 10.0) else openmiles.clampUnitOr(peak, 0.0);
+    s.save_vol_f = if (std.math.isFinite(save_volume)) openmiles.invVolumePow06(@max(save_volume, 0.0)) else openmiles.clampUnitOr(peak, 0.0);
     s.original_pan = openmiles.unitToMidi127(s.save_pan_f);
     s.original_volume = openmiles.unitToMidi127(openmiles.clampUnitOr(s.save_vol_f, 0.0));
     s.v51_fb_pan = openmiles.clampUnitOr(save_fb_pan, 0.5);
@@ -980,13 +980,13 @@ pub fn AIL_set_sample_51_volume_pan(s_opt: ?*Sample, volume: f32, pan: f32, fb_p
     // The 6 channel levels exactly as AIL_API_set_sample_51_volume_pan computes
     // them. v51_fb_pan/center/sub are stored after setVolumePanF below, which
     // resets them to 2D-neutral defaults.
-    const sv = std.math.pow(f32, v, 10.0 / 6.0);
-    const front: f32 = if (fb == 0.5) 0.812252196 else std.math.pow(f32, 1.0 - fb, 0.3);
-    const back: f32 = if (fb == 0.5) 0.812252196 else std.math.pow(f32, fb, 0.3);
+    const sv = openmiles.volumePow(v);
+    const front: f32 = if (fb == 0.5) 0.812252196 else openmiles.panPow03(1.0 - fb);
+    const back: f32 = if (fb == 0.5) 0.812252196 else openmiles.panPow03(fb);
     // Pan law on p alone: the SDK's p == fb arm evaluates front/back at
     // fb == p, so both arms are sv * panlaw(p).
-    const left: f32 = if (p == 0.5) sv * 0.812252196 else sv * std.math.pow(f32, 1.0 - p, 0.3);
-    const right: f32 = if (p == 0.5) sv * 0.812252196 else sv * std.math.pow(f32, p, 0.3);
+    const left: f32 = if (p == 0.5) sv * 0.812252196 else sv * openmiles.panPow03(1.0 - p);
+    const right: f32 = if (p == 0.5) sv * 0.812252196 else sv * openmiles.panPow03(p);
     // Drive the stereo engine first (setVolumePanF writes v51_levels[0..1] as
     // the 2D pair), then store the full 5.1 set so it is not clobbered.
     // Non-finite center/sub keep the previous level (the getter returns them

@@ -1054,7 +1054,8 @@ pub const DigitalDriver = struct {
             // the first sample that needs clipping (out of range or NaN,
             // which fails `>= -1.0 and <= 1.0` exactly as in clipToFullScale),
             // then clipping resumes from that sample instead of rescanning
-            // the in-range prefix the scan just proved needs no store.
+            // the in-range prefix the scan just proved needs no store:
+            // clipToFullScale is the identity there (see its fast path).
             var first_clip: usize = vals.len;
             for (vals, 0..) |v, vi| {
                 if (!(v >= -1.0 and v <= 1.0)) {
@@ -2523,11 +2524,11 @@ pub const Sample = struct {
         //   gain  = volume^(10/6)            (0.5 -> -10 dB)
         //   left  = gain * (1-pan)^0.3       right = gain * pan^0.3
         //   (pan==0.5 center uses 0.5^0.3 = 0.812252196)
-        const gain = std.math.pow(f32, v, 10.0 / 6.0);
+        const gain = mss_math.volumePow(v);
         // Gain-independent pan ratios: pan survives zero volume, as MSS keeps
         // save_pan apart from the gains.
-        const lr_left: f32 = if (p == 0.5) 0.812252196 else std.math.pow(f32, 1.0 - p, 0.3);
-        const lr_right: f32 = if (p == 0.5) 0.812252196 else std.math.pow(f32, p, 0.3);
+        const lr_left: f32 = if (p == 0.5) 0.812252196 else mss_math.panPow03(1.0 - p);
+        const lr_right: f32 = if (p == 0.5) 0.812252196 else mss_math.panPow03(p);
         // SDK (wavefile.cpp): 4+ channel output scales front L/R by an extra
         // 0.812252196 front/back factor; stereo does not.
         const fb: f32 = if (self.driver.engine_channels >= 4) 0.812252196 else 1.0;
@@ -2577,7 +2578,7 @@ pub const Sample = struct {
             // falls through to the neutral defaults below.
             const raw_rl = right / left;
             const rl = if (std.math.isFinite(raw_rl)) @max(raw_rl, 0.0) else raw_rl;
-            const ratio = std.math.pow(f32, rl, 10.0 / 3.0);
+            const ratio = mss_math.panRatioPow10_3(rl);
             if (std.math.isInf(ratio) and rl > 0) {
                 // right/left^10/3 overflowed: the exact limit of
                 // ratio/(ratio+1) is 1 and pow(pan,-0.3) -> 1, so pin both.
@@ -2585,7 +2586,7 @@ pub const Sample = struct {
                 save_volume = right;
             } else if (!std.math.isNan(ratio)) {
                 save_pan = ratio / (ratio + 1);
-                save_volume = if (save_pan < mss_math.mss_epsilon) left else right * std.math.pow(f32, save_pan, -0.3);
+                save_volume = if (save_pan < mss_math.mss_epsilon) left else right * mss_math.invPanPow03(save_pan);
             }
             // NaN ratio (non-finite input levels): keep the neutral defaults.
         } else if (right > mss_math.mss_epsilon) {
@@ -2613,7 +2614,7 @@ pub const Sample = struct {
         // A non-finite save_volume (Inf level) falls back to the clamped peak
         // the engine plays, as setVolumePanF.
         self.save_pan_f = mss_math.clampUnitOr(save_pan, 0.5);
-        self.save_vol_f = if (std.math.isFinite(save_volume)) std.math.pow(f32, @max(save_volume, 0.0), 6.0 / 10.0) else vol;
+        self.save_vol_f = if (std.math.isFinite(save_volume)) mss_math.invVolumePow06(@max(save_volume, 0.0)) else vol;
         // 0..127 getters read original_*, float getters save_*; keep them in
         // step, as the 5.1 twin does. save_* are unit-clamped, so no NaN.
         self.original_pan = saturate.unitToMidi127(self.save_pan_f);

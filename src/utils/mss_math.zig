@@ -7,6 +7,7 @@
 //! speaker.zig (soundinfo.zig also reads build_options).
 
 const std = @import("std");
+const testing = std.testing;
 
 pub const deg2rad = std.math.pi / 180.0;
 
@@ -49,6 +50,51 @@ pub fn userDataIndex(index: i32) usize {
 /// and 2 is a full 6 dB down.
 pub fn v6Scale128(value: i32) i32 {
     return @divTrunc(std.math.clamp(value, 0, 127) * 128, 127);
+}
+
+/// MSS pan law `x^0.3` evaluated by `pow`. x is a unit-clamped pan (0..1)
+/// at every caller, so x == 0 and x == 1 are exact (pow(0, 0.3) == 0,
+/// pow(1, 0.3) == 1) and skip the libm call those callers otherwise pay
+/// at hard pans and silent volumes.
+pub fn panPow03(x: f32) f32 {
+    if (x == 0.0) return 0.0;
+    if (x == 1.0) return 1.0;
+    return std.math.pow(f32, x, 0.3);
+}
+
+/// MSS volume law `v^(10/6)` evaluated by `pow`, with the same exact-zero
+/// skip: v == 0 and v == 1 are exact, and every caller clamps v to 0..1 first.
+pub fn volumePow(v: f32) f32 {
+    if (v == 0.0) return 0.0;
+    if (v == 1.0) return 1.0;
+    return std.math.pow(f32, v, 10.0 / 6.0);
+}
+
+/// Inverse pan law `x^-0.3` for the volume reconstructions, which call it
+/// only on a pan above MSS_EPSILON. x == 1 is exact (pow(1, -0.3) == 1);
+/// every other x keeps the libm call and its bits.
+pub fn invPanPow03(x: f32) f32 {
+    if (x == 1.0) return 1.0;
+    return std.math.pow(f32, x, -0.3);
+}
+
+/// Inverse volume law `v^(6/10)` for the level reconstructions, applied
+/// to `@max(save_volume, 0)`. v == 0 and v == 1 are exact; every other v
+/// keeps the libm call and its bits.
+pub fn invVolumePow06(v: f32) f32 {
+    if (v == 0.0) return 0.0;
+    if (v == 1.0) return 1.0;
+    return std.math.pow(f32, v, 6.0 / 10.0);
+}
+
+/// Level-ratio law `rl^(10/3)` for the pan reconstructions, where rl is an
+/// already-clamped finite-or-nonfinite ratio. rl == 0 and rl == 1 are
+/// exact; every other rl keeps the libm call and its bits (NaN and Inf
+/// included, which the callers branch on).
+pub fn panRatioPow10_3(rl: f32) f32 {
+    if (rl == 0.0) return 0.0;
+    if (rl == 1.0) return 1.0;
+    return std.math.pow(f32, rl, 10.0 / 3.0);
 }
 
 /// Convert an MSS 0-127 volume to a linear gain (0.0-1.0) with a perceptual
@@ -109,3 +155,22 @@ const volume_to_gain_table: [128]f32 = blk: {
     }
     break :blk table;
 };
+
+test "panPow03/volumePow exact at 0 and 1, pow otherwise" {
+    try testing.expectEqual(@as(f32, 0.0), panPow03(0.0));
+    try testing.expectEqual(@as(f32, 1.0), panPow03(1.0));
+    try testing.expectEqual(@as(f32, 0.0), volumePow(0.0));
+    try testing.expectEqual(@as(f32, 1.0), volumePow(1.0));
+    try testing.expectEqual(std.math.pow(f32, @as(f32, 0.25), 0.3), panPow03(0.25));
+    try testing.expectEqual(std.math.pow(f32, @as(f32, 0.25), 10.0 / 6.0), volumePow(0.25));
+    // -0.0 compares equal to 0.0 and returns +0.0; pow(-0.0, 0.3) is +0.0 too.
+    try testing.expectEqual(@as(f32, 0.0), panPow03(-0.0));
+    try testing.expectEqual(@as(f32, 1.0), invPanPow03(1.0));
+    try testing.expectEqual(std.math.pow(f32, @as(f32, 0.25), -0.3), invPanPow03(0.25));
+    try testing.expectEqual(@as(f32, 0.0), invVolumePow06(0.0));
+    try testing.expectEqual(@as(f32, 1.0), invVolumePow06(1.0));
+    try testing.expectEqual(std.math.pow(f32, @as(f32, 0.25), 6.0 / 10.0), invVolumePow06(0.25));
+    try testing.expectEqual(@as(f32, 0.0), panRatioPow10_3(0.0));
+    try testing.expectEqual(@as(f32, 1.0), panRatioPow10_3(1.0));
+    try testing.expectEqual(std.math.pow(f32, @as(f32, 0.25), 10.0 / 3.0), panRatioPow10_3(0.25));
+}

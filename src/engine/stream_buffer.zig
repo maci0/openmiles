@@ -154,12 +154,18 @@ pub const StreamSource = struct {
     }
 
     pub fn bufferInfo(self: *StreamSource, pos0: *u32, len0: *u32, pos1: *u32, len1: *u32) void {
-        // Delegate to slotInfo per slot: it zeroes reads past the active
-        // ring depth, as slot_info for a shrunken ring already does. Reading
-        // slots 0/1 directly leaked a buffer submitted before the depth
-        // dropped below 2 through this legacy two-slot readout.
-        self.slotInfo(0, pos0, len0);
-        self.slotInfo(1, pos1, len1);
+        // One lock for both slots: the two slotInfo calls locked, unlocked,
+        // and locked again, so a drain between them reported slot 0 from
+        // before and slot 1 from after. Reads past the active ring depth
+        // zero, as slotInfo does; reading slots 0/1 directly leaked a
+        // buffer submitted before the depth dropped below 2 through this
+        // legacy two-slot readout.
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        pos0.* = if (self.slot_count > 0) byteLenU32(self.slots[0].pos) else 0;
+        len0.* = if (self.slot_count > 0) byteLenU32(self.slots[0].len) else 0;
+        pos1.* = if (self.slot_count > 1) byteLenU32(self.slots[1].pos) else 0;
+        len1.* = if (self.slot_count > 1) byteLenU32(self.slots[1].len) else 0;
     }
 
     /// Play position and length held in one ring slot. A slot past the current

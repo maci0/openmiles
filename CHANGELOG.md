@@ -84,6 +84,16 @@ OpenMiles records notable changes using
 
 ## [0.11.6] - 2026-12-11
 
+### Changed
+
+- Per-frame and per-item loops do less work for the same output: the mix
+  clip pass resumes at the first sample that needs clipping instead of
+  rescanning the quiet prefix, and the MSS volume/pan power laws skip the
+  libm call at exact 0 and 1 (`src/engine/digital.zig`, `src/api/v8.zig`,
+  `src/utils/mss_math.zig`). `StreamSource.bufferInfo` reads both slots
+  under one lock so the pair cannot straddle a drain
+  (`src/engine/stream_buffer.zig`).
+
 ### Fixed
 
 - Threat-model drift after the plugin-scan snapshot removal: references

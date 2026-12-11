@@ -182,6 +182,11 @@ pub const deg2rad = mss_math.deg2rad;
 pub const mss_epsilon = mss_math.mss_epsilon;
 pub const clampUnit = mss_math.clampUnit;
 pub const clampUnitOr = mss_math.clampUnitOr;
+pub const panPow03 = mss_math.panPow03;
+pub const volumePow = mss_math.volumePow;
+pub const invPanPow03 = mss_math.invPanPow03;
+pub const invVolumePow06 = mss_math.invVolumePow06;
+pub const panRatioPow10_3 = mss_math.panRatioPow10_3;
 pub const user_data_slots = mss_math.user_data_slots;
 pub const userDataIndex = mss_math.userDataIndex;
 
