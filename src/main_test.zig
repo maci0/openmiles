@@ -4372,12 +4372,14 @@ test "AIL_file_type classifies WAV/MIDI/XMIDI/OGG/VOC/BINKA/DLS/MLS (SDK)" {
 
 test "perf: file-type MThd scan is linear, not quadratic" {
     // Work-count verdict, not a wall clock: a whole-image scan dense in
-    // 'M'/'m' candidates must probe once (two indexOfScalarPos calls) per
-    // candidate, not rescan its tail per candidate. The counter charges
-    // probes, so the old re-query shape (both cases re-asked from each
-    // advance) lands near candidates**2 and fails here on any machine;
-    // the linear shape stays at most twice the candidate count plus the
-    // final empty probes.
+    // 'M'/'m' candidates must sweep each case's tail once, not rescan it
+    // per candidate. The counter charges bytes swept per probe, so any
+    // re-query shape (both cases re-asked from each advance, or only the
+    // far case re-asked from the nearer cursor) lands near
+    // candidates*tail and fails here on any machine; the cached-candidate
+    // shape stays at most twice the image length. The lower bound proves
+    // the scan ran: a counter that never charges (or a classifier that
+    // exits before step 4) stays at zero.
     const scan = openmiles.detect_file_type_mthd_scan_for_test;
     const trials = [_][2]u8{ .{ 'M', 'x' }, .{ 'm', 'x' }, .{ 'M', 'm' }, .{ 'm', 'M' } };
     for (trials) |trial| {
@@ -4399,9 +4401,12 @@ test "perf: file-type MThd scan is linear, not quadratic" {
         @memcpy(buf[8 + 2 * n ..][0..4], "zzzz");
         scan.* = 0;
         try testing.expectEqual(@as(i32, 0), api_file.AIL_file_type(buf.ptr, @intCast(buf.len)));
-        // Linear: at most 2 probes per candidate plus the two terminating
-        // empty probes. Quadratic tail-rescans charge ~n**2 probes here.
-        const bound: usize = 2 * (2 * n + 2);
+        // Linear: at most two sweeps of the image (one per case). A
+        // tail-rescan charges ~n**2 bytes for the one-case trials (one
+        // candidate every 2 bytes over 2n bytes), failing the bound;
+        // charging nothing lands at zero, failing the lower bound.
+        const bound: usize = 2 * buf.len;
+        try testing.expect(scan.* >= buf.len);
         try testing.expect(scan.* <= bound);
     }
 }

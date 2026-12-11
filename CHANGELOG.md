@@ -123,6 +123,13 @@ OpenMiles records notable changes using
   holds across a disk write, so a callback waited for a journal write.
   `emit` now tries the lock and drops (counted once on stderr) when it
   is held (`src/utils/logger.zig`).
+- The `MThd` scan verdict now charges bytes swept, not probes: the scan
+  caches each case's next candidate (one sweep per case) and the counter
+  charges each probe's span, so a tail rescan per candidate fails the
+  bound instead of passing it (`src/engine/audio_detect.zig`,
+  `src/main_test.zig`). Output unchanged.
+- Sample buffer info resolves the buffer head instead of the newest
+  segment's tail (`src/api/digital.zig`).
 
 ### Added
 

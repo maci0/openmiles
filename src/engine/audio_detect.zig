@@ -165,16 +165,15 @@ fn detectMpeg(in: []const u8) ?FileType {
     return if (ftype != .unknown) ftype else null;
 }
 
-/// Work units done by `detectFileType`'s whole-image `MThd` scan (step 4)
-/// since it was last reset: one per `indexOfScalarPos` probe the scan makes,
-/// counted by candidate, not by byte (the scalar search itself is a
-/// library call whose per-byte cost is not charged here). Test-only work
-/// counter: it lets a test fail when the scan rescans its tail per
-/// candidate (quadratic on an image dense in one case), the same shape
-/// `enumerate_for_test_visits` guards for enumeration. The counter is
-/// incremented only inside this file's step-4 loop, so its cost is one
-/// increment per candidate, never per byte. Production code never reads
-/// it.
+/// Bytes swept by `detectFileType`'s whole-image `MThd` scan (step 4)
+/// since it was last reset: each probe charges the span its
+/// `indexOfScalarPos` search crosses, so re-asking a case from an
+/// advanced cursor charges the tail again and lands quadratic. Test-only
+/// work counter, the same shape `enumerate_for_test_visits` guards for
+/// enumeration: it lets a test fail when the scan rescans its tail per
+/// candidate. Each case's next candidate is cached, so the other case's
+/// probe at the same cursor crosses no byte twice. Production code never
+/// reads it.
 pub var detect_file_type_mthd_scan_for_test: usize = 0;
 
 /// Classify a media buffer into an AILFILETYPE_* code (AIL_file_type core,
@@ -243,22 +242,31 @@ pub fn detectFileType(data: *anyopaque, len: u32) i32 {
 
     // 4. Last resort: scan the whole image for an 'MThd' header -> MIDI.
     // Unbounded by design (the caller passes the whole image), so per-offset
-    // cost matters: only 'm'/'M' can open 'MThd'. Resume each case's search
-    // independently: re-querying the absent case from each advance rescanned
-    // the tail once per candidate (O(n^2) on an image dense in the other
-    // case). Each case advances only past its own hits, so both sweeps stay
-    // linear, and the next candidate is the nearer of the two. The fold runs
-    // only at a candidate.
-    var mi_up: usize = 0;
-    var mi_low: usize = 0;
+    // cost matters: only 'm'/'M' can open 'MThd'. Cache each case's next
+    // candidate and refill only the case just consumed: re-querying the
+    // absent case from each advance rescanned the tail once per candidate
+    // (O(n^2) on an image dense in the other case), and re-querying both
+    // from the nearer cursor still rescans the absent case's tail. With
+    // the cache each byte is searched once per case. The fold runs only
+    // at a candidate.
+    var cand_up = std.mem.indexOfScalarPos(u8, buf, 0, 'M');
+    detect_file_type_mthd_scan_for_test += (cand_up orelse buf.len) - 0;
+    var cand_low = std.mem.indexOfScalarPos(u8, buf, 0, 'm');
+    detect_file_type_mthd_scan_for_test += (cand_low orelse buf.len) - 0;
     while (true) {
-        detect_file_type_mthd_scan_for_test += 2;
-        const next_up = std.mem.indexOfScalarPos(u8, buf, mi_up, 'M') orelse std.math.maxInt(usize);
-        const next_low = std.mem.indexOfScalarPos(u8, buf, mi_low, 'm') orelse std.math.maxInt(usize);
+        const next_up = cand_up orelse std.math.maxInt(usize);
+        const next_low = cand_low orelse std.math.maxInt(usize);
         const next = @min(next_up, next_low);
         if (next == std.math.maxInt(usize)) break;
-        if (next_up <= next_low) mi_up = next + 1 else mi_low = next + 1;
         if (eqi(buf, next, "MThd")) return @backingInt(FileType.midi);
+        const from = next + 1;
+        if (next_up <= next_low) {
+            cand_up = std.mem.indexOfScalarPos(u8, buf, from, 'M');
+            detect_file_type_mthd_scan_for_test += (cand_up orelse buf.len) - from;
+        } else {
+            cand_low = std.mem.indexOfScalarPos(u8, buf, from, 'm');
+            detect_file_type_mthd_scan_for_test += (cand_low orelse buf.len) - from;
+        }
     }
     return @backingInt(FileType.unknown);
 }
