@@ -63,15 +63,16 @@ pub const Clock = struct {
         // loop, the very failure reported. Logged once: per-iteration logging
         // would drown the thread that must keep making progress.
         io.sleep(dur, .awake) catch |err| {
-            if (!sleep_reported) {
-                sleep_reported = true;
+            // Atomic exchange: two threads refused a sleep at once must not
+            // both report (the check-then-set races a plain bool).
+            if (!sleep_reported.swap(true, .acq_rel)) {
                 log("Clock.sleep: the platform refused a {d} ns wait ({any}); the caller is spinning until it can wait again\n", .{ dur.nanoseconds, err });
             }
         };
     }
 
     /// Set once the first refused platform sleep is reported.
-    var sleep_reported: bool = false;
+    var sleep_reported: std.atomic.Value(bool) = .init(false);
 };
 
 /// The one clock instance every layer reads. `root.clock` aliases it.

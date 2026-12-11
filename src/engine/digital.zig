@@ -1799,11 +1799,16 @@ pub const Sample = struct {
     // AIL_register_falloff_function_callback (null = engine default).
     falloff_cb: ?*anyopaque = null,
     // v9 sample attributes (synchronized control / buses / system levels).
-    v9_id: i32 = 0,
+    // Atomic bits, as in Sequence: the group walks read v9_id under
+    // registry_mutex while AIL_set_sample_id writes it unlocked, and a
+    // plain i32 pair is a data race however benign the value looks.
+    v9_id_bits: std.atomic.Value(u32) = .init(0),
     // Null until AIL_set_sample_bus: bus 0 is a real bus, so its index
-    // cannot double as "no bus" for the load-time routing restore.
-    v9_bus: ?i32 = null,
-    v9_level_mask: u8 = 0xFF,
+    // cannot double as "no bus" for the load-time routing restore. Stored
+    // as bits plus a set flag, both atomic for the same reason.
+    v9_bus_bits: std.atomic.Value(u32) = .init(0),
+    v9_bus_set: std.atomic.Value(bool) = .init(false),
+    v9_level_mask_bits: std.atomic.Value(u32) = .init(0xFF),
     // HSAMPLE.S3D falloff graphs (volume, exclusion, lowpass, spread), stored
     // verbatim by AIL_set_sample_3D_*_falloff; count 0 = no graph.
     falloff_count: [falloff_kind_count]u8 = @splat(0),
@@ -1845,8 +1850,14 @@ pub const Sample = struct {
     }
 
     pub fn init(driver: *DigitalDriver) !*Sample {
-        if (driver.samples.items.len >= max_digital_samples) {
-            log("Sample.init: {d} samples are already allocated on this driver (the ceiling); no handle was created\n", .{driver.samples.items.len});
+        // Ceiling pre-check under the lock: an unlocked len read races a
+        // concurrent append reallocating the list.
+        driver.registry_mutex.lockUncancelable(io);
+        const at_cap = driver.samples.items.len >= max_digital_samples;
+        const count = driver.samples.items.len;
+        driver.registry_mutex.unlock(io);
+        if (at_cap) {
+            log("Sample.init: {d} samples are already allocated on this driver (the ceiling); no handle was created\n", .{count});
             return error.TooManySamples;
         }
         const self = try driver.allocator.create(Sample);
@@ -1857,10 +1868,21 @@ pub const Sample = struct {
             .decoder = null,
             .owned_buffer = null,
         };
+        // Re-check the ceiling under the lock that owns the append: two
+        // racing inits past the pre-check must not both take the last slot.
         // Set list_index only after append succeeds.
         driver.registry_mutex.lockUncancelable(io);
-        errdefer driver.registry_mutex.unlock(io);
-        try driver.samples.append(driver.allocator, self);
+        if (driver.samples.items.len >= max_digital_samples) {
+            const cap_count = driver.samples.items.len;
+            driver.registry_mutex.unlock(io);
+            driver.allocator.destroy(self);
+            log("Sample.init: {d} samples are already allocated on this driver (the ceiling); no handle was created\n", .{cap_count});
+            return error.TooManySamples;
+        }
+        driver.samples.append(driver.allocator, self) catch |err| {
+            driver.registry_mutex.unlock(io);
+            return err;
+        };
         self.list_index = driver.samples.items.len - 1;
         driver.registry_mutex.unlock(io);
         root.trackLiveHandle(.sample, @intFromPtr(self));
@@ -1956,9 +1978,32 @@ pub const Sample = struct {
             f.attachSample(self);
             return;
         }
-        if (self.v9_bus) |idx| {
+        if (self.v9Bus()) |idx| {
             if (self.driver.busAt(idx)) |bus| _ = bus.route(self);
         }
+    }
+
+    /// The sample's v9 group id.
+    pub fn v9Id(self: *Sample) i32 {
+        return @bitCast(self.v9_id_bits.load(.acquire));
+    }
+    pub fn setV9Id(self: *Sample, id: i32) void {
+        self.v9_id_bits.store(@bitCast(id), .release);
+    }
+    /// The bus index AIL_set_sample_bus routed to, or null when never set.
+    pub fn v9Bus(self: *Sample) ?i32 {
+        if (!self.v9_bus_set.load(.acquire)) return null;
+        return @bitCast(self.v9_bus_bits.load(.acquire));
+    }
+    pub fn setV9Bus(self: *Sample, bus_index: i32) void {
+        self.v9_bus_bits.store(@bitCast(bus_index), .release);
+        self.v9_bus_set.store(true, .release);
+    }
+    pub fn v9LevelMask(self: *Sample) u8 {
+        return @intCast(self.v9_level_mask_bits.load(.acquire));
+    }
+    pub fn setV9LevelMask(self: *Sample, mask: u8) void {
+        self.v9_level_mask_bits.store(mask, .release);
     }
 
     /// Infallible tail of every decoder-backed Sample load: adopt the decoder,
@@ -3062,17 +3107,32 @@ pub const Sample3D = struct {
     }
 
     pub fn init(driver: *DigitalDriver) !*Sample3D {
-        if (driver.samples_3d.items.len >= max_3d_samples) {
-            log("Sample3D.init: {d} 3D samples are already allocated on this driver (the ceiling); no handle was created\n", .{driver.samples_3d.items.len});
+        // As Sample.init: ceiling pre-check under the lock, re-check under
+        // the lock owning the append.
+        driver.registry_mutex.lockUncancelable(io);
+        const at_cap = driver.samples_3d.items.len >= max_3d_samples;
+        const count = driver.samples_3d.items.len;
+        driver.registry_mutex.unlock(io);
+        if (at_cap) {
+            log("Sample3D.init: {d} 3D samples are already allocated on this driver (the ceiling); no handle was created\n", .{count});
             return error.TooManySamples;
         }
         const self = try driver.allocator.create(Sample3D);
         errdefer driver.allocator.destroy(self);
         self.* = .{ .driver = driver, .sound = undefined };
-        // As Sample.init: set list_index only after append succeeds.
+        // Set list_index only after append succeeds.
         driver.registry_mutex.lockUncancelable(io);
-        errdefer driver.registry_mutex.unlock(io);
-        try driver.samples_3d.append(driver.allocator, self);
+        if (driver.samples_3d.items.len >= max_3d_samples) {
+            const cap_count = driver.samples_3d.items.len;
+            driver.registry_mutex.unlock(io);
+            driver.allocator.destroy(self);
+            log("Sample3D.init: {d} 3D samples are already allocated on this driver (the ceiling); no handle was created\n", .{cap_count});
+            return error.TooManySamples;
+        }
+        driver.samples_3d.append(driver.allocator, self) catch |err| {
+            driver.registry_mutex.unlock(io);
+            return err;
+        };
         self.list_index = driver.samples_3d.items.len - 1;
         driver.registry_mutex.unlock(io);
         root.trackLiveHandle(.sample_3d, @intFromPtr(self));

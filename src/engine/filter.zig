@@ -40,8 +40,14 @@ pub const Filter = struct {
     driver_is_dead: bool = false,
 
     pub fn init(provider: *root.Provider, driver: *root.DigitalDriver) !*Filter {
-        if (driver.filters.items.len >= max_open_filters) {
-            log("Filter.init: {d} filters are already open on this driver (the ceiling); no filter was created\n", .{driver.filters.items.len});
+        // Ceiling pre-check under the lock: an unlocked len read races a
+        // concurrent append reallocating the list.
+        driver.registry_mutex.lockUncancelable(root.io);
+        const at_cap = driver.filters.items.len >= max_open_filters;
+        const count = driver.filters.items.len;
+        driver.registry_mutex.unlock(root.io);
+        if (at_cap) {
+            log("Filter.init: {d} filters are already open on this driver (the ceiling); no filter was created\n", .{count});
             return error.TooManyFilters;
         }
         const self = try driver.allocator.create(Filter);
@@ -57,9 +63,21 @@ pub const Filter = struct {
         errdefer ma.ma_lpf_node_uninit(&self.lpf_node, null);
         // Membership under the driver's registry_mutex (filterForProvider
         // walks this list; the driver drain in deinit takes the same lock).
+        // Re-check the ceiling there: two racing inits past the pre-check
+        // must not both take the last slot.
         driver.registry_mutex.lockUncancelable(root.io);
-        errdefer driver.registry_mutex.unlock(root.io);
-        try driver.filters.append(driver.allocator, self);
+        if (driver.filters.items.len >= max_open_filters) {
+            const cap_count = driver.filters.items.len;
+            driver.registry_mutex.unlock(root.io);
+            ma.ma_lpf_node_uninit(&self.lpf_node, null);
+            driver.allocator.destroy(self);
+            log("Filter.init: {d} filters are already open on this driver (the ceiling); no filter was created\n", .{cap_count});
+            return error.TooManyFilters;
+        }
+        driver.filters.append(driver.allocator, self) catch |err| {
+            driver.registry_mutex.unlock(root.io);
+            return err;
+        };
         driver.registry_mutex.unlock(root.io);
         root.trackLiveHandle(.filter, @intFromPtr(self));
         return self;

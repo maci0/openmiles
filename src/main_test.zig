@@ -7689,7 +7689,7 @@ test "concurrent group walks and 2D handle churn do not tear the registry" {
     // One live group member so the walks always have a target; the churn
     // handles stay out of every group id the walker cycles through.
     const keep = try openmiles.Sample.init(driver);
-    keep.v9_id = 8;
+    keep.setV9Id(8);
     // try, not catch break: see the 3D churn test above; a break on the
     // first iteration would pass this test with no churn at all.
     var i: usize = 0;

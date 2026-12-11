@@ -17,31 +17,31 @@ pub fn AIL_IO_thread_handle(a0: ?*anyopaque) callconv(.winapi) i32 {
 const Sample = openmiles.Sample;
 pub fn AIL_set_sample_id(s_opt: ?*Sample, id: i32) callconv(.winapi) void {
     const s = s_opt orelse return;
-    s.v9_id = id;
+    s.setV9Id(id);
 }
 pub fn AIL_sample_id(s_opt: ?*Sample) callconv(.winapi) i32 {
     const s = s_opt orelse return 0;
-    return s.v9_id;
+    return s.v9Id();
 }
 pub fn AIL_set_sample_bus(s_opt: ?*Sample, bus_index: i32) callconv(.winapi) void {
     const s = s_opt orelse return;
-    s.v9_bus = bus_index;
+    s.setV9Bus(bus_index);
     // Route the sample's output through the bus submix if it exists.
     if (s.driver.busAt(bus_index)) |bus| _ = bus.route(s);
 }
 pub fn AIL_sample_bus(s_opt: ?*Sample) callconv(.winapi) i32 {
     const s = s_opt orelse return 0;
-    return s.v9_bus orelse 0;
+    return s.v9Bus() orelse 0;
 }
 // Stores the mask for AIL_sample_level_mask to read back. The software mixer
 // has no per-level bus for it to gate, so the mask does not change the mix.
 pub fn AIL_set_sample_level_mask(s_opt: ?*Sample, mask: u8) callconv(.winapi) void {
     const s = s_opt orelse return;
-    s.v9_level_mask = mask;
+    s.setV9LevelMask(mask);
 }
 pub fn AIL_sample_level_mask(s_opt: ?*Sample) callconv(.winapi) u8 {
     const s = s_opt orelse return 0;
-    return s.v9_level_mask;
+    return s.v9LevelMask();
 }
 pub fn AIL_set_sample_3D_spread(s_opt: ?*Sample, spread: f32) callconv(.winapi) void {
     // Nothing observes the value: the SDK's HSAMPLE.S3D.spread has no reader or
@@ -356,27 +356,40 @@ pub fn AIL_push_system_state(dig: ?*DigitalDriver, flags: u32, crossfade_ms: i32
     const d = dig orelse return;
     _ = flags;
     _ = crossfade_ms;
-    // Save the driver state for a pop to restore. The level count is the stack
-    // depth, so a push that records nothing must not raise it (a pop would then
-    // reach a volume an earlier level saved). Capacity is reserved at init, so
-    // the cap is hit only when the count would pass what
-    // AIL_system_state_level can report; the matching pop is refused likewise,
-    // keeping the two paired.
+    // Save the driver state for a pop to restore. The stack is a plain list
+    // edited from any thread, so push/pop/level run under the driver's
+    // registry_mutex (the lock owning the other driver registries); the
+    // master volume is read before it, and restore runs after it. The level
+    // count is the stack depth, so a push that records nothing must not
+    // raise it (a pop would then reach a volume an earlier level saved).
+    // Capacity is reserved at init, so the cap is hit only when the count
+    // would pass what AIL_system_state_level can report; the matching pop
+    // is refused likewise, keeping the two paired.
+    const vol = d.getMasterVolume();
+    d.registry_mutex.lockUncancelable(openmiles.io);
     if (d.system_state_stack.items.len >= openmiles.max_system_state_level) {
+        d.registry_mutex.unlock(openmiles.io);
         log("AIL_push_system_state: level cap ({d}) reached; this level will not be pushed\n", .{openmiles.max_system_state_level});
         return;
     }
-    d.system_state_stack.appendAssumeCapacity(d.getMasterVolume());
+    d.system_state_stack.appendAssumeCapacity(vol);
+    d.registry_mutex.unlock(openmiles.io);
 }
 pub fn AIL_pop_system_state(dig: ?*DigitalDriver, crossfade_ms: i32) callconv(.winapi) void {
     const d = dig orelse return;
     _ = crossfade_ms;
-    if (d.system_state_stack.pop()) |vol| d.setMasterVolume(vol);
+    d.registry_mutex.lockUncancelable(openmiles.io);
+    const vol = d.system_state_stack.pop();
+    d.registry_mutex.unlock(openmiles.io);
+    if (vol) |v| d.setMasterVolume(v);
 }
 pub fn AIL_system_state_level(dig: ?*DigitalDriver) callconv(.winapi) u8 {
     const d = dig orelse return 0;
+    d.registry_mutex.lockUncancelable(openmiles.io);
+    const len = d.system_state_stack.items.len;
+    d.registry_mutex.unlock(openmiles.io);
     // Capped at max_system_state_level, so the depth always fits the u8 unclamped.
-    return @intCast(d.system_state_stack.items.len);
+    return @intCast(len);
 }
 pub fn AIL_set_async_callbacks(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) void {}
 
@@ -397,7 +410,7 @@ fn sampleGroup(dig: ?*DigitalDriver, match_id: i32, set_to_id: i32, op: GroupOp)
     var matches: std.ArrayListUnmanaged(*Sample) = .empty;
     defer matches.deinit(openmiles.global_allocator);
     for (d.samples.items) |s| {
-        if (s.v9_id != match_id) continue;
+        if (s.v9Id() != match_id) continue;
         matches.append(openmiles.global_allocator, s) catch {
             d.registry_mutex.unlock(openmiles.io);
             log("sampleGroup: cannot collect group {d}; acting on the {d} matches collected so far\n", .{ match_id, matches.items.len });
@@ -407,7 +420,7 @@ fn sampleGroup(dig: ?*DigitalDriver, match_id: i32, set_to_id: i32, op: GroupOp)
                     .stop => m.stop(),
                     .unpause => m.resumePlayback(),
                 }
-                m.v9_id = set_to_id;
+                m.setV9Id(set_to_id);
             }
             return;
         };
@@ -419,7 +432,7 @@ fn sampleGroup(dig: ?*DigitalDriver, match_id: i32, set_to_id: i32, op: GroupOp)
             .stop => s.stop(),
             .unpause => s.resumePlayback(),
         }
-        s.v9_id = set_to_id;
+        s.setV9Id(set_to_id);
     }
 }
 pub fn AIL_start_sample_group(dig: ?*DigitalDriver, start_id: i32, set_to_id: i32) callconv(.winapi) void {
@@ -442,7 +455,7 @@ pub fn AIL_end_sample_group(dig: ?*DigitalDriver, end_id: i32) callconv(.winapi)
     var matches: std.ArrayListUnmanaged(*Sample) = .empty;
     defer matches.deinit(openmiles.global_allocator);
     for (d.samples.items) |s| {
-        if (s.v9_id != end_id) continue;
+        if (s.v9Id() != end_id) continue;
         matches.append(openmiles.global_allocator, s) catch {
             d.registry_mutex.unlock(openmiles.io);
             log("AIL_end_sample_group: cannot collect group {d}; ending the matches collected so far\n", .{end_id});

@@ -81,6 +81,15 @@ OpenMiles records notable changes using
 - 32-bit DLL target compiles again: `last_serve_ns` no longer uses
   a 64-bit atomic, which does not compile for x86-windows; it uses
   the 32-bit-halves locked cell (`src/engine/digital.zig`).
+- Concurrent handle creation, system-state push/pop, sample attributes and
+  once-only reports race plain shared state: the sample, sample-3D and
+  filter ceilings are re-checked under the driver's registry lock so two
+  racing opens cannot both take the last slot, the v9 system-state stack
+  runs under the same lock, the v9 sample id, bus and level mask are atomic
+  bits as in `Sequence`, and the temp-directory and refused-sleep reports
+  claim their once-only mark atomically (`src/engine/digital.zig`,
+  `src/engine/filter.zig`, `src/api/v9.zig`, `src/api/rib.zig`,
+  `src/utils/clock.zig`). No exported behaviour change.
 
 ### Changed
 
@@ -98,7 +107,6 @@ OpenMiles records notable changes using
   instead of extending the cut 0.11.7 section.
 
 ## [0.11.7] - 2026-12-11
-
 ### Changed
 
 - The plugin scans no longer allocate a per-file provider-list snapshot to

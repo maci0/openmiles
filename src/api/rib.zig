@@ -257,13 +257,23 @@ fn configuredTempDir(dir: []const u8, buf: []u8) ?[]const u8 {
 /// in-memory providers floods stderr with one misconfiguration. The first
 /// report carries the remedy; later opens fall back silently. State is
 /// process-lifetime: a changed environment is not re-read (see tempDir).
+/// Guarded by temp_dir_mutex: concurrent opens race the check-then-set
+/// (a torn pair, or two reports of one misconfiguration) without it. The
+/// print runs unlocked: a racing second report sees the mark and stays
+/// silent, so the mutex only pins the claim, never the stderr write.
 var temp_dir_reported: ?struct { source: []const u8, reason: []const u8 } = null;
+var temp_dir_mutex: std.Io.Mutex = .init;
 
 fn reportTempDir(source: []const u8, reason: []const u8) void {
+    temp_dir_mutex.lockUncancelable(io);
     if (temp_dir_reported) |seen| {
-        if (std.mem.eql(u8, seen.source, source) and std.mem.eql(u8, seen.reason, reason)) return;
+        if (std.mem.eql(u8, seen.source, source) and std.mem.eql(u8, seen.reason, reason)) {
+            temp_dir_mutex.unlock(io);
+            return;
+        }
     }
     temp_dir_reported = .{ .source = source, .reason = reason };
+    temp_dir_mutex.unlock(io);
     std.debug.print("openmiles: ignoring {s} ({s}); the ASI image is written to the current directory instead\n", .{ source, reason });
 }
 
