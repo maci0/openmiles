@@ -25,11 +25,9 @@ Reported per value:
   MISSING   a documented value the source stopped naming, or the reverse
 """
 
-import argparse
 import re
-import sys
 
-from gate_common import ROOT, main_guard, version_scan
+from gate_common import ROOT, gate_parser, main_guard
 
 PROG = "check_config_docs.py"
 
@@ -118,24 +116,14 @@ def document_problems(path, text, required):
 
 
 def main():
-    _rc = version_scan(PROG, ROOT, sys.argv[1:])
-    if _rc is not None:
-        return _rc
-    parser = argparse.ArgumentParser(
-        prog=PROG,
-        allow_abbrev=False,
-        # Keep the docstring's column-aligned file list; the default
-        # formatter reflows it into one paragraph.
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        description=__doc__,
-        epilog="Exit status: 0 every documented value is the one the code reads, "
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 every documented value is the one the code reads, "
         "1 one has drifted, 2 bad invocation.",
+        description=__doc__,
     )
-    parser.add_argument(
-        "--version",
-        action="store_true",
-        help="show this script's version",
-    )
+    if isinstance(parser, int):
+        return parser
     parser.parse_args()
 
     logger = read(LOGGER)

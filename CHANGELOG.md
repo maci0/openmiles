@@ -85,6 +85,14 @@ OpenMiles records notable changes using
   header-declared extent, so a lying RIFF size cannot slice past the
   caller's allocation.
 
+### Changed
+
+- The `scripts/*.py` gates' shared parser and pinned-zig lookup now live
+  once in `scripts/gate_common.py` (`gate_parser`, `checked_zig`) instead
+  of a copy in every `main()`; exit codes and `--help` output are
+  unchanged. The five empty timer callbacks in `src/main_test.zig` now
+  share the file's one `noopTimerCb`.
+
 ## [0.11.1] - 2026-12-11
 
 ### Changed

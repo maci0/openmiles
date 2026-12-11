@@ -52,15 +52,13 @@ Exit status: 0 every declared test ran, 1 a declared test ran nowhere
 or the collection could not be read, 2 bad invocation.
 """
 
-import argparse
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from gate_common import ROOT, deterministic_env, main_guard, version_scan, zig_unescape
+from gate_common import ROOT, checked_zig, deterministic_env, gate_parser, main_guard, zig_unescape
 
 PROG = "check_test_collection.py"
 EXPECTED_TEST_BINARIES = 2  # test_root.zig + engine_test_root.zig
@@ -109,42 +107,6 @@ def embedded_names(data):
         except UnicodeDecodeError:  # noqa: PERF203
             continue
     return names
-
-
-def checked_zig():
-    """Path to zig, requiring the version build.zig.zon pins.
-
-    A stray zig would build binaries with an unaudited runner, so assert
-    the zon pin here instead of trusting a `make` preflight. The --no-run
-    and explicit-binary modes invoke no zig and are exempt.
-    """
-    zig = shutil.which("zig")
-    if zig is None:
-        print("error: zig not found on PATH", file=sys.stderr)
-        sys.exit(1)
-    zon = (ROOT / "build.zig.zon").read_text(encoding="utf-8")
-    want_m = re.search(r'\.minimum_zig_version\s*=\s*"([^"]+)"', zon)
-    if want_m is None:
-        print("error: no .minimum_zig_version in build.zig.zon", file=sys.stderr)
-        sys.exit(1)
-    # S603: a fixed argv list with no shell, running the zig resolved above.
-    have_zig = subprocess.run(  # noqa: S603
-        [zig, "version"],
-        env=deterministic_env(),
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=60,
-        check=False,
-    ).stdout.strip()
-    if have_zig != want_m.group(1):
-        print(
-            f"error: zig {want_m.group(1)} required, found {have_zig or 'unreadable'} "
-            "(see .minimum_zig_version in build.zig.zon)",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    return zig
 
 
 def build_test_binaries():
@@ -221,24 +183,15 @@ def collected_names(binaries):
 
 
 def main(argv=None):
-    _rc = version_scan(PROG, ROOT, sys.argv[1:] if argv is None else list(argv))
-    if _rc is not None:
-        return _rc
-    parser = argparse.ArgumentParser(
-        prog=PROG,
-        allow_abbrev=False,
-        # Keep the docstring's two-option usage block; the default formatter
-        # reflows it into run-on text behind argparse's generated usage.
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        description=__doc__,
-        epilog="Exit status: 0 every declared test ran, 1 a declared test ran nowhere "
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 every declared test ran, 1 a declared test ran nowhere "
         "or the collection could not be read, 2 bad invocation.",
+        description=__doc__,
+        argv=argv,
     )
-    parser.add_argument(
-        "--version",
-        action="store_true",
-        help="show this script's version",
-    )
+    if isinstance(parser, int):
+        return parser
     parser.add_argument(
         "--no-run",
         action="store_true",

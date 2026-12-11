@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Shared plumbing for the scripts/*.py gates: project root and --version."""
 
+import argparse
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -145,6 +148,69 @@ def version_scan(prog: str, root: Path, argv: list[str]) -> int | None:
         print(f"{prog}: --version takes no other arguments", file=sys.stderr)
         return 2
     return None
+
+
+def gate_parser(
+    prog: str, epilog: str, *, description: str | None, argv: list[str] | None = None
+) -> argparse.ArgumentParser | int:
+    """The ArgumentParser every gate builds, or the version_scan exit code.
+
+    Pass `argv` (sys.argv[1:] when None) for importable mains that take an
+    explicit argv. The --version flag is declared here, so a sole --version
+    is answered before parsing and a stray one rejected, as version_scan did.
+    """
+    rc = version_scan(prog, ROOT, sys.argv[1:] if argv is None else list(argv))
+    if rc is not None:
+        return rc
+    parser = argparse.ArgumentParser(
+        prog=prog,
+        allow_abbrev=False,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=description,
+        epilog=epilog,
+    )
+    parser.add_argument("--version", action="store_true", help="show this script's version")
+    return parser
+
+
+def checked_zig() -> str:
+    """Path to zig, requiring the version build.zig.zon pins.
+
+    The verdict depends on the bundled clang, so a stray zig would apply an
+    unaudited warning set or build binaries with an unaudited runner. Exit 1
+    (not 2): the invocation is fine, the check cannot run.
+    """
+    zig = shutil.which("zig")
+    if zig is None:
+        print(
+            "error: zig not found on PATH; `make check-toolchain` names the version",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    want_m = re.search(
+        r'\.minimum_zig_version\s*=\s*"([^"]+)"',
+        (ROOT / "build.zig.zon").read_text(encoding="utf-8"),
+    )
+    if want_m is None:
+        print("error: no .minimum_zig_version in build.zig.zon", file=sys.stderr)
+        sys.exit(1)
+    # S603: a fixed argv list with no shell, running the zig resolved above.
+    have_zig = subprocess.run(  # noqa: S603
+        [zig, "version"],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    ).stdout.strip()
+    if have_zig != want_m.group(1):
+        print(
+            f"error: zig {want_m.group(1)} required, found {have_zig or 'unreadable'} "
+            "(see .minimum_zig_version in build.zig.zon)",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    return zig
 
 
 def main_guard(prog: str, main: Callable[[], int], fail_code: int = 1) -> None:

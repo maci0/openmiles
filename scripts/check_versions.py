@@ -28,11 +28,9 @@ compile against and the tree never builds, so the gate that proves the five
 lists agree has to notice it appearing there first.
 """
 
-import argparse
 import re
-import sys
 
-from gate_common import ROOT, main_guard, version_scan
+from gate_common import ROOT, gate_parser, main_guard
 
 PROG = "check_versions.py"
 
@@ -243,24 +241,14 @@ def readme_problems(build_versions, build_default, readme):
 
 
 def main():
-    _rc = version_scan(PROG, ROOT, sys.argv[1:])
-    if _rc is not None:
-        return _rc
-    parser = argparse.ArgumentParser(
-        prog=PROG,
-        allow_abbrev=False,
-        # Keep the docstring's column-aligned file list; the default
-        # formatter reflows it into one paragraph.
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        description=__doc__,
-        epilog="Exit status: 0 every value is swept or declared unswept, 1 a value is not, "
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 every value is swept or declared unswept, 1 a value is not, "
         "2 bad invocation.",
+        description=__doc__,
     )
-    parser.add_argument(
-        "--version",
-        action="store_true",
-        help="show this script's version",
-    )
+    if isinstance(parser, int):
+        return parser
     parser.parse_args()
 
     build_zig = BUILD_ZIG.read_text(encoding="utf-8")

@@ -20,15 +20,19 @@ and reports the count it checked, so a document that stops carrying examples is
 visible rather than silent.
 """
 
-import argparse
 import re
-import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
-from gate_common import ROOT, deterministic_env, main_guard, prefix_map_flags, version_scan
+from gate_common import (
+    ROOT,
+    checked_zig,
+    deterministic_env,
+    gate_parser,
+    main_guard,
+    prefix_map_flags,
+)
 
 PROG = "check_examples.py"
 
@@ -122,58 +126,16 @@ CFLAGS = [
 
 
 def main():
-    _rc = version_scan(PROG, ROOT, sys.argv[1:])
-    if _rc is not None:
-        return _rc
-    parser = argparse.ArgumentParser(
-        prog=PROG,
-        allow_abbrev=False,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 every snippet compiles, 1 one does not, 2 bad invocation.",
         description=__doc__,
-        epilog="Exit status: 0 every snippet compiles, 1 one does not, 2 bad invocation.",
     )
-    parser.add_argument(
-        "--version",
-        action="store_true",
-        help="show this script's version",
-    )
+    if isinstance(parser, int):
+        return parser
     parser.parse_args()
 
-    zig = shutil.which("zig")
-    if zig is None:
-        print(
-            "error: zig not found on PATH; `make check-toolchain` names the version",
-            file=sys.stderr,
-        )
-        # 1, not 2: the invocation is fine, the check cannot run. 2 is
-        # reserved for a bad argument.
-        sys.exit(1)
-
-    # Standalone pin as in check_header.py: the verdict depends on the bundled
-    # clang, and outside `make lint` a stray zig would apply an unaudited
-    # warning set.
-    zon_text = (ROOT / "build.zig.zon").read_text(encoding="utf-8")
-    want_zig = re.search(r'\.minimum_zig_version\s*=\s*"([^"]+)"', zon_text)
-    if want_zig is None:
-        print("error: no .minimum_zig_version in build.zig.zon", file=sys.stderr)
-        sys.exit(1)
-    # S603: a fixed argv list with no shell, running the zig resolved above.
-    have_zig = subprocess.run(  # noqa: S603
-        [zig, "version"],
-        env=deterministic_env(),
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=60,
-        check=False,
-    ).stdout.strip()
-    if have_zig != want_zig.group(1):
-        print(
-            f"error: zig {want_zig.group(1)} required, found {have_zig or 'unreadable'} "
-            "(see .minimum_zig_version in build.zig.zon)",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+    zig = checked_zig()
 
     problems = []
     checked = 0

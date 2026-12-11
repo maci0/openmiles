@@ -38,12 +38,11 @@ This reads the pins back out of each file and compares them, reporting:
               across the workflows
 """
 
-import argparse
 import hashlib
 import re
 import sys
 
-from gate_common import ROOT, main_guard, version_scan
+from gate_common import ROOT, gate_parser, main_guard
 
 PROG = "check_toolchain_pins.py"
 
@@ -889,22 +888,13 @@ def zig_digest_shape_problems(pins):
 
 
 def main():
-    _rc = version_scan(PROG, ROOT, sys.argv[1:])
-    if _rc is not None:
-        return _rc
-    parser = argparse.ArgumentParser(
-        prog=PROG,
-        allow_abbrev=False,
-        # Keeps the docstring's finding list from reflowing.
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 every pin agrees, 1 they disagree, 2 bad invocation.",
         description=__doc__,
-        epilog="Exit status: 0 every pin agrees, 1 they disagree, 2 bad invocation.",
     )
-    parser.add_argument(
-        "--version",
-        action="store_true",
-        help="show this script's version",
-    )
+    if isinstance(parser, int):
+        return parser
     parser.parse_args()
 
     makefile = read(MAKEFILE)

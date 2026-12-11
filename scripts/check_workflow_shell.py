@@ -19,7 +19,6 @@ checked on every `make lint` and a new step is checked by writing it.
 
 from __future__ import annotations
 
-import argparse
 import re
 import shutil
 import subprocess
@@ -27,7 +26,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-from gate_common import ROOT, deterministic_env, main_guard, version_scan
+from gate_common import ROOT, deterministic_env, gate_parser, main_guard
 
 WORKFLOWS = ROOT / ".github"
 
@@ -423,23 +422,13 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
 
 
 def main() -> int:
-    _rc = version_scan(PROG, ROOT, sys.argv[1:])
-    if _rc is not None:
-        return _rc
-    parser = argparse.ArgumentParser(
-        prog=PROG,
-        allow_abbrev=False,
-        # Keep the docstring's list of unreadable shapes; the default
-        # formatter reflows it into the prose.
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 every run block is clean, 1 one is not, 2 bad invocation.",
         description=__doc__,
-        epilog="Exit status: 0 every run block is clean, 1 one is not, 2 bad invocation.",
     )
-    parser.add_argument(
-        "--version",
-        action="store_true",
-        help="show this script's version",
-    )
+    if isinstance(parser, int):
+        return parser
     parser.parse_args()
 
     shellcheck = shutil.which("shellcheck")

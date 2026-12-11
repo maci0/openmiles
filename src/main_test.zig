@@ -5458,9 +5458,7 @@ test "buildAdpcmWav contains fact and data chunks" {
 }
 
 test "Timer init deinit and default properties" {
-    const dummy_cb = struct {
-        fn cb(_: u32) callconv(.winapi) void {}
-    }.cb;
+    const dummy_cb = dummyTimerCb;
     const allocator = testing.allocator;
     const timer = try openmiles.Timer.init(allocator, dummy_cb);
 
@@ -5476,9 +5474,7 @@ test "Timer setPeriodUs clamps zero and oversized periods" {
     // callback at full speed, and a period past u32 would truncate. Both
     // clamps are documented on setPeriodUs/min_period_us (the
     // frequency-conversion test reaches only the floor, through the API).
-    const dummy_cb = struct {
-        fn cb(_: u32) callconv(.winapi) void {}
-    }.cb;
+    const dummy_cb = dummyTimerCb;
     const allocator = testing.allocator;
     const timer = try openmiles.Timer.init(allocator, dummy_cb);
     defer timer.deinit();
@@ -5504,9 +5500,7 @@ test "Timer setPeriodUs clamps zero and oversized periods" {
 }
 
 test "Timer setPeriodUs and setUserData" {
-    const dummy_cb = struct {
-        fn cb(_: u32) callconv(.winapi) void {}
-    }.cb;
+    const dummy_cb = dummyTimerCb;
     const allocator = testing.allocator;
     const timer = try openmiles.Timer.init(allocator, dummy_cb);
     defer timer.deinit();
@@ -5519,9 +5513,7 @@ test "Timer setPeriodUs and setUserData" {
 }
 
 test "AIL_set_timer_frequency/period/divisor convert to the right period (SDK)" {
-    const dummy_cb = struct {
-        fn cb(_: u32) callconv(.winapi) void {}
-    }.cb;
+    const dummy_cb = dummyTimerCb;
     const timer = try openmiles.Timer.init(testing.allocator, dummy_cb);
     defer timer.deinit();
 
@@ -5596,9 +5588,7 @@ test "Timer start and stop lifecycle" {
 }
 
 test "Timer double start is idempotent" {
-    const dummy_cb = struct {
-        fn cb(_: u32) callconv(.winapi) void {}
-    }.cb;
+    const dummy_cb = dummyTimerCb;
     const allocator = testing.allocator;
     const timer = try openmiles.Timer.init(allocator, dummy_cb);
     defer timer.deinit();
@@ -9156,6 +9146,7 @@ test "DLS unload C-ABI variants free a loaded soundfont" {
 }
 
 fn noopTimerCb(_: u32) callconv(.winapi) void {}
+const dummyTimerCb = noopTimerCb;
 
 test "release_all_timers frees registered timers and registration still works" {
     // `!= null` alone would pass if release_all_timers freed nothing (leak)

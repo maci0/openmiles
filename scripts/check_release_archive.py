@@ -16,12 +16,11 @@ The entry list is read out of package_release.sh rather than restated here, so
 the gate and the packager cannot disagree about what ships.
 """
 
-import argparse
 import posixpath
 import re
 import sys
 
-from gate_common import ROOT, main_guard, version_scan
+from gate_common import ROOT, gate_parser, main_guard
 
 PROG = "check_release_archive.py"
 
@@ -79,23 +78,13 @@ def link_target(raw: str) -> str | None:
 
 
 def main() -> int:  # noqa: C901
-    _rc = version_scan(PROG, ROOT, sys.argv[1:])
-    if _rc is not None:
-        return _rc
-    ap = argparse.ArgumentParser(
-        prog=PROG,
-        allow_abbrev=False,
-        # Keep the docstring's paragraphs; the default formatter reflows them
-        # into one (every sibling gate passes this).
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+    ap = gate_parser(
+        PROG,
+        "Exit status: 0 the archive carries what it names, 1 it does not, 2 bad invocation.",
         description=__doc__,
-        epilog="Exit status: 0 the archive carries what it names, 1 it does not, 2 bad invocation.",
     )
-    ap.add_argument(
-        "--version",
-        action="store_true",
-        help="show this script's version",
-    )
+    if isinstance(ap, int):
+        return ap
     ap.parse_args()
 
     entries = parse_entries(PACKAGER.read_text(encoding="utf-8"))

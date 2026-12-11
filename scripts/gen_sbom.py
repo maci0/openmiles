@@ -32,7 +32,6 @@ and exits 1 when they differ, so a header swap or a pip bump that forgets the
 inventory fails `make lint` instead of publishing a stale one.
 """
 
-import argparse
 import json
 import re
 import sys
@@ -41,7 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from check_vendored import DEPS, read_sums, readme_entries
-from gate_common import ROOT, main_guard, version_scan
+from gate_common import ROOT, gate_parser, main_guard
 
 PROG = "gen_sbom.py"
 SBOM = ROOT / "SBOM.cdx.json"
@@ -743,22 +742,13 @@ def document():
 
 
 def main():
-    _rc = version_scan(PROG, ROOT, sys.argv[1:])
-    if _rc is not None:
-        return _rc
-    parser = argparse.ArgumentParser(
-        prog=PROG,
-        allow_abbrev=False,
-        # Keeps the docstring's list of source records from reflowing.
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 SBOM written or current, 1 out of date, 2 bad invocation.",
         description=__doc__,
-        epilog="Exit status: 0 SBOM written or current, 1 out of date, 2 bad invocation.",
     )
-    parser.add_argument(
-        "--version",
-        action="store_true",
-        help="show this script's version",
-    )
+    if isinstance(parser, int):
+        return parser
     parser.add_argument(
         "--check",
         action="store_true",

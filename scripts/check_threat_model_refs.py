@@ -25,13 +25,15 @@ because pointing it at a neighbouring occurrence would be a false pass.
 
 from __future__ import annotations
 
-import argparse
 import re
 import sys
 from collections import Counter
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
-from gate_common import ROOT, main_guard, version_scan
+if TYPE_CHECKING:
+    import argparse
+
+from gate_common import ROOT, gate_parser, main_guard
 
 # A source path (a shipped extension), a line number, and a bare anchor
 # identifier. Ranges are rejected: "138-176" cannot be checked against one
@@ -143,23 +145,13 @@ def scan(
 
 
 def main() -> int:  # noqa: C901
-    _rc = version_scan(PROG, ROOT, sys.argv[1:])
-    if _rc is not None:
-        return _rc
-    parser = argparse.ArgumentParser(
-        prog=PROG,
-        allow_abbrev=False,
-        # Keep the docstring's column-aligned list of the four finding kinds;
-        # the default formatter reflows it into one paragraph.
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 every reference resolves, 1 one does not, 2 bad invocation.",
         description=__doc__,
-        epilog="Exit status: 0 every reference resolves, 1 one does not, 2 bad invocation.",
     )
-    parser.add_argument(
-        "--version",
-        action="store_true",
-        help="show this script's version",
-    )
+    if isinstance(parser, int):
+        return parser
     parser.add_argument(
         "--verbose",
         action="store_true",

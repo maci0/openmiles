@@ -25,15 +25,19 @@ Symbols the header does not declare are listed at the end as a coverage count.
 The header is a documented core subset, so that part is informational.
 """
 
-import argparse
 import re
-import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
-from gate_common import ROOT, deterministic_env, main_guard, prefix_map_flags, version_scan
+from gate_common import (
+    ROOT,
+    checked_zig,
+    deterministic_env,
+    gate_parser,
+    main_guard,
+    prefix_map_flags,
+)
 
 PROG = "check_header.py"
 
@@ -550,39 +554,7 @@ def compile_problems():
     #error against the SUPPORTED_VERSIONS list, so drift fails here.
     """
     problems = []
-    # The verdict depends on the bundled clang, so assert the pin here, not
-    # via `make check-toolchain`: run standalone (as release.yml does), a
-    # stray zig would apply an unvetted warning set.
-    zig = shutil.which("zig")
-    if zig is None:
-        print(
-            "error: zig not found on PATH; `make check-toolchain` names the version",
-            file=sys.stderr,
-        )
-        # 1, not 2: every gate reserves 2 for a bad argument.
-        sys.exit(1)
-    zon_text = (ROOT / "build.zig.zon").read_text(encoding="utf-8")
-    want_zig = re.search(r'\.minimum_zig_version\s*=\s*"([^"]+)"', zon_text)
-    if want_zig is None:
-        print("error: no .minimum_zig_version in build.zig.zon", file=sys.stderr)
-        sys.exit(1)
-    # S603: a fixed argv list with no shell, running the zig resolved above.
-    have_zig = subprocess.run(  # noqa: S603
-        [zig, "version"],
-        env=deterministic_env(),
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=60,
-        check=False,
-    ).stdout.strip()
-    if have_zig != want_zig.group(1):
-        print(
-            f"error: zig {want_zig.group(1)} required, found {have_zig or 'unreadable'} "
-            "(see .minimum_zig_version in build.zig.zon)",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+    zig = checked_zig()
     for version in SUPPORTED_VERSIONS:
         proc = compile_version(zig, version)
         if proc.returncode != 0:
@@ -721,22 +693,13 @@ def compile_version(zig, version):
 
 
 def main():
-    _rc = version_scan(PROG, ROOT, sys.argv[1:])
-    if _rc is not None:
-        return _rc
-    parser = argparse.ArgumentParser(
-        prog=PROG,
-        allow_abbrev=False,
-        # Keeps the docstring's column-aligned finding list from reflowing.
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 header and export table agree, 1 they disagree, 2 bad invocation.",
         description=__doc__,
-        epilog="Exit status: 0 header and export table agree, 1 they disagree, 2 bad invocation.",
     )
-    parser.add_argument(
-        "--version",
-        action="store_true",
-        help="show this script's version",
-    )
+    if isinstance(parser, int):
+        return parser
     parser.add_argument(
         "--verbose",
         action="store_true",

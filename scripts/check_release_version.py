@@ -48,14 +48,13 @@ describe. A section that exists only in the working tree (not yet committed)
 has no cut commit and the check passes it by construction.
 """
 
-import argparse
 import json
 import re
 import shutil
 import subprocess
 import sys
 
-from gate_common import ROOT, deterministic_env, main_guard, version_scan
+from gate_common import ROOT, deterministic_env, gate_parser, main_guard
 
 PROG = "check_release_version.py"
 
@@ -411,22 +410,13 @@ def tagged_problems(version: str, secs) -> list[str]:
 
 
 def main() -> int:
-    _rc = version_scan(PROG, ROOT, sys.argv[1:])
-    if _rc is not None:
-        return _rc
-    parser = argparse.ArgumentParser(
-        prog=PROG,
-        allow_abbrev=False,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 version, changelog, and SBOM agree, 1 they do not, 2 bad invocation.",
         description=__doc__,
-        epilog="Exit status: 0 version, changelog, and SBOM agree, "
-        "1 they do not, 2 bad invocation.",
     )
-    parser.add_argument(
-        "--version",
-        action="store_true",
-        help="show this script's version",
-    )
+    if isinstance(parser, int):
+        return parser
     parser.parse_args()
 
     problems = []

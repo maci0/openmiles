@@ -33,12 +33,11 @@ Exit status: 0 every skip site is named, 1 a site is unnamed or a note
 is stale, 2 bad invocation.
 """
 
-import argparse
 import re
 import sys
 from pathlib import Path
 
-from gate_common import ROOT, main_guard, version_scan
+from gate_common import ROOT, gate_parser, main_guard
 from gate_common import zig_unescape as unescape
 
 PROG = "check_test_skips.py"
@@ -316,22 +315,15 @@ def skip_sites(path: Path) -> list[tuple[str, int, str]]:
 
 def main(argv: list[str] | None = None) -> int:
     """Audit every SkipZigTest site against the printed skip notes."""
-    _rc = version_scan(PROG, ROOT, sys.argv[1:] if argv is None else list(argv))
-    if _rc is not None:
-        return _rc
-    parser = argparse.ArgumentParser(
-        prog=PROG,
-        allow_abbrev=False,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        description=__doc__,
-        epilog="Exit status: 0 every skip site is named, 1 a site is unnamed "
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 every skip site is named, 1 a site is unnamed "
         "or a note is stale, 2 bad invocation.",
+        description=__doc__,
+        argv=argv,
     )
-    parser.add_argument(
-        "--version",
-        action="store_true",
-        help="show this script's version",
-    )
+    if isinstance(parser, int):
+        return parser
     parser.add_argument(
         "files", nargs="*", help="source files to audit (default: every .zig under src/)"
     )

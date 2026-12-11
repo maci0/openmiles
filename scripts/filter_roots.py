@@ -21,12 +21,11 @@ Usage: filter_roots.py FILTER
 Exit status: 0 answered, 1 a root file could not be read, 2 bad invocation.
 """
 
-import argparse
 import re
 import sys
 from pathlib import Path
 
-from gate_common import ROOT, main_guard, version_scan
+from gate_common import ROOT, gate_parser, main_guard
 from gate_common import zig_unescape as unescape
 
 PROG = "filter_roots.py"
@@ -119,18 +118,15 @@ def root_matches(root_file: Path, needle: str) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     """Print one line per binary the filter does not match in."""
-    _rc = version_scan(PROG, ROOT, sys.argv[1:] if argv is None else list(argv))
-    if _rc is not None:
-        return _rc
-    parser = argparse.ArgumentParser(
-        prog=PROG,
-        allow_abbrev=False,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 answered, 1 a root file could not be read, 2 bad invocation.",
         description=__doc__,
-        usage="%(prog)s [-h] [--version] filter",
-        epilog="Exit status: 0 answered, 1 a root file could not be read, 2 bad invocation.",
+        argv=argv,
     )
-    parser.add_argument("--version", action="store_true", help="show this script's version")
+    if isinstance(parser, int):
+        return parser
+    parser.usage = "%(prog)s [-h] [--version] filter"
     # Optional here so an unrecognized flag is named as the error; a required
     # positional makes argparse report the missing FILTER first and never
     # name the mistyped flag (`filter_roots.py --bogus`). The check below

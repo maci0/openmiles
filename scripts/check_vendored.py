@@ -22,13 +22,11 @@ header swap. Review the diff before committing it: the point of the check is
 that changing a digest is a conscious act.
 """
 
-import argparse
 import hashlib
 import re
-import sys
 from typing import NamedTuple
 
-from gate_common import ROOT, main_guard, version_scan
+from gate_common import ROOT, gate_parser, main_guard
 
 PROG = "check_vendored.py"
 
@@ -420,23 +418,13 @@ def read_sums():
 
 
 def main():  # noqa: C901
-    _rc = version_scan(PROG, ROOT, sys.argv[1:])
-    if _rc is not None:
-        return _rc
-    parser = argparse.ArgumentParser(
-        prog=PROG,
-        allow_abbrev=False,
-        # Keep the docstring's column-aligned finding list; the default
-        # formatter reflows it into one paragraph.
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 deps/ matches SHA256SUMS, 1 they disagree, 2 bad invocation.",
         description=__doc__,
-        epilog="Exit status: 0 deps/ matches SHA256SUMS, 1 they disagree, 2 bad invocation.",
     )
-    parser.add_argument(
-        "--version",
-        action="store_true",
-        help="show this script's version",
-    )
+    if isinstance(parser, int):
+        return parser
     parser.add_argument(
         "--update",
         action="store_true",
