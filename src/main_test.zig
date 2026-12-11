@@ -11007,6 +11007,48 @@ test "AIL_digital_configuration reports rate + DIG_F_* format, null-safe" {
     dg.AIL_digital_configuration(mono, &rate, &format, null);
     try testing.expectEqual(@as(i32, 22050), rate);
     try testing.expectEqual(@as(i32, 1), format); // DIG_F_MONO_16
+
+    // A driver wider than stereo reports the DIG_F_MULTICHANNEL_MASK spelling
+    // AIL_WAV_file_write reads back: channel count in the high 16 bits, gated
+    // to MSS 8.0+ (pre-8.0 bit 16 was DIG_F_USING_ASI). Below 8.0 the stereo
+    // code stands, as the write side falls back to it.
+    const multi = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 6);
+    defer multi.deinit();
+    dg.AIL_digital_configuration(multi, &rate, &format, null);
+    if (openmiles.mss_version >= 80) {
+        try testing.expectEqual(@as(i32, @intCast((@as(u32, 6) << 16) | openmiles.dig_f_multichannel_mask | @as(u32, @backingInt(openmiles.DigFormat.stereo_16)))), format);
+    } else {
+        try testing.expectEqual(@as(i32, 3), format); // DIG_F_STEREO_16
+    }
+}
+
+test "AIL_stream_info reports the multichannel DIG_F spelling for a wide stream" {
+    // Both arms (decoder and driver fallback) go through digFormatCode, the
+    // encoding half of AIL_WAV_file_write's multichannel decode.
+    const multi = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 6);
+    defer multi.deinit();
+    const s = try openmiles.Sample.init(multi);
+    defer s.deinit();
+
+    var sndtype: i32 = -1;
+    api_stream.AIL_stream_info(s, null, &sndtype, null, null);
+    if (openmiles.mss_version >= 80) {
+        try testing.expectEqual(@as(i32, @intCast((@as(u32, 6) << 16) | openmiles.dig_f_multichannel_mask | @as(u32, @backingInt(openmiles.DigFormat.stereo_16)))), sndtype);
+    } else {
+        try testing.expectEqual(@as(i32, 3), sndtype); // DIG_F_STEREO_16
+    }
+
+    const pcm: [1200]u8 = @splat(0); // 100 frames of 6ch 16-bit
+    const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 6, 44100, 16);
+    defer testing.allocator.free(wav);
+    try s.loadFromMemory(wav, true);
+    sndtype = -1;
+    api_stream.AIL_stream_info(s, null, &sndtype, null, null);
+    if (openmiles.mss_version >= 80) {
+        try testing.expectEqual(@as(i32, @intCast((@as(u32, 6) << 16) | openmiles.dig_f_multichannel_mask | @as(u32, @backingInt(openmiles.DigFormat.stereo_16)))), sndtype);
+    } else {
+        try testing.expectEqual(@as(i32, 3), sndtype); // DIG_F_STEREO_16
+    }
 }
 
 test "AIL_3D_position/velocity/orientation round-trip (H3DPOBJECT: sample + listener)" {

@@ -98,6 +98,7 @@ pub const dig_f_16bits_mask = digital_mod.dig_f_16bits_mask;
 pub const dig_f_stereo_mask = digital_mod.dig_f_stereo_mask;
 pub const dig_f_using_asi_mask = digital_mod.dig_f_using_asi_mask;
 pub const dig_f_multichannel_mask = digital_mod.dig_f_multichannel_mask;
+pub const digFormatCode = digital_mod.digFormatCode;
 pub const QuickStatus = digital_mod.QuickStatus;
 pub const SamplePcmFormat = digital_mod.SamplePcmFormat;
 pub const FalloffGraphPoint = digital_mod.FalloffGraphPoint;

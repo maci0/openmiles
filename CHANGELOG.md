@@ -100,6 +100,10 @@ OpenMiles records notable changes using
   harness/header gates) are now errors, Python annotation/docstring rules
   run as a per-file ratchet instead of being off wholesale, and
   `tests/test_utils.h` gains its missing final newline.
+- `AIL_digital_configuration` and `AIL_stream_info` report the
+  `DIG_F_MULTICHANNEL_MASK` spelling on MSS 8.0+ for more than two channels
+  (count in the high 16 bits), matching `AIL_WAV_file_write`; a wide driver
+  or stream no longer reports stereo. Pre-8.0 keeps the stereo code.
 
 ### Changed
 

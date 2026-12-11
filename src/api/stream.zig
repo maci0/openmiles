@@ -319,10 +319,7 @@ pub fn AIL_stream_info(s_opt: ?*Sample, datarate: ?*i32, sndtype: ?*i32, length:
         const bps64: u64 = if (bps > 0) bps else 2;
         const b: i32 = @intCast(bps64 * 8);
         if (datarate) |p| p.* = @intCast(@min(@as(u64, dec.outputSampleRate) * ch * bps64, std.math.maxInt(i32)));
-        if (sndtype) |p| p.* = @intCast(switch (ch) {
-            1 => if (b == 8) @backingInt(openmiles.DigFormat.mono_8) else @backingInt(openmiles.DigFormat.mono_16),
-            else => if (b == 8) @backingInt(openmiles.DigFormat.stereo_8) else @backingInt(openmiles.DigFormat.stereo_16),
-        });
+        if (sndtype) |p| p.* = openmiles.digFormatCode(@intCast(ch), b != 8);
         // cached_length_frames is captured once at load (finishDecoderLoad);
         // ma_sound_get_length_in_pcm_frames would rescan the compressed
         // stream on every poll.
@@ -340,10 +337,7 @@ pub fn AIL_stream_info(s_opt: ?*Sample, datarate: ?*i32, sndtype: ?*i32, length:
         const rate: u64 = if (engine_rate > 0) engine_rate else 44100;
         const ch: u64 = if (engine_ch > 0) @intCast(engine_ch) else 2;
         if (datarate) |p| p.* = @intCast(@min(rate *| ch *| 2, std.math.maxInt(i32)));
-        if (sndtype) |p| p.* = @intCast(switch (ch) {
-            1 => @backingInt(openmiles.DigFormat.mono_16),
-            else => @backingInt(openmiles.DigFormat.stereo_16),
-        });
+        if (sndtype) |p| p.* = openmiles.digFormatCode(@intCast(ch), true);
         if (length) |p| p.* = 0;
         if (memory) |p| p.* = 0;
     }

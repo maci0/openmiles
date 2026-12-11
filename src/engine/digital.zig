@@ -721,6 +721,26 @@ pub const dig_f_stereo_mask: u32 = 2; // DIG_F_STEREO_MASK
 pub const dig_f_using_asi_mask: u32 = 16; // DIG_F_USING_ASI (pre-8.0)
 pub const dig_f_multichannel_mask: u32 = 16; // DIG_F_MULTICHANNEL_MASK (8.0+)
 
+/// The DIG_F_* format word for `channels` channels at 8- or 16-bit, the
+/// encoding half of `AIL_WAV_file_write`'s decode: MSS 8.0+ spells more than
+/// stereo as the channel count in the high 16 bits under
+/// DIG_F_MULTICHANNEL_MASK, over the same low mono/stereo bits; pre-8.0 has
+/// no multichannel spelling (bit 16 was DIG_F_USING_ASI), so a wide layout
+/// reports the stereo code.
+pub fn digFormatCode(channels: u32, is_16bit: bool) i32 {
+    const low: u32 = @backingInt(if (channels >= 2)
+        (if (is_16bit) DigFormat.stereo_16 else DigFormat.stereo_8)
+    else if (is_16bit)
+        DigFormat.mono_16
+    else
+        DigFormat.mono_8);
+    if (channels > 2 and root.mss_version >= 80) {
+        const word: u32 = (@as(u32, @min(channels, std.math.maxInt(u16))) << 16) | dig_f_multichannel_mask | low;
+        return @as(i32, @bitCast(word));
+    }
+    return @intCast(low);
+}
+
 /// QSTAT_* codes AIL_quick_status reports (its own enum, not SMP_*).
 pub const QuickStatus = enum(u32) {
     done = 1, // QSTAT_DONE
