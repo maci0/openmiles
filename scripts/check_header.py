@@ -13,6 +13,9 @@ resulting declaration is checked for:
 
   UNDECLARED  the header declares a symbol the export table never provides
   RETURN      the declared return type disagrees with the implementation
+  PARAM       a scalar parameter's kind (S32/U32/F32, or a pointer to one)
+              disagrees with the implementation; same stack size, so ARITY
+              cannot see it, but the DLL reads the other kind's bits
   ARITY       the declared argument count does not match the export's stack size
   CONVENTION  the header's calling convention disagrees with the export's
   RANGE       the symbol is declared for a version range that does not export it
@@ -288,6 +291,90 @@ def zig_returns():
     return rets
 
 
+# Scalar kinds whose C and Zig spellings must agree per parameter slot: an
+# S32/F32 swap keeps the stack size, so ARITY passes while the DLL reads
+# integer bits as a float (or the reverse) and every level is garbage.
+PARAM_KINDS = {
+    "S32": "i32",
+    "U32": "u32",
+    "F32": "f32",
+    "S64": "i64",
+    "U64": "u64",
+}
+ZIG_FN_PARAMS_RE = re.compile(
+    r"^pub fn ([A-Za-z0-9_]+)\((.*?)\)\s+callconv\(\.winapi\)",
+    re.MULTILINE,
+)
+
+
+def zig_param_kinds() -> dict[str, list[set[str]]]:
+    """Return {name: [{kind, ...} per parameter]} for the winapi exports.
+
+    Only exact scalar spellings are recorded (`name: i32`, `name: ?*f32`);
+    handles, `anyopaque` and comptime parameters record an empty slot
+    (unknown), so a header spelling the gate cannot map is never flagged.
+    One entry per signature, merged by position when a name has variants.
+    """
+    kinds = {}
+    for src in sorted((ROOT / "src" / "api").glob("*.zig")):
+        for m in ZIG_FN_PARAMS_RE.finditer(src.read_text(encoding="utf-8")):
+            slots = kinds.setdefault(m.group(1), [])
+            for i, arg in enumerate(split_args(m.group(2))):
+                kind = _zig_param_kind(arg)
+                while len(slots) <= i:
+                    slots.append(set())
+                if kind is not None:
+                    slots[i].add(kind)
+    return kinds
+
+
+def _zig_param_kind(arg: str) -> str | None:
+    try:
+        _name, ty = arg.split(":", 1)
+    except ValueError:
+        return None
+    ty = ty.strip()
+    if ty in {"i32", "u32", "f32", "i64", "u64"}:
+        return ty
+    if ty.startswith("?*") and ty[2:] in {"i32", "u32", "f32", "i64", "u64"}:
+        return "*" + ty[2:]
+    return None
+
+
+def _c_param_kind(arg: str) -> str | None:
+    """The Zig kind a header parameter spells, or None when unmapped."""
+    arg = arg.strip()
+    if not arg or arg == "void":
+        return None
+    is_ptr = "*" in arg
+    declared = arg.split(" ")[0].lstrip("*")
+    base = PARAM_KINDS.get(declared)
+    if base is None:
+        return None
+    return "*" + base if is_ptr else base
+
+
+def param_problems(version, name, params, impl_names, param_kinds) -> list[str]:
+    """PARAM findings for one declaration against its live implementations."""
+    if params.strip() in {"", "void"}:
+        return []
+    args = split_args(params)
+    header_kinds = [_c_param_kind(a) for a in args]
+    for impl in impl_names:
+        slots = param_kinds.get(impl)
+        if slots is None:
+            continue
+        for i, want in enumerate(header_kinds):
+            if want is None or i >= len(slots) or not slots[i]:
+                continue
+            if want not in slots[i]:
+                taken = "/".join(sorted(slots[i]))
+                declared = args[i].strip()
+                head = f"v{version} PARAM       {name} parameter {i + 1} '{declared}'"
+                return [head + f" but the implementation takes '{taken}'"]
+    return []
+
+
 def c_return_class(ret):
     return {
         "void": "void",
@@ -309,7 +396,7 @@ def undefined_macros(text):
     return sorted(used - defined)
 
 
-def decl_problems(version, decl, exports, never_export, rets):
+def decl_problems(version, decl, tables):
     """Return the problems one mss.h declaration has for `version`.
 
     `decl` is resolve_header's (return, convention, name, params) tuple.
@@ -317,7 +404,7 @@ def decl_problems(version, decl, exports, never_export, rets):
     finding ends the declaration, so it is reported once, not five times.
     """
     ret, conv, name, params = decl
-    if name in never_export:
+    if name in tables["never_export"]:
         return [
             (
                 f"v{version} NOTEXPORTED {name} is declared but main.zig lists it in "
@@ -328,7 +415,7 @@ def decl_problems(version, decl, exports, never_export, rets):
         return [
             (f"v{version} NOTEXPORTED {name} is declared but main.zig drops '{name}' from 8.0 on")
         ]
-    variants = exports.get(name)
+    variants = tables["exports"].get(name)
     if not variants:
         return [f"v{version} UNDECLARED  {name} is not in the export table"]
     live = [v for v in variants if v[1] <= version <= v[2]]
@@ -345,13 +432,14 @@ def decl_problems(version, decl, exports, never_export, rets):
         )
     impl = set()
     for v in live:
-        impl |= rets.get(v[4], set())
+        impl |= tables["rets"].get(v[4], set())
     want = c_return_class(ret)
     if impl and want not in impl:
         problems.append(
             f"v{version} RETURN      {name} is declared '{ret}' but the implementation "
             f"returns {'/'.join(sorted(impl))}"
         )
+    problems += param_problems(version, name, params, [v[4] for v in live], tables["param_kinds"])
     want_cdecl = any(v[3] for v in live)
     # MSS_RIB_CALL is version-conditional in the header; resolve it as cpp does.
     has_cdecl = version < V8_0 if conv == "MSS_RIB_CALL" else conv == "MSS_CDECL"
@@ -725,7 +813,12 @@ def main():
     main_zig = MAIN_ZIG.read_text(encoding="utf-8")
     exports = parse_exports(main_zig)
     never_export = parse_never_export(main_zig)
-    rets = zig_returns()
+    tables = {
+        "exports": exports,
+        "never_export": never_export,
+        "rets": zig_returns(),
+        "param_kinds": zig_param_kinds(),
+    }
     header = MSS_H.read_text(encoding="utf-8")
 
     problems = []
@@ -744,7 +837,7 @@ def main():
         decls = resolve_header(header, version)
         declared_by_version[version] = {d[2] for d in decls}
         for decl in decls:
-            problems += decl_problems(version, decl, exports, never_export, rets)
+            problems += decl_problems(version, decl, tables)
 
     problems += compile_problems()
 

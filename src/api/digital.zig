@@ -292,10 +292,12 @@ pub fn AIL_set_sample_address(s_opt: ?*Sample, data: *anyopaque, size: u32) call
         openmiles.setLastError("Failed to set sample address");
     };
 }
-pub fn AIL_set_sample_type(s_opt: ?*Sample, format: u32, flags: u32) callconv(.winapi) void {
+pub fn AIL_set_sample_type(s_opt: ?*Sample, format: i32, flags: u32) callconv(.winapi) void {
     const s = s_opt orelse return;
     log("AIL_set_sample_type(s={*}, format={d}, flags={d})\n", .{ s, format, flags });
-    s.setType(format, flags);
+    // The DIG_F_* format is a bitmask; the sign bit of an invalid format is
+    // its only difference from the engine's u32, and @bitCast keeps the bits.
+    s.setType(@bitCast(format), flags);
 }
 pub fn AIL_start_sample(s_opt: ?*Sample) callconv(.winapi) void {
     const s = s_opt orelse return;

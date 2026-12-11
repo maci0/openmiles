@@ -465,7 +465,11 @@ void       MSS_CALLBACK AIL_set_sample_pan(HSAMPLE S, S32 pan);
 #endif
 S32        MSS_CALLBACK AIL_sample_playback_rate(HSAMPLE S);
 #if MSS_AT_LEAST(65)
-void       MSS_CALLBACK AIL_set_sample_volume_pan(HSAMPLE S, S32 volume, S32 pan);
+/* F32 volume and pan in 0.0..1.0 (0.5 = centre), not the S32 0..127 of
+ * AIL_set_sample_volume / AIL_set_sample_pan: the DLL reads the float bits,
+ * so an S32 declaration here made callers pass integers it read as
+ * denormals (silence). */
+void       MSS_CALLBACK AIL_set_sample_volume_pan(HSAMPLE S, F32 volume, F32 pan);
 #endif
 void       MSS_CALLBACK AIL_set_sample_playback_rate(HSAMPLE S, S32 rate);
 void       MSS_CALLBACK AIL_set_sample_loop_count(HSAMPLE S, S32 count);
@@ -641,8 +645,8 @@ void        MSS_CALLBACK AIL_set_listener_3D_orientation(HDIGDRIVER dig, F32 fro
  * needs its own declaration. */
 void        MSS_CALLBACK AIL_set_sample_volume_levels(HSAMPLE S, F32 left_level, F32 right_level);
 void        MSS_CALLBACK AIL_sample_volume_levels(HSAMPLE S, F32* left_level, F32* right_level);
-/* The unified getter, not the pre-8 AIL_set_sample_volume_pan(HSAMPLE, S32,
- * S32): reports the normalized 0.0-1.0 volume and pan the application set (0.5
+/* The unified getter for the pre-8 F32 AIL_set_sample_volume_pan above:
+ * reports the normalized 0.0-1.0 volume and pan the application set (0.5
  * is centred) through the pointers; a null pointer leaves that half untouched. */
 void        MSS_CALLBACK AIL_sample_volume_pan(HSAMPLE S, F32* volume, F32* pan);
 void        MSS_CALLBACK AIL_set_sample_reverb_levels(HSAMPLE S, F32 dry_level, F32 wet_level);
@@ -726,6 +730,7 @@ void        MSS_CALLBACK AIL_update_listener_3D_position(HDIGDRIVER dig, F32 dt_
  * dropped again in 7.x when the stream handle lost its own controls. */
 void        MSS_CALLBACK AIL_set_stream_volume_levels(HSTREAM stream, F32 left_level, F32 right_level);
 void        MSS_CALLBACK AIL_stream_volume_levels(HSTREAM stream, F32* left_level, F32* right_level);
+void        MSS_CALLBACK AIL_set_stream_volume_pan(HSTREAM stream, F32 volume, F32 pan);
 void        MSS_CALLBACK AIL_stream_volume_pan(HSTREAM stream, F32* volume, F32* pan);
 void        MSS_CALLBACK AIL_set_stream_reverb_levels(HSTREAM stream, F32 dry_level, F32 wet_level);
 void        MSS_CALLBACK AIL_stream_reverb_levels(HSTREAM stream, F32* dry_level, F32* wet_level);
@@ -948,9 +953,15 @@ S32         MSS_CALLBACK AIL_quick_status(HSAMPLE S);
  * marks it done, and keeps the handle, so AIL_quick_play can replay it.
  * (AIL_quick_stop is a separate pre-4.0 name this build no longer exports.) */
 void        MSS_CALLBACK AIL_quick_halt(HSAMPLE S);
-/* Two 0-127 levels, combined as volume * extravol / 127: pass 127 for the one
- * you do not use. 127 for both is unscaled; 0 for either is silence. */
+/* Two levels combined as volume * extravol: pass the full-scale value for
+ * the one you do not use. Full scale for both is unscaled; 0 for either is
+ * silence. S32 0..127 through 6.1; F32 0.0..1.0 from 6.2 (6.5h's log format
+ * is "%f,%f" where 6.1d's is "%ld,%ld"), so the declaration must split. */
+#if MSS_BEFORE(62)
 void        MSS_CALLBACK AIL_quick_set_volume(HSAMPLE S, S32 volume, S32 extravol);
+#else
+void        MSS_CALLBACK AIL_quick_set_volume(HSAMPLE S, F32 volume, F32 extravol);
+#endif
 /* rate is in AIL_sample_playback_rate's units (see Sample Management): the
  * file's own rate plays at its own pitch; 0 or less leaves the rate alone. */
 void        MSS_CALLBACK AIL_quick_set_speed(HSAMPLE S, S32 rate);

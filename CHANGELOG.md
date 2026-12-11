@@ -166,6 +166,16 @@ OpenMiles records notable changes using
   per-root filter scan (`scripts/filter_roots.py`) names the binary each
   filter matches in, and `build.zig` refuses a filter matching no
   declared test name before any compile work.
+- `src/mss.h` declared `AIL_set_sample_volume_pan` as `(S32 volume, S32 pan)`
+  and `AIL_quick_set_volume` as `(S32, S32)` at every version, but the DLL
+  (and the implementations) take F32 levels from 6.5 and 6.2 respectively:
+  a caller compiled against the header had its float arguments converted to
+  small integers, which the DLL then read as denormal floats, so combined
+  volume/pan was silence. The header now splits `AIL_quick_set_volume` at
+  6.2, spells `AIL_set_sample_volume_pan` in F32, and declares the exported
+  `AIL_set_stream_volume_pan` it omitted. `scripts/check_header.py` gains a
+  PARAM gate comparing each declared scalar parameter kind (S32/U32/F32 or
+  a pointer to one) against the implementation, which ARITY cannot see.
 
 ## [0.11.10] - 2026-12-11
 

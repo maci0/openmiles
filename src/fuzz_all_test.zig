@@ -559,7 +559,7 @@ test "fuzz: invoke every export with adversarial inputs" {
                 api_v8.AIL_sample_speaker_scale_factors(hs, &idxs, &outl, 6);
             }
             api_v7.AIL_set_sample_stage_preference(hs, rstr, scp);
-            api_digital.AIL_set_sample_type(hs, ru, ru);
+            api_digital.AIL_set_sample_type(hs, @bitCast(ru), ru);
             api_digital.AIL_set_sample_user_data(hs, ri, ru);
             api_digital.AIL_set_sample_volume(hs, ri);
             api_v7.AIL_set_sample_volume_levels(hs, rf, rf);
