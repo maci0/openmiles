@@ -5770,17 +5770,28 @@ test "Timer concurrent start/stop never runs overlapping loops" {
     };
     const timer = try openmiles.Timer.init(openmiles.global_allocator, CB.cb);
     defer timer.deinit();
-    // 1ms period: a start that survives until stop() joined it normally has
-    // ample time to fire once, so zero fires means start never spawned a
+    // 1ms period. A start/stop pair can legitimately fire zero times: the
+    // run loop checks is_running before its first callback, so a stop()
+    // that lands first joins a loop that exits unfired. Under load every
+    // pair can lose that race, so fired > 0 after the churn asserts a
+    // scheduling outcome, not the no-overlap property. Prove a loop fired
+    // deterministically instead: start once, poll to a bound for the
+    // first fire, then stop. Zero fires there means start never spawned a
     // loop (the overlap assert alone would pass vacuously then).
     timer.setPeriodUs(1000);
+    timer.start();
+    var waited: u32 = 0;
+    while (CB.fired.load(.monotonic) == 0 and waited < 5000) : (waited += 10) {
+        pollSleep();
+    }
+    try testing.expect(CB.fired.load(.monotonic) > 0);
+    timer.stop();
 
     var handles: [4]std.Thread = undefined;
     for (&handles) |*h| h.* = try std.Thread.spawn(.{}, CB.worker, .{timer});
     for (handles) |h| h.join();
 
     try testing.expect(!CB.overlapped.load(.acquire));
-    try testing.expect(CB.fired.load(.monotonic) > 0);
     try testing.expect(!timer.is_running);
 }
 
@@ -6931,9 +6942,12 @@ test "concurrent serve and 3D handle churn do not tear the registry" {
         }
     }.run, .{ driver, &stop });
     defer th.join();
+    // try, not catch break: a first-iteration failure would break with
+    // zero churn and the empty-registry assert below would pass having
+    // exercised no overlap between churn and the serve walk.
     var i: usize = 0;
     while (i < 2000) : (i += 1) {
-        const s = openmiles.Sample3D.init(driver) catch break;
+        const s = try openmiles.Sample3D.init(driver);
         s.auto_update = true;
         s.setVelocity(0.001, 0, 0);
         s.deinit();
@@ -6960,9 +6974,11 @@ test "concurrent group walks and 2D handle churn do not tear the registry" {
     // handles stay out of every group id the walker cycles through.
     const keep = try openmiles.Sample.init(driver);
     keep.v9_id = 8;
+    // try, not catch break: see the 3D churn test above; a break on the
+    // first iteration would pass this test with no churn at all.
     var i: usize = 0;
     while (i < 2000) : (i += 1) {
-        const s = openmiles.Sample.init(driver) catch break;
+        const s = try openmiles.Sample.init(driver);
         s.deinit();
     }
     stop.store(true, .release);
@@ -11294,15 +11310,16 @@ test "a miniaudio result code reaches the log as something an operator can act o
     // under Wine is the common report, and a bare -1003 tells the reader
     // nothing. The code stays beside the description so the line can still be
     // matched against upstream.
-    const ok = openmiles.maResultDescription(openmiles.ma.MA_SUCCESS);
-    try testing.expect(ok.len > 0);
-    try testing.expect(!std.mem.eql(u8, ok, "(no description)"));
+    // Exact strings, not len > 0: the "(no description)" fallback is
+    // non-empty too, so a length check passes a MA_SUCCESS whose lookup
+    // fell back, erasing the code's meaning from the log line.
+    try testing.expectEqualStrings("No error", openmiles.maResultDescription(openmiles.ma.MA_SUCCESS));
+    try testing.expectEqualStrings("Invalid argument", openmiles.maResultDescription(openmiles.ma.MA_INVALID_ARGS));
 
     // An unlisted code still comes back as text ("Unknown error"), never
     // blank: the fallback covers a null or empty string, which the C API does
     // not currently produce, and a blank would erase the code's meaning from
     // its line.
-    try testing.expect(openmiles.maResultDescription(-123456).len > 0);
     try testing.expectEqualStrings("Unknown error", openmiles.maResultDescription(-123456));
 }
 
