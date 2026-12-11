@@ -167,6 +167,8 @@ OpenMiles records notable changes using
   the shared 256 MiB load ceiling before allocating, instead of growing
   without limit.
 - Gate CLIs pin Python to UTF-8 under `LC_ALL=C`.
+- Documentation counts and bus/filter/startup descriptions match the code
+  (`README.md`, `docs/API_STATUS.md`, `docs/MSS_PLUGINS.md`, `src/mss.h`).
 
 ### Changed
 
@@ -178,7 +180,8 @@ OpenMiles records notable changes using
   description live in `src/utils/clock.zig` and `src/utils/ma_result.zig`
   (re-exported from `src/root.zig` under their public names), and the
   duplicated result description in `audio_encoding.zig` is gone. Lint
-  gates and C warning groups tightened; no exported behaviour change.
+  gates and C warning groups tightened (`-Wstrict-overflow=5`,
+  `-Warray-bounds`, `-Walloca`); no exported behaviour change.
 
 ## [0.11.5] - 2026-12-11
 

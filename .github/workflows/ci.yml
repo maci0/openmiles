@@ -8,6 +8,10 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
+  # A superseded run's cache save can land after its replacement's, but
+  # actions/cache saves per key and the key is exact, so the replacement
+  # (same ref, newer commit) still wins within its own key; cancelling
+  # mid-save could leave a partial entry for the head commit.
   cancel-in-progress: true
 
 permissions:
