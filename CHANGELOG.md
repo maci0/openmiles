@@ -41,6 +41,18 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.12] - 2026-12-11
+
+### Fixed
+
+- A duplicate end-of-sound delivery no longer re-fires EOB/EOS: the
+  `Sample` and `Sample3D` EOS bridges and `end()` claim the ended state
+  with one compare-exchange, so a second bridge call (at-end re-fire, or
+  the bridge racing `end()`) is a no-op and cannot restart the loop on
+  the spent count (`src/engine/digital.zig`). A repeat bus limiter or
+  compressor enable likewise keeps the installed node instead of
+  removing and reinstalling it.
+
 ## [0.11.11] - 2026-12-11
 
 ### Fixed
@@ -2957,7 +2969,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.11...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.12...HEAD
+[0.11.12]: https://github.com/maci0/openmiles/compare/v0.11.11...v0.11.12
 [0.11.11]: https://github.com/maci0/openmiles/compare/v0.11.10...v0.11.11
 [0.11.10]: https://github.com/maci0/openmiles/compare/v0.11.9...v0.11.10
 [0.11.9]: https://github.com/maci0/openmiles/compare/v0.11.8...v0.11.9

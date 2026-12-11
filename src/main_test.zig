@@ -9997,6 +9997,10 @@ test "v9 bus limiter: soft-clip math + attach/detach lifecycle" {
     const mb: *openmiles.MixBus = @ptrCast(@alignCast(bus));
     api_v9.AIL_bus_enable_limiter(drv, 0, 1);
     try testing.expect(mb.limiter != null);
+    // A repeat enable keeps the same installed node (no churn).
+    const installed = mb.limiter.?;
+    api_v9.AIL_bus_enable_limiter(drv, 0, 1);
+    try testing.expectEqual(installed, mb.limiter.?);
     api_v9.AIL_bus_enable_limiter(drv, 0, 0);
     try testing.expect(mb.limiter == null);
     api_v9.AIL_bus_enable_limiter(drv, 0, 1); // re-enable; freed by driver deinit
@@ -10043,6 +10047,10 @@ test "v9 bus compressor installs and reduces peaks" {
     const mb: *openmiles.MixBus = @ptrCast(@alignCast(bus));
     try testing.expectEqual(@as(i32, 1), api_v9.AIL_install_bus_compressor(drv, 0, 0, -1));
     try testing.expect(mb.compressor != null);
+    // A repeat install keeps the same installed node (no churn).
+    const installed = mb.compressor.?;
+    try testing.expectEqual(@as(i32, 1), api_v9.AIL_install_bus_compressor(drv, 0, 0, -1));
+    try testing.expectEqual(installed, mb.compressor.?);
     // Drive a loud block through the node's process and confirm the envelope
     // pulls gain below unity (peaks are compressed).
     const node = mb.compressor.?;

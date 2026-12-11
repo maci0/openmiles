@@ -681,8 +681,12 @@ pub const MixBus = struct {
             self.removeEffect(LimiterNode, &self.limiter);
             return;
         }
-        // One effect node per bus: remove a compressor first, else the second
-        // attach orphans (and leaks) the first and corrupts the routing.
+        // Already on: a repeat enable must not churn the installed node
+        // (remove + reinstall would drop and rebuild the graph for no
+        // change). One effect node per bus: remove a compressor first,
+        // else the second attach orphans (and leaks) the first and
+        // corrupts the routing.
+        if (self.limiter != null) return;
         if (self.compressor != null) self.removeEffect(CompressorNode, &self.compressor);
         self.installEffect(LimiterNode, &self.limiter);
     }
@@ -696,6 +700,8 @@ pub const MixBus = struct {
             self.removeEffect(CompressorNode, &self.compressor);
             return;
         }
+        // Already on: a repeat install must not churn the installed node.
+        if (self.compressor != null) return;
         if (self.limiter != null) self.removeEffect(LimiterNode, &self.limiter);
         self.installEffect(CompressorNode, &self.compressor);
     }
@@ -1846,8 +1852,14 @@ pub const Sample = struct {
         _ = pSound;
         const self: *Sample = @ptrCast(@alignCast(pUserData.?));
         // All looping is handled manually here (miniaudio looping is disabled).
+        // A duplicate delivery after the end was claimed is a no-op: it must
+        // neither restart the loop on the spent count nor re-fire EOB/EOS.
+        // is_done is the claim start() clears for each new play; the load
+        // only spares restartLoopOnEnd on the common repeat, the CAS below
+        // is the single-winner guard.
+        if (self.is_done.load(.acquire)) return;
         if (restartLoopOnEnd(self)) return;
-        self.is_done.store(true, .release);
+        if (self.is_done.cmpxchgStrong(false, true, .acq_rel, .acquire) != null) return;
         self.is_started.store(false, .release);
         self.fireEobThenEosCallbacks();
     }
@@ -2571,8 +2583,12 @@ pub const Sample = struct {
     pub fn end(self: *Sample) void {
         // SDK wavefile.cpp AIL_API_end_sample: stop, mark SMP_DONE, and fire
         // EOB then EOS once unless already done. No rewind (AIL_start_sample
-        // rewinds).
-        const already_done = self.status() == .done;
+        // rewinds). The status load spares the stop on a repeat; the CAS is
+        // the single-winner claim: two concurrent ends (or the EOS bridge
+        // racing this call) cannot both pass it and re-fire. A fresh sample
+        // reports DONE with is_done false, so the CAS must follow the load,
+        // not replace it.
+        if (self.status() == .done) return;
         if (self.is_initialized) {
             // A failed stop leaves the voice audible: not DONE, no EOS.
             const stop_result = ma.ma_sound_stop(&self.sound);
@@ -2581,9 +2597,8 @@ pub const Sample = struct {
                 return;
             }
         }
-        self.is_done.store(true, .release);
+        if (self.is_done.cmpxchgStrong(false, true, .acq_rel, .acquire) != null) return;
         self.is_started.store(false, .release);
-        if (already_done) return;
         self.fireEobThenEosCallbacks();
     }
 
@@ -3108,8 +3123,11 @@ pub const Sample3D = struct {
     fn eosCallbackBridge(pUserData: ?*anyopaque, pSound: ?*ma.ma_sound) callconv(.c) void {
         _ = pSound;
         const self: *Sample3D = @ptrCast(@alignCast(pUserData.?));
+        // As Sample's bridge: a duplicate delivery after the end was
+        // claimed is a no-op, and the CAS is the single-winner guard.
+        if (self.is_done.load(.acquire)) return;
         if (restartLoopOnEnd(self)) return;
-        self.is_done.store(true, .release);
+        if (self.is_done.cmpxchgStrong(false, true, .acq_rel, .acquire) != null) return;
         self.is_started.store(false, .release);
         fireSampleCallback(&self.eos_callback, self);
     }
@@ -3411,8 +3429,10 @@ pub const Sample3D = struct {
 
     pub fn end(self: *Sample3D) void {
         // SDK AIL_API_end_sample (the 3D handle is an HSAMPLE): stop, mark
-        // SMP_DONE, fire EOS once unless already done. No rewind.
-        const already_done = self.status() == .done;
+        // SMP_DONE, fire EOS once unless already done. No rewind. As
+        // Sample.end: the status load spares the stop on a repeat, the CAS
+        // is the single-winner claim.
+        if (self.status() == .done) return;
         if (self.is_initialized) {
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
@@ -3420,9 +3440,8 @@ pub const Sample3D = struct {
                 return;
             }
         }
-        self.is_done.store(true, .release);
+        if (self.is_done.cmpxchgStrong(false, true, .acq_rel, .acquire) != null) return;
         self.is_started.store(false, .release);
-        if (already_done) return;
         fireSampleCallback(&self.eos_callback, self);
     }
 
@@ -3854,6 +3873,12 @@ test "EOB/EOS callbacks fire with single HSAMPLE arg" {
     try std.testing.expectEqual(@as(u32, 1), CbProbe.eos_calls);
     try std.testing.expectEqual(@as(?*anyopaque, @ptrCast(s)), CbProbe.eob_hs);
     try std.testing.expectEqual(@as(?*anyopaque, @ptrCast(s)), CbProbe.eos_hs);
+    // A duplicate bridge delivery (at-end re-fire) is a no-op: no second
+    // EOB/EOS, and the spent loop count stays spent.
+    Sample.eosCallbackBridge(s, null);
+    try std.testing.expectEqual(@as(u32, 1), CbProbe.eob_calls);
+    try std.testing.expectEqual(@as(u32, 1), CbProbe.eos_calls);
+    try std.testing.expectEqual(@as(i32, 0), s.loops_remaining.load(.acquire));
 }
 
 test "EOB stream bridge fires with single HSAMPLE arg" {
@@ -3905,6 +3930,10 @@ test "the end-of-sound bridge restarts a looping sample and clears the done flag
     CbProbe.reset();
     Sample.eosCallbackBridge(s, null);
     try std.testing.expect(s.is_done.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 1), CbProbe.eob_calls);
+    try std.testing.expectEqual(@as(u32, 1), CbProbe.eos_calls);
+    // Running the bridge again on the claimed end changes nothing.
+    Sample.eosCallbackBridge(s, null);
     try std.testing.expectEqual(@as(u32, 1), CbProbe.eob_calls);
     try std.testing.expectEqual(@as(u32, 1), CbProbe.eos_calls);
 }
