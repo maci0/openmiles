@@ -2617,6 +2617,15 @@ pub const Sample = struct {
     pub fn status(self: *Sample) SampleStatus {
         if (self.is_done.load(.acquire)) return .done;
         if (self.is_paused.load(.acquire)) return .playing; // MSS: paused samples report SMP_PLAYING
+        // Not started (never played, stopped, or a failed start) cannot be
+        // playing: every path that starts the sound sets is_started first
+        // (start, resumePlayback, the reverb stop/start bracket keeps the
+        // caller's flag, loop restart runs only from a playing end), and
+        // stop/end/pause clear it only after the sound is stopped or done
+        // is set. Skipping the probe for idle handles saves its engine-clock
+        // read on every per-frame status poll; the result is the same
+        // was_stopped branch the probe's false fell through to.
+        if (!self.is_started.load(.acquire)) return if (self.was_stopped.load(.acquire)) .stopped else .done;
         if (self.is_initialized and ma.ma_sound_is_playing(&self.sound) != 0) return .playing;
         // Never played or finished -> SMP_DONE (the SDK's initial state);
         // only after AIL_stop_sample -> SMP_STOPPED. No ma_sound_at_end probe:
@@ -3442,6 +3451,10 @@ pub const Sample3D = struct {
         if (self.is_done.load(.acquire)) return .done;
         // Paused 3D samples report SMP_STOPPED (8), unlike 2D where paused reports SMP_PLAYING (4).
         if (self.is_paused.load(.acquire)) return .stopped;
+        // As Sample.status: not started cannot be playing (every start path
+        // sets is_started first), so idle handles skip the probe's
+        // engine-clock read and fall to the same was_stopped branch.
+        if (!self.is_started.load(.acquire)) return if (self.was_stopped.load(.acquire)) .stopped else .done;
         if (self.is_initialized and ma.ma_sound_is_playing(&self.sound) != 0) return .playing;
         // Never played / finished -> SMP_DONE; only explicit stop ->
         // SMP_STOPPED. No at-end probe (see Sample.status).
