@@ -434,13 +434,32 @@ pub const LimiterNode = extern struct {
         const n = @min(pInCount.*, pOutCount.*);
         const in = ppIn[0];
         const out = ppOut[0];
-        // Per frame, both channels per iteration: half the loop compares of a
-        // per-sample loop, same samples, order and values.
-        var f: usize = 0;
-        const nf: usize = n;
-        while (f < nf) : (f += 1) {
-            out[f * 2] = softClip(in[f * 2]);
-            out[f * 2 + 1] = softClip(in[f * 2 + 1]);
+        // Scan once for the block peak: |x| <= knee passes through softClip
+        // verbatim (-0.0 included), so an all-quiet block - the common case
+        // for a bus limiter - is one @memcpy instead of two softClip calls
+        // per frame. @max absorbs a NaN operand, so flag NaN explicitly:
+        // any NaN routes per-sample, preserving softClip's NaN passthrough.
+        // An in-place block (in == out) needs no copy at all.
+        var peak: f32 = 0.0;
+        var has_nan = false;
+        for (in[0 .. @as(usize, n) * 2]) |x| {
+            const ax = @abs(x);
+            peak = @max(peak, ax);
+            if (ax != ax) has_nan = true;
+        }
+        if (!has_nan and !(peak > knee)) {
+            if (@intFromPtr(in) != @intFromPtr(out)) {
+                @memcpy(out[0 .. @as(usize, n) * 2], in[0 .. @as(usize, n) * 2]);
+            }
+        } else {
+            // Per frame, both channels per iteration: half the loop compares
+            // of a per-sample loop, same samples, order and values.
+            var f: usize = 0;
+            const nf: usize = n;
+            while (f < nf) : (f += 1) {
+                out[f * 2] = softClip(in[f * 2]);
+                out[f * 2 + 1] = softClip(in[f * 2 + 1]);
+            }
         }
         pInCount.* = n;
         pOutCount.* = n;
@@ -476,8 +495,34 @@ pub const CompressorNode = extern struct {
         // A poisoned envelope would NaN every later frame of the bus: restart
         // at unity.
         if (!std.math.isFinite(env) or env <= 0) env = 1.0;
+        // At unity envelope a quiet-or-NaN frame passes through verbatim
+        // (the in-loop fast path below): scan for the first loud frame and
+        // bulk-copy the quiet prefix with one @memcpy instead of a
+        // per-frame branch+copy. @max absorbs a NaN operand, so a NaN
+        // beside a quiet sample still routes to the verbatim copy exactly
+        // as the in-loop path does. The scan stops at the first loud frame;
+        // env stays 1.0 through the prefix, so the loop resumes unchanged.
         var f: usize = 0;
-        while (f < n) : (f += 1) {
+        if (env == 1.0) {
+            var q: usize = 0;
+            const n_usize: usize = n;
+            while (q < n_usize) : (q += 1) {
+                const peak_q = @max(@abs(in[q * 2]), @abs(in[q * 2 + 1]));
+                if (peak_q > threshold) break;
+            }
+            if (q > 0 and @intFromPtr(in) != @intFromPtr(out)) {
+                @memcpy(out[0 .. q * 2], in[0 .. q * 2]);
+            }
+            if (q == n_usize) {
+                self.env = env;
+                pInCount.* = n;
+                pOutCount.* = n;
+                return;
+            }
+            f = q;
+        }
+        const nf: usize = n;
+        while (f < nf) : (f += 1) {
             const l = in[f * 2];
             const r = in[f * 2 + 1];
             // Fast path for a quiet-or-NaN frame at unity envelope (the common
@@ -870,8 +915,12 @@ pub const DigitalDriver = struct {
     /// through `packssdw` or compares against 0x7FFF / -0x8000, no soft knee).
     /// NaN becomes silence, not full scale.
     pub fn clipToFullScale(x: f32) f32 {
-        // Zig's @min/@max return the other operand for NaN, so NaN would
-        // clamp to a bound; the guard tests the input.
+        // In-range samples (the overwhelming case in the per-block mix loop)
+        // pass through with one range test: NaN fails it and falls to the
+        // clamp path, where the explicit NaN guard still yields silence
+        // (Zig's @min/@max return the other operand for NaN, so a bare clamp
+        // would map NaN to a bound). -0.0 is in range and returns itself.
+        if (x >= -1.0 and x <= 1.0) return x;
         const clamped = @max(-1.0, @min(1.0, x));
         return if (x == x) clamped else 0.0;
     }

@@ -279,8 +279,10 @@ pub const StreamSource = struct {
         // running instead of reading as ended.
         if (!at_end and total < fc) {
             if (out_base) |ob| {
-                const start = total * self.frame_size;
-                const end = fc * self.frame_size;
+                // frame_size was hoisted for the locked loop above; reuse it
+                // instead of reloading through self after the unlock.
+                const start = total * frame_size;
+                const end = fc * frame_size;
                 @memset(ob[start..end], 0);
             }
             total = fc;

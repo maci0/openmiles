@@ -1026,9 +1026,12 @@ pub const Sequence = struct {
     }
 
     /// Advance the tempo fade by `real_ms` of rendered-audio time (frames x
-    /// ms-per-frame, independent of any OS clock), updating `tempo_ratio` in place.
-    fn advanceTempoFade(self: *Sequence, real_ms: f64) void {
-        if (!self.tempo_fade_active) return;
+    /// ms-per-frame, independent of any OS clock), updating `tempo_ratio` in
+    /// place. Returns whether `tempo_ratio` changed, so onRead's hot loop can
+    /// skip its `msPerFrameEffective` refresh when no fade is active (the
+    /// common case: the product is unchanged since the last refresh).
+    fn advanceTempoFade(self: *Sequence, real_ms: f64) bool {
+        if (!self.tempo_fade_active) return false;
         self.tempo_fade_elapsed_ms += real_ms;
         if (self.tempo_fade_duration_ms <= 0 or self.tempo_fade_elapsed_ms >= self.tempo_fade_duration_ms) {
             self.tempo_ratio = self.tempo_fade_target_ratio;
@@ -1037,6 +1040,7 @@ pub const Sequence = struct {
             const t = self.tempo_fade_elapsed_ms / self.tempo_fade_duration_ms;
             self.tempo_ratio = self.tempo_fade_start_ratio + (self.tempo_fade_target_ratio - self.tempo_fade_start_ratio) * t;
         }
+        return true;
     }
 
     const data_source_vtable = ma.ma_data_source_vtable{
@@ -1255,10 +1259,13 @@ pub const Sequence = struct {
                 const render_f: f64 = @floatFromInt(framesToRender);
                 tsf.tsf_render_float(soundfont, buffer + (@as(usize, @intCast(framesProcessed)) * 2), @intCast(@as(usize, @intCast(framesToRender))), 0);
                 const realMs = render_f * msPerFrame;
-                self.advanceTempoFade(realMs);
+                const fade_changed = self.advanceTempoFade(realMs);
                 framesProcessed += framesToRender;
                 self.time_ms += render_f * msPerFrameEffective;
-                msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
+                // tempo_ratio only moves inside advanceTempoFade (and the
+                // tempo-event arm above, which refreshes inline); with no
+                // fade active the product is unchanged, so skip the refresh.
+                if (fade_changed) msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
                 self.fireBeatCallbacks();
             } else {
                 const remaining_f: f64 = @floatFromInt(framesRemaining);
@@ -1266,10 +1273,10 @@ pub const Sequence = struct {
                 const realMsPost = remaining_f * msPerFrame;
                 // This chunk advances by the raw (unclamped) ratio after the
                 // fade, not the clamped product above.
-                self.advanceTempoFade(realMsPost);
+                const fade_changed_post = self.advanceTempoFade(realMsPost);
                 framesProcessed += framesRemaining;
                 self.time_ms += remaining_f * msPerFrame * self.tempo_ratio;
-                msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
+                if (fade_changed_post) msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
                 self.fireBeatCallbacks();
                 if (self.loops_remaining <= 0 or self.loops_remaining > 1) {
                     // Loop restart (infinite when <=0, decrement when >1)
