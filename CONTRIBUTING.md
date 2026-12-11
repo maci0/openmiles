@@ -64,6 +64,7 @@ make build                # zig build (library + mss.h only)
 make test FILTER=redbook  # one test, by substring of its name
 make test                 # the whole suite (minutes)
 make test-shipped         # the same suite in the shipped ReleaseFast mode
+make test-v4              # the same suite at the pre-5.0 surface (-Dmss-version=4)
 make test-baseline        # the conversion tests at the shipped baseline ISA level
 make test-v4              # the suite at -Dmss-version=4 (the pre-5.0 surface)
 make check-tests-collected  # every declared test ran in a test binary

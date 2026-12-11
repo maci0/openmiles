@@ -41,6 +41,16 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.5] - 2026-12-11
+
+### Fixed
+
+- Post-cut consumer fixes: sample routing and spatialization restored on
+  load, the v8 stage-property cursor cleared on empty walks. `make check`
+  gains the CI `-Dmss-version=4` test run (`make test-v4`), and
+  `make clean` now also removes the release staging tree, the zig global
+  cache, and Python caches.
+
 ## [0.11.4] - 2026-12-11
 
 ### Fixed
@@ -2606,7 +2616,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.4...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.5...HEAD
+[0.11.5]: https://github.com/maci0/openmiles/compare/v0.11.4...v0.11.5
 [0.11.4]: https://github.com/maci0/openmiles/compare/v0.11.3...v0.11.4
 [0.11.3]: https://github.com/maci0/openmiles/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/maci0/openmiles/compare/v0.11.1...v0.11.2
