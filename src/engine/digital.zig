@@ -1582,7 +1582,11 @@ pub const Sample = struct {
         }) {
             .sized => |detected| {
                 log("Sample.loadFromUnownedMemoryUnknownSize detected size: {d}\n", .{detected});
-                try self.loadFromMemory(data_ptr[0..detected], false);
+                // The header declares the extent; nothing proves the caller's
+                // allocation backs it, so a lying RIFF size must not slice
+                // (and hand to miniaudio) past the buffer. Decode through the
+                // bounded callbacks at that extent instead, EOF at the bound.
+                try self.loadFromBoundedPointer(data_ptr, detected);
             },
             // OGG/MP3/FLAC: read through bounded callbacks, not a sentinel-
             // sized slice (as Sample3D.loadFromUnownedPointer).
@@ -1617,10 +1621,18 @@ pub const Sample = struct {
             return error.SoundInitFailed;
         }
         self.bounded_mem_ctx = ctx;
-        // Bounded mounts are non-WAV streaming only: no header to parse, so
-        // clear the previous load's source-format hint.
-        self.src_bpf = 0;
-        self.setAdpcmBlocks(wavSourceFormat(&.{}));
+        // A bounded mount reads through callbacks, never a slice, but the
+        // WAV source-format hint still comes from the header: copy only the
+        // proven head (`max_size` is the detection-proven extent for a sized
+        // image, the whole allocation for a caller that passed a real
+        // length) and parse that. A streaming format's head is not a WAV, so
+        // the hint stays clear, as before.
+        var head_buf: [root.max_file_header_size]u8 = undefined;
+        const head_len = @min(max_size, head_buf.len);
+        @memcpy(head_buf[0..head_len], data_ptr[0..head_len]);
+        const src_fmt = wavSourceFormat(head_buf[0..head_len]);
+        self.src_bpf = src_fmt.bpf orelse 0;
+        self.setAdpcmBlocks(src_fmt);
         self.finishDecoderLoad(decoder);
 
         log("Sample.loadFromBoundedPointer success: s={*}, vol={d}, pan={d}, pitch={d}, loop={d}\n", .{ self, self.volume, self.pan, self.pitch, self.loop_count });
@@ -2642,7 +2654,10 @@ pub const Sample3D = struct {
             // (see Sample.loadFromUnownedMemoryUnknownSize). Refuse.
             return error.UnsupportedAudioFormat;
         }) {
-            .sized => |detected| try self.loadFromMemory(data_ptr[0..detected], true),
+            // The header declares the extent; nothing proves the caller's
+            // allocation backs it, so decode through the bounded callbacks
+            // at that extent instead of slicing (and copying) past it.
+            .sized => |detected| try self.loadFromBoundedPointer(data_ptr, detected),
             .streaming => try self.loadFromBoundedPointer(data_ptr, audio_detect.streaming_sentinel_size),
         }
     }

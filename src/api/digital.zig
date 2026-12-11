@@ -411,7 +411,10 @@ pub fn AIL_allocate_file_sample(driver_opt: ?*DigitalDriver, data: *anyopaque, f
     // needs no real length.
     const cls = openmiles.detectImageClass(raw) orelse return s; // unknown format, return empty sample
     switch (cls) {
-        .sized => |size| s.loadFromMemory(raw[0..size], true) catch |err| {
+        // The header declares the extent; nothing proves the caller's
+        // allocation backs it, so decode through the bounded callbacks at
+        // that extent instead of slicing (and copying) past it.
+        .sized => |size| s.loadFromBoundedPointer(raw, size) catch |err| {
             log("AIL_allocate_file_sample: loadFromMemory failed ({any})\n", .{err});
             openmiles.setLastError("Failed to load sample from memory");
             s.deinit();

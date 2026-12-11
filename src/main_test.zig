@@ -3277,9 +3277,23 @@ test "Sample loadFromBoundedPointer mounts via bounded callbacks" {
     try sample.loadFromBoundedPointer(wav.ptr, wav.len);
     try testing.expect(sample.is_initialized);
     try testing.expect(sample.bounded_mem_ctx != null);
-    // No WAV header is parsed on this path, so the source-format hint must
-    // not survive from any previous load.
-    try testing.expectEqual(@as(u32, 0), sample.src_bpf);
+    // The WAV hint is read from a bounded copy of the proven head, so a WAV
+    // mounted here reports its mono 8-bit frame size like a sliced load.
+    try testing.expectEqual(@as(u32, 1), sample.src_bpf);
+
+    // A lying RIFF size declares far more than the allocation holds. The
+    // sized branch must read through the bounded callbacks (EOF at the
+    // declared bound is past the buffer, so the truncated head still
+    // decodes the real frames) instead of slicing the declared extent.
+    const lie = try openmiles.Sample.init(driver);
+    defer lie.deinit();
+    const lying = try zeroWav(allocator);
+    defer allocator.free(lying);
+    std.mem.writeInt(u32, lying[4..8], 0x01000000, .little);
+    try lie.loadFromUnownedMemoryUnknownSize(lying.ptr);
+    try testing.expect(lie.is_initialized);
+    try testing.expect(lie.bounded_mem_ctx != null);
+    try testing.expectEqual(@as(u32, 1), lie.src_bpf);
 
     // A streaming sentinel (OGG/MP3/FLAC) routes here too. Reads are bounded by
     // the 16 MB sentinel window, so the backing allocation must cover it for
