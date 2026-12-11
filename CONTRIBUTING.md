@@ -65,6 +65,7 @@ make test FILTER=redbook  # one test, by substring of its name
 make test                 # the whole suite (minutes)
 make test-shipped         # the same suite in the shipped ReleaseFast mode
 make test-baseline        # the conversion tests at the shipped baseline ISA level
+make test-v4              # the suite at -Dmss-version=4 (the pre-5.0 surface)
 make check-tests-collected  # every declared test ran in a test binary
 make check-install-set    # plain native install is exactly libmss32.so + include/mss.h
 make sanitize             # the same suite with the C undefined-behaviour sanitizer
@@ -108,13 +109,20 @@ longer, so CI runs it separately.
 ## Before you push
 
 `make check` runs `make lint`, `make build`, `make test`, `make test-shipped`,
-`make check-tests-collected`, `make check-install-set`, `make sanitize`,
-`make harnesses`, the x86-windows cross-compile, `make check-repro`, and
-`zig build harnesses`
+`make test-v4`, `make test-baseline`, `make check-tests-collected`,
+`make check-install-set`, `make sanitize`, `make harnesses`, the
+x86-windows cross-compile, `make check-repro`, and `zig build harnesses`
 (compile-checking the four C harnesses): what `.github/workflows/ci.yml` runs
-on Ubuntu. CI also builds and tests on Windows; nothing in the library is
-Linux-only, but a change that builds on only one host shows up there rather
-than locally.
+on Ubuntu. The mss-version 4 run (`make test-v4`) is the only gate on the
+pre-5.0 plugin-scan surface the default mss-version 9 build skips
+(Miles 6 measurements, pre-9 preference defaults); the baseline run is
+the shipped-ISA proof above. CI also builds and tests on Windows, and
+there runs the shipped-baseline conversion tests (`zig build
+test-baseline`) without make; the Ubuntu-only steps (lint, shipped-mode
+and mss-version 4 suites, collected-test and install-set checks,
+sanitizer, harness, cross-compile, reproducibility) still do not run
+there. Nothing in the library is Linux-only, but a change that builds on
+only one host shows up there rather than locally.
 
 `zig build` builds the library on the CI hosts (Ubuntu and Windows) and
 cross-compiles to other targets such as aarch64; a native macOS build is

@@ -404,6 +404,20 @@ jobs:
           # immutable, so without this it fails with a 409.
           overwrite: true
 
+      - name: Run Tests (shipped baseline ISA)
+        if: matrix.os == 'windows-2025'
+        # The shipped DLL builds at Zig's baseline for x86-windows
+        # (SSE2, no AVX/FMA), while the native test target resolves the
+        # host CPU, so the Windows leg's plain test run compiles the
+        # vendored SSE2 conversions under a wider ISA than ships and
+        # proves nothing about the shipped bits. This runs the vendored
+        # PCM conversion tests at that baseline in ReleaseFast (the
+        # `make test-baseline` filter), the one place the shipped level
+        # is exercised. It needs no make, so it runs where the Ubuntu
+        # shipped-mode step cannot.
+        shell: bash
+        run: zig build test-baseline -Doptimize=ReleaseFast -Dtest-filter="vendored PCM conversion" --summary all
+
       # Log the Ubuntu-only steps (no make/uv/shellcheck on Windows) so a
       # green Windows leg does not read as the full gate.
       - name: Report skipped steps
@@ -411,7 +425,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "skipped on windows-2025: lint, shipped-mode tests, collected-test check,"
-          echo "skipped on windows-2025: install-set check, sanitizer, native harness,"
-          echo "skipped on windows-2025: Windows cross-compile, reproducibility check,"
-          echo "skipped on windows-2025: harness compile (Ubuntu leg only; no make/uv/shellcheck here)"
+          echo "skipped on windows-2025: lint, shipped-mode tests, mss-version 4 tests,"
+          echo "skipped on windows-2025: collected-test check, install-set check, sanitizer,"
+          echo "skipped on windows-2025: native harness, Windows cross-compile,"
+          echo "skipped on windows-2025: reproducibility check, harness compile"
+          echo "skipped on windows-2025: (Ubuntu leg only; no make/uv/shellcheck here;"
+          echo "skipped on windows-2025: the shipped-baseline step above does run here)"

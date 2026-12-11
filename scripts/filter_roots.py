@@ -43,12 +43,26 @@ TEST_RE = re.compile(r'^\s*test\s+"((?:[^"\\]|\\.)*)"', re.MULTILINE)
 
 
 def _imports_of(path: Path) -> list[str]:
-    """Path imports a file names, or [] when it cannot be read."""
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
+    """Path imports a file names.
+
+    An unreadable listed file raises instead of returning []: a root
+    import nobody can read must fail the helper closed, never read as
+    "this root matches no test" (which would print a false 0-run note
+    and hide a real match). Root files are checked before this runs;
+    every file reached here is one a root import named.
+    """
+    text = path.read_text(encoding="utf-8", errors="replace")
     return IMPORT_RE.findall(text)
+
+
+def _is_path_import(relative: str) -> bool:
+    """True when an `@import` names a file beside its importer.
+
+    Builtin imports ("std", "builtin") name no file; treating one as a
+    missing listed file would fail every root closed. A path import
+    that names a missing file still raises when read, failing closed.
+    """
+    return "/" in relative or relative.endswith(".zig")
 
 
 def root_files(root_file: Path) -> list[Path]:
@@ -72,6 +86,8 @@ def root_files(root_file: Path) -> list[Path]:
     base = root_file.parent
     listed = []
     for relative in _imports_of(root_file):
+        if not _is_path_import(relative):
+            continue
         path = base / relative
         if path.resolve() == root_file.resolve():
             continue
@@ -82,8 +98,7 @@ def root_files(root_file: Path) -> list[Path]:
         # imports name siblings whose tests it does not collect; the hub
         # is handled below.
         if _is_list_file(path):
-            for relative in _imports_of(path):
-                add(path.parent / relative)
+            _add_list_file_imports(path, add)
     # The hub src/root.zig, named by path from engine root files (test_root
     # files reach it through the openmiles module by name).
     hub = (ROOT / "src" / "root.zig").resolve()
@@ -93,23 +108,34 @@ def root_files(root_file: Path) -> list[Path]:
     return files
 
 
+def _add_list_file_imports(path: Path, add) -> None:
+    """Add the path imports a list file (api_modules.zig) names."""
+    for relative in _imports_of(path):
+        if not _is_path_import(relative):
+            continue
+        add(path.parent / relative)
+
+
 def _is_list_file(path: Path) -> bool:
-    """True for a file that is only a tuple of `@import`s (api_modules.zig)."""
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
+    """True for a file that is only a tuple of `@import`s (api_modules.zig).
+
+    Only called on files `_imports_of` already read, so an OSError here
+    is the same unreadable file failing closed, not a "not a list file".
+    """
+    text = path.read_text(encoding="utf-8", errors="replace")
     imports = IMPORT_RE.findall(text)
     return bool(imports) and text.count("@import(") == len(imports)
 
 
 def root_matches(root_file: Path, needle: str) -> bool:
-    """True when a declared test name in this root's files contains needle."""
+    """True when a declared test name in this root's files contains needle.
+
+    An unreadable file raises: reading it as "no match" would print a
+    false 0-run note for this root and could mask the only binary the
+    filter matches in. The caller names the file and fails closed.
+    """
     for path in root_files(root_file):
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
         for match in TEST_RE.finditer(text):
             if needle in unescape(match.group(1)):
                 return True
@@ -145,8 +171,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{PROG}: cannot read a test root: {exc}", file=sys.stderr)
         return 1
 
-    for binary, root_file in ROOTS:
-        if not root_matches(root_file, args.filter):
+    try:
+        matches = [(binary, root_matches(root_file, args.filter)) for binary, root_file in ROOTS]
+    except OSError as exc:
+        print(f"{PROG}: cannot read a file a test root imports: {exc}", file=sys.stderr)
+        return 1
+    for binary, matched in matches:
+        if not matched:
             print(
                 f"note: filter '{args.filter}' matched no test in {binary} "
                 "(0 run there); the summary count is the other binary only"
