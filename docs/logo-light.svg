@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 120" width="480" height="120" role="img" aria-label="OpenMiles">
+  <title>OpenMiles</title>
+  <defs>
+    <linearGradient id="wave" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4a9eff"/>
+      <stop offset="55%" stop-color="#1fc2d4"/>
+      <stop offset="100%" stop-color="#00d4aa"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.18"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#wave)">
+    <rect x="10" y="44" width="9" height="32" rx="4.5"/>
+    <rect x="24" y="34" width="9" height="52" rx="4.5"/>
+    <rect x="38" y="22" width="9" height="76" rx="4.5"/>
+    <rect x="52" y="12" width="9" height="96" rx="4.5"/>
+    <rect x="66" y="22" width="9" height="76" rx="4.5"/>
+    <rect x="80" y="34" width="9" height="52" rx="4.5"/>
+    <rect x="94" y="44" width="9" height="32" rx="4.5"/>
+  </g>
+  <g fill="url(#gloss)">
+    <rect x="11.5" y="45.5" width="6" height="29" rx="3"/>
+    <rect x="25.5" y="35.5" width="6" height="49" rx="3"/>
+    <rect x="39.5" y="23.5" width="6" height="73" rx="3"/>
+    <rect x="53.5" y="13.5" width="6" height="93" rx="3"/>
+    <rect x="67.5" y="23.5" width="6" height="73" rx="3"/>
+    <rect x="81.5" y="35.5" width="6" height="49" rx="3"/>
+    <rect x="95.5" y="45.5" width="6" height="29" rx="3"/>
+  </g>
+  <text x="128" y="80" font-family="system-ui, -apple-system, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="60" letter-spacing="-1.2">
+    <tspan font-weight="400" fill="#0f172a">Open</tspan><tspan font-weight="750" fill="url(#wave)">Miles</tspan>
+  </text>
+</svg>

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="OpenMiles icon">
+  <title>OpenMiles</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#19283b"/>
+      <stop offset="100%" stop-color="#0c141f"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#93c5fd" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.4"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4a9eff"/>
+      <stop offset="50%" stop-color="#1fc2d4"/>
+      <stop offset="100%" stop-color="#00d4aa"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.22"/>
+    </linearGradient>
+  </defs>
+  <rect x="14" y="14" width="228" height="228" rx="54" fill="url(#tile)"/>
+  <rect x="15.5" y="15.5" width="225" height="225" rx="52.5" fill="none" stroke="url(#rim)" stroke-width="2.5"/>
+  <!-- Symmetrical 5-bar diamond acoustic wave -->
+  <g fill="url(#wave)">
+    <rect x="52" y="102" width="20" height="52" rx="10"/>
+    <rect x="85" y="76" width="20" height="104" rx="10"/>
+    <rect x="118" y="48" width="20" height="160" rx="10"/>
+    <rect x="151" y="76" width="20" height="104" rx="10"/>
+    <rect x="184" y="102" width="20" height="52" rx="10"/>
+  </g>
+  <!-- Specular glass sheen -->
+  <g fill="url(#gloss)">
+    <rect x="54" y="104" width="16" height="48" rx="8"/>
+    <rect x="87" y="78" width="16" height="100" rx="8"/>
+    <rect x="120" y="50" width="16" height="156" rx="8"/>
+    <rect x="153" y="78" width="16" height="100" rx="8"/>
+    <rect x="186" y="104" width="16" height="48" rx="8"/>
+  </g>
+</svg>
