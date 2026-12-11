@@ -79,7 +79,7 @@ fn finiteOrZero(v: f32) f32 {
 /// A product of finite values (rate ratio * rate factor, the two 3D doppler
 /// factors, velocity * dt) can overflow to infinity, which would poison every
 /// later computation on it for the sample's life.
-fn finiteSaturated(v: f32) f32 {
+pub fn finiteSaturated(v: f32) f32 {
     if (std.math.isNan(v)) return 0.0;
     if (std.math.isInf(v)) return if (v > 0) std.math.floatMax(f32) else -std.math.floatMax(f32);
     return v;

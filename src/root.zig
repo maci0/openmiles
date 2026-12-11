@@ -86,6 +86,7 @@ pub const fireSampleCallback = digital_mod.fireSampleCallback;
 pub const loopByteOfFrame = digital_mod.loopByteOfFrame;
 pub const coneRadFromDeg = digital_mod.coneRadFromDeg;
 pub const satConeRad = digital_mod.satConeRad;
+pub const finiteSaturated = digital_mod.finiteSaturated;
 pub const coneDegFromRad = digital_mod.coneDegFromRad;
 pub const MixBus = digital_mod.MixBus;
 pub const LimiterNode = digital_mod.LimiterNode;

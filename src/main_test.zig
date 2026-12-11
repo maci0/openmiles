@@ -7814,6 +7814,13 @@ test "v9 update_sample_3D_position dead-reckons by velocity" {
     api_v7.AIL_update_sample_3D_position(s, 1000);
     _ = api_v7.AIL_sample_3D_position(s, &px, null, null);
     try testing.expectApproxEqAbs(@as(f32, 250.0), px, 0.01);
+    // Finite velocity * dt that overflows saturates instead of storing Inf,
+    // as Sample3D dead reckoning does; Inf would poison every later step.
+    api_v7.AIL_set_sample_3D_position(s, 1.0e38, 0, 0);
+    api_v7.AIL_set_sample_3D_velocity(s, 1.0e38, 0, 0, 1);
+    api_v7.AIL_update_sample_3D_position(s, 16);
+    _ = api_v7.AIL_sample_3D_position(s, &px, null, null);
+    try testing.expect(std.math.isFinite(px));
 }
 
 test "v7 set_sample_3D_velocity scales the direction by magnitude" {
