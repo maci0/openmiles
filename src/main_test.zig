@@ -10093,6 +10093,25 @@ test "v9 bus limiter process: early loud sample still soft-clips whole block" {
     try testing.expect(std.math.isNan(nout[0]));
     try testing.expectEqual(openmiles.LimiterNode.softClip(2.0), nout[1]);
     try testing.expectEqual(@as(f32, 0.5), nout[2]);
+    // Loud sample mid-block: the quiet prefix bulk-copies verbatim (-0.0
+    // kept) and the tail soft-clips, exactly as a per-sample pass would.
+    var min_buf = [8]f32{ 0.5, -0.0, 2.0, -2.0, 0.25, -0.25, 0.0, -0.0 };
+    var mout = [8]f32{ 9, 9, 9, 9, 9, 9, 9, 9 };
+    var mip: [*c]const f32 = &min_buf;
+    var mop: [*c]f32 = &mout;
+    var mc: u32 = 4;
+    openmiles.LimiterNode.process(null, &mip, &mc, &mop, &mc);
+    for (min_buf, mout) |iv, ov| {
+        try testing.expectEqual(@as(u32, @bitCast(openmiles.LimiterNode.softClip(iv))), @as(u32, @bitCast(ov)));
+    }
+    // In-place loud-mid block matches too (no bulk copy needed). Compare
+    // against the separate-buffer result, not softClip of the mutated input.
+    min_buf = .{ 0.5, -0.0, 2.0, -2.0, 0.25, -0.25, 0.0, -0.0 };
+    var mip_out: [*c]f32 = @ptrCast(&min_buf);
+    openmiles.LimiterNode.process(null, &mip, &mc, &mip_out, &mc);
+    for (min_buf, mout) |iv, ov| {
+        try testing.expectEqual(@as(u32, @bitCast(ov)), @as(u32, @bitCast(iv)));
+    }
 }
 
 test "v9 bus compressor installs and reduces peaks" {
@@ -10171,6 +10190,46 @@ test "compressor does not let one NaN frame poison the envelope" {
     openmiles.CompressorNode.process(@ptrCast(node2), &ip2, &inc2, &op2, &outc2);
     try testing.expect(std.math.isFinite(node2.env));
     try testing.expect(std.math.isFinite(out_buf2[2]));
+}
+
+test "compressor unity envelope: quiet prefix copies verbatim, loud tail compresses" {
+    // At env==1 the quiet-or-NaN prefix passes through bit-for-bit (-0.0,
+    // NaN operand absorbed by @max) and only the loud tail moves the
+    // envelope; the result matches a per-frame pass over the same bytes.
+    const drv3 = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv3.deinit();
+    const bus3 = api_v9.AIL_allocate_bus(drv3) orelse return error.NoBus;
+    const mb3: *openmiles.MixBus = @ptrCast(@alignCast(bus3));
+    try testing.expectEqual(@as(i32, 1), api_v9.AIL_install_bus_compressor(drv3, 0, 0, -1));
+    const node3 = mb3.compressor.?;
+    node3.env = 1.0;
+    var in_buf3 = [12]f32{ 0.25, -0.0, std.math.nan(f32), 0.25, 0.9, 0.9, 0.9, 0.9, 0.1, -0.1, 0.0, -0.0 };
+    var out_buf3: [12]f32 = @splat(9);
+    var ip3: [*c]const f32 = &in_buf3;
+    var op3: [*c]f32 = &out_buf3;
+    var c3: u32 = 6;
+    openmiles.CompressorNode.process(@ptrCast(node3), &ip3, &c3, &op3, &c3);
+    // Quiet prefix (frames 0-1) verbatim, -0.0 kept; NaN frame passes.
+    try testing.expectEqual(@as(u32, @bitCast(in_buf3[0])), @as(u32, @bitCast(out_buf3[0])));
+    try testing.expectEqual(@as(u32, 0x8000_0000), @as(u32, @bitCast(out_buf3[1])));
+    try testing.expect(std.math.isNan(out_buf3[2]));
+    try testing.expectEqual(in_buf3[3], out_buf3[3]);
+    // Loud tail compressed, envelope below unity and finite.
+    try testing.expect(out_buf3[4] < in_buf3[4]);
+    try testing.expect(node3.env < 1.0 and std.math.isFinite(node3.env));
+    // All-quiet unity block: verbatim copy, env stays 1.0.
+    var qin3 = [4]f32{ 0.1, -0.0, 0.2, -0.2 };
+    var qout3: [4]f32 = @splat(9);
+    var qip3: [*c]const f32 = &qin3;
+    var qop3: [*c]f32 = &qout3;
+    var qc3: u32 = 2;
+    const node3b = mb3.compressor.?;
+    node3b.env = 1.0;
+    openmiles.CompressorNode.process(@ptrCast(node3b), &qip3, &qc3, &qop3, &qc3);
+    for (qin3, qout3) |iv, ov| {
+        try testing.expectEqual(@as(u32, @bitCast(iv)), @as(u32, @bitCast(ov)));
+    }
+    try testing.expectEqual(@as(f32, 1.0), node3b.env);
 }
 
 test "infinite volume levels store a finite float volume" {

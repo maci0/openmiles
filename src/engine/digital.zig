@@ -441,41 +441,33 @@ pub const LimiterNode = extern struct {
         const n = @min(pInCount.*, pOutCount.*);
         const in = ppIn[0];
         const out = ppOut[0];
-        // Scan for the first sample that routes to the per-sample loop:
-        // |x| <= knee passes through softClip verbatim (-0.0 included) and
-        // a NaN (ax != ax) must reach softClip for its passthrough, so the
-        // scan stops at the first sample with |x| > knee or NaN. Every
-        // sample before it is quiet, so its frames bulk-copy verbatim (the
-        // all-quiet block is one @memcpy) and the per-sample loop resumes
-        // at that sample's frame instead of rescanning the prefix.
-        // An in-place block (in == out) needs no copy at all.
-        const total: usize = @as(usize, n) * 2;
-        var idx: usize = 0;
-        while (idx < total) : (idx += 1) {
-            const ax = @abs(in[idx]);
-            if (ax > knee or ax != ax) break;
-        }
+        // One pass: quiet frames before the first loud/NaN sample are left
+        // in place until that sample appears, then bulk-copied verbatim
+        // (|x| <= knee passes through softClip, -0.0 included); from that
+        // frame on every sample goes through softClip. NaN must reach
+        // softClip for its passthrough, so it trips the switch like a loud
+        // sample. An in-place block needs no copy at all.
         const in_place = @intFromPtr(in) == @intFromPtr(out);
-        if (idx == total) {
-            if (!in_place) {
-                @memcpy(out[0..total], in[0..total]);
+        const nf: usize = n;
+        var f: usize = 0;
+        var clipping = false;
+        while (f < nf) : (f += 1) {
+            const l = in[f * 2];
+            const r = in[f * 2 + 1];
+            if (!clipping) {
+                const al = @abs(l);
+                const ar = @abs(r);
+                if (al <= knee and ar <= knee) continue;
+                clipping = true;
+                if (f > 0 and !in_place) {
+                    @memcpy(out[0 .. f * 2], in[0 .. f * 2]);
+                }
             }
-        } else {
-            // The frame holding the loud/NaN sample goes through softClip
-            // too (a quiet first channel there still passes verbatim);
-            // only whole frames before it are bulk-copied.
-            const f0 = idx / 2;
-            if (f0 > 0 and !in_place) {
-                @memcpy(out[0 .. f0 * 2], in[0 .. f0 * 2]);
-            }
-            // Per frame, both channels per iteration: half the loop compares
-            // of a per-sample loop, same samples, order and values.
-            var f: usize = f0;
-            const nf: usize = n;
-            while (f < nf) : (f += 1) {
-                out[f * 2] = softClip(in[f * 2]);
-                out[f * 2 + 1] = softClip(in[f * 2 + 1]);
-            }
+            out[f * 2] = softClip(l);
+            out[f * 2 + 1] = softClip(r);
+        }
+        if (!clipping and !in_place) {
+            @memcpy(out[0 .. nf * 2], in[0 .. nf * 2]);
         }
         pInCount.* = n;
         pOutCount.* = n;
@@ -512,32 +504,15 @@ pub const CompressorNode = extern struct {
         // at unity.
         if (!std.math.isFinite(env) or env <= 0) env = 1.0;
         // At unity envelope a quiet-or-NaN frame passes through verbatim
-        // (the in-loop fast path below): scan for the first loud frame and
-        // bulk-copy the quiet prefix with one @memcpy instead of a
-        // per-frame branch+copy. @max absorbs a NaN operand, so a NaN
+        // (the in-loop fast path below): leave it in place until the first
+        // loud frame, then bulk-copy the prefix with one @memcpy instead of
+        // a per-frame branch+copy. @max absorbs a NaN operand, so a NaN
         // beside a quiet sample still routes to the verbatim copy exactly
-        // as the in-loop path does. The scan stops at the first loud frame;
-        // env stays 1.0 through the prefix, so the loop resumes unchanged.
-        var f: usize = 0;
-        if (env == 1.0) {
-            var q: usize = 0;
-            const n_usize: usize = n;
-            while (q < n_usize) : (q += 1) {
-                const peak_q = @max(@abs(in[q * 2]), @abs(in[q * 2 + 1]));
-                if (peak_q > threshold) break;
-            }
-            if (q > 0 and @intFromPtr(in) != @intFromPtr(out)) {
-                @memcpy(out[0 .. q * 2], in[0 .. q * 2]);
-            }
-            if (q == n_usize) {
-                self.env = env;
-                pInCount.* = n;
-                pOutCount.* = n;
-                return;
-            }
-            f = q;
-        }
+        // as the in-loop path does. env stays 1.0 through the prefix, so
+        // the loop resumes unchanged at the loud frame.
         const nf: usize = n;
+        var f: usize = 0;
+        var pending_copy = env == 1.0;
         while (f < nf) : (f += 1) {
             const l = in[f * 2];
             const r = in[f * 2 + 1];
@@ -548,9 +523,17 @@ pub const CompressorNode = extern struct {
             // is needed.
             const peak = @max(@abs(l), @abs(r));
             if (env == 1.0 and !(peak > threshold)) {
-                out[f * 2] = l;
-                out[f * 2 + 1] = r;
+                if (!pending_copy and @intFromPtr(in) != @intFromPtr(out)) {
+                    out[f * 2] = l;
+                    out[f * 2 + 1] = r;
+                }
                 continue;
+            }
+            if (pending_copy) {
+                pending_copy = false;
+                if (f > 0 and @intFromPtr(in) != @intFromPtr(out)) {
+                    @memcpy(out[0 .. f * 2], in[0 .. f * 2]);
+                }
             }
             var target: f32 = 1.0;
             // An Inf peak (crafted stream) made target Inf/Inf = NaN, pinning
@@ -568,6 +551,9 @@ pub const CompressorNode = extern struct {
             if (!std.math.isFinite(env)) env = 1.0;
             out[f * 2] = l * env;
             out[f * 2 + 1] = r * env;
+        }
+        if (pending_copy and nf > 0 and @intFromPtr(in) != @intFromPtr(out)) {
+            @memcpy(out[0 .. nf * 2], in[0 .. nf * 2]);
         }
         self.env = env;
         pInCount.* = n;
@@ -3271,7 +3257,8 @@ pub const Sample3D = struct {
         // finite loops.
         ma.ma_sound_set_looping(&self.sound, 0);
         _ = ma.ma_sound_set_end_callback(&self.sound, Sample3D.eosCallbackBridge, self);
-        if (self.driver.rolloffFactor() != 1.0) ma.ma_sound_set_rolloff(&self.sound, self.driver.rolloffFactor());
+        const rolloff = self.driver.rolloffFactor();
+        if (rolloff != 1.0) ma.ma_sound_set_rolloff(&self.sound, rolloff);
         const doppler = self.driver.effectiveDoppler();
         if (doppler != 1.0) ma.ma_sound_set_doppler_factor(&self.sound, doppler);
         ma.ma_sound_set_position(&self.sound, self.pos_x, self.pos_y, -self.pos_z);
@@ -3631,9 +3618,11 @@ pub const Sample3D = struct {
     }
 
     /// serve() auto-tick: dt is finite (see serve), so it skips
-    /// advancePosition's finite guard.
+    /// advancePosition's finite guard. serve() walks only auto_samples_3d,
+    /// whose members hold auto_update under registry_mutex, so the flag
+    /// test is redundant here; a member at rest still skips the step.
     fn updatePositionAuto(self: *Sample3D, dt_ms: f32) void {
-        if (!self.auto_update or (self.velocity_x == 0 and self.velocity_y == 0 and self.velocity_z == 0)) return;
+        if (self.velocity_x == 0 and self.velocity_y == 0 and self.velocity_z == 0) return;
         self.advancePositionUnchecked(dt_ms);
     }
 
