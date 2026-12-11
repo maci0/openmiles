@@ -79,6 +79,8 @@ PINS = (
     "ZIP_VERSION",
     "GIT_MIN_VERSION",
     "GH_MIN_VERSION",
+    "GH_VERSION",
+    "GH_SHA256",
 )
 
 # scripts/requirements-tools.txt pins ruff, yamllint and yamllint's
@@ -115,6 +117,8 @@ DERIVED_PINS = (
                 "REQUIREMENTS_SHA256",
                 "GIT_MIN_VERSION",
                 "GH_MIN_VERSION",
+                "GH_VERSION",
+                "GH_SHA256",
             }
         ),
     ),
@@ -130,8 +134,7 @@ DERIVED_PINS = (
 # or smoke-tests the shipped PE); neither workflow reads REQUIREMENTS_SHA256
 # (the parity sweep installs pefile by hand) nor GIT_MIN_VERSION (runner git
 # only reads history; the Makefile gate enforces the floor locally); ci.yml
-# reads no GH_MIN_VERSION (it never calls gh; release.yml refuses below the
-# floor before its first gh call); both read
+# reads no GH pin (it never calls gh); both read
 # PYTHON_VERSION; release.yml reads no ZIG_WINDOWS_SHA256 (Linux-only build).
 
 # Workflows that build the tree; each must take zig from build.zig.zon.
@@ -346,7 +349,7 @@ def shellcheck_verify_problems(path, text):
         # A sha256sum -c between uv download and extraction; the earlier
         # shellcheck verify does not cover uv.tar.gz.
         dl_at = text.find("uv.tar.gz")
-        ex_at = text.find("tar -xzf")
+        ex_at = text.find("tar -xzf", dl_at) if dl_at >= 0 else -1
         vfy_at = text.find("sha256sum -c", dl_at) if dl_at >= 0 else -1
         if dl_at < 0 or ex_at < 0 or vfy_at < 0 or not (dl_at < vfy_at < ex_at):
             print(
@@ -354,6 +357,26 @@ def shellcheck_verify_problems(path, text):
                 "without a sha256sum -c check before it"
             )
             bad.append("UV_SHA256 verify order")
+    # gh is also a bare tarball, in release.yml only (the publisher): the
+    # image version drifts with the runner image, so the workflow must read
+    # GH_SHA256 and hash between download and extraction, like uv. The
+    # extraction search starts at the gh download, not the first tar.
+    if "GH_VERSION" in text:
+        if "GH_SHA256" not in text:
+            print(
+                f"{path.relative_to(ROOT)} UNVERIFIED  installs gh without reading "
+                "GH_SHA256 from the Makefile"
+            )
+            bad.append("GH_SHA256 source")
+        dl_at = text.find("gh.tar.gz")
+        ex_at = text.find("tar -xzf", dl_at) if dl_at >= 0 else -1
+        vfy_at = text.find("sha256sum -c", dl_at) if dl_at >= 0 else -1
+        if dl_at < 0 or ex_at < 0 or vfy_at < 0 or not (dl_at < vfy_at < ex_at):
+            print(
+                f"{path.relative_to(ROOT)} UNVERIFIED  unpacks the gh tarball "
+                "without a sha256sum -c check before it"
+            )
+            bad.append("GH_SHA256 verify order")
     if verify_at < 0 or extract_at < 0 or verify_at > extract_at:
         print(
             f"{path.relative_to(ROOT)} UNVERIFIED  unpacks the shellcheck tarball "
@@ -965,7 +988,8 @@ def main():
         f"ruff {pins['RUFF_VERSION']}, yamllint {pins['YAMLLINT_VERSION']}, "
         f"shellcheck {pins['SHELLCHECK_VERSION']}, objdump {pins['OBJDUMP_VERSION']}, "
         f"python {pins['PYTHON_VERSION']}, zip {pins['ZIP_VERSION']}, "
-        f"git >= {pins['GIT_MIN_VERSION']}, gh >= {pins['GH_MIN_VERSION']}"
+        f"git >= {pins['GIT_MIN_VERSION']}, gh >= {pins['GH_MIN_VERSION']} "
+        f"(release installs gh {pins['GH_VERSION']})"
     )
     return 0
 

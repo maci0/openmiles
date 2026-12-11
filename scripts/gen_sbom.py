@@ -427,14 +427,14 @@ def action_components():
     return components
 
 
-# The bare-tarball tools: uv (bootstraps the pip installs) and shellcheck
-# (lint-gate analyzer), each a single release tarball checked against a
-# Makefile SHA-256 before extraction (check_toolchain_pins.py holds the order).
-# Dependencies like the pip pins (not vendored, not in the DLL), inventoried
-# with the digests the workflows verify so scanners see them too. Licenses:
-# uv MIT OR Apache-2.0 (its PyPI license_expression), shellcheck
-# GPL-3.0-or-later. Not redistributed in the DLL, so not gated on
-# GPL_COMPATIBLE.
+# The bare-tarball tools: uv (bootstraps the pip installs), shellcheck
+# (lint-gate analyzer) and gh (the release job's publisher), each a single
+# release tarball checked against a Makefile SHA-256 before extraction
+# (check_toolchain_pins.py holds the order). Dependencies like the pip pins
+# (not vendored, not in the DLL), inventoried with the digests the workflows
+# verify so scanners see them too. Licenses: uv MIT OR Apache-2.0 (its PyPI
+# license_expression), shellcheck GPL-3.0-or-later, gh MIT. Not redistributed
+# in the DLL, so not gated on GPL_COMPATIBLE.
 TARBALL_TOOLS = (
     # name, version var, digest var, license id, download base
     (
@@ -451,6 +451,13 @@ TARBALL_TOOLS = (
         "GPL-3.0-or-later",
         "https://github.com/koalaman/shellcheck/releases",
     ),
+    (
+        "gh",
+        "GH_VERSION",
+        "GH_SHA256",
+        "MIT",
+        "https://github.com/cli/cli/releases",
+    ),
 )
 
 
@@ -464,6 +471,8 @@ def makefile_pins():
         "SHELLCHECK_SHA256",
         "ZIG_LINUX_SHA256",
         "ZIG_WINDOWS_SHA256",
+        "GH_VERSION",
+        "GH_SHA256",
         "OBJDUMP_VERSION",
         "ZIP_VERSION",
         "PYTHON_VERSION",

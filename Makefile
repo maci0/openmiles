@@ -560,6 +560,15 @@ GIT_MIN_VERSION := 2.43.0
 # a contributor checkout for lacking it.
 GH_MIN_VERSION := 2.40.0
 
+# gh, the release job's publisher: it deletes stale drafts, publishes, and
+# deletes unpublished drafts. ubuntu-24.04 ships it, but the image version
+# drifts with the runner image, unlike every tool above (exact pins, not
+# floors, where the tool's output gates or publishes). Exact pin, hash-
+# verified before extraction as release.yml does for uv/shellcheck/zig.
+# release.yml installs this pin and also holds it to GH_MIN_VERSION above,
+# so a pin below the floor is refused before the first gh call.
+GH_VERSION := 2.45.0
+
 # SHA-256 of the SHELLCHECK_VERSION tarball
 # (shellcheck-v0.9.0.linux.x86_64.tar.xz, byte-identical across machines and
 # listed independently by Spack and Hermit). Upstream publishes no digest, so
@@ -586,6 +595,13 @@ UV_SHA256 := 23bf5552d220e0842b65c862097b2ebaeba0064b74eda5e565e77fd25969d8c8
 ZIG_LINUX_SHA256 := 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
 ZIG_WINDOWS_SHA256 := b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e
 
+# SHA-256 of the GH_VERSION tarball (gh_2.45.0_linux_amd64.tar.gz, from the
+# gh_2.45.0_checksums.txt cli/cli v2.45.0 publishes). release.yml checks it
+# (sha256sum -c) before extraction like uv/shellcheck/zig: a version pin
+# alone does not say which bytes published the release. Bump with
+# GH_VERSION, from the new release's checksums file.
+GH_SHA256 := 79e89a14af6fc69163aee00e764e86d5809d0c6c77e6f229aebe7a4ed115ee67
+
 # SHA-256 of scripts/requirements-tools.txt, which pins ruff and yamllint with
 # every artifact hash, transitives included. The pins gate holds it to the
 # file, and both workflows check the file before installing, so a pin edited
@@ -601,8 +617,8 @@ TOOLS_REQUIREMENTS_SHA256 := 4ef0a1d2895bad0ba6723cb67346557e04c57a27a970b0a8ea7
 REQUIREMENTS_SHA256 := aec39642f13bfd73341f326cfed82160020e6dbbeaf8f1a731a5998c182d9ab2
 
 # The Zig pin lives in build.zig.zon; ruff, yamllint, uv, shellcheck, objdump,
-# zip and the git floor here. ci.yml and release.yml read them, and check-pins
-# fails a workflow that types its own.
+# zip, gh and the git floor here. ci.yml and release.yml read them, and
+# check-pins fails a workflow that types its own.
 check-pins: check-interpreter
 	$(PYTHON) scripts/check_toolchain_pins.py
 

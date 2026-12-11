@@ -15,7 +15,7 @@ Ten tools, all version-pinned in the tree:
 | Python | 3.12 | `PYTHON_VERSION` in the `Makefile`, restated in `.python-version` for pyenv/uv/mise (`make check-pins` holds the two together) | any 3.12.x named `python3` or `python` on PATH (`make lint` and the `scripts/*.py` gates refuse any other minor) |
 | zip | 3.0 | `ZIP_VERSION` in the `Makefile` | Info-ZIP 3.0 (`scripts/package_release.sh` refuses any other version when it writes the release archive) |
 | git | 2.43.0 | `GIT_MIN_VERSION` in the `Makefile` (a floor, `>=`) | <https://git-scm.com/downloads> (`make lint` reads this clone's history through it and refuses any older release) |
-| gh | 2.40.0 | `GH_MIN_VERSION` in the `Makefile` (a floor, `>=`) | <https://cli.github.com/> (`release.yml` refuses any older release before it views, deletes, or publishes the release draft) |
+| gh | 2.40.0 | `GH_MIN_VERSION` in the `Makefile` (a floor, `>=`); `release.yml` installs the exact `GH_VERSION` (2.45.0) tarball, verified with `sha256sum -c` against `GH_SHA256` in the `Makefile` before unpacking | <https://cli.github.com/> (`release.yml` refuses any older release before it views, deletes, or publishes the release draft; release job only, a local release also needs it on PATH) |
 
 The tree needs `uv` only to install the two hash-pinned linters, locally and
 in CI. `make setup-tools` creates the gitignored `.venv-tools/`

@@ -73,6 +73,30 @@ jobs:
           # by construction.
           fetch-depth: 0
 
+      # gh publishes the release (draft delete/publish below), so its bytes
+      # gate the publish like uv/shellcheck/zig gate the build: hash-checked
+      # against the Makefile's GH_SHA256 before extraction, the version read
+      # from GH_VERSION there. The image's gh drifts with ubuntu-24.04 and
+      # is named in no pin or SBOM entry. Lands in ~/.local/bin, which this
+      # step adds to GITHUB_PATH (effective from the next step).
+      - name: Install gh
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^GH_VERSION := //p' Makefile)
+          [ -n "$version" ] || { echo "no GH_VERSION in the Makefile" >&2; exit 1; }
+          sha256=$(sed -n 's/^GH_SHA256 := //p' Makefile)
+          [ -n "$sha256" ] || { echo "no GH_SHA256 in the Makefile" >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/gh-bin" "$HOME/.local/bin"
+          url="https://github.com/cli/cli/releases/download/v${version}/gh_${version}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 \
+            --proto '=https' --proto-redir '=https' \
+            -o "$RUNNER_TEMP/gh.tar.gz" "$url"
+          printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/gh.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gh.tar.gz" -C "$RUNNER_TEMP/gh-bin" --strip-components=2 \
+            "gh_${version}_linux_amd64/bin/gh"
+          install -m 0755 "$RUNNER_TEMP/gh-bin/gh" "$HOME/.local/bin/gh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
       # package_release.sh defaults to the same value; pinning it keeps both
       # packaging runs (and a local repackage of the tag) identical even if
       # HEAD moves.
