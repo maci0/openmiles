@@ -1896,7 +1896,10 @@ var startup_ns_lo: std.atomic.Value(u32) = .init(0);
 var startup_ns_hi: std.atomic.Value(u32) = .init(0);
 var startup_ns_seqlock: std.atomic.Value(u32) = .init(0);
 var startup_ns_mutex: std.Io.Mutex = .init;
-var startup_ns_ready: bool = false;
+// Atomic: ensureStartupTime's lock-free fast path reads it on every per-frame
+// poll, and a plain bool read racing the writers below is a data race. Bool
+// does not fit the 32-bit seqlock pair above, so it stays a separate u32.
+var startup_ns_ready: std.atomic.Value(bool) = .init(false);
 
 fn loadStartupNs() i64 {
     while (true) {
@@ -1920,12 +1923,12 @@ fn storeStartupNs(value: i64) void {
 }
 
 pub fn ensureStartupTime() void {
-    if (@atomicLoad(bool, &startup_ns_ready, .acquire)) return;
+    if (startup_ns_ready.load(.acquire)) return;
     startup_ns_mutex.lockUncancelable(io);
     defer startup_ns_mutex.unlock(io);
-    if (!startup_ns_ready) {
+    if (!startup_ns_ready.load(.acquire)) {
         storeStartupNs(nowNs());
-        @atomicStore(bool, &startup_ns_ready, true, .release);
+        startup_ns_ready.store(true, .release);
     }
 }
 
@@ -1943,7 +1946,7 @@ pub fn useVirtualClock(start_ns: i64) void {
     startup_ns_mutex.lockUncancelable(io);
     defer startup_ns_mutex.unlock(io);
     storeStartupNs(nowNs());
-    @atomicStore(bool, &startup_ns_ready, true, .release);
+    startup_ns_ready.store(true, .release);
 }
 
 /// Restore the platform clock and drop the elapsed-counter base, so the next
@@ -1954,7 +1957,7 @@ pub fn useRealClock() void {
     startup_ns_mutex.lockUncancelable(io);
     defer startup_ns_mutex.unlock(io);
     storeStartupNs(0);
-    @atomicStore(bool, &startup_ns_ready, false, .release);
+    startup_ns_ready.store(false, .release);
 }
 
 fn elapsedNs() u64 {

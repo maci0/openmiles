@@ -6858,6 +6858,37 @@ test "AIL_serve advances auto-updated 3D sources by the frame, not by process up
     try testing.expectApproxEqAbs(@as(f32, 2.0 * 1000.0 / 240.0 + 1.0), x, 0.001);
 }
 
+test "serve auto list tracks toggles and releases" {
+    // serve() walks auto_samples_3d, not every 3D handle: toggles and
+    // releases must keep list, indices, and count identical, including a
+    // swap-remove moving a survivor into a hole.
+    const allocator = testing.allocator;
+    const drv = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const a = try openmiles.Sample3D.init(drv);
+    const b = try openmiles.Sample3D.init(drv);
+    const c = try openmiles.Sample3D.init(drv);
+    defer b.deinit();
+    a.setAutoUpdate(true);
+    b.setAutoUpdate(true);
+    c.setAutoUpdate(true);
+    try testing.expectEqual(@as(u32, 3), drv.auto_update_count);
+    try testing.expectEqual(@as(usize, 3), drv.auto_samples_3d.items.len);
+    b.setAutoUpdate(true); // already on: no duplicate
+    try testing.expectEqual(@as(usize, 3), drv.auto_samples_3d.items.len);
+    // Release the first handle: the last entry moves into its hole.
+    a.deinit();
+    try testing.expectEqual(@as(u32, 2), drv.auto_update_count);
+    try testing.expectEqual(@as(usize, 2), drv.auto_samples_3d.items.len);
+    try testing.expectEqual(@as(usize, 0), c.auto_list_index);
+    try testing.expectEqual(c, drv.auto_samples_3d.items[0]);
+    try testing.expectEqual(b, drv.auto_samples_3d.items[1]);
+    c.setAutoUpdate(false);
+    try testing.expectEqual(@as(u32, 1), drv.auto_update_count);
+    try testing.expectEqual(@as(usize, 1), drv.auto_samples_3d.items.len);
+    try testing.expectEqual(b, drv.auto_samples_3d.items[0]);
+}
+
 test "concurrent serve and 3D handle churn do not tear the registry" {
     // AIL_serve walks the 3D registry while another thread allocates and
     // releases handles: before registry_mutex, the walk iterated a list
