@@ -131,14 +131,14 @@ above. Stored and later invoked, several on the audio thread:
 `AIL_register_EOS_callback` (`src/api/digital.zig:195 AIL_register_EOS_callback`),
 `AIL_register_EOB_callback` (`src/api/digital.zig:548 AIL_register_EOB_callback`),
 `AIL_register_SOB_callback` (`src/api/digital.zig:552 AIL_register_SOB_callback`),
-`AIL_register_mix_callback` (`src/api/v9.zig:297 AIL_register_mix_callback`),
+`AIL_register_mix_callback` (`src/api/v9.zig:292 AIL_register_mix_callback`),
 `AIL_set_sample_processor` (`src/api/digital.zig:556 AIL_set_sample_processor`),
 `AIL_register_stream_callback` (`src/api/stream.zig:198 AIL_register_stream_callback`),
-`AIL_register_beat_callback` (`src/api/midi.zig:410 AIL_register_beat_callback`),
+`AIL_register_beat_callback` (`src/api/midi.zig:409 AIL_register_beat_callback`),
 `AIL_register_sequence_callback` (`src/api/midi.zig:157 AIL_register_sequence_callback`),
 `AIL_register_event_callback` (`src/api/midi.zig:416 AIL_register_event_callback`),
-`AIL_register_prefix_callback` (`src/api/midi.zig:423 AIL_register_prefix_callback`),
-`AIL_register_trigger_callback` (`src/api/midi.zig:429 AIL_register_trigger_callback`),
+`AIL_register_prefix_callback` (`src/api/midi.zig:422 AIL_register_prefix_callback`),
+`AIL_register_trigger_callback` (`src/api/midi.zig:428 AIL_register_trigger_callback`),
 `AIL_register_timbre_callback` (`src/api/midi.zig:435 AIL_register_timbre_callback`),
 `AIL_register_3D_EOS_callback` (`src/api/3d.zig:211 AIL_register_3D_EOS_callback`),
 and `AIL_register_EOF_callback` (`src/api/stream.zig:360 AIL_register_EOF_callback`),
@@ -150,23 +150,23 @@ Stored but never called back: the processor setters `AIL_set_stream_processor`
 `AIL_set_DLS_processor` (`src/api/dls.zig:282 AIL_set_DLS_processor`); no
 invocation site reads `sample_processors`, `driver_processors`, or
 `dls_processor` outside the setters and their v7 getters.
-`AIL_set_async_callbacks` (`src/api/v9.zig:386 AIL_set_async_callbacks`)
+`AIL_set_async_callbacks` (`src/api/v9.zig:381 AIL_set_async_callbacks`)
 discards all seven arguments. `AIL_configure_logging`
 (`src/api/v9.zig:85 AIL_configure_logging`) stores its trace callback in
 `g_trace_cb` with no invocation site, `AIL_register_falloff_function_callback`
-(`src/api/v8.zig:743 AIL_register_falloff_function_callback`) only installs
+(`src/api/v8.zig:729 AIL_register_falloff_function_callback`) only installs
 `falloff_cb`, and `AIL_register_trace_callback`
-(`src/api/v8.zig:751 AIL_register_trace_callback`) discards its argument; a
+(`src/api/v8.zig:737 AIL_register_trace_callback`) discards its argument; a
 game registering any of these three is not handed the callback the SDK
 contract implies. The Miles setters are the same shape: `MilesRegisterRand`
 (`src/api/miles.zig:544 MilesRegisterRand`), `MilesSetEventErrorCallback`
-(`src/api/miles.zig:547 MilesSetEventErrorCallback`),
-`MilesEventSetAuditionFunctions` (`src/api/miles.zig:550 MilesEventSetAuditionFunctions`),
-`MilesUseTelemetry` (`src/api/miles.zig:560 MilesUseTelemetry`), and
-`MilesUseTmLite` (`src/api/miles.zig:563 MilesUseTmLite`) discard their
-argument; `MilesSetBankFunctions` (`src/api/miles.zig:557 MilesSetBankFunctions`)
-stores into `stored_bank_functions` (`src/api/miles.zig:553 stored_bank_functions`)
-and `MilesGetBankFunctions` (`src/api/miles.zig:554 MilesGetBankFunctions`)
+(`src/api/miles.zig:545 MilesSetEventErrorCallback`),
+`MilesEventSetAuditionFunctions` (`src/api/miles.zig:546 MilesEventSetAuditionFunctions`),
+`MilesUseTelemetry` (`src/api/miles.zig:554 MilesUseTelemetry`), and
+`MilesUseTmLite` (`src/api/miles.zig:555 MilesUseTmLite`) discard their
+argument; `MilesSetBankFunctions` (`src/api/miles.zig:551 MilesSetBankFunctions`)
+stores into `stored_bank_functions` (`src/api/miles.zig:547 stored_bank_functions`)
+and `MilesGetBankFunctions` (`src/api/miles.zig:548 MilesGetBankFunctions`)
 returns it, but no invocation site calls it. Like the invoked callbacks, these are ABI contract, not
 attack vectors: the module calls back into the game that loaded it, and a
 plugin that has run already holds the game's authority. They are listed for
@@ -219,7 +219,7 @@ capped at 512 bytes (`src/api/midi.zig:365 i`) for a GM/GS/XG reset. Both are
 in-process caller trust (threat 10); the length-less SysEx scan is a
 section 2 pointer shape with a hard stop, not a file entry point.
 `MilesAsyncStartup`/`MilesAsyncFileRead` and siblings are no-op stubs
-(`src/api/miles.zig:572 MilesAsyncStartup`, `src/api/miles.zig:578 MilesAsyncFileRead`
+(`src/api/miles.zig:562 MilesAsyncStartup`, `src/api/miles.zig:568 MilesAsyncFileRead`
 returns 0 for every request), so the v9 async file surface reads nothing and
 spawns no thread; a future port reopens it.
 
@@ -234,16 +234,16 @@ download, or mod pack reaches.
 | Audio in memory | `Sample.load` (`src/engine/digital.zig:2113 load`) | A positive caller length past the 256 MiB cap is refused before slicing (`src/engine/digital.zig:2117 root.max_file_load_bytes`); within cap it is trusted as extent. A zero or negative length falls to `loadFromUnownedMemoryUnknownSize`, which derives a bounded image from the header. `AIL_set_sample_file` passes -1 there; `AIL_set_named_sample_file` (`src/api/digital.zig:117 AIL_set_named_sample_file`) reaches `load`/`setAddress` with caller size. |
 | Audio in memory, via the ABI | `AIL_set_sample_file` (`src/api/digital.zig:273 AIL_set_sample_file`), `AIL_allocate_file_sample` (`src/api/digital.zig:404 AIL_allocate_file_sample`) | The `Sample.load` row above reached from a bare pointer. `AIL_allocate_file_sample` takes its length from `detectAudioSize`, so a lying header sets the slice end; `AIL_set_sample_file` passes a negative length and lands on the unknown-size path. Neither takes a file name, so neither is reachable from a data file. |
 | XMIDI / MIDI | `AIL_init_sequence` -> `xmidiToSmf` (`src/engine/xmidi.zig:390 xmidiToSmf`) | Declared extents clamped to the buffer with saturating arithmetic; VLQ value saturates past 4 bytes and later continuation bytes are consumed without shifting in, keeping the cursor aligned (`src/engine/xmidi.zig:114 bytes_read`); FOR/NEXT loop stack fixed at 8 with a depth check (`src/engine/midi.zig:926 xmidi_loop_depth`); converted-SMF byte and event counts capped at the shared 256 MiB bound (`src/engine/xmidi.zig:100 max_converted_image_bytes`, `src/engine/xmidi.zig:240 max_events_in_conversion`). `Sequence.load` refuses a non-positive or past-256-MiB caller length before slicing (`src/engine/midi.zig:1865 root.max_file_load_bytes`). The converted SMF is then parsed by vendored `tml.h` (`src/engine/midi.zig:1544 tml_load_memory`); like miniaudio and TinySoundFont it has no bounds chokepoint in this tree, so a malformed SMF that survives conversion reaches vendored code directly. |
-| BANK soundbank | `AIL_open_soundbank` (`src/api/v8.zig:693 AIL_open_soundbank`), `AIL_open_soundbank_v8` (`src/api/v8.zig:1155 AIL_open_soundbank_v8`), `MilesAddSoundBank` (`src/api/miles.zig:453 MilesAddSoundBank`) -> `loadFromMemory` (`src/engine/soundbank.zig:621 loadFromMemory`) | Tag and version validated before any allocation; every offset read goes through the bounds-checked `rdU32` (`src/engine/soundbank.zig:279 rdU32`); metadata NUL-terminated by an allocated sentinel. `meta_size` is checked after a path dupe and a registry reserve (`src/engine/soundbank.zig:629 dupeResolvedPathZ`, `src/engine/soundbank.zig:55 registryReserve`), so not before the first allocation; both are sized by the caller's path, not file content. |
-| Bank asset path | `AIL_sound_asset_info` (`src/api/v9.zig:212 AIL_sound_asset_info`) -> `soundAssetInfo` (`src/engine/soundbank.zig:565 soundAssetInfo`) | Writes `*<bank file name><sound file name>`, two names from the bank file, into a caller buffer the ABI passes no size for. The module bounds it: a pair over `max_asset_path_bytes` is reported unresolved and nothing is written (`src/engine/soundbank.zig:216 max_asset_path_bytes`). `AIL_sound_asset_filename` (`src/api/v8.zig:1076 AIL_sound_asset_filename`) is a no-op stub. |
-| Event bytecode | `AIL_next_event_step` (`src/api/v8.zig:677 AIL_next_event_step`) -> `nextStep` (`src/engine/event.zig:686 nextStep`) | Step type range-checked before the enum conversion, header chain depth-limited, string copies refuse to pass `wlimit` (`src/engine/event.zig:506 copyString`). |
+| BANK soundbank | `AIL_open_soundbank` (`src/api/v8.zig:679 AIL_open_soundbank`), `AIL_open_soundbank_v8` (`src/api/v8.zig:1141 AIL_open_soundbank_v8`), `MilesAddSoundBank` (`src/api/miles.zig:453 MilesAddSoundBank`) -> `loadFromMemory` (`src/engine/soundbank.zig:621 loadFromMemory`) | Tag and version validated before any allocation; every offset read goes through the bounds-checked `rdU32` (`src/engine/soundbank.zig:279 rdU32`); metadata NUL-terminated by an allocated sentinel. `meta_size` is checked after a path dupe and a registry reserve (`src/engine/soundbank.zig:629 dupeResolvedPathZ`, `src/engine/soundbank.zig:55 registryReserve`), so not before the first allocation; both are sized by the caller's path, not file content. |
+| Bank asset path | `AIL_sound_asset_info` (`src/api/v9.zig:207 AIL_sound_asset_info`) -> `soundAssetInfo` (`src/engine/soundbank.zig:565 soundAssetInfo`) | Writes `*<bank file name><sound file name>`, two names from the bank file, into a caller buffer the ABI passes no size for. The module bounds it: a pair over `max_asset_path_bytes` is reported unresolved and nothing is written (`src/engine/soundbank.zig:216 max_asset_path_bytes`). `AIL_sound_asset_filename` (`src/api/v8.zig:1062 AIL_sound_asset_filename`) is a no-op stub. |
+| Event bytecode | `AIL_next_event_step` (`src/api/v8.zig:663 AIL_next_event_step`) -> `nextStep` (`src/engine/event.zig:686 nextStep`) | Step type range-checked before the enum conversion, header chain depth-limited, string copies refuse to pass `wlimit` (`src/engine/event.zig:506 copyString`). |
 | DLS container | `AIL_extract_DLS` / `AIL_find_DLS` / `AIL_list_DLS` / `AIL_merge_DLS_with_XMI` / `AIL_filter_DLS_with_XMI` (`src/api/dls.zig:102 AIL_filter_DLS_with_XMI`) | Pointer images capped at 256 MiB (`src/engine/dls_container.zig:89 max_ptr_image_size`); merged image size checked with `std.math.add`. `AIL_list_DLS` takes a pointer with no length and derives one from the header, so a lying RIFF size could drive a scan past the caller's buffer; only a 64 KiB prefix of the declared image is dereferenced (`src/api/dls.zig:406 list_dls_scan_limit`, `src/api/dls.zig:411 AIL_list_DLS`). The `cmemdup` paths read up to the declared 256 MiB from a bare pointer. |
 | DLS / SF2 soundfont load | `AIL_DLS_load_file` (`src/api/dls.zig:23 AIL_DLS_load_file`), `AIL_DLS_load_memory` (`src/api/dls.zig:133 AIL_DLS_load_memory`) | VFS read capped by the shared 256 MiB cap; the memory form takes a declared size and rejects only what exceeds `maxInt(c_int)`. Before either reaches TinySoundFont, `validateSf2Hydra` (`src/engine/midi.zig:417 validateSf2Hydra`) requires every hydra index tsf dereferences to name a record inside its table in ascending order, including the GenSampleID sample index tsf does not bound-check, and every sample header's start/end and loop points to lie inside the first `smpl` chunk (signed Start/End/StartLoop/EndLoop address offsets bounded to the same length), since tsf trusts those extents at render time; the parse itself stays delegated to TinySoundFont. |
 | WAV cue markers | `AIL_WAV_marker_count` (`src/api/v8.zig:211 AIL_WAV_marker_count`), `AIL_WAV_marker_by_index` (`src/api/v8.zig:220 AIL_WAV_marker_by_index`), `AIL_WAV_marker_by_name` (`src/api/v8.zig:232 AIL_WAV_marker_by_name`) | Full RIFF chunk walk over a length-less image, bounded by the 256 MiB declared-size cap, not the caller's buffer. |
 | WAV header | `AIL_WAV_info` (`src/api/digital.zig:978 AIL_WAV_info`) -> `wavInfoBounded` (`src/engine/audio_detect.zig:256 wavInfoBounded`) | Also a length-less pointer; passes the declared-image ceiling explicitly rather than inheriting it, so a lying RIFF size stops at 256 MiB (`src/api/digital.zig:986 max_declared_image_size`). |
 | Event string enqueue | `MilesEnqueueEvent` (`src/api/miles.zig:186 MilesEnqueueEvent`), `MilesEnqueueEventByName` (`src/api/miles.zig:195 MilesEnqueueEventByName`), `MilesStartSoundInstance` (`src/api/miles.zig:247 MilesStartSoundInstance`) | Separate from `AIL_next_event_step`; reaches the same event decoder. Covered by the Miles fuzz harness (`src/fuzz_native_test.zig:1681 test`). |
 | SMF conversion and listing | `AIL_MIDI_to_XMI` (`src/api/midi.zig:193 AIL_MIDI_to_XMI`), `AIL_list_MIDI` (`src/api/midi.zig:222 AIL_list_MIDI`) | `AIL_list_MIDI` has a 14-byte header floor and refuses a `midi_size` past the shared bound before slicing (`src/api/midi.zig:232 max_file_load_bytes`); `AIL_MIDI_to_XMI` sizes its output from the caller's input length, capped at the shared bound (`src/api/midi.zig:205 max_file_load_bytes`). |
-| File type sniffing | `AIL_file_type` (`src/api/file.zig:19 AIL_file_type`), `AIL_file_type_named` (`src/api/v8.zig:421 AIL_file_type_named`) -> `detectFileType` (`src/engine/audio_detect.zig:172 detectFileType`) | Walks WAV/AIFF/MIDI/MP3/OGG/FLAC headers of a caller buffer. The SMF sniffer `AIL_init_sequence` reaches is bounded by the 16 MiB streaming sentinel (`src/engine/audio_detect.zig:16 streaming_sentinel_size`), not the 256 MiB declared-image cap of the DLS pointer path. |
+| File type sniffing | `AIL_file_type` (`src/api/file.zig:19 AIL_file_type`), `AIL_file_type_named` (`src/api/v8.zig:410 AIL_file_type_named`) -> `detectFileType` (`src/engine/audio_detect.zig:172 detectFileType`) | Walks WAV/AIFF/MIDI/MP3/OGG/FLAC headers of a caller buffer. The SMF sniffer `AIL_init_sequence` reaches is bounded by the 16 MiB streaming sentinel (`src/engine/audio_detect.zig:16 streaming_sentinel_size`), not the 256 MiB declared-image cap of the DLS pointer path. |
 | Handle-named stream | `AIL_open_stream` (`src/api/stream.zig:28 AIL_open_stream`) -> `handleFromStreamName` (`src/api/stream.zig:135 handleFromStreamName`), `readRiffFromHandle` (`src/api/stream.zig:160 readRiffFromHandle`) | A filename of two or four backslashes plus decimal is parsed as a raw Win32 handle integer and `ReadFile`d from its current position; the handle stays the caller's. Refused unless `GetFileType` reports a disk file, so a pipe/console/device handle is not consumed as RIFF bytes. Bounded only by the RIFF body check (`src/api/stream.zig:165 BadRiffSize`, 256 MiB). A handle-shaped name never reaches the filesystem branch. |
 | In-memory decompress | `AIL_decompress_ASI` (`src/api/rib.zig:792 AIL_decompress_ASI`) -> `ma_decoder_init_memory` (`src/api/rib.zig:810 ma_decoder_init_memory`) | Length-carrying image decoded by vendored miniaudio to PCM WAV. Decoded output in `all_pcm` (`src/api/rib.zig:824 all_pcm`) is capped at the shared 256 MiB bound, so a small compressed image cannot expand without limit; the decoder length-hint reservation is capped at the same bound (`src/api/rib.zig:836 hint`). Same hint cap, at half the bound, on the `decodeWavToPcm` path (`src/engine/audio_encoding.zig:311 hint`). |
 | ADPCM / ASI compress and decompress | `AIL_compress_ADPCM` (`src/api/digital.zig:1069 AIL_compress_ADPCM`), `AIL_decompress_ADPCM` (`src/api/digital.zig:1118 AIL_decompress_ADPCM`), `AIL_compress_ASI` (`src/api/rib.zig:763 AIL_compress_ASI`) | All three cap the declared source at 256 MiB before reading (`src/api/digital.zig:1074 max_file_load_bytes`, `src/api/digital.zig:1127 max_file_load_bytes`, `src/api/rib.zig:770 max_file_load_bytes`); `AIL_decompress_ADPCM` also caps the samples-derived output. `AIL_compress_DLS` (`src/api/dls.zig:292 AIL_compress_DLS`) always fails and reads nothing. |
@@ -581,7 +581,7 @@ Gaps:
 | Handle-stream RIFF size rejection, 256 MiB | `src/api/stream.zig:165 BadRiffSize` | Handle-named stream allocating past cap from lying RIFF body. Handle itself is caller-trusted. |
 | `AIL_sprintf` output ceiling, 4096 | `src/bindings/c_impl.c:36 AIL_SPRINTF_MAX` | Unbounded formatted output length. Does not bound destination buffer; ABI passes no length. |
 | Log cap, 64 MiB | `src/utils/logger.zig:15 max_log_bytes` | Unbounded debug log growth (capped on disk). The Windows `OutputDebugStringW` sink (`src/utils/logger.zig:733 OutputDebugStringW`) has no cap; records there go to any local debug listener, sanitized like the file. |
-| `AIL_mem_write` owned-growth cap, 256 MiB | `src/api/v8.zig:653 max_file_load_bytes` | Owned in-memory stream doubling realloc past the file-load bound; close copy in `AIL_mem_close` then bounded by capped length |
+| `AIL_mem_write` owned-growth cap, 256 MiB | `src/api/v8.zig:639 max_file_load_bytes` | Owned in-memory stream doubling realloc past the file-load bound; close copy in `AIL_mem_close` then bounded by capped length |
 | ADPCM/ASI compress+decompress declared-size caps, 256 MiB | `src/api/digital.zig:1074 max_file_load_bytes`, `src/api/digital.zig:1127 max_file_load_bytes`, `src/api/rib.zig:770 max_file_load_bytes` | Header-derived `data_len`/`samples` driving slice reads or output allocation past the bound |
 | Decoder length-hint reservation capped at decoded bound | `src/api/rib.zig:836 hint`, `src/engine/audio_encoding.zig:311 hint` | Header claiming hours of PCM in a kilobyte image driving `ensureTotalCapacity` to commit the claimed extent up front; append loop alone never bounded the reservation |
 | Miles event-variable name caps | `src/engine/miles_events.zig:38 max_vars_per_system`, `src/engine/miles_events.zig:216 max_event_variables` | Distinct game/bank-supplied variable names growing one owned key per name for process life; new names refused past cap, updates to stored names still work |
@@ -684,7 +684,7 @@ and the registry caps in section 7) bound individual registries, not the process
   caller can still make a decode take arbitrarily long with an arbitrarily long
   file within the 256 MiB cap; there is no timeout anywhere in the module.
 - **Mixer-bus exhaustion is bounded.** Before the cap, an `AIL_allocate_bus`
-  loop (`src/api/v9.zig:256 AIL_allocate_bus`) grew the per-driver bus list
+  loop (`src/api/v9.zig:251 AIL_allocate_bus`) grew the per-driver bus list
   without bound, one sound group per call, releasable only by
   `AIL_free_all_busses`. Allocation now stops at 64 per driver
   (`src/engine/digital.zig:787 max_mixer_buses`); past it `allocateBus` returns
@@ -764,9 +764,9 @@ and the registry caps in section 7) bound individual registries, not the process
    (`0600` on POSIX; `src/utils/logger.zig:172 log_file_permissions`), so a
    second local user cannot read it; a pre-existing log file keeps its
    permissions.
-9. The `AIL_mem_*` in-memory stream family (`src/api/v8.zig:510 AIL_mem_close`)
+9. The `AIL_mem_*` in-memory stream family (`src/api/v8.zig:496 AIL_mem_close`)
    copies the whole stream into a second `malloc` on close. Owned growth is
-   capped at 256 MiB in `AIL_mem_write` (`src/api/v8.zig:655 max_file_load_bytes`),
+   capped at 256 MiB in `AIL_mem_write` (`src/api/v8.zig:641 max_file_load_bytes`),
    bounding the close copy for owned streams; a view over caller memory
    (`AIL_mem_open` / `AIL_mem_create_from_existing`) is sized by the caller's
    pointer+length and uncapped. The residual is the caller-length shape of

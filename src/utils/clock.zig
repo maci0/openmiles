@@ -27,13 +27,14 @@ pub const Clock = struct {
         return self.virtual_enabled.load(.acquire);
     }
 
-    /// Move virtual time forward by `ns`. Never moves it backwards: a negative
-    /// step would push `nowNs` below the epoch, where every elapsed counter
-    /// clamps to 0 and a rewound run reads as a stalled one.
+    /// Move virtual time forward by `ns`, saturating at maxInt. Never moves
+    /// it backwards: a negative step would push `nowNs` below the epoch, where
+    /// every elapsed counter clamps to 0 and a rewound run reads as a stalled one.
     pub fn advance(self: *Clock, ns: i64) void {
         self.virtual_mutex.lockUncancelable(io);
-        const step: i64 = @max(0, ns);
-        self.virtual_ns = if (step > std.math.maxInt(i64) - self.virtual_ns) std.math.maxInt(i64) else self.virtual_ns + step;
+        const step: i64 = @max(@as(i64, 0), ns);
+        const sum = @addWithOverflow(self.virtual_ns, step);
+        self.virtual_ns = if (sum[1] != 0) std.math.maxInt(i64) else sum[0];
         self.virtual_mutex.unlock(io);
     }
 

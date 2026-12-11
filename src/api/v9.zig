@@ -158,15 +158,10 @@ pub fn AIL_ms_count64() callconv(.winapi) u64 {
 pub fn AIL_ms_to_time(ms: u64) callconv(.winapi) u64 {
     return ms *| 1000; // ms -> microsecond ticks
 }
-pub fn AIL_resolve_raw_environment_preset(a0: ?*anyopaque, a1: i32) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
+pub fn AIL_resolve_raw_environment_preset(_: ?*anyopaque, _: i32) callconv(.winapi) i32 {
     return 0;
 }
-pub fn AIL_resolve_raw_sound_preset(a0: ?*anyopaque, a1: ?*anyopaque, a2: i32) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
-    _ = a2;
+pub fn AIL_resolve_raw_sound_preset(_: ?*anyopaque, _: ?*anyopaque, _: i32) callconv(.winapi) i32 {
     return 0;
 }
 // SDK (AIL_API_sample_loaded_len): loaded-but-unconsumed bytes (sum of

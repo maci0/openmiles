@@ -316,16 +316,10 @@ pub fn AIL_add_uncache_sounds_event_step(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?
     const e: *EventConstruct = @ptrCast(@alignCast(a0 orelse return 0));
     return if (e.addCacheSounds(.purge_sounds, a1, a2)) 1 else 0;
 }
-pub fn AIL_apply_environment_preset(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
-    _ = a2;
+pub fn AIL_apply_environment_preset(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     return 0;
 }
-pub fn AIL_apply_sound_preset(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
-    _ = a2;
+pub fn AIL_apply_sound_preset(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     return 0;
 }
 pub fn AIL_close_event(event: ?*anyopaque) callconv(.winapi) ?*anyopaque {
@@ -350,12 +344,8 @@ pub fn AIL_create_event() callconv(.winapi) ?*anyopaque {
     openmiles.trackLiveHandle(.event_construct, @intFromPtr(e));
     return @ptrCast(e);
 }
-pub fn AIL_debug(a0: ?*anyopaque) callconv(.c) void {
-    _ = a0;
-}
-pub fn AIL_debug_log(a0: ?*anyopaque) callconv(.c) void {
-    _ = a0;
-}
+pub fn AIL_debug(_: ?*anyopaque) callconv(.c) void {}
+pub fn AIL_debug_log(_: ?*anyopaque) callconv(.c) void {}
 pub fn AIL_enumerate_environment_presets(bank: ?*anyopaque, next: ?*anyopaque, list: ?*anyopaque, name: ?*anyopaque) callconv(.winapi) i32 {
     _ = list;
     return enumerateAssets(bank, next, name, .environments);
@@ -379,15 +369,14 @@ pub fn AIL_enumerate_filter_sample_properties(lib: ?*anyopaque, next_var: *?*any
     _ = lib orelse return 0;
     return enumerateFilterProperties(next_var, dest);
 }
-pub fn AIL_enumerate_output_filter_driver_properties(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque) callconv(.winapi) i32 {
+pub fn AIL_enumerate_output_filter_driver_properties(a0: ?*anyopaque, a1: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     _ = a0;
-    _ = a2; // empty walk (no output-filter driver): terminal-clear the cursor like the v7 attribute siblings
+    // empty walk (no output-filter driver): terminal-clear the cursor like the v7 attribute siblings
     if (a1) |p| (@as(*?*anyopaque, @ptrCast(@alignCast(p)))).* = null;
     return 0;
 }
-pub fn AIL_enumerate_output_filter_sample_properties(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque) callconv(.winapi) i32 {
+pub fn AIL_enumerate_output_filter_sample_properties(a0: ?*anyopaque, a1: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     _ = a0;
-    _ = a2;
     if (a1) |p| (@as(*?*anyopaque, @ptrCast(@alignCast(p)))).* = null;
     return 0;
 }
@@ -447,10 +436,7 @@ pub fn AIL_filter_property(lib: ?*anyopaque, name_p: ?*anyopaque, before_value: 
     const f = openmiles.filterForProvider(prov) orelse return RIB_NOT_FOUND;
     return filterPropertyOn(f, name, before_value, new_value, after_value);
 }
-pub fn AIL_find_marker_in_list(a0: i32, a1: ?*anyopaque, a2: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
-    _ = a2;
+pub fn AIL_find_marker_in_list(_: i32, _: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     return 0;
 }
 pub fn AIL_ftoa(v: f32, buf: ?*anyopaque) callconv(.winapi) ?*anyopaque {

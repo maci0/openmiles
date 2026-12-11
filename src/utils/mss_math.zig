@@ -148,8 +148,6 @@ const volume_to_gain_table: [128]f32 = blk: {
         if (@import("build_options").mss_version < 65) {
             table[i] = @floatCast(n);
         } else {
-            // gain = volume^(10/6) (0.5 -> -10 dB), per
-            // AIL_API_set_sample_volume_pan in wavefile.cpp (not volume^3, -18 dB).
             table[i] = @floatCast(std.math.pow(f64, n, 10.0 / 6.0));
         }
     }

@@ -345,7 +345,6 @@ pub fn AIL_send_channel_voice_message(mdi_opt: ?*MidiDriver, seq_opt: ?*Sequence
             const bend = (b2 << 7) | b1;
             _ = tsf_mod.tsf_channel_set_pitchwheel(sf, channel, bend);
         },
-        0xA0 => {},
         else => {},
     }
 }

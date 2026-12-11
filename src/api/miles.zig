@@ -541,15 +541,9 @@ pub fn MilesTextDumpEventSystem() callconv(.winapi) ?[*:0]u8 {
 // these accept the call and drop the pointer instead of storing a callback
 // nothing invokes.
 
-pub fn MilesRegisterRand(rand: ?*anyopaque) callconv(.winapi) void {
-    _ = rand;
-}
-pub fn MilesSetEventErrorCallback(callback: ?*anyopaque) callconv(.winapi) void {
-    _ = callback;
-}
-pub fn MilesEventSetAuditionFunctions(functions: ?*const anyopaque) callconv(.c) void {
-    _ = functions;
-}
+pub fn MilesRegisterRand(_: ?*anyopaque) callconv(.winapi) void {}
+pub fn MilesSetEventErrorCallback(_: ?*anyopaque) callconv(.winapi) void {}
+pub fn MilesEventSetAuditionFunctions(_: ?*const anyopaque) callconv(.c) void {}
 var stored_bank_functions: ?*const anyopaque = null;
 pub fn MilesGetBankFunctions() callconv(.winapi) ?*const anyopaque {
     return @atomicLoad(?*const anyopaque, &stored_bank_functions, .acquire);
@@ -557,12 +551,8 @@ pub fn MilesGetBankFunctions() callconv(.winapi) ?*const anyopaque {
 pub fn MilesSetBankFunctions(functions: ?*const anyopaque) callconv(.winapi) void {
     _ = @atomicRmw(?*const anyopaque, &stored_bank_functions, .Xchg, functions, .acq_rel);
 }
-pub fn MilesUseTelemetry(context: ?*anyopaque) callconv(.winapi) void {
-    _ = context;
-}
-pub fn MilesUseTmLite(context: ?*anyopaque) callconv(.winapi) void {
-    _ = context;
-}
+pub fn MilesUseTelemetry(_: ?*anyopaque) callconv(.winapi) void {}
+pub fn MilesUseTmLite(_: ?*anyopaque) callconv(.winapi) void {}
 
 // --- async file I/O (not yet ported) -----------------------------------------
 //
@@ -575,22 +565,16 @@ pub fn MilesAsyncStartup() callconv(.winapi) i32 {
 pub fn MilesAsyncShutdown() callconv(.winapi) i32 {
     return 1;
 }
-pub fn MilesAsyncFileRead(request: ?*anyopaque) callconv(.winapi) i32 {
-    _ = request;
+pub fn MilesAsyncFileRead(_: ?*anyopaque) callconv(.winapi) i32 {
     return 0;
 }
-pub fn MilesAsyncFileCancel(request: ?*anyopaque) callconv(.winapi) i32 {
-    _ = request;
+pub fn MilesAsyncFileCancel(_: ?*anyopaque) callconv(.winapi) i32 {
     return 0;
 }
-pub fn MilesAsyncFileStatus(request: ?*anyopaque, ms: u32) callconv(.winapi) i32 {
-    _ = request;
-    _ = ms;
+pub fn MilesAsyncFileStatus(_: ?*anyopaque, _: u32) callconv(.winapi) i32 {
     return 0;
 }
-pub fn MilesAsyncSetPaused(is_paused: i32) callconv(.winapi) void {
-    _ = is_paused;
-}
+pub fn MilesAsyncSetPaused(_: i32) callconv(.winapi) void {}
 pub fn MilesRequeueAsyncs() callconv(.winapi) void {}
 
 // --- v8 ABI variants ---------------------------------------------------------
