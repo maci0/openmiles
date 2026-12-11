@@ -991,6 +991,37 @@
       ]
     },
     {
+      "type": "library",
+      "bom-ref": "pkg:generic/gh@2.40.0",
+      "name": "gh",
+      "version": "2.40.0",
+      "scope": "excluded",
+      "purl": "pkg:generic/gh@2.40.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://cli.github.com/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        },
+        {
+          "name": "openmiles:version-constraint",
+          "value": ">=2.40.0"
+        }
+      ]
+    },
+    {
       "type": "application",
       "bom-ref": "pkg:generic/zig@0.17.1",
       "name": "zig",
@@ -1298,6 +1329,10 @@
     },
     {
       "ref": "pkg:generic/git@2.43.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:generic/gh@2.40.0",
       "dependsOn": []
     },
     {

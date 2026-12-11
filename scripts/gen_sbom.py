@@ -157,18 +157,19 @@ ACTION_LICENSES = {
 }
 
 # System tools the gates invoke by name and refuse at any other version
-# (Makefile OBJDUMP_VERSION/ZIP_VERSION/PYTHON_VERSION/GIT_MIN_VERSION). Not
-# downloaded like uv/shellcheck/zig, so no digest, but the pin is part of the
-# verification surface (objdump parses the shipped PE, zip writes the shipped
-# archive, python runs every gate, git reads the history the release-version
-# gate fails closed on), so scanners must see which versions gated the
-# release. Licenses: binutils GPL-3.0-or-later, Info-ZIP its own BSD-style
-# terms, Python PSF-2.0, git GPL-2.0-only.
+# (Makefile OBJDUMP_VERSION/ZIP_VERSION/PYTHON_VERSION/GIT_MIN_VERSION/
+# GH_MIN_VERSION). Not downloaded like uv/shellcheck/zig, so no digest, but
+# the pin is part of the verification surface (objdump parses the shipped PE,
+# zip writes the shipped archive, python runs every gate, git reads the
+# history the release-version gate fails closed on, gh views and publishes
+# the release draft under a write token), so scanners must see which
+# versions gated the release. Licenses: binutils GPL-3.0-or-later, Info-ZIP
+# its own BSD-style terms, Python PSF-2.0, git GPL-2.0-only, gh MIT.
 #
-# git is a floor (GIT_MIN_VERSION, >=) and python a minor (PYTHON_VERSION,
-# any 3.12.x); recorded as exact versions, a scanner would match advisories
-# for releases that never ran, so they carry an openmiles:version-constraint
-# property. objdump and zip are exact pins.
+# git and gh are floors (GIT_MIN_VERSION/GH_MIN_VERSION, >=) and python a
+# minor (PYTHON_VERSION, any 3.12.x); recorded as exact versions, a scanner
+# would match advisories for releases that never ran, so they carry an
+# openmiles:version-constraint property. objdump and zip are exact pins.
 SYSTEM_TOOLS = (
     # name, version var, license id or name, external reference, constraint
     (
@@ -181,6 +182,7 @@ SYSTEM_TOOLS = (
     ("zip", "ZIP_VERSION", "Info-ZIP", "https://infozip.sourceforge.net/", None),
     ("python", "PYTHON_VERSION", "PSF-2.0", "https://www.python.org/", "3.12.x"),
     ("git", "GIT_MIN_VERSION", "GPL-2.0-only", "https://git-scm.com/", ">=2.43.0"),
+    ("gh", "GH_MIN_VERSION", "MIT", "https://cli.github.com/", ">=2.40.0"),
 )
 
 # A `uses:` line naming owner/repo@<40-hex> with a trailing "# vX.Y.Z" tag
@@ -466,6 +468,7 @@ def makefile_pins():
         "ZIP_VERSION",
         "PYTHON_VERSION",
         "GIT_MIN_VERSION",
+        "GH_MIN_VERSION",
     ):
         m = re.search(rf"^{name} := (\S+)\s*$", text, re.MULTILINE)
         if not m:

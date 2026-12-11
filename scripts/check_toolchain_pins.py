@@ -78,6 +78,7 @@ PINS = (
     "PYTHON_VERSION",
     "ZIP_VERSION",
     "GIT_MIN_VERSION",
+    "GH_MIN_VERSION",
 )
 
 # scripts/requirements-tools.txt pins ruff, yamllint and yamllint's
@@ -113,6 +114,7 @@ DERIVED_PINS = (
                 "ZIP_VERSION",
                 "REQUIREMENTS_SHA256",
                 "GIT_MIN_VERSION",
+                "GH_MIN_VERSION",
             }
         ),
     ),
@@ -127,7 +129,9 @@ DERIVED_PINS = (
 )  # ci.yml reads neither OBJDUMP_VERSION nor ZIP_VERSION (it never packages
 # or smoke-tests the shipped PE); neither workflow reads REQUIREMENTS_SHA256
 # (the parity sweep installs pefile by hand) nor GIT_MIN_VERSION (runner git
-# only reads history; the Makefile gate enforces the floor locally); both read
+# only reads history; the Makefile gate enforces the floor locally); ci.yml
+# reads no GH_MIN_VERSION (it never calls gh; release.yml refuses below the
+# floor before its first gh call); both read
 # PYTHON_VERSION; release.yml reads no ZIG_WINDOWS_SHA256 (Linux-only build).
 
 # Workflows that build the tree; each must take zig from build.zig.zon.
@@ -509,6 +513,7 @@ def contributing_problems(floor, pins):
         "Python": pins.get("PYTHON_VERSION"),
         "zip": pins.get("ZIP_VERSION"),
         "git": pins.get("GIT_MIN_VERSION"),
+        "gh": pins.get("GH_MIN_VERSION"),
     }
     for tool, want in expected.items():
         m = re.search(rf"^\| {re.escape(tool)} \| ([\d.]+) \|", text, re.MULTILINE)
@@ -946,7 +951,7 @@ def main():
         print(f"{len(problems)} toolchain pin(s) disagree: {', '.join(problems)}", file=sys.stderr)
         print(
             "build.zig.zon pins zig; the Makefile literals pin uv, ruff, yamllint, "
-            "shellcheck with its tarball digest, objdump, zip, and the git floor.",
+            "shellcheck with its tarball digest, objdump, zip, and the git and gh floors.",
             file=sys.stderr,
         )
         print(
@@ -960,7 +965,7 @@ def main():
         f"ruff {pins['RUFF_VERSION']}, yamllint {pins['YAMLLINT_VERSION']}, "
         f"shellcheck {pins['SHELLCHECK_VERSION']}, objdump {pins['OBJDUMP_VERSION']}, "
         f"python {pins['PYTHON_VERSION']}, zip {pins['ZIP_VERSION']}, "
-        f"git >= {pins['GIT_MIN_VERSION']}"
+        f"git >= {pins['GIT_MIN_VERSION']}, gh >= {pins['GH_MIN_VERSION']}"
     )
     return 0
 

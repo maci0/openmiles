@@ -508,6 +508,14 @@ ZIP_VERSION := 3.0
 # check-host-tools refuse only below it.
 GIT_MIN_VERSION := 2.43.0
 
+# The GitHub CLI release.yml views, deletes, and publishes the draft with,
+# under a write token. A floor, not an exact pin: the runner image rolls its
+# gh, and the steps consume only the release view/delete/edit verbs, whose
+# JSON flag output is stable across releases; release.yml refuses any older
+# gh before its first call. No local target uses gh, so nothing here fails
+# a contributor checkout for lacking it.
+GH_MIN_VERSION := 2.40.0
+
 # SHA-256 of the SHELLCHECK_VERSION tarball
 # (shellcheck-v0.9.0.linux.x86_64.tar.xz, byte-identical across machines and
 # listed independently by Spack and Hermit). Upstream publishes no digest, so
@@ -608,10 +616,10 @@ check-yaml:
 # Fresh-clone preflight: names every missing or unpinned contributor tool in
 # one run instead of failing at the first one `make lint` reaches. Reports
 # only. `make setup-tools` then fixes the two Python linters; zig, uv,
-# shellcheck, Python, objdump, zip and git stay host-installed
+# shellcheck, Python, objdump, zip, git and gh stay host-installed
 # (CONTRIBUTING.md Setup; git is held to the GIT_MIN_VERSION floor, not an
 # exact pin, because the release-version gate only reads history through it
-# and fails closed on unreadable history; objdump and zip gate only the
+# and fails closed on unreadable history; objdump, zip and gh gate only the
 # release paths, so they are reported here but do not fail the preflight).
 # It also names a shallow clone and a tree with no git history: both make
 # `make lint` fail closed in check_release_version.py, and naming them here
@@ -636,6 +644,8 @@ check-setup:
 	else have=`git --version | sed -n 's/^git version //p' | cut -d' ' -f1`; if ! awk -v have="$$have" -v want="$(GIT_MIN_VERSION)" 'BEGIN{split(have,h,"."); split(want,w,"."); for(i=1;i<=3;i++){hi=h[i]+0; wi=w[i]+0; if(hi<wi) exit 1; if(hi>wi) exit 0} exit 0}'; then echo "too old: git $$have found, $(GIT_MIN_VERSION) or newer required (see GIT_MIN_VERSION; CONTRIBUTING.md Setup)" >&2; fail=1; fi; \
 	if [ "`git rev-parse --is-shallow-repository 2>/dev/null`" = "true" ]; then echo "note: shallow clone; 'make lint' may fail its release-version gate (run 'git fetch --unshallow')" >&2; \
 	elif ! git rev-parse --git-dir >/dev/null 2>&1; then echo "note: no git repository here (archive export); 'make lint' fails its release-version gate, 'make build' and 'make test' do not need git" >&2; fi; fi; \
+	if ! command -v gh >/dev/null 2>&1; then echo "note: gh not found on PATH; only release.yml needs it (see GH_MIN_VERSION; CONTRIBUTING.md Setup)" >&2; \
+	elif ! awk -v have="`gh --version | sed -n 's/^gh version //p' | cut -d' ' -f1`" -v want="$(GH_MIN_VERSION)" 'BEGIN{split(have,h,"."); split(want,w,"."); for(i=1;i<=3;i++){hi=h[i]+0; wi=w[i]+0; if(hi<wi) exit 1; if(hi>wi) exit 0} exit 0}'; then echo "note: gh `gh --version | sed -n 's/^gh version //p' | cut -d' ' -f1` found, gh $(GH_MIN_VERSION) or newer required by release.yml (see GH_MIN_VERSION; CONTRIBUTING.md Setup)" >&2; fi; \
 	if ! command -v objdump >/dev/null 2>&1; then echo "note: objdump $(OBJDUMP_VERSION) not found on PATH; only the release smoke test needs it (see OBJDUMP_VERSION; CONTRIBUTING.md Setup)" >&2; \
 	elif [ "`objdump --version | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1`" != "$(OBJDUMP_VERSION)" ]; then echo "note: objdump `objdump --version | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1` found, objdump $(OBJDUMP_VERSION) required by the release smoke test (see OBJDUMP_VERSION)" >&2; fi; \
 	if ! command -v zip >/dev/null 2>&1; then echo "note: zip $(ZIP_VERSION) not found on PATH; only scripts/package_release.sh needs it (see ZIP_VERSION; CONTRIBUTING.md Setup)" >&2; \

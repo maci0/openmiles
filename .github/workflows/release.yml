@@ -120,6 +120,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # gh held to GH_MIN_VERSION in the Makefile (check-pins
+          # enforces the read): the view/delete/edit verbs below run under
+          # a write token, so an older gh refuses here, before any call.
+          gh_min_version=$(sed -n 's/^GH_MIN_VERSION := //p' Makefile)
+          [ -n "$gh_min_version" ] || { echo "no GH_MIN_VERSION in the Makefile" >&2; exit 1; }
+          have=$(gh --version | sed -n 's/^gh version //p' | cut -d' ' -f1)
+          awk -v have="$have" -v want="$gh_min_version" \
+            'BEGIN{split(have,h,"."); split(want,w,"."); \
+             for(i=1;i<=3;i++){hi=h[i]+0; wi=w[i]+0; \
+             if(hi<wi) exit 1; if(hi>wi) exit 0} exit 0}' \
+            || { echo "gh $gh_min_version or newer required, found $have" >&2; exit 1; }
           # gh exits non-zero for "no such release" and for API, auth and
           # network failures alike; only the not-found wording means no
           # release exists, any other failure refuses the run.
