@@ -449,7 +449,13 @@ const GuardedImage = struct {
         if (@intFromPtr(buf.ptr) % page != 0) return error.ImageFixupFailed;
         const img_end = std.mem.alignForward(usize, img_len, page);
         if (img_end % @alignOf(std.elf.ElfN.Ehdr) != 0) return error.ImageFixupFailed;
-        if (std.os.linux.mprotect(buf.ptr + img_end, page, .{ .READ = true }) != 0) {
+        // Capability probe, not OS name: the guard test runs wherever the
+        // fixup pass runs (Linux), and the libc `mprotect` covers every
+        // POSIX target the tests compile for (glibc, musl, BSD). The raw
+        // `std.os.linux` syscall would silently compile the Linux syscall
+        // ABI into a non-Linux test binary if the `native_os != .linux`
+        // skip above were ever widened.
+        if (std.c.mprotect(@ptrCast(@alignCast(buf.ptr + img_end)), page, .{ .READ = true }) != 0) {
             return error.ImageFixupFailed;
         }
         return .{ .buf = buf, .img = @alignCast(buf[0..img_len]) };
@@ -458,7 +464,7 @@ const GuardedImage = struct {
     fn deinit(self: *GuardedImage) void {
         // Unmapping a range holding the PROT_NONE guard page is fine, but
         // restoring it first keeps the free independent of the mapping state.
-        _ = std.os.linux.mprotect(self.buf.ptr + std.mem.alignForward(usize, self.img.len, std.heap.page_size_min), std.heap.page_size_min, .{ .READ = true, .WRITE = true });
+        _ = std.c.mprotect(@ptrCast(@alignCast(self.buf.ptr + std.mem.alignForward(usize, self.img.len, std.heap.page_size_min))), std.heap.page_size_min, .{ .READ = true, .WRITE = true });
         std.heap.page_allocator.free(self.buf);
     }
 };

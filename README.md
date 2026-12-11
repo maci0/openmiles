@@ -334,8 +334,13 @@ load no plugins.
 > riscv64 and 32-bit ARM, and thumb function-pointer casts fail.
 > `zig build test`, `harnesses` and `install-harness` reject non-x86/x86_64
 > targets by name before `std.lang.callconv` can hit
-> `reached unreachable code`. The library builds on all those targets.
-> 32-bit x86 (`-Dtarget=x86-linux`) runs the full suite.
+> `reached unreachable code`. The library builds on aarch64, riscv64 and
+> 32-bit ARM Linux/Windows targets, and on `thumb-*-musleabihf`; a
+> `thumb-*-gnueabihf` cross build fails in the vendored headers (no
+> `pthread.h` for thumb), and a native macOS build is untested and needs
+> the macOS SDK for CoreAudio (see CONTRIBUTING.md), so macOS runs the
+> game under Wine rather than a native library. 32-bit x86
+> (`-Dtarget=x86-linux`) runs the full suite.
 
 The output DLL is at `zig-out/bin/mss32.dll`.
 

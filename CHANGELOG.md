@@ -61,6 +61,13 @@ OpenMiles records notable changes using
   playback clock in a local instead of re-loading the atomic per note
   and per beat, and the 3D auto-tick clamps each axis instead of
   classifying it. Output is byte-identical; no exported behaviour change.
+- Per-frame and per-item loops do less work for the same output: the mix
+  clip pass resumes at the first sample that needs clipping instead of
+  rescanning the quiet prefix, and the MSS volume/pan power laws skip the
+  libm call at exact 0 and 1 (`src/engine/digital.zig`, `src/api/v8.zig`,
+  `src/utils/mss_math.zig`). `StreamSource.bufferInfo` reads both slots
+  under one lock so the pair cannot straddle a drain
+  (`src/engine/stream_buffer.zig`).
 
 ### Fixed
 
@@ -81,25 +88,6 @@ OpenMiles records notable changes using
 - Gate Python pinned to UTF-8 (`PYTHONUTF8=1` in the `Makefile` and both
   workflows), so a gate under `LC_ALL=C` reports its finding instead of
   crashing with `UnicodeEncodeError` on a non-ASCII path or test name.
-
-## [0.11.6] - 2026-12-11
-
-### Changed
-
-- Per-frame and per-item loops do less work for the same output: the mix
-  clip pass resumes at the first sample that needs clipping instead of
-  rescanning the quiet prefix, and the MSS volume/pan power laws skip the
-  libm call at exact 0 and 1 (`src/engine/digital.zig`, `src/api/v8.zig`,
-  `src/utils/mss_math.zig`). `StreamSource.bufferInfo` reads both slots
-  under one lock so the pair cannot straddle a drain
-  (`src/engine/stream_buffer.zig`).
-
-### Fixed
-
-- Threat-model drift after the plugin-scan snapshot removal: references
-  re-anchored, the already-loaded scan checks updated to the single-lock
-  `driverPluginLoaded` path, registry count caps and the unattested CI
-  workflow artifact added. No exported behaviour change.
 - Configuration spellings that silently picked one value now fail fast or
   report the refusal: setting both `-Dmss-version` and `-Dmss_version` to
   different values is refused instead of preferring the hyphenated spelling,
@@ -107,6 +95,19 @@ OpenMiles records notable changes using
   whole suite, an invalid `OPENMILES_DEBUG` still prints the resolved
   configuration line, and a rejected `TMPDIR` is reported once per process
   instead of on every in-memory provider open.
+
+## [0.11.6] - 2026-12-11
+
+### Fixed
+
+- Threat-model drift after the plugin-scan snapshot removal: references
+  re-anchored, the already-loaded scan checks updated to the single-lock
+  `driverPluginLoaded` path, registry count caps and the unattested CI
+  workflow artifact added. No exported behaviour change.
+- The aarch64 library-build note now names the targets that actually build
+  (`thumb-*-gnueabihf` has no `pthread.h` in vendored headers; macOS needs
+  the SDK CoreAudio headers), and the ELF guard-page test uses libc
+  `mprotect` instead of raw Linux syscalls.
 
 ## [0.11.5] - 2026-12-11
 
