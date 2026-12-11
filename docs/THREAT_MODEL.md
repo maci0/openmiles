@@ -150,7 +150,7 @@ Stored but never called back: the processor setters `AIL_set_stream_processor`
 `AIL_set_DLS_processor` (`src/api/dls.zig:282 AIL_set_DLS_processor`); no
 invocation site reads `sample_processors`, `driver_processors`, or
 `dls_processor` outside the setters and their v7 getters.
-`AIL_set_async_callbacks` (`src/api/v9.zig:391 AIL_set_async_callbacks`)
+`AIL_set_async_callbacks` (`src/api/v9.zig:384 AIL_set_async_callbacks`)
 discards all seven arguments. `AIL_configure_logging`
 (`src/api/v9.zig:85 AIL_configure_logging`) stores its trace callback in
 `g_trace_cb` with no invocation site, `AIL_register_falloff_function_callback`

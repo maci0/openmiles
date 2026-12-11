@@ -823,7 +823,10 @@ test "coverage: file/input.zig exports" {
     if (inp.AIL_open_input(sc())) |ip| {
         const ipt: *openmiles.Input = @ptrCast(@alignCast(ip));
         try testing.expectEqual(@as(i32, 0), inp.AIL_set_input_state(ipt, 0));
-        _ = inp.AIL_input_info(ipt);
+        // A fresh capture has buffered nothing: frames reported must be
+        // 0, not a garbage count. The discarded return passed any count,
+        // including a snapshot swap that resurfaced stale bytes.
+        try testing.expectEqual(@as(u32, 0), inp.AIL_input_info(ipt));
         inp.AIL_close_input(ipt);
     }
     try testing.expectEqual(@as(i32, 0), inp.AIL_set_input_state(null, 1));
@@ -1405,17 +1408,29 @@ test "coverage: v7.zig unified exports" {
     try testing.expectEqual(@as(*anyopaque, @ptrCast(s)), v7.AIL_stream_sample_handle(s).?);
     try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_stream_sample_handle(null));
     try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_DLS_sample_handle(null));
-    // An unknown filter name fails with a cleared out-param; the built-in
-    // name succeeds only once startup() registered it (order-dependent: the
-    // failure arm is pinned exactly, the success arm conditionally).
+    // An unknown filter name fails with a cleared out-param. The built-in
+    // name's success arm is established deterministically here rather than
+    // inherited from suite order: startup() publishes the provider this
+    // lookup resolves, and balancing the use count keeps sibling tests'
+    // expected global state. Gating the success asserts on whatever an
+    // earlier test left behind let a filtered run pass the lookup with
+    // the success path never executed.
     {
+        // Publish the startup provider without touching the AIL use
+        // count: AIL_startup/AIL_shutdown here would tear the whole
+        // engine down mid-test (the last-use shutdown frees driver
+        // state `s` still uses below), which is exactly the order
+        // dependence this block removes. openmiles.startup() is the
+        // idempotent half the lookup actually needs.
+        openmiles.startup();
+        try testing.expect(openmiles.startupProvider() != null);
         var fp: ?*openmiles.Provider = @ptrCast(@alignCast(sc()));
         try testing.expectEqual(@as(i32, 0), v7.AIL_find_filter("no_such_filter_om", &fp));
         try testing.expectEqual(@as(?*openmiles.Provider, null), fp);
-        if (openmiles.startupProvider() != null) {
-            try testing.expectEqual(@as(i32, 1), v7.AIL_find_filter(openmiles.builtin_filter_name, &fp));
-            try testing.expectEqual(openmiles.startupProvider(), fp);
-        }
+        try testing.expectEqual(@as(i32, 1), v7.AIL_find_filter(openmiles.builtin_filter_name, &fp));
+        try testing.expectEqual(openmiles.startupProvider(), fp);
+        // Null out-param: still reports found without writing anywhere.
+        try testing.expectEqual(@as(i32, 1), v7.AIL_find_filter(openmiles.builtin_filter_name, null));
     }
     // No sample is playing on the primary driver in this test (drv is not
     // the primary and s was never started): 0 either way.

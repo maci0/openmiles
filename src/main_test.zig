@@ -5207,20 +5207,32 @@ test "AIL_set_sample_info channel-count selection matches per-version SDK logic"
     var info: openmiles.AILSOUNDINFO = .{};
     info.bits = 16;
 
-    // 1 channel -> mono on every version.
+    // 1 channel -> mono on every version. Assert the 1 return: a setter
+    // that silently refused (0) while leaving stale format would still
+    // pass the channel check below if a prior call had set the same count.
     info.channels = 1;
-    _ = api_v7.AIL_set_sample_info(s, &info);
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_set_sample_info(s, &info));
     try testing.expectEqual(@as(u16, 1), s.pcm_format.?.channels);
+    try testing.expectEqual(@as(u16, 16), s.pcm_format.?.bits);
 
     // 2 channels -> stereo on every version.
     info.channels = 2;
-    _ = api_v7.AIL_set_sample_info(s, &info);
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_set_sample_info(s, &info));
     try testing.expectEqual(@as(u16, 2), s.pcm_format.?.channels);
+    try testing.expectEqual(@as(u16, 16), s.pcm_format.?.bits);
+
+    // 8-bit preserves the narrower depth (bits == 8 stays 8, else 16);
+    // discarding the stored bits here let a hardcoded-16 regression pass
+    // every channel check above.
+    info.bits = 8;
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_set_sample_info(s, &info));
+    try testing.expectEqual(@as(u16, 8), s.pcm_format.?.bits);
+    info.bits = 16;
 
     // 6 channels (5.1): v8+ preserves the count (multichannel); v7 falls back to
     // mono because only exactly-2 is treated as stereo there.
     info.channels = 6;
-    _ = api_v7.AIL_set_sample_info(s, &info);
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_set_sample_info(s, &info));
     if (@hasField(openmiles.AILSOUNDINFO, "channel_mask")) {
         try testing.expectEqual(@as(u16, 6), s.pcm_format.?.channels);
     } else {
@@ -6582,21 +6594,51 @@ test "loop_block setter: -2 keeps current offset, start>end swaps (SDK)" {
     var ls: i32 = 0;
     var le: i32 = 0;
     dg.AIL_set_sample_loop_block(s, 100, 200);
-    _ = api_v8.AIL_sample_loop_block(s, &ls, &le);
+    // Return is orig_loop_count (default 1 until set), not a found-flag:
+    // asserting it pins the discards below to a real contract.
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_sample_loop_block(s, &ls, &le));
     try testing.expectEqual(@as(i32, 100), ls);
     try testing.expectEqual(@as(i32, 200), le);
 
     // -2 start keeps the current start (100); end updates to 400.
     dg.AIL_set_sample_loop_block(s, -2, 400);
-    _ = api_v8.AIL_sample_loop_block(s, &ls, &le);
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_sample_loop_block(s, &ls, &le));
     try testing.expectEqual(@as(i32, 100), ls);
     try testing.expectEqual(@as(i32, 400), le);
 
     // start > end -> swapped.
     dg.AIL_set_sample_loop_block(s, 600, 300);
-    _ = api_v8.AIL_sample_loop_block(s, &ls, &le);
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_sample_loop_block(s, &ls, &le));
     try testing.expectEqual(@as(i32, 300), ls);
     try testing.expectEqual(@as(i32, 600), le);
+}
+
+test "AIL_set_sample_loop_samples counts per-channel samples, not bytes (v9)" {
+    // Stereo 16-bit: bytesPerFrame = 4. The *_samples form takes
+    // per-channel sample counts, so 100/200 samples is frames 100/200,
+    // reported by AIL_sample_loop_block in bytes as 400/800. Storing the
+    // raw count as a frame (or skipping the channel divide) places the
+    // loop 2x/4x off on stereo while every mono check above still passes.
+    const s = try loadedSample(testing.allocator, 4096, 2, 8000);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+
+    try testing.expectEqual(@as(i32, 1), api_v9.AIL_set_sample_loop_samples(s, 100, 200));
+    var ls: i32 = 0;
+    var le: i32 = 0;
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_sample_loop_block(s, &ls, &le));
+    try testing.expectEqual(@as(i32, 400), ls);
+    try testing.expectEqual(@as(i32, 800), le);
+
+    // Reversed counts swap like the byte form.
+    try testing.expectEqual(@as(i32, 1), api_v9.AIL_set_sample_loop_samples(s, 150, 50));
+    _ = api_v8.AIL_sample_loop_block(s, &ls, &le);
+    try testing.expectEqual(@as(i32, 200), ls);
+    try testing.expectEqual(@as(i32, 600), le);
+
+    // Null handle refuses rather than reporting success.
+    try testing.expectEqual(@as(i32, 0), api_v9.AIL_set_sample_loop_samples(null, 0, 10));
 }
 
 test "AIL_sample_playback_rate defaults to the file's native rate" {
@@ -7053,48 +7095,53 @@ test "concurrent group walks and 2D handle churn do not tear the registry" {
 }
 
 test "preferences survive concurrent read-modify-write setters" {
-    // Two guarantees pinned here. setPreference makes one atomic store:
-    // concurrent setters never tear a value and never crash, and every
-    // read returns a value some setter wrote. Exact RMW counting is not
-    // offered for it (the swap is atomic, a get-then-set pair is not, and
-    // the replaced-value return cannot CAS because a failed swap still
-    // writes), so the setPreference phase pins atomicity instead of a
-    // count no interleaving can promise. Each setter then increments
-    // through addPreference's CAS loop and the exact total is counted:
-    // the naive get-then-set(+1) loses updates (measured 16599 of 20000:
-    // two threads read the same value and both store +1), so the old
-    // counting form failed intermittently on a correct atomic store.
-    // 400 is past every named Pref slot, so no other test reads it.
+    // Two guarantees pinned here. setPreference is a plain atomic Xchg
+    // (root.zig): it guarantees no torn value and that the returned
+    // previous value is the one actually replaced, but it is not a CAS,
+    // so a caller-side get/+1/set pair cannot be made exact through the
+    // public API alone. The unguarded form lost updates whenever two
+    // threads read the same value before either wrote (measured: 15877
+    // of 20000 under load; 16599 in another run), so asserting its exact
+    // total flaked on scheduling, not on atomicity. The setPreference
+    // phase therefore pins atomicity: each thread writes only values in
+    // its own band and checks every read/previous value is a whole
+    // written value (an initial 0 or another thread's encoded value); a
+    // torn or non-atomic store would surface a value no thread wrote,
+    // and the final value must be one complete write, never a blend.
+    // Each setter then increments through addPreference's CAS loop and
+    // the exact total is counted. 400 is past every named Pref slot, so
+    // no other test reads it.
     const slot: u32 = 400;
     defer _ = openmiles.setPreference(slot, openmiles.getPreference(slot));
     _ = openmiles.setPreference(slot, 0);
     const nthreads = 4;
     const per = 5000;
-    const base: i32 = 1000;
+    const base: i32 = 1_000_000;
     var torn = std.atomic.Value(bool).init(false);
     var threads: [nthreads]std.Thread = undefined;
     for (&threads, 0..) |*t, tid| {
         t.* = try std.Thread.spawn(.{}, struct {
-            fn run(band: usize, torn_flag: *std.atomic.Value(bool)) void {
+            fn run(slot_: u32, tid_: usize, per_: usize, base_: i32, torn_: *std.atomic.Value(bool)) void {
                 // This thread writes only values in its own band, so any
-                // torn or invented value falls outside every band.
-                const lo: i32 = @intCast(base + @as(i32, @intCast(band)) * 100000);
+                // torn or invented value falls outside every band. Both the
+                // replaced value and a fresh read must be a whole write.
+                const band: i32 = @as(i32, @intCast(tid_)) * 100000;
                 var i: usize = 0;
-                while (i < per) : (i += 1) {
-                    const written = lo + @as(i32, @intCast(i));
-                    _ = openmiles.setPreference(slot, written);
-                    const read = openmiles.getPreference(slot);
-                    if (read != 0 and !(read >= base and @rem(read - base, 100000) < per)) {
-                        torn_flag.store(true, .release);
-                    }
+                while (i < per_) : (i += 1) {
+                    const written: i32 = base_ + band + @as(i32, @intCast(i));
+                    const prev = openmiles.setPreference(slot_, written);
+                    const read = openmiles.getPreference(slot_);
+                    const prev_ok = prev == 0 or (prev >= base_ and @rem(prev - base_, 100000) < @as(i32, @intCast(per_)));
+                    const read_ok = read == 0 or (read >= base_ and @rem(read - base_, 100000) < @as(i32, @intCast(per_)));
+                    if (!prev_ok or !read_ok) torn_.store(true, .release);
                 }
             }
-        }.run, .{ tid, &torn });
+        }.run, .{ slot, tid, per, base, &torn });
     }
     for (threads) |t| t.join();
     try testing.expect(!torn.load(.acquire));
     const final = openmiles.getPreference(slot);
-    try testing.expect(final >= base and @rem(final - base, 100000) < per);
+    try testing.expect(final != 0 and final >= base and @rem(final - base, 100000) < per);
     // addPreference phase: reset between phases so the CAS total is exact.
     _ = openmiles.setPreference(slot, 0);
     for (&threads) |*t| {
@@ -7350,6 +7397,53 @@ test "AIL_3D_sample_distances round-trips max/min in header param order" {
 
     api_3d.AIL_3D_sample_distances(null, &max_d, &min_d); // null: no write/crash
     try testing.expectEqual(@as(f32, 100.0), max_d);
+}
+
+test "AIL_(set_)3D_sample_distances_v5 applies max/min and zeroes the extra slots" {
+    // The v5 @20 ABI carries two extra distance-model slots the v6 form
+    // lacks. The v5 getter must still write max/min (in v6 order) and
+    // zero a3/a4, and the float-distances spellings must route to the
+    // same pair: a swapped max/min or a stale a3 would send a v5 game's
+    // falloff model wrong slots while looking like a successful call.
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const s3p = api_3d.AIL_allocate_3D_sample_handle(drv) orelse return error.AllocFailed;
+    defer api_3d.AIL_release_3D_sample_handle(s3p);
+    const s3: *openmiles.Sample3D = @ptrCast(@alignCast(s3p));
+
+    api_3d.AIL_set_3D_sample_distances_v5(s3p, 100.0, 5.0, 7.0, 9.0); // max=100, min=5
+    var max_d: f32 = -1;
+    var min_d: f32 = -1;
+    var a3: f32 = -1;
+    var a4: f32 = -1;
+    api_3d.AIL_3D_sample_distances_v5(s3, &max_d, &min_d, &a3, &a4);
+    try testing.expectEqual(@as(f32, 100.0), max_d);
+    try testing.expectEqual(@as(f32, 5.0), min_d);
+    try testing.expectEqual(@as(f32, 0.0), a3);
+    try testing.expectEqual(@as(f32, 0.0), a4);
+
+    // The *_float_distances spellings share the implementation.
+    api_3d.AIL_set_3D_sample_float_distances_v5(s3p, 80.0, 4.0, 0.0, 0.0);
+    max_d = -1;
+    min_d = -1;
+    a3 = -1;
+    a4 = -1;
+    api_3d.AIL_3D_sample_float_distances_v5(s3, &max_d, &min_d, &a3, &a4);
+    try testing.expectEqual(@as(f32, 80.0), max_d);
+    try testing.expectEqual(@as(f32, 4.0), min_d);
+    try testing.expectEqual(@as(f32, 0.0), a3);
+    try testing.expectEqual(@as(f32, 0.0), a4);
+
+    // Null handle: extras zeroed, max/min untouched.
+    max_d = 100.0;
+    min_d = 5.0;
+    a3 = -1;
+    a4 = -1;
+    api_3d.AIL_3D_sample_distances_v5(null, &max_d, &min_d, &a3, &a4);
+    try testing.expectEqual(@as(f32, 100.0), max_d);
+    try testing.expectEqual(@as(f32, 5.0), min_d);
+    try testing.expectEqual(@as(f32, 0.0), a3);
+    try testing.expectEqual(@as(f32, 0.0), a4);
 }
 
 test "Sample3D loadFromMemory and start stop lifecycle" {
@@ -8967,6 +9061,25 @@ test "v9 bus mixer allocates, routes samples, and frees" {
     try testing.expectEqual(@as(usize, 0), drv.buses.items.len);
 }
 
+test "v9 sample level mask round-trips and defaults to all levels" {
+    // The mask is stored-only (no mixer gating), but games read it back to
+    // decide level visibility: a dropped store or a wrong default would
+    // hide every level. Fresh samples default to 0xFF (all levels).
+    const s = try loadedSample(testing.allocator, 64, 1, 8000);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+    try testing.expectEqual(@as(u8, 0xFF), api_v9.AIL_sample_level_mask(s));
+    api_v9.AIL_set_sample_level_mask(s, 0x05);
+    try testing.expectEqual(@as(u8, 0x05), api_v9.AIL_sample_level_mask(s));
+    api_v9.AIL_set_sample_level_mask(s, 0x00);
+    try testing.expectEqual(@as(u8, 0x00), api_v9.AIL_sample_level_mask(s));
+    // Null guards: setter no-ops, getter reports 0.
+    api_v9.AIL_set_sample_level_mask(null, 0xFF);
+    try testing.expectEqual(@as(u8, 0), api_v9.AIL_sample_level_mask(null));
+    try testing.expectEqual(@as(u8, 0x00), api_v9.AIL_sample_level_mask(s)); // null write did not leak in
+}
+
 test "v9 position segments enable spatialization on a loaded sample" {
     const s = try loadedSample(testing.allocator, 64, 1, 8000);
     const drv = s.driver;
@@ -9565,6 +9678,18 @@ test "event decoder bounds the version-header chain" {
     var step: openmiles.event.EVENT_STEP_INFO = undefined;
     const chained = "9;4;9;4;9;4;9;4;9;4;9;4;<;";
     try testing.expect(openmiles.event.nextStep(chained.ptr, &step, &buf) == null);
+
+    // Boundary: max_version_headers (4) chained headers still decode the
+    // following step; a fifth header refuses the event. A bound tightened
+    // or loosened by one would pass the over-long chain above while
+    // breaking real banks (or the stack guard) at the limit.
+    var step2: openmiles.event.EVENT_STEP_INFO = undefined;
+    const at_limit = "9;4;9;4;9;4;9;4;<;";
+    const after = openmiles.event.nextStep(at_limit.ptr, &step2, &buf) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(@as(i32, @backingInt(openmiles.event.StepType.clear_state)), step2.type);
+    try testing.expect(after[0] == 0);
+    const past_limit = "9;4;9;4;9;4;9;4;9;4;<;";
+    try testing.expect(openmiles.event.nextStep(past_limit.ptr, &step2, &buf) == null);
 }
 
 test "DLS unload C-ABI variants free a loaded soundfont" {

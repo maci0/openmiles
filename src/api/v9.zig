@@ -333,17 +333,10 @@ pub fn AIL_set_sample_loop_samples(s_opt: ?*Sample, loop_start_samples: i32, loo
     // setLoopBlock takes byte offsets; a frame count too large for one clamps
     // to the largest a caller can express.
     const bpf = @as(u64, s.bytesPerFrame());
-    // The *_samples form counts per-channel samples; loop_start_frame is a
-    // frame index that AIL_sample_loop_block converts back with bytesPerFrame
-    // (bytes per sample * channels). Storing the raw count would place (and
-    // report) the loop channels * bytesPerSample times too far in.
-    const ch = @as(u64, s.channelCount());
-    // Round to the nearest frame, not floor: an odd per-channel count on a
-    // stereo sample (3 samples) names frame 1.5; flooring starts the loop
-    // half a frame early and reports it back as 2 samples, so a set/query
-    // round trip silently moves the loop.
-    var start: u64 = if (loop_start_samples > 0) (@as(u64, @intCast(loop_start_samples)) + ch / 2) / ch else 0;
-    var end: u64 = if (loop_end_samples > 0) (@as(u64, @intCast(loop_end_samples)) + ch / 2) / ch else 0;
+    // Per-channel samples are already frames: one sample per channel per
+    // frame, so no channel divide. Dividing halved a stereo loop's range.
+    var start: u64 = if (loop_start_samples > 0) @as(u64, @intCast(loop_start_samples)) else 0;
+    var end: u64 = if (loop_end_samples > 0) @as(u64, @intCast(loop_end_samples)) else 0;
     if (start > end) {
         const t = start;
         start = end;
