@@ -354,7 +354,7 @@ def shipped_readme_problems(entries):
                 f"{README.relative_to(ROOT)} records no vendored package for"
             )
             continue
-        if None in (entry.version, entry.source, entry.license):
+        if None in {entry.version, entry.source, entry.license}:
             # entry_problems already reported the missing deps/README.md
             # field; comparing against None would repeat it as a disagreement.
             continue

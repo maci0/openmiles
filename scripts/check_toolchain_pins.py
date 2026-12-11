@@ -108,12 +108,12 @@ DERIVED_PINS = (
             name
             for name in PINS
             if name
-            not in (
+            not in {
                 "OBJDUMP_VERSION",
                 "ZIP_VERSION",
                 "REQUIREMENTS_SHA256",
                 "GIT_MIN_VERSION",
-            )
+            }
         ),
     ),
     (
@@ -121,7 +121,7 @@ DERIVED_PINS = (
         tuple(
             name
             for name in PINS
-            if name not in ("REQUIREMENTS_SHA256", "ZIG_WINDOWS_SHA256", "GIT_MIN_VERSION")
+            if name not in {"REQUIREMENTS_SHA256", "ZIG_WINDOWS_SHA256", "GIT_MIN_VERSION"}
         ),
     ),
 )  # ci.yml reads neither OBJDUMP_VERSION nor ZIP_VERSION (it never packages

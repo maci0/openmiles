@@ -87,7 +87,7 @@ def anchor_lines(lines: list[str], anchor: str) -> list[int]:
 
 
 def file_shift(stale: list[Stale]) -> int:
-    """The one line shift that explains the most stale references in a file.
+    """Return the one line shift that explains the most stale references in a file.
 
     Drift comes from edits above the reference, so references into one file
     move together; the majority shift is the one to apply. A reference it
@@ -145,6 +145,7 @@ def scan(
 
 
 def main() -> int:  # noqa: C901
+    """Run the threat-model reference check, or rewrite stale anchors with --update."""
     parser = gate_parser(
         PROG,
         "Exit status: 0 every reference resolves, 1 one does not, 2 bad invocation.",

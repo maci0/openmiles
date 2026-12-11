@@ -23,6 +23,7 @@ Exit status: 0 answered, 1 a root file could not be read, 2 bad invocation.
 
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from gate_common import ROOT, gate_parser, main_guard
@@ -102,13 +103,13 @@ def root_files(root_file: Path) -> list[Path]:
     # The hub src/root.zig, named by path from engine root files (test_root
     # files reach it through the openmiles module by name).
     hub = (ROOT / "src" / "root.zig").resolve()
-    for path in files[:]:
+    for path in files.copy():
         if hub in {(path.parent / rel).resolve() for rel in _imports_of(path)}:
             add(hub)
     return files
 
 
-def _add_list_file_imports(path: Path, add) -> None:
+def _add_list_file_imports(path: Path, add: Callable[[Path], None]) -> None:
     """Add the path imports a list file (api_modules.zig) names."""
     for relative in _imports_of(path):
         if not _is_path_import(relative):

@@ -49,7 +49,7 @@ def _refuse_as_cli() -> None:
         for arg in sys.argv[1:]:
             if arg == "--":
                 break
-            if arg in ("-h", "--help"):
+            if arg in {"-h", "--help"}:
                 print(_USAGE)
                 sys.exit(0)
         print(_USAGE, file=sys.stderr)

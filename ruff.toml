@@ -36,6 +36,15 @@
 # re-measure with `ruff check --isolated --select C901`. check_exports.main
 # also carries PLR0912 (13 branches): the missing-positional check that names
 # a mistyped flag instead of the absent DLLs.
+#
+# PLR0914 (too-many-locals) is preview-only in this ruff, so selecting it
+# without preview is a warning and its noqa a stale RUF100 hit; its one
+# violation (check_config_docs.main, 18 locals at the default cap of 15)
+# is recorded here rather than scoped, and preview stays off. Preview's
+# formatter hunks (`hug-parens-with-braces-and-indents`) would reformat two
+# files, and its RUF105/`# ruff: ignore` rename would churn every
+# suppression for no defect found. Enable both with preview in one pass
+# when a ruff bump promotes PLR0914 or the tree splits that gate.
 
 line-length = 100
 # The floor scripts/ needs: Entry, a typing.NamedTuple in check_vendored.py,
@@ -106,6 +115,7 @@ select = [
     "RSE",  # useless raise/return in except handlers
     "TC",   # typing-only imports left at runtime
     "COM",  # commas (except COM812/COM819, ignored below)
+    "E501", # line too long (the 100-char cap above; E alone leaves it to the formatter)
     "ANN001", # function-argument annotation (per-file-ignored where unannotated; ratchet below)
     "ANN201", # public-function return annotation (per-file-ignored where unannotated)
     "ANN002", # *args annotation
@@ -176,12 +186,12 @@ max-complexity = 10
 # `ruff check --select ANN001,ANN201,D103,D401`. Files not listed already pass.
 [lint.per-file-ignores]
 "scripts/check_config_docs.py" = ["ANN001", "ANN201", "D103", "D401"]
-"scripts/check_exports.py" = ["ANN001", "ANN201", "D103", "D401"]
+"scripts/check_exports.py" = ["ANN001", "ANN201", "D103"]
 "scripts/check_header.py" = ["ANN001", "ANN201", "D103", "D401"]
-"scripts/check_release_archive.py" = ["D103", "D401"]
-"scripts/check_release_version.py" = ["ANN001", "D103", "D401"]
+"scripts/check_release_archive.py" = ["D103"]
+"scripts/check_release_version.py" = ["ANN001", "D103"]
 "scripts/check_test_collection.py" = ["ANN001", "ANN201", "D103", "D401"]
-"scripts/check_threat_model_refs.py" = ["D103", "D401"]
+"scripts/check_threat_model_refs.py" = []
 "scripts/check_toolchain_pins.py" = ["ANN001", "ANN201", "D103", "D401"]
 "scripts/check_vendored.py" = ["ANN001", "ANN201", "D103", "D401"]
 "scripts/check_versions.py" = ["ANN001", "ANN201", "D103", "D401"]

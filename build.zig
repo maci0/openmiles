@@ -251,7 +251,13 @@ const OpenmilesModule = struct {
 // -Wint-to-pointer-cast/-Wpointer-to-int-cast (int/pointer cast that
 // truncates or fabricates), -Wshadow-field (a local hiding a struct field),
 // -Wsizeof-pointer-memaccess (sizeof a pointer where the pointee was meant),
-// and -Wzero-as-null-pointer-constant (0 where NULL was meant).
+// -Wzero-as-null-pointer-constant (0 where NULL was meant), -Warray-bounds
+// (index provably outside its array), -Walloca (alloca's unbounded stack
+// allocation, which -Wvla does not cover), and -Wstrict-overflow at 5, the
+// strictest level: at 2 a signed overflow is flagged only where the
+// optimizer already assumes it cannot happen, at 5 wherever the type range
+// shows it may. All three pass c_impl.c (vendored headers included) and
+// every harness TU as shipped.
 //
 // The tests/*.c harnesses compile under the wider c_flags_harness: they
 // include no vendored implementation header, so the groups miniaudio.h/tsf.h
@@ -266,9 +272,10 @@ const OpenmilesModule = struct {
 // defines the vendored headers and stays on the narrower set: widening it
 // would fail on their lines, not ours.
 //
-// -Wstrict-overflow=2 concerns the build, not the source: a signed overflow
+// -Wstrict-overflow concerns the build, not the source: a signed overflow
 // that is undefined only once the optimizer assumes it cannot happen. At -O0
-// it is a plain overflow.
+// it is a plain overflow. Level 5 flags every overflow the type range shows
+// may happen, not only the optimizer-proven ones level 2 catches.
 //
 // -D_FORTIFY_SOURCE=2 enables libc's checked variants (a bounds-known
 // memcpy/strcpy traps instead of overrunning). It needs optimization, so only
@@ -298,7 +305,7 @@ const c_flags = [_][]const u8{
     "-Wpedantic",                  "-Wno-c11-extensions",         "-Wshadow",                        "-Wstrict-prototypes",
     "-Wold-style-definition",      "-Wvla",                       "-Wformat=2",                      "-Wno-format-nonliteral",
     "-Wwrite-strings",             "-Wenum-conversion",           "-Winit-self",                     "-Wredundant-decls",
-    "-Wnested-externs",            "-Wpointer-arith",             "-Wstrict-overflow=2",             "-Wno-gcc-install-dir-libstdcxx",
+    "-Wnested-externs",            "-Wpointer-arith",             "-Wstrict-overflow=5",             "-Wno-gcc-install-dir-libstdcxx",
     "-Wjump-misses-init",          "-Wtautological-compare",      "-Wnull-dereference",              "-Wmisleading-indentation",
     "-Wstrict-aliasing=2",         "-Wshadow-all",                "-Wunused",                        "-Wunused-but-set-variable",
     "-Wunused-but-set-parameter",  "-Wmissing-declarations",      "-Wdate-time",                     "-Wtautological-bitwise-compare",
@@ -308,7 +315,8 @@ const c_flags = [_][]const u8{
     "-Wfloat-overflow-conversion", "-Wconditional-uninitialized", "-Wenum-compare-switch",           "-Winfinite-recursion",
     "-Wover-aligned",              "-Wextra-semi",                "-Wshift-sign-overflow",           "-Wnonnull",
     "-Wstack-protector",           "-Wformat-security",           "-Wint-to-pointer-cast",           "-Wpointer-to-int-cast",
-    "-Wshadow-field",              "-Wsizeof-pointer-memaccess",  "-Wzero-as-null-pointer-constant",
+    "-Wshadow-field",              "-Wsizeof-pointer-memaccess",  "-Wzero-as-null-pointer-constant", "-Warray-bounds",
+    "-Walloca",
 };
 // The wider set for translation units with no vendored implementation
 // header: every tests/*.c harness and, by copy (held to this list by
