@@ -354,6 +354,17 @@ pub const Bank = struct {
 
     /// Hash-index lookup of a case-lowered `target`.
     fn indexGet(self: *const Bank, ix: *const NameIndex, target: []const u8) IndexHit {
+        // The map is keyed on lowered names. A target already lowercase
+        // probes as-is, one probe and no copy; anything else takes the
+        // lowered copy below. Same probe key either way.
+        var lowered = true;
+        for (target) |c| {
+            if (std.ascii.toLower(c) != c) {
+                lowered = false;
+                break;
+            }
+        }
+        if (lowered) return if (ix.map.get(target)) |e| .{ .entry = e } else .absent;
         var buf: [128]u8 = undefined;
         if (target.len > buf.len) {
             const heap = self.allocator.alloc(u8, target.len) catch |err| {

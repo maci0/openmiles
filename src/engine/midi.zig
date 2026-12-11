@@ -1333,6 +1333,11 @@ pub const Sequence = struct {
     /// froze at 1,1 for the whole sequence.
     fn fireBeatCallbacks(self: *Sequence) void {
         if (self.ms_per_beat <= 0) return;
+        // Registrations are rare and beats are the common case: skip the
+        // atomic load and the beat/measure loads entirely when no beat is
+        // due. A callback registered after this check is still picked up
+        // on the next render chunk once its beat falls due.
+        if (self.time_ms < self.next_beat_ms) return;
         const cb_ptr = self.beat_callback.load(.acquire);
         var budget: u32 = max_beat_callbacks_per_call;
         while (self.time_ms >= self.next_beat_ms and budget > 0) : (budget -= 1) {
