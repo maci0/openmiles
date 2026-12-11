@@ -108,6 +108,11 @@ OpenMiles records notable changes using
   (`thumb-*-gnueabihf` has no `pthread.h` in vendored headers; macOS needs
   the SDK CoreAudio headers), and the ELF guard-page test uses libc
   `mprotect` instead of raw Linux syscalls.
+- The tree builds again: `Provider.publishImage` logs through its leaf
+  logger instead of the root hub it does not import, the saturating decoder
+  seek test reaches its `pub` context and seek, and the virtual clock
+  saturates at `maxInt(i64)` on advance instead of overflowing in safe
+  builds.
 
 ## [0.11.5] - 2026-12-11
 
