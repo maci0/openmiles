@@ -307,8 +307,12 @@ pub fn createFile(io: std.Io, path: []const u8, flags: std.Io.Dir.CreateFileOpti
 /// following it, then renames over it. The rename replaces the link itself,
 /// not its target, so a link swapped in after the check cannot redirect the
 /// bytes; replacing it needs only the directory-write authority the caller
-/// already has. On Windows the rename also replaces the link, and the
-/// no-follow stat reports a reparse point as `sym_link`.
+/// already has. The reopen must not undo that: it opens without truncating
+/// and checks the opened inode against the temp's, truncating only through
+/// the verified handle, so a link swapped in between the rename and the
+/// reopen is refused before any byte of its target is touched. On Windows
+/// the rename also replaces the link, and the no-follow stat reports a
+/// reparse point as `sym_link`.
 pub fn createFileTruncating(io: std.Io, path: []const u8) !std.Io.File {
     if (fault) |f| if (f.open) |hook| if (hook(path)) |err| return err;
     return createFile(io, path, .{ .exclusive = true }) catch |first_err| createRegularOverwrite(io, path, first_err);
@@ -331,6 +335,14 @@ fn createRegularOverwrite(io: std.Io, path: []const u8, first_err: anyerror) !st
     // handle) would fail every regular-file overwrite at rename (ENOENT on
     // POSIX) after the create reported PathAlreadyExists.
     const tmpf = createFile(io, tmp, .{ .exclusive = true }) catch |e| return e;
+    // The temp's inode, to verify the reopened path still names the file the
+    // rename put there (same directory, so no device split is possible) and
+    // not a link swapped in afterwards. A stat failure refuses the overwrite
+    // rather than reopening unverified.
+    const tmp_stat = tmpf.stat(io) catch |e| {
+        tmpf.close(io);
+        return e;
+    };
     tmpf.close(io);
     // Delete the neighbour only on error paths after its creation; a
     // successful rename moves it onto `path` and the flag disarms cleanup.
@@ -342,7 +354,19 @@ fn createRegularOverwrite(io: std.Io, path: []const u8, first_err: anyerror) !st
     };
     try std.Io.Dir.cwd().rename(tmp, std.Io.Dir.cwd(), path, io);
     renamed = true;
-    return createFile(io, path, .{});
+    // Reopen without truncating and verify the inode before truncating
+    // through the handle: a truncating open here would follow a link swapped
+    // in after the rename onto its target before any check could run.
+    const reopened = try createFile(io, path, .{ .truncate = false });
+    errdefer reopened.close(io);
+    const opened_stat = try reopened.stat(io);
+    if (opened_stat.inode != tmp_stat.inode or
+        (opened_stat.kind != .file and opened_stat.kind != .unknown))
+    {
+        return error.PathAlreadyExists;
+    }
+    try reopened.setLength(io, 0);
+    return reopened;
 }
 
 /// Create `path` by absolute route only. AIL_open_ASI_provider tries the temp
@@ -518,6 +542,57 @@ test "createFileTruncating refuses a pre-planted symlink and leaves its target i
     const plain = try std.fmt.bufPrint(&plain_buf, "{s}{c}plain.wav", .{ dir_path, std.fs.path.sep });
     const f = try createFileTruncating(io, plain);
     f.close(io);
+}
+
+test "createFileTruncating refuses a link swapped in after the rename" {
+    // The overwrite renames its temp over the target, then reopens the name.
+    // A link swapped in between must be refused by the inode check before
+    // any truncation: the fault hook performs the swap at the reopen, when
+    // the rename has already landed.
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const victim = try tmp.dir.createFile(io, "victim.txt", .{});
+    try victim.writeStreamingAll(io, "precious");
+    victim.close(io);
+    const seed = try tmp.dir.createFile(io, "save.wav", .{});
+    try seed.writeStreamingAll(io, "old-bytes");
+    seed.close(io);
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(io, &dir_buf);
+    const dir_path = dir_buf[0..dir_len];
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "{s}{c}save.wav", .{ dir_path, std.fs.path.sep });
+    var victim_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const victim_path = try std.fmt.bufPrint(&victim_buf, "{s}{c}victim.txt", .{ dir_path, std.fs.path.sep });
+    // The hook runs inside createFile before each open. Attempts on path:
+    // 1 is the exclusive create (fails: the file exists), 2 is the reopen
+    // after the rename, which swaps in a link to the victim first.
+    const state = struct {
+        var calls: usize = 0;
+        var target: []const u8 = "";
+        var link_target: []const u8 = "";
+        fn hook(p: []const u8) ?anyerror {
+            if (!std.mem.eql(u8, p, target)) return null;
+            calls += 1;
+            if (calls < 2) return null;
+            const t_io = std.Io.Threaded.global_single_threaded.io();
+            std.Io.Dir.cwd().deleteFile(t_io, target) catch return null;
+            std.Io.Dir.cwd().symLink(t_io, link_target, target, .{}) catch return null;
+            return null;
+        }
+    };
+    state.target = path;
+    state.link_target = victim_path;
+    state.calls = 0;
+    defer fault = null;
+    fault = &.{ .open = state.hook };
+    try testing.expectError(error.PathAlreadyExists, createFileTruncating(io, path));
+    fault = null;
+    const back = try tmp.dir.readFileAlloc(io, "victim.txt", testing.allocator, .unlimited);
+    defer testing.allocator.free(back);
+    try testing.expectEqualSlices(u8, "precious", back);
 }
 
 test "createFileTruncating truncates an existing regular file" {

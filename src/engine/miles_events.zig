@@ -161,7 +161,7 @@ var g_next_id: u64 = 1;
 // like the bank's name index (soundbank.zig). g_persists is an ordered array
 // because MilesEnumeratePresetPersists walks it by position; a hash index
 // beside it (g_persist_index) makes dedup O(1) instead of an O(n) scan per
-// persist, which is O(n^2) at the cap.
+// persist, which is O(n^2) at the cap (65536 entries a crafted bank can fill).
 
 // A lowercased probe key, in a stack buffer when the name fits, else on the
 // heap (like the bank's index probe). Filled in place: `key` points into the
@@ -254,8 +254,8 @@ pub fn cacheClear() void {
 // and counted in MILESEVENTSTATE.PersistCount. Keyed (deduped) by persist name.
 pub var g_persists: std.ArrayListUnmanaged([:0]u8) = .empty;
 // Dedup index over g_persists, keyed on an owned lowercased copy per entry
-// (the array keeps the verbatim name for enumeration). Both are emptied
-// together in persistClear.
+// (the array keeps the verbatim name for enumeration). Entries leave only
+// via persistClear, so the index never needs removal bookkeeping there.
 var g_persist_index: std.StringHashMapUnmanaged(void) = .empty;
 
 fn persistAdd(name: []const u8) void {
@@ -274,28 +274,24 @@ fn persistAdd(name: []const u8) void {
         root.log("MilesEvents: persist cap ({d}) reached; '{s}' is not recorded\n", .{ max_persisted_count, name });
         return;
     }
+    const key = lowerDupe(probe.key) orelse return;
+    // Index first: a failed append rolls the index entry back out, so the two
+    // stores never disagree on what is recorded.
+    g_persist_index.put(root.global_allocator, key, {}) catch |err| {
+        root.log("MilesEvents: cannot record persist '{s}' ({any}); the persist is not recorded\n", .{ name, err });
+        root.global_allocator.free(key);
+        return;
+    };
+    errdefer if (g_persist_index.fetchRemove(key)) |kv| root.global_allocator.free(kv.key);
+    // `dup` stays verbatim for enumeration ("SAVE1" enumerates as given,
+    // dedups as "save1"); the index key above is the lowercased copy it owns.
     const dup = root.global_allocator.dupeSentinel(u8, name, 0) catch |err| {
         root.log("MilesEvents: cannot copy persist name '{s}' ({any}); the persist is not recorded\n", .{ name, err });
-        return;
-    };
-    // Index first, keyed on a lowercased copy the entry owns; `dup` stays
-    // verbatim for enumeration ("SAVE1" enumerates as given, dedups as
-    // "save1"). Indexing `dup` itself would store the original case and
-    // mixed-case probes would miss.
-    const lower = lowerDupe(probe.key) orelse {
-        root.global_allocator.free(dup);
-        return;
-    };
-    g_persist_index.put(root.global_allocator, lower, {}) catch |err| {
-        root.log("MilesEvents: cannot index persist '{s}' ({any}); the persist is not recorded\n", .{ name, err });
-        root.global_allocator.free(dup);
-        root.global_allocator.free(lower);
         return;
     };
     g_persists.append(root.global_allocator, dup) catch |err| {
         root.log("MilesEvents: cannot record persist '{s}' ({any}); the persist is not recorded\n", .{ name, err });
         root.global_allocator.free(dup);
-        if (g_persist_index.fetchRemove(lower)) |kv| root.global_allocator.free(kv.key);
     };
 }
 pub fn persistClear() void {
@@ -303,7 +299,8 @@ pub fn persistClear() void {
     g_persists.clearRetainingCapacity();
     var it = g_persist_index.keyIterator();
     while (it.next()) |k| root.global_allocator.free(k.*);
-    g_persist_index.clearRetainingCapacity();
+    g_persist_index.deinit(root.global_allocator);
+    g_persist_index = .empty;
 }
 
 // Per-label concurrent-sound caps (MilesSetSoundLabelLimits / set_limits steps).

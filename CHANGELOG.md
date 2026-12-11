@@ -75,6 +75,12 @@ OpenMiles records notable changes using
 - `scripts/check_config_docs.py` also pins the Windows temp-path unit limit
   and the stated `OPENMILES_DEBUG` default.
 - CLI exit codes and pipe handling align across gates.
+- Persist-name dedup in Miles event banks now uses a hash index instead of a
+  linear scan: a crafted bank could force quadratic work up to the
+  65536-entry persist cap.
+- Whole-file overwrites verify the reopened file's inode against the temp
+  file the rename landed, refusing a link swapped in between; the log open
+  applies the same inode check to its append target.
 
 ## [0.11.0] - 2026-12-09
 

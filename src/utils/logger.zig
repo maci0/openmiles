@@ -165,14 +165,19 @@ fn openLog(path: []const u8) ?std.Io.File {
     // cwd). A pre-planted symlink or non-regular file there would receive the
     // log's appends (arbitrary-file append as the game user), so refuse any
     // existing non-regular file, checked without following links, and
-    // re-check the opened handle. Failure leaves the process console-only,
-    // never appending elsewhere.
+    // re-check the opened handle. The re-check compares inodes, not only
+    // kinds: a link swapped in between the stat and the open still reports
+    // its target's kind (regular), so only the inode tells the handle apart
+    // from the file that was checked. Failure leaves the process
+    // console-only, never appending elsewhere.
+    var checked_inode: ?std.Io.File.INode = null;
     if (std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false })) |st| {
         if (st.kind != .file and st.kind != .unknown) {
             var buf: [max_log_path_bytes]u8 = undefined;
             std.debug.print("openmiles: refusing to append to '{s}': not a regular file\n", .{scrubbedCopy(&buf, path)});
             return null;
         }
+        checked_inode = st.inode;
     } else |err| switch (err) {
         error.FileNotFound => {},
         else => {
@@ -191,7 +196,9 @@ fn openLog(path: []const u8) ?std.Io.File {
         return null;
     };
     if (file.stat(io)) |st| {
-        if (st.kind != .file and st.kind != .unknown) {
+        if ((st.kind != .file and st.kind != .unknown) or
+            (checked_inode != null and st.inode != checked_inode.?))
+        {
             var buf: [max_log_path_bytes]u8 = undefined;
             std.debug.print("openmiles: refusing to append to '{s}': not a regular file\n", .{scrubbedCopy(&buf, path)});
             file.close(io);
