@@ -23,6 +23,24 @@ const ASI_Stream_Impl = struct {
     pub fn open(filename: []const u8) !*ASI_Stream_Impl {
         const self = try root.global_allocator.create(ASI_Stream_Impl);
         errdefer root.global_allocator.destroy(self);
+        // Bound the file before miniaudio opens it: every other file loader
+        // refuses past max_file_load_bytes, but ma_decoder_init_file sized
+        // its internal allocation from whatever the header/stat claimed, with
+        // no cap. Stat first (through fs_compat, so case-resolved names and
+        // fault hooks apply), then hand the decoder the same name.
+        const probe = fs_compat.openFile(root.io, filename, .{}) catch |err| {
+            log("ASI_Stream_Impl.open: cannot open '{s}' ({any})\n", .{ filename, err });
+            return error.DecoderInitFailed;
+        };
+        defer probe.close(root.io);
+        const file_len = probe.length(root.io) catch |err| {
+            log("ASI_Stream_Impl.open: cannot stat '{s}' ({any})\n", .{ filename, err });
+            return error.DecoderInitFailed;
+        };
+        if (file_len == 0 or file_len > root.max_file_load_bytes) {
+            log("ASI_Stream_Impl.open: '{s}' is {d} bytes, past the {d}-byte image cap; refusing it\n", .{ filename, file_len, root.max_file_load_bytes });
+            return error.DecoderInitFailed;
+        }
         // Channels and rate 0: the decoder's own, so callers sizing buffers
         // from the source format get the source's frames (not 44100 Hz stereo).
         var config = ma.ma_decoder_config_init(ma.ma_format_s16, 0, 0);
@@ -155,4 +173,28 @@ test "ASI stream read and seek move the decode position" {
     try testing.expectEqual(seek_bytes, openmiles_ASI_stream_seek(stream, seek_bytes));
     try testing.expect(openmiles_ASI_stream_process(stream, &buf, 400) > 0);
     try testing.expectEqual(@as(i16, @intCast(seek_bytes / @as(i32, @intCast(bytes_per_frame)))), std.mem.readInt(i16, buf[0..2], .little));
+}
+
+test "ASI stream open refuses a file past the image cap" {
+    const testing = std.testing;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const wav = try audio_encoding.buildWavFromPcm(testing.allocator, "abcd", 1, 22050, 16);
+    defer testing.allocator.free(wav);
+    try tmp.dir.writeFile(root.io, .{ .sub_path = "cap.wav", .data = wav });
+    var path_buf: [256]u8 = @splat(0);
+    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}cap.wav", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
+    const ok = ASI_Stream_Impl.open(path) catch return error.StreamOpenFailed;
+    ok.close();
+    const f = try fs_compat.openFile(root.io, path, .{ .mode = .read_write });
+    defer f.close(root.io);
+    var zeros: [4096]u8 = @splat(0);
+    var written: u64 = 0;
+    const target = root.max_file_load_bytes + 1;
+    while (written < target) {
+        const want: usize = @intCast(@min(target - written, @as(u64, zeros.len)));
+        try f.writePositionalAll(root.io, zeros[0..want], written);
+        written += want;
+    }
+    try testing.expectError(error.DecoderInitFailed, ASI_Stream_Impl.open(path));
 }

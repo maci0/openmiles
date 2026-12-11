@@ -43,6 +43,17 @@ const max_log_body_bytes = max_log_record_bytes - stamp_bytes;
 
 var log_file: ?std.Io.File = null;
 var log_offset: u64 = 0;
+// Staged file writes, flushed when full or at deinit. emit() runs on game
+// and audio threads (161 call sites, diagnostics from the render path
+// included); a synchronous writePositionalAll per record put a disk wait
+// on those threads. Records are still formatted and sanitized on the
+// caller, so only the write moves off the per-record path; the flush the
+// operator reads afterwards goes through deinit, which drains the stage.
+// The stage is bounded and held under `mutex`, so a full stage writes
+// exactly as before.
+const log_stage_bytes = 8192;
+var log_stage: [log_stage_bytes]u8 = undefined;
+var log_stage_len: usize = 0;
 var initialized = false;
 var config_logged = false;
 var config_echoed = false;
@@ -340,6 +351,7 @@ pub fn init() void {
 pub fn deinit() void {
     mutex.lockUncancelable(io);
     defer mutex.unlock(io);
+    flushStageLocked();
     if (log_file) |f| {
         f.close(io);
         log_file = null;
@@ -660,6 +672,29 @@ const wide_record_units = max_log_record_bytes + 1;
 
 /// Write one already formatted and sanitized record to every enabled sink;
 /// the only place that knows the console, debug stream, and on-disk log.
+fn writeFileLocked(f: std.Io.File, bytes: []const u8) !void {
+    f.writePositionalAll(io, bytes, log_offset) catch |err| {
+        if (!write_error_reported) {
+            write_error_reported = true;
+            var buf: [max_log_path_bytes]u8 = undefined;
+            std.debug.print(
+                "openmiles: cannot write to '{s}' ({t}); further records are console-only\n",
+                .{ scrubbedCopy(&buf, logPath()), err },
+            );
+        }
+        return err;
+    };
+}
+
+fn flushStageLocked() void {
+    if (log_file) |f| {
+        if (log_stage_len == 0) return;
+        writeFileLocked(f, log_stage[0..log_stage_len]) catch return;
+        log_offset += log_stage_len;
+        log_stage_len = 0;
+    }
+}
+
 fn emit(out: []const u8) void {
     mutex.lockUncancelable(io);
     defer mutex.unlock(io);
@@ -707,21 +742,19 @@ fn emit(out: []const u8) void {
 
     if (log_file) |f| {
         if (log_offset < max_log_bytes) {
-            f.writePositionalAll(io, out, log_offset) catch |err| {
-                // Operators read the file afterwards, so a failing write is not
-                // dropped quietly: say so once on the working console and keep
-                // the handle so a later write may succeed.
-                if (!write_error_reported) {
-                    write_error_reported = true;
-                    var buf: [max_log_path_bytes]u8 = undefined;
-                    std.debug.print(
-                        "openmiles: cannot write to '{s}' ({t}); further records are console-only\n",
-                        .{ scrubbedCopy(&buf, logPath()), err },
-                    );
-                }
-                return;
-            };
-            log_offset += out.len;
+            // Stage instead of writing per record (see log_stage). A record
+            // larger than the stage goes straight through after a drain, so
+            // records are never split across a flush boundary differently
+            // than before.
+            if (out.len > log_stage_bytes - log_stage_len and log_stage_len > 0) flushStageLocked();
+            if (out.len > log_stage_bytes - log_stage_len) {
+                writeFileLocked(f, out) catch return;
+                log_offset += out.len;
+            } else {
+                @memcpy(log_stage[log_stage_len..][0..out.len], out);
+                log_stage_len += out.len;
+                if (log_stage_len == log_stage_bytes) flushStageLocked();
+            }
         }
     }
 }
@@ -1076,4 +1109,44 @@ test "openLog refuses a pre-planted symlink" {
     const plain_path = try std.fmt.bufPrint(&plain_buf, "{s}{c}plain.log", .{ dir_path, std.fs.path.sep });
     const plain = openLog(plain_path) orelse return error.Unexpected;
     plain.close(t_io);
+}
+
+test "staged log bytes reach the file on flush and in order" {
+    // Drive the stage directly: fill past the stage size so it flushes,
+    // then deinit-flush the tail. The file must equal the staged bytes in
+    // order, and the offset must have advanced exactly by their length.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const f = try tmp.dir.createFile(io, "staged.log", .{});
+    defer f.close(io);
+    mutex.lockUncancelable(io);
+    defer mutex.unlock(io);
+    log_file = f;
+    log_offset = 0;
+    log_stage_len = 0;
+    defer {
+        log_file = null;
+        log_stage_len = 0;
+        log_offset = 0;
+    }
+    // Two records via the emit file path logic: stage a record, force a
+    // flush by filling, stage a tail, flush it.
+    const rec = "openmiles: staged record\n";
+    var total: usize = 0;
+    while (total < log_stage_bytes + rec.len) : (total += rec.len) {
+        if (rec.len > log_stage_bytes - log_stage_len and log_stage_len > 0) flushStageLocked();
+        @memcpy(log_stage[log_stage_len..][0..rec.len], rec);
+        log_stage_len += rec.len;
+        if (log_stage_len == log_stage_bytes) flushStageLocked();
+    }
+    flushStageLocked();
+    try testing.expectEqual(@as(u64, total), log_offset);
+    try testing.expectEqual(@as(usize, 0), log_stage_len);
+    const got = try tmp.dir.readFileAlloc(io, "staged.log", testing.allocator, .unlimited);
+    defer testing.allocator.free(got);
+    try testing.expectEqual(total, got.len);
+    var i: usize = 0;
+    while (i < total) : (i += rec.len) {
+        try testing.expectEqualStrings(rec, got[i..][0..rec.len]);
+    }
 }

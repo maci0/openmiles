@@ -34,11 +34,11 @@ security owner must set both.
 | 5 | `AIL_WAV_file_write` / `AIL_file_write` create or truncate a game-named path | game to DLL, DLL to disk | Overwrite of any file the game user can write | Partial: oversized length and `..` refused (`src/api/digital.zig:999 max_file_load_bytes`, `src/api/file.zig:38 max_file_load_bytes`); absolute caller path still truncates, no extension check (`src/api/digital.zig:988 AIL_WAV_file_write`, `src/api/file.zig:29 AIL_file_write`) |
 | 5a | Audio capture device opened and sampled (`AIL_open_input` -> capture `ma_device_init`); `AIL_input_info` returns only a frame count and exposes no PCM accessor | device/OS to process | Microphone audio captured into process memory; no shipped export returns the PCM bytes to a caller, so export-side disclosure is by count only; privacy boundary | Partial: ~1s ring bounds retention (`src/engine/input.zig:21 max_buffer_bytes`, `src/engine/input.zig:106 captureCallback`); no consent or indicator control in module, OS prompt only. Internal spellings `AIL_input_open`/`AIL_input_close` are never exported (`src/main.zig:866 never_export`) |
 | 6 | Malformed soundbank / event bytecode (`.BANK`) | file to process | Crash, in-process memory corruption, audio DoS | Partial: bounds chokepoint `src/engine/soundbank.zig:272 rdU32`, step decode bounded in `src/engine/event.zig:487 copyString` |
-| 7 | Malformed XMIDI / MIDI sequence | file to process | Crash, memory exhaustion | Partial: saturating cursor arithmetic, fixed loop stack (`src/engine/xmidi.zig:389 xmidiToSmf`, `src/engine/midi.zig:864 xmidi_loop_stack`), per-buffer jump budget (`src/engine/midi.zig:779 max_xmidi_jumps_per_buffer`); converted SMF parsed by vendored `tml.h` with no in-tree bounds chokepoint (`src/engine/midi.zig:1408 tml_load_memory`) |
+| 7 | Malformed XMIDI / MIDI sequence | file to process | Crash, memory exhaustion | Partial: saturating cursor arithmetic, fixed loop stack (`src/engine/xmidi.zig:389 xmidiToSmf`, `src/engine/midi.zig:871 xmidi_loop_stack`), per-buffer jump budget (`src/engine/midi.zig:786 max_xmidi_jumps_per_buffer`); converted SMF parsed by vendored `tml.h` with no in-tree bounds chokepoint (`src/engine/midi.zig:1415 tml_load_memory`) |
 | 8 | Malformed or oversized audio file (MP3/OGG/WAV/FLAC) | file to process | Crash, memory exhaustion | Partial: declared-size caps in `src/engine/audio_detect.zig:23 max_declared_image_size`, whole-file cap in `src/engine/digital.zig:1764 root.max_file_load_bytes`; decode delegated to miniaudio and TinySoundFont (`src/engine/digital.zig:1751 loadFromFile`) |
 | 9 | App VFS callback reports an arbitrary file size | game to DLL | Heap exhaustion in the game process | Mitigated: same 256 MiB cap as the direct path (`src/utils/limits.zig:12 max_file_load_bytes`) |
 | 10 | Caller-supplied pointer/length pairs trusted as extent within cap | game to DLL | Read/write of game memory on a bad call within 256 MiB | Partial: oversized lengths refused on most sample/file paths (section 1); extent unprovable in ABI within cap |
-| 11 | Debug logging enabled by environment variable | environment to process | Verbose internal logging to disk, paths and asset names disclosed; on Windows also via the debug stream to any local debug listener | Partial: opt-in, 64 MiB on-disk cap (`src/utils/logger.zig:15 max_log_bytes`); the `OutputDebugStringW` sink (`src/utils/logger.zig:678 OutputDebugStringW`) is uncapped |
+| 11 | Debug logging enabled by environment variable | environment to process | Verbose internal logging to disk, paths and asset names disclosed; on Windows also via the debug stream to any local debug listener | Partial: opt-in, 64 MiB on-disk cap (`src/utils/logger.zig:15 max_log_bytes`); the `OutputDebugStringW` sink (`src/utils/logger.zig:713 OutputDebugStringW`) is uncapped |
 | 12 | `TMPDIR` redirects the ASI image write | environment to process | PE image written into an attacker-chosen directory | Unmitigated (`src/api/rib.zig:220 TMPDIR`) |
 | 13 | Release zip substituted/stale before reaching users | build to user | Unverifiable DLL installed as trusted component | Mitigated (tagged): provenance before draft publish (`.github/workflows/release.yml:533 provenance`, `.github/workflows/release.yml:555 draft`); non-tagged builds unattested |
 
@@ -185,10 +185,10 @@ it (`src/engine/input.zig:39 dataCallback`,
 Neither is an IPC endpoint, so the "no IPC endpoint" claim in
 [Environment boundary](#3-environment-boundary) holds. The Windows debug log
 is a third out-of-process sink: every enabled record is also sent through
-`OutputDebugStringW` (`src/utils/logger.zig:74 OutputDebugStringW`,
-`src/utils/logger.zig:678 OutputDebugStringW`), readable by any local process
+`OutputDebugStringW` (`src/utils/logger.zig:85 OutputDebugStringW`,
+`src/utils/logger.zig:713 OutputDebugStringW`), readable by any local process
 with a debug listener on the session, sanitized but otherwise uncapped by the
-on-disk 64 MiB limit. The logger header names the sinks (`src/utils/logger.zig:663 emit`).
+on-disk 64 MiB limit. The logger header names the sinks (`src/utils/logger.zig:698 emit`).
 
 Live MIDI sends are a game-to-DLL boundary the file tables do not cover:
 `AIL_send_channel_voice_message` (`src/api/midi.zig:315 AIL_send_channel_voice_message`)
@@ -213,7 +213,7 @@ download, or mod pack reaches.
 | Audio file | `AIL_open_stream` / `AIL_quick_load` / `AIL_quick_load_and_play` -> `Sample.loadFromFile` (`src/engine/digital.zig:1751 loadFromFile`) | Rejects zero length and anything above the shared 256 MiB cap (`src/engine/digital.zig:1764 root.max_file_load_bytes`), then allocates the whole file. That check covers the direct-filesystem branch only: with a VFS installed, the same three entry points read through `fileCallbackReadAll` (`src/root.zig:485 fileCallbackReadAll`), capped there (`src/root.zig:475 max_file_load_bytes`). |
 | Audio in memory | `Sample.load` (`src/engine/digital.zig:1786 load`) | A positive caller length past the 256 MiB cap is refused before slicing (`src/engine/digital.zig:1790 root.max_file_load_bytes`); within cap it is trusted as extent. A zero or negative length falls to `loadFromUnownedMemoryUnknownSize`, which derives a bounded image from the header. `AIL_set_sample_file` passes -1 there; `AIL_set_named_sample_file` (`src/api/digital.zig:117 AIL_set_named_sample_file`) reaches `load`/`setAddress` with caller size. |
 | Audio in memory, via the ABI | `AIL_set_sample_file` (`src/api/digital.zig:268 AIL_set_sample_file`), `AIL_allocate_file_sample` (`src/api/digital.zig:400 AIL_allocate_file_sample`) | The `Sample.load` row above reached from a bare pointer. `AIL_allocate_file_sample` takes its length from `detectAudioSize`, so a lying header sets the slice end; `AIL_set_sample_file` passes a negative length and lands on the unknown-size path. Neither takes a file name, so neither is reachable from a data file. |
-| XMIDI / MIDI | `AIL_init_sequence` -> `xmidiToSmf` (`src/engine/xmidi.zig:389 xmidiToSmf`) | Declared extents clamped to the buffer with saturating arithmetic; VLQ value saturates past 4 bytes and later continuation bytes are consumed without shifting in, keeping the cursor aligned (`src/engine/xmidi.zig:113 bytes_read`); FOR/NEXT loop stack fixed at 8 with a depth check (`src/engine/midi.zig:863 xmidi_loop_depth`); converted-SMF byte and event counts capped at the shared 256 MiB bound (`src/engine/xmidi.zig:99 max_converted_image_bytes`, `src/engine/xmidi.zig:239 max_events_in_conversion`). `Sequence.load` refuses a non-positive or past-256-MiB caller length before slicing (`src/engine/midi.zig:1722 root.max_file_load_bytes`). The converted SMF is then parsed by vendored `tml.h` (`src/engine/midi.zig:1408 tml_load_memory`); like miniaudio and TinySoundFont it has no bounds chokepoint in this tree, so a malformed SMF that survives conversion reaches vendored code directly. |
+| XMIDI / MIDI | `AIL_init_sequence` -> `xmidiToSmf` (`src/engine/xmidi.zig:389 xmidiToSmf`) | Declared extents clamped to the buffer with saturating arithmetic; VLQ value saturates past 4 bytes and later continuation bytes are consumed without shifting in, keeping the cursor aligned (`src/engine/xmidi.zig:113 bytes_read`); FOR/NEXT loop stack fixed at 8 with a depth check (`src/engine/midi.zig:870 xmidi_loop_depth`); converted-SMF byte and event counts capped at the shared 256 MiB bound (`src/engine/xmidi.zig:99 max_converted_image_bytes`, `src/engine/xmidi.zig:239 max_events_in_conversion`). `Sequence.load` refuses a non-positive or past-256-MiB caller length before slicing (`src/engine/midi.zig:1729 root.max_file_load_bytes`). The converted SMF is then parsed by vendored `tml.h` (`src/engine/midi.zig:1415 tml_load_memory`); like miniaudio and TinySoundFont it has no bounds chokepoint in this tree, so a malformed SMF that survives conversion reaches vendored code directly. |
 | BANK soundbank | `AIL_open_soundbank` (`src/api/v8.zig:668 AIL_open_soundbank`), `AIL_open_soundbank_v8` (`src/api/v8.zig:1130 AIL_open_soundbank_v8`), `MilesAddSoundBank` (`src/api/miles.zig:452 MilesAddSoundBank`) -> `loadFromMemory` (`src/engine/soundbank.zig:614 loadFromMemory`) | Tag and version validated before any allocation; every offset read goes through the bounds-checked `rdU32` (`src/engine/soundbank.zig:272 rdU32`); metadata NUL-terminated by an allocated sentinel. `meta_size` is checked after a path dupe and a registry reserve (`src/engine/soundbank.zig:622 dupeResolvedPathZ`, `src/engine/soundbank.zig:51 registryReserve`), so not before the first allocation; both are sized by the caller's path, not file content. |
 | Bank asset path | `AIL_sound_asset_info` (`src/api/v9.zig:211 AIL_sound_asset_info`) -> `soundAssetInfo` (`src/engine/soundbank.zig:558 soundAssetInfo`) | Writes `*<bank file name><sound file name>`, two names from the bank file, into a caller buffer the ABI passes no size for. The module bounds it: a pair over `max_asset_path_bytes` is reported unresolved and nothing is written (`src/engine/soundbank.zig:209 max_asset_path_bytes`). `AIL_sound_asset_filename` (`src/api/v8.zig:1051 AIL_sound_asset_filename`) is a no-op stub. |
 | Event bytecode | `AIL_next_event_step` (`src/api/v8.zig:652 AIL_next_event_step`) -> `nextStep` (`src/engine/event.zig:667 nextStep`) | Step type range-checked before the enum conversion, header chain depth-limited, string copies refuse to pass `wlimit` (`src/engine/event.zig:487 copyString`). |
@@ -268,14 +268,14 @@ use, and a rejected one is reported on stderr with the reason; the Windows temp
 path is the platform call's own result, checked for length and UTF-8
 convertibility at `src/api/rib.zig:187 GetTempPathW`.
 
-- `OPENMILES_DEBUG` (`src/utils/logger.zig:270 GetEnvironmentVariableW`):
+- `OPENMILES_DEBUG` (`src/utils/logger.zig:281 GetEnvironmentVariableW`):
   enables verbose logging, capped at 64 MiB (`src/utils/logger.zig:15 max_log_bytes`).
-  Debug builds enable it by default (`src/utils/logger.zig:63 builtin.mode`),
+  Debug builds enable it by default (`src/utils/logger.zig:74 builtin.mode`),
   so a debug build in a shared directory discloses asset names, file paths, and
   internal state to any local user who can read the file. A value outside the
   documented set is refused, not read as off, so a typo cannot silently
-  suppress the only trace a failure leaves (`src/utils/logger.zig:88 parseDebugFlag`).
-- `OPENMILES_LOG_PATH` (`src/utils/logger.zig:288 GetEnvironmentVariableW`):
+  suppress the only trace a failure leaves (`src/utils/logger.zig:99 parseDebugFlag`).
+- `OPENMILES_LOG_PATH` (`src/utils/logger.zig:299 GetEnvironmentVariableW`):
   chooses the debug log file. Unset, empty, or 1024 bytes or longer keeps
   `openmiles.log` in the current directory; otherwise any path the process can
   write is followed, so the log can live outside a shared game directory.
@@ -300,11 +300,11 @@ convertibility at `src/api/rib.zig:187 GetTempPathW`.
 
 A run that exports `OPENMILES_DEBUG` also gets the effective configuration on
 stderr once, whether the value turned the log on or off
-(`src/utils/logger.zig:424 echoConfigOnce`); `off` has no log to read it from.
+(`src/utils/logger.zig:436 echoConfigOnce`); `off` has no log to read it from.
 The line carries the build mode, the `mss_version` the image was built for, and
 the log path: no secret, since the library takes only paths and a boolean, and
 the path is scrubbed of control characters first
-(`src/utils/logger.zig:375 writeConfigLine`).
+(`src/utils/logger.zig:387 writeConfigLine`).
 
 ## 4. Deployment artifact boundary
 
@@ -514,7 +514,7 @@ Gaps:
 |---------|-------|--------|
 | Whole-file read cap, 256 MiB | `src/utils/limits.zig:12 max_file_load_bytes` | Oversized allocation on every whole-file read path: VFS branch at `src/root.zig:475 max_file_load_bytes`, direct branch at `src/root.zig:565 max_file_load_bytes`, `AIL_file_read` before its `malloc` at `src/root.zig:626 max_file_load_bytes` |
 | Whole-file read cap on the sample loader | `src/engine/digital.zig:1764 root.max_file_load_bytes` | Oversized audio file through `AIL_open_stream` / `AIL_quick_load` on the direct-filesystem branch; the VFS branch is covered by the shared cap above |
-| Caller-length cap before slicing, 256 MiB | `src/engine/digital.zig:1790 root.max_file_load_bytes`, `src/engine/digital.zig:1800 root.max_file_load_bytes`, `src/engine/digital.zig:1836 root.max_file_load_bytes`, `src/engine/midi.zig:1722 root.max_file_load_bytes` | Lying `Sample.load`/`setAddress`/`loadStreamBuffer`/`Sequence.load` length past cap driving slice/decoder/audio-thread reads past caller buffer |
+| Caller-length cap before slicing, 256 MiB | `src/engine/digital.zig:1790 root.max_file_load_bytes`, `src/engine/digital.zig:1800 root.max_file_load_bytes`, `src/engine/digital.zig:1836 root.max_file_load_bytes`, `src/engine/midi.zig:1729 root.max_file_load_bytes` | Lying `Sample.load`/`setAddress`/`loadStreamBuffer`/`Sequence.load` length past cap driving slice/decoder/audio-thread reads past caller buffer |
 | Write-export length + `isSafeWritePath` refusal | `src/api/digital.zig:999 max_file_load_bytes`, `src/api/file.zig:38 max_file_load_bytes`, `src/root.zig:785 isSafeWritePath` | Oversized write length reading past caller buffer; `..`, forbidden codepoints, DOS-device/NTFS-stream/trailing-dot-or-space basenames refused. Absolute path passing the gate still truncates |
 | Quick-load-mem length cap, 256 MiB | `src/api/quick.zig:88 max_file_load_bytes` | `AIL_quick_load_mem`/`AIL_quick_load_named_mem` copying up to 4 GiB from bare pointer |
 | Declared container size cap, 256 MiB | `src/engine/audio_detect.zig:23 max_declared_image_size` | Lying RIFF/FORM headers |
@@ -525,8 +525,8 @@ Gaps:
 | Bounded `AIL_list_DLS` scan, 64 KiB | `src/api/dls.zig:402 list_dls_scan_limit` | A lying DLS header size driving a scan past a length-less caller pointer |
 | Saturating cursor arithmetic and clamped chunk ends | `src/engine/xmidi.zig:389 xmidiToSmf` | Lying XMIDI chunk sizes |
 | XMIDI event pre-allocation ceiling, 64K events | `src/engine/xmidi.zig:92 max_preallocated_events` | A file-controlled EVNT chunk sizing a multi-gigabyte reservation |
-| Fixed loop stack with depth check | `src/engine/midi.zig:864 xmidi_loop_stack` | XMIDI FOR/NEXT recursion |
-| Per-buffer XMIDI jump budget, 256 | `src/engine/midi.zig:779 max_xmidi_jumps_per_buffer` | A zero-frame FOR/NEXT body spinning the audio thread; a full loop stack degrades to a log line, not an out-of-bounds write |
+| Fixed loop stack with depth check | `src/engine/midi.zig:871 xmidi_loop_stack` | XMIDI FOR/NEXT recursion |
+| Per-buffer XMIDI jump budget, 256 | `src/engine/midi.zig:786 max_xmidi_jumps_per_buffer` | A zero-frame FOR/NEXT body spinning the audio thread; a full loop stack degrades to a log line, not an out-of-bounds write |
 | Unpredictable exclusive temp file | `src/api/rib.zig:414 exclusive` | Temp-file pre-planting and name race |
 | Orphan temp-image sweep on open, exact shape only | `src/api/rib.zig:280 sweepOrphanTempImages`, `src/api/rib.zig:324 isTempImageName` | Dead-process temp images accumulating; a wider glob would delete game-owned files, and a symlink with the orphan shape would delete its target. Sweep skips non-regular files (`src/api/rib.zig:293 file`), so a symlink with that shape is never unlinked through |
 | Driver-list unlink on provider free, every live driver | `src/root.zig:1175 removeFirst` | Freed scan module handed out again or freed twice from any live driver's list; snapshot failure falls back to the last driver (`src/root.zig:1175 removeFirst`) |
@@ -540,13 +540,13 @@ Gaps:
 | 256 MiB bounds single-sourced, comptime equality assert | `src/utils/limits.zig:12 max_file_load_bytes`, `src/root.zig:153 max_declared_image_size` | Declared/pointer/converted caps drifting apart as independent literals |
 | Plugin extension allowlist and separator rejection | `src/root.zig:752 isPluginExtension` | Directory traversal in the CWD plugin scan |
 | Direct provider-load path gate: anchored `.asi`/`.m3d`/`.flt`, no `..`/forbidden codepoint/NTFS stream in any component/DOS device/UNC/`.`-or-empty-or-trailing-dot-or-space component, already-loaded dedup | `src/root.zig:827 isSafeProviderLibraryPath`, `src/api/rib.zig:558 isSafeProviderLibraryPath`, `src/root.zig:1097 findLoadedProviderByPath` | A data-built path reaching `RIB_load_provider_library` as an arbitrary extension, a search-order-relative or UNC name, a traversal/codepoint/stream/device name, or a second copy of a held module |
-| Log-record forge neutralization: CR/LF/ESC/C1/bidi controls in names scrubbed, only the call-site terminator survives | `src/utils/logger.zig:449 sanitizeText`, `src/utils/logger.zig:486 neutralizeCodepoint`, `src/utils/logger.zig:638 formatRecord` | A crafted asset/VFS name forging a second log line or driving a terminal escape when the debug log is read. The same sanitized record is the one sent to the Windows debug stream (`src/utils/logger.zig:678 OutputDebugStringW`). |
+| Log-record forge neutralization: CR/LF/ESC/C1/bidi controls in names scrubbed, only the call-site terminator survives | `src/utils/logger.zig:461 sanitizeText`, `src/utils/logger.zig:498 neutralizeCodepoint`, `src/utils/logger.zig:650 formatRecord` | A crafted asset/VFS name forging a second log line or driving a terminal escape when the debug log is read. The same sanitized record is the one sent to the Windows debug stream (`src/utils/logger.zig:713 OutputDebugStringW`). |
 | Step-type range check, header depth limit, `wlimit`-bounded string copies | `src/engine/event.zig:487 copyString` | Crafted event bytecode |
 | Vendored-header provenance gate (40-hex commit, approved host and repository, digest, SBOM in lint) | `scripts/check_vendored.py:61 COMMIT_RE`, `scripts/check_vendored.py:90 SOURCE_HOSTS`, `scripts/check_vendored.py:91 SOURCE_REPOS` | Swapped header shipping silently. Digest proves bytes, not origin; commit+host+repo bind reviewed upstream. Rewriting digests to match is a reviewed-diff gate, not prevented by code alone. |
 | Capture ring bounded, pre-allocated, no allocation on audio thread | `src/engine/input.zig:21 max_buffer_bytes`, `src/engine/input.zig:106 captureCallback` | Unbounded mic retention, callback allocator stall. Does not mitigate consent/privacy. |
 | Handle-stream RIFF size rejection, 256 MiB | `src/api/stream.zig:165 BadRiffSize` | Handle-named stream allocating past cap from lying RIFF body. Handle itself is caller-trusted. |
 | `AIL_sprintf` output ceiling, 4096 | `src/bindings/c_impl.c:36 AIL_SPRINTF_MAX` | Unbounded formatted output length. Does not bound destination buffer; ABI passes no length. |
-| Log cap, 64 MiB | `src/utils/logger.zig:15 max_log_bytes` | Unbounded debug log growth (capped on disk). The Windows `OutputDebugStringW` sink (`src/utils/logger.zig:678 OutputDebugStringW`) has no cap; records there go to any local debug listener, sanitized like the file. |
+| Log cap, 64 MiB | `src/utils/logger.zig:15 max_log_bytes` | Unbounded debug log growth (capped on disk). The Windows `OutputDebugStringW` sink (`src/utils/logger.zig:713 OutputDebugStringW`) has no cap; records there go to any local debug listener, sanitized like the file. |
 | `AIL_mem_write` owned-growth cap, 256 MiB | `src/api/v8.zig:630 max_file_load_bytes` | Owned in-memory stream doubling realloc past the file-load bound; close copy in `AIL_mem_close` then bounded by capped length |
 | ADPCM/ASI compress+decompress declared-size caps, 256 MiB | `src/api/digital.zig:1077 max_file_load_bytes`, `src/api/digital.zig:1130 max_file_load_bytes`, `src/api/rib.zig:758 max_file_load_bytes` | Header-derived `data_len`/`samples` driving slice reads or output allocation past the bound |
 | Decoder length-hint reservation capped at decoded bound | `src/api/rib.zig:825 hint`, `src/engine/audio_encoding.zig:305 hint` | Header claiming hours of PCM in a kilobyte image driving `ensureTotalCapacity` to commit the claimed extent up front; append loop alone never bounded the reservation |
@@ -710,7 +710,7 @@ bound individual registries, not the process.
 7. `TMPDIR` chooses the directory the ASI image is written to
    (`src/api/rib.zig:220 TMPDIR`).
 8. Debug logging of paths and asset names. A freshly created log is owner-only
-   (`0600` on POSIX; `src/utils/logger.zig:158 log_file_permissions`), so a
+   (`0600` on POSIX; `src/utils/logger.zig:169 log_file_permissions`), so a
    second local user cannot read it; a pre-existing log file keeps its
    permissions.
 9. The `AIL_mem_*` in-memory stream family (`src/api/v8.zig:489 AIL_mem_close`)

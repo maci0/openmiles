@@ -627,6 +627,13 @@ pub const MidiDriver = struct {
             log("loadSoundfontImage: image is {d} bytes, past what a C int length carries\n", .{size});
             return error.SoundFontLoadFailed;
         }
+        // The file path is bounded by readWholeFile's cap; the memory path
+        // took a bare size with no cap, so a caller-sized image of any
+        // length reached tsf. Same bound, checked before tsf reads it.
+        if (@as(u64, size) > root.max_file_load_bytes) {
+            log("loadSoundfontImage: image is {d} bytes, past the {d}-byte image cap\n", .{ size, root.max_file_load_bytes });
+            return error.SoundFontLoadFailed;
+        }
         if (!validateSf2Hydra(data[0..size])) {
             log("loadSoundfontImage: this image names hydra records past their tables; refusing the bank before tsf reads it\n", .{});
             return error.SoundFontLoadFailed;
