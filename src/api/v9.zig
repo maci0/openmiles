@@ -343,15 +343,17 @@ pub fn AIL_set_sample_loop_samples(s_opt: ?*Sample, loop_start_samples: i32, loo
         end = t;
     }
     // setLoopBlock, not the fields: it narrows the decoder range to the loop
-    // end and sets the loop point an infinite count loops on.
-    s.setLoopBlock(loopByteOffset(start, bpf), loopByteOffset(end, bpf));
+    // end and sets the loop point an infinite count loops on. Go through
+    // loopByteOfFrame, not frame*bpf: for IMA ADPCM the byte-offset setter
+    // counts compressed-block bytes, so frame*decoded-bpf would be mapped
+    // back through loopFrameOfByte at a different ratio and land frames away.
+    s.setLoopBlock(loopByteOffset(openmiles.loopByteOfFrame(s, start, bpf)), loopByteOffset(openmiles.loopByteOfFrame(s, end, bpf)));
     return 1;
 }
 
-/// `frames` samples of `bytes_per_frame` bytes each, as a byte offset clamped
-/// to what a caller can express.
-fn loopByteOffset(frames: u64, bytes_per_frame: u64) i32 {
-    return @intCast(@min(frames *| bytes_per_frame, @as(u64, std.math.maxInt(i32))));
+/// A loop byte offset clamped to what a caller can express.
+fn loopByteOffset(bytes: u64) i32 {
+    return @intCast(@min(bytes, @as(u64, std.math.maxInt(i32))));
 }
 
 // --- System-state stack ---

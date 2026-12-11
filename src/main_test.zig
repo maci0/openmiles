@@ -3276,6 +3276,22 @@ test "v9 loop samples are per-channel frames on stereo samples" {
     try testing.expectEqual(@as(u64, 4000), s.loop_end_frame);
 }
 
+test "v9 loop samples on IMA ADPCM land at the requested frames" {
+    // The samples form counts decoded frames; the byte setter it feeds counts
+    // compressed-block bytes. frame*decoded-bpf there re-mapped through the
+    // block ratio and looped blocks away from the request.
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const wav = try imaAdpcmWav(testing.allocator, 20);
+    defer testing.allocator.free(wav);
+    const s = try openmiles.Sample.init(drv);
+    defer s.deinit();
+    try s.loadFromMemory(wav, false);
+    try testing.expectEqual(@as(i32, 1), api_v9.AIL_set_sample_loop_samples(s, 7119, 18306));
+    try testing.expectEqual(@as(u64, 7119), s.loop_start_frame);
+    try testing.expectEqual(@as(u64, 18306), s.loop_end_frame);
+}
+
 test "huge finite cone angles saturate to a bounded value" {
     // f32max degrees * pi/180 stays finite (~5.9e36 rad), but an angle
     // that large is noise to the spatializer's cos(). Saturation keeps
