@@ -41,6 +41,40 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.19] - 2026-12-11
+
+### Fixed
+
+- Processor setters and getters are atomic: sample, stream and driver
+  processor slots swap/load with acquire-release ordering instead of
+  plain reads/writes racing the audio thread, and filter cutoff/order
+  updates serialize under one lock so the pair cannot interleave into a
+  wrong node config or a torn 64-bit cutoff (`src/api/digital.zig`,
+  `src/api/stream.zig`, `src/api/v7.zig`, `src/engine/filter.zig`).
+- `AIL_last_error`, `AIL_file_error` and `RIB_error` return a
+  thread-local snapshot copied under the error-buffer lock instead of
+  the shared buffer, so a concurrent setter cannot rewrite a message
+  mid-read (`src/root.zig`, `src/api/file.zig`, `src/api/rib.zig`).
+  Logger once-only report flags are atomic (`src/utils/logger.zig`).
+- `isSafeWritePath` now refuses the spellings the plugin gate already
+  refused but the write gate accepted: a `~` component after a separator
+  (`sub/~/out.wav`), a drive-relative name (`C:out.wav`), and a leading
+  `.` component (`./out.wav`), each resolving against process state
+  rather than the name a reviewer reads (`src/root.zig`).
+- The enumeration perf gate now charges the trailing-star skip in
+  `globMatch`, not only main-loop steps, so a tail-walking pattern
+  cannot pass uncharged (`src/engine/miles_events.zig`).
+
+### Changed
+
+- Bus effect scans do less work per frame for the same output: the
+  limiter and compressor fuse their quiet-prefix scan and per-sample
+  loop into one pass, sample channel-level walks hoist the source
+  channel count out of the per-entry loop, and the 5.1 volume/pan
+  setter reuses its computed gain/pan terms instead of a second pow set
+  (`src/engine/digital.zig`, `src/api/v7.zig`, `src/api/v8.zig`).
+  No exported behaviour change.
+
 ## [0.11.18] - 2026-12-11
 
 ### Fixed
@@ -3122,7 +3156,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.18...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.19...HEAD
+[0.11.19]: https://github.com/maci0/openmiles/compare/v0.11.18...v0.11.19
 [0.11.18]: https://github.com/maci0/openmiles/compare/v0.11.17...v0.11.18
 [0.11.17]: https://github.com/maci0/openmiles/compare/v0.11.16...v0.11.17
 [0.11.16]: https://github.com/maci0/openmiles/compare/v0.11.15...v0.11.16

@@ -854,8 +854,10 @@ fn hasForbiddenCodepoint(name: []const u8) bool {
 /// level/save strings, so a name resolving to a file other than the one it
 /// appears to name is a confused-deputy write. Refused: `..` or a forbidden
 /// codepoint anywhere, a DOS device final component, an NTFS stream
-/// (`name:stream`) in any component, or a component with a trailing dot or
-/// space the filesystem strips before storing or resolving the next one.
+/// (`name:stream`) in any component, a component with a trailing dot or
+/// space the filesystem strips before storing or resolving the next one, a
+/// `~` directory component, and a volume- or drive-relative spelling whose
+/// on-disk target depends on the process state rather than the name.
 /// Absolute paths are accepted: per the SDK the game names where its output
 /// goes, and the threat model records the truncating create as accepted risk;
 /// only a spelling whose on-disk target differs from the name a reviewer
@@ -881,8 +883,26 @@ pub fn isSafeWritePath(path: []const u8) bool {
         var it = std.mem.splitAny(u8, path, "/\\");
         while (it.next()) |component| {
             if (component.len == 0) continue;
+            // A "~" component ("sub/~/out.wav", "~root/out.wav") is expanded
+            // by shells and some path APIs to a home directory this gate never
+            // named; the leading-"~" check above misses it after a separator.
+            if (component[0] == '~') return false;
             if (component[component.len - 1] == '.' or component[component.len - 1] == ' ') return false;
         }
+    }
+    // A drive-relative spelling ("C:out.wav": no separator after the colon)
+    // resolves against the process's per-drive working directory, and a
+    // leading "." component ("./out.wav") against the current directory, not
+    // the directory the name appears to name, so the truncate lands where
+    // the reviewer did not look. Anchored forms stay accepted: a bare name,
+    // a rooted drive path, and a POSIX-absolute path, as with the plugin
+    // gate below.
+    if (path.len >= 2 and path[1] == ':' and std.ascii.isAlphabetic(path[0])) {
+        if (path.len < 3 or !std.fs.path.PathType.windows.isSep(u8, path[2])) return false;
+    } else {
+        const first_sep = std.mem.indexOfAny(u8, path, "/\\") orelse path.len;
+        const first = path[0..first_sep];
+        if (std.mem.eql(u8, first, ".")) return false;
     }
     const last_sep = std.mem.lastIndexOfAny(u8, path, "/\\") orelse path.len;
     const base = if (last_sep < path.len) path[last_sep + 1 ..] else path;
