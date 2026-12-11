@@ -178,13 +178,15 @@ pub const Provider = struct {
         errdefer allocator.free(name);
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved_path = fs_compat.maybeResolveCaseInsensitivePath(path, &resolved_buf) orelse path;
-        // A load executes the file, so a symlink at the final component
-        // redirects execution outside the directory a scan vetted. Refuse it
-        // without following it. A missing file falls through to the loader's
-        // error, which names the path and OS reason.
+        // A load executes the file, so anything but a regular file at the
+        // final component (a symlink redirecting execution outside the
+        // directory a scan vetted, a FIFO/device on a filesystem that does
+        // not classify one, a directory) is refused without following it.
+        // A missing file falls through to the loader's error, which names
+        // the path and OS reason.
         if (std.Io.Dir.cwd().statFile(io, resolved_path, .{ .follow_symlinks = false })) |st| {
-            if (st.kind == .sym_link) {
-                log("Provider.load: refusing plugin '{s}': final component is a symlink\n", .{resolved_path});
+            if (st.kind != .file) {
+                log("Provider.load: refusing plugin '{s}': final component is not a regular file ({t})\n", .{ resolved_path, st.kind });
                 return error.PathAlreadyExists;
             }
         } else |stat_err| {

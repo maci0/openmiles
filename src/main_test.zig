@@ -1270,6 +1270,26 @@ test "setLastError truncates long messages" {
     try testing.expectEqual(@as(usize, 255), stored.len);
 }
 
+test "error buffers neutralize controls and bidi like log records" {
+    // A path with CR/LF or a bidi override reaching AIL_file_error would
+    // forge a second line (or render reversed) in whatever logs or shows
+    // the message, so both setters scrub before storing.
+    openmiles.setFileErrorFmt("Cannot create '{s}'", .{"evil\r\nfake error \u{202e}exe.wav"});
+    defer openmiles.clearFileError();
+    const filed = std.mem.sliceTo(&openmiles.last_file_error_buf, 0);
+    try testing.expect(std.mem.indexOfScalar(u8, filed, '\n') == null);
+    try testing.expect(std.mem.indexOfScalar(u8, filed, '\r') == null);
+    try testing.expect(std.mem.indexOf(u8, filed, "\u{202e}") == null);
+    try testing.expect(std.unicode.utf8ValidateSlice(filed));
+
+    openmiles.setLastErrorFmt("bad {s}", .{"a\nb\u{202e}"});
+    defer openmiles.clearLastError();
+    const last = std.mem.sliceTo(&openmiles.last_error_buf, 0);
+    try testing.expect(std.mem.indexOfScalar(u8, last, '\n') == null);
+    try testing.expect(std.mem.indexOf(u8, last, "\u{202e}") == null);
+    try testing.expect(std.unicode.utf8ValidateSlice(last));
+}
+
 test "isPluginExtension identifies valid extensions" {
     try testing.expect(openmiles.isPluginExtension("decoder.asi"));
     try testing.expect(openmiles.isPluginExtension("reverb.m3d"));

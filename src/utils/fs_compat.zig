@@ -319,6 +319,17 @@ pub fn createFileTruncating(io: std.Io, path: []const u8) !std.Io.File {
     return createFile(io, path, .{ .exclusive = true }) catch |first_err| createRegularOverwrite(io, path, first_err);
 }
 
+/// Whether a stat `kind` proves a regular file. `.unknown` (a filesystem
+/// that does not classify its entries) proves nothing, so it is accepted
+/// only on Windows, where std.Io reports every entry in an unclassified
+/// directory as `.unknown`; on POSIX a plain file stats as `.file`, and an
+/// `.unknown` here is a directory, FIFO, or device the check must refuse.
+fn isRegularKind(kind: std.Io.File.Kind) bool {
+    if (kind == .file) return true;
+    if (kind != .unknown) return false;
+    return builtin.os.tag == .windows or builtin.os.tag == .uefi;
+}
+
 /// The overwrite half of `createFileTruncating`: `path` exists, so only a
 /// no-follow stat showing a regular file may be replaced, by renaming an
 /// empty exclusive-created neighbour over it (replacing the name, never a
@@ -328,14 +339,21 @@ fn createRegularOverwrite(io: std.Io, path: []const u8, first_err: anyerror) !st
     if (first_err != error.PathAlreadyExists) return first_err;
     // A symlink, directory, or missing name never reaches the rename.
     const st = std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false }) catch |e| return e;
-    if (st.kind != .file and st.kind != .unknown) return error.PathAlreadyExists;
+    if (!isRegularKind(st.kind)) return error.PathAlreadyExists;
     var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
     const tmp = std.fmt.bufPrint(&tmp_buf, "{s}.omtmp{d}", .{ path, @intFromPtr(&tmp_buf) }) catch return error.NameTooLong;
     // Close, rename the empty neighbour over path, then open it truncating.
     // The neighbour must exist at rename: deleting it first (to close the
     // handle) would fail every regular-file overwrite at rename (ENOENT on
     // POSIX) after the create reported PathAlreadyExists.
-    const tmpf = createFile(io, tmp, .{ .exclusive = true }) catch |e| return e;
+    // Owner-only like every other file this library creates with content:
+    // the neighbour is renamed onto `path` and then written, so the
+    // destination must not briefly carry the permissive umask default.
+    const overwrite_tmp_permissions: std.Io.File.Permissions = if (builtin.os.tag == .windows)
+        .default_file
+    else
+        .fromMode(0o600);
+    const tmpf = createFile(io, tmp, .{ .exclusive = true, .permissions = overwrite_tmp_permissions }) catch |e| return e;
     // The temp's inode, to verify the reopened path still names the file the
     // rename put there (same directory, so no device split is possible) and
     // not a link swapped in afterwards. A stat failure refuses the overwrite
@@ -361,9 +379,7 @@ fn createRegularOverwrite(io: std.Io, path: []const u8, first_err: anyerror) !st
     const reopened = try createFile(io, path, .{ .truncate = false });
     errdefer reopened.close(io);
     const opened_stat = try reopened.stat(io);
-    if (opened_stat.inode != tmp_stat.inode or
-        (opened_stat.kind != .file and opened_stat.kind != .unknown))
-    {
+    if (opened_stat.inode != tmp_stat.inode or !isRegularKind(opened_stat.kind)) {
         return error.PathAlreadyExists;
     }
     try reopened.setLength(io, 0);
@@ -504,6 +520,21 @@ test "readLength and writeLength clamp to len and honor per-path hooks" {
     fault = &.{ .truncate_read = null, .truncate_write = null };
     try testing.expectEqual(@as(usize, 5), readLength("any", 5));
     try testing.expectEqual(@as(usize, 5), writeLength("any", 5));
+}
+
+test "isRegularKind accepts only a proven regular file" {
+    try testing.expect(isRegularKind(.file));
+    try testing.expect(!isRegularKind(.directory));
+    try testing.expect(!isRegularKind(.sym_link));
+    try testing.expect(!isRegularKind(.block_device));
+    // `.unknown` proves nothing: on POSIX it must not pass a regular-file
+    // gate (a FIFO or device), while Windows std.Io reports unclassified
+    // entries as `.unknown` and the gate cannot do better there.
+    if (builtin.os.tag == .windows or builtin.os.tag == .uefi) {
+        try testing.expect(isRegularKind(.unknown));
+    } else {
+        try testing.expect(!isRegularKind(.unknown));
+    }
 }
 
 test "pathEql folds separator and case on Windows only" {

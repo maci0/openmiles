@@ -365,7 +365,22 @@ pub fn setLastError(msg: []const u8) void {
 pub fn setLastErrorFmt(comptime fmt: []const u8, args: anytype) void {
     error_buf_mutex.lockUncancelable(io);
     defer error_buf_mutex.unlock(io);
-    if (std.fmt.bufPrintSentinel(&last_error_buf, fmt, args, 0)) |_| {} else |_| writeErrorLocked(&last_error_buf, "Error message too long");
+    writeErrorFmtLocked(&last_error_buf, fmt, args);
+}
+
+fn writeErrorFmtLocked(buf: *[256:0]u8, comptime fmt: []const u8, args: anytype) void {
+    var scratch: [1024]u8 = undefined;
+    const formatted = std.fmt.bufPrint(&scratch, fmt, args) catch {
+        // A message that does not fit the scratch is reported as too long,
+        // never as a silently cut prefix.
+        writeErrorLocked(buf, "Error message too long");
+        return;
+    };
+    if (formatted.len > buf.len - 1) {
+        writeErrorLocked(buf, "Error message too long");
+        return;
+    }
+    writeErrorLocked(buf, formatted);
 }
 
 pub fn clearLastError() void {
@@ -384,16 +399,19 @@ pub fn setFileError(msg: []const u8) void {
 pub fn setFileErrorFmt(comptime fmt: []const u8, args: anytype) void {
     error_buf_mutex.lockUncancelable(io);
     defer error_buf_mutex.unlock(io);
-    if (std.fmt.bufPrintSentinel(&last_file_error_buf, fmt, args, 0)) |_| {} else |_| writeErrorLocked(&last_file_error_buf, "Error message too long");
+    writeErrorFmtLocked(&last_file_error_buf, fmt, args);
 }
 
 /// Copy into one of the two error buffers. Callers hold error_buf_mutex.
 fn writeErrorLocked(buf: *[256:0]u8, msg: []const u8) void {
-    // Cut on a character boundary, so a non-ASCII file name does not end in
-    // a broken UTF-8 sequence.
-    const cut = wide.utf8Prefix(msg, buf.len - 1);
+    // Scrub controls/bidi like a log record: these strings name paths from
+    // the caller (level/save strings) and reach `AIL_last_error` /
+    // `AIL_file_error`, which a game logs or shows verbatim. Then cut on a
+    // character boundary, so a non-ASCII file name does not end in a broken
+    // UTF-8 sequence.
+    const stored = logger.scrubErrorCopy(buf[0..], msg);
+    const cut = wide.utf8Prefix(stored, buf.len - 1);
     const len = cut.len;
-    @memcpy(buf[0..len], msg[0..len]);
     buf[len] = 0;
 }
 
