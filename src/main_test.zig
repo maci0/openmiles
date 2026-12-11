@@ -3037,22 +3037,25 @@ test "huge finite cone angles saturate to a bounded value" {
     try s.loadFromMemory(wav, true);
 
     api_3d.AIL_set_3D_sample_cone(@ptrCast(s), std.math.floatMax(f32), -std.math.floatMax(f32), 127);
-    try testing.expect(std.math.isFinite(s.cone_inner_rad));
-    try testing.expect(std.math.isFinite(s.cone_outer_rad));
+    // Exact saturated bound (1.0e6 deg in radians), not merely finite: an
+    // unsaturating setter stores ~5.9e36 rad, finite but spatializer noise.
+    try testing.expectApproxEqAbs(@as(f32, 1.0e6 * openmiles.deg2rad), s.cone_inner_rad, 1.0);
+    try testing.expectApproxEqAbs(@as(f32, -1.0e6 * openmiles.deg2rad), s.cone_outer_rad, 1.0);
     var inner: f32 = 0;
     var outer: f32 = 0;
     var gain: i32 = 0;
     api_3d.AIL_3D_sample_cone(@ptrCast(s), &inner, &outer, &gain);
-    try testing.expect(std.math.isFinite(inner));
-    try testing.expect(std.math.isFinite(outer));
-    try testing.expect(inner > 0);
-    try testing.expect(outer < 0);
+    try testing.expectApproxEqAbs(@as(f32, 1.0e6), inner, 1.0);
+    try testing.expectApproxEqAbs(@as(f32, -1.0e6), outer, 1.0);
+    try testing.expectEqual(@as(i32, 127), gain);
 
-    // The v7 degree-native twin gets the same saturation at the ma boundary.
+    // The v7 degree-native twin gets the same saturation at the ma boundary:
+    // its stored degrees stay at the raw input, so the radian conversion
+    // must clamp to exactly 1.0e6 degrees worth of radians.
     const s2 = try openmiles.Sample.init(drv);
     defer s2.deinit();
     api_v7.AIL_set_sample_3D_cone(s2, std.math.floatMax(f32), 90.0, 1.0);
-    try testing.expect(std.math.isFinite(openmiles.coneRadFromDeg(s2.s3d_cone_inner_deg)));
+    try testing.expectApproxEqAbs(@as(f32, 1.0e6 * openmiles.deg2rad), openmiles.coneRadFromDeg(s2.s3d_cone_inner_deg), 1.0);
 }
 
 test "AIL_controller_value inverts the tsf volume cube and rounds pan to nearest" {
@@ -5232,6 +5235,12 @@ test "Redbook init deinit and default state" {
 }
 
 test "Redbook play sets playing state" {
+    // Virtual clock: elapsed is exact, so position is pinned to the offset
+    // plus elapsed (a >=1 check passes even if play drops the offset, as
+    // long as a millisecond happens to elapse, and fails spuriously if none
+    // does on a fast machine).
+    openmiles.useVirtualClock(0);
+    defer openmiles.useRealClock();
     const allocator = testing.allocator;
     const rb = try openmiles.Redbook.init(allocator);
     defer rb.deinit();
@@ -5242,7 +5251,17 @@ test "Redbook play sets playing state" {
     // (the emulated drive has none) and the position starts at the offset.
     try testing.expectEqual(@as(u32, 0), rb.current_track);
     try testing.expectEqual(@as(u32, 5), rb.track_end);
-    try testing.expect(rb.getPosition() >= 1);
+    try testing.expectEqual(@as(u32, 1), rb.getPosition());
+    openmiles.clock.advance(3 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(u32, 4), rb.getPosition());
+    // Pause freezes the position; resume continues from it, not the offset.
+    rb.pause();
+    openmiles.clock.advance(100 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(u32, 4), rb.getPosition());
+    rb.resumePlayback();
+    try testing.expectEqual(@as(u32, 4), rb.getPosition());
+    openmiles.clock.advance(2 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(u32, 6), rb.getPosition());
 }
 
 test "Redbook stop resets state" {
@@ -5591,7 +5610,9 @@ test "Timer concurrent start/stop never runs overlapping loops" {
     const CB = struct {
         var active: std.atomic.Value(u32) = .init(0);
         var overlapped: std.atomic.Value(bool) = .init(false);
+        var fired: std.atomic.Value(u32) = .init(0);
         fn cb(_: u32) callconv(.winapi) void {
+            _ = fired.fetchAdd(1, .monotonic);
             if (active.fetchAdd(1, .acq_rel) != 0) overlapped.store(true, .release);
             var spins: u32 = 0;
             while (spins < 200) : (spins += 1) std.atomic.spinLoopHint();
@@ -5606,12 +5627,17 @@ test "Timer concurrent start/stop never runs overlapping loops" {
     };
     const timer = try openmiles.Timer.init(openmiles.global_allocator, CB.cb);
     defer timer.deinit();
+    // 1ms period: a start that survives until stop() joined it normally has
+    // ample time to fire once, so zero fires means start never spawned a
+    // loop (the overlap assert alone would pass vacuously then).
+    timer.setPeriodUs(1000);
 
     var handles: [4]std.Thread = undefined;
     for (&handles) |*h| h.* = try std.Thread.spawn(.{}, CB.worker, .{timer});
     for (handles) |h| h.join();
 
     try testing.expect(!CB.overlapped.load(.acquire));
+    try testing.expect(CB.fired.load(.monotonic) > 0);
     try testing.expect(!timer.is_running);
 }
 
@@ -8776,14 +8802,19 @@ test "compressor survives an infinite peak" {
     var inc: u32 = 32;
     var outc: u32 = 32;
     openmiles.CompressorNode.process(@ptrCast(node), &ip, &inc, &op, &outc);
+    // Pin the recovery, not just finiteness: an Inf peak targets 1/ratio
+    // (0.25), so the envelope must move from 1.0 toward it and stay finite.
+    // A NaN target would pin env at NaN; a no-op branch would leave it at 1.0.
     try testing.expect(std.math.isFinite(node.env));
-    // And the next clean block still comes out finite.
+    try testing.expect(node.env < 1.0);
+    // And the next clean block still comes out finite and attenuated.
     var in2: [64]f32 = @splat(0.9);
     var out2: [64]f32 = @splat(0);
     ip = &in2;
     op = &out2;
     openmiles.CompressorNode.process(@ptrCast(node), &ip, &inc, &op, &outc);
     try testing.expect(std.math.isFinite(out2[0]));
+    try testing.expect(@abs(out2[0]) < 0.9);
 }
 
 test "infinite volume levels store a finite float volume" {
@@ -8796,8 +8827,13 @@ test "infinite volume levels store a finite float volume" {
     var vol: f32 = 0;
     var pan: f32 = 0;
     api_v7.AIL_sample_volume_pan(s, &vol, &pan);
-    try testing.expect(std.math.isFinite(vol));
+    // Left=1.0, right=Inf: ratio=Inf, pan pins to 1.0, save_volume=Inf, so
+    // the float volume must fall back to the clamped peak (1.0) - not merely
+    // be finite (0.0 would pass that yet silence a full-volume sample).
+    try testing.expectEqual(@as(f32, 1.0), vol);
+    try testing.expectEqual(@as(f32, 1.0), pan);
     try testing.expectEqual(@as(i32, 127), dg.AIL_sample_volume(s));
+    try testing.expectEqual(@as(i32, 127), dg.AIL_sample_pan(s));
 }
 
 var mix_cb_hits: u32 = 0;
