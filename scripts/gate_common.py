@@ -207,8 +207,11 @@ def checked_zig() -> str:
         print("error: no .minimum_zig_version in build.zig.zon", file=sys.stderr)
         sys.exit(1)
     # S603: a fixed argv list with no shell, running the zig resolved above.
+    # env=deterministic_env(): `zig version` reports the pin even under an
+    # ambient ZIG_LIB_DIR, so probe it the way the compiles below run.
     have_zig = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         [zig, "version"],
+        env=deterministic_env(),
         capture_output=True,
         encoding="utf-8",
         errors="replace",

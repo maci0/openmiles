@@ -526,6 +526,22 @@ pub fn build(b: *std.Build) void {
     // -Dtarget/-Dcpu/-Dofmt/-Ddynamic-linker is present.
     const target = b.standardTargetOptions(.{ .default_target = .{ .cpu_model = .baseline } });
     const optimize = b.standardOptimizeOption(.{});
+    // Refuse ambient zig cache/stdlib overrides on this raw path: the
+    // Makefile unexports them for its recipes and gate_common drops them
+    // for gate subprocesses, but a direct
+    // `zig build` honored them (verified: ZIG_GLOBAL_CACHE_DIR redirected
+    // the object cache and ZIG_LIB_DIR selected a substituted stdlib) and
+    // `zig version` still reports the pin under either, so neither check
+    // above can see them. Refusing names the variable instead of building
+    // under a cache or stdlib nobody verified; the compiler already read
+    // ZIG_LIB_DIR to load this script, so refusal is defense in depth for
+    // the objects this build links, not a sandbox.
+    for ([_][]const u8{ "ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR", "ZIG_LOCAL_PKG_DIR", "ZIG_LIB_DIR", "ZIG_LIBC" }) |name| {
+        if (b.graph.environ_map.get(name) != null) {
+            std.debug.print("error: {s} is set in the environment; unset it so the pinned toolchain builds without redirected caches or a substituted stdlib/libc (the Makefile and gates drop it for the same reason)\n", .{name});
+            std.process.exit(1);
+        }
+    }
     // Pin locale/timezone/hash seed for this process and children on the raw
     // `zig build` path, as the Makefile and CI export them: an ambient host
     // value must not reach a gate subprocess or codegen sort and make a local

@@ -41,6 +41,19 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.14] - 2026-12-11
+
+### Changed
+
+- A direct `zig build` now refuses the ambient `ZIG_GLOBAL_CACHE_DIR`,
+  `ZIG_LOCAL_CACHE_DIR`, `ZIG_LOCAL_PKG_DIR`, `ZIG_LIB_DIR` and `ZIG_LIBC`
+  overrides (naming the variable), matching the Makefile, the gates and the
+  packager, which already drop them. Verified builds are unaffected; a
+  substituted stdlib or redirected cache no longer builds silently.
+  `scripts/check_all_versions.sh` drops the same variables and pins
+  `PYTHONHASHSEED=0` on a direct run, as it already pinned locale and
+  timezone.
+
 ## [0.11.13] - 2026-12-11
 
 ### Fixed
@@ -2984,7 +2997,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.13...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.14...HEAD
+[0.11.14]: https://github.com/maci0/openmiles/compare/v0.11.13...v0.11.14
 [0.11.13]: https://github.com/maci0/openmiles/compare/v0.11.12...v0.11.13
 [0.11.12]: https://github.com/maci0/openmiles/compare/v0.11.11...v0.11.12
 [0.11.11]: https://github.com/maci0/openmiles/compare/v0.11.10...v0.11.11

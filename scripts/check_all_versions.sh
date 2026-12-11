@@ -81,6 +81,11 @@ set -euo pipefail
 # differ from the make/CI verdict.
 export LC_ALL=C
 export TZ=UTC
+export PYTHONHASHSEED=0
+# Drop the ambient zig cache/stdlib overrides the Makefile unexports and
+# build.zig now refuses outright: a direct run must not build the sweep
+# against a redirected cache or a substituted stdlib either.
+unset ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR ZIG_LIBC
 STRICT=""
 seen_dashdash=""
 for arg in "$@"; do
