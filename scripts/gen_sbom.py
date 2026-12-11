@@ -601,6 +601,9 @@ DEPENDS_ON = {
 # c_impl.c), so no vorbis component. Versions come from the header's macros
 # (fail if absent), so a header swap cannot leave a superseded release named.
 # The parent digest carries integrity; there is no per-part digest.
+# Nested components record that same parent digest: a scanner matching a
+# dr_* CVE needs a hash to pin, and copying the parent SHA-256 (labeled
+# via openmiles:hash-of) is honest where inventing a per-part digest is not.
 #
 # (name, version macro prefix, license, upstream url, purpose)
 NESTED_IN_MINIAUDIO = (
@@ -631,6 +634,14 @@ NESTED_IN_MINIAUDIO = (
 def nested_components():
     """One component per dr_* decoder bundled inside deps/miniaudio.h."""
     text = (DEPS / "miniaudio.h").read_text(encoding="utf-8", errors="replace")
+    recorded, _malformed = read_sums()
+    parent_digest = recorded.get("miniaudio.h")
+    if not parent_digest or not re.fullmatch(r"[0-9a-f]{64}", parent_digest):
+        sys.exit(
+            "error: deps/SHA256SUMS states no digest for miniaudio.h; "
+            "cannot inventory bundled dr_* decoders"
+        )
+    hashes = [{"alg": "SHA-256", "content": parent_digest}]
     components = []
     for name, prefix, license_id, url, purpose in NESTED_IN_MINIAUDIO:
         parts = []
@@ -653,9 +664,11 @@ def nested_components():
                 "description": purpose,
                 "purl": f"pkg:generic/{name}@{version}",
                 "licenses": [{"license": {"id": license_id}}],
+                "hashes": hashes,
                 "externalReferences": [{"type": "website", "url": url}],
                 "properties": [
                     {"name": "openmiles:file", "value": f"{DEPS.name}/miniaudio.h"},
+                    {"name": "openmiles:hash-of", "value": f"{DEPS.name}/miniaudio.h"},
                     {"name": "openmiles:shipped-in-release", "value": "true"},
                 ],
             }

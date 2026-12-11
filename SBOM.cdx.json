@@ -160,6 +160,12 @@
           }
         }
       ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ac7af4de748b7e26b777f37e01cee313a308a7296a3eb080e2906b320cc55c89"
+        }
+      ],
       "externalReferences": [
         {
           "type": "website",
@@ -169,6 +175,10 @@
       "properties": [
         {
           "name": "openmiles:file",
+          "value": "deps/miniaudio.h"
+        },
+        {
+          "name": "openmiles:hash-of",
           "value": "deps/miniaudio.h"
         },
         {
@@ -192,6 +202,12 @@
           }
         }
       ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ac7af4de748b7e26b777f37e01cee313a308a7296a3eb080e2906b320cc55c89"
+        }
+      ],
       "externalReferences": [
         {
           "type": "website",
@@ -201,6 +217,10 @@
       "properties": [
         {
           "name": "openmiles:file",
+          "value": "deps/miniaudio.h"
+        },
+        {
+          "name": "openmiles:hash-of",
           "value": "deps/miniaudio.h"
         },
         {
@@ -224,6 +244,12 @@
           }
         }
       ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ac7af4de748b7e26b777f37e01cee313a308a7296a3eb080e2906b320cc55c89"
+        }
+      ],
       "externalReferences": [
         {
           "type": "website",
@@ -233,6 +259,10 @@
       "properties": [
         {
           "name": "openmiles:file",
+          "value": "deps/miniaudio.h"
+        },
+        {
+          "name": "openmiles:hash-of",
           "value": "deps/miniaudio.h"
         },
         {

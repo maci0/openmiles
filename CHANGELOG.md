@@ -47,6 +47,9 @@ OpenMiles records notable changes using
 
 - README header logos upgraded to crisp SVGs (light/dark pair, plus new
   program icons under `docs/`). No exported behaviour change.
+- MIDI beat callbacks skip the beat load when no beat is due; soundbank
+  name lookup probes already-lowercase targets without copying.
+- Test filter and collection gates refuse anonymous tests.
 
 ### Fixed
 
@@ -71,6 +74,7 @@ OpenMiles records notable changes using
   line to stderr once, as exporting `OPENMILES_DEBUG` already did.
 - `scripts/check_config_docs.py` also pins the Windows temp-path unit limit
   and the stated `OPENMILES_DEBUG` default.
+- CLI exit codes and pipe handling align across gates.
 
 ## [0.11.0] - 2026-12-09
 

@@ -186,21 +186,19 @@ jobs:
           path: |
             ~/.cache/zig
             ~/.local/share/zig
-          # The Zig version is in the key and the restore prefix: a Zig bump
-          # misses, a build.zig.zon edit alone still hits.
+          # The Zig version is in the exact key: a Zig bump misses. No
+          # restore-keys prefix: the absence of a fallback means a poisoned
+          # entry from another commit never restores here (Zig trusts a
+          # cache object by its content-hash name without re-verifying).
           # The release- prefix keeps this job (which holds write and
           # id-token permissions ci.yml lacks) from restoring entries a
-          # read-only CI run wrote: Zig trusts a cache object by its
-          # content-hash name without re-verifying, so a tampered CI entry
-          # would flow into the attested build. Residual exposure, not
-          # closed: a poisoned entry saved under release- (a compromised
-          # earlier release run, or any write-capable job on this branch)
-          # still restores unverified, newest prefix match first. The
-          # attestation proves which workflow and commit built the assets,
-          # not that every cache byte was honest.
+          # read-only CI run wrote. Residual exposure, not closed: a
+          # poisoned entry saved under the exact release- key (a
+          # compromised earlier release run, or any write-capable job on
+          # this branch) still restores unverified. The attestation proves
+          # which workflow and commit built the assets, not that every
+          # cache byte was honest.
           key: release-${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-${{ hashFiles('build.zig.zon') }}
-          restore-keys: |
-            release-${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-
 
       # uv's wheel cache, at the RUNNER_TEMP/uv-cache the linter install
       # step sets UV_CACHE_DIR to. Keyed on the tools file hash; the restore
@@ -216,7 +214,7 @@ jobs:
             release-${{ runner.os }}-uv-
 
       # Log cache reuse, as in ci.yml: `cache-hit` is true only for the
-      # exact key, so a miss may still have restored by prefix.
+      # exact key; a miss here is a cold cache (no restore-keys fallback).
       - name: Report cache reuse
         if: ${{ !cancelled() }}
         shell: bash
@@ -228,7 +226,7 @@ jobs:
           if [ "$ZIG_CACHE_HIT" = "true" ]; then
             echo "cache reuse: Zig global cache exact-key hit"
           else
-            echo "cache reuse: Zig global cache miss (exact key); restore-keys prefix may still have restored"
+            echo "cache reuse: Zig global cache miss (exact key)"
           fi
           if [ "$UV_WHEEL_CACHE_HIT" = "true" ]; then
             echo "cache reuse: uv wheel cache exact-key hit"
