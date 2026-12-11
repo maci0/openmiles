@@ -5593,6 +5593,34 @@ test "AIL_sample_buffer_info: null -> head/tail -1, return is starved not succes
     try testing.expectEqual(@as(i32, 0), tail);
 }
 
+test "AIL_sample_buffer_info: MSS_BUFFER_HEAD (-1) reports the ring head slot (SDK)" {
+    // A load via MSS_BUFFER_HEAD advances the head; asking for -1 must
+    // report that head slot (empty, so len 0), not slot 0's just-loaded
+    // 64 bytes, and head/tail must name the same slot.
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const s = try openmiles.Sample.init(drv);
+    defer s.deinit();
+    var info: openmiles.AILSOUNDINFO = .{};
+    info.channels = 1;
+    info.bits = 16;
+    _ = api_v7.AIL_set_sample_info(s, &info);
+    var buf: [64]u8 = @splat(0);
+    const p: *anyopaque = @ptrCast(&buf);
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_load_sample_buffer(s, -1, p, 64));
+    var pos: u32 = 99;
+    var len: u32 = 99;
+    var head: i32 = 99;
+    var tail: i32 = 99;
+    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_buffer_info(s, -1, &pos, &len, &head, &tail));
+    try testing.expectEqual(@as(i32, 1), head);
+    try testing.expectEqual(@as(i32, 1), tail);
+    try testing.expectEqual(@as(u32, 0), len); // slot 1 holds nothing yet
+    // An explicit slot still reports its own contents.
+    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_buffer_info(s, 0, &pos, &len, &head, &tail));
+    try testing.expectEqual(@as(u32, 64), len);
+}
+
 test "AIL_init_sample return-class version split: void (<=7) vs S32 (8+)" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();

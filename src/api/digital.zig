@@ -536,7 +536,15 @@ pub fn AIL_sample_buffer_info(s_opt: ?*Sample, buff_num: i32, pos: ?*u32, len: ?
     if (s.stream_active) {
         var p0: u32 = 0;
         var l0: u32 = 0;
-        s.stream_src.slotInfo(@intCast(@max(buff_num, 0)), &p0, &l0);
+        // MSS_BUFFER_HEAD (-1) names the ring head, as in
+        // AIL_load_sample_buffer; any other negative is out of range and
+        // slotsInfo reports zeros for it past the depth, so clamp only
+        // negatives other than -1 to a safe index.
+        const slot: usize = if (buff_num == MSS_BUFFER_HEAD)
+            @intCast(@max(s.stream_head, 0))
+        else
+            @intCast(@max(buff_num, 0));
+        s.stream_src.slotInfo(slot, &p0, &l0);
         if (pos) |p| p.* = p0;
         if (len) |l| l.* = l0;
         return if (s.stream_src.isStarved()) 1 else 0; // return S->starved
