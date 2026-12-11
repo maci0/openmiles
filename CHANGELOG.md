@@ -57,6 +57,10 @@ OpenMiles records notable changes using
   multi-byte compare re-read per candidate moves its counter instead
   of hiding inside the probe spans (`src/engine/audio_detect.zig`).
   Output unchanged.
+- Name the MSS centre-pan factor once (`mss_math.pan_center_factor`) instead
+  of repeating its literal at every centre and front/back site, and drop an
+  orphaned doc block left on `createFileAbsolute` by the deleted
+  `createFileTruncating`.
 
 ### Changed
 

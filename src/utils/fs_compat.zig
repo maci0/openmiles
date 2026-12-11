@@ -358,26 +358,6 @@ pub fn createFile(io: std.Io, path: []const u8, flags: std.Io.Dir.CreateFileOpti
     };
 }
 
-/// Create or truncate `path` for a whole-file write, refusing (instead of
-/// following) a final component that is a symlink or any non-regular file.
-/// The two whole-file write exports name their file from level/save strings,
-/// so a planted link would redirect the truncating create onto its target with
-/// the game user's authority: the confused-deputy write `isSafeWritePath`
-/// refuses for `..`, via the filesystem instead of the spelling. An existing
-/// regular file is truncated (the overwrite-the-save contract); a missing name
-/// is created. Refusal is `PathAlreadyExists`, which no caller here
-/// distinguishes from other create failures.
-///
-/// Atomicity: the exclusive create refuses a link and a regular file alike, so
-/// an overwrite exclusive-creates a temp, checks the target is regular without
-/// following it, then renames over it. The rename replaces the link itself,
-/// not its target, so a link swapped in after the check cannot redirect the
-/// bytes; replacing it needs only the directory-write authority the caller
-/// already has. The reopen must not undo that: it opens without truncating
-/// and checks the opened inode against the temp's, truncating only through
-/// the verified handle, so a link swapped in between the rename and the
-/// reopen is refused before any byte of its target is touched. On Windows
-/// the rename also replaces the link, and the no-follow stat reports a
 /// Create `path` by absolute route only. AIL_open_ASI_provider tries the temp
 /// directory, then the process directory, so it cannot use `createFile`,
 /// whose `isAbsolute` dispatch would silently turn the first attempt into the

@@ -52,6 +52,12 @@ pub fn v6Scale128(value: i32) i32 {
     return @divTrunc(std.math.clamp(value, 0, 127) * 128, 127);
 }
 
+/// MSS centre-pan factor `0.5^0.3`, measured from the real SDK: the float32
+/// nearest the exact value, which the centre branch returns verbatim instead
+/// of calling `pow`. All centre and front/back factors name this one value
+/// so the copies cannot drift.
+pub const pan_center_factor: f32 = 0.812252196;
+
 /// MSS pan law `x^0.3` evaluated by `pow`. x is a unit-clamped pan (0..1)
 /// at every caller, so x == 0 and x == 1 are exact (pow(0, 0.3) == 0,
 /// pow(1, 0.3) == 1) and skip the libm call those callers otherwise pay

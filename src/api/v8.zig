@@ -1001,12 +1001,12 @@ pub fn AIL_set_sample_51_volume_pan(s_opt: ?*Sample, volume: f32, pan: f32, fb_p
     // them. v51_fb_pan/center/sub are stored after setVolumePanF below, which
     // resets them to 2D-neutral defaults.
     const sv = openmiles.volumePow(v);
-    const front: f32 = if (fb == 0.5) 0.812252196 else openmiles.panPow03(1.0 - fb);
-    const back: f32 = if (fb == 0.5) 0.812252196 else openmiles.panPow03(fb);
+    const front: f32 = if (fb == 0.5) openmiles.pan_center_factor else openmiles.panPow03(1.0 - fb);
+    const back: f32 = if (fb == 0.5) openmiles.pan_center_factor else openmiles.panPow03(fb);
     // Pan law on p alone: the SDK's p == fb arm evaluates front/back at
     // fb == p, so both arms are sv * panlaw(p).
-    const left: f32 = if (p == 0.5) sv * 0.812252196 else sv * openmiles.panPow03(1.0 - p);
-    const right: f32 = if (p == 0.5) sv * 0.812252196 else sv * openmiles.panPow03(p);
+    const left: f32 = if (p == 0.5) sv * openmiles.pan_center_factor else sv * openmiles.panPow03(1.0 - p);
+    const right: f32 = if (p == 0.5) sv * openmiles.pan_center_factor else sv * openmiles.panPow03(p);
     // Drive the stereo engine first (setVolumePanF writes v51_levels[0..1] as
     // the 2D pair), then store the full 5.1 set so it is not clobbered.
     // Non-finite center/sub keep the previous level (the getter returns them

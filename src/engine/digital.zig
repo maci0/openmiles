@@ -2712,11 +2712,11 @@ pub const Sample = struct {
         const gain = mss_math.volumePow(v);
         // Gain-independent pan ratios: pan survives zero volume, as MSS keeps
         // save_pan apart from the gains.
-        const lr_left: f32 = if (p == 0.5) 0.812252196 else mss_math.panPow03(1.0 - p);
-        const lr_right: f32 = if (p == 0.5) 0.812252196 else mss_math.panPow03(p);
+        const lr_left: f32 = if (p == 0.5) mss_math.pan_center_factor else mss_math.panPow03(1.0 - p);
+        const lr_right: f32 = if (p == 0.5) mss_math.pan_center_factor else mss_math.panPow03(p);
         // SDK (wavefile.cpp): 4+ channel output scales front L/R by an extra
-        // 0.812252196 front/back factor; stereo does not.
-        const fb: f32 = if (self.driver.engine_channels >= 4) 0.812252196 else 1.0;
+        // centre-pan front/back factor; stereo does not.
+        const fb: f32 = if (self.driver.engine_channels >= 4) mss_math.pan_center_factor else 1.0;
         // gain*lr_left / gain*lr_right via miniaudio's balance panner
         // (out_left = vol*(pan<=0?1:1-pan), out_right = vol*(pan>=0?1:1+pan)).
         const vol = gain * @max(lr_left, lr_right) * fb;

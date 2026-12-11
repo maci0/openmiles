@@ -207,6 +207,7 @@ pub const mss_epsilon = mss_math.mss_epsilon;
 pub const clampUnit = mss_math.clampUnit;
 pub const clampUnitOr = mss_math.clampUnitOr;
 pub const panPow03 = mss_math.panPow03;
+pub const pan_center_factor = mss_math.pan_center_factor;
 pub const volumePow = mss_math.volumePow;
 pub const invPanPow03 = mss_math.invPanPow03;
 pub const invVolumePow06 = mss_math.invVolumePow06;
