@@ -7,8 +7,12 @@ It opens no network ports and has no server or user accounts. If the game
 opens the capture device with `AIL_open_input`, microphone PCM stays in
 process memory and no shipped export hands it back to a caller;
 `AIL_input_info` returns only the captured frame count. Inputs include
-game-opened audio, MIDI/XMIDI, DLS and MSS soundbanks, plus
-`.asi`/`.m3d`/`.flt` plugin DLLs loaded from the game directory.
+game-opened audio (built-in MP3/WAV/FLAC decode; Ogg Vorbis has no decoder
+compiled in and stays with an external `.asi` plugin), MIDI/XMIDI, DLS and
+MSS soundbanks, plus `.asi`/`.m3d`/`.flt` plugin DLLs loaded from the game
+directory. The built-in ASI stream decoder also opens a named audio file by
+path through the startup provider's RIB interface; its path-stat size cap is
+modelled with the other file decoders.
 
 [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) ranks current risks and cites
 each claimed control as a `file:line anchor`. `make check-threat-model` (also
@@ -32,8 +36,9 @@ This project defines no disclosure deadline or embargo policy yet.
 
 - Memory safety problems reached from a data file the game opens (soundbank,
   event bytecode, XMIDI/MIDI, MP3, WAV, FLAC, DLS), including the
-  handle-named stream form of `AIL_open_stream` and the in-memory decode in
-  `AIL_decompress_ASI`.
+  handle-named stream form of `AIL_open_stream`, the in-memory decode in
+  `AIL_decompress_ASI`, and the built-in ASI stream decoder's by-path open
+  (MP3/WAV/FLAC only; its 256 MiB path-stat cap is the mitigation to test).
 - The temporary-file handling in `AIL_open_ASI_provider`, which writes a
   caller-supplied PE image to a temporary file before loading it. This symbol
   is in `never_export`: no shipped build exports it, so only in-process
@@ -50,8 +55,10 @@ This project defines no disclosure deadline or embargo policy yet.
   `AIL_set_input_state` beyond the OS capture prompt. `AIL_input_info` /
   `AIL_get_input_info` returns only the captured frame count and exposes no
   PCM accessor. Also in scope: buffer overruns through `AIL_sprintf`
-  (fixed 4096-byte ceiling, no destination length in the ABI), and the
-  length-less `AIL_send_sysex_message` scan (512-byte hard stop in the code).
+  (fixed 4096-byte ceiling, no destination length in the ABI), the
+  length-less `AIL_send_sysex_message` scan (512-byte hard stop in the code),
+  and the length-less `AIL_register_ICA_array` fixed-grid read (exactly
+  2048 bytes; a shorter caller buffer is out of contract).
 - Debug-log disclosure through the Windows debug stream: every enabled record
   also goes through `OutputDebugStringW` to any local process with a debug
   listener, uncapped by the on-disk 64 MiB limit.
