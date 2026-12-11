@@ -1027,7 +1027,10 @@ pub const Sequence = struct {
         // beat (ms_per_beat is fractional when us/beat is not a multiple of
         // 1000, e.g. 333333).
         const beats = satBeatsFloor(at_ms / self.ms_per_beat);
-        self.next_beat_ms = @as(f64, @floatFromInt(beats + 1)) * self.ms_per_beat;
+        // beats + 1 in i64: satBeatsFloor clamps the top a unit below maxInt,
+        // but the low clamp is minInt itself, where `beats + 1` in i32 is
+        // fine only by that asymmetry; i64 keeps both ends uniform.
+        self.next_beat_ms = @as(f64, @floatFromInt(@as(i64, beats) + 1)) * self.ms_per_beat;
         // Both counters floor. `@mod` with `@divTrunc` disagreed below zero: a
         // negative seek (AIL_set_sequence_ms_position passes it verbatim) put
         // beat -10 of 4/4 at beat 3 of measure -1, two different bars.
@@ -1432,10 +1435,12 @@ pub const Sequence = struct {
                 cb(@ptrCast(self.driver), self, beat, measure);
             }
             self.next_beat_ms += self.ms_per_beat;
-            self.current_beat_in_measure.store(beat + 1, .release);
-            if (beat + 1 > self.beats_per_measure) {
+            // Saturating increments: a seek-derived counter at maxInt would
+            // panic on `beat + 1` (debug) or wrap to minInt (release).
+            self.current_beat_in_measure.store(beat +| 1, .release);
+            if (beat +| 1 > self.beats_per_measure) {
                 self.current_beat_in_measure.store(1, .release);
-                self.current_measure.store(measure + 1, .release);
+                self.current_measure.store(measure +| 1, .release);
             }
         }
         // More beats than the budget (a very fast tempo, or a tempo change that
@@ -1951,6 +1956,35 @@ test "beat and measure agree on a position before the start of the sequence" {
     seq.resyncBeatClockAt(0.0);
     try testing.expectEqual(@as(i32, 1), seq.current_beat_in_measure.load(.acquire));
     try testing.expectEqual(@as(i32, 1), seq.current_measure.load(.acquire));
+}
+
+test "beat clock saturates instead of wrapping at the i32 extremes" {
+    const driver = try MidiDriver.init(testing.allocator);
+    defer driver.deinit();
+    const seq = try Sequence.init(driver);
+    defer seq.deinit();
+
+    // At the top: beat/measure at maxInt, fire one beat. `beat + 1` used to
+    // panic in debug / wrap to minInt in release.
+    seq.ms_per_beat = 500.0;
+    seq.beats_per_measure = std.math.maxInt(i32);
+    seq.next_beat_ms = 0.0;
+    seq.setTimeMs(0.0);
+    seq.current_beat_in_measure.store(std.math.maxInt(i32), .release);
+    seq.current_measure.store(std.math.maxInt(i32), .release);
+    seq.fireBeatCallbacks();
+    try testing.expectEqual(@as(i32, std.math.maxInt(i32)), seq.current_beat_in_measure.load(.acquire));
+    try testing.expectEqual(@as(i32, std.math.maxInt(i32)), seq.current_measure.load(.acquire));
+
+    // At the bottom: a seek-derived minInt beat steps up by one, not around.
+    seq.beats_per_measure = 4;
+    seq.next_beat_ms = -1_000_000_000.0;
+    seq.setTimeMs(-1_000_000_000.0);
+    seq.current_beat_in_measure.store(std.math.minInt(i32), .release);
+    seq.current_measure.store(std.math.minInt(i32), .release);
+    seq.fireBeatCallbacks();
+    try testing.expectEqual(@as(i32, std.math.minInt(i32) + 1), seq.current_beat_in_measure.load(.acquire));
+    try testing.expectEqual(@as(i32, std.math.minInt(i32)), seq.current_measure.load(.acquire));
 }
 
 test "a swap whose bank is still rendering returns instead of waiting forever" {

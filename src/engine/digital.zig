@@ -346,8 +346,11 @@ fn cleanupLoadedSound(self: anytype) void {
 /// early. With no output rate, returns 0.
 fn mixTimeMsToFrames(mix_ms: u64, sample_rate: u32) u64 {
     if (sample_rate == 0) return 0;
-    const rate: u64 = sample_rate;
-    return @min(mix_ms, std.math.maxInt(u64) / rate) * rate / 1000;
+    const rate: u128 = sample_rate;
+    // Exact in u128 (u64 ms * u32 rate < 2^96): bounding ms by maxInt/rate
+    // first saturated 1 ms in the past at the top of the range, and a plain
+    // u64 product would wrap into the past instead.
+    return @intCast(@min(@as(u128, mix_ms) * rate / 1000, std.math.maxInt(u64)));
 }
 
 /// PCM frames elapsed on the engine clock; relative playback delays are
@@ -363,7 +366,9 @@ fn engineTimeFrames(self: *DigitalDriver) u64 {
     // A clock at the epoch reads 0, so 0 cannot mean "no base yet";
     // CapturedOnceI64 tracks that in its own state word.
     const base: i64 = self.virtual_base_ns.read() orelse self.virtual_base_ns.capture(root.nowNs());
-    const elapsed_ns: i64 = @max(0, root.nowNs() - base);
+    // i128: a clock rebased between capture and now can put the two readings
+    // on opposite ends of i64, where the subtraction panics (debug) or wraps.
+    const elapsed_ns: i64 = @intCast(@max(@as(i128, 0), @as(i128, root.nowNs()) - @as(i128, base)));
     const rate: i96 = self.engine_sample_rate;
     if (rate == 0) return 0;
     const frames: i96 = @divTrunc(@as(i96, elapsed_ns) * rate, std.time.ns_per_s);
@@ -557,6 +562,11 @@ pub const CompressorNode = extern struct {
             }
             const coef: f32 = if (target < env) attack else release;
             env += (target - env) * coef;
+            // A NaN input sample makes the output NaN for this frame only;
+            // keep the envelope itself finite so later clean frames are not
+            // silenced by a poisoned env (the entry guard above restarts a
+            // poisoned env, but only on the next block).
+            if (!std.math.isFinite(env)) env = 1.0;
             out[f * 2] = l * env;
             out[f * 2 + 1] = r * env;
         }
@@ -1258,7 +1268,11 @@ pub const DigitalDriver = struct {
             self.last_serve_ns = now;
             return;
         }
-        const dt: f32 = @floatCast(@as(f64, @floatFromInt(@max(0, now - self.last_serve_ns))) / std.time.ns_per_ms);
+        // i128 gap: a clock rebase can put the two readings on opposite
+        // ends of i64, where the subtraction panics/wraps; the clamp reads
+        // a negative gap as zero elapsed either way.
+        const gap_ns: i128 = @as(i128, now) - @as(i128, self.last_serve_ns);
+        const dt: f32 = @floatCast(@as(f64, @floatFromInt(@max(@as(i128, 0), gap_ns))) / std.time.ns_per_ms);
         self.last_serve_ns = now;
         // No auto source (or zero elapsed time), nothing to advance: with
         // dt == 0 every step adds velocity * 0. The counter is maintained by
@@ -3460,8 +3474,15 @@ test "mixer milliseconds convert to engine frames at the engine rate" {
     // Sub-millisecond remainders truncate downward.
     try std.testing.expectEqual(@as(u64, 1), mixTimeMsToFrames(1, 1_000));
     // A far-future timestamp saturates rather than wrap into the past (an
-    // immediate start).
-    try std.testing.expect(mixTimeMsToFrames(std.math.maxInt(u64), 44_100) > 0);
+    // immediate start): the exact product converted, not merely past a
+    // ms-boundary clamp (which left maxInt/rate*rate/1000 a fortieth of the
+    // range below maxInt).
+    try std.testing.expectEqual(std.math.maxInt(u64), mixTimeMsToFrames(std.math.maxInt(u64), 44_100));
+    try std.testing.expectEqual(std.math.maxInt(u64), mixTimeMsToFrames(std.math.maxInt(u64), 192_000));
+    // Just below saturation the conversion is exact, remainder truncated:
+    // 1 ms at 44101 Hz is 44 frames, and maxInt ms at 1000 Hz is maxInt frames.
+    try std.testing.expectEqual(@as(u64, 44), mixTimeMsToFrames(1, 44_101));
+    try std.testing.expectEqual(std.math.maxInt(u64), mixTimeMsToFrames(std.math.maxInt(u64), 1_000));
     // No output rate: nothing to schedule against.
     try std.testing.expectEqual(@as(u64, 0), mixTimeMsToFrames(1_000, 0));
 }
@@ -3477,6 +3498,10 @@ test "a playback delay keeps the engine's frame resolution, not the millisecond 
     // A zero or negative delay is the caller's "start now".
     try std.testing.expectEqual(@as(u64, 7), mixDelayToFrames(7, 0, 44_100));
     try std.testing.expectEqual(@as(u64, 7), mixDelayToFrames(7, -5, 44_100));
+    // The largest delay at a high rate saturates at maxInt instead of
+    // wrapping into the past.
+    try std.testing.expectEqual(std.math.maxInt(u64), mixDelayToFrames(std.math.maxInt(u64) - 5 * 44_100, 5_000, 192_000));
+    try std.testing.expectEqual(@as(u64, 0), mixDelayToFrames(0, 5_000, 0));
 }
 
 test "EOB/EOS callbacks fire with single HSAMPLE arg" {

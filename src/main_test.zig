@@ -1479,6 +1479,46 @@ test "getMsCount and getUsCount are exact under a virtual clock" {
     try testing.expectEqual(@as(u64, 251_500), openmiles.getUsCount64());
 }
 
+test "virtual clock advance saturates at the top of the range" {
+    // A step past maxInt used to wrap the clock negative (a stalled,
+    // pre-epoch run); it now pins at maxInt and stays there.
+    openmiles.useVirtualClock(std.math.maxInt(i64) - 500);
+    defer openmiles.useRealClock();
+    openmiles.clock.advance(1_000);
+    try testing.expectEqual(@as(i64, std.math.maxInt(i64)), openmiles.nowNs());
+    openmiles.clock.advance(1_000);
+    try testing.expectEqual(@as(i64, std.math.maxInt(i64)), openmiles.nowNs());
+    // 500 ns elapsed from the base at install: still zero whole units.
+    try testing.expectEqual(@as(u64, 0), openmiles.getMsCount64());
+    try testing.expectEqual(@as(u64, 0), openmiles.getUsCount64());
+}
+
+test "elapsed counters read zero across an opposite-end clock rebase" {
+    // Base near maxInt, now near minInt: the i64 subtraction overflows, so
+    // the elapsed read clamps to 0 instead of panicking (debug) or wrapping.
+    openmiles.useVirtualClock(std.math.maxInt(i64));
+    defer openmiles.useRealClock();
+    openmiles.clock.virtual_mutex.lockUncancelable(openmiles.io);
+    openmiles.clock.virtual_ns = std.math.minInt(i64) + 1_000;
+    openmiles.clock.virtual_mutex.unlock(openmiles.io);
+    try testing.expectEqual(@as(u64, 0), openmiles.getMsCount64());
+    try testing.expectEqual(@as(u64, 0), openmiles.getUsCount64());
+}
+
+test "AIL_serve survives an opposite-end clock rebase" {
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    openmiles.useVirtualClock(std.math.maxInt(i64));
+    defer openmiles.useRealClock();
+    drv.serve_started = true;
+    drv.last_serve_ns = std.math.maxInt(i64);
+    openmiles.clock.virtual_mutex.lockUncancelable(openmiles.io);
+    openmiles.clock.virtual_ns = std.math.minInt(i64) + 1_000;
+    openmiles.clock.virtual_mutex.unlock(openmiles.io);
+    drv.serve(); // must not panic/wrap in the i64 gap subtraction
+    try testing.expectEqual(@as(i64, std.math.minInt(i64) + 1_000), drv.last_serve_ns);
+}
+
 test "getRedistDirectory is empty when none is set" {
     // The redist directory is a process global, so "starts empty" holds only
     // while no earlier test set it. Pin what the API promises: a cleared
@@ -9167,6 +9207,28 @@ test "compressor survives an infinite peak" {
     openmiles.CompressorNode.process(@ptrCast(node), &ip, &inc, &op, &outc);
     try testing.expect(std.math.isFinite(out2[0]));
     try testing.expect(@abs(out2[0]) < 0.9);
+}
+
+test "compressor does not let one NaN frame poison the envelope" {
+    const drv2 = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv2.deinit();
+    const bus2 = api_v9.AIL_allocate_bus(drv2) orelse return error.NoBus;
+    const mb2: *openmiles.MixBus = @ptrCast(@alignCast(bus2));
+    try testing.expectEqual(@as(i32, 1), api_v9.AIL_install_bus_compressor(drv2, 0, 0, -1));
+    const node2 = mb2.compressor.?;
+    node2.env = 0.5;
+    // Peak via @max is 0.9 (the NaN channel is absorbed), so target/env stay
+    // finite and the frame's outputs are NaN * env / finite * env. The
+    // envelope must remain finite for the clean second frame.
+    var in_buf2: [4]f32 = .{ std.math.nan(f32), 0.9, 0.9, 0.9 };
+    var out_buf2: [4]f32 = @splat(0);
+    var ip2: [*c]const f32 = &in_buf2;
+    var op2: [*c]f32 = &out_buf2;
+    var inc2: u32 = 2;
+    var outc2: u32 = 2;
+    openmiles.CompressorNode.process(@ptrCast(node2), &ip2, &inc2, &op2, &outc2);
+    try testing.expect(std.math.isFinite(node2.env));
+    try testing.expect(std.math.isFinite(out_buf2[2]));
 }
 
 test "infinite volume levels store a finite float volume" {

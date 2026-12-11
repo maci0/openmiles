@@ -568,7 +568,9 @@ fn applyCacheStep(load: anytype, add: bool) void {
 
 pub fn nextId() u64 {
     const id = g_next_id;
-    g_next_id += 1;
+    // Saturating: a wrap to 0 would reuse ids the enumeration treats as
+    // "already walked" (cursor 0) and alias a live instance.
+    g_next_id +|= 1;
     return id;
 }
 

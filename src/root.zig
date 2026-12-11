@@ -1809,7 +1809,9 @@ pub const Clock = struct {
     /// clamps to 0 and a rewound run reads as a stalled one.
     pub fn advance(self: *Clock, ns: i64) void {
         self.virtual_mutex.lockUncancelable(io);
-        self.virtual_ns += @max(0, ns);
+        // Saturating add: a step past maxInt wrapped the clock negative,
+        // where nowNs/elapsed reads as a stalled or pre-epoch time.
+        self.virtual_ns +|= @max(0, ns);
         self.virtual_mutex.unlock(io);
     }
 
@@ -1985,7 +1987,11 @@ fn elapsedNs() u64 {
     // mutex would cost every call and serialize concurrent pollers. The base
     // changes only on clock install/restore, so a torn pair is retried.
     const base = loadStartupNs();
-    return @intCast(@max(0, nowNs() - base));
+    // i128: a virtual clock rebased (or a real now just before an install)
+    // can put base and now on opposite ends of i64, where the subtraction
+    // overflows; clamped below to 0 elapsed in that case.
+    const elapsed: i128 = @as(i128, nowNs()) - @as(i128, base);
+    return @intCast(@max(@as(i128, 0), elapsed));
 }
 
 pub fn getMsCount() u32 {
