@@ -74,14 +74,22 @@ pub const Input = struct {
             allocator.destroy(self);
             return error.CaptureBufferAllocFailed;
         };
+        root.trackLiveHandle(.input, @intFromPtr(self));
         return self;
     }
 
     pub fn deinit(self: *Input) void {
-        if (self.is_initialized) {
-            _ = ma.ma_device_stop(&self.device);
-            ma.ma_device_uninit(&self.device);
+        // Claim by address first, touching no field, as Sample.deinit
+        // does: a repeat release names freed memory.
+        if (!root.claimHandleRelease(.input, @intFromPtr(self))) {
+            log("Input.deinit: this handle has already been released; the release is ignored\n", .{});
+            return;
         }
+        self.mutex.lockUncancelable(io);
+        self.is_initialized = false;
+        self.mutex.unlock(io);
+        _ = ma.ma_device_stop(&self.device);
+        ma.ma_device_uninit(&self.device);
         self.buffer.deinit(self.allocator);
         self.snapshot.deinit(self.allocator);
         self.allocator.destroy(self);

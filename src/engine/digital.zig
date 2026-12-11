@@ -1656,12 +1656,21 @@ pub const Sample = struct {
         try driver.samples.append(driver.allocator, self);
         self.list_index = driver.samples.items.len - 1;
         driver.registry_mutex.unlock(io);
+        root.trackLiveHandle(.sample, @intFromPtr(self));
         log("Sample.init: s={*}\n", .{self});
         return self;
     }
 
     pub fn deinit(self: *Sample) void {
         log("Sample.deinit: s={*}\n", .{self});
+        // Claim by address first, touching no field: a repeat release names
+        // freed memory, and dereferencing it (`driver`, `attached_filter`)
+        // would touch that memory again. See `claimHandleRelease` in
+        // root.zig.
+        if (!root.claimHandleRelease(.sample, @intFromPtr(self))) {
+            log("Sample.deinit: this handle has already been released; the release is ignored\n", .{});
+            return;
+        }
         if (!self.driver_is_dead) {
             self.driver.registry_mutex.lockUncancelable(io);
             const index = self.list_index;
@@ -2856,6 +2865,7 @@ pub const Sample3D = struct {
         try driver.samples_3d.append(driver.allocator, self);
         self.list_index = driver.samples_3d.items.len - 1;
         driver.registry_mutex.unlock(io);
+        root.trackLiveHandle(.sample_3d, @intFromPtr(self));
         return self;
     }
 
@@ -2898,6 +2908,11 @@ pub const Sample3D = struct {
     }
 
     pub fn deinit(self: *Sample3D) void {
+        // Claim by address first, touching no field, as Sample.deinit does.
+        if (!root.claimHandleRelease(.sample_3d, @intFromPtr(self))) {
+            log("Sample3D.deinit: this handle has already been released; the release is ignored\n", .{});
+            return;
+        }
         if (!self.driver_is_dead) {
             self.driver.registry_mutex.lockUncancelable(io);
             if (self.auto_update) {
@@ -2911,6 +2926,9 @@ pub const Sample3D = struct {
                 }
             }.fixup);
             self.driver.registry_mutex.unlock(io);
+        }
+        if (self.auto_update and self.driver.auto_update_count > 0) {
+            self.driver.auto_update_count -= 1;
         }
         self.cleanupPlaybackState();
         self.driver.allocator.destroy(self);

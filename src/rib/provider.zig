@@ -6,6 +6,7 @@ const std = @import("std");
 // Leaf imports, not the root hub: this file needs only the binding modules,
 // the logger/fs/dynlib leaves, and root imports it back, so the edge stays
 // one-way (the limits.zig/speaker.zig pattern in root.zig).
+const root = @import("../root.zig");
 const ma = @import("ma_c");
 const tsf = @import("tsf_c");
 const log = @import("../utils/logger.zig").log;
@@ -159,6 +160,7 @@ pub const Provider = struct {
             .allocator = allocator,
             .interfaces = .empty,
         };
+        root.trackLiveHandle(.provider, @intFromPtr(self));
         return self;
     }
 
@@ -248,6 +250,12 @@ pub const Provider = struct {
     }
 
     pub fn deinit(self: *Provider) void {
+        // Claim by address first, touching no field, as Sample.deinit
+        // does: a repeat release names freed memory.
+        if (!root.claimHandleRelease(.provider, @intFromPtr(self))) {
+            log("Provider.deinit: this handle has already been released; the release is ignored\n", .{});
+            return;
+        }
         // Leave the open-image registry first so a later open of the same
         // bytes is never answered with this provider. AIL_close_ASI_provider
         // has already dropped the last reference; this covers every other
@@ -442,10 +450,14 @@ pub const Provider = struct {
 
     /// Drop one open of an in-memory image; true when it was the last (the
     /// caller then unloads the module and deletes its temp image). A provider
-    /// with no image (file-loaded or never published) returns true at once.
+    /// with no image (file-loaded or never published) returns true at once,
+    /// and so does a repeat release after the last reference dropped
+    /// (`image_key` already cleared): there is no reference left to drop,
+    /// and claiming another last reference would unload and free again.
     pub fn releaseImage(self: *Provider) bool {
         g_image_mutex.lockUncancelable(io);
         defer g_image_mutex.unlock(io);
+        if (self.image_refs == 0) return true;
         if (self.image_key == null) return true;
         if (self.image_refs > 1) {
             self.image_refs -= 1;

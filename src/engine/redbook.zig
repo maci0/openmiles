@@ -45,10 +45,17 @@ pub const Redbook = struct {
     pub fn init(allocator: std.mem.Allocator) !*Redbook {
         const self = try allocator.create(Redbook);
         self.* = .{ .allocator = allocator };
+        root.trackLiveHandle(.redbook, @intFromPtr(self));
         return self;
     }
 
     pub fn deinit(self: *Redbook) void {
+        // Claim by address first, touching no field, as Sample.deinit
+        // does: a repeat release names freed memory.
+        if (!root.claimHandleRelease(.redbook, @intFromPtr(self))) {
+            root.log("Redbook.deinit: this handle has already been released; the release is ignored\n", .{});
+            return;
+        }
         self.allocator.destroy(self);
     }
 

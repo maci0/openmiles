@@ -55,10 +55,18 @@ pub const Timer = struct {
             return error.TooManyTimers;
         }
         try root.global_timers.append(root.global_allocator, self);
+        root.trackLiveHandle(.timer, @intFromPtr(self));
         return self;
     }
 
     pub fn deinit(self: *Timer) void {
+        // Claim by address first, touching no field: a repeat release names
+        // freed memory, and dereferencing it to lock `state_mutex` would
+        // touch that memory again. See `claimHandleRelease` in root.zig.
+        if (!root.claimHandleRelease(.timer, @intFromPtr(self))) {
+            root.log("Timer.deinit: this handle has already been released; the release is ignored\n", .{});
+            return;
+        }
         // Hold state_mutex across the whole teardown. Releasing it between
         // stop and join (as stop() does) would let a concurrent
         // AIL_start_timer spawn a run loop onto a struct about to be destroyed

@@ -100,6 +100,7 @@ const MemStream = struct {
             return null;
         };
         m.* = .{ .buf = self_buf, .len = length, .owns = owns, .writable = writable };
+        openmiles.trackLiveHandle(.mem_stream, @intFromPtr(m));
         // Every stream AIL_mem_printf can get comes from here, so the C
         // writer is set before any call with a live stream.
         @atomicStore(?*const MemWriteFn, &openmiles_mem_write_fn, &memWriteC, .release);
@@ -329,6 +330,14 @@ pub fn AIL_apply_sound_preset(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque)
 }
 pub fn AIL_close_event(event: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     const e: *EventConstruct = @ptrCast(@alignCast(event orelse return null));
+    // Claim by address first, touching no field: a repeat close names
+    // freed memory. See `claimHandleRelease` in root.zig. (The engine-side
+    // `EventConstruct` stays a leaf with no root import; the claim lives
+    // at this API boundary, where every close enters.)
+    if (!openmiles.claimHandleRelease(.event_construct, @intFromPtr(e))) {
+        log("AIL_close_event: this handle has already been released; the close is ignored\n", .{});
+        return null;
+    }
     return @ptrCast(e.close());
 }
 pub fn AIL_close_soundbank(bank: ?*anyopaque) callconv(.winapi) void {
@@ -337,7 +346,9 @@ pub fn AIL_close_soundbank(bank: ?*anyopaque) callconv(.winapi) void {
 }
 const EventConstruct = openmiles.event.EventConstruct;
 pub fn AIL_create_event() callconv(.winapi) ?*anyopaque {
-    return @ptrCast(EventConstruct.create(openmiles.global_allocator));
+    const e = EventConstruct.create(openmiles.global_allocator) orelse return null;
+    openmiles.trackLiveHandle(.event_construct, @intFromPtr(e));
+    return @ptrCast(e);
 }
 pub fn AIL_debug(a0: ?*anyopaque) callconv(.c) void {
     _ = a0;
@@ -498,6 +509,14 @@ pub fn AIL_indent(a0: i32) callconv(.c) void {
 // independently of `buf`.
 pub fn AIL_mem_close(mem: ?*anyopaque, data_out: ?*?*anyopaque, size_out: ?*u32) callconv(.winapi) i32 {
     const m: *MemStream = @ptrCast(@alignCast(mem orelse return 1));
+    // Claim by address first, touching no field: a repeat close names
+    // freed memory. See `claimHandleRelease` in root.zig.
+    if (!openmiles.claimHandleRelease(.mem_stream, @intFromPtr(m))) {
+        log("AIL_mem_close: this handle has already been released; the close is ignored\n", .{});
+        if (data_out) |d| d.* = null;
+        if (size_out) |s| s.* = 0;
+        return 1;
+    }
     var ret: i32 = 1;
     if (size_out) |s| s.* = @intCast(@min(m.len, @as(usize, std.math.maxInt(u32)))); // SDK: *size = m->totalsize; m.len is never clamped, so saturate as AIL_mem_size does
     if (data_out) |d| {

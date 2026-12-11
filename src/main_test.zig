@@ -2607,6 +2607,65 @@ test "closing a driver twice closes it once" {
     try testing.expect(openmiles.lastMidiDriver() == null);
 }
 
+// A release handle names freed memory on the second call. The first
+// release frees it; the repeat must end in the state one release left
+// instead of freeing the address again (the test allocator is the leak
+// checker, so a second free fails here).
+test "releasing a sample handle twice releases it once" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const s = try openmiles.Sample.init(driver);
+    const s3d = try openmiles.Sample3D.init(driver);
+    dg.AIL_release_sample_handle(s);
+    try testing.expectEqual(@as(usize, 0), driver.samples.items.len);
+    dg.AIL_release_sample_handle(s);
+    try testing.expectEqual(@as(usize, 0), driver.samples.items.len);
+    api_3d.AIL_release_3D_sample_handle(@ptrCast(s3d));
+    try testing.expectEqual(@as(usize, 0), driver.samples_3d.items.len);
+    api_3d.AIL_release_3D_sample_handle(@ptrCast(s3d));
+    try testing.expectEqual(@as(usize, 0), driver.samples_3d.items.len);
+}
+
+test "closing a filter, timer, input, or redbook handle twice closes it once" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const provider = try openmiles.Provider.init(allocator);
+    defer provider.deinit();
+    const filter = try openmiles.Filter.init(provider, driver);
+    api_filter.AIL_close_filter(@ptrCast(filter));
+    try testing.expectEqual(@as(usize, 0), driver.filters.items.len);
+    api_filter.AIL_close_filter(@ptrCast(filter));
+    try testing.expectEqual(@as(usize, 0), driver.filters.items.len);
+    const timer = try openmiles.Timer.init(allocator, dummyTimerCb);
+    api_timer.AIL_release_timer_handle(timer);
+    api_timer.AIL_release_timer_handle(timer);
+    const input = try openmiles.Input.init(allocator);
+    const inp_api = @import("api/input.zig");
+    inp_api.AIL_close_input(input);
+    inp_api.AIL_close_input(input);
+    const rb = try openmiles.Redbook.init(allocator);
+    api_redbook.AIL_redbook_close(rb);
+    api_redbook.AIL_redbook_close(rb);
+}
+
+test "closing a memory stream twice closes it once" {
+    const mem = api_v8.AIL_mem_create() orelse return error.NoMem;
+    const payload = "abc";
+    _ = api_v8.AIL_mem_write(mem, @ptrCast(@constCast(payload.ptr)), 3);
+    var buf: ?*anyopaque = null;
+    var size: u32 = 0;
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_mem_close(mem, &buf, &size));
+    try testing.expectEqual(@as(u32, 3), size);
+    var buf2: ?*anyopaque = null;
+    var size2: u32 = 0;
+    try testing.expectEqual(@as(i32, 1), api_v8.AIL_mem_close(mem, &buf2, &size2));
+    try testing.expectEqual(@as(?*anyopaque, null), buf2);
+    try testing.expectEqual(@as(u32, 0), size2);
+    if (buf) |b| std.c.free(b);
+}
+
 test "setRedistDirectory with the same path does not rescan it" {
     // AIL_set_redist_directory is called more than once per session by several
     // games; an identical path must not push a second copy of every .asi into

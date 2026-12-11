@@ -115,11 +115,14 @@ fn registryAcquireBySource(source_path: []const u8) ?*Bank {
 /// registryAcquireBySource: a concurrent open either takes its reference first
 /// and keeps the bank alive, or misses it and loads its own. Split, an open
 /// could reference a bank then torn down under it, and two concurrent closes
-/// could lose a decrement.
+/// could lose a decrement. A repeat close that arrives after the last
+/// reference dropped (refs already 0, the entry already unregistered)
+/// returns false: there is no reference left to drop, and freeing again
+/// would be a double free.
 fn registryRelease(bank: *Bank) bool {
     g_registry_mutex.lockUncancelable(io);
     defer g_registry_mutex.unlock(io);
-    std.debug.assert(bank.refs > 0);
+    if (bank.refs == 0) return false;
     bank.refs -= 1;
     if (bank.refs > 0) return false;
     for (g_registry.items, 0..) |b, i| {

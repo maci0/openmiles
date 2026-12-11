@@ -56,9 +56,16 @@ const ASI_Stream_Impl = struct {
             log("ASI_Stream_Impl.open: ma_decoder_init_file('{s}') failed with {d} ({s})\n", .{ filename, result, root.maResultDescription(result) });
             return error.DecoderInitFailed;
         }
+        root.trackLiveHandle(.asi_stream, @intFromPtr(self));
         return self;
     }
     pub fn close(self: *ASI_Stream_Impl) void {
+        // Claim by address first, touching no field, as Sample.deinit
+        // does: a repeat release names freed memory.
+        if (!root.claimHandleRelease(.asi_stream, @intFromPtr(self))) {
+            log("ASI_Stream_Impl.close: this handle has already been released; the close is ignored\n", .{});
+            return;
+        }
         _ = ma.ma_decoder_uninit(&self.decoder);
         root.global_allocator.destroy(self);
     }

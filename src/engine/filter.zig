@@ -57,6 +57,7 @@ pub const Filter = struct {
         errdefer driver.registry_mutex.unlock(root.io);
         try driver.filters.append(driver.allocator, self);
         driver.registry_mutex.unlock(root.io);
+        root.trackLiveHandle(.filter, @intFromPtr(self));
         return self;
     }
 
@@ -94,8 +95,14 @@ pub const Filter = struct {
     }
 
     pub fn deinit(self: *Filter) void {
-        // Unregister so DigitalDriver.deinit doesn't free us again. Skip if
-        // driver_is_dead (the driver is iterating its list and frees us).
+        // Unregister so DigitalDriver.deinit doesn't free us again. Skip
+        // if driver_is_dead (the driver is iterating its list and frees
+        // us). Claim by address first, touching no field, as Sample.deinit
+        // does: a repeat release names freed memory.
+        if (!root.claimHandleRelease(.filter, @intFromPtr(self))) {
+            log("Filter.deinit: this handle has already been released; the release is ignored\n", .{});
+            return;
+        }
         if (!self.driver_is_dead) {
             self.driver.registry_mutex.lockUncancelable(root.io);
             defer self.driver.registry_mutex.unlock(root.io);
