@@ -1070,6 +1070,14 @@ pub const Sequence = struct {
         self.resyncBeatClockAt(self.timeMs());
     }
 
+    /// resyncBeatClock at a clock the caller already holds in a local (the
+    /// onRead render loop). The local must be re-stored before this runs for
+    /// other threads to see it, exactly as timeMs()/setTimeMs() would: this
+    /// helper reads nothing from the atomic, it only takes the value.
+    fn resyncBeatClockLocal(self: *Sequence, at_ms: f64) void {
+        self.resyncBeatClockAt(at_ms);
+    }
+
     /// Clamp a raw user/file BPM ratio to a range every consumer can divide
     /// by: games request extreme values. onRead guards the same lower bound
     /// inline on its render path.
@@ -1240,10 +1248,18 @@ pub const Sequence = struct {
         // Refreshed wherever tempo_ratio can change (advanceTempoFade,
         // applyTempoEvent); msPerFrame is fixed for this callback.
         var msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
+        // Local copy of the playback clock for this callback: every
+        // timeMs() below was this thread's own advancing value, written
+        // back just before a helper reads the atomic (tempo events,
+        // beat resyncs) and once at the end, through the same acquire/
+        // release stores. Pure readers (fireBeatCallbacks thresholds,
+        // the tail branch, the EOF timestamp) use the local directly,
+        // so no acquire load runs per note or per beat.
+        var clock_ms: f64 = self.timeMs();
         while (framesProcessed < frameCount) {
             const framesRemaining = frameCount - framesProcessed;
             if (self.current_msg) |msg| {
-                const timeToNextEvent = @as(f64, @floatFromInt(msg.*.time)) - self.timeMs();
+                const timeToNextEvent = @as(f64, @floatFromInt(msg.*.time)) - clock_ms;
                 if (timeToNextEvent <= 0) {
                     var xmidi_jumped = false;
                     const phys_ch = self.mapChannel(msg.*.channel);
@@ -1279,7 +1295,7 @@ pub const Sequence = struct {
                                 // value=N means play the loop body N times total.
                                 if (self.xmidi_loop_depth < max_xmidi_loop_depth) {
                                     const loop_start = msg.*.next;
-                                    const loop_time = if (loop_start) |lm| @as(f64, @floatFromInt(lm.*.time)) else self.timeMs();
+                                    const loop_time = if (loop_start) |lm| @as(f64, @floatFromInt(lm.*.time)) else clock_ms;
                                     self.xmidi_loop_stack[self.xmidi_loop_depth] = .{
                                         .start_msg = loop_start,
                                         .start_time_ms = loop_time,
@@ -1299,7 +1315,8 @@ pub const Sequence = struct {
                                         self.allNotesOff();
                                         self.current_msg = top.start_msg;
                                         self.setTimeMs(top.start_time_ms);
-                                        self.resyncBeatClock();
+                                        clock_ms = top.start_time_ms;
+                                        self.resyncBeatClockLocal(clock_ms);
                                         xmidi_jumped = true;
                                     } else {
                                         // count == 1: last pass, pop loop stack
@@ -1343,6 +1360,7 @@ pub const Sequence = struct {
                             _ = tsf.tsf_channel_set_pitchwheel(soundfont, phys_ch, openmiles_tml_get_pitch_bend(msg));
                         },
                         tsf.TML_SET_TEMPO => {
+                            self.setTimeMs(clock_ms);
                             self.applyTempoEvent(msg);
                             // Only a tempo event rewrites tempo_ratio between
                             // renders (advanceTempoFade runs after a render; no
@@ -1366,12 +1384,13 @@ pub const Sequence = struct {
                 const realMs = render_f * msPerFrame;
                 const fade_changed = self.advanceTempoFade(realMs);
                 framesProcessed += framesToRender;
-                self.setTimeMs(self.timeMs() + render_f * msPerFrameEffective);
+                clock_ms += render_f * msPerFrameEffective;
+                self.setTimeMs(clock_ms);
                 // tempo_ratio only moves inside advanceTempoFade (and the
                 // tempo-event arm above, which refreshes inline); with no
                 // fade active the product is unchanged, so skip the refresh.
                 if (fade_changed) msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
-                self.fireBeatCallbacks();
+                self.fireBeatCallbacksAt(clock_ms);
             } else {
                 const remaining_f: f64 = @floatFromInt(framesRemaining);
                 tsf.tsf_render_float(soundfont, buffer + (@as(usize, @intCast(framesProcessed)) * 2), @intCast(@as(usize, @intCast(framesRemaining))), 0);
@@ -1380,13 +1399,15 @@ pub const Sequence = struct {
                 // fade, not the clamped product above.
                 const fade_changed_post = self.advanceTempoFade(realMsPost);
                 framesProcessed += framesRemaining;
-                self.setTimeMs(self.timeMs() + remaining_f * msPerFrame * self.tempo_ratio);
+                clock_ms += remaining_f * msPerFrame * self.tempo_ratio;
+                self.setTimeMs(clock_ms);
                 if (fade_changed_post) msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
-                self.fireBeatCallbacks();
+                self.fireBeatCallbacksAt(clock_ms);
                 if (self.loops_remaining <= 0 or self.loops_remaining > 1) {
                     // Loop restart (infinite when <=0, decrement when >1)
                     if (self.loops_remaining > 1) self.loops_remaining -= 1;
                     self.rewindToStart();
+                    clock_ms = 0;
                     msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
                 } else {
                     self.is_playing.store(false, .release);
@@ -1444,15 +1465,25 @@ pub const Sequence = struct {
     /// AIL_sequence_position reports these counters, which an early return
     /// froze at 1,1 for the whole sequence.
     fn fireBeatCallbacks(self: *Sequence) void {
+        self.fireBeatCallbacksAt(self.timeMs());
+    }
+
+    /// fireBeatCallbacks at a clock the caller already holds in a local (the
+    /// onRead render loop, which keeps its clock in `clock_ms` and stores
+    /// it before this runs). `at_ms` is threaded through the beat loop and
+    /// the over-budget resync instead of re-loading the atomic per beat;
+    /// the callback-visible state (beat/measure atomics, next_beat_ms) is
+    /// written exactly as before.
+    fn fireBeatCallbacksAt(self: *Sequence, at_ms: f64) void {
         if (self.ms_per_beat <= 0) return;
         // Registrations are rare and beats are the common case: skip the
         // atomic load and the beat/measure loads entirely when no beat is
         // due. A callback registered after this check is still picked up
         // on the next render chunk once its beat falls due.
-        if (self.timeMs() < self.next_beat_ms) return;
+        if (at_ms < self.next_beat_ms) return;
         const cb_ptr = self.beat_callback.load(.acquire);
         var budget: u32 = max_beat_callbacks_per_call;
-        while (self.timeMs() >= self.next_beat_ms and budget > 0) : (budget -= 1) {
+        while (at_ms >= self.next_beat_ms and budget > 0) : (budget -= 1) {
             const beat = self.current_beat_in_measure.load(.acquire);
             const measure = self.current_measure.load(.acquire);
             if (cb_ptr != 0) {
@@ -1473,8 +1504,8 @@ pub const Sequence = struct {
         // shortened the beat) leaves next_beat_ms behind time_ms, so every later
         // call would re-fire the capped run with a wrong beat forever. Resync to
         // the derived position.
-        if (budget == 0 and self.timeMs() >= self.next_beat_ms) {
-            self.resyncBeatClock();
+        if (budget == 0 and at_ms >= self.next_beat_ms) {
+            self.resyncBeatClockAt(at_ms);
         }
     }
 

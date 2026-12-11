@@ -53,6 +53,14 @@ OpenMiles records notable changes using
 - The linear `MThd` scan resumes each case (`M`/`m`) past its own hits, so
   an image dense in one case no longer rescans its tail once per candidate
   (`src/engine/audio_detect.zig`). No exported behaviour change.
+- Per-block audio loops skip redundant rescans and reloads
+  (`src/engine/digital.zig`, `src/engine/midi.zig`): the limiter resumes
+  its per-sample loop at the first loud sample instead of rescanning
+  the proven-quiet prefix, the mix clipping pass likewise resumes at
+  the first out-of-range sample, the MIDI render loop carries its
+  playback clock in a local instead of re-loading the atomic per note
+  and per beat, and the 3D auto-tick clamps each axis instead of
+  classifying it. Output is byte-identical; no exported behaviour change.
 
 ### Fixed
 

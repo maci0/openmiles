@@ -444,35 +444,36 @@ pub const LimiterNode = extern struct {
         const n = @min(pInCount.*, pOutCount.*);
         const in = ppIn[0];
         const out = ppOut[0];
-        // Scan once for the block peak: |x| <= knee passes through softClip
-        // verbatim (-0.0 included), so an all-quiet block - the common case
-        // for a bus limiter - is one @memcpy instead of two softClip calls
-        // per frame. @max absorbs a NaN operand, so flag NaN explicitly:
-        // any NaN routes per-sample, preserving softClip's NaN passthrough.
+        // Scan for the first sample that routes to the per-sample loop:
+        // |x| <= knee passes through softClip verbatim (-0.0 included) and
+        // a NaN (ax != ax) must reach softClip for its passthrough, so the
+        // scan stops at the first sample with |x| > knee or NaN. Every
+        // sample before it is quiet, so its frames bulk-copy verbatim (the
+        // all-quiet block is one @memcpy) and the per-sample loop resumes
+        // at that sample's frame instead of rescanning the prefix.
         // An in-place block (in == out) needs no copy at all.
-        var peak: f32 = 0.0;
-        var has_nan = false;
         const total: usize = @as(usize, n) * 2;
         var idx: usize = 0;
-        // Stop at the first sample that alone routes to the per-sample loop:
-        // once > knee or NaN, the peak scan cannot return to the memcpy path.
         while (idx < total) : (idx += 1) {
             const ax = @abs(in[idx]);
-            peak = @max(peak, ax);
-            if (ax != ax) {
-                has_nan = true;
-                break;
-            }
-            if (peak > knee) break;
+            if (ax > knee or ax != ax) break;
         }
-        if (!has_nan and !(peak > knee)) {
-            if (@intFromPtr(in) != @intFromPtr(out)) {
+        const in_place = @intFromPtr(in) == @intFromPtr(out);
+        if (idx == total) {
+            if (!in_place) {
                 @memcpy(out[0..total], in[0..total]);
             }
         } else {
+            // The frame holding the loud/NaN sample goes through softClip
+            // too (a quiet first channel there still passes verbatim);
+            // only whole frames before it are bulk-copied.
+            const f0 = idx / 2;
+            if (f0 > 0 and !in_place) {
+                @memcpy(out[0 .. f0 * 2], in[0 .. f0 * 2]);
+            }
             // Per frame, both channels per iteration: half the loop compares
             // of a per-sample loop, same samples, order and values.
-            var f: usize = 0;
+            var f: usize = f0;
             const nf: usize = n;
             while (f < nf) : (f += 1) {
                 out[f * 2] = softClip(in[f * 2]);
@@ -1052,16 +1053,17 @@ pub const DigitalDriver = struct {
             // its stores leaves the block byte-identical. The scan breaks at
             // the first sample that needs clipping (out of range or NaN,
             // which fails `>= -1.0 and <= 1.0` exactly as in clipToFullScale),
-            // then the full clip pass runs unchanged.
-            var needs_clip = false;
-            for (vals) |v| {
+            // then clipping resumes from that sample instead of rescanning
+            // the in-range prefix the scan just proved needs no store.
+            var first_clip: usize = vals.len;
+            for (vals, 0..) |v, vi| {
                 if (!(v >= -1.0 and v <= 1.0)) {
-                    needs_clip = true;
+                    first_clip = vi;
                     break;
                 }
             }
-            if (needs_clip) {
-                for (vals) |*v| v.* = clipToFullScale(v.*);
+            if (first_clip < vals.len) {
+                for (vals[first_clip..]) |*v| v.* = clipToFullScale(v.*);
             }
         }
         // Atomic: written on the app thread by AIL_register_mix_callback.
@@ -3431,10 +3433,18 @@ pub const Sample3D = struct {
 
     fn advancePositionUnchecked(self: *Sample3D, dt_ms: f32) void {
         // Saturate: velocity * dt can overflow, and an infinite position
-        // poisons every later step.
-        self.pos_x = finiteSaturated(self.pos_x + self.velocity_x * dt_ms);
-        self.pos_y = finiteSaturated(self.pos_y + self.velocity_y * dt_ms);
-        self.pos_z = finiteSaturated(self.pos_z + self.velocity_z * dt_ms);
+        // poisons every later step. pos and velocity are finite by
+        // construction (finiteOrZero setters, saturated stores) and dt_ms
+        // is finite (guarded in advancePosition, by serve otherwise), so
+        // each sum is finite or +-Inf only: clamping to +-floatMax gives
+        // finiteSaturated's result for those inputs with one compare per
+        // axis instead of its NaN/Inf classification. (A NaN sum would
+        // clamp to NaN, where finiteSaturated returns 0; no caller here
+        // can produce one.)
+        const fmax = std.math.floatMax(f32);
+        self.pos_x = @min(@max(self.pos_x + self.velocity_x * dt_ms, -fmax), fmax);
+        self.pos_y = @min(@max(self.pos_y + self.velocity_y * dt_ms, -fmax), fmax);
+        self.pos_z = @min(@max(self.pos_z + self.velocity_z * dt_ms, -fmax), fmax);
         if (self.is_initialized) {
             ma.ma_sound_set_position(&self.sound, self.pos_x, self.pos_y, -self.pos_z);
         }
