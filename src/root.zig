@@ -1770,6 +1770,28 @@ pub fn setPreference(number: u32, value: i32) i32 {
     return 0;
 }
 
+/// Atomically add `delta` to a preference slot and return the new value.
+/// A caller doing get-then-set(+delta) loses increments under concurrency:
+/// two threads read the same value and both store +delta, so one increment
+/// vanishes (measured: 16599 of 20000 in the concurrent test before this
+/// helper). Preference slots size real allocations (DIG_MIXER_CHANNELS
+/// sizes the mixer pool), so a lost update is a stale pool size, not just
+/// a wrong counter. Saturating at i32 bounds rather than wrapping.
+pub fn addPreference(number: u32, delta: i32) i32 {
+    if (number >= preferences.len) {
+        log("addPreference: {d} is past the {d}-slot table; {d} was not added\n", .{ number, preferences.len, delta });
+        return 0;
+    }
+    while (true) {
+        const cur = @atomicLoad(i32, &preferences[number], .acquire);
+        const next: i32 = std.math.add(i32, cur, delta) catch blk: {
+            const bound: i32 = if (delta > 0) std.math.maxInt(i32) else std.math.minInt(i32);
+            break :blk bound;
+        };
+        if (@cmpxchgWeak(i32, &preferences[number], cur, next, .acq_rel, .acquire) == null) return next;
+    }
+}
+
 // --- Volume/pan conversion ---
 
 // Defined in utils/mss_math.zig (a std/build_options leaf) so engine files

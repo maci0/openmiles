@@ -1844,10 +1844,22 @@ pub const Sample = struct {
     fn boundedMemSeek(pDecoder: [*c]ma.ma_decoder, byteOffset: ma.ma_int64, origin: ma.ma_seek_origin) callconv(.c) ma.ma_result {
         const user_data = pDecoder.*.pUserData orelse return ma.MA_INVALID_ARGS;
         const ctx: *BoundedMemCtx = @ptrCast(@alignCast(user_data));
+        // Saturating adds: a decoder-supplied offset near i64 bounds must
+        // clamp-and-reject below, not overflow (a panic in safe builds, a
+        // wrapped in-range position in ReleaseFast). cursor/size fit i64 on
+        // every load path (files cap at 256 MiB, the sentinel at 16 MiB).
+        const satAdd = struct {
+            fn f(a: i64, b: i64) i64 {
+                const r = @addWithOverflow(a, b);
+                if (r.@"1" == 0) return r.@"0";
+                const bound: i64 = if (b > 0) std.math.maxInt(i64) else std.math.minInt(i64);
+                return bound;
+            }
+        }.f;
         const new_pos: i64 = switch (origin) {
             ma.ma_seek_origin_start => byteOffset,
-            ma.ma_seek_origin_current => @as(i64, @intCast(ctx.cursor)) + byteOffset,
-            ma.ma_seek_origin_end => @as(i64, @intCast(ctx.size)) + byteOffset,
+            ma.ma_seek_origin_current => satAdd(@as(i64, @intCast(ctx.cursor)), byteOffset),
+            ma.ma_seek_origin_end => satAdd(@as(i64, @intCast(ctx.size)), byteOffset),
             else => return ma.MA_INVALID_ARGS,
         };
         if (new_pos < 0 or new_pos > @as(i64, @intCast(ctx.size))) return ma.MA_INVALID_ARGS;

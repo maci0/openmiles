@@ -1125,3 +1125,28 @@ test "fuzz: a cap evicted from a shuffled list keeps the newest instances" {
         try testing.expect(std.mem.eql(u8, std.mem.span(info.UsedSound.?), "s4"));
     }
 }
+
+test "boundedMemSeek clamps extreme decoder offsets instead of overflowing" {
+    // A decoder (miniaudio probing a hostile file) can seek by any i64.
+    // cursor+offset near i64 bounds must reject, not wrap into range or
+    // panic on overflow in a safe build.
+    const ma = openmiles.ma;
+    var ctx = openmiles.Sample.BoundedMemCtx{ .base = "", .size = 1024, .cursor = 512 };
+    var decoder: ma.ma_decoder = undefined;
+    decoder.pUserData = @ptrCast(&ctx);
+    const origins = [_]ma.ma_seek_origin{ @as(ma.ma_seek_origin, 0), @as(ma.ma_seek_origin, 1), @as(ma.ma_seek_origin, 2) };
+    const offsets = [_]i64{ std.math.maxInt(i64), std.math.minInt(i64), -1, 0, 1, 512, 513, -512, -513 };
+    for (origins) |origin| {
+        for (offsets) |off| {
+            ctx.cursor = 512;
+            _ = openmiles.Sample.boundedMemSeek(&decoder, off, origin);
+            try testing.expect(ctx.cursor <= ctx.size);
+        }
+    }
+    ctx.cursor = 512;
+    // The old plain add overflowed (panic) at maxInt from current/end.
+    try testing.expectEqual(ma.MA_INVALID_ARGS, openmiles.Sample.boundedMemSeek(&decoder, std.math.maxInt(i64), @as(ma.ma_seek_origin, 1)));
+    try testing.expectEqual(ma.MA_INVALID_ARGS, openmiles.Sample.boundedMemSeek(&decoder, std.math.maxInt(i64), @as(ma.ma_seek_origin, 2)));
+    try testing.expectEqual(ma.MA_SUCCESS, openmiles.Sample.boundedMemSeek(&decoder, 100, @as(ma.ma_seek_origin, 1)));
+    try testing.expectEqual(@as(usize, 612), ctx.cursor);
+}

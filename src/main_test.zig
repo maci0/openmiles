@@ -7053,13 +7053,18 @@ test "concurrent group walks and 2D handle churn do not tear the registry" {
 }
 
 test "preferences survive concurrent read-modify-write setters" {
-    // The guarantee setPreference makes is one atomic store: concurrent
-    // setters never tear a value and never crash, and every read returns a
-    // value some setter wrote. Exact RMW counting is not offered (the swap
-    // is atomic, a get-then-set pair is not, and the replaced-value return
-    // cannot CAS because a failed swap still writes), so this pins the
-    // atomicity instead of a count no interleaving can promise. 400 is
-    // past every named Pref slot, so no other test reads it.
+    // Two guarantees pinned here. setPreference makes one atomic store:
+    // concurrent setters never tear a value and never crash, and every
+    // read returns a value some setter wrote. Exact RMW counting is not
+    // offered for it (the swap is atomic, a get-then-set pair is not, and
+    // the replaced-value return cannot CAS because a failed swap still
+    // writes), so the setPreference phase pins atomicity instead of a
+    // count no interleaving can promise. Each setter then increments
+    // through addPreference's CAS loop and the exact total is counted:
+    // the naive get-then-set(+1) loses updates (measured 16599 of 20000:
+    // two threads read the same value and both store +1), so the old
+    // counting form failed intermittently on a correct atomic store.
+    // 400 is past every named Pref slot, so no other test reads it.
     const slot: u32 = 400;
     defer _ = openmiles.setPreference(slot, openmiles.getPreference(slot));
     _ = openmiles.setPreference(slot, 0);
@@ -7090,6 +7095,24 @@ test "preferences survive concurrent read-modify-write setters" {
     try testing.expect(!torn.load(.acquire));
     const final = openmiles.getPreference(slot);
     try testing.expect(final >= base and @rem(final - base, 100000) < per);
+    // addPreference phase: reset between phases so the CAS total is exact.
+    _ = openmiles.setPreference(slot, 0);
+    for (&threads) |*t| {
+        t.* = try std.Thread.spawn(.{}, struct {
+            fn run(s: u32) void {
+                for (0..per) |_| {
+                    _ = openmiles.addPreference(s, 1);
+                }
+            }
+        }.run, .{slot});
+    }
+    for (threads) |t| t.join();
+    try testing.expectEqual(@as(i32, nthreads * per), openmiles.getPreference(slot));
+    // Saturation at the i32 bound, not wrap to negative.
+    _ = openmiles.setPreference(slot, std.math.maxInt(i32));
+    try testing.expectEqual(std.math.maxInt(i32), openmiles.addPreference(slot, 1));
+    _ = openmiles.setPreference(slot, std.math.minInt(i32));
+    try testing.expectEqual(std.math.minInt(i32), openmiles.addPreference(slot, -1));
 }
 
 test "AIL_init_sample resets level/reverb/filter/occlusion state to defaults (SDK)" {
