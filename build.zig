@@ -418,7 +418,14 @@ pub fn build(b: *std.Build) void {
             std.process.exit(1);
         }
     }
-    const target = b.standardTargetOptions(.{});
+    // Baseline CPU by default: `determined_by_arch_os` resolves a native
+    // target to the build host's CPU model, so two hosts produce different
+    // native artifacts from one source (verified: a plain ReleaseFast .so
+    // differs from its -Dcpu=baseline build, while the x86-windows cross
+    // build already defaults to baseline). An explicit -Dcpu still wins:
+    // standardTargetOptionsQueryOnly ignores default_target when any of
+    // -Dtarget/-Dcpu/-Dofmt/-Ddynamic-linker is present.
+    const target = b.standardTargetOptions(.{ .default_target = .{ .cpu_model = .baseline } });
     const optimize = b.standardOptimizeOption(.{});
     // Pin locale/timezone/hash seed for this process and children on the raw
     // `zig build` path, as the Makefile and CI export them: an ambient host
@@ -462,9 +469,15 @@ pub fn build(b: *std.Build) void {
     // shipped library keep the user-selected target.
     const host_is_glibc_linux = target.result.os.tag == .linux and target.result.abi == .gnu;
     const test_target = if (host_is_glibc_linux)
-        b.resolveTargetQuery(.{ .cpu_arch = target.result.cpu.arch, .os_tag = .linux, .abi = .musl })
-    else
-        target;
+        // The resolved target's model and features, not the arch alone:
+        // resolveTargetQuery with only an arch would re-default the model.
+        blk: {
+            var q = std.Target.Query.fromTarget(&target.result);
+            q.abi = .musl;
+            q.glibc_version = null;
+            q.dynamic_linker = null;
+            break :blk b.resolveTargetQuery(q);
+        } else target;
 
     // Shipped-level test target: same arch/OS/ABI as the test target at the
     // baseline CPU level the shipped x86-windows DLL is built at (no -Dcpu
@@ -940,6 +953,9 @@ pub fn build(b: *std.Build) void {
             .target = test_target,
             .optimize = build_optimize,
             .link_libc = true,
+            // As on the shipped library's c_impl: mock.asi is a shared
+            // object, and its C source is this module's own TU.
+            .pic = true,
             .stack_protector = stackCanariesFor(build_optimize),
             .sanitize_c = sanitize_c,
             .strip = strip_installed,

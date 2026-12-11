@@ -41,6 +41,15 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.3] - 2026-12-11
+
+### Fixed
+
+- v7 3D dead reckoning (`AIL_update_sample_3D_position` and the listener
+  twin) now saturates a finite velocity-times-dt overflow instead of
+  storing infinity, which the setter would return verbatim and which
+  would poison every later step.
+
 ## [0.11.2] - 2026-12-11
 
 ### Fixed
@@ -106,6 +115,11 @@ OpenMiles records notable changes using
 - Whole-file overwrites verify the reopened file's inode against the temp
   file the rename landed, refusing a link swapped in between; the log open
   applies the same inode check to its append target.
+- The default target now resolves to the baseline CPU instead of the build
+  host's CPU model: a plain native build no longer varies with the compiling
+  machine, while an explicit `-Dcpu` still wins. The musl test target keeps
+  the resolved CPU model and features, and `mock.asi` now compiles its C
+  source with PIC like the shipped library's object.
 
 ## [0.11.0] - 2026-12-09
 
@@ -2451,7 +2465,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.2...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.3...HEAD
+[0.11.3]: https://github.com/maci0/openmiles/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/maci0/openmiles/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/maci0/openmiles/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/maci0/openmiles/compare/v0.10.26...v0.11.0
