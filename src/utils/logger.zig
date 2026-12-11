@@ -226,12 +226,15 @@ fn openLog(path: []const u8) ?std.Io.File {
 }
 
 fn applyDebugEnvValue(value: []const u8) void {
+    // Any exported value owes the resolved-configuration echo, valid or
+    // refused: the operator asked, and on a refused value the echo is where
+    // "the build default stayed" becomes visible beside the refusal line.
+    debug_from_env = true;
     if (parseDebugFlag(value)) |enabled| {
         @atomicStore(bool, &debug_enabled, enabled, .release);
         // The config line names the source, so "off" reads as "the
         // environment asked for off", not "nothing asked for anything".
         debug_source = "OPENMILES_DEBUG";
-        debug_from_env = true;
         return;
     }
     // stderr, not log(): the operator was trying to turn the log on, so a
@@ -251,6 +254,7 @@ fn applyDebugEnvValue(value: []const u8) void {
 /// buffer, a conversion failure) without echoing it: the operator needs to
 /// know the build default stays, not the string.
 fn reportDebugIgnored(reason: []const u8) void {
+    debug_from_env = true;
     std.debug.print(
         "openmiles: ignoring OPENMILES_DEBUG ({s}); the build default stays in place\n",
         .{reason},
@@ -919,10 +923,14 @@ test "the effective configuration names the source, the version and the file" {
     const declined = writeConfigLine(&buf);
     try testing.expect(std.mem.indexOf(u8, declined, "debug log off, enabled by OPENMILES_DEBUG") != null);
 
-    // A non-candidate value leaves the build default, so init owes no echo.
+    // A refused value also leaves the build default, but the export still
+    // owes the resolved-configuration echo: the operator asked, and the echo
+    // is where "the default stayed" is visible beside the refusal line.
     debug_from_env = false;
+    debug_source = "the build default";
     applyDebugEnvValue("enabled-ish");
-    try testing.expect(!debug_from_env);
+    try testing.expect(debug_from_env);
+    try testing.expectEqualStrings("the build default", debug_source);
 }
 
 test "the configuration a run starts from owes no echo to a run that has ended" {

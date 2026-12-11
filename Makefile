@@ -51,6 +51,31 @@ EXE_SUFFIX := $(if $(filter MINGW% MSYS% CYGWIN% Windows%,$(HOST_OS)),.exe,)
 # the caller's argument into recipe text.
 export FILTER
 
+# FILTER set-but-empty is a misconfiguration, not "no filter": `make test
+# FILTER=` must not silently run the whole suite behind a narrowed-looking
+# spelling, as a raw `-Dtest-filter=` is refused in build.zig. Only an unset
+# FILTER selects the unfiltered run. Refused at parse time so every test
+# recipe agrees without repeating the check.
+ifeq ($(origin FILTER),command line)
+ifeq ($(FILTER),)
+FILTER_EMPTY := 1
+endif
+endif
+ifeq ($(origin FILTER),environment)
+ifeq ($(FILTER),)
+FILTER_EMPTY := 1
+endif
+endif
+# `export FILTER` puts the variable in every sub-make's environment, even
+# when the user never set it, so an environment-origin empty value counts as
+# set only at the top level: `make check` spawning `make test` must not trip
+# on its own export, while a user's `FILTER= make test` (top level) refuses.
+ifeq ($(MAKELEVEL),0)
+ifdef FILTER_EMPTY
+$(error FILTER is set but empty; run without FILTER= to run the whole suite, or set FILTER=<substring> to run a subset)
+endif
+endif
+
 # Ambient zig cache overrides would silently reuse objects built under
 # another zig or from another path, defeating check-toolchain and the
 # reproducibility gates; keep them out of every recipe shell.

@@ -7,6 +7,7 @@ const std = @import("std");
 const ma = @import("ma_c");
 const log = @import("../utils/logger.zig").log;
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
+const root = @import("../root.zig");
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
 /// Audio capture device wrapping a miniaudio ma_device in capture mode.

@@ -252,7 +252,18 @@ fn configuredTempDir(dir: []const u8, buf: []u8) ?[]const u8 {
 /// stderr, not log(): the log is off by default, and a misconfigured TMPDIR is
 /// what the operator needs to see. `source` names what was ignored (the
 /// environment variable on POSIX, the platform lookup on Windows).
+/// Reported once per (source, reason): tempDir reads the environment on every
+/// open, so an unguarded report repeats per open and a game opening many
+/// in-memory providers floods stderr with one misconfiguration. The first
+/// report carries the remedy; later opens fall back silently. State is
+/// process-lifetime: a changed environment is not re-read (see tempDir).
+var temp_dir_reported: ?struct { source: []const u8, reason: []const u8 } = null;
+
 fn reportTempDir(source: []const u8, reason: []const u8) void {
+    if (temp_dir_reported) |seen| {
+        if (std.mem.eql(u8, seen.source, source) and std.mem.eql(u8, seen.reason, reason)) return;
+    }
+    temp_dir_reported = .{ .source = source, .reason = reason };
     std.debug.print("openmiles: ignoring {s} ({s}); the ASI image is written to the current directory instead\n", .{ source, reason });
 }
 

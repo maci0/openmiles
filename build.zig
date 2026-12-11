@@ -455,7 +455,7 @@ pub fn build(b: *std.Build) void {
     // `zig build` path, as the Makefile and CI export them: an ambient host
     // value must not reach a gate subprocess or codegen sort and make a local
     // artifact differ from CI's.
-    for ([_][2][]const u8{ .{ "LC_ALL", "C" }, .{ "TZ", "UTC" }, .{ "PYTHONHASHSEED", "0" } }) |kv| {
+    for ([_][2][]const u8{ .{ "LC_ALL", "C" }, .{ "TZ", "UTC" }, .{ "PYTHONHASHSEED", "0" }, .{ "PYTHONUTF8", "1" }, .{ "PYTHONDONTWRITEBYTECODE", "1" } }) |kv| {
         b.graph.environ_map.put(kv[0], kv[1]) catch |err| {
             std.debug.print("error: cannot pin {s} for build subprocesses: {t}\n", .{ kv[0], err });
             std.process.exit(1);
@@ -556,9 +556,22 @@ pub fn build(b: *std.Build) void {
     // spelling the call fails on an unknown option and a dependent project
     // cannot pick the version at all.
     const mss_version_help_text = b.fmt("Target MSS version ({s})", .{mss_version_help});
-    const mss_version_str = b.option([]const u8, "mss-version", mss_version_help_text) orelse
-        b.option([]const u8, "mss_version", mss_version_help_text) orelse
-        "9";
+    const mss_version_hyphen = b.option([]const u8, "mss-version", mss_version_help_text);
+    const mss_version_underscore = b.option([]const u8, "mss_version", mss_version_help_text);
+    // Both spellings at once contradict each other unless they name the same
+    // version: silently preferring one (and ignoring a bogus other) builds a
+    // DLL the caller did not ask for, as -Dsanitize with -Doptimize would.
+    // Refuse, naming both spellings.
+    if (mss_version_hyphen) |h| {
+        if (mss_version_underscore) |u| {
+            if (!std.mem.eql(u8, h, u)) {
+                std.debug.print("error: -Dmss-version='{s}' and -Dmss_version='{s}' disagree\n", .{ h, u });
+                std.debug.print("       set only one spelling (valid values: {s})\n", .{mss_version_help});
+                std.process.exit(2);
+            }
+        }
+    }
+    const mss_version_str = mss_version_hyphen orelse mss_version_underscore orelse "9";
     const mss_version: u16 = parseMssVersion(mss_version_str) orelse {
         std.debug.print("error: invalid -Dmss-version='{s}'\n", .{mss_version_str});
         std.debug.print("       valid values: {s}\n", .{mss_version_help});
@@ -571,8 +584,8 @@ pub fn build(b: *std.Build) void {
     if (test_filter) |f| {
         // An empty filter matches every test name, so it would pass the
         // match check and run the whole suite behind a narrowed-looking
-        // spelling (`make test FILTER=` reaches zig the same way): refuse
-        // it, with the same exit 2 as the no-match refusal.
+        // spelling (`make test FILTER=` is refused in the Makefile the same
+        // way): refuse it, with the same exit 2 as the no-match refusal.
         if (f.len == 0) {
             std.debug.print("error: -Dtest-filter must not be empty\n", .{});
             std.debug.print("       run without -Dtest-filter to run the whole suite\n", .{});

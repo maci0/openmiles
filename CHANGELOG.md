@@ -82,6 +82,13 @@ OpenMiles records notable changes using
   re-anchored, the already-loaded scan checks updated to the single-lock
   `driverPluginLoaded` path, registry count caps and the unattested CI
   workflow artifact added. No exported behaviour change.
+- Configuration spellings that silently picked one value now fail fast or
+  report the refusal: setting both `-Dmss-version` and `-Dmss_version` to
+  different values is refused instead of preferring the hyphenated spelling,
+  `make test FILTER=` (set but empty) is refused instead of running the
+  whole suite, an invalid `OPENMILES_DEBUG` still prints the resolved
+  configuration line, and a rejected `TMPDIR` is reported once per process
+  instead of on every in-memory provider open.
 
 ## [0.11.5] - 2026-12-11
 

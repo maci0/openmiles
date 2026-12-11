@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const clock = @import("../utils/clock.zig");
+const root = @import("../root.zig");
 
 fn nowMs() i64 {
     return @divTrunc(clock.nowNs(), std.time.ns_per_ms);

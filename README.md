@@ -580,7 +580,10 @@ place, and an unset variable uses the default.
 
 An `OPENMILES_DEBUG` value outside that set (including an empty one) is
 reported on stderr and leaves the default in place, rather than silently
-meaning off. A `TMPDIR` that is empty, too long, or not absolute is reported the
+meaning off; the resolved-configuration line below is still printed, so the
+default that stayed in place is visible beside the refusal. A rejected
+`TMPDIR` is reported only on the first open that consults it; later opens in
+the same process fall back silently. A `TMPDIR` that is empty, too long, or not absolute is reported the
 same way and the image goes to the game directory instead. An accepted
 temporary directory that proves unusable (the platform resolves none, it leaves
 no room for the image name under the path limit, or the image cannot be

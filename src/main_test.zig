@@ -3264,16 +3264,16 @@ test "reverb delay rounds to the nearest frame at the engine rate" {
     try testing.expectEqual(@as(u32, 13230), sample.reverb_delay_frames);
 }
 
-test "v9 loop samples round to the nearest frame on stereo samples" {
-    // 3 per-channel samples on a stereo sample is frame 1.5: rounding
-    // reports it back as 3 samples; flooring moved the loop half a frame.
+test "v9 loop samples are per-channel frames on stereo samples" {
+    // Per-channel samples are frames: 3 samples on a stereo sample is frame 3,
+    // not a byte count to divide by bytes-per-frame.
     const s = try loadedSample(testing.allocator, 4096, 2, 8000); // stereo 16-bit
     const drv = s.driver;
     defer drv.deinit();
     defer s.deinit();
     try testing.expectEqual(@as(i32, 1), api_v9.AIL_set_sample_loop_samples(s, 3, 4000));
-    try testing.expectEqual(@as(u64, 2), s.loop_start_frame);
-    try testing.expectEqual(@as(u64, 2000), s.loop_end_frame);
+    try testing.expectEqual(@as(u64, 3), s.loop_start_frame);
+    try testing.expectEqual(@as(u64, 4000), s.loop_end_frame);
 }
 
 test "huge finite cone angles saturate to a bounded value" {
