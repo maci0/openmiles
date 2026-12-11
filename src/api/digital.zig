@@ -605,7 +605,7 @@ pub fn AIL_digital_configuration(driver_opt: ?*DigitalDriver, rate: ?*i32, forma
     if (string) |buf| {
         // The SDK call carries no buffer size, so the write is unbounded.
         const name = "OpenMiles (miniaudio)";
-        for (name, 0..) |c, i| buf[i] = c;
+        @memcpy(buf[0..name.len], name);
         buf[name.len] = 0;
     }
 }

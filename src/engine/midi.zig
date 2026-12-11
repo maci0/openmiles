@@ -965,9 +965,6 @@ pub const Sequence = struct {
     pub fn gain(self: *const Sequence) f32 {
         return @bitCast(self.volume_bits.load(.acquire));
     }
-    fn setVolumeBits(self: *Sequence, v: f32) void {
-        self.volume_bits.store(@bitCast(v), .release);
-    }
 
     /// Resolve a logical MIDI channel to its physical (mapped) channel.
     fn mapChannel(self: *const Sequence, ch: i32) i32 {
@@ -1749,7 +1746,7 @@ pub const Sequence = struct {
 
     pub fn setVolume(self: *Sequence, volume: i32, ms: i32) void {
         const new_vol = mss_math.mssVolumeToGain(volume);
-        self.setVolumeBits(new_vol);
+        self.volume_bits.store(@bitCast(new_vol), .release);
         if (self.is_initialized) {
             if (ms > 0) {
                 ma.ma_sound_set_fade_in_milliseconds(&self.sound, -1, new_vol, @intCast(ms));
