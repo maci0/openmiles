@@ -72,6 +72,14 @@ OpenMiles records notable changes using
 - CI no longer restores the Zig global cache by version prefix: a bumped
   compiler never restores another version's cache objects, matching the
   release workflow's exact-key cache.
+- `make check-repro` now also rebuilds the native ReleaseFast library
+  (`libmss32.so`) from a pristine copy under a different path, timezone and
+  locale and compares it byte for byte, as it already did for the shipped
+  DLL. A path, timezone or locale leak into the native image (DWARF,
+  build-id) previously went unnoticed because only the DLL was compared.
+  On a host with no native library the half is skipped with a note.
+- `scripts/check_exports.py` usage line now matches `ruff format`, so
+  `make lint` passes again.
 
 ### Changed
 
