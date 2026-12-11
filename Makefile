@@ -52,6 +52,11 @@ export FILTER
 export LC_ALL := C
 export TZ := UTC
 
+# Ambient zig cache overrides would silently reuse objects built under
+# another zig or from another path, defeating check-toolchain and the
+# reproducibility gates; keep them out of every recipe shell.
+unexport ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR
+
 # SOURCE_DATE_EPOCH defaults to the HEAD commit time, so archives and any
 # toolchain honoring it (__DATE__/__TIME__ in clang) stamp identically here and
 # in CI (ci.yml pins the same value). Outside a git checkout it stays unset

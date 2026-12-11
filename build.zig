@@ -703,11 +703,15 @@ pub fn build(b: *std.Build) void {
 
     lib.root_module.addObject(c_impl);
 
-    // Full RELRO on ELF, stated rather than left to the linker default:
+    // Full RELRO on ELF, stated rather than left to the linker default.
     // Compile.link_z_relro defaults true, yet Debug ELF builds ship no
-    // GNU_RELRO segment (verified: a default zig build .so has BIND_NOW but
-    // no RELRO), so the shipped mode must not depend on the optimize-mode
-    // default. No-op on PE (see above).
+    // GNU_RELRO segment even with it set (verified on zig 0.17.1: a default
+    // Debug .so and test binaries have BIND_NOW but no RELRO, and the link
+    // line carries no -z relro at all), so it guarantees nothing in Debug.
+    // ReleaseFast is verified to carry GNU_RELRO + BIND_NOW (readelf on the
+    // shipped .so and native_rib_test); stating the flag keeps the shipped
+    // mode from depending on an optimize-mode default a Zig bump could
+    // flip. No-op on PE (see above on PE hardening).
     //
     // Non-executable stack: Zig 0.17.1's Compile step has no noexecstack
     // field; GNU_STACK comes from the assembler/linker default. Verified on
@@ -750,9 +754,11 @@ pub fn build(b: *std.Build) void {
     });
     // PIE + full RELRO on every ELF executable this build installs or runs:
     // a non-PIE EXEC loads at a fixed address (no ASLR) and a partial-RELRO
-    // GOT stays writable. The shipped PE library is unaffected
-    // (Compile.pie/link_z_relro are ELF linker options; the PE gets
-    // DYNAMIC_BASE/NX_COMPAT from LLD as above).
+    // GOT stays writable. The shipped PE library is unaffected: its
+    // DYNAMIC_BASE/NX_COMPAT come from LLD (see PE hardening above), and
+    // pie/link_z_relro are no-ops there. In Debug Zig emits no GNU_RELRO
+    // segment despite link_z_relro (see `lib` above); PIE and BIND_NOW
+    // still apply.
     mod_tests.pie = true;
     mod_tests.link_z_relro = true;
     mod_tests.root_module.addIncludePath(b.path("deps"));

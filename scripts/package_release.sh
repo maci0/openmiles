@@ -183,9 +183,13 @@ export TZ=UTC
 export LC_ALL=C
 # Info-ZIP reads $ZIPOPT (and $ZIP for the archive path) on every run: e.g.
 # ZIPOPT=-0 changes compression, and one conflicting with -9 makes zip exit 16.
-# Unset both so the host env cannot change the bytes or fail the run.
-unset ZIPOPT
-unset ZIP
+# Unset these so the host env cannot change the bytes or fail the run.
+unset ZIPOPT ZIP
+# GZIP reads compressor options (e.g. GZIP=-9) on every gzip-class run, and
+# ZIG_GLOBAL_CACHE_DIR / ZIG_LOCAL_CACHE_DIR would silently reuse objects
+# built under another zig or path. The packager asserts the zig pin itself,
+# so drop the ambient cache overrides a host could use to bypass it.
+unset GZIP ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR
 
 command -v zip >/dev/null 2>&1 || {
   echo "error: zip not found on PATH (needed to build the release archive)" >&2
