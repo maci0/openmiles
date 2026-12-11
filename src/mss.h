@@ -153,6 +153,10 @@ typedef void* HREDBOOK;
 #define AILFILETYPE_S16_VOICE       22
 #define AILFILETYPE_S32_VOICE       23
 #define AILFILETYPE_BINKA           24
+/* OpenMiles-only: MSS has no FLAC file type, but the built-in codec provider
+ * decodes FLAC, so AIL_file_type names it instead of reporting UNKNOWN for
+ * a file the engine will happily play. */
+#define AILFILETYPE_FLAC            25
 
 /* Head of a double-buffer ring: the slot AIL_load_sample_buffer resolves to
  * when the caller names none. */

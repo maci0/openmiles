@@ -11229,6 +11229,14 @@ test "Miles 6 master volume combines with a sample's in integers (6.0i, measured
     dg.AIL_set_digital_master_volume(driver, 127);
     try testing.expectApproxEqAbs(@as(f32, 1.0), s.volume, 1e-6);
     try testing.expectEqual(@as(i32, 127), dg.AIL_digital_master_volume(driver));
+    // 128 is the full master on the 0..128 scale: it must not read back
+    // above the 0..127 getter ceiling, and it must leave a full sample at
+    // full gain rather than scaling it by 129/128.
+    dg.AIL_set_sample_volume(s, 127);
+    dg.AIL_set_digital_master_volume(driver, 128);
+    try testing.expectApproxEqAbs(@as(f32, 1.0), s.volume, 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 1.0), driver.getMasterVolume(), 1e-6);
+    try testing.expectEqual(@as(i32, 127), dg.AIL_digital_master_volume(driver));
 }
 
 test "Miles 6 pan: the far side is its distance from the edge over 64.5 (6.0i, measured)" {

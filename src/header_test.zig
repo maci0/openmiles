@@ -87,9 +87,9 @@ fn headerDefine(comptime name: []const u8) ?i32 {
 }
 
 test "mss.h declares exactly the AILFILETYPE_* set this test drives" {
-    // 22 declared, 22 driven: a constant added to the header without a
+    // 23 declared, 23 driven: a constant added to the header without a
     // fixture here is unchecked against the engine.
-    try testing.expectEqual(@as(usize, 22), file_type_constants.len);
+    try testing.expectEqual(@as(usize, 23), file_type_constants.len);
 }
 
 // A 4-byte frame header plus padding: the sync scan wants 0xFxx on the first
@@ -130,6 +130,7 @@ const xmidi = "FORM" ++ "\x10\x00\x00\x00" ++ "XDIR" ++ "CAT " ++ "\x04\x00\x00\
 const dls = "RIFF" ++ "\x08\x00\x00\x00" ++ "DLS " ++ "\x01\x00";
 const mls = "RIFF" ++ "\x08\x00\x00\x00" ++ "MLS " ++ "\x01\x00";
 const binka = "1FCB" ++ "\x00\x00\x00\x00";
+const flac = "fLaC" ++ @as([60]u8, @splat(0));
 
 test "mss.h AILFILETYPE_* names classify what the header says they do" {
     // Each row drives a real image through the same path AIL_file_type takes.
@@ -149,6 +150,7 @@ test "mss.h AILFILETYPE_* names classify what the header says they do" {
         .{ .name = "OGG_VORBIS", .image = ogg },
         .{ .name = "OGG_SPEEX", .image = speex },
         .{ .name = "BINKA", .image = binka },
+        .{ .name = "FLAC", .image = flac },
     };
     // inline: each row's constant resolves at compile time, so a name the
     // header dropped is a compile error, not a row that passes.

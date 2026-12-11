@@ -1756,7 +1756,13 @@ pub fn setPreference(number: u32, value: i32) i32 {
 /// master below full loses its fraction: master 88, sample volume 1 is silent
 /// and 2 is a full 6 dB down.
 pub fn v6Scale128(value: i32) i32 {
-    return @divTrunc(std.math.clamp(value, 0, 127) * 128, 127);
+    // The ceiling is 128, not 127: the master setter stores the caller's
+    // 0..128 value (128 = full, the identity scale) and only the getter
+    // reports it clamped to 127. Clamping the input to 127 would scale a
+    // maximum master to 129/128 of full gain before the output clamp.
+    // Values 0..127 (every measured case) are unaffected.
+    const scaled = @divTrunc(std.math.clamp(value, 0, 128) * 128, 127);
+    return @min(scaled, 128);
 }
 
 /// Convert an MSS 0-127 volume to a linear gain (0.0-1.0) with a perceptual

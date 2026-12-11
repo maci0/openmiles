@@ -58,6 +58,7 @@ pub const FileType = enum(i32) {
     s16_voice = 22, // AILFILETYPE_S16_VOICE
     s32_voice = 23, // AILFILETYPE_S32_VOICE
     binka = 24, // AILFILETYPE_BINKA
+    flac = 25, // AILFILETYPE_FLAC (OpenMiles-only; MSS has no FLAC type)
     _,
 };
 
@@ -210,6 +211,7 @@ pub fn detectFileType(data: *anyopaque, len: u32) i32 {
             }
             return @backingInt(FileType.ogg_vorbis);
         }
+        if (eq(buf, 0, "fLaC")) return @backingInt(FileType.flac);
         if (eqi(buf, 0, "Creative")) return @backingInt(FileType.voc);
         if (eqi(buf, 0, "FORM") and eqi(buf, 8, "XDIR")) return @backingInt(FileType.xmidi);
         if (eq(buf, 0, "RIFF")) {

@@ -2053,7 +2053,7 @@ pub const Sample = struct {
             // root.v6Scale128). The engine volume carries master / 128, so the
             // sample gain is the level over that.
             const m = root.v6Scale128(self.driver.v6_master_volume);
-            const level = (root.v6Scale128(volume) * m) >> 7;
+            const level = (root.v6Scale128(self.original_volume) * m) >> 7;
             self.volume = if (m > 0) @as(f32, @floatFromInt(level)) / @as(f32, @floatFromInt(m)) else 0.0;
         } else {
             self.volume = root.mssVolumeToGain(volume);
