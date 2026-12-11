@@ -7,6 +7,14 @@
 *.zon text eol=lf
 *.c text eol=lf
 *.h text eol=lf
+# The requirements files are digest-pinned (REQUIREMENTS_SHA256 and
+# TOOLS_REQUIREMENTS_SHA256, checked with sha256sum -c): a CRLF checkout
+# changes their bytes and every digest fails, so they stay LF too.
+*.txt text eol=lf
+# The SBOM is compared byte-for-byte by gen_sbom.py --check (read_bytes
+# against LF-only generated text): a CRLF checkout reads as STALE drift
+# that no regeneration on that host can clear, for the same reason.
+SBOM.cdx.json text eol=lf
 Makefile text eol=lf
 
 # The workflows carry shell in their `run:` blocks, so they belong beside the
