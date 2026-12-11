@@ -230,7 +230,7 @@ jobs:
           if [ "$UV_WHEEL_CACHE_HIT" = "true" ]; then
             echo "cache reuse: uv wheel cache exact-key hit"
           else
-            echo "cache reuse: uv wheel cache miss (exact key); restore-keys prefix may still have restored"
+            echo "cache reuse: uv wheel cache miss (exact key); no restore-keys prefix configured, nothing restored"
           fi
 
       # No merge gate sits between a tag and its publish, so `make lint`'s

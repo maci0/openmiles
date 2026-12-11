@@ -237,8 +237,8 @@ jobs:
           [ "$have" = "$version" ] || { echo "python $version required, found $have" >&2; exit 1; }
 
       # Log cache reuse, else a never-hitting cache (key drift, eviction)
-      # looks warm. `cache-hit` is true only for the exact key; a
-      # restore-keys prefix hit reports a miss, so say it may have restored.
+      # looks warm. `cache-hit` is true only for the exact key, and neither
+      # cache step above sets restore-keys, so a miss restored nothing.
       - name: Report cache reuse
         if: ${{ !cancelled() }}
         shell: bash
@@ -253,13 +253,13 @@ jobs:
           if [ "$ZIG_CACHE_HIT" = "true" ]; then
             echo "cache reuse: Zig global cache exact-key hit"
           else
-            echo "cache reuse: Zig global cache miss (exact key); restore-keys prefix may still have restored"
+            echo "cache reuse: Zig global cache miss (exact key); no restore-keys prefix configured, nothing restored"
           fi
           if [ "$MATRIX_OS" = "ubuntu-24.04" ]; then
             if [ "$UV_WHEEL_CACHE_HIT" = "true" ]; then
               echo "cache reuse: uv wheel cache exact-key hit"
             else
-              echo "cache reuse: uv wheel cache miss (exact key); restore-keys prefix may still have restored"
+              echo "cache reuse: uv wheel cache miss (exact key); no restore-keys prefix configured, nothing restored"
             fi
           fi
 
@@ -438,6 +438,6 @@ jobs:
           echo "skipped on windows-2025: lint, shipped-mode tests, mss-version 4 tests,"
           echo "skipped on windows-2025: collected-test check, install-set check, sanitizer,"
           echo "skipped on windows-2025: native harness, Windows cross-compile,"
-          echo "skipped on windows-2025: reproducibility check, harness compile"
+          echo "skipped on windows-2025: reproducibility check, harness compile, compile every artifact (Debug)"
           echo "skipped on windows-2025: (Ubuntu leg only; no make/uv/shellcheck here;"
           echo "skipped on windows-2025: the shipped-baseline step above does run here)"
