@@ -150,9 +150,10 @@ sample filter attachment. The exported 6.x setters
 read them, but nothing exported attaches one first, so an external caller
 reaches the attached-filter paths only through the internal
 `AIL_set_sample_filter` that tests call directly.
-`AIL_set_sample_low_pass_cut_off` (v6.5+) stores the normalized cutoff and
-forwards it if a filter is attached. External callers can read the stored
-value but cannot attach a filter to get filtered audio. See
+`AIL_set_sample_low_pass_cut_off` (v6.5+) stores the normalized cutoff,
+forwards it if a filter is attached, and drives a built-in per-sample
+low-pass node otherwise, so external callers get filtered audio without
+attaching a filter. See
 [docs/API_STATUS.md](API_STATUS.md) for the per-function list and
 `src/mss.h` for the declarations.
 

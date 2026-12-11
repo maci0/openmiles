@@ -156,10 +156,13 @@ pub const Filter = struct {
         for (self.attached_samples.items) |sample| {
             sample.attached_filter = null;
             if (!self.driver_is_dead and sample.is_initialized) {
+                // Route the sample's source (its built-in low-pass when one
+                // is installed) onward, so tearing this filter down does not
+                // silently drop the sample's cutoff.
                 const reroute = ma.ma_node_attach_output_bus(
-                    @ptrCast(&sample.sound),
+                    sample.outputSource(),
                     0,
-                    ma.ma_engine_get_endpoint(&self.driver.engine),
+                    sample.outputTarget(),
                     0,
                 );
                 if (reroute != ma.MA_SUCCESS) {
@@ -208,10 +211,12 @@ pub const Filter = struct {
             log("Filter.attachSample: sample was attached to another filter concurrently; this attachment is refused\n", .{});
             return;
         }
+        // Attach the sample's source (its built-in low-pass when installed)
+        // so the attached filter composes after it instead of replacing it.
         const result = ma.ma_node_attach_output_bus(
-            @ptrCast(&sample.sound),
+            sample.outputSource(),
             0,
-            @ptrCast(&self.lpf_node),
+            @ptrCast(&self.lpf_node.baseNode),
             0,
         );
         if (result != ma.MA_SUCCESS) {
@@ -224,10 +229,14 @@ pub const Filter = struct {
         // re-route so the sample never feeds a node that does not track it.
         self.attached_samples.append(self.allocator, sample) catch |err| {
             log("Filter.attachSample: failed to track sample ({any})\n", .{err});
+            const saved = sample.attached_filter;
+            sample.attached_filter = null;
+            const target = sample.outputTarget();
+            sample.attached_filter = saved;
             const reroute = ma.ma_node_attach_output_bus(
-                @ptrCast(&sample.sound),
+                sample.outputSource(),
                 0,
-                ma.ma_engine_get_endpoint(&self.driver.engine),
+                target,
                 0,
             );
             if (reroute != ma.MA_SUCCESS) {
@@ -238,15 +247,22 @@ pub const Filter = struct {
         sample.attached_filter = self;
     }
 
-    /// Detach a sample from this filter, routing it back to the engine endpoint.
+    /// Detach a sample from this filter, routing its source (the built-in
+    /// low-pass when installed, else the sound) to its next target.
     pub fn detachSample(self: *Filter, sample: *root.Sample) bool {
         self.attached_mutex.lockUncancelable(root.io);
         defer self.attached_mutex.unlock(root.io);
         if (sample.is_initialized) {
+            // Target excludes this filter (outputTarget would return it
+            // while the back-reference is still set).
+            const saved = sample.attached_filter;
+            sample.attached_filter = null;
+            const target = sample.outputTarget();
+            sample.attached_filter = saved;
             const attach = ma.ma_node_attach_output_bus(
-                @ptrCast(&sample.sound),
+                sample.outputSource(),
                 0,
-                ma.ma_engine_get_endpoint(&self.driver.engine),
+                target,
                 0,
             );
             if (attach != ma.MA_SUCCESS) {
@@ -345,10 +361,14 @@ pub const Filter = struct {
         self.attached_mutex.lockUncancelable(root.io);
         defer self.attached_mutex.unlock(root.io);
         for (self.attached_samples.items) |sample| {
-            const repoint = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, @ptrCast(&self.lpf_node), 0);
+            const repoint = ma.ma_node_attach_output_bus(sample.outputSource(), 0, @ptrCast(&self.lpf_node.baseNode), 0);
             if (repoint != ma.MA_SUCCESS) {
                 log("Filter.rebuildLpfNode: re-pointing a sample at the rebuilt node failed ({d}: {s}); it is rerouted to the engine endpoint\n", .{ repoint, maResultDescription(repoint) });
-                const reroute = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
+                const saved = sample.attached_filter;
+                sample.attached_filter = null;
+                const target = sample.outputTarget();
+                sample.attached_filter = saved;
+                const reroute = ma.ma_node_attach_output_bus(sample.outputSource(), 0, target, 0);
                 if (reroute != ma.MA_SUCCESS) {
                     log("Filter.rebuildLpfNode: rerouting sample {*} to the engine endpoint also failed ({d}: {s}); it stays wired to the rebuilt node\n", .{ sample, reroute, maResultDescription(reroute) });
                 }
@@ -382,7 +402,11 @@ pub const Filter = struct {
                         self.attached_mutex.lockUncancelable(root.io);
                         defer self.attached_mutex.unlock(root.io);
                         for (self.attached_samples.items) |sample| {
-                            const reroute = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
+                            const saved = sample.attached_filter;
+                            sample.attached_filter = null;
+                            const target = sample.outputTarget();
+                            sample.attached_filter = saved;
+                            const reroute = ma.ma_node_attach_output_bus(sample.outputSource(), 0, target, 0);
                             if (reroute != ma.MA_SUCCESS) {
                                 log("Filter.setAttribute: rerouting sample {*} to the engine endpoint failed ({d}: {s}); it stays wired to the filter being lost\n", .{ sample, reroute, maResultDescription(reroute) });
                             }

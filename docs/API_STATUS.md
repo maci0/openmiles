@@ -165,6 +165,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_set_sample_volume` | 🟢 Implemented | Cubic perceptual curve (0-127 → ~60dB range) matching original MSS attenuation |
 | `AIL_set_sample_pan` | 🟢 Implemented | |
 | `AIL_set_sample_volume_pan` | 🟢 Implemented | Sets both volume and pan; stores them verbatim for the F32 getter (no clamp), so `AIL_sample_volume_pan` round-trips out-of-range values like the SDK |
+| `AIL_set_sample_low_pass_cut_off` / `AIL_sample_low_pass_cut_off` | 🟢 Implemented | Normalized 0..1 cutoff (1.0 = open) drives a per-sample built-in LPF node and forwards to an attached filter; composes with reverb/bus routing (see `AIL_set_stream_low_pass_cut_off`) |
 | `AIL_set_sample_playback_rate` | 🟢 Implemented | Adjusts pitch relative to native sample rate |
 | `AIL_set_sample_loop_count` | 🟢 Implemented | 0 = infinite, 1 = once, N = plays N times; handled via EOS callback chaining |
 | `AIL_sample_ms_position` | 🟢 Implemented | Returns total and current position in ms |
@@ -185,6 +186,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_set_stream_position` | 🟢 Implemented | |
 | `AIL_set_stream_processor` | 🟡 Partial | Callback stored per stage (input/output) for round-tripping; not invoked |
 | `AIL_set_stream_reverb` | 🟢 Implemented | Same ma_delay_node reverb as sample reverb |
+| `AIL_set_stream_low_pass_cut_off` / `AIL_stream_low_pass_cut_off` | 🟢 Implemented | Normalized 0..1 cutoff (1.0 = open) driving the same per-sample built-in LPF node as `AIL_set_sample_low_pass_cut_off`; `AIL_quick_set_low_pass_cut_off` is its quick spelling; occlusion drives it via `AIL_set_sample_occlusion` |
 | `AIL_set_stream_user_data` | 🟢 Implemented | |
 | `AIL_stream_info` | 🟢 Implemented | |
 | `AIL_stream_position` | 🟢 Implemented | S32 byte position; -1 on null (SDK) |
@@ -514,7 +516,7 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
   `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows and delegates
   to `std.DynLib` elsewhere.
 - Windows (`x86-windows` ReleaseFast) and native `libmss32.so` both build
-  clean. The native test suite runs 711 declared unit tests (705 passed,
+  clean. The native test suite runs 722 declared unit tests (716 passed,
   6 skipped in the default native build on this host; `make check-tests-collected` asserts
   every declared test ran) plus a multi-seed fuzz harness that calls every
   exported function taking caller input with adversarial inputs; all pass. On

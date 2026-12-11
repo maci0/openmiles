@@ -9916,6 +9916,80 @@ test "v9 bus routing survives a reload" {
     try testing.expectEqual(@as(?*openmiles.ma.ma_node, @ptrCast(&bus.group)), @as(?*openmiles.ma.ma_node, @ptrCast(out_bus2.pInputNode)));
 }
 
+test "exported low-pass setter wires a per-sample filter node" {
+    // API_STATUS.md/README claim real-time low-pass for the exported
+    // AIL_set_sample_low_pass_cut_off, but the setter only stored the value
+    // (forwarding to an attached filter no exported call can attach), so a
+    // loaded sample's output bus stayed on the endpoint. The setter must
+    // wire sound -> built-in LPF -> endpoint, and reopening must unwire it.
+    const s = try loadedSample(testing.allocator, 64, 1, 8000);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+    const endpoint: ?*openmiles.ma.ma_node = openmiles.ma.ma_engine_get_endpoint(&drv.engine);
+    const outNode = s.sound.engineNode.baseNode.pOutputBuses[0].pInputNode;
+    try testing.expectEqual(endpoint, @as(?*openmiles.ma.ma_node, @ptrCast(outNode)));
+    api_v7.AIL_set_sample_low_pass_cut_off(s, 0, 0.25);
+    const lp = s.low_pass_node orelse return error.NoLowPassNode;
+    const wired = s.sound.engineNode.baseNode.pOutputBuses[0].pInputNode;
+    try testing.expectEqual(@as(?*openmiles.ma.ma_node, @ptrCast(&lp.baseNode)), @as(?*openmiles.ma.ma_node, @ptrCast(wired)));
+    const lp_out = lp.baseNode.pOutputBuses[0].pInputNode;
+    try testing.expectEqual(endpoint, @as(?*openmiles.ma.ma_node, @ptrCast(lp_out)));
+    // Reopening the cutoff removes the node and restores the endpoint.
+    api_v7.AIL_set_sample_low_pass_cut_off(s, 0, 1.0);
+    try testing.expect(s.low_pass_node == null);
+    const unwired = s.sound.engineNode.baseNode.pOutputBuses[0].pInputNode;
+    try testing.expectEqual(endpoint, @as(?*openmiles.ma.ma_node, @ptrCast(unwired)));
+}
+
+test "low-pass composes with reverb and survives reload" {
+    const s = try loadedSample(testing.allocator, 64, 1, 8000);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+    const endpoint: ?*openmiles.ma.ma_node = openmiles.ma.ma_engine_get_endpoint(&drv.engine);
+    api_v7.AIL_set_sample_low_pass_cut_off(s, 0, 0.3);
+    const lp1 = s.low_pass_node orelse return error.NoLowPassNode;
+    // Reverb installed after the low-pass must sit downstream of it, not
+    // replace it on the sound's single output slot.
+    s.setReverb(0.5, 0.08, 0.02);
+    const rv = s.reverb_node orelse return error.NoReverbNode;
+    try testing.expectEqual(lp1, s.low_pass_node);
+    var target = s.sound.engineNode.baseNode.pOutputBuses[0].pInputNode;
+    try testing.expectEqual(@as(?*openmiles.ma.ma_node, @ptrCast(&lp1.baseNode)), @as(?*openmiles.ma.ma_node, @ptrCast(target)));
+    target = lp1.baseNode.pOutputBuses[0].pInputNode;
+    try testing.expectEqual(@as(?*openmiles.ma.ma_node, @ptrCast(&rv.baseNode)), @as(?*openmiles.ma.ma_node, @ptrCast(target)));
+    target = rv.baseNode.pOutputBuses[0].pInputNode;
+    try testing.expectEqual(endpoint, @as(?*openmiles.ma.ma_node, @ptrCast(target)));
+    // Removing reverb keeps the cutoff.
+    s.setReverb(0.5, 0.0, 0.02);
+    try testing.expect(s.reverb_node == null);
+    try testing.expectEqual(lp1, s.low_pass_node);
+    target = lp1.baseNode.pOutputBuses[0].pInputNode;
+    try testing.expectEqual(endpoint, @as(?*openmiles.ma.ma_node, @ptrCast(target)));
+    // Reload frees the old node and reinstalls for the stored cutoff.
+    const pcm = try testing.allocator.alloc(u8, 64);
+    defer testing.allocator.free(pcm);
+    @memset(pcm, 0);
+    const wav = try openmiles.buildWavFromPcm(testing.allocator, pcm, 1, 8000, 16);
+    defer testing.allocator.free(wav);
+    try s.loadFromMemory(wav, true);
+    const lp2 = s.low_pass_node orelse return error.NoLowPassAfterReload;
+    target = s.sound.engineNode.baseNode.pOutputBuses[0].pInputNode;
+    try testing.expectEqual(@as(?*openmiles.ma.ma_node, @ptrCast(&lp2.baseNode)), @as(?*openmiles.ma.ma_node, @ptrCast(target)));
+    target = lp2.baseNode.pOutputBuses[0].pInputNode;
+    try testing.expectEqual(endpoint, @as(?*openmiles.ma.ma_node, @ptrCast(target)));
+    // A cutoff set before any load installs on load (stored state).
+    const drv2 = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv2.deinit();
+    const s2 = try openmiles.Sample.init(drv2);
+    defer s2.deinit();
+    api_stream.AIL_set_stream_low_pass_cut_off(s2, 0.5);
+    try testing.expect(s2.low_pass_node == null);
+    try s2.loadFromMemory(wav, true);
+    try testing.expect(s2.low_pass_node != null);
+}
+
 test "v9 bus allocation is bounded; freeing reopens the slots" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();

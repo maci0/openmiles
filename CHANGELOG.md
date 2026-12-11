@@ -41,6 +41,11 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+
+## [0.11.22] - 2026-12-11
+
+### Changed
+
 - Handle creation and release do O(1) work instead of scanning the
   live/released handle registries: `handle_registry` indexes each bounded
   set by (kind, address) with FIFO eviction through the same map, so
@@ -160,6 +165,16 @@ OpenMiles records notable changes using
 - Drain the loaded-soundbank registry in `shutdown()` (`closeAllBanks` in
   `src/engine/soundbank.zig`), so a bank the caller never released no longer
   leaks its registry entry and metadata copy on every startup/shutdown cycle.
+- The exported `AIL_set_sample_low_pass_cut_off` /
+  `AIL_set_stream_low_pass_cut_off` (and the quick spelling) only stored
+  the normalized cutoff and forwarded it to an attached filter, but no
+  exported call attaches one (`AIL_set_sample_filter` is never exported),
+  so an external caller heard unfiltered audio at any cutoff. The setters
+  now drive a built-in per-sample `ma_lpf_node` (`Sample.low_pass_node`,
+  `src/engine/digital.zig`) whenever the cutoff is below fully open,
+  composing ahead of an attached filter, reverb, or v9 bus instead of
+  replacing them, and reopening the cutoff removes it. Occlusion, which
+  drives the same cutoff, is muffled as documented.
 
 ### Changed
 
@@ -3228,7 +3243,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.21...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.22...HEAD
+[0.11.22]: https://github.com/maci0/openmiles/compare/v0.11.21...v0.11.22
 [0.11.21]: https://github.com/maci0/openmiles/compare/v0.11.20...v0.11.21
 [0.11.20]: https://github.com/maci0/openmiles/compare/v0.11.19...v0.11.20
 [0.11.19]: https://github.com/maci0/openmiles/compare/v0.11.18...v0.11.19

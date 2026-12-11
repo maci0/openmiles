@@ -600,8 +600,8 @@ HPROVIDER   MSS_CALLBACK RIB_find_files_provider(char const* name, char const* p
  * filter opened for the given provider (RIB_NOERR, or RIB_NOT_FOUND for an
  * unknown property or a provider with no opened filter), though no *_property
  * filter names are declared below. The unified AIL_set_sample_low_pass_cut_off
- * (v6.5+) stores the normalized cutoff and forwards it only when a filter is
- * attached. */
+ * (v6.5+) stores the normalized cutoff, forwards it when a filter is
+ * attached, and drives a built-in per-sample low-pass otherwise. */
 #if MSS_AT_LEAST(60)
 HFILTER     MSS_CALLBACK AIL_open_filter(HPROVIDER lib, HDIGDRIVER dig);
 void        MSS_CALLBACK AIL_close_filter(HFILTER filter);

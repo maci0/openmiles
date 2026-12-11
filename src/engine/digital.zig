@@ -699,8 +699,10 @@ pub const MixBus = struct {
             log("MixBus.route: sample {*} is not initialized; it stays on its current output and will be rerouted on load\n", .{s});
             return false;
         }
+        // Route the sample's current source (its low-pass node when one is
+        // installed) so bussing does not silently drop the cutoff.
         const result = ma.ma_node_attach_output_bus(
-            @ptrCast(&s.sound.engineNode),
+            s.outputSource(),
             0,
             @ptrCast(&self.group.engineNode),
             0,
@@ -1724,6 +1726,13 @@ pub const Sample = struct {
     bounded_mem_ctx: ?*BoundedMemCtx = null,
     // Set by AIL_set_sample_filter.
     attached_filter: ?*root.Filter = null,
+    // Built-in low-pass installed by AIL_set_sample_low_pass_cut_off /
+    // AIL_set_stream_low_pass_cut_off. The exported setters must filter audio
+    // themselves: no exported call attaches an AIL_open_filter filter
+    // (AIL_set_sample_filter is never_export), so a stored cutoff alone
+    // changed nothing an external caller could hear. Sits between the sound
+    // and its downstream target (attached filter, reverb, bus, endpoint).
+    low_pass_node: ?*ma.ma_lpf_node = null,
     // DSP processor callbacks [input_stage, output_stage], stored only; never
     // invoked (miniaudio owns the processing graph). Bit-stored atomics as
     // driver_processors: any game thread may set/query them.
@@ -1923,6 +1932,10 @@ pub const Sample = struct {
     /// removeReverb rewires the sound to the endpoint, so it must precede the
     /// sound's uninit.
     fn cleanupPlaybackState(self: *Sample) void {
+        // Drop the built-in low-pass first: removeLowPass rewires the sound
+        // to its downstream target, and the reverb/filter restore below
+        // assumes it owns the sound's output slot.
+        self.removeLowPass();
         const had_reverb = self.reverb_node != null;
         self.removeReverb();
         // The output bus is single-slot; removeReverb put the sound on the
@@ -1970,6 +1983,9 @@ pub const Sample = struct {
     /// setters leave it. A fresh sound starts on the endpoint, so routing
     /// set before the load (or left across a reload) is re-driven here.
     fn applyOutputRouting(self: *Sample) void {
+        // Install the built-in low-pass first so the filter/bus below route
+        // through it (outputTarget) instead of replacing it.
+        if (self.low_pass_cutoff_norm < 1.0) self.wireLowPass();
         if (self.attached_filter) |f| {
             f.attachSample(self);
             return;
@@ -2882,19 +2898,23 @@ pub const Sample = struct {
                 self.driver.allocator.destroy(node);
                 return;
             }
-            // Wire sound -> delay_node -> endpoint. Either attach failing would
-            // silence the sound or the node; then put the sound back on the
-            // endpoint and drop the node, so the sample plays dry.
+            // Wire source -> delay_node -> endpoint, where source is the
+            // low-pass node when one is installed (reverb then sits after it
+            // instead of replacing it on the sound's single output slot).
+            // Either attach failing would silence the sound or the node; then
+            // put the source back on the endpoint and drop the node, so the
+            // sample plays dry.
             const endpoint = ma.ma_engine_get_endpoint(&self.driver.engine);
+            const source = self.outputSource();
             const attach_node = ma.ma_node_attach_output_bus(@ptrCast(node), 0, endpoint, 0);
             const attach_sound = if (attach_node == ma.MA_SUCCESS)
-                ma.ma_node_attach_output_bus(@ptrCast(&self.sound), 0, @ptrCast(node), 0)
+                ma.ma_node_attach_output_bus(source, 0, @ptrCast(node), 0)
             else
                 attach_node;
             if (attach_sound != ma.MA_SUCCESS) {
                 log("Sample.setReverb: wiring the delay node failed: {d} ({s}); the sample stays dry\n", .{ attach_sound, root.maResultDescription(attach_sound) });
                 if (self.is_initialized) {
-                    const reroute = ma.ma_node_attach_output_bus(@ptrCast(&self.sound), 0, endpoint, 0);
+                    const reroute = ma.ma_node_attach_output_bus(source, 0, endpoint, 0);
                     if (reroute != ma.MA_SUCCESS) {
                         log("Sample.setReverb: rerouting sample {*} to the endpoint also failed ({d}: {s}); it stays wired to the delay node being freed\n", .{ self, reroute, root.maResultDescription(reroute) });
                     }
@@ -2910,7 +2930,8 @@ pub const Sample = struct {
         }
     }
 
-    /// Remove reverb from this sample, re-routing sound directly to the endpoint.
+    /// Remove reverb from this sample, re-routing its source (the low-pass
+    /// node when installed, else the sound) directly to the endpoint.
     fn removeReverb(self: *Sample) void {
         if (self.reverb_node) |node| {
             // Stop first so the audio thread does not walk a node being freed.
@@ -2919,11 +2940,18 @@ pub const Sample = struct {
             if (self.is_initialized) {
                 // Only a successful reattach lets the node be freed. On
                 // failure keep the effect (and resume playback); a later
-                // removal retries.
+                // removal retries. The source is the low-pass node when one
+                // is installed, so removing reverb keeps the cutoff. The
+                // target excludes the reverb node itself (outputTarget would
+                // return it while it is still installed).
+                const saved_reverb = self.reverb_node;
+                self.reverb_node = null;
+                const target = self.outputTarget();
+                self.reverb_node = saved_reverb;
                 const reattach = ma.ma_node_attach_output_bus(
-                    @ptrCast(&self.sound),
+                    self.outputSource(),
                     0,
-                    ma.ma_engine_get_endpoint(&self.driver.engine),
+                    target,
                     0,
                 );
                 if (reattach != ma.MA_SUCCESS) {
@@ -2978,16 +3006,116 @@ pub const Sample = struct {
     }
 
     /// Set the low-pass cutoff, MSS-normalized 0..1 (1.0 = open). Stored for
-    /// the getter; an attached filter gets cutoff*Nyquist Hz.
+    /// the getter; an attached filter and the built-in per-sample node both
+    /// get cutoff*Nyquist Hz, so the exported setter filters audio whether
+    /// or not an (unexported) filter is attached.
     pub fn setLowPassNormalized(self: *Sample, norm: f32) void {
         // MSS (update_low_pass_coef): cutoff < 0 or >= 0.999 is open (stored
         // as 1.0); else kept as-is.
         const eff: f32 = if (!(norm >= 0.0) or norm >= 0.999) 1.0 else norm;
         self.low_pass_cutoff_norm = eff;
-        const f = self.attached_filter orelse return;
         const rate = self.driver.engine_sample_rate;
         const nyquist = @as(f64, @floatFromInt(rate)) / 2.0;
-        f.setCutoff(@as(f64, eff) * nyquist);
+        if (self.attached_filter) |f| f.setCutoff(@as(f64, eff) * nyquist);
+        if (eff >= 1.0) {
+            self.removeLowPass();
+            return;
+        }
+        if (!self.is_initialized) return;
+        const cutoff_hz: f64 = @max(20.0, @min(@as(f64, eff) * nyquist, nyquist));
+        if (self.low_pass_node) |node| {
+            const config = ma.ma_lpf_config_init(ma.ma_format_f32, self.driver.engine_channels, @intCast(@max(rate, 1)), cutoff_hz, 2);
+            const result = ma.ma_lpf_node_reinit(&config, node);
+            if (result != ma.MA_SUCCESS) {
+                log("Sample.setLowPassNormalized: the LPF node rejected {d} Hz ({d}: {s}); the cutoff stays at its previous frequency\n", .{ cutoff_hz, result, root.maResultDescription(result) });
+            }
+            return;
+        }
+        self.wireLowPassWithCutoff(cutoff_hz);
+    }
+
+    /// Downstream node the sound (or its low-pass node) must feed: attached
+    /// filter first, then reverb, then the v9 bus, else the endpoint. The
+    /// sound's output slot is single, so the built-in low-pass composes as
+    /// sound -> low-pass -> this target instead of fighting filter/reverb/bus
+    /// for the slot.
+    pub fn outputTarget(self: *Sample) ?*ma.ma_node {
+        if (self.attached_filter) |f| return @ptrCast(&f.lpf_node.baseNode);
+        if (self.reverb_node) |node| return @ptrCast(&node.baseNode);
+        if (self.v9Bus()) |idx| {
+            if (self.driver.busAt(idx)) |bus| return @ptrCast(&bus.group.engineNode.baseNode);
+        }
+        return ma.ma_engine_get_endpoint(&self.driver.engine);
+    }
+
+    /// Node that currently owns the sound's output slot: the low-pass node
+    /// when installed, else the sound itself.
+    pub fn outputSource(self: *Sample) *ma.ma_node {
+        if (self.low_pass_node) |node| return @ptrCast(&node.baseNode);
+        return @ptrCast(&self.sound.engineNode);
+    }
+
+    /// Install the built-in low-pass for the stored cutoff, rewiring the
+    /// sound through it to the current downstream target. No-op when the
+    /// sound is not loaded (applyOutputRouting installs on load) or a node
+    /// already exists.
+    fn wireLowPass(self: *Sample) void {
+        if (self.low_pass_node != null or !self.is_initialized) return;
+        const rate = self.driver.engine_sample_rate;
+        const nyquist = @as(f64, @floatFromInt(@max(rate, 1))) / 2.0;
+        const cutoff_hz: f64 = @max(20.0, @min(@as(f64, self.low_pass_cutoff_norm) * nyquist, nyquist));
+        self.wireLowPassWithCutoff(cutoff_hz);
+    }
+
+    fn wireLowPassWithCutoff(self: *Sample, cutoff_hz: f64) void {
+        const node = self.driver.allocator.create(ma.ma_lpf_node) catch |err| {
+            log("Sample.setLowPassNormalized: failed to allocate the low-pass node ({any})\n", .{err});
+            return;
+        };
+        const config = ma.ma_lpf_node_config_init(self.driver.engine_channels, @intCast(@max(self.driver.engine_sample_rate, 1)), cutoff_hz, 2);
+        const result = ma.ma_lpf_node_init(@ptrCast(&self.driver.engine), &config, null, node);
+        if (result != ma.MA_SUCCESS) {
+            log("Sample.setLowPassNormalized: low-pass node init failed: {d} ({s})\n", .{ result, root.maResultDescription(result) });
+            self.driver.allocator.destroy(node);
+            return;
+        }
+        const target = self.outputTarget();
+        const attach_node = ma.ma_node_attach_output_bus(@ptrCast(&node.baseNode), 0, target, 0);
+        const attach_sound = if (attach_node == ma.MA_SUCCESS)
+            ma.ma_node_attach_output_bus(@ptrCast(&self.sound.engineNode), 0, @ptrCast(&node.baseNode), 0)
+        else
+            attach_node;
+        if (attach_sound != ma.MA_SUCCESS) {
+            log("Sample.setLowPassNormalized: wiring the low-pass node failed: {d} ({s}); the sample keeps its current output\n", .{ attach_sound, root.maResultDescription(attach_sound) });
+            // Restore the sound's previous downstream target if it was moved.
+            if (self.is_initialized) _ = ma.ma_node_attach_output_bus(@ptrCast(&self.sound.engineNode), 0, target, 0);
+            ma.ma_lpf_node_uninit(node, null);
+            self.driver.allocator.destroy(node);
+            return;
+        }
+        self.low_pass_node = node;
+    }
+
+    /// Remove the built-in low-pass, rewiring the sound straight to its
+    /// downstream target. Mirrors removeReverb: stop playback first, free
+    /// only after the sound is reattached, and keep the node on failure.
+    fn removeLowPass(self: *Sample) void {
+        const node = self.low_pass_node orelse return;
+        const was_playing = self.is_initialized and (ma.ma_sound_is_playing(&self.sound) != 0);
+        if (was_playing) _ = ma.ma_sound_stop(&self.sound);
+        if (self.is_initialized) {
+            const reattach = ma.ma_node_attach_output_bus(@ptrCast(&self.sound.engineNode), 0, self.outputTarget(), 0);
+            if (reattach != ma.MA_SUCCESS) {
+                log("Sample.removeLowPass: reattaching the sound failed ({d}: {s}); the low-pass node stays installed so the sound is not left wired to a freed node\n", .{ reattach, root.maResultDescription(reattach) });
+                if (was_playing) _ = ma.ma_sound_start(&self.sound);
+                return;
+            }
+        }
+        _ = ma.ma_node_detach_output_bus(@ptrCast(&node.baseNode), 0);
+        ma.ma_lpf_node_uninit(node, null);
+        self.driver.allocator.destroy(node);
+        self.low_pass_node = null;
+        if (was_playing) _ = ma.ma_sound_start(&self.sound);
     }
 
     pub fn setLoopCount(self: *Sample, count: i32) void {
