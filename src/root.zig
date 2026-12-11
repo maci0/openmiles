@@ -33,6 +33,25 @@ const builtin = @import("builtin");
 const logger = @import("utils/logger.zig");
 
 pub const log = logger.log;
+/// Handle registry, defined in utils/handle_registry.zig so pure engine
+/// files (input.zig, redbook.zig) can name it without importing this hub;
+/// re-exported here so `openmiles.HandleKind` / `.trackLiveHandle` /
+/// `.claimHandleRelease` keep their spellings for the other callers.
+const handle_registry = @import("utils/handle_registry.zig");
+pub const HandleKind = handle_registry.HandleKind;
+
+/// Wrappers over utils/handle_registry.zig passing the current
+/// `global_allocator` (tests swap it per test), so existing
+/// `openmiles.trackLiveHandle` / `.claimHandleRelease` callers keep their
+/// spelling. Leaf files that cannot import this hub call the registry
+/// directly with their own handle allocator.
+pub fn trackLiveHandle(kind: HandleKind, addr: usize) void {
+    handle_registry.trackLiveHandle(global_allocator, kind, addr);
+}
+
+pub fn claimHandleRelease(kind: HandleKind, addr: usize) bool {
+    return handle_registry.claimHandleRelease(global_allocator, kind, addr);
+}
 pub const fs_compat = @import("utils/fs_compat.zig");
 pub const wide = @import("utils/wide.zig");
 pub const removeFirst = @import("utils/list.zig").removeFirst;
@@ -1213,22 +1232,6 @@ pub fn unpublishProvider(p: *Provider) void {
 pub var global_timers: std.ArrayList(*Timer) = .empty;
 pub var global_timers_mutex: std.Io.Mutex = .init;
 
-/// Repeat-close forgiveness: live/released handle addresses, claimed by
-/// address only so a second release never dereferences freed memory. The
-/// state and logic live in utils/handle_registry.zig (a std/logger leaf) so
-/// leaf engine files that must not import this hub can claim too; these
-/// wrappers bind the library allocator (input.zig, redbook.zig name the
-/// leaf directly with their own allocator).
-pub const HandleKind = handle_registry.HandleKind;
-
-pub fn trackLiveHandle(kind: HandleKind, addr: usize) void {
-    handle_registry.trackLiveHandle(global_allocator, kind, addr);
-}
-
-pub fn claimHandleRelease(kind: HandleKind, addr: usize) bool {
-    return handle_registry.claimHandleRelease(global_allocator, kind, addr);
-}
-
 /// Most registered timers. Each registration appends a live timer (and,
 /// once started, a thread) freed only by release, so a
 /// register-without-release loop must stop at this ceiling.
@@ -1830,7 +1833,6 @@ pub const gainToMssVolume = mss_math.gainToMssVolume;
 // `openmiles.nowNs` and `openmiles.sleep` keep their public spelling for
 // api/ and the tests; the startup-time base further down stays here because
 // the installs that re-base it are this hub's.
-const handle_registry = @import("utils/handle_registry.zig");
 const clock_mod = @import("utils/clock.zig");
 pub const Clock = clock_mod.Clock;
 pub const clock = &clock_mod.clock;

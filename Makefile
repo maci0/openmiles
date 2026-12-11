@@ -78,8 +78,12 @@ endif
 
 # Ambient zig cache overrides would silently reuse objects built under
 # another zig or from another path, defeating check-toolchain and the
-# reproducibility gates; keep them out of every recipe shell.
-unexport ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR
+# reproducibility gates; keep them out of every recipe shell. The stdlib
+# and libc overrides are kept out for the same reason: `zig version`
+# still reports the pinned version under a hostile ZIG_LIB_DIR, so the
+# pin check cannot see a substituted stdlib, and ZIG_LIBC chooses the
+# libc include/lib paths the compiled C sees.
+unexport ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR ZIG_LIBC
 
 # SOURCE_DATE_EPOCH defaults to the HEAD commit time, so archives and any
 # toolchain honoring it (__DATE__/__TIME__ in clang) stamp identically here and

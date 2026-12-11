@@ -187,9 +187,11 @@ export LC_ALL=C
 unset ZIPOPT ZIP
 # GZIP reads compressor options (e.g. GZIP=-9) on every gzip-class run, and
 # ZIG_GLOBAL_CACHE_DIR / ZIG_LOCAL_CACHE_DIR would silently reuse objects
-# built under another zig or path. The packager asserts the zig pin itself,
-# so drop the ambient cache overrides a host could use to bypass it.
-unset GZIP ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR
+# built under another zig or path, and ZIG_LIB_DIR / ZIG_LIBC would
+# substitute the stdlib or libc the pinned `zig version` cannot see. The
+# packager asserts the zig pin itself, so drop the ambient overrides a
+# host could use to bypass it.
+unset GZIP ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR ZIG_LIBC
 
 command -v zip >/dev/null 2>&1 || {
   echo "error: zip not found on PATH (needed to build the release archive)" >&2

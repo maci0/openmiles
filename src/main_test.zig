@@ -1511,12 +1511,12 @@ test "AIL_serve survives an opposite-end clock rebase" {
     openmiles.useVirtualClock(std.math.maxInt(i64));
     defer openmiles.useRealClock();
     drv.serve_started.store(true, .release);
-    drv.last_serve_ns.store(std.math.maxInt(i64), .release);
+    drv.last_serve_ns.store(std.math.maxInt(i64));
     openmiles.clock.virtual_mutex.lockUncancelable(openmiles.io);
     openmiles.clock.virtual_ns = std.math.minInt(i64) + 1_000;
     openmiles.clock.virtual_mutex.unlock(openmiles.io);
     drv.serve(); // must not panic/wrap in the i64 gap subtraction
-    try testing.expectEqual(@as(i64, std.math.minInt(i64) + 1_000), drv.last_serve_ns.load(.acquire));
+    try testing.expectEqual(@as(i64, std.math.minInt(i64) + 1_000), drv.last_serve_ns.load());
 }
 
 test "getRedistDirectory is empty when none is set" {

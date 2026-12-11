@@ -839,6 +839,65 @@ const CapturedOnceI64 = struct {
     }
 };
 
+/// An i64 exchanged atomically without 64-bit atomics: two 32-bit halves
+/// behind a spinlock word, because `@atomicStore`/`@atomicRmw` on
+/// `std.atomic.Value(i64)` does not compile for x86-windows, the DLL's
+/// target (house rule of `CapturedOnceI64` above). Only `serve()` and its
+/// test twin touch it, once per serve, so the lock is uncontended in
+/// practice; a racing second serve spins briefly, then measures from the
+/// winner's reading, which is exactly the claimed-interval semantics.
+const LockedI64 = struct {
+    lock: std.atomic.Value(u32) = .init(0),
+    lo: std.atomic.Value(u32) = .init(0),
+    hi: std.atomic.Value(u32) = .init(0),
+
+    fn lockWord(self: *LockedI64) void {
+        while (self.lock.cmpxchgWeak(0, 1, .acquire, .monotonic) != null) {
+            std.atomic.spinLoopHint();
+        }
+    }
+
+    fn unlockWord(self: *LockedI64) void {
+        self.lock.store(0, .release);
+    }
+
+    pub fn load(self: *LockedI64) i64 {
+        self.lockWord();
+        defer self.unlockWord();
+        const bits = (@as(u64, self.hi.load(.monotonic)) << 32) | @as(u64, self.lo.load(.monotonic));
+        return @bitCast(bits);
+    }
+
+    pub fn store(self: *LockedI64, v: i64) void {
+        const bits: u64 = @bitCast(v);
+        self.lockWord();
+        defer self.unlockWord();
+        self.lo.store(@truncate(bits), .monotonic);
+        self.hi.store(@truncate(bits >> 32), .monotonic);
+    }
+
+    /// Exchange `v` in, returning the previous reading (atomic swap).
+    pub fn swap(self: *LockedI64, v: i64) i64 {
+        const bits: u64 = @bitCast(v);
+        self.lockWord();
+        defer self.unlockWord();
+        const prev_bits = (@as(u64, self.hi.load(.monotonic)) << 32) | @as(u64, self.lo.load(.monotonic));
+        self.lo.store(@truncate(bits), .monotonic);
+        self.hi.store(@truncate(bits >> 32), .monotonic);
+        return @bitCast(prev_bits);
+    }
+
+    pub fn fetchSub(self: *LockedI64, delta: i64) void {
+        self.lockWord();
+        defer self.unlockWord();
+        const cur_bits = (@as(u64, self.hi.load(.monotonic)) << 32) | @as(u64, self.lo.load(.monotonic));
+        const next: i64 = @bitCast(cur_bits -% @as(u64, @bitCast(delta)));
+        const bits: u64 = @bitCast(next);
+        self.lo.store(@truncate(bits), .monotonic);
+        self.hi.store(@truncate(bits >> 32), .monotonic);
+    }
+};
+
 pub const DigitalDriver = struct {
     engine: ma.ma_engine,
     allocator: std.mem.Allocator,
@@ -894,7 +953,7 @@ pub const DigitalDriver = struct {
     // ms delta drops every serve not crossing a ms boundary. Atomic: two
     // AIL_serve callers (game thread, audio thread) exchanging through this
     // pair must not tear the i64 or both integrate the same interval.
-    last_serve_ns: std.atomic.Value(i64) = .init(0),
+    last_serve_ns: LockedI64 = .{},
     // Whether last_serve_ns holds a reading; 0 is a valid reading (virtual
     // clock at 0), so a flag rather than a sentinel.
     serve_started: std.atomic.Value(bool) = .init(false),
@@ -1352,7 +1411,7 @@ pub const DigitalDriver = struct {
         // having stored their own reading, and the next serve measures from
         // whichever store lands last.
         if (!self.serve_started.swap(true, .acq_rel)) {
-            self.last_serve_ns.store(now, .release);
+            self.last_serve_ns.store(now);
             return;
         }
         // Claim this interval once: xchg hands the previous reading to one
@@ -1360,7 +1419,7 @@ pub const DigitalDriver = struct {
         // i128 gap: a clock rebase can put the two readings on opposite
         // ends of i64, where the subtraction panics/wraps; the clamp reads
         // a negative gap as zero elapsed either way.
-        const prev = self.last_serve_ns.swap(now, .acq_rel);
+        const prev = self.last_serve_ns.swap(now);
         const gap_ns: i128 = @as(i128, now) - @as(i128, prev);
         const dt: f32 = @floatCast(@as(f64, @floatFromInt(@max(@as(i128, 0), gap_ns))) / std.time.ns_per_ms);
         // No auto source (or zero elapsed time), nothing to advance: with
@@ -3531,7 +3590,7 @@ test "serve walks only auto-updating 3D sources, and toggling off drops the tick
     try std.testing.expectEqual(@as(u32, 1), drv.auto_update_count.load(.acquire));
 
     drv.serve(); // baseline
-    _ = drv.last_serve_ns.fetchSub(std.time.ns_per_ms, .acq_rel); // 1 ms of frame time
+    drv.last_serve_ns.fetchSub(std.time.ns_per_ms); // 1 ms of frame time
     drv.serve();
     try std.testing.expectApproxEqAbs(@as(f32, 1.0), auto_s.pos_x, 0.01);
     try std.testing.expectEqual(@as(f32, 0.0), manual_s.pos_x);
@@ -3539,7 +3598,7 @@ test "serve walks only auto-updating 3D sources, and toggling off drops the tick
     auto_s.setAutoUpdate(false);
     try std.testing.expectEqual(@as(usize, 0), drv.auto_samples_3d.items.len);
     try std.testing.expectEqual(@as(u32, 0), drv.auto_update_count.load(.acquire));
-    _ = drv.last_serve_ns.fetchSub(std.time.ns_per_ms, .acq_rel);
+    drv.last_serve_ns.fetchSub(std.time.ns_per_ms);
     drv.serve();
     try std.testing.expectApproxEqAbs(@as(f32, 1.0), auto_s.pos_x, 0.01);
 }
