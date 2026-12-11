@@ -3,7 +3,8 @@
 
 const std = @import("std");
 const clock = @import("../utils/clock.zig");
-const root = @import("../root.zig");
+const handle_registry = @import("../utils/handle_registry.zig");
+const log = @import("../utils/logger.zig").log;
 
 fn nowMs() i64 {
     return @divTrunc(clock.nowNs(), std.time.ns_per_ms);
@@ -46,15 +47,15 @@ pub const Redbook = struct {
     pub fn init(allocator: std.mem.Allocator) !*Redbook {
         const self = try allocator.create(Redbook);
         self.* = .{ .allocator = allocator };
-        root.trackLiveHandle(.redbook, @intFromPtr(self));
+        handle_registry.trackLiveHandle(self.allocator, .redbook, @intFromPtr(self));
         return self;
     }
 
     pub fn deinit(self: *Redbook) void {
         // Claim by address first, touching no field, as Sample.deinit
         // does: a repeat release names freed memory.
-        if (!root.claimHandleRelease(.redbook, @intFromPtr(self))) {
-            root.log("Redbook.deinit: this handle has already been released; the release is ignored\n", .{});
+        if (!handle_registry.claimHandleRelease(self.allocator, .redbook, @intFromPtr(self))) {
+            log("Redbook.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }
         self.allocator.destroy(self);

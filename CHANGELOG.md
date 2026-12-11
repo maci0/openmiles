@@ -41,6 +41,7 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+
 ## [0.11.8] - 2026-12-11
 
 ### Fixed
@@ -109,6 +110,23 @@ OpenMiles records notable changes using
 
 ## [0.11.6] - 2026-12-11
 
+### Breaking
+
+- Zig API (`src/root.zig`): the dead re-exports `satU64`,
+  `imaSamplesPerBlock`, `DecodedPcm`, `releaseAllChannels`,
+  `HPROVIDER`, `RIB_alloc_provider_handle_ptr`,
+  `RIB_register_interface_ptr`, `RIB_unregister_interface_ptr`,
+  `ADPCMDATA`, `FileCallbacks`, `setOpenFileError`,
+  `fileCallbackReadAllMalloc`, `fileCallbackReadAllInto`,
+  `last_digital_driver`, `last_midi_driver`, `claimMidiDriverClose`,
+  `destroyDigitalDriver`, and `destroyMidiDriver` are removed, and
+  `Redbook.trackCount` is deleted. None had an in-tree caller by that
+  spelling; the C ABI export tables are unchanged. Migration: name the
+  defining leaf (`src/utils/saturate.zig`, `src/engine/audio_encoding.zig`,
+  `src/engine/midi.zig`, `src/rib/provider.zig`), read the current driver
+  through `lastDigitalDriver` / `lastMidiDriver`, and drop `trackCount`
+  calls (a disc-less Redbook always reported 0).
+
 ### Fixed
 
 - Threat-model drift after the plugin-scan snapshot removal: references
@@ -124,6 +142,43 @@ OpenMiles records notable changes using
   seek test reaches its `pub` context and seek, and the virtual clock
   saturates at `maxInt(i64)` on advance instead of overflowing in safe
   builds.
+- Repeating a handle release no longer frees freed memory: a second
+  `AIL_release_sample_handle`, `AIL_release_3D_sample_handle`,
+  `AIL_close_filter`, `AIL_release_timer_handle`, `AIL_close_input`,
+  `AIL_redbook_close`, `AIL_mem_close`, `AIL_close_event`, or the ASI
+  stream close ends in the state one release left (a repeat
+  `AIL_mem_close` reports an empty buffer) instead of dereferencing the
+  freed handle. Tracked by address only, so the freed fields are never
+  touched.
+- `AIL_set_sample_loop_samples` counts per-channel samples (frames), not
+  bytes: a 100/200 count on a stereo sample now loops frames 100/200
+  (reported in bytes as 400/800), where the channel divide placed it
+  half as far.
+- Mixer millisecond-to-frame and playback-delay conversions round to the
+  nearest frame instead of truncating, and the clock, frame, beat, and
+  decoder-seek arithmetic saturates instead of wrapping or panicking at
+  the integer extremes; a NaN compressor envelope no longer silences
+  later clean frames.
+- `OPENMILES_DEBUG` ignores surrounding whitespace (`" 1 "` is on) instead
+  of reporting a padded launcher value as invalid, and an unreadable
+  `.version` in `build.zig.zon` fails the configure instead of baking an
+  empty version into the build.
+- The ADPCM and WAV builders and event construction refuse inputs past
+  the shared 256 MiB load ceiling before allocating, instead of growing
+  without limit.
+- Gate CLIs pin Python to UTF-8 under `LC_ALL=C`.
+
+### Changed
+
+- A closed provider leaves the application list with `removeFirst`
+  (swap-remove), so enumeration order after an unlink may change; the
+  plugin scan reads the loaded lists under one lock instead of copying a
+  per-file snapshot.
+- Module boundaries: the library clock and the miniaudio result
+  description live in `src/utils/clock.zig` and `src/utils/ma_result.zig`
+  (re-exported from `src/root.zig` under their public names), and the
+  duplicated result description in `audio_encoding.zig` is gone. Lint
+  gates and C warning groups tightened; no exported behaviour change.
 
 ## [0.11.5] - 2026-12-11
 

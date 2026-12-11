@@ -346,8 +346,8 @@ directory scan.
 2. `AIL_set_redist_directory` (`src/api/digital.zig:72 AIL_set_redist_directory`)
    records a game-supplied directory, and `loadAllAsi` scans it
    (`src/engine/digital.zig:1218 loadAllAsi`) on a directory change
-   (`src/root.zig:1719 loadAllAsi`) and when a digital driver opens
-   (`src/root.zig:2163 loadAllAsi`). The game may name any path, so a redist
+   (`src/root.zig:1654 loadAllAsi`) and when a digital driver opens
+   (`src/root.zig:2099 loadAllAsi`). The game may name any path, so a redist
    directory pointing at a download or per-user shared folder extends plugin
    execution to every plugin extension found there.
 3. `RIB_load_provider_library` (`src/api/rib.zig:562 RIB_load_provider_library`,
@@ -455,7 +455,7 @@ startup slot (`src/root.zig:1199 removeFirst`, via `unpublishProvider` at
 `src/root.zig:1173 unpublishProvider`); the walk snapshots the driver table and
 unlinks under `provider_mutex`, falling back to the last driver only
 (`src/root.zig:1203 removeFirst`, via `lastDigitalDriver` at
-`src/root.zig:1379 lastDigitalDriver`) when the snapshot allocation fails. A
+`src/root.zig:1314 lastDigitalDriver`) when the snapshot allocation fails. A
 fresh direct load is list-adopted and refcounted (see table), closing the
 repeat-load and enumeration forms of the gap.
 
@@ -475,7 +475,7 @@ Controls present:
   `openmiles.randomNameBytes`, which draws from the run's seeded PRNG under a
   simulation and otherwise from `io.randomSecure`; failure to obtain entropy
   fails closed, never falling back to a guessable name
-  (`src/root.zig:1944 randomNameBytes`, called from
+  (`src/root.zig:1880 randomNameBytes`, called from
   `src/api/rib.zig:403 randomNameBytes`).
 - The file is created with `.exclusive = true` (`src/api/rib.zig:425 exclusive`),
   so a planted name cannot be opened for overwrite and a racing replacement
@@ -565,12 +565,12 @@ Gaps:
 | Driver-list unlink on provider free, every live driver | `src/root.zig:1199 removeFirst` | Freed scan module handed out again or freed twice from any live driver's list; snapshot failure falls back to the last driver (`src/root.zig:1199 removeFirst`) |
 | Release attested pre-publish, draft, fail-on-unmatched | `.github/workflows/release.yml:534 provenance`, `.github/workflows/release.yml:556 draft` | Substituted/stale zip unverifiable; SHA256SUMS proves consistency, not origin |
 | Token minimization, tag validation | `.github/workflows/release.yml:22 permissions`, `.github/workflows/release.yml:59 TAG` | Build job gaining write scopes; dispatch tag steering publish |
-| Redist rescan only on an actual path change | `src/root.zig:1705 unchanged` | Repeated directory walks and double plugin loads from a game that re-sets the same redist path |
-| Redist path length refusal, MAX_PATH (260 UTF-16 units, 780 bytes UTF-8) | `src/root.zig:1677 redistPathFits` | An overlong redist path stored as its byte prefix, moving the plugin search to a parent directory the game never named; refusal keeps the previous directory and loads nothing |
+| Redist rescan only on an actual path change | `src/root.zig:1640 unchanged` | Repeated directory walks and double plugin loads from a game that re-sets the same redist path |
+| Redist path length refusal, MAX_PATH (260 UTF-16 units, 780 bytes UTF-8) | `src/root.zig:1612 redistPathFits` | An overlong redist path stored as its byte prefix, moving the plugin search to a parent directory the game never named; refusal keeps the previous directory and loads nothing |
 | Bank registry returns the loaded bank for a repeated path | `src/engine/soundbank.zig:105 registryAcquireBySource` | Duplicate copies of one bank accumulating on reload |
 | Stream ring depth clamped to the SDK range | `src/engine/stream_buffer.zig:122 clamped` | Caller-supplied buffer count turning into an oversized ring |
 | Mixer bus count capped per driver, 64 | `src/engine/digital.zig:787 max_mixer_buses`, `src/engine/digital.zig:1084 max_mixer_buses` | `AIL_allocate_bus` loop holding one node-graph sound group per call for the driver's life (no per-bus release, only `freeAllBusses` at `src/engine/digital.zig:1139 freeAllBusses`) |
-| Registry count caps, per driver/list/process (not byte caps) | samples 1024 (`src/engine/digital.zig:792 max_digital_samples`), 3D samples 4096 (`src/engine/digital.zig:798 max_3d_samples`), timers 256 (`src/root.zig:1300 max_registered_timers`), sequences 256 (`src/root.zig:1306 max_tracked_sequences`), providers 256 per list (`src/root.zig:1312 max_tracked_providers`), interfaces 256 per provider (`src/rib/provider.zig:48 max_registered_interfaces`), open in-memory images 64 (`src/rib/provider.zig:54 max_open_images`), open filters 64 (`src/engine/filter.zig:17 max_open_filters`), pending bank closes 16 (`src/engine/midi.zig:34 max_pending_bank_closes`), Miles instances 4096 (`src/engine/miles_events.zig:31 max_tracked_instances`) | Register/load-without-release loops growing one registry without bound; each cap bounds slots, not retained bytes, and provider/image caps are per list/process as named |
+| Registry count caps, per driver/list/process (not byte caps) | samples 1024 (`src/engine/digital.zig:792 max_digital_samples`), 3D samples 4096 (`src/engine/digital.zig:798 max_3d_samples`), timers 256 (`src/root.zig:1235 max_registered_timers`), sequences 256 (`src/root.zig:1241 max_tracked_sequences`), providers 256 per list (`src/root.zig:1247 max_tracked_providers`), interfaces 256 per provider (`src/rib/provider.zig:48 max_registered_interfaces`), open in-memory images 64 (`src/rib/provider.zig:54 max_open_images`), open filters 64 (`src/engine/filter.zig:17 max_open_filters`), pending bank closes 16 (`src/engine/midi.zig:34 max_pending_bank_closes`), Miles instances 4096 (`src/engine/miles_events.zig:31 max_tracked_instances`) | Register/load-without-release loops growing one registry without bound; each cap bounds slots, not retained bytes, and provider/image caps are per list/process as named |
 | 256 MiB bounds single-sourced, comptime equality assert | `src/utils/limits.zig:12 max_file_load_bytes`, `src/root.zig:145 max_declared_image_size` | Declared/pointer/converted caps drifting apart as independent literals |
 | Plugin extension allowlist and separator rejection | `src/root.zig:749 isPluginExtension` | Directory traversal in the CWD plugin scan |
 | Direct provider-load path gate: anchored `.asi`/`.m3d`/`.flt`, no `..`/forbidden codepoint/NTFS stream in any component/DOS device/UNC/`.`-or-empty-or-trailing-dot-or-space component, already-loaded dedup | `src/root.zig:824 isSafeProviderLibraryPath`, `src/api/rib.zig:569 isSafeProviderLibraryPath`, `src/root.zig:1121 findLoadedProviderByPath` | A data-built path reaching `RIB_load_provider_library` as an arbitrary extension, a search-order-relative or UNC name, a traversal/codepoint/stream/device name, or a second copy of a held module |
@@ -648,7 +648,7 @@ and the registry caps in section 7) bound individual registries, not the process
   (`src/engine/digital.zig:1218 loadAllAsi`) loads every plugin extension
   there. The game is not restricted to its own directory, so a game honouring a
   per-user or downloaded content path opens a plugin execution path the user
-  did not install. The rescan-on-change check (`src/root.zig:1705 unchanged`)
+  did not install. The rescan-on-change check (`src/root.zig:1640 unchanged`)
   skips re-walking a re-set identical path, but a game alternating between two
   paths re-walks both.
 - **Write-path abuse through `AIL_WAV_file_write`.** The export creates or
@@ -777,7 +777,7 @@ and the registry caps in section 7) bound individual registries, not the process
     `src/root.zig:1173 unpublishProvider`); only when the driver-table snapshot
     allocation fails does it unlink from the last driver alone
     (`src/root.zig:1203 removeFirst`, via `lastDigitalDriver` at
-    `src/root.zig:1379 lastDigitalDriver`), so a provider adopted into a
+    `src/root.zig:1314 lastDigitalDriver`), so a provider adopted into a
     non-last driver's list (`DigitalDriver.init` direct form) keeps a freed
     entry on that path.
 

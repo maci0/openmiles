@@ -7,7 +7,7 @@ const std = @import("std");
 const ma = @import("ma_c");
 const log = @import("../utils/logger.zig").log;
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
-const root = @import("../root.zig");
+const handle_registry = @import("../utils/handle_registry.zig");
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
 /// Audio capture device wrapping a miniaudio ma_device in capture mode.
@@ -75,14 +75,14 @@ pub const Input = struct {
             allocator.destroy(self);
             return error.CaptureBufferAllocFailed;
         };
-        root.trackLiveHandle(.input, @intFromPtr(self));
+        handle_registry.trackLiveHandle(self.allocator, .input, @intFromPtr(self));
         return self;
     }
 
     pub fn deinit(self: *Input) void {
         // Claim by address first, touching no field, as Sample.deinit
         // does: a repeat release names freed memory.
-        if (!root.claimHandleRelease(.input, @intFromPtr(self))) {
+        if (!handle_registry.claimHandleRelease(self.allocator, .input, @intFromPtr(self))) {
             log("Input.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }

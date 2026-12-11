@@ -3264,9 +3264,10 @@ test "reverb delay rounds to the nearest frame at the engine rate" {
     try testing.expectEqual(@as(u32, 13230), sample.reverb_delay_frames);
 }
 
-test "v9 loop samples are per-channel frames on stereo samples" {
-    // Per-channel samples are frames: 3 samples on a stereo sample is frame 3,
-    // not a byte count to divide by bytes-per-frame.
+test "v9 loop samples count per-channel samples as frames on stereo samples" {
+    // Per-channel samples are already frames (one per channel per frame):
+    // 3 samples is frame 3, not frame 1.5 rounded or floored. Dividing by
+    // the channel count (ae00b23's predecessor) halved a stereo loop.
     const s = try loadedSample(testing.allocator, 4096, 2, 8000); // stereo 16-bit
     const drv = s.driver;
     defer drv.deinit();
