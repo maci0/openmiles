@@ -43,18 +43,19 @@ OpenMiles records notable changes using
 
 ## [0.11.4] - 2026-12-11
 
-### Changed
-
-- MSS math helpers (`clampUnit`, `mssVolumeToGain`, and siblings) moved
-  from `src/root.zig` to the leaf `src/utils/mss_math.zig` and are
-  re-exported from the root, so engine files name them without the hub.
-  No behavior change.
-- Per-block audio loops in the digital, MIDI, and stream engines skip
-  redundant work (`src/engine/digital.zig`, `src/engine/midi.zig`,
-  `src/engine/stream_buffer.zig`).
-
 ### Fixed
 
+- A repeat `AIL_start_sample` / `AIL_start_3D_sample` (and their
+  `AIL_start_sample_at`, scheduled-start and playback-delay twins) or
+  `AIL_start_sequence` on a voice that is already playing no longer rewinds
+  it or re-fires its start callback: the second start is the same operation.
+  An explicit new start (an `AIL_start_sample_at` offset, a reschedule, or a
+  changed playback delay) still restarts, and a stopped, paused-after-stop,
+  or finished voice starts as before.
+- Gate CLIs name a mistyped flag instead of the missing argument, answer
+  `-h`/`--help` and `--version` under `sh`, and refuse to wait on a terminal
+  stdin: `check_test_collection.py --no-run` now exits 2 naming the pipe to
+  use instead of hanging for EOF.
 - Threat model and `SECURITY.md` corrected where the code already
   disagreed: `AIL_input_info` returns only a frame count and no shipped
   export hands microphone PCM to a caller; `isSafeWritePath` also
@@ -63,6 +64,26 @@ OpenMiles records notable changes using
   invoked; and the single-point-of-failure and vendored-surface notes
   name the direct whole-file path, the `dest` VFS form, the ELF fixup,
   and SBOM generation. No code change.
+
+### Changed
+
+- Per-block audio loops (limiter, compressor, mix clipping, tempo-fade
+  refresh) in the digital, MIDI, and stream engines
+  (`src/engine/digital.zig`, `src/engine/midi.zig`,
+  `src/engine/stream_buffer.zig`) skip redundant work: their per-frame
+  branches and copies when the block is quiet or unchanged. No exported
+  behaviour change.
+- The MSS math helpers (`clampUnit`, `clampUnitOr`, `v6Scale128`,
+  `mssVolumeToGain`, `gainToMssVolume`, `deg2rad`, `mss_epsilon`,
+  `user_data_slots`, `userDataIndex`, and siblings) moved from
+  `src/root.zig` to the leaf `src/utils/mss_math.zig`; `root.zig`
+  re-exports every name, so the `openmiles.*` spellings are unchanged
+  and engine files name them without the hub. A caller that imported
+  the helpers by file path imports `src/utils/mss_math.zig` or the
+  re-export instead. No exported behaviour change.
+- Docs and comments only: corrected the release notes and stale counts
+  (the threat-model corrections for the microphone and log sink stand as
+  recorded under 0.11.2).
 
 ## [0.11.3] - 2026-12-11
 
