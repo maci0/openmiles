@@ -110,32 +110,34 @@ fn registryAcquireBySource(source_path: []const u8) ?*Bank {
     return existing;
 }
 
-/// Drop one reference; true when it was the last. Decrement, last-reference
-/// test and unregister are one step under the registry lock against
+/// Drop one reference; true when it was the last. Membership in the registry
+/// is the claim, tested by address under the registry lock against
 /// registryAcquireBySource: a concurrent open either takes its reference first
-/// and keeps the bank alive, or misses it and loads its own. Split, an open
-/// could reference a bank then torn down under it, and two concurrent closes
-/// could lose a decrement. A repeat close that arrives after the last
-/// reference dropped (refs already 0, the entry already unregistered)
-/// returns false: there is no reference left to drop, and freeing again
-/// would be a double free.
+/// and keeps the bank alive, or misses it and loads its own. A repeat close
+/// names freed memory, so this never dereferences `bank` to decide: only a
+/// pointer still listed is live, and only its last reference unregisters and
+/// goes on to free. The entry is removed at the last reference, so a
+/// second close finds no entry and stops. (The bank list itself is the
+/// ledger; no separate handle-registry claim is needed.)
 fn registryRelease(bank: *Bank) bool {
     g_registry_mutex.lockUncancelable(io);
     defer g_registry_mutex.unlock(io);
-    if (bank.refs == 0) return false;
-    bank.refs -= 1;
-    if (bank.refs > 0) return false;
+    var found: ?usize = null;
     for (g_registry.items, 0..) |b, i| {
         if (b == bank) {
-            // orderedRemove, not swapRemove: registry order is resolution
-            // order (first-loaded wins a duplicated name). swapRemove would
-            // move the last-loaded bank into the slot, so an unload would
-            // change which bank answers a name it never defined. Cost: an O(n)
-            // shift over a handful of banks.
-            _ = g_registry.orderedRemove(i);
+            found = i;
             break;
         }
     }
+    const idx = found orelse return false;
+    bank.refs -= 1;
+    if (bank.refs > 0) return false;
+    // orderedRemove, not swapRemove: registry order is resolution order
+    // (first-loaded wins a duplicated name). swapRemove would move the
+    // last-loaded bank into the slot, so an unload would change which bank
+    // answers a name it never defined. Cost: an O(n) shift over a handful
+    // of banks.
+    _ = g_registry.orderedRemove(idx);
     return true;
 }
 
@@ -597,7 +599,8 @@ pub const Bank = struct {
     /// bank, so a re-open of a loaded bank and its matching close leave the
     /// state the first open alone would.
     pub fn deinit(self: *Bank) void {
-        // Another open still holds the bank; the last release frees it.
+        // The last release frees; see `registryRelease` for the refcount,
+        // the unregister, and why a repeat finds no entry to touch.
         if (!registryRelease(self)) return;
         self.teardown();
     }

@@ -10870,6 +10870,11 @@ test "opening the same soundbank file twice loads one bank" {
 
     api_v8.AIL_close_soundbank(second);
     try testing.expectEqual(before, openmiles.soundbank.loadedCount());
+
+    // A repeat close of the last handle is a no-op, not a double free: the
+    // address is re-presented after teardown freed the Bank.
+    api_v8.AIL_close_soundbank(second);
+    try testing.expectEqual(before, openmiles.soundbank.loadedCount());
 }
 
 test "AIL_get_event_contents returns the event bytecode pointer" {
