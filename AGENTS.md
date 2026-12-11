@@ -12,23 +12,22 @@ Every Markdown file and comment you touch:
 - Keep every constraint, invariant, requirement, prohibition, exception,
   verification step, path, command, reference, status and decision.
   Never weaken a requirement, add an assumption or drop actionable
-  information.
-- State only what the code or a run shows. No em dashes, filler or
-  marketing language.
+  information. Prefer compact structure.
+- Preserve behavior. State only what the code or a run shows. Omit em
+  dashes, filler and marketing language.
 - Do not touch functional code, shell or code examples, or machine-read
-  text (parsed tables and markers).
-- A `path:line anchor` in `docs/THREAT_MODEL.md` names the line holding
-  `anchor`. After an edit shifts lines in a referenced file, run
-  `make update-threat-model` and review each printed move. It rewrites only
-  references the majority shift explains and reports the rest untouched.
-  `make lint` re-checks them.
-- Comment-only edits: run `make lint` (comment text can shift anchors;
-  `zig fmt` also checks comments).
-- Published `CHANGELOG.md` sections are immutable. Record the change under
-  `## [Unreleased]`, then in the same commit bump `.version` in
-  `build.zig.zon` past the last tagged release, move the notes under
-  `## [<version>] - <date>` with footer compare links, bump the
-  `TEST_VERSION` fallback in `tests/test_utils.h`, and run
+  text (including parsed tables and markers).
+- A `path:line anchor` reference in `docs/THREAT_MODEL.md` names the line
+  holding `anchor`. After an edit shifts lines in a referenced file, run
+  `make update-threat-model` and review each printed move; it handles no
+  reference the majority shift cannot explain. `make lint` re-checks them.
+- Comment-only edits: run `make lint` only (`make test` cannot see them);
+  comment text can shift anchors, and `zig fmt` also checks comments.
+- Published `CHANGELOG.md` sections are immutable. An entry belongs under
+  `## [Unreleased]` only until its release is cut: cut it in the same commit
+  by bumping `.version` in `build.zig.zon` past the last tagged release,
+  moving the notes under `## [<version>] - <date>` with footer compare links,
+  bumping the `TEST_VERSION` fallback in `tests/test_utils.h`, and running
   `make update-sbom`. The gate also fails a consumer-facing change that
   lands after its section is cut with no later changelog entry
   (`make check-release-version`, in `make lint`), so a post-cut change

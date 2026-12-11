@@ -65,10 +65,19 @@ OpenMiles records notable changes using
   not frame 2 rounded from 1.5 (`src/main_test.zig`).
 - Performance verdicts no longer ride on wall time or on a scan counter
   that missed the work it guarded: the sound-bank swap test's elapsed
-  500 ms wait decides nothing (its counts and states still decide), the
-  enumeration counter now charges each `labelMatch` glob attempt, and
-  the `MThd` scan gains a work-count test that fails if either case
-  rescans its tail per candidate. No exported behaviour change.
+  500 ms wait decides nothing (its counts and states still decide; it
+  no longer skips outside ReleaseFast or asserts a wall-clock lower
+  bound), the enumeration counter now charges each `labelMatch` glob
+  attempt and each probe alongside visits, and the `MThd` scan gains a
+  work-count test that fails if either case rescans its tail per
+  candidate. No exported behaviour change.
+- v9 loop samples on compressed formats land at the requested frames:
+  `AIL_set_sample_loop_samples` now routes through the block-byte
+  conversion instead of `frame * decoded bytes-per-frame`, which shifted
+  IMA ADPCM loops blocks away from the request (`src/api/v9.zig`).
+- Threat-model anchor for `AIL_set_async_callbacks` re-pointed at its
+  current line after the `src/api/v9.zig` edit (`docs/THREAT_MODEL.md`).
+  `make lint` passes again.
 
 ### Changed
 
