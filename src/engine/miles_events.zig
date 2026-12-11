@@ -105,6 +105,11 @@ fn labelMatch(labels: []const u8, query: ?[*:0]const u8) bool {
     const q = if (query) |p| std.mem.span(p) else "";
     if (q.len == 0) return true;
     if (labels.len == 0) return false;
+    // Charge this entry's tokenize scans (query span plus labels scan):
+    // both run per visited entry, so a shape that grows them (a longer
+    // query re-spanned per entry) must move the counter, not hide inside
+    // the visit charge below.
+    enumerate_for_test_visits += q.len + labels.len;
     var qit = std.mem.tokenizeAny(u8, q, ", ");
     while (qit.next()) |qterm| {
         var lit = std.mem.tokenizeAny(u8, labels, ", ");
@@ -135,8 +140,9 @@ var state_mutex: std.Io.Mutex = .init;
 
 /// Work units done by `MilesEnumerateSoundInstances` since it was last
 /// reset: one per binary-search probe past the cursor, one per entry the
-/// scan visits, and one per `globMatch` attempt `labelMatch` runs for a
-/// visited entry. Test-only work counter: it lets a test fail when
+/// scan visits, one per `globMatch` attempt `labelMatch` runs for a
+/// visited entry, plus the query and labels bytes `labelMatch` tokenize
+/// per visited entry. Test-only work counter: it lets a test fail when
 /// enumeration rescans entries at or before the walk cursor, whatever
 /// path rescans them, and when the per-entry label work itself grows
 /// (e.g. re-tokenizing the query per entry is charged here, not hidden

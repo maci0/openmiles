@@ -12444,9 +12444,10 @@ test "perf: enumerating instances is linear, not quadratic" {
     // benchmark (none is kept in this tree): it counts each walk's work
     // units (binary-search probes past the cursor, plus entries the scan
     // visits, plus one per glob attempt `labelMatch` runs on a visited
-    // entry), so a rescan that returns to the head on every call, or a
-    // per-entry label cost that grows with the list, fails here even on a
-    // loaded machine, whichever path does the work.
+    // entry, plus the query and labels bytes it tokenizes per entry), so
+    // a rescan that returns to the head on every call, or a per-entry
+    // label cost that grows with the list, fails here even on a loaded
+    // machine, whichever path does the work.
     const ev = openmiles.miles_events;
     api_miles.MilesShutdownEventSystem();
     defer api_miles.MilesShutdownEventSystem();
@@ -12517,13 +12518,17 @@ test "perf: enumerating instances is linear, not quadratic" {
         if (seen2 > N) return error.TooMany;
     }
     try testing.expectEqual(@as(usize, 1), seen2);
-    // Visits are exact here (N-1 scans to the match, each with one glob
-    // attempt against its single label, so 2*(N-1) units); probes add at
-    // most log_steps for the terminating call. A rescan-from-head walk
-    // doubles both; a linear skip-to-cursor scans the N-1 prefix on that
-    // terminating call (each entry with its glob attempt counted), failing
-    // the bound below.
-    try testing.expect(ev.enumerate_for_test_visits <= 2 * (N - 1) + log_steps);
+    // Per entry the charges are exact: one visit, one glob attempt, the
+    // 4 query bytes and that entry's label bytes tokenized. Probes add
+    // at most log_steps for the terminating call. A rescan-from-head
+    // walk doubles every charge; a linear skip-to-cursor scans the N-1
+    // prefix on that terminating call (each entry's visit counted),
+    // failing the bound below.
+    var label_bytes: usize = 0;
+    for (ev.g_instances.items) |inst| label_bytes += inst.labels.len;
+    const walk2_bound: usize = 2 * (N - 1) + 4 * (N - 1) + label_bytes + log_steps;
+    try testing.expect(ev.enumerate_for_test_visits >= label_bytes);
+    try testing.expect(ev.enumerate_for_test_visits <= walk2_bound);
     // Bound the terminating call alone: no scans past the cursor, only
     // its binary-search probes.
     ev.enumerate_for_test_visits = 0;
