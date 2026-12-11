@@ -823,6 +823,15 @@ test "detectMidiSize returns the sentinel for a MIDI track walk that leaves the 
         'X',  'X',  0x00, 0x00, 0x00, 0x04,
     } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectMidiSize(&bad_first_track));
+
+    // Zero tracks declared: the loop never runs, so a huge header length
+    // must still report the sentinel, not 8 + hdr_size past it (which the
+    // caller's `== sentinel` refusal would slice as a 4 GiB length).
+    const huge_hdr_no_tracks = [_]u8{
+        'M',  'T',  'h',  'd',  0xFF, 0xFF, 0xFF, 0xFF,
+        0x00, 0x01, 0x00, 0x00, 0x00, 0x78,
+    } ++ @as([16]u8, @splat(0));
+    try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectMidiSize(&huge_hdr_no_tracks));
 }
 
 test "Sequence volume set and get roundtrip" {
@@ -7375,6 +7384,19 @@ const test_dls = [_]u8{
 test "dls_container xmiImageSize spans FORM+CAT groups" {
     try testing.expectEqual(@as(usize, 38), openmiles.dls_container.xmiImageSize(&test_xmi));
     try testing.expectEqual(@as(usize, 38), openmiles.dls_container.xmiImageSizePtr(&test_xmi));
+
+    // A bare FORM XMID is the whole image: trailing CAT-like bytes are not
+    // folded in, in either walker. (The slice walker folded them; the
+    // pointer walker did not.)
+    const bare = "FORM" ++ "\x00\x00\x00\x04" ++ "XMID" ++ "CAT " ++ "\x00\x00\x00\x08" ++ "XMID" ++ "1234";
+    try testing.expectEqual(@as(usize, 12), openmiles.dls_container.xmiImageSize(bare));
+    try testing.expectEqual(@as(usize, 12), openmiles.dls_container.xmiImageSizePtr(bare.ptr));
+
+    // A track claiming bytes past the buffer was not measured: the slice
+    // walker answers 0, not the whole buffer (which would swallow a
+    // trailing DLS bank as music).
+    const truncated_track = "MThd" ++ "\x00\x00\x00\x06" ++ "\x00\x01" ++ "\x00\x01" ++ "\x01\xE0" ++ "MTrk" ++ "\x00\x00\x00\x64" ++ "1234";
+    try testing.expectEqual(@as(usize, 0), openmiles.dls_container.xmiImageSize(truncated_track));
 }
 
 test "dls_container splits a merged XMI+DLS image" {

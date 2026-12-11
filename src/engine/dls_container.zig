@@ -35,8 +35,11 @@ pub fn xmiImageSize(data: []const u8) usize {
     var end = @min(align2(8 +| @as(usize, form_body)), data.len);
 
     // An XDIR group is followed by a `CAT  XMID` group holding the sequences;
-    // fold it into the extent when present.
+    // fold it into the extent when present. Only an XDIR group is followed
+    // by a CAT group (as in xmiImageSizePtr): a bare `FORM XMID` is the
+    // whole image, so trailing CAT-like bytes are not part of it.
     if (end +| 12 <= data.len and
+        std.mem.eql(u8, data[8..12], "XDIR") and
         std.mem.eql(u8, data[end .. end + 4], "CAT ") and
         std.mem.eql(u8, data[end + 8 .. end + 12], "XMID"))
     {
@@ -64,8 +67,14 @@ fn smfImageSize(data: []const u8) usize {
     while (found < num_tracks) {
         if (pos +| 8 > data.len) return 0;
         if (!std.mem.eql(u8, data[pos .. pos + 4], "MTrk")) return 0;
-        const trk_len = std.mem.readInt(u32, data[pos + 4 .. pos + 8][0..4], .big);
-        pos = @min(pos +| 8 +| @as(usize, trk_len), data.len);
+        const trk_len: usize = std.mem.readInt(u32, data[pos + 4 .. pos + 8][0..4], .big);
+        // A track claiming bytes past the buffer was not measured (as in
+        // the pointer walker's past-cap refusal): clamping
+        // pos to data.len would answer the whole buffer as music, trailing
+        // DLS bank included. The header offset was clamped the same way;
+        // refuse it too when every declared track is past the end.
+        if (pos +| 8 +| trk_len > data.len) return 0;
+        pos += 8 + trk_len;
         found += 1;
     }
     return pos;

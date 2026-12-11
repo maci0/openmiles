@@ -103,6 +103,12 @@ pub fn detectMidiSize(raw: [*]const u8) usize {
         const hdr_size = std.mem.readInt(u32, raw[4..8], .big);
         const num_tracks = std.mem.readInt(u16, raw[10..12], .big);
         var pos: usize = @as(usize, 8) +| hdr_size;
+        // An untouched header is not a measured image: with 0 tracks the
+        // loop below never runs, so a huge hdr_size would otherwise return
+        // pos past the sentinel, which the caller's `== sentinel` refusal
+        // misses and slices as a length. Bound the starting cursor too, as
+        // the per-track check does.
+        if (pos >= streaming_sentinel_size) return streaming_sentinel_size;
         var tracks_found: u16 = 0;
         while (tracks_found < num_tracks) {
             if (pos +| 8 > streaming_sentinel_size) return streaming_sentinel_size;
