@@ -41,6 +41,15 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.6] - 2026-12-11
+
+### Fixed
+
+- Threat-model drift after the plugin-scan snapshot removal: references
+  re-anchored, the already-loaded scan checks updated to the single-lock
+  `driverPluginLoaded` path, registry count caps and the unattested CI
+  workflow artifact added. No exported behaviour change.
+
 ## [0.11.5] - 2026-12-11
 
 ### Fixed
@@ -2638,7 +2647,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.5...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.6...HEAD
+[0.11.6]: https://github.com/maci0/openmiles/compare/v0.11.5...v0.11.6
 [0.11.5]: https://github.com/maci0/openmiles/compare/v0.11.4...v0.11.5
 [0.11.4]: https://github.com/maci0/openmiles/compare/v0.11.3...v0.11.4
 [0.11.3]: https://github.com/maci0/openmiles/compare/v0.11.2...v0.11.3

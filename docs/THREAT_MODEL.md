@@ -263,7 +263,7 @@ reservation, the XMIDI event list, is capped rather than sized from the chunk:
 `ensureTotalCapacity` takes `@min(evnt.len / 2, max_preallocated_events)`
 (`src/engine/xmidi.zig:231 ensureTotalCapacity`) against a 64K-event ceiling
 (`src/engine/xmidi.zig:93 max_preallocated_events`), and the list grows on
-demand past it. Mixer buses are the one caller-loop registry count-capped per
+demand past it. Mixer buses are one caller-loop registry count-capped per
 driver: 64 buses (`src/engine/digital.zig:770 max_mixer_buses`), enforced in
 `allocateBus` (`src/engine/digital.zig:1065 max_mixer_buses`); with no per-bus
 release, only `freeAllBusses` (`src/engine/digital.zig:1120 freeAllBusses`),
@@ -376,10 +376,13 @@ Controls on both scans:
   is rejected as `CON`, not read as a file `con `
   (`src/root.zig:884 isSafePluginFilename`).
 - A rescan skips an already-loaded module, so one module loads once per
-  process: `src/root.zig:1078 isPluginAlreadyLoaded` for the application list,
-  and `src/root.zig:1091 isPluginLoadedAnywhere` for both scans, which searches
-  the application list and the open driver's list, so neither scan loads a
-  module the other holds.
+  process: `adoptPlugin` re-checks identity under `provider_mutex`
+  (`src/root.zig:1038 adoptPlugin`, via `src/root.zig:1078 isPluginAlreadyLoaded`),
+  and the application scan checks both lists in one lock hold through
+  `driverPluginLoaded` (`src/root.zig:1103 driverPluginLoaded`, falling back to
+  `src/root.zig:1091 isPluginLoadedAnywhere` with no driver), while the driver
+  scan checks its own driver plus the application list the same way, so
+  neither scan loads a module the other holds.
 - The loaded module runs in-process with the game's full authority. This is the
   original MSS design; plugins are unsigned.
 
@@ -411,7 +414,11 @@ Gaps:
   (`.github/workflows/release.yml:22 permissions`) and the tag validated before
   checkout (`.github/workflows/release.yml:59 TAG`). Local/CI builds are
   unattested; the zip has no Authenticode signature, and attestation binds the
-  digest to the workflow only.
+  digest to the workflow only. CI uploads `zig-out` binaries as a workflow
+  artifact (`actions/upload-artifact`, `.github/workflows/ci.yml:392 uses`,
+  read-only token at `.github/workflows/ci.yml:13 permissions`); that artifact
+  is not a release asset and carries no attestation, so treat a CI artifact
+  DLL as unverified like any local build in threat 13.
 
 ## 4a. Plugin load without a scan
 
@@ -424,7 +431,7 @@ game-supplied path:
 | Extension allowlist `.asi`/`.m3d`/`.flt` | `src/root.zig:744 isPluginExtension`, applied in `sortedPluginNames` (`src/root.zig:959 isPluginExtension`) | Yes: `isPluginExtension` on the basename under either separator (`src/root.zig:883 isPluginExtension`); other extensions are refused before `Provider.load` |
 | Filename safety: `..`, NTFS streams, DOS device names, trailing dot/space | `src/root.zig:884 isSafePluginFilename`, applied in `sortedPluginNames` (`src/root.zig:960 isSafePluginFilename`) | Yes, on the basename (`src/root.zig:884 isSafePluginFilename`), plus a whole-path `..` refusal (`src/root.zig:876 indexOf`), a whole-path forbidden-codepoint refusal covering directory components (`src/root.zig:829 hasForbiddenCodepoint`), a colon refusal in any component but the drive prefix (`src/root.zig:835 rest`), and a per-component refusal of `.`, empty, and trailing-dot-or-space components (`src/root.zig:850 component`), which a scan does not need because it joins a vetted basename onto its directory |
 | Anchored path (no OS search-order resolution) | Yes by construction: the scan joins the basename onto its directory | Yes: bare names, `.`/`..`-first, root-relative, drive-relative, and UNC forms are refused (`src/root.zig:862 first_sep`, `src/root.zig:785 path`); a relative path with a real first directory component is accepted |
-| Already-loaded dedup, one module per process | `src/root.zig:1078 isPluginAlreadyLoaded`, `src/root.zig:1091 isPluginLoadedAnywhere` | Yes for a repeat: `findLoadedProviderByPath` returns the held module (`src/root.zig:1116 findLoadedProviderByPath`, called at `src/api/rib.zig:563 findLoadedProviderByPath`) instead of loading a second copy |
+| Already-loaded dedup, one module per process | `src/root.zig:1078 isPluginAlreadyLoaded`, `src/root.zig:1103 driverPluginLoaded` (application scan; `src/root.zig:1091 isPluginLoadedAnywhere` fallback) | Yes for a repeat: `findLoadedProviderByPath` returns the held module (`src/root.zig:1116 findLoadedProviderByPath`, called at `src/api/rib.zig:563 findLoadedProviderByPath`) instead of loading a second copy |
 | Random exclusive temp file | `src/api/rib.zig:414 exclusive` | No: it never takes the in-memory image path |
 | Adoption into a provider list | Scans adopt via `adoptPlugin` (`src/root.zig:1038 adoptPlugin`) | Yes: a fresh load is adopted into the application list (`src/api/rib.zig:577 adoptPlugin`) with one file reference, so a second call for the same path is answered with that module; each answer takes a `file_refs` reference (`src/root.zig:1116 findLoadedProviderByPath`) and only the free dropping the last one unpublishes and unloads it (`src/api/rib.zig:590 unpublishProvider`) |
 | Function-pointer entry (no path) | N/A | `RIB_load_static_provider_library` bypasses every row above, handing the caller's pointer straight to `RIB_Main` (`src/api/v7.zig:878 callStaticRibMain`). In-process caller trust is the only control; a data-built pointer is code execution with no gate to bypass. |
@@ -563,6 +570,7 @@ Gaps:
 | Bank registry returns the loaded bank for a repeated path | `src/engine/soundbank.zig:105 registryAcquireBySource` | Duplicate copies of one bank accumulating on reload |
 | Stream ring depth clamped to the SDK range | `src/engine/stream_buffer.zig:122 clamped` | Caller-supplied buffer count turning into an oversized ring |
 | Mixer bus count capped per driver, 64 | `src/engine/digital.zig:770 max_mixer_buses`, `src/engine/digital.zig:1065 max_mixer_buses` | `AIL_allocate_bus` loop holding one node-graph sound group per call for the driver's life (no per-bus release, only `freeAllBusses` at `src/engine/digital.zig:1120 freeAllBusses`) |
+| Registry count caps, per driver/list/process (not byte caps) | samples 1024 (`src/engine/digital.zig:775 max_digital_samples`), 3D samples 4096 (`src/engine/digital.zig:781 max_3d_samples`), timers 256 (`src/root.zig:1295 max_registered_timers`), sequences 256 (`src/root.zig:1301 max_tracked_sequences`), providers 256 per list (`src/root.zig:1307 max_tracked_providers`), interfaces 256 per provider (`src/rib/provider.zig:48 max_registered_interfaces`), open in-memory images 64 (`src/rib/provider.zig:54 max_open_images`), open filters 64 (`src/engine/filter.zig:13 max_open_filters`), pending bank closes 16 (`src/engine/midi.zig:34 max_pending_bank_closes`), Miles instances 4096 (`src/engine/miles_events.zig:31 max_tracked_instances`) | Register/load-without-release loops growing one registry without bound; each cap bounds slots, not retained bytes, and provider/image caps are per list/process as named |
 | 256 MiB bounds single-sourced, comptime equality assert | `src/utils/limits.zig:12 max_file_load_bytes`, `src/root.zig:145 max_declared_image_size` | Declared/pointer/converted caps drifting apart as independent literals |
 | Plugin extension allowlist and separator rejection | `src/root.zig:744 isPluginExtension` | Directory traversal in the CWD plugin scan |
 | Direct provider-load path gate: anchored `.asi`/`.m3d`/`.flt`, no `..`/forbidden codepoint/NTFS stream in any component/DOS device/UNC/`.`-or-empty-or-trailing-dot-or-space component, already-loaded dedup | `src/root.zig:819 isSafeProviderLibraryPath`, `src/api/rib.zig:558 isSafeProviderLibraryPath`, `src/root.zig:1116 findLoadedProviderByPath` | A data-built path reaching `RIB_load_provider_library` as an arbitrary extension, a search-order-relative or UNC name, a traversal/codepoint/stream/device name, or a second copy of a held module |
@@ -621,8 +629,8 @@ Single points of failure:
 
 Business-logic abuse, not memory corruption: an in-process caller behaving
 correctly but against the module's interest. The module has no process quota,
-rate limit, or per-session budget; the count caps below (banks, mixer buses)
-bound individual registries, not the process.
+rate limit, or per-session budget; the count caps below (banks, mixer buses,
+and the registry caps in section 7) bound individual registries, not the process.
 
 - **Aggregate bank memory is count-capped, not byte-capped, across distinct
   files.** The 256 MiB cap is per whole-file read, not per process. The bank
@@ -797,6 +805,8 @@ entry point in the code makes it applicable.
   DllMain.
 - Build to user (threat 13): tampering/spoofing via substituted zip;
   attestation before draft publish is the control, non-tagged builds have none.
+  CI workflow artifacts (`upload-artifact`, `.github/workflows/ci.yml:392 uses`)
+  are the same unattested class, not a release channel.
 
 ## History the code already demonstrates
 
