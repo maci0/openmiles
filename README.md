@@ -214,8 +214,9 @@ openmiles.fs_compat.fault = &schedule; // null in production
 loads, plugin directory scans and both ASI temp-image creation routes.
 `truncate_read` covers every whole-file read. `readWholeFile` refuses short
 reads, and `AIL_file_read` zero-fills the unread tail. `truncate_write`
-covers the ASI temp image, the only file the library writes. It discards
-a short write before the incomplete image can load. `remove` simulates
+covers every whole-file write (`AIL_file_write`, `AIL_WAV_file_write`, and
+the ASI temp image); each writer discards a short write, so an incomplete
+image cannot load. `remove` simulates
 deletion failure, including a locked image that stays on disk for the
 process lifetime. Without a schedule, reads, writes and deletes run normally.
 
@@ -276,8 +277,9 @@ checksums. Ship fixes as new versions.
 
 `-Dmss-version=<3|4|5|6|6.0|6.1|6.5|6.6|7|8|9>` (default `9`) selects which Miles
 release the export table mimics. `6` and `6.6` are the same build (both encode
-66); the other values are distinct. Each value reproduces that version's
-reference `mss32.dll` export table with **zero missing decorated exports**,
+66); the other values are distinct. Each swept value reproduces that
+version's reference `mss32.dll` export table with **zero missing decorated
+exports** (`6`, `6.0`, and `6.6` are unswept, see below),
 including per-version ABI quirks (functions whose stdcall arity changed
 across releases, e.g. `init_sample` `@4→@12→@8`, the v5 5-arg 3D-distance
 variants, the v7-only DSP-stage API, and the v8 vs v9 `Miles*` event-API
@@ -662,10 +664,9 @@ fuzz suites reach every export. Of the harnesses in `tests/`, CI runs only
 `native_rib_test` via `make harnesses` and skips the four Windows C harnesses.
 [CONTRIBUTING.md](CONTRIBUTING.md)
 
-See the per-function matrix in [docs/API_STATUS.md](docs/API_STATUS.md).
-The *Behavioural fidelity audit* checks getter round-trips, null/error
-sentinels, init defaults and sample/stream lifecycle function by function
-against MSS SDK `wavefile.cpp`/`m3d.cpp`/`mssstrm.cpp`. See the audit in
+See the per-function matrix and the *Behavioural fidelity audit* (getter
+round-trips, null/error sentinels, init defaults and sample/stream
+lifecycle against MSS SDK `wavefile.cpp`/`m3d.cpp`/`mssstrm.cpp`) in
 [docs/API_STATUS.md](docs/API_STATUS.md).
 
 | Category | Status |

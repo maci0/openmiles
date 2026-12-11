@@ -20,7 +20,7 @@ Major API groups by historical MSS version and **OpenMiles** support.
 | Function Group | Intro | AIL v2 | MSS v3 | MSS 6.6 | OpenMiles | Notes |
 |:---|:---:|:---:|:---:|:---:|:---:|:---|
 | Basic Init (`startup`, `shutdown`) | v3 | 🔴 | 🟢 | 🟢 | 🟢 Full | rebranded in v3. |
-| Legacy Driver Init (`install_driver`) | v2 | 🟢 | 🟢 | ⚪ | 🔴 None | AIL-era entry point; no build exports it |
+| Legacy Driver Init (`AIL_install_driver`) | v2 | 🟢 | 🟢 | ⚪ | 🔴 None | AIL-era entry point; no build exports it |
 | Error Handling (`last_error`) | v3 | 🔴 | 🟢 | 🟢 | 🟢 Full | |
 | Preference Management | v3 | 🔴 | 🟢 | 🟢 | 🟢 Full | |
 | Redist Handling (`redist_dir`) | v6 | 🔴 | 🔴 | 🟢 | 🟢 Full | Stores path and scans for .asi/.m3d/.flt plugins |
@@ -31,7 +31,7 @@ Major API groups by historical MSS version and **OpenMiles** support.
 ## 2. Digital Audio (Samples & Streams)
 | Function Group | Intro | AIL v2 | MSS v3 | MSS 6.6 | OpenMiles | Notes |
 |:---|:---:|:---:|:---:|:---:|:---:|:---|
-| `DIG_` Prefix Functions | v2 | 🟢 | 🟢 | ⚪ | 🔴 None | Aliases not yet exported |
+| `DIG_` Prefix Functions | v2 | 🟢 | 🟢 | ⚪ | 🔴 None | No build exports `DIG_` aliases |
 | `AIL_` Prefix Functions | v3 | 🔴 | 🟢 | 🟢 | 🟢 Full | |
 | Sample Allocation/Release | v2 | 🟢 | 🟢 | 🟢 | 🟢 Full | |
 | Volume / Panning Control | v2 | 🟢 | 🟢 | 🟢 | 🟢 Full | |
@@ -51,7 +51,7 @@ Major API groups by historical MSS version and **OpenMiles** support.
 ## 4. MIDI & XMIDI
 | Function Group | Intro | AIL v2 | MSS v3 | MSS 6.6 | OpenMiles | Notes |
 |:---|:---:|:---:|:---:|:---:|:---:|:---|
-| `MDI_` Prefix Functions | v2 | 🟢 | 🟢 | ⚪ | 🔴 None | Aliases not yet exported |
+| `MDI_` Prefix Functions | v2 | 🟢 | 🟢 | ⚪ | 🔴 None | No build exports `MDI_` aliases |
 | XMIDI Branching | v2 | 🟢 | 🟢 | 🟢 | 🟢 Full | Tempo fade, position seek with channel state replay |
 | DLS / SF2 Loading | v4 | 🔴 | 🔴 | 🟢 | 🟢 Full | Dropped after v7 |
 

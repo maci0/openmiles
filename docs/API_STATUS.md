@@ -133,7 +133,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_compress_ADPCM` | 🟢 Implemented | |
 | `AIL_decompress_ADPCM` | 🟢 Implemented | |
 | `AIL_load_sample_buffer` | 🟢 Implemented | True double-buffered streaming: with a format set via `AIL_set_sample_type`, feeds the buffer (zero-copy) into a custom `ma_data_source` that ping-pongs the two app buffers. A slot that still holds an unsubmitted buffer is refused: -1 with the reason in `AIL_last_error`, and no SOB |
-| `AIL_minimum_sample_buffer_size` | ⚪ Stub | Ignores `rate`/`format`, returns a constant 2048; the SDK formula needs driver values miniaudio does not expose |
+| `AIL_minimum_sample_buffer_size` | ⚪ Stub | Ignores `rate`/`format`, returns a constant 2048 for a live driver (0 for null); the SDK formula needs driver values miniaudio does not expose |
 | `AIL_register_EOB_callback` | 🟢 Implemented | |
 | `AIL_register_SOB_callback` | 🟢 Implemented | |
 | `AIL_sample_buffer_info` | 🟢 Implemented | Returns pos/len of both stream buffers (matches MSS `pos0/len0/pos1/len1` signature) |
@@ -300,7 +300,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_set_3D_sample_file` | 🟢 Implemented | Loads audio data from memory buffer into Sample3D |
 | `AIL_set_3D_position` | 🟢 Implemented | Sets position on Sample3D via miniaudio spatial audio |
 | `AIL_set_3D_velocity` | 🟢 Implemented | Sets velocity on Sample3D via miniaudio spatial audio |
-| `AIL_set_3D_orientation` | 🟡 Partial | Sets forward + up for listener; up vector stored but not applied to individual Sample3D objects (miniaudio per-sound limitation) |
+| `AIL_set_3D_orientation` | 🟡 Partial | Sets forward + up for listener (up reaches `ma_engine_listener_set_world_up`); for a sample, forward reaches `ma_sound_set_direction` and up is stored normalized but not applied (miniaudio per-sound limitation) |
 | `AIL_set_3D_sample_distances` | 🟢 Implemented | Sets min/max distance via miniaudio spatial audio |
 | `AIL_set_listener_3D_position` | 🟢 Implemented | Sets listener position via `ma_engine_listener_set_position` |
 | `AIL_set_listener_3D_velocity` | 🟢 Implemented | Sets listener velocity via `ma_engine_listener_set_velocity` |
@@ -514,7 +514,7 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
   `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows and delegates
   to `std.DynLib` elsewhere.
 - Windows (`x86-windows` ReleaseFast) and native `libmss32.so` both build
-  clean. The native test suite runs 676 declared unit tests (7 skipped in the
+  clean. The native test suite runs 705 declared unit tests (7 skipped in the
   default native build on this host; `make check-tests-collected` asserts
   every declared test ran) plus a multi-seed fuzz harness that calls every
   exported function taking caller input with adversarial inputs; all pass. On
