@@ -145,11 +145,47 @@ fn testNameMatch(b: *std.Build, filter: []const u8, want: ?[]const u8) struct { 
     return .{ .count = count, .want_matched = want_matched };
 }
 
+fn isTestIdentStart(c: u8) bool {
+    return (c >= 'A' and c <= 'Z') or (c >= 'a' and c <= 'z') or c == '_';
+}
+
+/// True when `rest` (just after `test `) opens an anonymous or decl-ref
+/// test: `{` at once, or `<ident> {`. Prose like `test foo` (no brace)
+/// does not trip.
+fn isAnonTest(rest: []const u8) bool {
+    if (rest.len == 0) return false;
+    if (rest[0] == '{') return true;
+    if (!isTestIdentStart(rest[0])) return false;
+    var i: usize = 0;
+    while (i < rest.len and (isTestIdentStart(rest[i]) or (rest[i] >= '0' and rest[i] <= '9') or rest[i] == '.')) : (i += 1) {}
+    return i < rest.len and rest[i] == ' ' and i + 1 < rest.len and rest[i + 1] == '{';
+}
+
 /// Count the `test "name"` declarations in one source whose name contains
-/// `filter`, noting whether `want` is among them. Only the literal form, the
-/// only one the tree uses, is read; a filter naming a comptime-built name is
-/// reported as unmatched.
+/// `filter`, noting whether `want` is among them. Only the literal form is
+/// read. An anonymous (`test {`) or decl-ref (`test name {`) block has no
+/// string for a filter to match, so it would read as unmatched while still
+/// running unfiltered; refuse it at configure instead. The gates
+/// (check_test_collection.py, check_test_skips.py) fail the same shape.
 fn countTestNames(src: []const u8, filter: []const u8, want: ?[]const u8, count: *usize, want_matched: *bool) void {
+    // Anonymous/decl-ref shapes, line-anchored like the gates' regexes:
+    // `test {` at once, or `test <ident> {` (a dotted decl path included).
+    // Offset 0 has no preceding newline, so seed the scan there too.
+    if (std.mem.startsWith(u8, src, "test ") and isAnonTest(src[5..])) {
+        std.debug.print("error: anonymous/decl-ref test in src/ has no string name for -Dtest-filter to match; declare it as test \"...\" (see scripts/check_test_collection.py)\n", .{});
+        std.process.exit(2);
+    }
+    var scan: usize = 0;
+    while (std.mem.indexOfPos(u8, src[scan..], 0, "\ntest ")) |rel| {
+        const at = scan + rel + 1;
+        if (isAnonTest(src[at + 5 ..])) {
+            std.debug.print("error: anonymous/decl-ref test in src/ has no string name for -Dtest-filter to match; declare it as test \"...\" (see scripts/check_test_collection.py)\n", .{});
+            std.process.exit(2);
+        }
+        scan = at + 5;
+    }
+    // Leading whitespace before `test` (indented blocks) is not scanned:
+    // every declaration in this tree sits at column 0.
     const decl = "test \"";
     var pos: usize = 0;
     while (std.mem.indexOfPos(u8, src, pos, decl)) |at| {

@@ -41,6 +41,10 @@ PROG = "check_test_skips.py"
 NOTES = ROOT / "scripts" / "print_test_skips.sh"
 DYNLIB = ROOT / "src" / "utils" / "dynlib.zig"
 TEST_DECL_RE = re.compile(r'^\s*test\s+"([^"]*)"', re.MULTILINE)
+# Anonymous/decl-ref tests carry no string name, so skip_sites() cannot
+# attribute a SkipZigTest inside one to a note. Held here as in
+# check_test_collection.py: name the test `test "..."` instead.
+ANON_TEST_DECL_RE = re.compile(r"^\s*test\s+(?:\{|[A-Za-z_][\w.]*\s*\{)", re.MULTILINE)
 SKIP_PREFIX = "return error.SkipZigTest"
 
 # zig arch -> the uname -m spellings that may name it. print_test_skips.sh
@@ -302,10 +306,19 @@ def main(argv: list[str] | None = None) -> int:
     files = [Path(f) for f in args.files] or sorted((ROOT / "src").rglob("*.zig"))
     try:
         all_sites = [site for path in files for site in skip_sites(path)]
+        anonymous = [
+            f"UNNAMED  {path}:{text.count(chr(10), 0, m.start()) + 1}: "
+            "anonymous/decl-ref test has no string name for a skip note; "
+            'declare it as test "..."'
+            for path in files
+            for text in [path.read_text(encoding="utf-8", errors="replace")]
+            for m in ANON_TEST_DECL_RE.finditer(text)
+        ]
     except OSError as exc:
         print(f"{PROG}: cannot read a source file: {exc}", file=sys.stderr)
         return 1
     problems, named = problems_for(all_sites, notes)
+    problems += anonymous
     declared = {name for name, _, _ in all_sites if name}
     # Staleness needs the full tree: auditing one file would call every
     # other test's note stale.

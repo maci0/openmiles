@@ -70,6 +70,12 @@ TEST_DECL = re.compile(r'^\s*test\s+"([^"]*)"', re.MULTILINE)
 # NUL, so a type fragment appended to a name reads as that fragment, never a
 # test.
 EMBEDDED_NAME = re.compile(rb"[A-Za-z0-9_]+\.test\.([^\x00-\x1f\x7f]{1,200}?)\x00")
+# Anonymous (`test { ... }`) and decl-ref (`test name { ... }`) blocks have
+# no string name for the gates below to match: the runner names them by
+# their enclosing decl. A file nothing imports can hide one while every
+# name-based check stays green, so anonymous_tests() fails them by
+# location; name the test with `test "..."` instead.
+ANON_TEST_DECL = re.compile(r"^\s*test\s+(?:\{|[A-Za-z_][\w.]*\s*\{)", re.MULTILINE)
 
 
 def declared_tests():
@@ -79,6 +85,17 @@ def declared_tests():
         for name in (zig_unescape(n) for n in TEST_DECL.findall(text)):
             names.setdefault(name, []).append(str(path.relative_to(ROOT)))
     return names
+
+
+def anonymous_tests() -> list[str]:
+    """Locations of anonymous/decl-ref tests the name gates cannot see."""
+    places = []
+    for path in sorted((ROOT / "src").rglob("*.zig")):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for match in ANON_TEST_DECL.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            places.append(f"{path.relative_to(ROOT)}:{line}")
+    return places
 
 
 def embedded_names(data):
@@ -268,7 +285,17 @@ def main(argv=None):
         f"{len(declared) - len(missing)}/{len(declared)} declared tests collected; "
         f"{len(missing)} missing, {len(extra)} undeclared"
     )
-    return 1 if missing or extra else 0
+    # Anonymous/decl-ref tests run under their decl name, never a declared
+    # string, so the name comparison above cannot see them pass or miss.
+    # Fail by location: name the test `test "..."` so this gate and the
+    # -Dtest-filter scan can account for it.
+    anonymous = anonymous_tests()
+    for place in anonymous:
+        print(
+            f"ANONYMOUS {place}: test has no string name and runs "
+            'unaccounted; declare it as test "..."'
+        )
+    return 1 if missing or extra or anonymous else 0
 
 
 if __name__ == "__main__":
