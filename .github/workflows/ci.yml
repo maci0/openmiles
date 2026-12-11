@@ -25,6 +25,7 @@ jobs:
       # zig directly.
       PYTHONHASHSEED: "0"
       PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
       LC_ALL: C
       TZ: UTC
     strategy:

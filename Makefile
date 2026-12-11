@@ -19,6 +19,11 @@ PYTHON := $(shell command -v python3 2>/dev/null || command -v python 2>/dev/nul
 # command-line assignment still wins.
 export PYTHONHASHSEED = 0
 export PYTHONDONTWRITEBYTECODE = 1
+# PYTHONUTF8=1: LC_ALL=C alone leaves Python's stdout/stderr in ASCII on
+# POSIX, so a gate printing a non-ASCII path or test name crashes with
+# UnicodeEncodeError instead of its finding. UTF-8 mode pins the encoding
+# the gates already read and write explicitly.
+export PYTHONUTF8 = 1
 export LC_ALL := C
 export TZ := UTC
 

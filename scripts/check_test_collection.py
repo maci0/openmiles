@@ -149,7 +149,9 @@ def pick_test_binaries():
         binary = directory / name
         if not binary.is_file():
             binary = directory / (name + ".exe")
-        if not binary.is_file() or not os.access(binary, os.X_OK):
+        # X_OK is the POSIX exec bit; on Windows os.access ignores it for
+        # .exe files a runner ACL can deny, so only require it off Windows.
+        if not binary.is_file() or (os.name != "nt" and not os.access(binary, os.X_OK)):
             print(
                 f"error: {binary} was not installed by test-binaries; collection cannot be read",
                 file=sys.stderr,

@@ -44,6 +44,7 @@ jobs:
       # gen_sbom.py --check, check_vendored.py) rather than via `make lint`.
       PYTHONHASHSEED: "0"
       PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
       LC_ALL: C
       TZ: UTC
       # The tag being released, on a push and on a manual re-run alike.

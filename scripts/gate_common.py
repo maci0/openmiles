@@ -73,7 +73,7 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     repository than the checkout it gates.
     """
     env = dict(os.environ)
-    env.update({"LC_ALL": "C", "TZ": "UTC", "PYTHONHASHSEED": "0"})
+    env.update({"LC_ALL": "C", "TZ": "UTC", "PYTHONHASHSEED": "0", "PYTHONUTF8": "1"})
     if not env.get("SOURCE_DATE_EPOCH"):
         env["SOURCE_DATE_EPOCH"] = "0"
     for var in (
