@@ -4133,6 +4133,104 @@ test "IMA ADPCM step/index tables match the SDK (mssadpcm.cpp) byte-for-byte" {
     for (sdk_next, 0..) |v, i| try testing.expectEqual(v, enc.ima_index_table[i]);
 }
 
+test "vendored PCM conversion matches the scalar reference bit-for-bit" {
+    // The shipped DLL runs the vendored SSE2 conversions (16-byte aligned
+    // fast path, 8-wide batches) at the baseline x86-windows level; the
+    // native test target compiles them on the host CPU. Compare every
+    // output lane as integer bits against the scalar reference formulas
+    // (miniaudio's __reference bodies, copied here so a vendored change
+    // that diverges fails instead of drifting with it): the decoded bytes
+    // are the product, and a tolerance or a final checksum would hide a
+    // one-lane difference. NaN inputs are excluded from the f32 lanes:
+    // the scalar cast is undefined there and the SSE2 convert saturates
+    // to INT_MIN, so no scalar bits exist to match; NaN never reaches
+    // these conversions from a decoded file (PCM samples are finite).
+    const ma = openmiles.ma;
+    const allocator = testing.allocator;
+
+    // f32 -> s16, no dither: scalar clips to [-1, 1], scales by 32767,
+    // truncates. The SSE2 path has no clip but packs saturate, so finite
+    // out-of-range lanes still match; the 8-wide batch and the short
+    // tail (3 lanes) both run.
+    {
+        const n: usize = 13;
+        const src = try allocator.alignedAlloc(f32, .@"16", n);
+        defer allocator.free(src);
+        const dst = try allocator.alignedAlloc(i16, .@"16", n);
+        defer allocator.free(dst);
+        const edges = [_]f32{ 0, -0.0, 0.5, -0.5, 1, -1, 1.00003, -1.00003, 2, -2, 0.99999, -0.99999, 1e-30 };
+        @memcpy(src, &edges);
+        @memset(dst, 0x5A);
+        ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s16, src.ptr, ma.ma_format_f32, n, 1, ma.ma_dither_mode_none);
+        for (edges, 0..) |x, i| {
+            const clipped: f32 = if (x < -1) -1 else if (x > 1) 1 else x;
+            const want: i32 = @intFromFloat(clipped * 32767.0);
+            try testing.expectEqual(@as(i16, @intCast(want)), dst[i]);
+        }
+    }
+    // s16 -> f32: division by 32768.
+    {
+        const n: usize = 9;
+        const src = try allocator.alignedAlloc(i16, .@"16", n);
+        defer allocator.free(src);
+        const dst_f32 = try allocator.alignedAlloc(f32, .@"16", n);
+        defer allocator.free(dst_f32);
+        const edges = [_]i16{ 0, 1, -1, 32767, -32768, 16384, -16384, 12345, -22222 };
+        @memcpy(src, &edges);
+        @memset(@as([*]u8, @ptrCast(dst_f32.ptr))[0 .. n * 4], 0xA5);
+        ma.ma_convert_pcm_frames_format(dst_f32.ptr, ma.ma_format_f32, src.ptr, ma.ma_format_s16, n, 1, ma.ma_dither_mode_none);
+        for (edges, 0..) |s, i| {
+            const want: f32 = @as(f32, @floatFromInt(s)) / 32768.0;
+            try testing.expectEqual(@as(u32, @bitCast(want)), @as(u32, @bitCast(dst_f32[i])));
+        }
+    }
+    // s16 -> s32: shift left 16.
+    {
+        const n: usize = 13;
+        const src = try allocator.alignedAlloc(i16, .@"16", n);
+        defer allocator.free(src);
+        const dst_s32 = try allocator.alignedAlloc(i32, .@"16", n);
+        defer allocator.free(dst_s32);
+        const edges = [_]i16{ 0, 1, -1, 32767, -32768, 16384, -16384, 12345, -22222, 100, -100, 255, -256 };
+        @memcpy(src, &edges);
+        @memset(@as([*]u8, @ptrCast(dst_s32.ptr))[0 .. n * 4], 0xA5);
+        ma.ma_convert_pcm_frames_format(dst_s32.ptr, ma.ma_format_s32, src.ptr, ma.ma_format_s16, n, 1, ma.ma_dither_mode_none);
+        for (edges, 0..) |s, i| {
+            try testing.expectEqual(@as(i32, s) << 16, dst_s32[i]);
+        }
+    }
+    // s32 -> s16: arithmetic shift right 16.
+    {
+        const n: usize = 13;
+        const src = try allocator.alignedAlloc(i32, .@"16", n);
+        defer allocator.free(src);
+        const dst = try allocator.alignedAlloc(i16, .@"16", n);
+        defer allocator.free(dst);
+        const edges = [_]i32{ 0, 1, -1, 65536, -65536, std.math.maxInt(i32), std.math.minInt(i32), 0x12345678, -0x12345678, 32767 << 16, -32768 << 16, 1 << 30, -(1 << 30) };
+        @memcpy(src, &edges);
+        @memset(dst, 0x5A);
+        ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s16, src.ptr, ma.ma_format_s32, n, 1, ma.ma_dither_mode_none);
+        for (edges, 0..) |s, i| {
+            try testing.expectEqual(@as(i16, @intCast(s >> 16)), dst[i]);
+        }
+    }
+    // u8 -> s16, no dither: (x - 128) << 8.
+    {
+        const n: usize = 13;
+        const src = try allocator.alignedAlloc(u8, .@"16", n);
+        defer allocator.free(src);
+        const dst = try allocator.alignedAlloc(i16, .@"16", n);
+        defer allocator.free(dst);
+        const edges = [_]u8{ 0, 1, 127, 128, 129, 255, 64, 192, 32, 224, 100, 200, 42 };
+        @memcpy(src, &edges);
+        @memset(dst, 0x5A);
+        ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s16, src.ptr, ma.ma_format_u8, n, 1, ma.ma_dither_mode_none);
+        for (edges, 0..) |u, i| {
+            try testing.expectEqual(@as(i16, @intCast((@as(i32, u) - 128) << 8)), dst[i]);
+        }
+    }
+}
+
 test "buildAdpcmWav carries the IMA step index across block headers (MSS parity)" {
     // MSS (mssadpcm.cpp) carries the step index across blocks: each block
     // header stores the value carried from the prior block, not 0. A loud,

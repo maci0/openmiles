@@ -45133,7 +45133,7 @@ static MA_INLINE void ma_pcm_u8_to_s16__reference(void* dst, const void* src, ma
     for (i = 0; i < count; i += 1) {
         ma_int16 x = src_u8[i];
         x = (ma_int16)(x - 128);
-        x = (ma_int16)(x << 8);
+        x = (ma_int16)((ma_uint16)x << 8);
         dst_s16[i] = x;
     }
 
@@ -45567,7 +45567,7 @@ static MA_INLINE void ma_pcm_s16_to_s32__reference(void* dst, const void* src, m
 
     ma_uint64 i;
     for (i = 0; i < count; i += 1) {
-        dst_s32[i] = (ma_int32)src_s16[i] << 16;
+        dst_s32[i] = (ma_int32)((ma_uint32)(ma_int32)src_s16[i] << 16);
     }
 
     (void)ditherMode;
@@ -84430,7 +84430,7 @@ MA_API void ma_dr_wav_alaw_to_s32(ma_int32* pOut, const ma_uint8* pIn, size_t sa
         return;
     }
     for (i = 0; i < sampleCount; ++i) {
-        *pOut++ = ((ma_int32)ma_dr_wav__alaw_to_s16(pIn[i])) << 16;
+        *pOut++ = (ma_int32)((ma_uint32)(ma_int32)ma_dr_wav__alaw_to_s16(pIn[i]) << 16);
     }
 }
 MA_API void ma_dr_wav_mulaw_to_s32(ma_int32* pOut, const ma_uint8* pIn, size_t sampleCount)
@@ -84440,7 +84440,7 @@ MA_API void ma_dr_wav_mulaw_to_s32(ma_int32* pOut, const ma_uint8* pIn, size_t s
         return;
     }
     for (i= 0; i < sampleCount; ++i) {
-        *pOut++ = ((ma_int32)ma_dr_wav__mulaw_to_s16(pIn[i])) << 16;
+        *pOut++ = (ma_int32)((ma_uint32)(ma_int32)ma_dr_wav__mulaw_to_s16(pIn[i]) << 16);
     }
 }
 MA_PRIVATE ma_int16* ma_dr_wav__read_pcm_frames_and_close_s16(ma_dr_wav* pWav, unsigned int* channels, unsigned int* sampleRate, ma_uint64* totalFrameCount)

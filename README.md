@@ -71,6 +71,8 @@ zig build -Dtarget=x86-windows -Doptimize=ReleaseFast -Dmss-version=5
 
 `make help` lists targets, including `make test` and `make lint`.
 Only `make test-shipped` exercises the shipped `ReleaseFast` mode.
+`make test-baseline` runs the vendored PCM conversion tests at the shipped
+ISA level (Zig baseline for x86-windows: SSE2, no AVX/FMA).
 Only `make sanitize` (`zig build test -Dsanitize`) checks C undefined
 behaviour in the bindings and vendored headers pulled in by translate-C.
 `make parity` sweeps versioned export tables through

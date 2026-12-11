@@ -64,6 +64,7 @@ make build                # zig build (library + mss.h only)
 make test FILTER=redbook  # one test, by substring of its name
 make test                 # the whole suite (minutes)
 make test-shipped         # the same suite in the shipped ReleaseFast mode
+make test-baseline        # the conversion tests at the shipped baseline ISA level
 make check-tests-collected  # every declared test ran in a test binary
 make check-install-set    # plain native install is exactly libmss32.so + include/mss.h
 make sanitize             # the same suite with the C undefined-behaviour sanitizer
@@ -85,6 +86,12 @@ stderr. An otherwise empty project with one test that prints a line reproduces i
 mode. Only this gate sees silent UB from checks Debug would trap (e.g.
 overflow) and optimize-mode branch differences. Slower compilation makes
 it a separate step.
+
+The shipped DLL builds at Zig's baseline for x86-windows (no `-Dcpu` in any
+release recipe: SSE2, no AVX/FMA), while the native test target resolves
+the host CPU. `make test-baseline` runs the vendored PCM conversion tests
+at that baseline level in ReleaseFast, so a bit difference between the
+native and shipped levels fails there instead of passing unseen.
 
 `make check-tests-collected` compares names embedded in both test binaries
 with every `test "name"` under `src/`. Collection relies on imports

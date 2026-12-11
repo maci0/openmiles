@@ -464,6 +464,23 @@ pub fn build(b: *std.Build) void {
     else
         target;
 
+    // Shipped-level test target: same arch/OS/ABI as the test target at the
+    // baseline CPU level the shipped x86-windows DLL is built at (no -Dcpu
+    // or -mcpu anywhere in the release recipes, so Zig's default for
+    // x86-windows governs; verified SSE/SSE2 only, no AVX/FMA, via the
+    // preprocessor defines a baseline compile emits). The native test
+    // target above resolves the host CPU, so on an AVX/FMA host the
+    // vendored SSE2 conversions compile under a wider ISA than the DLL
+    // ships: FMA contraction or auto-vectorization there proves nothing
+    // about the shipped bits. `zig build test-baseline` runs the same test
+    // binaries at this level (see the step below the test artifacts).
+    const baseline_test_target = b.resolveTargetQuery(.{
+        .cpu_arch = test_target.result.cpu.arch,
+        .os_tag = test_target.result.os.tag,
+        .abi = test_target.result.abi,
+        .cpu_model = .baseline,
+    });
+
     // Test-step preflight: the test and harness roots declare
     // `callconv(.winapi)` callbacks, which std.lang maps by architecture. Only
     // x86 and x86_64 get a convention stage2 implements here: aarch64 maps to
@@ -769,6 +786,68 @@ pub fn build(b: *std.Build) void {
     engine_tests.root_module.addObject(tb.c_impl);
     const run_engine_tests = b.addRunArtifact(engine_tests);
     if (!test_arch_blocked) test_step.dependOn(&run_engine_tests.step);
+
+    // Same two test binaries at the shipped baseline level (see
+    // baseline_test_target), with their own baseline openmiles bundle: the
+    // vendored conversions and the Zig float code take the shipped ISA's
+    // code generation here, so a bit or contraction difference between the
+    // native and shipped levels fails instead of passing unseen. This step
+    // deliberately does not join `test`: the native run stays the fast
+    // loop, and full-suite duplication belongs to the shipped-mode gate
+    // (Makefile `test-baseline`), which filters to the conversion tests.
+    const tb_baseline = addOpenmilesModule(b, baseline_test_target, build_optimize, test_opts_mod, sanitize_c);
+    const mod_tests_baseline = b.addTest(.{
+        .filters = test_filters,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/test_root.zig"),
+            .target = baseline_test_target,
+            .optimize = build_optimize,
+            .link_libc = true,
+            .pic = true,
+            .stack_protector = stackCanariesFor(build_optimize),
+            .imports = &.{
+                .{ .name = "ma_c", .module = tb_baseline.ma },
+                .{ .name = "tsf_c", .module = tb_baseline.tsf },
+                .{ .name = "openmiles", .module = tb_baseline.mod },
+                .{ .name = "build_options", .module = test_opts_mod },
+            },
+        }),
+    });
+    mod_tests_baseline.pie = true;
+    mod_tests_baseline.link_z_relro = true;
+    mod_tests_baseline.root_module.addIncludePath(b.path("deps"));
+    mod_tests_baseline.root_module.addIncludePath(b.path("src"));
+    mod_tests_baseline.root_module.addObject(tb_baseline.c_impl);
+    const engine_tests_baseline = b.addTest(.{
+        .filters = test_filters,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/engine_test_root.zig"),
+            .target = baseline_test_target,
+            .optimize = build_optimize,
+            .link_libc = true,
+            .pic = true,
+            .stack_protector = stackCanariesFor(build_optimize),
+            .imports = &.{
+                .{ .name = "ma_c", .module = tb_baseline.ma },
+                .{ .name = "tsf_c", .module = tb_baseline.tsf },
+                .{ .name = "build_options", .module = test_opts_mod },
+            },
+        }),
+    });
+    engine_tests_baseline.pie = true;
+    engine_tests_baseline.link_z_relro = true;
+    engine_tests_baseline.root_module.addIncludePath(b.path("deps"));
+    engine_tests_baseline.root_module.addIncludePath(b.path("src"));
+    engine_tests_baseline.root_module.addObject(tb_baseline.c_impl);
+    const test_baseline_step = b.step("test-baseline", "Run tests at the shipped baseline CPU level");
+    if (test_arch_blocked) {
+        test_baseline_step.dependOn(&b.addFail(
+            b.fmt("error: zig build test-baseline is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
+        ).step);
+    } else {
+        test_baseline_step.dependOn(&b.addRunArtifact(mod_tests_baseline).step);
+        test_baseline_step.dependOn(&b.addRunArtifact(engine_tests_baseline).step);
+    }
 
     // Build-only step: installs both test binaries under
     // zig-out/test-binaries/ without running them, so
