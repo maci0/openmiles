@@ -709,7 +709,10 @@ pub const MidiDriver = struct {
 
     pub fn loadDLS(self: *MidiDriver, filename: []const u8) !*anyopaque {
         try self.loadSoundfont(filename);
-        return @ptrCast(self.currentSoundfont().?);
+        // A concurrent swap to no bank between the load and this read would
+        // panic here; report the missing bank as a load failure instead.
+        const bank = self.currentSoundfont() orelse return error.SoundFontLoadFailed;
+        return @ptrCast(bank);
     }
 
     pub fn unloadDLS(self: *MidiDriver, bank: *anyopaque) void {

@@ -191,16 +191,7 @@ fn applyLoopBlock(self: anytype, start_bytes: i32, end_bytes: i32) void {
         if (end_frame <= self.loop_start_frame) {
             root.log("Sample: loop block ({d}..{d} bytes) is empty at {d} bytes per frame; the sample plays without a loop\n", .{ start_bytes, end_bytes, bpf });
             self.loop_end_frame = 0;
-            if (self.decoder) |d| {
-                const range_result = ma.ma_data_source_set_range_in_pcm_frames(d, 0, std.math.maxInt(u64));
-                if (range_result != ma.MA_SUCCESS) {
-                    root.log("Sample: clearing the loop range failed ({d}: {s}); the previous range stands\n", .{ range_result, root.maResultDescription(range_result) });
-                }
-                const loop_result = ma.ma_data_source_set_loop_point_in_pcm_frames(d, 0, std.math.maxInt(u64));
-                if (loop_result != ma.MA_SUCCESS) {
-                    root.log("Sample: clearing the loop point failed ({d}: {s}); the previous loop point stands\n", .{ loop_result, root.maResultDescription(loop_result) });
-                }
-            }
+            clearLoopRange(self);
             return;
         }
         self.loop_end_frame = end_frame;
@@ -219,15 +210,21 @@ fn applyLoopBlock(self: anytype, start_bytes: i32, end_bytes: i32) void {
         }
     } else {
         self.loop_end_frame = 0;
-        if (self.decoder) |d| {
-            const range_result = ma.ma_data_source_set_range_in_pcm_frames(d, 0, std.math.maxInt(u64));
-            if (range_result != ma.MA_SUCCESS) {
-                root.log("Sample: clearing the loop range failed ({d}: {s}); the previous range stands\n", .{ range_result, root.maResultDescription(range_result) });
-            }
-            const loop_result = ma.ma_data_source_set_loop_point_in_pcm_frames(d, 0, std.math.maxInt(u64));
-            if (loop_result != ma.MA_SUCCESS) {
-                root.log("Sample: clearing the loop point failed ({d}: {s}); the previous loop point stands\n", .{ loop_result, root.maResultDescription(loop_result) });
-            }
+        clearLoopRange(self);
+    }
+}
+
+/// Clear the decoder's loop range and loop point, so the whole source plays
+/// unlooped. Shared by both no-loop arms of `applyLoopBlock`.
+fn clearLoopRange(self: anytype) void {
+    if (self.decoder) |d| {
+        const range_result = ma.ma_data_source_set_range_in_pcm_frames(d, 0, std.math.maxInt(u64));
+        if (range_result != ma.MA_SUCCESS) {
+            root.log("Sample: clearing the loop range failed ({d}: {s}); the previous range stands\n", .{ range_result, root.maResultDescription(range_result) });
+        }
+        const loop_result = ma.ma_data_source_set_loop_point_in_pcm_frames(d, 0, std.math.maxInt(u64));
+        if (loop_result != ma.MA_SUCCESS) {
+            root.log("Sample: clearing the loop point failed ({d}: {s}); the previous loop point stands\n", .{ loop_result, root.maResultDescription(loop_result) });
         }
     }
 }

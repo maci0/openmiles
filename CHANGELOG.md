@@ -121,6 +121,12 @@ OpenMiles records notable changes using
   the pre-open stat: a missing log name is exclusive-created, so a raced
   link refuses instead of receiving log appends (`src/utils/logger.zig`).
   Stale threat-model anchors for the CI workflow moved with the file.
+- Dead duplicate handle registry removed (`src/utils/handles.zig` was
+  unreferenced; `src/utils/handle_registry.zig` is the live one), the
+  loop-range clear shared by both no-loop arms of `applyLoopBlock` is
+  one helper (`src/engine/digital.zig`), and `loadDLS` reports a bank
+  concurrently swapped away as a load failure instead of panicking on
+  the unwrap (`src/engine/midi.zig`).
 
 ### Changed
 
