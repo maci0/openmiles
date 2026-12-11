@@ -359,6 +359,21 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
 
+      - name: Cross-compile claimed library targets
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # README claims plain `zig build` on these targets (tests are
+          # x86-only; see the aarch64 note there). Cross-compile each so a
+          # vendored-header or atomic break on a non-x86 target fails here,
+          # not on the next person's ARM host.
+          for t in aarch64-linux aarch64-windows riscv64-linux \
+            arm-linux-musleabihf thumb-linux-musleabihf; do
+            zig build -Dtarget="$t" -Doptimize=ReleaseFast >/dev/null \
+              || { echo "claimed target $t no longer builds (see README aarch64 note)" >&2; exit 1; }
+          done
+
       - name: Verify the DLL rebuilds identically
         if: matrix.os == 'ubuntu-24.04'
         # As in release.yml and `make check-repro`: a rebuild from a pristine

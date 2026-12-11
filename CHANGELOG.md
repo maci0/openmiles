@@ -41,6 +41,22 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.21] - 2026-12-11
+
+### Fixed
+
+- The ELF fixup guard pages use the runtime page size
+  (`std.heap.pageSize()`), not the 4 KiB minimum, so a 16 KiB or
+  64 KiB kernel page on aarch64 Linux keeps the guard offset and
+  `mprotect` length correct (`src/utils/dynlib.zig`).
+- A native macOS target is refused by name in `build.zig`, on any
+  host, instead of failing deep in vendored headers: macOS is
+  untested and needs the macOS SDK for CoreAudio (`build.zig`).
+- Reference DLL lookup in the version sweep falls back to a
+  case-insensitive basename match, so a case-sensitive checkout
+  finds `5.0b-mss32.DLL` instead of skipping it
+  (`scripts/check_all_versions.sh`).
+
 ## [0.11.20] - 2026-12-11
 
 ### Fixed
@@ -3195,7 +3211,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.20...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.21...HEAD
+[0.11.21]: https://github.com/maci0/openmiles/compare/v0.11.20...v0.11.21
 [0.11.20]: https://github.com/maci0/openmiles/compare/v0.11.19...v0.11.20
 [0.11.19]: https://github.com/maci0/openmiles/compare/v0.11.18...v0.11.19
 [0.11.18]: https://github.com/maci0/openmiles/compare/v0.11.17...v0.11.18

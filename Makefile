@@ -394,27 +394,36 @@ check-tests-collected: check-interpreter
 # The default install collects by rule (build.zig's installArtifact +
 # installFile), so a new artifact on the default step would reach every
 # consumer prefix unnoticed. Install into a fresh prefix and compare the
-# whole set with the native deliverables (the platform library under lib/
-# plus include/mss.h); a name-pattern check would let other additions
-# through. The library name is the platform's (libmss32.so on Linux,
-# mss32.dll on a native Windows install, libmss32.dylib on macOS), taken
-# from the one .so/.dll/.dylib the install produced rather than assumed,
-# so the check runs on every claimed host instead of only the ELF one.
-# The shipped ReleaseFast ELF is asserted too (GNU_RELRO, BIND_NOW, RW
-# GNU_STACK): build.zig states those flags, but a named opt-out or a Zig
-# bump that dropped them would ship silently where `make check-install-set`
-# is the only ELF gate (release.yml asserts the PE bits, not these).
-# readelf is probed at the Makefile's OBJDUMP_VERSION pin, like objdump:
-# its output wording is the assertion, so a binutils bump must re-pin it.
+# whole set with the native deliverables (the platform library, plus the
+# Windows import library, plus include/mss.h); a name-pattern check would
+# let other additions through. The deliverables are the platform library
+# (libmss32.so under lib/ on Linux, libmss32.dylib on macOS; mss32.dll
+# under bin/ plus its mss32.lib import library under lib/ on Windows)
+# plus include/mss.h,
+# taken from the install the build produced rather than assumed, so the
+# check runs on every claimed host instead of only the ELF one. The
+# prefix is relative to the tree: an MSYS2/Cygwin `mktemp` prefix
+# (/tmp/...) names nothing a native Windows zig.exe can open, and
+# `find` under such a shell prints MSYS paths a native prefix would
+# not strip. `zig-out` must exist for the relative template, so the
+# recipe creates it. The shipped ReleaseFast ELF is asserted too
+# (GNU_RELRO, BIND_NOW, RW GNU_STACK): build.zig states those flags, but
+# a named opt-out or a Zig bump that dropped them would ship silently
+# where `make check-install-set` is the only ELF gate (release.yml
+# asserts the PE bits, not these). readelf is probed at the Makefile's
+# OBJDUMP_VERSION pin, like objdump: its output wording is the
+# assertion, so a binutils bump must re-pin it.
 check-install-set: check-toolchain
-	@prefix=$$(mktemp -d); trap 'rm -rf "$$prefix"' EXIT; \
+	@mkdir -p zig-out && prefix=$$(mktemp -d zig-out/install-set.XXXXXX) || exit 1; trap 'rm -rf "$$prefix"' EXIT; \
 	if ! zig build --prefix "$$prefix" >/dev/null; then echo "error: native install build failed (see zig output above)" >&2; exit 1; fi; \
 	installed=$$(find "$$prefix" -type f | sed "s|^$$prefix/||" | LC_ALL=C sort); \
-	lib=$$(find "$$prefix/lib" -type f \( -name '*.so' -o -name '*.dll' -o -name '*.dylib' \) | sed "s|^$$prefix/||"); \
-	[ -n "$$lib" ] || { echo "error: native install carries no shared library under lib/" >&2; exit 1; }; \
+	lib=$$(find "$$prefix" -type f \( -name '*.so' -o -name '*.dll' -o -name '*.dylib' \) | sed "s|^$$prefix/||"); \
+	[ -n "$$lib" ] || { echo "error: native install carries no shared library" >&2; exit 1; }; \
+	import_lib=$$(find "$$prefix/lib" -type f -name '*.lib' 2>/dev/null | sed "s|^$$prefix/||"); \
 	want=$$(printf 'include/mss.h\n%s\n' "$$lib"); \
-	if [ "$$installed" != "$$want" ]; then echo "error: native install set mismatch (expected: include/mss.h, $$lib)" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; fi; \
-	echo "native install set exact: include/mss.h, $$lib"; \
+	if [ -n "$$import_lib" ]; then want=$$(printf '%s%s\n' "$$want" "$$import_lib"); fi; \
+	if [ "$$installed" != "$$want" ]; then echo "error: native install set mismatch (expected: include/mss.h, $$lib$$(printf '%s' "$$import_lib" | sed 's/^/, /'))" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; fi; \
+	echo "native install set exact: include/mss.h, $$lib$$(printf '%s' "$$import_lib" | sed 's/^/, /')"; \
 	if ! zig build --prefix "$$prefix" -Doptimize=ReleaseFast >/dev/null; then echo "error: ReleaseFast install build failed (see zig output above)" >&2; exit 1; fi; \
 	case "$$lib" in \
 	  *.so) \
