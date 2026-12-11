@@ -82,7 +82,8 @@ behaviour in the bindings and vendored headers pulled in by translate-C.
 Before pushing, run `make check`. It follows CI's order: `make lint`,
 `make build`, `make test`, `make test-shipped`, `make check-tests-collected`,
 `make check-install-set`, `make sanitize`, `make harnesses`, the Windows
-cross-compile, and `zig build harnesses` to compile-check the four C harnesses
+cross-compile, `make check-repro`, and `zig build harnesses` to compile-check
+the four C harnesses
 under `tests/`. That last step installs nothing. Plain `zig build` installs
 only `mss32` and `include/mss.h`, skipping unused harness links.
 `make harnesses` runs `zig build install-harness`, which installs only

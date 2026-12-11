@@ -463,6 +463,7 @@ def main() -> int:
     # S603: a fixed argv list with no shell, running the shellcheck resolved above.
     have_sc = subprocess.run(  # noqa: S603
         [shellcheck, "--version"],
+        env=deterministic_env(),
         capture_output=True,
         encoding="utf-8",
         errors="replace",

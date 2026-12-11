@@ -353,6 +353,15 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
 
+      - name: Verify the DLL rebuilds identically
+        if: matrix.os == 'ubuntu-24.04'
+        # As in release.yml and `make check-repro`: a rebuild from a pristine
+        # copy under a different path, timezone and locale must match byte
+        # for byte, so a nondeterminism regression fails on merge, not only
+        # at release time. The global cache stays warm (content addressed);
+        # the mirror has no local cache.
+        run: make check-repro
+
       - name: Compile every harness
         if: matrix.os == 'ubuntu-24.04'
         # `make check`'s last step: compile-checks the four C harnesses the
@@ -404,5 +413,5 @@ jobs:
           set -euo pipefail
           echo "skipped on windows-2025: lint, shipped-mode tests, collected-test check,"
           echo "skipped on windows-2025: install-set check, sanitizer, native harness,"
-          echo "skipped on windows-2025: Windows cross-compile,"
+          echo "skipped on windows-2025: Windows cross-compile, reproducibility check,"
           echo "skipped on windows-2025: harness compile (Ubuntu leg only; no make/uv/shellcheck here)"

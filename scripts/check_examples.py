@@ -160,6 +160,7 @@ def main():
     # S603: a fixed argv list with no shell, running the zig resolved above.
     have_zig = subprocess.run(  # noqa: S603
         [zig, "version"],
+        env=deterministic_env(),
         capture_output=True,
         encoding="utf-8",
         errors="replace",

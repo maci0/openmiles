@@ -55,7 +55,7 @@ import shutil
 import subprocess
 import sys
 
-from gate_common import ROOT, main_guard, version_scan
+from gate_common import ROOT, deterministic_env, main_guard, version_scan
 
 PROG = "check_release_version.py"
 
@@ -139,6 +139,7 @@ def last_tagged_version() -> tuple[str | None, bool]:
         out = subprocess.run(  # noqa: S603
             [git, "describe", "--tags", "--abbrev=0", "--match=v*"],
             cwd=ROOT,
+            env=deterministic_env(),
             capture_output=True,
             # UTF-8 whatever the console code page; a legacy Windows code
             # page would otherwise decode with cp1252.
@@ -304,6 +305,7 @@ def _git(*args: str) -> str | None:
         out = subprocess.run(  # noqa: S603
             [git, *args],
             cwd=ROOT,
+            env=deterministic_env(),
             capture_output=True,
             encoding="utf-8",
             errors="replace",
@@ -353,6 +355,7 @@ def post_cut_problems(version: str) -> list[str]:
                 subprocess.run(  # noqa: S603
                     [git, "merge-base", "--is-ancestor", latest_consumer, latest_notes],
                     cwd=ROOT,
+                    env=deterministic_env(),
                     check=False,
                     timeout=30,
                 ).returncode

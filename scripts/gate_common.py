@@ -45,14 +45,17 @@ _refuse_as_cli()
 
 
 def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """Environment for gate compiler subprocesses, pinned like the Makefile.
+    """Environment for gate subprocesses, pinned like the Makefile.
 
     A gate run directly (`python3 scripts/check_header.py`) inherits the
     host's LC_ALL/TZ/SOURCE_DATE_EPOCH and CFLAGS-family variables, so its
     verdict can differ from `make lint`. Pin collation and timezone, pin an
     unset epoch to 0 (gate objects are throwaway; -Wdate-time rejects
-    __DATE__ anyway), and drop common compiler-steering variables so the
-    direct and make paths compile identically.
+    __DATE__ anyway), drop common compiler-steering variables so the direct
+    and make paths compile identically, and drop ambient git repository
+    selection (GIT_DIR and kin): a stray GIT_DIR once changed
+    check_release_version.py's verdict outright, reading a different
+    repository than the checkout it gates.
     """
     env = dict(os.environ)
     env.update({"LC_ALL": "C", "TZ": "UTC", "PYTHONHASHSEED": "0"})
@@ -69,9 +72,15 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "OBJC_INCLUDE_PATH",
         "LIBRARY_PATH",
         "SOURCE_DATE_EPOCH_LOCAL",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_NAMESPACE",
     ):
-        if var != "SOURCE_DATE_EPOCH":
-            env.pop(var, None)
+        env.pop(var, None)
     if extra:
         env.update(extra)
     return env

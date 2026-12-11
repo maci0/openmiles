@@ -109,7 +109,8 @@ longer, so CI runs it separately.
 
 `make check` runs `make lint`, `make build`, `make test`, `make test-shipped`,
 `make check-tests-collected`, `make check-install-set`, `make sanitize`,
-`make harnesses`, the x86-windows cross-compile, and `zig build harnesses`
+`make harnesses`, the x86-windows cross-compile, `make check-repro`, and
+`zig build harnesses`
 (compile-checking the four C harnesses): what `.github/workflows/ci.yml` runs
 on Ubuntu. CI also builds and tests on Windows; nothing in the library is
 Linux-only, but a change that builds on only one host shows up there rather
