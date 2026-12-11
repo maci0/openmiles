@@ -9,7 +9,7 @@ const log = @import("../utils/logger.zig").log;
 const limits = @import("../utils/limits.zig");
 
 /// Bytes an IMA ADPCM WAV header occupies before its payload.
-pub const adpcm_header_size: usize = 8 + 4 + 8 + 20 + 8 + 4 + 8;
+const adpcm_header_size: usize = 8 + 4 + 8 + 20 + 8 + 4 + 8;
 
 /// Samples per channel in one IMA ADPCM block: one from the 4-byte-per-channel
 /// header plus one per remaining nibble. `block_size` must exceed the header

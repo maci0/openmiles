@@ -73,9 +73,6 @@ pub const MP3_INFO = extern struct {
     check_layer: i32 = 0,
     check_protection_bit: i32 = 0,
     check_sampling_frequency: i32 = 0,
-    check_mode: i32 = 0,
-    check_copyright: i32 = 0,
-    check_original: i32 = 0,
 
     /// Latch the just-parsed header into the continuity-check fields for
     /// comparison with the next frame. The check_* tail mirrors the SDK

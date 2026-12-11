@@ -34,7 +34,7 @@ const registry_alloc = std.heap.page_allocator;
 /// distinct bank images cannot grow the registry (and the metadata copies
 /// behind it) without bound. A re-open of a held bank is not a new entry and
 /// is never refused for this.
-pub const max_loaded_banks: usize = 256;
+const max_loaded_banks: usize = 256;
 
 fn regLock() void {
     g_registry_mutex.lockUncancelable(root.io);
@@ -206,7 +206,7 @@ pub const bank_name_field_bytes: usize = 4;
 /// names come from the bank file and neither C entry point carries a buffer
 /// size, so the write is bounded here. MAX_PATH, the bound on the file open
 /// that consumes such a path.
-pub const max_asset_path_bytes: usize = 260;
+const max_asset_path_bytes: usize = 260;
 
 /// Case-insensitive asset-name index for one table: lowercased name -> entry
 /// index. Keys are owned lowercase copies (freed with the Bank); values are

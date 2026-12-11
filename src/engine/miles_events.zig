@@ -35,7 +35,7 @@ pub const max_tracked_instances: usize = 4096;
 /// owned key plus hash entry per distinct name. Real scripts declare tens;
 /// past the cap a new name is refused and logged, while updates to stored
 /// names keep working.
-pub const max_vars_per_system: usize = 4096;
+const max_vars_per_system: usize = 4096;
 
 // One tracked sound instance. The miniaudio mixer is not wired to the event VM
 // yet, so instances progress by the sound's bank duration, not playback:
@@ -101,7 +101,7 @@ fn globMatch(pat: []const u8, text: []const u8) bool {
 // comma-list wildcard grammar in mileseventsupport.cpp is richer; this
 // token-glob covers the common stop/enumerate-by-label case and beats
 // ignoring labels.)
-pub fn labelMatch(labels: []const u8, query: ?[*:0]const u8) bool {
+fn labelMatch(labels: []const u8, query: ?[*:0]const u8) bool {
     const q = if (query) |p| std.mem.span(p) else "";
     if (q.len == 0) return true;
     if (labels.len == 0) return false;
@@ -208,10 +208,10 @@ fn lowerDupe(name: []const u8) ?[]u8 {
 /// max_tracked_instances stops for instances. The figures sit far above what
 /// a real bank declares (its sound count bounds its cache list); they exist
 /// so file content cannot exhaust memory.
-pub const max_cached_sounds: usize = 65536;
-pub const max_persisted_count: usize = 65536;
-pub const max_label_limits: usize = 65536;
-pub const max_event_variables: usize = 65536;
+const max_cached_sounds: usize = 65536;
+const max_persisted_count: usize = 65536;
+const max_label_limits: usize = 65536;
+const max_event_variables: usize = 65536;
 
 pub var g_cached: std.StringHashMapUnmanaged(void) = .empty;
 

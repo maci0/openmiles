@@ -34,7 +34,7 @@ pub const StepType = enum(i32) {
     _,
 };
 
-pub const CURRENT_EVENT_VERSION = 4;
+const CURRENT_EVENT_VERSION = 4;
 
 /// Version headers one event string may chain. Each re-enters the decoder, so
 /// an unbounded chain in a crafted bank would exhaust the stack; a real event

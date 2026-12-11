@@ -51,7 +51,7 @@ pub const max_falloff_points: usize = 5;
 /// The four S3D falloff graphs a sample carries: volume, exclusion, lowpass, spread.
 pub const FalloffKind = enum(usize) { volume = 0, exclusion = 1, lowpass = 2, spread = 3 };
 /// Derive per-sample falloff array width from the enum so variants widen storage.
-pub const falloff_kind_count: usize = @typeInfo(FalloffKind).@"enum".field_names.len;
+const falloff_kind_count: usize = @typeInfo(FalloffKind).@"enum".field_names.len;
 comptime {
     const info = @typeInfo(FalloffKind).@"enum";
     for (info.field_names, info.field_values, 0..) |name, value, i| {
@@ -343,7 +343,7 @@ fn cleanupLoadedSound(self: anytype) void {
 /// (the unit of AIL_sample_mixed_ms, AIL_ms_count). miniaudio schedules in
 /// frames; an unscaled ms value started sounds tens of thousands of times too
 /// early. With no output rate, returns 0.
-pub fn mixTimeMsToFrames(mix_ms: u64, sample_rate: u32) u64 {
+fn mixTimeMsToFrames(mix_ms: u64, sample_rate: u32) u64 {
     if (sample_rate == 0) return 0;
     const rate: u64 = sample_rate;
     return @min(mix_ms, std.math.maxInt(u64) / rate) * rate / 1000;
@@ -357,7 +357,7 @@ pub fn mixTimeMsToFrames(mix_ms: u64, sample_rate: u32) u64 {
 /// from it would differ between runs of the same steps. The stepped library
 /// clock is read instead, counted from the first reading, so delay frames
 /// depend on the steps alone.
-pub fn engineTimeFrames(self: *DigitalDriver) u64 {
+fn engineTimeFrames(self: *DigitalDriver) u64 {
     if (!root.clock.isVirtual()) return ma.ma_engine_get_time_in_pcm_frames(&self.engine);
     // A clock at the epoch reads 0, so 0 cannot mean "no base yet";
     // CapturedOnceI64 tracks that in its own state word.
@@ -373,7 +373,7 @@ pub fn engineTimeFrames(self: *DigitalDriver) u64 {
 /// ms after `now_frames`. Computed in frames to keep engine resolution; going
 /// through mixTimeMsToFrames rounds down to a whole ms, losing up to 44 frames
 /// at 44.1 kHz.
-pub fn mixDelayToFrames(now_frames: u64, delay_ms: i32, sample_rate: u32) u64 {
+fn mixDelayToFrames(now_frames: u64, delay_ms: i32, sample_rate: u32) u64 {
     const delay_ns: i96 = @as(i96, @max(delay_ms, 0)) * std.time.ns_per_ms;
     return now_frames +| @as(u64, @intCast(@divTrunc(delay_ns * @as(i96, sample_rate), std.time.ns_per_s)));
 }
@@ -1221,7 +1221,7 @@ pub const DigitalDriver = struct {
         // Sample3D.setAutoUpdate and its deinit; the one direct field write
         // (a unit test) only exercises the baseline return above.
         // dt is finite and non-negative, so the auto step skips the finite
-        // check (the public updatePosition still guards its callers).
+        // check (explicit steps via advancePosition still guard theirs).
         if (dt == 0 or self.auto_update_count == 0) return;
         // Hold registry_mutex across the walk: a concurrent release unlinks
         // and frees its handle under the same lock, so a walk that released
@@ -1393,7 +1393,7 @@ fn wavSourceFormat(data: []const u8) WavSourceFormat {
 
 /// The rate AIL_init_sample seeds an unloaded sample with (not 44100); the SDK
 /// reports it until a file is loaded.
-pub const init_sample_default_rate: i32 = 11025;
+const init_sample_default_rate: i32 = 11025;
 
 /// The rate getters report for Sample and Sample3D: the app-set rate, else
 /// the decoder's native rate, else the AIL_init_sample seed.
@@ -1406,7 +1406,7 @@ fn resolvePlaybackRate(target_rate: ?f32, decoder: ?*ma.ma_decoder) i32 {
 
 /// SDK default reflection delay, used by the 6.5/6.6 dry/wet reverb setters
 /// when the handle has none (a delay <= 0 drops the reverb node).
-pub const default_reverb_reflect_time: f32 = 0.05;
+const default_reverb_reflect_time: f32 = 0.05;
 
 pub const Sample = struct {
     driver: *DigitalDriver,
@@ -3182,8 +3182,8 @@ pub const Sample3D = struct {
     }
 
     /// Explicit AIL_3D_update_position step: advance position by velocity over
-    /// `dt_ms`. Skips a sample at rest; unlike the auto-tick updatePosition it
-    /// ignores `auto_update`.
+    /// `dt_ms`. Skips a sample at rest; unlike the auto-tick updatePositionAuto
+    /// it ignores `auto_update`.
     pub fn updatePositionExplicit(self: *Sample3D, dt_ms: f32) void {
         // Velocity ~0 early-out, as AIL_API_update_listener_3D_position.
         const eps: f32 = mss_math.mss_epsilon;
@@ -3203,11 +3203,6 @@ pub const Sample3D = struct {
         if (self.is_initialized) {
             ma.ma_sound_set_velocity(&self.sound, vx, vy, -vz);
         }
-    }
-
-    pub fn updatePosition(self: *Sample3D, dt_ms: f32) void {
-        if (!autoUpdateActive(self.auto_update, self.velocity_x, self.velocity_y, self.velocity_z)) return;
-        self.advancePosition(dt_ms);
     }
 
     /// serve() auto-tick: dt is finite (see serve), so it skips

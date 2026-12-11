@@ -207,20 +207,11 @@ pub fn readLength(path: []const u8, len: usize) usize {
 
 /// Bytes a whole-file write of `path` should store, after any injected
 /// truncation. `len` when no fault is installed.
-pub fn writeLength(path: []const u8, len: usize) usize {
+fn writeLength(path: []const u8, len: usize) usize {
     const f = fault orelse return len;
     const hook = f.truncate_write orelse return len;
     const want = hook(path) orelse return len;
     return @min(want, len);
-}
-
-/// The error an installed `open` fault names for `path`, or null to proceed.
-/// One spelling for every opening verb, so a schedule cannot fail one route
-/// to a file and pass another.
-fn checkOpenFault(path: []const u8) ?anyerror {
-    const f = fault orelse return null;
-    const hook = f.open orelse return null;
-    return hook(path);
 }
 
 /// Write `bytes` to `file` in full, or to the length an installed schedule

@@ -61,7 +61,7 @@ const ASI_Stream_Impl = struct {
     }
 };
 
-pub const ASI_stream = anyopaque;
+const ASI_stream = anyopaque;
 
 fn openmiles_ASI_stream_open(file_tag: u32, filename: [*:0]const u8, open_flags: u32) callconv(.c) ?*ASI_stream {
     log("openmiles.ASI_stream_open: {s} (tag={d}, flags={d})\n", .{ filename, file_tag, open_flags });

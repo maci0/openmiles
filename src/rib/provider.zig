@@ -537,7 +537,7 @@ pub const HPROVIDER = ?*anyopaque;
 /// reused address is a different module. Hashed so the registry keeps no image
 /// copies; cryptographic because the image is untrusted and a crafted
 /// collision would run the wrong module.
-pub const ImageKey = struct {
+const ImageKey = struct {
     digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = @splat(0),
 };
 
