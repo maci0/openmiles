@@ -92,6 +92,9 @@ OpenMiles records notable changes using
 - Docs and comments only: corrected the release notes and stale counts
   (the threat-model corrections for the microphone and log sink stand as
   recorded under 0.11.2).
+- `AIL_serve` now advances only the 3D sources with auto-update enabled
+  instead of scanning every 3D handle on every call; sources no longer
+  auto-updating drop out of the per-frame walk.
 
 ## [0.11.3] - 2026-12-11
 

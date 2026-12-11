@@ -822,6 +822,12 @@ pub const DigitalDriver = struct {
     // reverb rebuild, low-pass). The rate never changes after init.
     engine_sample_rate: u32 = 44100,
     samples_3d: std.ArrayListUnmanaged(*Sample3D) = .empty,
+    // Handles with auto_update set, in toggle order: serve() walks only
+    // these, so a frame with most handles manual pays for the few that move.
+    // Order is unobservable (the auto steps are independent), so a
+    // swap-remove on disable keeps the exit O(1) via Sample3D.auto_index,
+    // as Sample.list_index does for samples_3d.
+    auto_3d: std.ArrayListUnmanaged(*Sample3D) = .empty,
     // Monotonic ns of the last AIL_serve; auto-updating 3D sources advance by
     // the frame time. ns, not ms: a 240 Hz serve is 4.17 ms, and a truncated
     // ms delta drops every serve not crossing a ms boundary.
@@ -829,9 +835,10 @@ pub const DigitalDriver = struct {
     // Whether last_serve_ns holds a reading; 0 is a valid reading (virtual
     // clock at 0), so a flag rather than a sentinel.
     serve_started: bool = false,
-    // Handles with auto_update set, so serve() skips its per-frame walk when
-    // none exists (the common 2D-only case). api/3d.zig maintains it via
-    // setAutoUpdate; direct field writes (tests) bypass it.
+    // serve() walks auto_3d and skips the walk when it is empty (the common
+    // 2D-only case). api/3d.zig maintains it via setAutoUpdate; a direct
+    // field write to Sample3D.auto_update (tests) bypasses it, so such a
+    // handle does not auto-tick.
     auto_update_count: u32 = 0,
     // Origin of the virtual engine clock (see engineTimeFrames), captured on
     // first use.
@@ -868,6 +875,7 @@ pub const DigitalDriver = struct {
             .timers = .empty,
             .samples = .empty,
             .samples_3d = .empty,
+            .auto_3d = .empty,
         };
         // Reserve the whole system-state stack so every push within the cap
         // is infallible; a failed grow would desync the level count from the
@@ -1130,6 +1138,7 @@ pub const DigitalDriver = struct {
             s.deinit();
         }
         dead_samples_3d.deinit(self.allocator);
+        self.auto_3d.deinit(self.allocator);
         ma.ma_engine_uninit(&self.engine);
         self.allocator.destroy(self);
     }
@@ -1217,12 +1226,12 @@ pub const DigitalDriver = struct {
         const dt: f32 = @floatCast(@as(f64, @floatFromInt(@max(0, now - self.last_serve_ns))) / std.time.ns_per_ms);
         self.last_serve_ns = now;
         // No auto source (or zero elapsed time), nothing to advance: with
-        // dt == 0 every step adds velocity * 0. The counter is maintained by
+        // dt == 0 every step adds velocity * 0. The list is maintained by
         // Sample3D.setAutoUpdate and its deinit; the one direct field write
         // (a unit test) only exercises the baseline return above.
         // dt is finite and non-negative, so the auto step skips the finite
         // check (explicit steps via advancePosition still guard theirs).
-        if (dt == 0 or self.auto_update_count == 0) return;
+        if (dt == 0 or self.auto_3d.items.len == 0) return;
         // Hold registry_mutex across the walk: a concurrent release unlinks
         // and frees its handle under the same lock, so a walk that released
         // it mid-iteration dereferenced freed storage (crashed in
@@ -1231,7 +1240,7 @@ pub const DigitalDriver = struct {
         // bounded by the live handle count.
         self.registry_mutex.lockUncancelable(io);
         defer self.registry_mutex.unlock(io);
-        for (self.samples_3d.items) |s| s.updatePositionAuto(dt);
+        for (self.auto_3d.items) |s| s.updatePositionAuto(dt);
     }
 
     /// Count playing samples, stopping at `cap` (`std.math.maxInt(u32)` for
@@ -2701,6 +2710,8 @@ pub const Sample3D = struct {
     driver: *DigitalDriver,
     // Slot this handle occupies in driver.samples_3d; see Sample.list_index.
     list_index: usize = 0,
+    // Slot in driver.auto_3d while auto_update is set; meaningless otherwise.
+    auto_index: usize = 0,
     sound: ma.ma_sound,
     decoder: ?*ma.ma_decoder = null,
     owned_buffer: ?[]u8 = null,
@@ -2786,21 +2797,43 @@ pub const Sample3D = struct {
         return self;
     }
 
-    /// Set the serve() auto-tick flag, keeping the driver's count in step so
-    /// serve() can skip its walk when no source is auto-updating.
+    /// Set the serve() auto-tick flag, keeping the driver's auto_3d list in
+    /// step so serve() walks only auto-updating sources. A failed append
+    /// leaves the flag clear (the handle stays manual) rather than ticking
+    /// from a list that does not hold it.
     pub fn setAutoUpdate(self: *Sample3D, on: bool) void {
         if (self.auto_update == on) return;
-        self.auto_update = on;
         if (on) {
+            self.driver.auto_3d.append(self.driver.allocator, self) catch |err| {
+                log("Sample3D.setAutoUpdate: tracking the handle failed ({any}); it stays manual\n", .{err});
+                return;
+            };
+            self.auto_index = self.driver.auto_3d.items.len - 1;
+            self.auto_update = true;
             self.driver.auto_update_count += 1;
-        } else if (self.driver.auto_update_count > 0) {
-            self.driver.auto_update_count -= 1;
+        } else {
+            self.auto_update = false;
+            self.leaveAutoList();
         }
     }
 
+    /// Drop this handle from driver.auto_3d at its tracked slot. Only when
+    /// the driver is live: a dead driver freed the list, and its handles do
+    /// not unlink there either (see deinit).
+    fn leaveAutoList(self: *Sample3D) void {
+        if (self.driver_is_dead) return;
+        root.removeAt(&self.driver.auto_3d, self.auto_index, struct {
+            fn fixup(moved: *Sample3D, at: usize) void {
+                moved.auto_index = at;
+            }
+        }.fixup);
+        if (self.driver.auto_update_count > 0) self.driver.auto_update_count -= 1;
+    }
+
     pub fn deinit(self: *Sample3D) void {
-        if (self.auto_update and self.driver.auto_update_count > 0) {
-            self.driver.auto_update_count -= 1;
+        if (self.auto_update) {
+            self.auto_update = false;
+            self.leaveAutoList();
         }
         if (!self.driver_is_dead) {
             self.driver.registry_mutex.lockUncancelable(io);
@@ -3293,6 +3326,36 @@ test "the first AIL_serve advances 3D sources by one frame, not by process uptim
     try std.testing.expectEqual(@as(f32, 0.0), s3d.pos_x);
     try std.testing.expectEqual(@as(f32, 0.0), s3d.pos_y);
     try std.testing.expectEqual(@as(f32, 0.0), s3d.pos_z);
+}
+
+test "serve walks only auto-updating 3D sources, and toggling off drops the tick" {
+    // Pin the auto_3d worklist: serve() must advance an auto source and leave
+    // a manual one at rest, and disabling auto-update must remove the tick
+    // (a stale list entry would keep integrating a manual source).
+    const drv = try DigitalDriver.init(std.testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const auto_s = try Sample3D.init(drv);
+    defer auto_s.deinit();
+    const manual_s = try Sample3D.init(drv);
+    defer manual_s.deinit();
+    auto_s.setVelocity(1.0, 0, 0);
+    manual_s.setVelocity(1.0, 0, 0);
+    auto_s.setAutoUpdate(true);
+    try std.testing.expectEqual(@as(usize, 1), drv.auto_3d.items.len);
+    try std.testing.expectEqual(@as(u32, 1), drv.auto_update_count);
+
+    drv.serve(); // baseline
+    drv.last_serve_ns -= std.time.ns_per_ms; // 1 ms of frame time
+    drv.serve();
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0), auto_s.pos_x, 0.01);
+    try std.testing.expectEqual(@as(f32, 0.0), manual_s.pos_x);
+
+    auto_s.setAutoUpdate(false);
+    try std.testing.expectEqual(@as(usize, 0), drv.auto_3d.items.len);
+    try std.testing.expectEqual(@as(u32, 0), drv.auto_update_count);
+    drv.last_serve_ns -= std.time.ns_per_ms;
+    drv.serve();
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0), auto_s.pos_x, 0.01);
 }
 
 test "effectiveDoppler saturates a product of two finite factors" {
