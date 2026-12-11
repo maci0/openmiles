@@ -5,13 +5,15 @@
 # Enforced by `make lint` (ruff check + ruff format --check); run directly with
 #   ruff check . && ruff format --check .
 #
-# Not selected: T20/T201 (printing the report is the job), ANN001/ANN201 and
-# D103/D401 (annotating 60-line scripts and documenting every three-line
-# accessor is a separate pass), D203/D213 (incompatible halves of D211/D212),
-# D420/D421 (preview), CPY (no file carries a copyright notice, so it would
-# fail every script), DOC (DOC201/DOC501/DOC402 are doc-completeness gaps
-# owned by the docstring pass). COM812/COM819 are ignored below (they fight
-# the formatter over trailing commas; the formatter wins).
+# Not selected: T20/T201 (printing the report is the job), ANN001/ANN201,
+# D103 and D401 (annotating every script's internals and documenting every
+# three-line accessor in imperative mood in one pass dwarfs those scripts;
+# see the per-file ignores below, which shrink that set file by file), D203/D213
+# (incompatible halves of D211/D212), D420/D421 (preview), CPY (no file
+# carries a copyright notice, so it would fail every script), DOC
+# (DOC201/DOC501/DOC402 are doc-completeness gaps owned by the docstring
+# pass). COM812/COM819 are ignored below (they fight the formatter over
+# trailing commas; the formatter wins).
 #
 # Everything else the tree passes runs, including categories nothing can trip
 # yet: a rule left off until it bites leaves the gate blind to the first
@@ -104,6 +106,8 @@ select = [
     "RSE",  # useless raise/return in except handlers
     "TC",   # typing-only imports left at runtime
     "COM",  # commas (except COM812/COM819, ignored below)
+    "ANN001", # function-argument annotation (per-file-ignored where unannotated; ratchet below)
+    "ANN201", # public-function return annotation (per-file-ignored where unannotated)
     "ANN002", # *args annotation
     "ANN003", # **kwargs annotation
     "ANN202", # private-function return annotation
@@ -112,6 +116,7 @@ select = [
     "ANN206", # class-method return annotation
     "ANN401", # Any annotation
     "D400", # missing-trailing-period (first line)
+    "D401", # non-imperative-mood (per-file-ignored where noun-phrased; ratchet below)
     "D402", # signature-in-docstring
     "D205", # blank line between summary and description
     "D209", # closing quotes on their own line
@@ -133,6 +138,7 @@ select = [
     "D419", # empty-docstring
     "D100", # undocumented-public-module
     "D101", # undocumented-public-class
+    "D103", # undocumented-public-function (per-file-ignored where undocumented; ratchet below)
     "D102", # undocumented-public-method
     "D104", # undocumented-public-package
     "D105", # undocumented-magic-method
@@ -162,6 +168,27 @@ ignore = ["TRY003", "COM812", "COM819"]
 
 [lint.mccabe]
 max-complexity = 10
+
+# Typing and docstring ratchet: ANN001/ANN201/D103/D401 are selected above and this
+# table is the only exemption, so a new script (or a fixed one) is fully
+# checked and an exempt file can only shrink. Remove a file's entry, or a
+# rule from it, when its count reaches zero; re-measure with
+# `ruff check --select ANN001,ANN201,D103,D401`. Files not listed already pass.
+[lint.per-file-ignores]
+"scripts/check_config_docs.py" = ["ANN001", "ANN201", "D103", "D401"]
+"scripts/check_exports.py" = ["ANN001", "ANN201", "D103", "D401"]
+"scripts/check_header.py" = ["ANN001", "ANN201", "D103", "D401"]
+"scripts/check_release_archive.py" = ["D103", "D401"]
+"scripts/check_release_version.py" = ["ANN001", "D103", "D401"]
+"scripts/check_test_collection.py" = ["ANN001", "ANN201", "D103", "D401"]
+"scripts/check_threat_model_refs.py" = ["D103", "D401"]
+"scripts/check_toolchain_pins.py" = ["ANN001", "ANN201", "D103", "D401"]
+"scripts/check_vendored.py" = ["ANN001", "ANN201", "D103", "D401"]
+"scripts/check_versions.py" = ["ANN001", "ANN201", "D103", "D401"]
+"scripts/check_workflow_shell.py" = ["D103", "D401"]
+"scripts/filter_roots.py" = ["D401"]
+"scripts/gate_common.py" = ["D401"]
+"scripts/gen_sbom.py" = ["ANN001", "ANN201", "D103", "D401"]
 
 [format]
 docstring-code-format = true

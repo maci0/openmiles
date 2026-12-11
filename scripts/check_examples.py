@@ -110,6 +110,9 @@ CFLAGS = [
     "-Wformat-security",
     "-Wint-to-pointer-cast",
     "-Wpointer-to-int-cast",
+    "-Wshadow-field",
+    "-Wsizeof-pointer-memaccess",
+    "-Wzero-as-null-pointer-constant",
     "-Wcast-align",
     "-Wcast-qual",
     "-Wdouble-promotion",
@@ -121,11 +124,17 @@ CFLAGS = [
     "-Wshorten-64-to-32",
     "-Wtautological-unsigned-zero-compare",
     "-Wuninitialized",
+    "-Wcomma",
+    "-Wundef",
+    "-Wbad-function-cast",
+    "-Wcast-function-type",
+    "-Wswitch-enum",
     "-D_FORTIFY_SOURCE=2",
 ]
 
 
-def main():
+def main() -> int:
+    """Run the gate: exit 0 when every snippet compiles, 1 when one does not."""
     parser = gate_parser(
         PROG,
         "Exit status: 0 every snippet compiles, 1 one does not, 2 bad invocation.",

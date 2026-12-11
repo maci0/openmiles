@@ -88,6 +88,18 @@ OpenMiles records notable changes using
   ceiling stays usable but untracked, and a bank past the pending ceiling
   is closed by the swapping call. Matches the existing sample, filter,
   timer, sequence, and bank ceilings.
+- Sample, filter, timer, and sequence registries are now bounded: per-driver
+  digital samples (1024), 3D samples (4096), open filters (64), and the global
+  timer and tracked-sequence lists refuse new handles past their ceilings
+  instead of growing without limit on a leaking or hostile caller. A freed
+  slot admits a new handle again.
+- Lint gates tightened: C warning groups the tree already passes
+  (`-Wshadow-field`, `-Wsizeof-pointer-memaccess`,
+  `-Wzero-as-null-pointer-constant` everywhere; `-Wcomma`, `-Wundef`,
+  `-Wbad-function-cast`, `-Wcast-function-type`, `-Wswitch-enum` in the
+  harness/header gates) are now errors, Python annotation/docstring rules
+  run as a per-file ratchet instead of being off wholesale, and
+  `tests/test_utils.h` gains its missing final newline.
 
 ### Changed
 

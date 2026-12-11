@@ -646,6 +646,9 @@ def compile_header(zig, tu, out_dir):
             "-Wformat-security",
             "-Wint-to-pointer-cast",
             "-Wpointer-to-int-cast",
+            "-Wshadow-field",
+            "-Wsizeof-pointer-memaccess",
+            "-Wzero-as-null-pointer-constant",
             "-Wcast-align",
             "-Wcast-qual",
             "-Wdouble-promotion",
@@ -657,6 +660,11 @@ def compile_header(zig, tu, out_dir):
             "-Wshorten-64-to-32",
             "-Wtautological-unsigned-zero-compare",
             "-Wuninitialized",
+            "-Wcomma",
+            "-Wundef",
+            "-Wbad-function-cast",
+            "-Wcast-function-type",
+            "-Wswitch-enum",
             "-D_FORTIFY_SOURCE=2",
             # Without prefix maps the DWARF comp_dir names this checkout and
             # temp dir, so bytes differ per machine (see

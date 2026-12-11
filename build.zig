@@ -239,14 +239,18 @@ const OpenmilesModule = struct {
 // -Wenum-compare-switch, -Winfinite-recursion, -Wover-aligned, -Wextra-semi
 // (empty declaration after a qualifier macro), -Wshift-sign-overflow (signed
 // shift into the sign bit), -Wformat-security (non-literal format string),
-// and -Wint-to-pointer-cast/-Wpointer-to-int-cast (int/pointer cast that
-// truncates or fabricates).
+// -Wint-to-pointer-cast/-Wpointer-to-int-cast (int/pointer cast that
+// truncates or fabricates), -Wshadow-field (a local hiding a struct field),
+// -Wsizeof-pointer-memaccess (sizeof a pointer where the pointee was meant),
+// and -Wzero-as-null-pointer-constant (0 where NULL was meant).
 //
 // The tests/*.c harnesses compile under the wider c_flags_harness: they
-// include no vendored implementation header, so the groups miniaudio.h trips
-// wholesale (float equality, alignment-raising casts, implicit narrowing,
-// double promotion, const-dropping casts, unannotated fall-through, missing
-// format attribute) are errors there, not noise from code this tree does not
+// include no vendored implementation header, so the groups miniaudio.h/tsf.h
+// trip wholesale (float equality, alignment-raising casts, implicit
+// narrowing, double promotion, const-dropping casts, unannotated
+// fall-through, missing format attribute, comma misuse, undef macros,
+// bad-function casts, incompatible function-type casts, switch-enum
+// coverage) are errors there, not noise from code this tree does not
 // maintain. The public header gate (check_header.py) and the documentation
 // snippets (check_examples.py) compile mss.h alone with the same wider set,
 // so a construct a consumer copying the header would hit fails here. c_impl.c
@@ -281,20 +285,21 @@ const OpenmilesModule = struct {
 // header, so the pick cannot change a compile. Drop it when the pinned clang
 // stops warning, or when a C++ translation unit joins the build.
 const c_flags = [_][]const u8{
-    "-std=c99",                    "-Wall",                       "-Wextra",               "-Werror",
-    "-Wpedantic",                  "-Wno-c11-extensions",         "-Wshadow",              "-Wstrict-prototypes",
-    "-Wold-style-definition",      "-Wvla",                       "-Wformat=2",            "-Wno-format-nonliteral",
-    "-Wwrite-strings",             "-Wenum-conversion",           "-Winit-self",           "-Wredundant-decls",
-    "-Wnested-externs",            "-Wpointer-arith",             "-Wstrict-overflow=2",   "-Wno-gcc-install-dir-libstdcxx",
-    "-Wjump-misses-init",          "-Wtautological-compare",      "-Wnull-dereference",    "-Wmisleading-indentation",
-    "-Wstrict-aliasing=2",         "-Wshadow-all",                "-Wunused",              "-Wunused-but-set-variable",
-    "-Wunused-but-set-parameter",  "-Wmissing-declarations",      "-Wdate-time",           "-Wtautological-bitwise-compare",
-    "-Wself-assign",               "-Wassign-enum",               "-Wconstant-conversion", "-Widiomatic-parentheses",
-    "-Wbool-conversion",           "-Wdocumentation",             "-Wparentheses",         "-Wsign-compare",
-    "-Wunreachable-code",          "-Wthread-safety",             "-Wnarrowing",           "-Wint-conversion",
-    "-Wfloat-overflow-conversion", "-Wconditional-uninitialized", "-Wenum-compare-switch", "-Winfinite-recursion",
-    "-Wover-aligned",              "-Wextra-semi",                "-Wshift-sign-overflow", "-Wnonnull",
-    "-Wstack-protector",           "-Wformat-security",           "-Wint-to-pointer-cast", "-Wpointer-to-int-cast",
+    "-std=c99",                    "-Wall",                       "-Wextra",                         "-Werror",
+    "-Wpedantic",                  "-Wno-c11-extensions",         "-Wshadow",                        "-Wstrict-prototypes",
+    "-Wold-style-definition",      "-Wvla",                       "-Wformat=2",                      "-Wno-format-nonliteral",
+    "-Wwrite-strings",             "-Wenum-conversion",           "-Winit-self",                     "-Wredundant-decls",
+    "-Wnested-externs",            "-Wpointer-arith",             "-Wstrict-overflow=2",             "-Wno-gcc-install-dir-libstdcxx",
+    "-Wjump-misses-init",          "-Wtautological-compare",      "-Wnull-dereference",              "-Wmisleading-indentation",
+    "-Wstrict-aliasing=2",         "-Wshadow-all",                "-Wunused",                        "-Wunused-but-set-variable",
+    "-Wunused-but-set-parameter",  "-Wmissing-declarations",      "-Wdate-time",                     "-Wtautological-bitwise-compare",
+    "-Wself-assign",               "-Wassign-enum",               "-Wconstant-conversion",           "-Widiomatic-parentheses",
+    "-Wbool-conversion",           "-Wdocumentation",             "-Wparentheses",                   "-Wsign-compare",
+    "-Wunreachable-code",          "-Wthread-safety",             "-Wnarrowing",                     "-Wint-conversion",
+    "-Wfloat-overflow-conversion", "-Wconditional-uninitialized", "-Wenum-compare-switch",           "-Winfinite-recursion",
+    "-Wover-aligned",              "-Wextra-semi",                "-Wshift-sign-overflow",           "-Wnonnull",
+    "-Wstack-protector",           "-Wformat-security",           "-Wint-to-pointer-cast",           "-Wpointer-to-int-cast",
+    "-Wshadow-field",              "-Wsizeof-pointer-memaccess",  "-Wzero-as-null-pointer-constant",
 };
 // The wider set for translation units with no vendored implementation
 // header: every tests/*.c harness and, by copy (held to this list by
@@ -305,7 +310,9 @@ const c_flags_harness = c_flags ++ [_][]const u8{
     "-Wcast-align",                         "-Wcast-qual",                "-Wdouble-promotion",
     "-Wfloat-equal",                        "-Wimplicit-fallthrough",     "-Wimplicit-int-conversion",
     "-Wint-in-bool-context",                "-Wmissing-format-attribute", "-Wshorten-64-to-32",
-    "-Wtautological-unsigned-zero-compare", "-Wuninitialized",
+    "-Wtautological-unsigned-zero-compare", "-Wuninitialized",            "-Wcomma",
+    "-Wundef",                              "-Wbad-function-cast",        "-Wcast-function-type",
+    "-Wswitch-enum",
 };
 const c_flags_harness_fortify = c_flags_harness ++ [_][]const u8{"-D_FORTIFY_SOURCE=2"};
 const c_flags_tsf = c_flags ++ [_][]const u8{"-Wno-null-pointer-subtraction"};
