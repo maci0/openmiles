@@ -46,9 +46,14 @@ This project defines no disclosure deadline or embargo policy yet.
   a planted file with that exact name shape, or a sweep gone wrong is also in
   scope.
 - Capture-device misuse or missing consent around `AIL_open_input` /
-  `AIL_set_input_state` / `AIL_input_info` beyond the OS capture prompt, and
-  buffer overruns through `AIL_sprintf` (fixed 4096-byte ceiling, no
-  destination length in the ABI).
+  `AIL_set_input_state` beyond the OS capture prompt. `AIL_input_info` /
+  `AIL_get_input_info` returns only the captured frame count and exposes no
+  PCM accessor. Also in scope: buffer overruns through `AIL_sprintf`
+  (fixed 4096-byte ceiling, no destination length in the ABI), and the
+  length-less `AIL_send_sysex_message` scan (512-byte hard stop in the code).
+- Debug-log disclosure through the Windows debug stream: every enabled record
+  also goes through `OutputDebugStringW` to any local process with a debug
+  listener, uncapped by the on-disk 64 MiB limit.
 - Anything reachable from `AIL_startup`'s scan of the game directory for
   plugin files.
 - `RIB_load_static_provider_library`, which invokes a caller-supplied `RIB_Main`
@@ -89,7 +94,9 @@ This project defines no disclosure deadline or embargo policy yet.
   the redist directory. The original MSS does the same, and the plugin is
   native code the user deliberately installed. Keep the game directory, and any
   directory the game points the redist search at, writable only by the user.
-- A bug in miniaudio, TinySoundFont, or `tml.h`; report those upstream.
+- A bug in miniaudio, TinySoundFont, or `tml.h`; report those upstream. A
+  reachability claim that a crafted file the game opens drives vendored code
+  into the bug is in scope here; the parser fix itself goes upstream.
 - Crafted arguments passed to the exports by a buggy host game. The C ABI
   cannot validate a caller's pointers, and a caller inside the process already
   has more authority than the library.

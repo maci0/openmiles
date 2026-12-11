@@ -74,6 +74,11 @@ OpenMiles records notable changes using
   Miles 6 master volume keeps its full 128 setting: the setter stores
   0..128 and the scale no longer overshoots full gain, while the getter
   still reports at most 127.
+- Threat model corrected the microphone PCM handover claim: `AIL_input_info`
+  returns only a frame count and no export exposes the captured bytes. The
+  model and `SECURITY.md` now name the Windows debug-stream log sink, the
+  live MIDI sends, the `MilesAsync*` no-op stubs, and the vendored `tml.h`
+  parse of converted SMF.
 
 ## [0.11.1] - 2026-12-11
 
