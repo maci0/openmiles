@@ -441,6 +441,30 @@ pub fn clearFileError() void {
     last_file_error_buf[0] = 0;
 }
 
+/// A snapshot of one error buffer, copied under error_buf_mutex into a
+/// thread-local. Handing out the shared buffer itself lets a game thread
+/// read it (sliceTo, strcmp) while another thread rewrites it
+/// mid-message; a snapshot is one whole message and stays valid after
+/// the lock drops. One thread-local per buffer kind, so the SDK's
+/// cached-pointer behaviour holds per thread without exposing the
+/// shared buffer to races.
+threadlocal var last_error_snapshot: [256:0]u8 = @splat(0);
+threadlocal var last_file_error_snapshot: [256:0]u8 = @splat(0);
+
+pub fn lastErrorSnapshot() [*:0]const u8 {
+    error_buf_mutex.lockUncancelable(io);
+    defer error_buf_mutex.unlock(io);
+    @memcpy(&last_error_snapshot, &last_error_buf);
+    return &last_error_snapshot;
+}
+
+pub fn lastFileErrorSnapshot() [*:0]const u8 {
+    error_buf_mutex.lockUncancelable(io);
+    defer error_buf_mutex.unlock(io);
+    @memcpy(&last_file_error_snapshot, &last_file_error_buf);
+    return &last_file_error_snapshot;
+}
+
 // --- Custom file I/O callbacks ---
 
 // MSS file callbacks (mss.h). FileHandle is a U32 token (4 bytes on x86, same

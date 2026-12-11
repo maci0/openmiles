@@ -76,8 +76,10 @@ pub fn AIL_set_redist_directory(path: [*:0]const u8) callconv(.winapi) [*:0]cons
 pub fn AIL_last_error() callconv(.winapi) [*:0]const u8 {
     // SDK (genericmss.cpp) always returns &AIL_error, a stable pointer to the
     // 256-byte buffer ("" when no error is set). A separate "" literal would
-    // not reflect later errors for callers that cache the pointer.
-    return &openmiles.last_error_buf;
+    // not reflect later errors for callers that cache the pointer. The
+    // pointer is a thread-local snapshot (see lastErrorSnapshot): reading
+    // the shared buffer directly races a concurrent setter.
+    return @ptrCast(openmiles.lastErrorSnapshot());
 }
 pub fn AIL_get_preference(number: u32) callconv(.winapi) i32 {
     return openmiles.getPreference(number);
@@ -566,9 +568,7 @@ pub fn AIL_register_SOB_callback(s_opt: ?*Sample, callback: ?*anyopaque) callcon
 pub fn AIL_set_sample_processor(s_opt: ?*Sample, stage: i32, processor: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     const s = s_opt orelse return null;
     const idx: usize = @intCast(@min(@max(stage, 0), 1));
-    const prev: ?*anyopaque = @ptrFromInt(s.sample_processors[idx]);
-    s.sample_processors[idx] = if (processor) |p| @intFromPtr(p) else 0;
-    return prev;
+    return @ptrFromInt(s.sample_processors[idx].swap(if (processor) |p| @intFromPtr(p) else 0, .acq_rel));
 }
 // AIL_primary_digital_driver(HDIGDRIVER new_primary) -> HDIGDRIVER
 // Passing a driver makes it the primary; null queries the current primary.
@@ -652,9 +652,7 @@ pub fn AIL_set_DirectSound_HWND(driver_opt: ?*DigitalDriver, hwnd: *anyopaque) c
 pub fn AIL_set_digital_driver_processor(driver_opt: ?*DigitalDriver, stage: i32, processor: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     const driver = driver_opt orelse return null;
     const idx: usize = @intCast(@min(@max(stage, 0), 1));
-    const prev: ?*anyopaque = @ptrFromInt(driver.driver_processors[idx]);
-    driver.driver_processors[idx] = if (processor) |p| @intFromPtr(p) else 0;
-    return prev;
+    return @ptrFromInt(driver.driver_processors[idx].swap(if (processor) |p| @intFromPtr(p) else 0, .acq_rel));
 }
 // One normalized mixer input: 16-bit interleaved samples plus its geometry.
 const MixSrc = struct {

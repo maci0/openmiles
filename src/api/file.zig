@@ -7,8 +7,9 @@ const fs_compat = openmiles.fs_compat;
 const io = openmiles.io;
 
 pub fn AIL_file_error() callconv(.winapi) [*:0]const u8 {
-    if (openmiles.last_file_error_buf[0] == 0) return "No error";
-    return &openmiles.last_file_error_buf;
+    const snap = openmiles.lastFileErrorSnapshot();
+    if (@as([*:0]const u8, @ptrCast(snap))[0] == 0) return "No error";
+    return snap;
 }
 pub fn AIL_file_read(filename: [*:0]const u8, dest: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     return openmiles.ailFileRead(filename, dest);

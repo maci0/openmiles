@@ -364,9 +364,7 @@ pub fn AIL_register_EOF_callback(s_opt: ?*Sample, callback: ?*anyopaque) callcon
 pub fn AIL_set_stream_processor(s_opt: ?*Sample, stage: i32, processor: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     const s = s_opt orelse return null;
     const idx: usize = @intCast(@min(@max(stage, 0), 1));
-    const prev: ?*anyopaque = @ptrFromInt(s.sample_processors[idx]);
-    s.sample_processors[idx] = if (processor) |p| @intFromPtr(p) else 0;
-    return prev;
+    return @ptrFromInt(s.sample_processors[idx].swap(if (processor) |p| @intFromPtr(p) else 0, .acq_rel));
 }
 pub fn AIL_filter_stream_attribute(s_opt: ?*Sample, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const s = s_opt orelse return;

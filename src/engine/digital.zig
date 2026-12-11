@@ -1029,8 +1029,11 @@ pub const DigitalDriver = struct {
     v7_master_reverb_wet_bits: std.atomic.Value(u32) = .init(@bitCast(@as(f32, 1.0))),
     v7_room_type: std.atomic.Value(i32) = .init(0),
     // DSP processor callbacks [input_stage, output_stage], stored for queries;
-    // never invoked (miniaudio owns the processing graph).
-    driver_processors: [2]usize = .{ 0, 0 },
+    // never invoked (miniaudio owns the processing graph). Bit-stored
+    // atomics: setters/getters run on any game thread, so the plain pair
+    // raced (torn swap on 32-bit: prev read then store lost a concurrent
+    // set and could return a half pointer).
+    driver_processors: [2]std.atomic.Value(usize) = @splat(.init(0)),
     // Filters opened on this driver, freed on driver close.
     filters: std.ArrayListUnmanaged(*root.Filter) = .empty,
 
@@ -1726,8 +1729,9 @@ pub const Sample = struct {
     // Set by AIL_set_sample_filter.
     attached_filter: ?*root.Filter = null,
     // DSP processor callbacks [input_stage, output_stage], stored only; never
-    // invoked (miniaudio owns the processing graph).
-    sample_processors: [2]usize = .{ 0, 0 },
+    // invoked (miniaudio owns the processing graph). Bit-stored atomics as
+    // driver_processors: any game thread may set/query them.
+    sample_processors: [2]std.atomic.Value(usize) = @splat(.init(0)),
     // ADPCM block size hint, stored for the getter (miniaudio decodes).
     adpcm_block_size: u32 = 0,
     // AIL_load_sample_buffer ping-pong streaming: when active, `stream_src`
@@ -2389,7 +2393,7 @@ pub const Sample = struct {
         self.eos_callback.store(0, .release);
         self.eob_callback.store(0, .release);
         self.sob_callback.store(0, .release);
-        self.sample_processors = .{ 0, 0 };
+        for (&self.sample_processors) |*slot| slot.store(0, .release);
         self.pcm_format = null;
         self.channel_mask = ~@as(u32, 0);
         self.n_buffers = 2; // AIL_init_sample sets the ring count to 2 (wavefile.cpp)

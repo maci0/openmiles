@@ -486,12 +486,12 @@ pub fn AIL_background_CPU_percent() callconv(.winapi) i32 {
 pub fn AIL_sample_processor(s_opt: ?*Sample, pipeline_stage: i32) callconv(.winapi) ?*anyopaque {
     const s = s_opt orelse return null;
     const idx: usize = @intCast(@min(@max(pipeline_stage, 0), 1));
-    return @ptrFromInt(s.sample_processors[idx]);
+    return @ptrFromInt(s.sample_processors[idx].load(.acquire));
 }
 pub fn AIL_digital_driver_processor(dig_opt: ?*DigitalDriver, pipeline_stage: i32) callconv(.winapi) ?*anyopaque {
     const driver = dig_opt orelse return null;
     const idx: usize = @intCast(@min(@max(pipeline_stage, 0), 1));
-    return @ptrFromInt(driver.driver_processors[idx]);
+    return @ptrFromInt(driver.driver_processors[idx].load(.acquire));
 }
 pub fn AIL_sample_stage_attribute(s_opt: ?*Sample, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     _ = s_opt;

@@ -43,6 +43,15 @@ pub const Filter = struct {
     // previous filter (taking and releasing that filter's mutex) before
     // taking this one, so two filters cannot invert it.
     attached_mutex: std.Io.Mutex = .init,
+    // Guards cutoff_frequency/order/lpf_initialized: setAttribute and
+    // getAttribute run on any game thread against the same filter, and the
+    // pair is read-modify-written (check, set, reinit, restore on failure),
+    // so unlocked setters interleave into a wrong node config and a torn
+    // f64 cutoff on 32-bit. Serializes the whole sequence and the getter
+    // reads into one consistent pair. Held outside attached_mutex in the
+    // re-point walks (config outermost, attached inner); attachSample
+    // takes attached_mutex alone, so no lock-order cycle forms.
+    config_mutex: std.Io.Mutex = .init,
 
     /// Set while torn down by DigitalDriver.deinit: skip the driver's filters
     /// list (being cleared) and the engine (already uninit'd).
@@ -257,6 +266,12 @@ pub const Filter = struct {
 
     /// Set the low-pass cutoff frequency in Hz and reinitialize the filter.
     pub fn setCutoff(self: *Filter, frequency: f64) void {
+        self.config_mutex.lockUncancelable(root.io);
+        defer self.config_mutex.unlock(root.io);
+        self.setCutoffLocked(frequency);
+    }
+
+    fn setCutoffLocked(self: *Filter, frequency: f64) void {
         // MSS's cutoff is normalized 0..1 (1.0 = fully open), converted by
         // Sample.setLowPassNormalized as cutoff * Nyquist, so the ceiling is the
         // live engine rate's Nyquist (a fixed 22.05 kHz cap clips cutoffs above
@@ -344,8 +359,10 @@ pub const Filter = struct {
 
     /// Set a named attribute. Supported: "Cutoff" (Hz), "Order" (1-4).
     pub fn setAttribute(self: *Filter, name: []const u8, value: f32) void {
+        self.config_mutex.lockUncancelable(root.io);
+        defer self.config_mutex.unlock(root.io);
         if (std.ascii.eqlIgnoreCase(name, "cutoff")) {
-            self.setCutoff(@floatCast(value));
+            self.setCutoffLocked(@floatCast(value));
         } else if (std.ascii.eqlIgnoreCase(name, "order")) {
             // Guard NaN (which would slip past @max/@min and panic @intFromFloat).
             const v: f32 = if (std.math.isNan(value)) 1.0 else @max(1.0, @min(value, 4.0));
@@ -389,6 +406,12 @@ pub const Filter = struct {
 
     /// Get a named attribute value. Returns 0 for unknown attributes.
     pub fn getAttribute(self: *const Filter, name: []const u8) f32 {
+        // const-cast only to take the lock: a getter that races a setter's
+        // pair update must read one consistent cutoff/order, not a torn
+        // f64 or a half-applied order change.
+        const mself: *Filter = @alignCast(@constCast(self));
+        mself.config_mutex.lockUncancelable(root.io);
+        defer mself.config_mutex.unlock(root.io);
         if (std.ascii.eqlIgnoreCase(name, "cutoff")) {
             return @floatCast(self.cutoff_frequency);
         } else if (std.ascii.eqlIgnoreCase(name, "order")) {

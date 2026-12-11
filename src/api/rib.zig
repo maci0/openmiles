@@ -563,8 +563,9 @@ pub fn RIB_error() callconv(.c) [*:0]const u8 {
     // RIB failures record their text in the shared last-error buffer (see
     // RIB_load_provider_library). An empty buffer (none recorded, or
     // cleared) reads as "No error".
-    if (openmiles.last_error_buf[0] == 0) return "No error";
-    return @ptrCast(&openmiles.last_error_buf);
+    const snap = openmiles.lastErrorSnapshot();
+    if (@as([*:0]const u8, @ptrCast(snap))[0] == 0) return "No error";
+    return snap;
 }
 pub fn RIB_find_file_provider(name: [*:0]const u8, property: [*:0]const u8, filename: [*:0]const u8) callconv(.c) ?*Provider {
     log("RIB_find_file_provider(name='{s}', property='{s}', filename='{s}')\n", .{ std.mem.span(name), std.mem.span(property), std.mem.span(filename) });

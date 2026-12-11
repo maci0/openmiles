@@ -74,9 +74,9 @@ var debug_source: []const u8 = "the build default";
 const build_default_debug: bool = builtin.mode == .debug and build_options.log_by_default;
 var log_path_buf: [max_log_path_bytes]u8 = undefined;
 var log_path_len: usize = default_log_name.len;
-var write_error_reported = false;
-var emit_dropped_reported = false;
-var wide_error_reported = false;
+var write_error_reported: std.atomic.Value(bool) = .init(false);
+var emit_dropped_reported: std.atomic.Value(bool) = .init(false);
+var wide_error_reported: std.atomic.Value(bool) = .init(false);
 var mutex: std.Io.Mutex = .init;
 
 // W (UTF-16) entry points, not A: env var values and log text are not
@@ -395,10 +395,10 @@ pub fn deinit() void {
     @atomicStore(bool, &initialized, false, .release);
     @atomicStore(bool, &config_logged, false, .release);
     @atomicStore(bool, &config_echoed, false, .release);
-    @atomicStore(bool, &write_error_reported, false, .release);
-    @atomicStore(bool, &emit_dropped_reported, false, .release);
+    write_error_reported.store(false, .release);
+    emit_dropped_reported.store(false, .release);
     config_line_reported = false;
-    @atomicStore(bool, &wide_error_reported, false, .release);
+    wide_error_reported.store(false, .release);
     // The flag describes the environment of the run just ended. Carried into
     // the next init, it would make a run that exported nothing print a
     // configuration line with no exporter to explain it.
@@ -728,8 +728,8 @@ const wide_record_units = max_log_record_bytes + 1;
 /// the only place that knows the console, debug stream, and on-disk log.
 fn writeFileLocked(f: std.Io.File, bytes: []const u8) !void {
     f.writePositionalAll(io, bytes, log_offset) catch |err| {
-        if (!write_error_reported) {
-            write_error_reported = true;
+        if (!write_error_reported.load(.acquire)) {
+            write_error_reported.store(true, .release);
             var buf: [max_log_path_bytes]u8 = undefined;
             std.debug.print(
                 "openmiles: cannot write to '{s}' ({t}); further records are console-only\n",
@@ -757,7 +757,7 @@ fn emit(out: []const u8) void {
     // (outside the lock, impossible to recurse through emit) so a dropping
     // run is visible instead of silently thinner.
     if (!mutex.tryLock()) {
-        if (!@atomicRmw(bool, &emit_dropped_reported, .Xchg, true, .acq_rel)) {
+        if (!emit_dropped_reported.swap(true, .acq_rel)) {
             std.debug.print("openmiles: log record dropped (logger busy); further contended records drop silently\n", .{});
         }
         return;
@@ -791,13 +791,13 @@ fn emit(out: []const u8) void {
             if (wide.toWide(lossy[0..lossy_len], &w_buf)) |w| {
                 OutputDebugStringW(w.ptr);
             } else |cut_err| {
-                if (!wide_error_reported) {
-                    wide_error_reported = true;
+                if (!wide_error_reported.load(.acquire)) {
+                    wide_error_reported.store(true, .release);
                     std.debug.print("openmiles: cannot spell log record for debug stream ({any}, truncated form: {any}); record is file/console-only\n", .{ orig_err, cut_err });
                 }
             }
-            if (!wide_error_reported) {
-                wide_error_reported = true;
+            if (!wide_error_reported.load(.acquire)) {
+                wide_error_reported.store(true, .release);
                 std.debug.print("openmiles: log record cut at first invalid byte for debug stream ({any}); full record is in the file sink\n", .{orig_err});
             }
         }
@@ -1213,9 +1213,9 @@ test "openLogFile exclusive refuses a link where the log name was absent" {
 test "a contended emit drops instead of blocking the audio thread" {
     mutex.lockUncancelable(io);
     defer mutex.unlock(io);
-    const dropped_before = @atomicLoad(bool, &emit_dropped_reported, .acquire);
+    const dropped_before = emit_dropped_reported.load(.acquire);
     emit("openmiles: must not block\n");
-    try testing.expect(@atomicLoad(bool, &emit_dropped_reported, .acquire) or dropped_before);
+    try testing.expect(emit_dropped_reported.load(.acquire) or dropped_before);
 }
 
 test "staged log bytes reach the file on flush and in order" {
