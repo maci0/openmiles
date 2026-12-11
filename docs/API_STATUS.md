@@ -13,19 +13,14 @@ four Windows C harnesses in `tests/` load the built DLL through
 `native_rib_test` runs there, via `make harnesses` (see `CONTRIBUTING.md`).
 Status tracks *behaviour*, including known limits and compatibility stubs.
 
-**A listed function is not necessarily callable.** 36 names are never
-exported: 32 appear in no Miles export table and 4 are later-5.0 exports that
-5.0b, the v5 reference, lacks (see `docs/EXPORT_PARITY.md`). `never_export` in
-`src/main.zig`, the complete and authoritative list, suppresses them from every
-emitted export table (`AIL_open_midi_driver`, `AIL_close_midi_driver`,
-`AIL_pause_sample`, `AIL_pause_sequence`, `AIL_set_timer_user_data`,
-`AIL_set_sample_filter`, `AIL_set_filter_attribute`,
-`AIL_3D_sample_ms_position`, `AIL_set_3D_sample_ms_position`,
-`AIL_set_mem_callbacks`, `AIL_open_ASI_provider`, `AIL_close_ASI_provider`,
-`AIL_ASI_provider_attribute`, `AIL_quick_stop`, `AIL_DLS_unload_file`, and 21
-more). They are implemented and reachable from the Zig tests, which link the
-module directly, but the DLL does not export them: a call from your own code
-will not link, and a C harness resolving one by name through `GetProcAddress`
+**A listed function is not necessarily callable.** The names in
+`never_export` in `src/main.zig` are never exported: 32 appear in no Miles
+export table and 4 are later-5.0 exports that 5.0b, the v5 reference, lacks
+(see `docs/EXPORT_PARITY.md` for the count and breakdown). `never_export`
+suppresses them from every emitted export table. They are implemented and
+reachable from the Zig tests, which link the module directly, but the DLL
+does not export them: a call from your own code will not link, and a C
+harness resolving one by name through `GetProcAddress`
 does not find it. `tests/rib_test.c` (`AIL_ASI_provider_attribute`) and
 `tests/full_suite.c` (`AIL_set_timer_user_data`) load theirs with
 `LOAD_FUNC_OPT` from `tests/test_utils.h` and skip what needs them when the
@@ -516,7 +511,7 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
   `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows and delegates
   to `std.DynLib` elsewhere.
 - Windows (`x86-windows` ReleaseFast) and native `libmss32.so` both build
-  clean. The native test suite runs 722 declared unit tests (716 passed,
+  clean. The native test suite runs 735 declared unit tests (729 passed,
   6 skipped in the default native build on this host; `make check-tests-collected` asserts
   every declared test ran) plus a multi-seed fuzz harness that calls every
   exported function taking caller input with adversarial inputs; all pass. On
@@ -549,7 +544,7 @@ reference DLL is committed). `scripts/check_versions.py` keeps that set in step
 with `scripts/check_all_versions.sh`; `scripts/check_header.py` still checks
 all three against the export table.
 
-Per-version export aliases reproduce arity differences exactly (e.g.
+Per-version export aliases reproduce arity differences exactly (for example
 `AIL_init_sample` `@4→@12→@8`, the v5 5-arg `AIL_3D_sample_distances@20`, the
 v7-only `@16` DSP-stage API, `MIX_RIB_MAIN` `@8`/`@20`, and the v8-vs-v9
 `Miles*` event-API arities), and renames across a version boundary the same

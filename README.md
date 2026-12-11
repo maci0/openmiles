@@ -281,7 +281,7 @@ release the export table mimics. `6` and `6.6` are the same build (both encode
 version's reference `mss32.dll` export table with **zero missing decorated
 exports** (`6`, `6.0`, and `6.6` are unswept, see below),
 including per-version ABI quirks (functions whose stdcall arity changed
-across releases, e.g. `init_sample` `@4→@12→@8`, the v5 5-arg 3D-distance
+across releases, for example `init_sample` `@4→@12→@8`, the v5 5-arg 3D-distance
 variants, the v7-only DSP-stage API, and the v8 vs v9 `Miles*` event-API
 arities).
 
@@ -615,7 +615,7 @@ OPENMILES_DEBUG=1 OPENMILES_LOG_PATH=/tmp/openmiles.log wine YourGame.exe
 ```
 
 Under Wine the path is a Unix path. Native Windows has no `/tmp`; name an
-existing directory, e.g. `set OPENMILES_LOG_PATH=C:\Games\openmiles.log` in
+existing directory, for example `set OPENMILES_LOG_PATH=C:\Games\openmiles.log` in
 `cmd`, or `$env:OPENMILES_LOG_PATH = 'C:\Games\openmiles.log'` in PowerShell.
 
 The first log line reports whether `OPENMILES_DEBUG` or the build default

@@ -67,8 +67,8 @@ Each interface is an array of `RIB_INTERFACE_ENTRY` structs. The core entries ev
 | `ASI stream close` | `RIB_FUNCTION` | Closes and frees a stream handle. |
 | `ASI stream process` | `RIB_FUNCTION` | Decodes the next chunk of PCM data from the stream into a caller-supplied buffer. Returns bytes written. |
 | `ASI stream seek` | `RIB_FUNCTION` | Seeks to a byte position within the decoded PCM output. |
-| `ASI stream attribute` | `RIB_FUNCTION` | Queries a named attribute of the stream (e.g. `"OUTPUT RATE"`, `"OUTPUT CHANNELS"`, `"OUTPUT BITS"`). |
-| `Input file types` | `RIB_ATTRIBUTE` | Null-separated list of handled extensions, e.g. `".mp3\0"`, `".wav\0"`, `".flac\0"`. |
+| `ASI stream attribute` | `RIB_FUNCTION` | Queries a named attribute of the stream (for example `"OUTPUT RATE"`, `"OUTPUT CHANNELS"`, `"OUTPUT BITS"`). |
+| `Input file types` | `RIB_ATTRIBUTE` | Null-separated list of handled extensions, for example `".mp3\0"`, `".wav\0"`, `".flac\0"`. |
 | `Output file types` | `RIB_ATTRIBUTE` | Null-separated list of output formats, typically `".raw\0.pcm\0"`. |
 
 Real MSS plugins register additional codec-specific entries (10-23 total per interface), including:
@@ -77,10 +77,10 @@ Real MSS plugins register additional codec-specific entries (10-23 total per int
 |-----------|------|-------|
 | `Minimum input block size` | `RIB_ATTRIBUTE` | Minimum buffer size the codec needs to decode a single frame. |
 | `ASI stream property` | `RIB_FUNCTION` | Advanced property get/set (codec-specific). |
-| `Name` | `RIB_ATTRIBUTE` | Human-readable codec name (e.g. `"Miles MP3 Decoder"`). |
+| `Name` | `RIB_ATTRIBUTE` | Human-readable codec name (for example `"Miles MP3 Decoder"`). |
 | `Version` | `RIB_ATTRIBUTE` | Version string. |
 
-OpenMiles registers a **7-entry simplified interface** covering the 5 core functions + 2 file-type attributes. Games only call the core 5 functions.
+OpenMiles registers a **7-entry simplified interface** covering the 5 core functions plus 2 file-type attributes. Games only call the core 5 functions.
 
 ### Stream Attribute Names
 
@@ -88,9 +88,9 @@ Standard attribute names for `ASI stream attribute(stream, name)`:
 
 | Attribute Name | Returns | Description |
 |---------------|---------|-------------|
-| `"OUTPUT RATE"` | `i32` | Sample rate of the decoded PCM (e.g. 44100). |
+| `"OUTPUT RATE"` | `i32` | Sample rate of the decoded PCM (for example 44100). |
 | `"OUTPUT CHANNELS"` | `i32` | Number of channels (1 = mono, 2 = stereo). |
-| `"OUTPUT BITS"` | `i32` | Bits per sample (always 16 for MSS). |
+| `"OUTPUT BITS"` | `i32` | Bits per sample in the decoded PCM. For a stream OpenMiles decoded, the value is the decoder's output depth (16 for the formats it handles). |
 
 ## 4. Console Specific Providers (v7.x+)
 On consoles like PS2, Xbox, and Wii, providers often managed specific hardware DMA channels.
@@ -106,36 +106,38 @@ On consoles like PS2, Xbox, and Wii, providers often managed specific hardware D
 `"ASI stream"`. Games can find it with
 `RIB_enumerate_providers("ASI stream", ...)` before calling `AIL_open_stream`,
 which decodes supported formats with miniaudio. OpenMiles also scans and loads
-external `.asi` files in the game directory as a fallback for unsupported
-proprietary codecs.
+external `.asi`, `.m3d`, and `.flt` files in the game directory (and the
+redist directory set with `AIL_set_redist_directory`). Those supplement the
+built-in provider; the decoder behind `AIL_open_stream` always uses miniaudio,
+so an external `.asi` never takes over that call.
 
 ### Coverage Matrix
 
 | Format | Original Plugin | OpenMiles Built-in | Status |
 |--------|----------------|-------------------|--------|
-| MP3 | `Mp3dec.asi` / `Mssmp3.asi` | miniaudio `ma_decoder` | **Fully replaced** |
-| Ogg Vorbis | `Mssogg.asi` / `Ogg.asi` | none (no Vorbis backend compiled in) | Falls back to external `.asi` if present |
-| WAV / PCM | (native in MSS) | miniaudio `ma_decoder` | **Fully replaced** |
-| FLAC | (not in original MSS) | miniaudio `ma_decoder` | **Exceeds original MSS** |
-| Voxware VR12 | `Mssv12.asi` | Not implemented | Falls back to external `.asi` if present |
-| Voxware RT24 | `Mssv24.asi` | Not implemented | Falls back to external `.asi` if present |
-| Voxware RT29 | `Mssv29.asi` | Not implemented | Falls back to external `.asi` if present |
-| Bink Audio | `Binkawin.asi` | Not implemented | Falls back to external `.asi` if present |
+| MP3 | `Mp3dec.asi` / `Mssmp3.asi` | miniaudio `ma_decoder` | Decoded by the built-in |
+| Ogg Vorbis | `Mssogg.asi` / `Ogg.asi` | none (no Vorbis backend compiled in) | Not decoded: `AIL_file_type` still names the format, and an external `.asi` can supplement the provider |
+| WAV / PCM | (native in MSS) | miniaudio `ma_decoder` | Decoded by the built-in |
+| FLAC | (not in original MSS) | miniaudio `ma_decoder` | Decoded by the built-in (beyond original MSS) |
+| Voxware VR12 | `Mssv12.asi` | Not implemented | Not decoded by the built-in |
+| Voxware RT24 | `Mssv24.asi` | Not implemented | Not decoded by the built-in |
+| Voxware RT29 | `Mssv29.asi` | Not implemented | Not decoded by the built-in |
+| Bink Audio | `Binkawin.asi` | Not implemented | Not decoded by the built-in |
 
 ### Filter Coverage
 
 | Filter Type | Original Plugin | OpenMiles Built-in | Status |
 |-------------|----------------|-------------------|--------|
-| Low-pass Filter | `Msslowp.flt` | miniaudio `ma_lpf_node` | **Fully replaced** |
+| Low-pass Filter | `Msslowp.flt` | miniaudio `ma_lpf_node` | Openable and tunable through the Filter API; filtered sample playback needs an attached filter, which no export attaches (see below) |
 | Environmental Reverb | `Mssreverb.flt` | Not implemented as a `.flt` plugin | Per-sample reverb available via `AIL_set_sample_reverb` (ma_delay_node) |
-| General DSP | `Mssdsp.flt` | Not implemented | Falls back to external `.flt` if present |
+| General DSP | `Mssdsp.flt` | Not implemented | An external `.flt` can supplement the provider |
 
 Open the built-in low-pass filter with `AIL_open_filter`. It supports
 real-time cutoff (20 Hz to the driver's Nyquist) and order control via
 `AIL_filter_attribute` (6.x only, `MSS_BEFORE(67)` in `src/mss.h`).
 The v7+ `AIL_filter_property` takes the provider handle the filter was
 opened for, name and before/new/after triplet. It applies the same clamping
-and returns `RIB_NOERR` (0), or `RIB_NOT_FOUND` (2) for an unknown property
+and returns 0, or 2 for an unknown property
 or a provider without an open filter. `AIL_sample_stage_property` does the
 same for the sample's attached filter at `SP_FILTER_0..7`.
 `AIL_enumerate_*_properties` fills Cutoff and Order `RIB_INTERFACE_ENTRY`
@@ -163,7 +165,7 @@ Per-sample reverb (via `AIL_set_sample_reverb`/`AIL_set_stream_reverb`/`AIL_quic
 
 | Codec | Difficulty | Approach |
 |-------|-----------|----------|
-| **Voxware MetaVoice** | Hard | Proprietary low-bitrate speech codec (1200-2900 bps) with no open-source implementation. Few games rely on it heavily; the original `.asi` files work as a fallback. |
+| **Voxware MetaVoice** | Hard | Proprietary low-bitrate speech codec (1200-2900 bps) with no open-source implementation. Few games rely on it heavily. |
 | **Bink Audio** | Medium | RAD Game Tools' proprietary codec. FFmpeg has an open-source Bink audio decoder (`libavcodec/binkaudio.c`) that a lightweight decode wrapper could integrate. |
 
 ### Architecture Diagram

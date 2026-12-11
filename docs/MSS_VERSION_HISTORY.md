@@ -35,7 +35,7 @@ Focused on low-level hardware abstraction (Sound Blaster, AdLib) and early Windo
   - Red Book (CD-Audio) control.
 
 ## 2. Mainstream Era (v6.x)
-The most common target for legacy game mods and wrappers (e.g., GTA III, Vice City, early CoD).
+The most common target for legacy game mods and wrappers (for example GTA III, Vice City, early CoD).
 
 - **Filter System:** Introduced `AIL_open_filter` and `AIL_filter_attribute` for real-time DSP effects.
 - **ASI (Audio Stream Interface):** Compressed-format plugins since 5.0.
@@ -46,13 +46,13 @@ The most common target for legacy game mods and wrappers (e.g., GTA III, Vice Ci
 
 ## 3. Console Transition Era (v7.x)
 
-- **Header Cleanup:** `mss.h` stopped including `windows.h`; all Miles types became independent (e.g., `U32` instead of `DWORD`).
+- **Header Cleanup:** `mss.h` stopped including `windows.h`; all Miles types became independent (for example `U32` instead of `DWORD`).
 - **Memory Management:** The exported allocator hooks in this build are `AIL_mem_use_malloc` / `AIL_mem_use_free` (from v6.1); `AIL_set_mem_callbacks` is not exported by any build.
 - **Ogg Vorbis:** Native support for Ogg streams began appearing in this era.
 
 ## 4. Modern Era (v8.x - v9.x)
 
-- **Event System:** The `AIL_enqueue_event_*` family (e.g. `AIL_enqueue_event_start`) plays sounds by name rather than handle, moving logic (randomization, pitch shifting) into data files.
+- **Event System:** The `AIL_enqueue_event_*` family (for example `AIL_enqueue_event_start`) plays sounds by name rather than handle, moving logic (randomization, pitch shifting) into data files.
 - **Soundbanks:** `AIL_open_soundbank` and `MilesAddSoundBank`: unified asset management.
 - **Speaker Config:** Explicit support for 5.1 and 7.1 surround sound via `AIL_set_speaker_configuration`.
 - **Bink Audio:** Deep integration with Bink Video's audio tracks.

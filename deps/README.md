@@ -52,7 +52,7 @@ rest of the directory.
 
 ## Updating
 No package manager resolves these headers; follow the checklist under
-Vendored file checksums. Include the upstream **Package** name (e.g.
+Vendored file checksums. Include the upstream **Package** name (for example
 `TinyMidiLoader` for `tml.h`) for CVE databases and license scanners.
 
 ## SBOM

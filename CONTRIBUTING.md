@@ -90,7 +90,7 @@ Judge unfiltered `make test` by its exit status and requested
 stderr. An otherwise empty project with one test that prints a line reproduces it.
 
 `make test-shipped` runs `zig build test -Doptimize=ReleaseFast`, the shipped
-mode. Only this gate sees silent UB from checks Debug would trap (e.g.
+mode. Only this gate sees silent UB from checks Debug would trap (for example
 overflow) and optimize-mode branch differences. Slower compilation makes
 it a separate step.
 

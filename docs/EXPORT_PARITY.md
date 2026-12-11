@@ -157,10 +157,10 @@ EXTRA falls into two groups:
 (per-function set of major versions it appears in), every target was bounded
 to `[first_appearance, last_appearance]`:
 
-- 24 floors raised (functions gated below first appearance, e.g.
+- 24 floors raised (functions gated below first appearance, for example
   `AIL_open_digital_driver` leaking into v3-v5, where v5 uses
   `AIL_waveOutOpen`).
-- 119 `ver_max` caps (functions dropped before v9, e.g. `AIL_waveOutOpen` and
+- 119 `ver_max` caps (functions dropped before v9, for example `AIL_waveOutOpen` and
   the pre-sample-handle `AIL_set_3D_position/velocity/orientation` family,
   superseded by `AIL_*_sample_3D_*` in v7).
 - `AIL_debug_printf` (a `/EXPORT:`-directive variadic) gated to ≤v8.
