@@ -342,7 +342,7 @@ check-repro: check-toolchain
 	zig build -Doptimize=ReleaseFast
 	@mirror=$$(mktemp -d) || exit 1; \
 	trap 'rm -rf "$$mirror"' EXIT; \
-	git archive HEAD | tar -xf - -C "$$mirror" || exit 1; \
+	git archive HEAD | tar -xf - -C "$$mirror" --no-same-owner --no-same-permissions || exit 1; \
 	(cd "$$mirror" && TZ=Asia/Tokyo LC_ALL=C.UTF-8 zig build -Dtarget=x86-windows -Doptimize=ReleaseFast) || exit 1; \
 	cmp "$$mirror/zig-out/bin/mss32.dll" zig-out/bin/mss32.dll || { echo "error: mss32.dll differs between paths/timezone/locale (see check-repro)" >&2; exit 1; }; \
 	echo "check-repro: mss32.dll byte-identical from a second path, timezone and locale"; \

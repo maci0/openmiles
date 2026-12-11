@@ -1322,6 +1322,19 @@ test "setLastError truncates long messages" {
     try testing.expectEqual(@as(usize, 255), stored.len);
 }
 
+test "a shorter error message zeroes the previous tail" {
+    // The buffers are process-wide and handed out as raw pointers: a fixed
+    // 256-byte copy by a caller past the NUL must not read the previous,
+    // longer message's tail.
+    const long_msg = @as([200]u8, @splat('B'));
+    openmiles.setLastError(&long_msg);
+    openmiles.setLastError("short");
+    defer openmiles.clearLastError();
+    const buf = &openmiles.last_error_buf;
+    try testing.expectEqual(@as(u8, 0), buf[5]);
+    for (buf[6..]) |b| try testing.expectEqual(@as(u8, 0), b);
+}
+
 test "error buffers neutralize controls and bidi like log records" {
     // A path with CR/LF or a bidi override reaching AIL_file_error would
     // forge a second line (or render reversed) in whatever logs or shows

@@ -408,14 +408,14 @@ pub fn setFileErrorFmt(comptime fmt: []const u8, args: anytype) void {
 
 /// Copy into one of the two error buffers. Callers hold error_buf_mutex.
 fn writeErrorLocked(buf: *[256:0]u8, msg: []const u8) void {
-    // Scrub controls/bidi like a log record: these strings name paths from
-    // the caller (level/save strings) and reach `AIL_last_error` /
-    // `AIL_file_error`, which a game logs or shows verbatim. Then cut on a
-    // character boundary, so a non-ASCII file name does not end in a broken
-    // UTF-8 sequence.
+    // Scrub controls/bidi like a log record (these strings name caller
+    // paths and reach `AIL_last_error` verbatim), cut on a character
+    // boundary, and zero the tail past the NUL: a shorter message must
+    // not leave the previous one readable past its terminator.
     const stored = logger.scrubErrorCopy(buf[0..], msg);
     const cut = wide.utf8Prefix(stored, buf.len - 1);
     const len = cut.len;
+    @memset(buf[len + 1 ..], 0);
     buf[len] = 0;
 }
 
