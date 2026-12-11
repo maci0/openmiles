@@ -139,8 +139,9 @@ pub const Provider = struct {
     // the free dropping the last one unloads the module, so a second load's
     // free cannot unload a module the first caller holds.
     file_refs: u32 = 0,
-    user_data: [mss_math.user_data_slots]usize = @splat(0),
-    system_data: [mss_math.user_data_slots]usize = @splat(0),
+    // Atomic, as Sequence.user_data: RIB getters/setters run on any thread.
+    user_data: [mss_math.user_data_slots]std.atomic.Value(usize) = @splat(.init(0)),
+    system_data: [mss_math.user_data_slots]std.atomic.Value(usize) = @splat(.init(0)),
     // Source of interface handles. Monotonic and never reused, so a held
     // handle cannot name a later interface. usize to match `Interface.handle`
     // and the pointer-width token a plugin passes to unregister; a u64 does

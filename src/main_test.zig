@@ -9445,6 +9445,29 @@ test "v9 system-state level cap keeps pushes and pops paired" {
     try testing.expectEqual(pushed_volume, drv.getMasterVolume());
 }
 
+test "v9 system-state depth survives concurrent pushes" {
+    // The stack length is a read-modify-write: unlocked, two threads pushing
+    // claim the same slot and the depth ends below the push count (a lost
+    // level, restored by the wrong pop). Deterministic only under the lock.
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const pushes_per_thread = 24;
+    const thread_count = 4;
+    const PushCtx = struct {
+        driver: *openmiles.DigitalDriver,
+        fn run(self: *const @This()) void {
+            for (0..pushes_per_thread) |_| api_v9.AIL_push_system_state(self.driver, 0, 0);
+        }
+    };
+    var ctxs: [thread_count]PushCtx = @splat(.{ .driver = drv });
+    var threads: [thread_count]std.Thread = undefined;
+    for (&threads, &ctxs) |*t, *c| t.* = try std.Thread.spawn(.{}, PushCtx.run, .{c});
+    for (&threads) |*t| t.join();
+    try testing.expectEqual(@as(u8, @intCast(pushes_per_thread * thread_count)), api_v9.AIL_system_state_level(drv));
+    for (0..pushes_per_thread * thread_count) |_| api_v9.AIL_pop_system_state(drv, 0);
+    try testing.expectEqual(@as(u8, 0), api_v9.AIL_system_state_level(drv));
+}
+
 test "distance_factor folds into the per-sample Doppler factor (matches MSS)" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();

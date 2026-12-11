@@ -1729,7 +1729,10 @@ pub const Sample = struct {
     stream_head: i32 = 0,
     // Slot last resolved by AIL_load_sample_buffer or last drained.
     last_loaded_buffer: std.atomic.Value(i32) = .init(0),
-    user_data: [mss_math.user_data_slots]u32 = @splat(0),
+    // Atomic, as Sequence.user_data: setters run on any thread (including
+    // timer callbacks) while getters read from any thread, and the README
+    // threading contract promises atomic user data.
+    user_data: [mss_math.user_data_slots]std.atomic.Value(u32) = @splat(.init(0)),
     // Memory context for streaming formats loaded from raw pointers (freed on
     // deinit).
     bounded_mem_ctx: ?*BoundedMemCtx = null,
@@ -3081,7 +3084,10 @@ pub const Sample3D = struct {
     orient_ux: f32 = 0.0,
     orient_uy: f32 = 1.0,
     orient_uz: f32 = 0.0,
-    user_data: [mss_math.user_data_slots]u32 = @splat(0),
+    // Atomic, as Sequence.user_data: setters run on any thread (including
+    // timer callbacks) while getters read from any thread, and the README
+    // threading contract promises atomic user data.
+    user_data: [mss_math.user_data_slots]std.atomic.Value(u32) = @splat(.init(0)),
     bounded_mem_ctx: ?*Sample.BoundedMemCtx = null,
     cached_length_frames: u64 = 0,
 

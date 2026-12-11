@@ -34,6 +34,15 @@ pub const Filter = struct {
     cutoff_frequency: f64 = DEFAULT_CUTOFF_HZ, // Hz; initLpfNode replaces this with the driver Nyquist
     order: u32 = 2, // 2nd-order = 12dB/octave rolloff
     attached_samples: std.ArrayListUnmanaged(*root.Sample),
+    // Guards attached_samples and every Sample.attached_filter write: attach
+    // and detach run on game/timer threads (AIL_set_sample_filter,
+    // Sample.deinit) while deinit walks and frees the list, so an unlocked
+    // detach during that walk swap-removes under the iterator and frees the
+    // buffer it reads. Held across the ma_node_attach calls below (miniaudio
+    // locking only, no user callbacks); attachSample detaches from the
+    // previous filter (taking and releasing that filter's mutex) before
+    // taking this one, so two filters cannot invert it.
+    attached_mutex: std.Io.Mutex = .init,
 
     /// Set while torn down by DigitalDriver.deinit: skip the driver's filters
     /// list (being cleared) and the engine (already uninit'd).
@@ -131,7 +140,10 @@ pub const Filter = struct {
             removeFirst(&self.driver.filters, self);
         }
         // Clear attached samples' back-references; re-route to the engine
-        // endpoint only if the driver is alive.
+        // endpoint only if the driver is alive. Under attached_mutex: a
+        // concurrent detach (Sample.deinit on another thread) must not
+        // swap-remove from the list this walk reads, nor free its buffer.
+        self.attached_mutex.lockUncancelable(root.io);
         for (self.attached_samples.items) |sample| {
             sample.attached_filter = null;
             if (!self.driver_is_dead and sample.is_initialized) {
@@ -155,6 +167,9 @@ pub const Filter = struct {
             }
             ma.ma_lpf_node_uninit(&self.lpf_node, null);
         }
+        // Explicit unlock, not defer: the defers would run after destroy(self)
+        // and touch the freed mutex word.
+        self.attached_mutex.unlock(root.io);
         self.allocator.destroy(self);
     }
 
@@ -171,6 +186,18 @@ pub const Filter = struct {
                 log("Filter.attachSample: sample stays on its previous filter; detach failed, attachment refused\n", .{});
                 return;
             }
+        }
+        // Lock only self from here: detaching the previous filter above took
+        // that filter's mutex on its own, so two attaches crossing between
+        // two filters cannot invert (each would hold its own and wait for
+        // the other's). The re-checks under the lock refuse a race another
+        // thread won while this call was detaching.
+        self.attached_mutex.lockUncancelable(root.io);
+        defer self.attached_mutex.unlock(root.io);
+        if (sample.attached_filter == self) return;
+        if (sample.attached_filter != null) {
+            log("Filter.attachSample: sample was attached to another filter concurrently; this attachment is refused\n", .{});
+            return;
         }
         const result = ma.ma_node_attach_output_bus(
             @ptrCast(&sample.sound),
@@ -204,6 +231,8 @@ pub const Filter = struct {
 
     /// Detach a sample from this filter, routing it back to the engine endpoint.
     pub fn detachSample(self: *Filter, sample: *root.Sample) bool {
+        self.attached_mutex.lockUncancelable(root.io);
+        defer self.attached_mutex.unlock(root.io);
         if (sample.is_initialized) {
             const attach = ma.ma_node_attach_output_bus(
                 @ptrCast(&sample.sound),
@@ -295,7 +324,11 @@ pub const Filter = struct {
         // Re-point every attached sample from the old node to the new one. One
         // that cannot be re-pointed would feed the uninit'd node; routing it
         // to the engine keeps it audible and logs the loss instead of
-        // reporting silence as a successful rebuild.
+        // reporting silence as a successful rebuild. Under attached_mutex,
+        // as deinit's walk: a concurrent detach must not edit the list
+        // mid-walk.
+        self.attached_mutex.lockUncancelable(root.io);
+        defer self.attached_mutex.unlock(root.io);
         for (self.attached_samples.items) |sample| {
             const repoint = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, @ptrCast(&self.lpf_node), 0);
             if (repoint != ma.MA_SUCCESS) {
@@ -329,6 +362,8 @@ pub const Filter = struct {
                         // order/cutoff say otherwise. Log it; lpf_initialized
                         // false keeps a later attach out of the gone node.
                         log("Filter.setAttribute: restoring order {d} also failed ({d}: {s}); the filter node is gone and its samples are rerouted to the engine endpoint\n", .{ previous, restore, maResultDescription(restore) });
+                        self.attached_mutex.lockUncancelable(root.io);
+                        defer self.attached_mutex.unlock(root.io);
                         for (self.attached_samples.items) |sample| {
                             const reroute = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
                             if (reroute != ma.MA_SUCCESS) {

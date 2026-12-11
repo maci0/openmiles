@@ -49,6 +49,12 @@ OpenMiles records notable changes using
   from the file-tail license bytes in `deps/miniaudio.h` and checked
   against the project license, instead of being typed into the SBOM
   generator; a header swap dropping the tail grant fails `make lint`.
+- Shared state touched from more than one thread is now synchronized:
+  filter sample lists are guarded against a concurrent detach during
+  teardown, the system-state stack depth is updated under the driver
+  registry lock, sample/provider user-data slots are atomic, the MIDI
+  sample rate is one atomic load (no torn cached frame time on the audio
+  thread), and the one-line temp-directory report cannot tear.
 
 ## [0.11.8] - 2026-12-11
 

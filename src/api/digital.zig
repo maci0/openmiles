@@ -348,11 +348,11 @@ pub fn AIL_set_sample_loop_count(s_opt: ?*Sample, count: i32) callconv(.winapi) 
 }
 pub fn AIL_sample_user_data(s_opt: ?*Sample, index: i32) callconv(.winapi) u32 {
     const s = s_opt orelse return 0;
-    return s.user_data[openmiles.userDataIndex(index)];
+    return s.user_data[openmiles.userDataIndex(index)].load(.acquire);
 }
 pub fn AIL_set_sample_user_data(s_opt: ?*Sample, index: i32, value: u32) callconv(.winapi) void {
     const s = s_opt orelse return;
-    s.user_data[openmiles.userDataIndex(index)] = value;
+    s.user_data[openmiles.userDataIndex(index)].store(value, .release);
 }
 // SDK (mss.h 6.x): AIL_(set_)sample_reverb(HSAMPLE, F32 reverb_level,
 // F32 reverb_reflect_time, F32 reverb_decay_time) -- there is NO "room_type" arg.

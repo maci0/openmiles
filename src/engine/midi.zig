@@ -59,12 +59,13 @@ pub const MidiDriver = struct {
     // a pointer per swap instead of dropping a bank unclosed.
     pending_closes: std.ArrayListUnmanaged(*tsf.tsf) = .empty,
     master_volume: f32 = 1.0,
-    sample_rate: u32 = 44100,
-    // 1000.0 / sample_rate, recomputed only when the rate is adopted (and on
-    // struct init): onRead reads it once per audio buffer, so the division
-    // is frame-constant work per block. 0 when the rate is 0, as the
-    // former msPerFrame() reported.
-    ms_per_frame: f64 = 1000.0 / 44100.0,
+    // Atomic: setSampleRate writes it on the game thread (adopting the
+    // engine rate at load) while onRead reads it on the audio thread via
+    // msPerFrame, once per buffer. A cached plain f64 ms_per_frame would
+    // tear on the 32-bit target (and skew from sample_rate); deriving it
+    // from one atomic load keeps the pair coherent at one division per
+    // buffer. 0 rate reports 0, as the former cached field did.
+    sample_rate: std.atomic.Value(u32) = .init(44100),
     owns_soundfont: bool = true, // false when soundfont is borrowed (AIL_create_wave_synthesizer)
     // DLS reverb state (stored, not applied: TSF has no global reverb bus)
     dls_reverb_room_type: f32 = 0.0,
@@ -392,12 +393,12 @@ pub const MidiDriver = struct {
     /// making later positions INF, NaN, or saturated. Reports 0 then, which
     /// renders the buffer without advancing MIDI time.
     pub fn msPerFrame(self: *const MidiDriver) f64 {
-        return self.ms_per_frame;
+        const rate = self.sample_rate.load(.acquire);
+        return if (rate == 0) 0 else 1000.0 / @as(f64, @floatFromInt(rate));
     }
 
     pub fn setSampleRate(self: *MidiDriver, rate: u32) void {
-        self.sample_rate = rate;
-        self.ms_per_frame = if (rate == 0) 0 else 1000.0 / @as(f64, @floatFromInt(rate));
+        self.sample_rate.store(rate, .release);
     }
 
     /// Every hydra index the vendored tsf dereferences must name an existing
@@ -639,7 +640,7 @@ pub const MidiDriver = struct {
         self.adoptOutputRate();
         // Configure before publishing: a render the moment the swap lands
         // reads the output format, so setting it afterwards races that render.
-        tsf.tsf_set_output(loaded, tsf.TSF_STEREO_INTERLEAVED, @intCast(self.sample_rate), 0);
+        tsf.tsf_set_output(loaded, tsf.TSF_STEREO_INTERLEAVED, @intCast(self.sample_rate.load(.acquire)), 0);
         self.swapSoundfont(loaded, true);
         self.clearSoundfontSource();
         self.soundfont_path = path_z;
@@ -682,7 +683,7 @@ pub const MidiDriver = struct {
         // at self.sample_rate, so a fixed 44100 played a 22050 Hz device at
         // half speed. Set before publishing, as in the file path.
         self.adoptOutputRate();
-        tsf.tsf_set_output(bank, tsf.TSF_STEREO_INTERLEAVED, @intCast(self.sample_rate), 0);
+        tsf.tsf_set_output(bank, tsf.TSF_STEREO_INTERLEAVED, @intCast(self.sample_rate.load(.acquire)), 0);
         self.swapSoundfont(bank, true);
         self.clearSoundfontSource();
         self.adoptSoundfontImage(data, size);
@@ -1435,7 +1436,7 @@ pub const Sequence = struct {
         const self: *Sequence = @ptrFromInt(@intFromPtr(pDataSource.?) - @offsetOf(Sequence, "data_source"));
         if (pFormat != null) pFormat.* = ma.ma_format_f32;
         if (pChannels != null) pChannels.* = 2;
-        if (pSampleRate != null) pSampleRate.* = self.driver.sample_rate;
+        if (pSampleRate != null) pSampleRate.* = self.driver.sample_rate.load(.acquire);
         return ma.MA_SUCCESS;
     }
 

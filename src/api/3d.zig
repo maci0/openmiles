@@ -220,12 +220,12 @@ pub fn AIL_active_3D_sample_count(dig_opt: ?*DigitalDriver) callconv(.winapi) u3
 pub fn AIL_3D_user_data(s: ?*anyopaque, index: i32) callconv(.winapi) u32 {
     const p = s orelse return 0;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    return sample.user_data[openmiles.userDataIndex(index)];
+    return sample.user_data[openmiles.userDataIndex(index)].load(.acquire);
 }
 pub fn AIL_set_3D_user_data(s: ?*anyopaque, index: i32, value: u32) callconv(.winapi) void {
     const p = s orelse return;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    sample.user_data[openmiles.userDataIndex(index)] = value;
+    sample.user_data[openmiles.userDataIndex(index)].store(value, .release);
 }
 pub fn AIL_set_3D_sample_info(s: ?*anyopaque, info: ?*anyopaque) callconv(.winapi) i32 {
     const p = s orelse return 0;
