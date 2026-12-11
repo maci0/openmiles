@@ -129,7 +129,8 @@ The full suite takes a couple of minutes. To run one test, filter by a
 substring of its name:
 
 ```bash
-make test FILTER=redbook           # or: zig build test -Dtest-filter=redbook
+make list-tests                    # every declared test name, one per line
+make test FILTER=redbook           # or: zig build test -Dtest-filter=redbook --summary all
 make test-shipped FILTER=redbook   # same test, in the shipped mode
 ```
 

@@ -62,6 +62,7 @@ make check-setup        # name every missing/unpinned tool in one run (fresh clo
 make setup-tools        # .venv-tools with pinned ruff/yamllint (once, needs uv)
 make build                # zig build (library + mss.h only)
 make compile-all          # compile every artifact in Debug, installing nothing
+make list-tests           # every declared test name (pick a FILTER substring from it)
 make test FILTER=redbook  # one test, by substring of its name
 make test                 # the whole suite (minutes)
 make test-shipped         # the same suite in the shipped ReleaseFast mode
@@ -77,8 +78,9 @@ make check                # everything CI runs, in CI's order
 `make help` lists every target. For the edit-test loop, a filter rebuilds only
 the test binary whose declared names match, runs only matching tests and
 fails if none match. `zig build compile-all` (Debug by default) compiles
-every artifact and installs nothing. Tests run
-quietly by default. Set `OPENMILES_DEBUG=1` to enable tracing and write
+every artifact and installs nothing; `make list-tests` prints every
+declared test name to pick the substring from. Tests run quietly by
+default. Set `OPENMILES_DEBUG=1` to enable tracing and write
 `openmiles.log`.
 
 Judge unfiltered `make test` by its exit status and requested

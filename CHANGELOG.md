@@ -98,6 +98,18 @@ OpenMiles records notable changes using
 - Saturate clock and 3D pitch overflow: virtual clock clamps at
   `maxInt(i64)`, Sample3D pitch saturates instead of storing an
   infinite ratio (`src/engine/digital.zig`, `src/utils/clock.zig`).
+- Contributor-path preflights name the fix before any work runs:
+  `make check-repro` refuses a tree with no git history (an archive
+  export) up front instead of building twice and failing in `tar`, and
+  `make setup-tools` asserts the pinned Python first instead of leaving
+  uv to report the missing minor. The `CONTRIBUTING.md` uv row now
+  names the pinned Linux x86_64 tarball (the asset CI verifies) instead
+  of an undefined `${UV_ASSET}` placeholder.
+
+### Added
+
+- `make list-tests` prints every declared test name, one per line, so a
+  `FILTER=` substring can be picked without grepping `src/` by hand.
 
 ## [0.11.8] - 2026-12-11
 
