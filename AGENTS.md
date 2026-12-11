@@ -21,15 +21,14 @@ Every Markdown file and comment you touch:
   holding `anchor`. After an edit shifts lines in a referenced file, run
   `make update-threat-model` and review each printed move; it handles no
   reference the majority shift cannot explain. `make lint` re-checks them.
-- Comment-only edits: run `make lint` only (`make test` cannot see them);
-  comment text can shift anchors, and `zig fmt` also checks comments.
-- Published `CHANGELOG.md` sections are immutable. An entry belongs under
-  `## [Unreleased]` only until its release is cut: cut it in the same commit
-  by bumping `.version` in `build.zig.zon` past the last tagged release,
-  moving the notes under `## [<version>] - <date>` with footer compare links,
-  bumping the `TEST_VERSION` fallback in `tests/test_utils.h`, and running
-  `make update-sbom`. The gate also fails a consumer-facing change that
-  lands after its section is cut with no later changelog entry
-  (`make check-release-version`, in `make lint`), so a post-cut change
-  belongs under `## [Unreleased]` of the next version, cut with that bump,
-  never in the cut section.
+- Comment-only edits: run `make lint` only. `make test` cannot see
+  comments; comment text can shift anchors, and `zig fmt --check` (in
+  `make lint`) checks comment indentation.
+- Published `CHANGELOG.md` sections are immutable. Cut a release only
+  as [CONTRIBUTING.md](CONTRIBUTING.md) "Before you push" and
+  [CHANGELOG.md](CHANGELOG.md) "Release process" prescribe: same-commit
+  `.version` bump past the last tag in `build.zig.zon`, dated section
+  with footer compare links, `TEST_VERSION` bump in `tests/test_utils.h`,
+  `make update-sbom`; never extend a cut section (a post-cut change goes
+  under `## [Unreleased]` of the next version, cut the same way).
+  `make check-release-version` (in `make lint`) enforces it.

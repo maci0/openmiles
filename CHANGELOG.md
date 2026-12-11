@@ -41,6 +41,16 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.18] - 2026-12-11
+
+### Changed
+
+- Agent rules now point to the canonical release text in
+  `CONTRIBUTING.md` "Before you push" and this file's "Release process"
+  instead of restating it, so the two cannot drift; the comment-only
+  edit rule names `zig fmt --check` comment indentation, which is what
+  the gate checks (`AGENTS.md`).
+
 ## [0.11.17] - 2026-12-11
 
 ### Fixed
@@ -3093,7 +3103,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.17...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.18...HEAD
+[0.11.18]: https://github.com/maci0/openmiles/compare/v0.11.17...v0.11.18
 [0.11.17]: https://github.com/maci0/openmiles/compare/v0.11.16...v0.11.17
 [0.11.16]: https://github.com/maci0/openmiles/compare/v0.11.15...v0.11.16
 [0.11.15]: https://github.com/maci0/openmiles/compare/v0.11.14...v0.11.15
