@@ -216,10 +216,12 @@ cross: check-toolchain
 	zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
 
 # Local double-build proof, as in release.yml: rebuild the shipped DLL from a
-# pristine copy (git ls-files, so zig-out/ and .zig-cache/ cannot leak in)
+# pristine copy (git archive HEAD, so zig-out/ and .zig-cache/ cannot leak in)
 # under a different path, timezone and locale, and cmp the images byte for
 # byte. The global zig cache stays warm on purpose (content-addressed); the
 # mirror has its own local cache. Needs git, tar and cmp; names a missing one.
+# git archive + plain `tar -xf` avoids GNU tar's `--null`/`-T -` list mode,
+# which BSD tar (macOS, FreeBSD) rejects.
 check-repro: check-toolchain
 	@command -v git >/dev/null 2>&1 || { echo "error: git not found on PATH (needed to stage a pristine copy for check-repro)" >&2; exit 1; }
 	@command -v tar >/dev/null 2>&1 || { echo "error: tar not found on PATH (needed to stage a pristine copy for check-repro)" >&2; exit 1; }
@@ -227,7 +229,7 @@ check-repro: check-toolchain
 	zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
 	@mirror=$$(mktemp -d) || exit 1; \
 	trap 'rm -rf "$$mirror"' EXIT; \
-	git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$$mirror" || exit 1; \
+	git archive HEAD | tar -xf - -C "$$mirror" || exit 1; \
 	(cd "$$mirror" && TZ=Asia/Tokyo LC_ALL=C.UTF-8 zig build -Dtarget=x86-windows -Doptimize=ReleaseFast) || exit 1; \
 	cmp "$$mirror/zig-out/bin/mss32.dll" zig-out/bin/mss32.dll || { echo "error: mss32.dll differs between paths/timezone/locale (see check-repro)" >&2; exit 1; }; \
 	echo "check-repro: mss32.dll byte-identical from a second path, timezone and locale"

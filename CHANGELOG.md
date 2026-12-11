@@ -61,6 +61,9 @@ OpenMiles records notable changes using
   `sha256sum -c` or the byte-for-byte SBOM check. The native macOS build is
   documented as untested (no CI matrix leg); README names macOS only as a
   Wine host.
+- `check-repro` stages its pristine copy with `git archive` instead of
+  GNU tar `--null`, which BSD tar rejects; the double-build proof now
+  runs on macOS and FreeBSD tar as well as GNU tar.
 
 ## [0.11.2] - 2026-12-11
 

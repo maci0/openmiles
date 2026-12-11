@@ -451,8 +451,9 @@ jobs:
           set -euo pipefail
           mirror="$RUNNER_TEMP/rebuild"
           rm -rf "$mirror"; mkdir -p "$mirror"
-          # git ls-files, not cp: keeps zig-out/ and .zig-cache/ out.
-          git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$mirror"
+          # git archive, not cp: keeps zig-out/ and .zig-cache/ out, and
+          # avoids GNU tar --null which BSD tar rejects.
+          git archive HEAD | tar -xf - -C "$mirror"
           # The global cache stays warm: it is content addressed, and a cold
           # one would spend the job's timeout rebuilding libc. The mirror has
           # no local cache.
