@@ -40,7 +40,7 @@ security owner must set both.
 | 10 | Caller-supplied pointer/length pairs trusted as extent within cap | game to DLL | Read/write of game memory on a bad call within 256 MiB | Partial: oversized lengths refused on most sample/file paths (section 1); extent unprovable in ABI within cap |
 | 11 | Debug logging enabled by environment variable | environment to process | Verbose internal logging to disk, paths and asset names disclosed; on Windows also via the debug stream to any local debug listener | Partial: opt-in, 64 MiB on-disk cap (`src/utils/logger.zig:15 max_log_bytes`); the `OutputDebugStringW` sink (`src/utils/logger.zig:713 OutputDebugStringW`) is uncapped |
 | 12 | `TMPDIR` redirects the ASI image write | environment to process | PE image written into an attacker-chosen directory | Unmitigated (`src/api/rib.zig:220 TMPDIR`) |
-| 13 | Release zip substituted/stale before reaching users | build to user | Unverifiable DLL installed as trusted component | Mitigated (tagged): provenance before draft publish (`.github/workflows/release.yml:533 provenance`, `.github/workflows/release.yml:555 draft`); non-tagged builds unattested |
+| 13 | Release zip substituted/stale before reaching users | build to user | Unverifiable DLL installed as trusted component | Mitigated (tagged): provenance before draft publish (`.github/workflows/release.yml:534 provenance`, `.github/workflows/release.yml:556 draft`); non-tagged builds unattested |
 
 ## 1. Game process boundary
 
@@ -380,8 +380,8 @@ Gaps:
   game's full authority, and the module hands them pointers derived from
   untrusted files.
 - Release emergence (build to user): the tagged workflow attests the zip before
-  draft publish (`.github/workflows/release.yml:533 provenance`,
-  `.github/workflows/release.yml:555 draft`), with no inherited write token
+  draft publish (`.github/workflows/release.yml:534 provenance`,
+  `.github/workflows/release.yml:556 draft`), with no inherited write token
   (`.github/workflows/release.yml:22 permissions`) and the tag validated before
   checkout (`.github/workflows/release.yml:59 TAG`). Local/CI builds are
   unattested; the zip has no Authenticode signature, and attestation binds the
@@ -530,7 +530,7 @@ Gaps:
 | Unpredictable exclusive temp file | `src/api/rib.zig:414 exclusive` | Temp-file pre-planting and name race |
 | Orphan temp-image sweep on open, exact shape only | `src/api/rib.zig:280 sweepOrphanTempImages`, `src/api/rib.zig:324 isTempImageName` | Dead-process temp images accumulating; a wider glob would delete game-owned files, and a symlink with the orphan shape would delete its target. Sweep skips non-regular files (`src/api/rib.zig:293 file`), so a symlink with that shape is never unlinked through |
 | Driver-list unlink on provider free, every live driver | `src/root.zig:1185 removeFirst` | Freed scan module handed out again or freed twice from any live driver's list; snapshot failure falls back to the last driver (`src/root.zig:1185 removeFirst`) |
-| Release attested pre-publish, draft, fail-on-unmatched | `.github/workflows/release.yml:533 provenance`, `.github/workflows/release.yml:555 draft` | Substituted/stale zip unverifiable; SHA256SUMS proves consistency, not origin |
+| Release attested pre-publish, draft, fail-on-unmatched | `.github/workflows/release.yml:534 provenance`, `.github/workflows/release.yml:556 draft` | Substituted/stale zip unverifiable; SHA256SUMS proves consistency, not origin |
 | Token minimization, tag validation | `.github/workflows/release.yml:22 permissions`, `.github/workflows/release.yml:59 TAG` | Build job gaining write scopes; dispatch tag steering publish |
 | Redist rescan only on an actual path change | `src/root.zig:1591 unchanged` | Repeated directory walks and double plugin loads from a game that re-sets the same redist path |
 | Redist path length refusal, MAX_PATH (260 UTF-16 units, 780 bytes UTF-8) | `src/root.zig:1563 redistPathFits` | An overlong redist path stored as its byte prefix, moving the plugin search to a parent directory the game never named; refusal keeps the previous directory and loads nothing |

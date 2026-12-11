@@ -49,6 +49,18 @@ OpenMiles records notable changes using
   twin) now saturates a finite velocity-times-dt overflow instead of
   storing infinity, which the setter would return verbatim and which
   would poison every later step.
+- FLAC files are now classified by `AIL_file_type` as the OpenMiles-only
+  `AILFILETYPE_FLAC` (25) instead of UNKNOWN; MSS has no FLAC type, but the
+  built-in codec provider decodes FLAC.
+- Miles 6 master volume 128 (full) is preserved end to end: the setter
+  accepts 0..128, `v6Scale128` caps its output at 128, and only the getter
+  still clamps to 127. A sample's Miles 6 gain now derives from its original
+  volume, not the volume passed to the setter call.
+- Digest-pinned requirements files and `SBOM.cdx.json` stay LF on Windows
+  checkouts (`.gitattributes`), so CRLF conversion can no longer break
+  `sha256sum -c` or the byte-for-byte SBOM check. The native macOS build is
+  documented as untested (no CI matrix leg); README names macOS only as a
+  Wine host.
 
 ## [0.11.2] - 2026-12-11
 

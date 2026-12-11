@@ -314,6 +314,7 @@ jobs:
           printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c -
           tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP/shellcheck" --strip-components=1
           install -m 0755 "$RUNNER_TEMP/shellcheck/shellcheck" "$HOME/.local/bin/shellcheck"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Verify pinned Python
         # `make lint` refuses any Python minor but the Makefile's
