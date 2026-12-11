@@ -337,7 +337,7 @@ fn cleanupLoadedSound(self: anytype) void {
         self.driver.allocator.free(buf);
         self.owned_buffer = null;
     }
-    if (@hasField(@TypeOf(self.*), "is_started")) self.is_started = false;
+    if (@hasField(@TypeOf(self.*), "is_started")) self.is_started.store(false, .release);
 }
 
 /// Engine PCM frames for an absolute engine-clock point in mixer milliseconds
@@ -844,8 +844,9 @@ pub const DigitalDriver = struct {
     timers: std.ArrayListUnmanaged(*root.Timer),
     samples: std.ArrayListUnmanaged(*Sample),
     // Miles 6 master volume, 0..127 as given; scaled to 0..128
-    // (mss_math.v6Scale128) on use.
-    v6_master_volume: i32 = 127,
+    // (mss_math.v6Scale128) on use. Atomic: the setter writes it while
+    // sample setVolume and the getter read it from any thread.
+    v6_master_volume: std.atomic.Value(i32) = .init(127),
     // v9 system-state stack: master volume saved per push; depth is the level
     // count and pop restores its push's value. Capacity reserved in init,
     // depth capped at max_system_state_level, so push and pop stay in step.
@@ -873,35 +874,41 @@ pub const DigitalDriver = struct {
     auto_samples_3d: std.ArrayListUnmanaged(*Sample3D) = .empty,
     // Monotonic ns of the last AIL_serve; auto-updating 3D sources advance by
     // the frame time. ns, not ms: a 240 Hz serve is 4.17 ms, and a truncated
-    // ms delta drops every serve not crossing a ms boundary.
-    last_serve_ns: i64 = 0,
+    // ms delta drops every serve not crossing a ms boundary. Atomic: two
+    // AIL_serve callers (game thread, audio thread) exchanging through this
+    // pair must not tear the i64 or both integrate the same interval.
+    last_serve_ns: std.atomic.Value(i64) = .init(0),
     // Whether last_serve_ns holds a reading; 0 is a valid reading (virtual
     // clock at 0), so a flag rather than a sentinel.
-    serve_started: bool = false,
+    serve_started: std.atomic.Value(bool) = .init(false),
     // Length of auto_samples_3d, kept as a plain count so serve() can skip
     // its walk (and the registry lock) when nothing auto-updates, the common
     // 2D-only case. Maintained alongside the list under registry_mutex;
     // api/3d.zig maintains it via setAutoUpdate, so a direct field write to
     // Sample3D.auto_update (tests) bypasses it and does not auto-tick.
-    auto_update_count: u32 = 0,
+    // Updated under registry_mutex, read lock-free by serve(): atomic so the
+    // skipped walk observes a whole count, never a torn one.
+    auto_update_count: std.atomic.Value(u32) = .init(0),
     // Origin of the virtual engine clock (see engineTimeFrames), captured on
     // first use.
     virtual_base_ns: CapturedOnceI64 = .{},
-    rolloff_factor: f32 = 1.0,
-    doppler_factor: f32 = 1.0,
-    distance_factor: f32 = 1.0,
-    room_type: i32 = 0,
-    speaker_type: i32 = 0,
+    // Bit-stored atomics: setters write from the game thread while
+    // effectiveDoppler/sample init and the getters read from any thread.
+    rolloff_factor_bits: std.atomic.Value(u32) = .init(@bitCast(@as(f32, 1.0))),
+    doppler_factor_bits: std.atomic.Value(u32) = .init(@bitCast(@as(f32, 1.0))),
+    distance_factor_bits: std.atomic.Value(u32) = .init(@bitCast(@as(f32, 1.0))),
+    room_type: std.atomic.Value(i32) = .init(0),
+    speaker_type: std.atomic.Value(i32) = .init(0),
     // MSS v7 unified-API master-reverb / room state (stored; queried back).
-    v7_master_reverb_decay: f32 = 0.0,
-    v7_master_reverb_predelay: f32 = 0.0,
-    v7_master_reverb_damping: f32 = 0.0,
-    v7_master_reverb_dry: f32 = 1.0,
+    v7_master_reverb_decay_bits: std.atomic.Value(u32) = .init(0),
+    v7_master_reverb_predelay_bits: std.atomic.Value(u32) = .init(0),
+    v7_master_reverb_damping_bits: std.atomic.Value(u32) = .init(0),
+    v7_master_reverb_dry_bits: std.atomic.Value(u32) = .init(@bitCast(@as(f32, 1.0))),
     // SDK genericdig.cpp inits reverb[0].master_wet = 1.0F, a neutral
     // multiplier on per-sample wet sends (samples default to wet_level 0, so
     // no added reverb). 0 would zero all sample reverb.
-    v7_master_reverb_wet: f32 = 1.0,
-    v7_room_type: i32 = 0,
+    v7_master_reverb_wet_bits: std.atomic.Value(u32) = .init(@bitCast(@as(f32, 1.0))),
+    v7_room_type: std.atomic.Value(i32) = .init(0),
     // DSP processor callbacks [input_stage, output_stage], stored for queries;
     // never invoked (miniaudio owns the processing graph).
     driver_processors: [2]usize = .{ 0, 0 },
@@ -1245,10 +1252,74 @@ pub const DigitalDriver = struct {
     /// (wavefile.cpp: `velocity *= D3D->distance_factor * D3D->doppler_factor`).
     /// miniaudio's per-sound doppler factor scales velocity the same way, so
     /// the product reproduces both knobs.
+    pub fn setDistanceFactor(self: *DigitalDriver, factor: f32) void {
+        self.distance_factor_bits.store(@bitCast(factor), .release);
+    }
+
+    pub fn distanceFactor(self: *const DigitalDriver) f32 {
+        return @bitCast(self.distance_factor_bits.load(.acquire));
+    }
+
+    pub fn setDopplerFactor(self: *DigitalDriver, factor: f32) void {
+        self.doppler_factor_bits.store(@bitCast(factor), .release);
+    }
+
+    pub fn dopplerFactor(self: *const DigitalDriver) f32 {
+        return @bitCast(self.doppler_factor_bits.load(.acquire));
+    }
+
+    pub fn setRolloffFactor(self: *DigitalDriver, factor: f32) void {
+        self.rolloff_factor_bits.store(@bitCast(factor), .release);
+    }
+
+    pub fn rolloffFactor(self: *const DigitalDriver) f32 {
+        return @bitCast(self.rolloff_factor_bits.load(.acquire));
+    }
+
+    pub fn setV7MasterReverbDecay(self: *DigitalDriver, v: f32) void {
+        self.v7_master_reverb_decay_bits.store(@bitCast(v), .release);
+    }
+
+    pub fn v7MasterReverbDecay(self: *const DigitalDriver) f32 {
+        return @bitCast(self.v7_master_reverb_decay_bits.load(.acquire));
+    }
+
+    pub fn setV7MasterReverbPredelay(self: *DigitalDriver, v: f32) void {
+        self.v7_master_reverb_predelay_bits.store(@bitCast(v), .release);
+    }
+
+    pub fn v7MasterReverbPredelay(self: *const DigitalDriver) f32 {
+        return @bitCast(self.v7_master_reverb_predelay_bits.load(.acquire));
+    }
+
+    pub fn setV7MasterReverbDamping(self: *DigitalDriver, v: f32) void {
+        self.v7_master_reverb_damping_bits.store(@bitCast(v), .release);
+    }
+
+    pub fn v7MasterReverbDamping(self: *const DigitalDriver) f32 {
+        return @bitCast(self.v7_master_reverb_damping_bits.load(.acquire));
+    }
+
+    pub fn setV7MasterReverbDry(self: *DigitalDriver, v: f32) void {
+        self.v7_master_reverb_dry_bits.store(@bitCast(v), .release);
+    }
+
+    pub fn v7MasterReverbDry(self: *const DigitalDriver) f32 {
+        return @bitCast(self.v7_master_reverb_dry_bits.load(.acquire));
+    }
+
+    pub fn setV7MasterReverbWet(self: *DigitalDriver, v: f32) void {
+        self.v7_master_reverb_wet_bits.store(@bitCast(v), .release);
+    }
+
+    pub fn v7MasterReverbWet(self: *const DigitalDriver) f32 {
+        return @bitCast(self.v7_master_reverb_wet_bits.load(.acquire));
+    }
+
     pub fn effectiveDoppler(self: *const DigitalDriver) f32 {
         // Setters keep both finite, but the product can overflow; saturate
         // here, leaving the stored factors verbatim for their getters.
-        return finiteSaturated(self.distance_factor * self.doppler_factor);
+        return finiteSaturated(self.distanceFactor() * self.dopplerFactor());
     }
 
     /// AIL_serve: advance every auto-updating 3D source by the time since the
@@ -1257,25 +1328,29 @@ pub const DigitalDriver = struct {
     pub fn serve(self: *DigitalDriver) void {
         const now = root.nowNs();
         // The first serve only takes a baseline; integrating process uptime
-        // would teleport every moving source by velocity * uptime.
-        if (!self.serve_started) {
-            self.serve_started = true;
-            self.last_serve_ns = now;
+        // would teleport every moving source by velocity * uptime. The
+        // exchange claims the baseline: concurrent first serves return here
+        // having stored their own reading, and the next serve measures from
+        // whichever store lands last.
+        if (!self.serve_started.swap(true, .acq_rel)) {
+            self.last_serve_ns.store(now, .release);
             return;
         }
+        // Claim this interval once: xchg hands the previous reading to one
+        // caller, so two racing serves cannot both integrate the same span.
         // i128 gap: a clock rebase can put the two readings on opposite
         // ends of i64, where the subtraction panics/wraps; the clamp reads
         // a negative gap as zero elapsed either way.
-        const gap_ns: i128 = @as(i128, now) - @as(i128, self.last_serve_ns);
+        const prev = self.last_serve_ns.swap(now, .acq_rel);
+        const gap_ns: i128 = @as(i128, now) - @as(i128, prev);
         const dt: f32 = @floatCast(@as(f64, @floatFromInt(@max(@as(i128, 0), gap_ns))) / std.time.ns_per_ms);
-        self.last_serve_ns = now;
         // No auto source (or zero elapsed time), nothing to advance: with
         // dt == 0 every step adds velocity * 0. The counter is maintained by
         // Sample3D.setAutoUpdate and its deinit; every writer goes through
         // setAutoUpdate, so the count and the flags cannot drift apart.
         // dt is finite and non-negative, so the auto step skips the finite
         // check (explicit steps via advancePosition still guard theirs).
-        if (dt == 0 or self.auto_update_count == 0) return;
+        if (dt == 0 or self.auto_update_count.load(.acquire) == 0) return;
         // Hold registry_mutex across the walk: a concurrent release unlinks
         // and frees its handle under the same lock, so a walk that released
         // it mid-iteration dereferenced freed storage (crashed in
@@ -1300,7 +1375,7 @@ pub const DigitalDriver = struct {
             // (2D: playing; 3D: stopped), so branch on the type.
             const playing = blk: {
                 if (s.is_done.load(.acquire)) break :blk false;
-                if (s.is_paused) break :blk @TypeOf(s.*) == Sample;
+                if (s.is_paused.load(.acquire)) break :blk @TypeOf(s.*) == Sample;
                 if (!s.is_initialized) break :blk false;
                 break :blk s.status() == .playing;
             };
@@ -1471,17 +1546,17 @@ pub const Sample = struct {
     decoder: ?*ma.ma_decoder = null,
     is_initialized: bool = false,
     is_done: std.atomic.Value(bool) = .init(false), // true when all loops exhausted (avoids false .done from ma_sound_at_end)
-    is_paused: bool = false, // MSS: paused samples still report SMP_PLAYING (4)
+    is_paused: std.atomic.Value(bool) = .init(false), // MSS: paused samples still report SMP_PLAYING (4); atomic: status() reads it from any thread
     // SMP_STOPPED (after an explicit AIL_stop_sample) vs SMP_DONE (the SDK's
     // initial state, or finished).
-    was_stopped: bool = false,
+    was_stopped: std.atomic.Value(bool) = .init(false),
     // Ever started: lets the Quick API tell QSTAT_LOADED from QSTAT_DONE,
     // both SMP_DONE at the sample level.
-    has_played: bool = false,
+    has_played: std.atomic.Value(bool) = .init(false),
     // Audibly started and not yet stopped/paused/ended: a repeat start is
     // the same logical operation, so it must not rewind or re-fire SOB.
     // A delayed/scheduled start counts: the voice is already committed.
-    is_started: bool = false,
+    is_started: std.atomic.Value(bool) = .init(false),
     volume: f32 = 1.0,
     original_volume: i32 = 127,
     pan: f32 = 0.0, // value handed to miniaudio's balance panner
@@ -1633,7 +1708,7 @@ pub const Sample = struct {
         // All looping is handled manually here (miniaudio looping is disabled).
         if (restartLoopOnEnd(self)) return;
         self.is_done.store(true, .release);
-        self.is_started = false;
+        self.is_started.store(false, .release);
         self.fireEobThenEosCallbacks();
     }
 
@@ -1762,7 +1837,7 @@ pub const Sample = struct {
         self.decoder = decoder;
         self.is_initialized = true;
         self.is_done.store(false, .release);
-        self.is_paused = false;
+        self.is_paused.store(false, .release);
         // On failure, report 0 (unknown), not the previous load's count.
         const len_result = ma.ma_sound_get_length_in_pcm_frames(&self.sound, &self.cached_length_frames);
         if (len_result != ma.MA_SUCCESS) {
@@ -1825,13 +1900,13 @@ pub const Sample = struct {
 
     /// Context for ma_decoder_init's bounded read/seek callbacks, so miniaudio
     /// reads a raw pointer without a Zig slice past the real allocation.
-    const BoundedMemCtx = struct {
+    pub const BoundedMemCtx = struct {
         base: [*]const u8,
         size: usize,
         cursor: usize,
     };
 
-    fn boundedMemRead(pDecoder: [*c]ma.ma_decoder, pBufferOut: ?*anyopaque, bytesToRead: usize, pBytesRead: ?*usize) callconv(.c) ma.ma_result {
+    pub fn boundedMemRead(pDecoder: [*c]ma.ma_decoder, pBufferOut: ?*anyopaque, bytesToRead: usize, pBytesRead: ?*usize) callconv(.c) ma.ma_result {
         const user_data = pDecoder.*.pUserData orelse {
             if (pBytesRead) |br| br.* = 0;
             return ma.MA_INVALID_ARGS;
@@ -1850,7 +1925,7 @@ pub const Sample = struct {
         return if (to_read < bytesToRead) ma.MA_AT_END else ma.MA_SUCCESS;
     }
 
-    fn boundedMemSeek(pDecoder: [*c]ma.ma_decoder, byteOffset: ma.ma_int64, origin: ma.ma_seek_origin) callconv(.c) ma.ma_result {
+    pub fn boundedMemSeek(pDecoder: [*c]ma.ma_decoder, byteOffset: ma.ma_int64, origin: ma.ma_seek_origin) callconv(.c) ma.ma_result {
         const user_data = pDecoder.*.pUserData orelse return ma.MA_INVALID_ARGS;
         const ctx: *BoundedMemCtx = @ptrCast(@alignCast(user_data));
         // Saturating adds: a decoder-supplied offset near i64 bounds must
@@ -2129,10 +2204,10 @@ pub const Sample = struct {
         self.loop_start_frame = 0;
         self.loop_end_frame = 0;
         self.is_done.store(false, .release);
-        self.is_paused = false;
+        self.is_paused.store(false, .release);
         // Re-init returns the sample to the fresh SMP_DONE / never-played state.
-        self.was_stopped = false;
-        self.has_played = false;
+        self.was_stopped.store(false, .release);
+        self.has_played.store(false, .release);
         self.eos_callback.store(0, .release);
         self.eob_callback.store(0, .release);
         self.sob_callback.store(0, .release);
@@ -2233,13 +2308,13 @@ pub const Sample = struct {
         // miss it; is_started covers it. Re-scheduling clears is_started
         // first (see AIL_schedule_start_sample), so an explicit new start
         // time still restarts.
-        if (self.is_started) return;
+        if (self.is_started.load(.acquire)) return;
         self.loops_remaining.store(self.loop_count, .release);
         self.is_done.store(false, .release);
-        self.is_paused = false;
-        self.was_stopped = false;
-        self.has_played = true;
-        self.is_started = true;
+        self.is_paused.store(false, .release);
+        self.was_stopped.store(false, .release);
+        self.has_played.store(true, .release);
+        self.is_started.store(true, .release);
         self.scheduled_start_frames = 0;
         // Clear the reported schedule with the voice's, or
         // AIL_sample_schedule_time reports a stale start.
@@ -2272,8 +2347,8 @@ pub const Sample = struct {
             if (res != ma.MA_SUCCESS) {
                 log("Sample.start: ma_sound_start failed ({d}: {s}); the sample stays silent\n", .{ res, root.maResultDescription(res) });
                 self.is_done.store(true, .release);
-                self.has_played = false;
-                self.is_started = false;
+                self.has_played.store(false, .release);
+                self.is_started.store(false, .release);
                 return;
             }
         }
@@ -2303,9 +2378,9 @@ pub const Sample = struct {
             }
         }
         self.is_done.store(false, .release);
-        self.is_paused = false;
-        self.was_stopped = true;
-        self.is_started = false;
+        self.is_paused.store(false, .release);
+        self.was_stopped.store(true, .release);
+        self.is_started.store(false, .release);
     }
 
     pub fn end(self: *Sample) void {
@@ -2322,22 +2397,22 @@ pub const Sample = struct {
             }
         }
         self.is_done.store(true, .release);
-        self.is_started = false;
+        self.is_started.store(false, .release);
         if (already_done) return;
         self.fireEobThenEosCallbacks();
     }
 
     pub fn pause(self: *Sample) void {
         log("Sample.pause: s={*}\n", .{self});
-        if (self.is_initialized and !self.is_paused and ma.ma_sound_is_playing(&self.sound) != 0) {
+        if (self.is_initialized and !self.is_paused.load(.acquire) and ma.ma_sound_is_playing(&self.sound) != 0) {
             // Record the pause only if the stop succeeded.
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
                 log("Sample.pause: ma_sound_stop failed ({d}: {s}); the sample keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
                 return;
             }
-            self.is_paused = true;
-            self.is_started = false;
+            self.is_paused.store(true, .release);
+            self.is_started.store(false, .release);
         }
     }
 
@@ -2351,8 +2426,8 @@ pub const Sample = struct {
                 log("Sample.resumePlayback: ma_sound_start failed ({d}: {s}); the sample state is unchanged\n", .{ start_result, root.maResultDescription(start_result) });
                 return;
             }
-            self.is_paused = false;
-            self.is_started = true;
+            self.is_paused.store(false, .release);
+            self.is_started.store(true, .release);
             // Resuming a finished sample restarts it: clear SMP_DONE (from
             // AIL_end_sample or reaching the end).
             self.is_done.store(false, .release);
@@ -2361,12 +2436,12 @@ pub const Sample = struct {
 
     pub fn status(self: *Sample) SampleStatus {
         if (self.is_done.load(.acquire)) return .done;
-        if (self.is_paused) return .playing; // MSS: paused samples report SMP_PLAYING
+        if (self.is_paused.load(.acquire)) return .playing; // MSS: paused samples report SMP_PLAYING
         if (self.is_initialized and ma.ma_sound_is_playing(&self.sound) != 0) return .playing;
         // Never played or finished -> SMP_DONE (the SDK's initial state);
         // only after AIL_stop_sample -> SMP_STOPPED. No ma_sound_at_end probe:
         // it could only yield .done too.
-        return if (self.was_stopped) .stopped else .done;
+        return if (self.was_stopped.load(.acquire)) .stopped else .done;
     }
 
     pub fn setVolume(self: *Sample, volume: i32) void {
@@ -2377,7 +2452,7 @@ pub const Sample = struct {
             // Miles 6: (sample * master) >> 7 over 128, in integers (see
             // mss_math.v6Scale128). The engine volume carries master / 128, so the
             // sample gain is the level over that.
-            const m = mss_math.v6Scale128(self.driver.v6_master_volume);
+            const m = mss_math.v6Scale128(self.driver.v6_master_volume.load(.acquire));
             const level = (mss_math.v6Scale128(self.original_volume) * m) >> 7;
             self.volume = if (m > 0) @as(f32, @floatFromInt(level)) / @as(f32, @floatFromInt(m)) else 0.0;
         } else {
@@ -2788,11 +2863,11 @@ pub const Sample3D = struct {
     owned_buffer: ?[]u8 = null,
     is_initialized: bool = false,
     is_done: std.atomic.Value(bool) = .init(false),
-    is_paused: bool = false,
-    was_stopped: bool = false, // SMP_STOPPED only after explicit stop (else SMP_DONE)
+    is_paused: std.atomic.Value(bool) = .init(false),
+    was_stopped: std.atomic.Value(bool) = .init(false), // SMP_STOPPED only after explicit stop (else SMP_DONE)
     // Audibly started and not yet stopped/paused/ended: a repeat start is
     // the same logical operation and must not rewind again.
-    is_started: bool = false,
+    is_started: std.atomic.Value(bool) = .init(false),
     driver_is_dead: bool = false,
     volume: f32 = 1.0,
     original_volume: i32 = 127,
@@ -2835,7 +2910,7 @@ pub const Sample3D = struct {
         const self: *Sample3D = @ptrCast(@alignCast(pUserData.?));
         if (restartLoopOnEnd(self)) return;
         self.is_done.store(true, .release);
-        self.is_started = false;
+        self.is_started.store(false, .release);
         fireSampleCallback(&self.eos_callback, self);
     }
 
@@ -2886,7 +2961,7 @@ pub const Sample3D = struct {
             };
             self.auto_list_index = drv.auto_samples_3d.items.len - 1;
             self.auto_update = true;
-            drv.auto_update_count += 1;
+            _ = drv.auto_update_count.fetchAdd(1, .release);
         } else {
             self.auto_update = false;
             self.leaveAutoListLocked();
@@ -2904,7 +2979,7 @@ pub const Sample3D = struct {
                 moved.auto_list_index = at;
             }
         }.fixup);
-        if (self.driver.auto_update_count > 0) self.driver.auto_update_count -= 1;
+        if (self.driver.auto_update_count.load(.acquire) > 0) _ = self.driver.auto_update_count.fetchSub(1, .release);
     }
 
     pub fn deinit(self: *Sample3D) void {
@@ -2927,8 +3002,8 @@ pub const Sample3D = struct {
             }.fixup);
             self.driver.registry_mutex.unlock(io);
         }
-        if (self.auto_update and self.driver.auto_update_count > 0) {
-            self.driver.auto_update_count -= 1;
+        if (self.auto_update and self.driver.auto_update_count.load(.acquire) > 0) {
+            _ = self.driver.auto_update_count.fetchSub(1, .release);
         }
         self.cleanupPlaybackState();
         self.driver.allocator.destroy(self);
@@ -2946,7 +3021,7 @@ pub const Sample3D = struct {
         self.decoder = decoder;
         self.is_initialized = true;
         self.is_done.store(false, .release);
-        self.is_paused = false;
+        self.is_paused.store(false, .release);
         // As Sample.finishDecoderLoad: on failure report 0.
         const len_result = ma.ma_sound_get_length_in_pcm_frames(&self.sound, &self.cached_length_frames);
         if (len_result != ma.MA_SUCCESS) {
@@ -2965,7 +3040,7 @@ pub const Sample3D = struct {
         // finite loops.
         ma.ma_sound_set_looping(&self.sound, 0);
         _ = ma.ma_sound_set_end_callback(&self.sound, Sample3D.eosCallbackBridge, self);
-        if (self.driver.rolloff_factor != 1.0) ma.ma_sound_set_rolloff(&self.sound, self.driver.rolloff_factor);
+        if (self.driver.rolloffFactor() != 1.0) ma.ma_sound_set_rolloff(&self.sound, self.driver.rolloffFactor());
         const doppler = self.driver.effectiveDoppler();
         if (doppler != 1.0) ma.ma_sound_set_doppler_factor(&self.sound, doppler);
         ma.ma_sound_set_position(&self.sound, self.pos_x, self.pos_y, -self.pos_z);
@@ -3074,12 +3149,12 @@ pub const Sample3D = struct {
 
     pub fn start(self: *Sample3D) void {
         // As Sample.start: a repeat start of a playing voice must not rewind.
-        if (self.is_started) return;
+        if (self.is_started.load(.acquire)) return;
         self.loops_remaining.store(self.loop_count, .release);
         self.is_done.store(false, .release);
-        self.is_paused = false;
-        self.was_stopped = false;
-        self.is_started = true;
+        self.is_paused.store(false, .release);
+        self.was_stopped.store(false, .release);
+        self.is_started.store(true, .release);
         if (self.is_initialized) {
             applyLoopCount(&self.sound, self.loop_count);
             // SDK AIL_API_start_3D_sample rewinds (AIL_resume_3D_sample
@@ -3093,7 +3168,7 @@ pub const Sample3D = struct {
             if (start_result != ma.MA_SUCCESS) {
                 log("Sample3D.start: ma_sound_start failed ({d}: {s}); the sample stays silent\n", .{ start_result, root.maResultDescription(start_result) });
                 self.is_done.store(true, .release);
-                self.is_started = false;
+                self.is_started.store(false, .release);
             }
         }
     }
@@ -3111,9 +3186,9 @@ pub const Sample3D = struct {
             }
         }
         self.is_done.store(false, .release);
-        self.is_paused = false;
-        self.was_stopped = true;
-        self.is_started = false;
+        self.is_paused.store(false, .release);
+        self.was_stopped.store(true, .release);
+        self.is_started.store(false, .release);
     }
 
     pub fn end(self: *Sample3D) void {
@@ -3128,45 +3203,45 @@ pub const Sample3D = struct {
             }
         }
         self.is_done.store(true, .release);
-        self.is_started = false;
+        self.is_started.store(false, .release);
         if (already_done) return;
         fireSampleCallback(&self.eos_callback, self);
     }
 
     pub fn pause(self: *Sample3D) void {
-        if (self.is_initialized and !self.is_paused and ma.ma_sound_is_playing(&self.sound) != 0) {
+        if (self.is_initialized and !self.is_paused.load(.acquire) and ma.ma_sound_is_playing(&self.sound) != 0) {
             // Record the pause (SMP_STOPPED) only if the stop succeeded.
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
                 log("Sample3D.pause: ma_sound_stop failed ({d}: {s}); the sample keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
                 return;
             }
-            self.is_paused = true;
-            self.is_started = false;
+            self.is_paused.store(true, .release);
+            self.is_started.store(false, .release);
         }
     }
 
     pub fn resumePlayback(self: *Sample3D) void {
-        if (self.is_initialized and self.is_paused) {
+        if (self.is_initialized and self.is_paused.load(.acquire)) {
             // Clear is_paused only if the start succeeded.
             const start_result = ma.ma_sound_start(&self.sound);
             if (start_result != ma.MA_SUCCESS) {
                 log("Sample3D.resumePlayback: ma_sound_start failed ({d}: {s}); the sample stays paused\n", .{ start_result, root.maResultDescription(start_result) });
                 return;
             }
-            self.is_paused = false;
-            self.is_started = true;
+            self.is_paused.store(false, .release);
+            self.is_started.store(true, .release);
         }
     }
 
     pub fn status(self: *Sample3D) SampleStatus {
         if (self.is_done.load(.acquire)) return .done;
         // Paused 3D samples report SMP_STOPPED (8), unlike 2D where paused reports SMP_PLAYING (4).
-        if (self.is_paused) return .stopped;
+        if (self.is_paused.load(.acquire)) return .stopped;
         if (self.is_initialized and ma.ma_sound_is_playing(&self.sound) != 0) return .playing;
         // Never played / finished -> SMP_DONE; only explicit stop ->
         // SMP_STOPPED. No at-end probe (see Sample.status).
-        return if (self.was_stopped) .stopped else .done;
+        return if (self.was_stopped.load(.acquire)) .stopped else .done;
     }
 
     pub fn applyCone(self: *Sample3D) void {
@@ -3420,18 +3495,18 @@ test "serve walks only auto-updating 3D sources, and toggling off drops the tick
     manual_s.setVelocity(1.0, 0, 0);
     auto_s.setAutoUpdate(true);
     try std.testing.expectEqual(@as(usize, 1), drv.auto_samples_3d.items.len);
-    try std.testing.expectEqual(@as(u32, 1), drv.auto_update_count);
+    try std.testing.expectEqual(@as(u32, 1), drv.auto_update_count.load(.acquire));
 
     drv.serve(); // baseline
-    drv.last_serve_ns -= std.time.ns_per_ms; // 1 ms of frame time
+    _ = drv.last_serve_ns.fetchSub(std.time.ns_per_ms, .acq_rel); // 1 ms of frame time
     drv.serve();
     try std.testing.expectApproxEqAbs(@as(f32, 1.0), auto_s.pos_x, 0.01);
     try std.testing.expectEqual(@as(f32, 0.0), manual_s.pos_x);
 
     auto_s.setAutoUpdate(false);
     try std.testing.expectEqual(@as(usize, 0), drv.auto_samples_3d.items.len);
-    try std.testing.expectEqual(@as(u32, 0), drv.auto_update_count);
-    drv.last_serve_ns -= std.time.ns_per_ms;
+    try std.testing.expectEqual(@as(u32, 0), drv.auto_update_count.load(.acquire));
+    _ = drv.last_serve_ns.fetchSub(std.time.ns_per_ms, .acq_rel);
     drv.serve();
     try std.testing.expectApproxEqAbs(@as(f32, 1.0), auto_s.pos_x, 0.01);
 }
@@ -3441,14 +3516,14 @@ test "effectiveDoppler saturates a product of two finite factors" {
     defer drv.deinit();
     // Both setters accept any finite factor; 1e30 * 1e30 overflows f32 and
     // must saturate, not reach miniaudio as Inf.
-    drv.distance_factor = 1.0e30;
-    drv.doppler_factor = 1.0e30;
+    drv.setDistanceFactor(1.0e30);
+    drv.setDopplerFactor(1.0e30);
     try std.testing.expectEqual(std.math.floatMax(f32), drv.effectiveDoppler());
-    drv.doppler_factor = -1.0e30;
+    drv.setDopplerFactor(-1.0e30);
     try std.testing.expectEqual(-std.math.floatMax(f32), drv.effectiveDoppler());
     // Ordinary products are untouched.
-    drv.distance_factor = 2.0;
-    drv.doppler_factor = 3.0;
+    drv.setDistanceFactor(2.0);
+    drv.setDopplerFactor(3.0);
     try std.testing.expectEqual(@as(f32, 6.0), drv.effectiveDoppler());
 }
 

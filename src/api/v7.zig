@@ -366,34 +366,34 @@ pub fn AIL_set_digital_master_volume_level(dig_opt: ?*DigitalDriver, master_volu
 pub fn AIL_set_digital_master_reverb(dig_opt: ?*DigitalDriver, bus_index: i32, reverb_decay_time: f32, reverb_predelay: f32, reverb_damping: f32) callconv(.winapi) void {
     _ = bus_index;
     const d = dig_opt orelse return;
-    d.v7_master_reverb_decay = reverb_decay_time;
-    d.v7_master_reverb_predelay = reverb_predelay;
-    d.v7_master_reverb_damping = reverb_damping;
+    d.setV7MasterReverbDecay(reverb_decay_time);
+    d.setV7MasterReverbPredelay(reverb_predelay);
+    d.setV7MasterReverbDamping(reverb_damping);
 }
 pub fn AIL_digital_master_reverb(dig_opt: ?*DigitalDriver, bus_index: i32, reverb_time: ?*f32, reverb_predelay: ?*f32, reverb_damping: ?*f32) callconv(.winapi) void {
     _ = bus_index;
     const d = dig_opt orelse return;
-    if (reverb_time) |p| p.* = d.v7_master_reverb_decay;
-    if (reverb_predelay) |p| p.* = d.v7_master_reverb_predelay;
-    if (reverb_damping) |p| p.* = d.v7_master_reverb_damping;
+    if (reverb_time) |p| p.* = d.v7MasterReverbDecay();
+    if (reverb_predelay) |p| p.* = d.v7MasterReverbPredelay();
+    if (reverb_damping) |p| p.* = d.v7MasterReverbDamping();
 }
 pub fn AIL_set_digital_master_reverb_levels(dig_opt: ?*DigitalDriver, bus_index: i32, dry_level: f32, wet_level: f32) callconv(.winapi) void {
     _ = bus_index;
     const d = dig_opt orelse return;
-    d.v7_master_reverb_dry = dry_level;
-    d.v7_master_reverb_wet = wet_level;
+    d.setV7MasterReverbDry(dry_level);
+    d.setV7MasterReverbWet(wet_level);
 }
 pub fn AIL_digital_master_reverb_levels(dig_opt: ?*DigitalDriver, bus_index: i32, dry_level: ?*f32, wet_level: ?*f32) callconv(.winapi) void {
     _ = bus_index;
     const d = dig_opt orelse return;
-    if (dry_level) |p| p.* = d.v7_master_reverb_dry;
-    if (wet_level) |p| p.* = d.v7_master_reverb_wet;
+    if (dry_level) |p| p.* = d.v7MasterReverbDry();
+    if (wet_level) |p| p.* = d.v7MasterReverbWet();
 }
 pub fn AIL_set_room_type(dig_opt: ?*DigitalDriver, bus_index: i32, room_type: i32) callconv(.winapi) void {
     _ = bus_index;
     const d = dig_opt orelse return;
     // SDK m3d.cpp: dig->reverb[0].room_type = EAX_room_type (stored verbatim).
-    d.v7_room_type = room_type;
+    d.v7_room_type.store(room_type, .release);
     // Software-reverb path: apply the EAX preset to the master reverb so the
     // master_reverb / master_reverb_levels getters reflect the room.
     //   dry = 1.0, wet = rooms[rt].level, decay/predelay/damping = rooms[rt].*
@@ -401,17 +401,17 @@ pub fn AIL_set_room_type(dig_opt: ?*DigitalDriver, bus_index: i32, room_type: i3
     // fuzzer drives it out of range).
     if (room_type >= 0 and room_type < eax_rooms.len) {
         const r = eax_rooms[@intCast(room_type)];
-        d.v7_master_reverb_dry = 1.0;
-        d.v7_master_reverb_wet = r.level;
-        d.v7_master_reverb_decay = r.time;
-        d.v7_master_reverb_predelay = r.predelay;
-        d.v7_master_reverb_damping = r.damping;
+        d.setV7MasterReverbDry(1.0);
+        d.setV7MasterReverbWet(r.level);
+        d.setV7MasterReverbDecay(r.time);
+        d.setV7MasterReverbPredelay(r.predelay);
+        d.setV7MasterReverbDamping(r.damping);
     }
 }
 pub fn AIL_room_type(dig_opt: ?*DigitalDriver, bus_index: i32) callconv(.winapi) i32 {
     _ = bus_index;
     const d = dig_opt orelse return 0;
-    return d.v7_room_type;
+    return d.v7_room_type.load(.acquire);
 }
 
 // --- Redbook volume (reuse) --------------------------------------------------

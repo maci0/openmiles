@@ -50,6 +50,13 @@ OpenMiles records notable changes using
   gains the CI `-Dmss-version=4` test run (`make test-v4`), and
   `make clean` now also removes the release staging tree, the zig global
   cache, and Python caches.
+- Concurrent-preference, serve, sample-status, driver-factor and logger
+  configuration races: preference read-modify-write is one atomic add
+  (`addPreference`); `AIL_serve` claims its interval once and tracks its
+  baseline and auto-source count atomically; sample paused/started/stopped
+  state and the v6 master volume, 3D factors and v7 master-reverb state are
+  atomic; the one-time configuration line is claimed and rendered under the
+  logger lock so a racing `init` cannot tear the path or source it prints.
 
 ### Changed
 

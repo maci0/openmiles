@@ -386,10 +386,13 @@ const config_line_fmt = "openmiles: debug log {s}, enabled by {s} ({s} build, de
 var config_line_reported = false;
 
 /// Render config_line_fmt into `buf`, scrubbed: the log path comes from the
-/// environment with whatever control characters it was given.
+/// environment with whatever control characters it was given. Caller holds
+/// `mutex`: init() writes `debug_source` and the path buffer under it while
+/// log() on another thread reaches here through logConfigOnce, so an unlocked
+/// render could read a torn slice or a half-copied path.
 fn writeConfigLine(buf: []u8) []const u8 {
     const line = std.fmt.bufPrint(buf, config_line_fmt, .{
-        if (debug_enabled) "on" else "off",
+        if (@atomicLoad(bool, &debug_enabled, .acquire)) "on" else "off",
         debug_source,
         @tagName(builtin.mode),
         if (build_default_debug) "on" else "off",
@@ -419,24 +422,38 @@ fn writeConfigLine(buf: []u8) []const u8 {
 /// build, and nothing in the loaded image confirms the two agree. The log is
 /// where a mismatch becomes visible.
 fn logConfigOnce() void {
-    if (@atomicLoad(bool, &config_logged, .acquire)) return;
+    // Claim under `mutex`: the claim check, the render (which reads the path
+    // buffer and debug_source init() writes under the same lock), and the
+    // flag store must be one step, or two racing log() calls both render
+    // (duplicate line) and a reader can see the flag set before the values
+    // it describes are stable. emit() takes the lock again (std.Io.Mutex is
+    // not reentrant), so the record is copied out under the lock and written
+    // after release.
+    mutex.lockUncancelable(io);
+    if (@atomicLoad(bool, &config_logged, .acquire)) {
+        mutex.unlock(io);
+        return;
+    }
     @atomicStore(bool, &config_logged, true, .release);
-    // Not through log(): init() writes these values, and they read as a set
-    // only under init()'s lock. emit() takes the lock too, so the record is
-    // formatted under it and written after release.
     var line_buf: [max_log_body_bytes]u8 = undefined;
     const line = writeConfigLine(&line_buf);
-    if (line.len == 0) return;
     var rec: [max_log_record_bytes]u8 = undefined;
-    const stamp = writeStamp(&rec);
-    @memcpy(rec[stamp.len..][0..line.len], line);
-    emit(rec[0 .. stamp.len + line.len]);
+    var rec_len: usize = 0;
+    if (line.len != 0) {
+        const stamp = writeStamp(&rec);
+        @memcpy(rec[stamp.len..][0..line.len], line);
+        rec_len = stamp.len + line.len;
+    }
+    mutex.unlock(io);
+    if (rec_len != 0) emit(rec[0..rec_len]);
 }
 
 /// Print the effective configuration on stderr once per init when the
 /// environment asked for it. The log carries the same line, but "logging off,
 /// because OPENMILES_DEBUG=0" has nowhere else to be read.
 fn echoConfigOnce() void {
+    // Caller (init) holds `mutex`; logConfigOnce claims under the same lock,
+    // so the flag check and the render cannot interleave with init's writes.
     if (@atomicLoad(bool, &config_echoed, .acquire)) return;
     @atomicStore(bool, &config_echoed, true, .release);
     var line_buf: [max_log_body_bytes]u8 = undefined;

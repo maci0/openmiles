@@ -1032,7 +1032,7 @@ pub fn AIL_set_sample_playback_delay(s_opt: ?*Sample, delay_ms: i32) callconv(.w
     // A changed delay is a new start: clear is_started so the next start
     // re-applies it. Re-setting the same delay keeps a playing voice
     // playing (a duplicate start stays a no-op).
-    if (s.v9_playback_delay != delay_ms) s.is_started = false;
+    if (s.v9_playback_delay != delay_ms) s.is_started.store(false, .release);
     s.v9_playback_delay = delay_ms;
 }
 pub fn AIL_set_sample_playback_rate_factor(s_opt: ?*Sample, factor: f32) callconv(.winapi) void {

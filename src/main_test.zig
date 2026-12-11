@@ -88,7 +88,7 @@ test "DigitalDriver init and deinit" {
 
     try testing.expectEqual(@as(usize, 0), driver.samples.items.len);
     try testing.expectEqual(@as(usize, 0), driver.samples_3d.items.len);
-    try testing.expectEqual(@as(f32, 1.0), driver.distance_factor);
+    try testing.expectEqual(@as(f32, 1.0), driver.distanceFactor());
 }
 
 test "Sample allocation and basic properties" {
@@ -1510,13 +1510,13 @@ test "AIL_serve survives an opposite-end clock rebase" {
     defer drv.deinit();
     openmiles.useVirtualClock(std.math.maxInt(i64));
     defer openmiles.useRealClock();
-    drv.serve_started = true;
-    drv.last_serve_ns = std.math.maxInt(i64);
+    drv.serve_started.store(true, .release);
+    drv.last_serve_ns.store(std.math.maxInt(i64), .release);
     openmiles.clock.virtual_mutex.lockUncancelable(openmiles.io);
     openmiles.clock.virtual_ns = std.math.minInt(i64) + 1_000;
     openmiles.clock.virtual_mutex.unlock(openmiles.io);
     drv.serve(); // must not panic/wrap in the i64 gap subtraction
-    try testing.expectEqual(@as(i64, std.math.minInt(i64) + 1_000), drv.last_serve_ns);
+    try testing.expectEqual(@as(i64, std.math.minInt(i64) + 1_000), drv.last_serve_ns.load(.acquire));
 }
 
 test "getRedistDirectory is empty when none is set" {
@@ -6759,10 +6759,10 @@ test "Sample pause and resume lifecycle" {
     try testing.expectEqual(openmiles.SampleStatus.playing, sample.status());
 
     sample.pause();
-    try testing.expect(sample.is_paused);
+    try testing.expect(sample.is_paused.load(.acquire));
 
     sample.resumePlayback();
-    try testing.expect(!sample.is_paused);
+    try testing.expect(!sample.is_paused.load(.acquire));
 }
 
 test "Sample pause on uninitialized is no-op" {
@@ -6774,10 +6774,10 @@ test "Sample pause on uninitialized is no-op" {
     defer sample.deinit();
 
     sample.pause();
-    try testing.expect(!sample.is_paused);
+    try testing.expect(!sample.is_paused.load(.acquire));
 
     sample.resumePlayback();
-    try testing.expect(!sample.is_paused);
+    try testing.expect(!sample.is_paused.load(.acquire));
 }
 
 test "DigitalDriver listener position roundtrip" {
@@ -7073,19 +7073,19 @@ test "serve auto list tracks toggles and releases" {
     a.setAutoUpdate(true);
     b.setAutoUpdate(true);
     c.setAutoUpdate(true);
-    try testing.expectEqual(@as(u32, 3), drv.auto_update_count);
+    try testing.expectEqual(@as(u32, 3), drv.auto_update_count.load(.acquire));
     try testing.expectEqual(@as(usize, 3), drv.auto_samples_3d.items.len);
     b.setAutoUpdate(true); // already on: no duplicate
     try testing.expectEqual(@as(usize, 3), drv.auto_samples_3d.items.len);
     // Release the first handle: the last entry moves into its hole.
     a.deinit();
-    try testing.expectEqual(@as(u32, 2), drv.auto_update_count);
+    try testing.expectEqual(@as(u32, 2), drv.auto_update_count.load(.acquire));
     try testing.expectEqual(@as(usize, 2), drv.auto_samples_3d.items.len);
     try testing.expectEqual(@as(usize, 0), c.auto_list_index);
     try testing.expectEqual(c, drv.auto_samples_3d.items[0]);
     try testing.expectEqual(b, drv.auto_samples_3d.items[1]);
     c.setAutoUpdate(false);
-    try testing.expectEqual(@as(u32, 1), drv.auto_update_count);
+    try testing.expectEqual(@as(u32, 1), drv.auto_update_count.load(.acquire));
     try testing.expectEqual(@as(usize, 1), drv.auto_samples_3d.items.len);
     try testing.expectEqual(b, drv.auto_samples_3d.items[0]);
 }
@@ -7548,10 +7548,10 @@ test "Sample3D pause and resume lifecycle" {
     try testing.expectEqual(openmiles.SampleStatus.playing, s.status());
 
     s.pause();
-    try testing.expect(s.is_paused);
+    try testing.expect(s.is_paused.load(.acquire));
 
     s.resumePlayback();
-    try testing.expect(!s.is_paused);
+    try testing.expect(!s.is_paused.load(.acquire));
 }
 
 test "Sample3D getOffset and getLength return 0 when uninitialized" {

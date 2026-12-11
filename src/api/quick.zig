@@ -165,7 +165,7 @@ pub fn AIL_quick_status(s_opt: ?*Sample) callconv(.winapi) i32 {
     // after it has played and finished.
     const st: i32 = switch (s.status()) {
         .playing, .playing_but_released => @backingInt(openmiles.QuickStatus.playing),
-        .done => if (s.has_played) @backingInt(openmiles.QuickStatus.done) else @backingInt(openmiles.QuickStatus.loaded),
+        .done => if (s.has_played.load(.acquire)) @backingInt(openmiles.QuickStatus.done) else @backingInt(openmiles.QuickStatus.loaded),
         .free, .stopped => @backingInt(openmiles.QuickStatus.loaded),
     };
     return st;

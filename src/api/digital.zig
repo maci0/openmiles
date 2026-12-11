@@ -219,8 +219,8 @@ pub fn AIL_set_digital_master_volume(driver_opt: ?*DigitalDriver, master_volume:
         // Miles 6: master in 0..128; each sample's level is computed with it
         // (mss_math.v6Scale128), so sample gains follow it.
         // Miles 6 master is 0..128 (128 = full); the getter clamps to 127.
-        driver.v6_master_volume = std.math.clamp(master_volume, 0, 128);
-        driver.setMasterVolume(@as(f32, @floatFromInt(openmiles.v6Scale128(driver.v6_master_volume))) / 128.0);
+        driver.v6_master_volume.store(std.math.clamp(master_volume, 0, 128), .release);
+        driver.setMasterVolume(@as(f32, @floatFromInt(openmiles.v6Scale128(driver.v6_master_volume.load(.acquire)))) / 128.0);
         // Hold registry_mutex: a concurrent release frees its handle under
         // it, so an unlocked walk could touch freed storage. setVolume fires
         // no user callback.
@@ -234,7 +234,7 @@ pub fn AIL_set_digital_master_volume(driver_opt: ?*DigitalDriver, master_volume:
 }
 pub fn AIL_digital_master_volume(driver_opt: ?*DigitalDriver) callconv(.winapi) i32 {
     const driver = driver_opt orelse return 0;
-    if (openmiles.mss_version < 65) return std.math.clamp(driver.v6_master_volume, 0, 127);
+    if (openmiles.mss_version < 65) return std.math.clamp(driver.v6_master_volume.load(.acquire), 0, 127);
     return openmiles.satI32(@round(driver.getMasterVolume() * 127.0));
 }
 pub fn AIL_allocate_sample_handle(driver_opt: ?*DigitalDriver) callconv(.winapi) ?*Sample {
@@ -621,7 +621,7 @@ pub fn AIL_start_sample_at(s_opt: ?*Sample, offset: u32) callconv(.winapi) void 
     const s = s_opt orelse return;
     // An explicit offset is a new start, not a duplicate: clear the
     // already-started flag so start() seeks and plays from `offset`.
-    s.is_started = false;
+    s.is_started.store(false, .release);
     s.setPosition(offset);
     s.start();
 }

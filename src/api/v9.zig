@@ -323,7 +323,7 @@ pub fn AIL_schedule_start_sample(s_opt: ?*Sample, mix_time_to_start: u64) callco
     // PCM frames (AIL_digital_mixed_samples), so convert here. start() runs
     // first because it clears any earlier schedule on the voice. Clearing
     // is_started makes this an explicit new start, not a duplicate.
-    s.is_started = false;
+    s.is_started.store(false, .release);
     s.start();
     s.setScheduledStartMs(mix_time_to_start);
     s.v9_schedule_time = mix_time_to_start;

@@ -485,19 +485,19 @@ pub fn AIL_set_3D_distance_factor(dig_opt: ?*DigitalDriver, factor: f32) callcon
     // A non-finite factor would poison every sample's doppler factor for the
     // driver's life; keep the current one, as the rate-factor setter does.
     if (!std.math.isFinite(factor)) return;
-    dig.distance_factor = factor;
+    dig.setDistanceFactor(factor);
     // MSS folds distance_factor into the Doppler velocity scale; push the
     // combined factor to every live sample's miniaudio doppler factor.
     pushDopplerFactor(dig);
 }
 pub fn AIL_3D_distance_factor(dig_opt: ?*DigitalDriver) callconv(.winapi) f32 {
     const dig = dig_opt orelse return 0.0; // SDK (mssds3d.cpp): null handle -> 0.0, not the 1.0 default
-    return dig.distance_factor;
+    return dig.distanceFactor();
 }
 pub fn AIL_set_3D_doppler_factor(dig_opt: ?*DigitalDriver, factor: f32) callconv(.winapi) void {
     const dig = dig_opt orelse return;
     if (!std.math.isFinite(factor)) return; // see distance_factor
-    dig.doppler_factor = factor;
+    dig.setDopplerFactor(factor);
     // ma's doppler factor multiplies velocity, matching MSS's combined
     // distance_factor * doppler_factor scaling.
     pushDopplerFactor(dig);
@@ -515,12 +515,12 @@ fn pushDopplerFactor(dig: *DigitalDriver) void {
 }
 pub fn AIL_3D_doppler_factor(dig_opt: ?*DigitalDriver) callconv(.winapi) f32 {
     const dig = dig_opt orelse return 0.0; // SDK: null handle -> 0.0, not the 1.0 default
-    return dig.doppler_factor;
+    return dig.dopplerFactor();
 }
 pub fn AIL_set_3D_rolloff_factor(dig_opt: ?*DigitalDriver, factor: f32) callconv(.winapi) void {
     const dig = dig_opt orelse return;
     if (!std.math.isFinite(factor)) return; // see distance_factor
-    dig.rolloff_factor = factor;
+    dig.setRolloffFactor(factor);
     // Hold registry_mutex: a concurrent release frees its handle under it.
     dig.registry_mutex.lockUncancelable(openmiles.io);
     defer dig.registry_mutex.unlock(openmiles.io);
@@ -530,23 +530,23 @@ pub fn AIL_set_3D_rolloff_factor(dig_opt: ?*DigitalDriver, factor: f32) callconv
 }
 pub fn AIL_3D_rolloff_factor(dig_opt: ?*DigitalDriver) callconv(.winapi) f32 {
     const dig = dig_opt orelse return 0.0; // SDK: null handle -> 0.0, not the 1.0 default
-    return dig.rolloff_factor;
+    return dig.rolloffFactor();
 }
 pub fn AIL_set_3D_room_type(dig_opt: ?*DigitalDriver, room_type: i32) callconv(.winapi) void {
     const dig = dig_opt orelse return;
-    dig.room_type = room_type;
+    dig.room_type.store(room_type, .release);
 }
 pub fn AIL_3D_room_type(dig_opt: ?*DigitalDriver) callconv(.winapi) i32 {
     const dig = dig_opt orelse return 0;
-    return dig.room_type;
+    return dig.room_type.load(.acquire);
 }
 pub fn AIL_set_3D_speaker_type(dig_opt: ?*DigitalDriver, speaker_type: i32) callconv(.winapi) void {
     const dig = dig_opt orelse return;
-    dig.speaker_type = speaker_type;
+    dig.speaker_type.store(speaker_type, .release);
 }
 pub fn AIL_3D_speaker_type(dig_opt: ?*DigitalDriver) callconv(.winapi) i32 {
     const dig = dig_opt orelse return 0;
-    return dig.speaker_type;
+    return dig.speaker_type.load(.acquire);
 }
 // Real MSS: M3DRESULT AIL_open_3D_provider(HPROVIDER lib) @4 initializes the
 // provider, M3D_NOERR (0) on success. Our miniaudio engine is always the 3D
@@ -604,13 +604,13 @@ pub fn AIL_3D_provider_attribute(provider: *anyopaque, name: [*:0]const u8, val:
     const n = std.mem.span(name);
     if (std.mem.eql(u8, n, "Rolloff factor")) {
         const v: *f32 = @ptrCast(@alignCast(val));
-        v.* = dig.rolloff_factor;
+        v.* = dig.rolloffFactor();
     } else if (std.mem.eql(u8, n, "Doppler factor")) {
         const v: *f32 = @ptrCast(@alignCast(val));
-        v.* = dig.doppler_factor;
+        v.* = dig.dopplerFactor();
     } else if (std.mem.eql(u8, n, "Distance factor")) {
         const v: *f32 = @ptrCast(@alignCast(val));
-        v.* = dig.distance_factor;
+        v.* = dig.distanceFactor();
     } else if (std.mem.eql(u8, n, "Maximum supported samples")) {
         // How many 3D samples the provider plays at once. Games (LithTech
         // Talon's sound manager, AvP2) size their 3D voice pool from it,
