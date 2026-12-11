@@ -11,10 +11,12 @@
 //!
 //! Dependencies point inward. `api/` reaches the engine only through the
 //! symbols re-exported here, never by importing an `engine/` file. `utils/` is
-//! a leaf importing only std and its siblings, so pure engine files needing
-//! just a shared limit or static table (limits.zig, speaker.zig) import it
-//! from utils/ by relative path instead of pulling in this hub (and its
-//! mutable global allocator).
+//! a leaf importing only std and its siblings, so an engine file needing
+//! just a shared limit, static table, clock or result description
+//! (limits.zig, speaker.zig, clock.zig, ma_result.zig) imports it from
+//! utils/ by relative path instead of pulling in this hub (and its mutable
+//! global allocator). A file importing this hub only for a utils leaf is
+//! misplaced: take the leaf by path and keep the edge one-way.
 //!
 //! This file is the public surface and holds the process-wide state every
 //! layer shares: the allocator, the two error buffers, the custom file-I/O
@@ -62,19 +64,11 @@ pub const tsf = @import("tsf_c");
 /// async/concurrent facilities.
 pub const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
-/// Describe a miniaudio result code for the log.
-///
-/// A bare `ma_result` (-1003) is meaningless without the miniaudio header.
-/// Callers keep the code beside the description so a reader can match it
-/// against upstream, and a result miniaudio cannot describe still shows as
-/// more than an empty string.
-pub fn maResultDescription(result: c_int) []const u8 {
-    const described = ma.ma_result_description(result);
-    if (described == null) return "(no description)";
-    const text = std.mem.span(described);
-    if (text.len == 0) return "(no description)";
-    return text;
-}
+/// Describe a miniaudio result code for the log. Defined in
+/// utils/ma_result.zig (a std/ma_c leaf) so pure engine files can name it
+/// without importing this hub; re-exported here so
+/// `openmiles.maResultDescription` keeps its public spelling.
+pub const maResultDescription = @import("utils/ma_result.zig").maResultDescription;
 
 // --- Engine type re-exports ---
 
@@ -1787,75 +1781,17 @@ pub const gainToMssVolume = mss_math.gainToMssVolume;
 
 // --- Clock ---
 
-/// The library's only monotonic time source: every deadline, period, and
-/// elapsed-counter read goes through it, so a test or simulation can install a
-/// virtual clock and replay a run from the same step sequence.
-const Clock = struct {
-    // A mutex, not an atomic: the 32-bit target has no 64-bit atomics, and
-    // virtual time is only read while a virtual clock is installed.
-    virtual_ns: i64 = 0,
-    virtual_mutex: std.Io.Mutex = .init,
-    virtual_enabled: std.atomic.Value(bool) = .init(false),
-
-    pub fn isVirtual(self: *const Clock) bool {
-        return self.virtual_enabled.load(.acquire);
-    }
-
-    /// Move virtual time forward by `ns`. Never moves it backwards: a negative
-    /// step would push `nowNs` below the epoch, where every elapsed counter
-    /// clamps to 0 and a rewound run reads as a stalled one.
-    pub fn advance(self: *Clock, ns: i64) void {
-        self.virtual_mutex.lockUncancelable(io);
-        // Saturating add: a step past maxInt wrapped the clock negative,
-        // where nowNs/elapsed reads as a stalled or pre-epoch time.
-        self.virtual_ns +|= @max(0, ns);
-        self.virtual_mutex.unlock(io);
-    }
-
-    pub fn nowNs(self: *Clock) i64 {
-        if (self.isVirtual()) {
-            self.virtual_mutex.lockUncancelable(io);
-            defer self.virtual_mutex.unlock(io);
-            return self.virtual_ns;
-        }
-        return @intCast(std.Io.Timestamp.now(io, .awake).nanoseconds);
-    }
-
-    /// Wait `dur`. A virtual clock advances instead of blocking, so a simulated
-    /// run costs no wall time and durations are exact, not "at least".
-    pub fn sleep(self: *Clock, dur: std.Io.Duration) void {
-        if (self.isVirtual()) {
-            self.advance(@intCast(@max(0, dur.nanoseconds)));
-            return;
-        }
-        // A refused sleep returns at once, so a looping caller (the timer run
-        // loop in production) spins a core; the only fallback would be a busy
-        // loop, the very failure reported. Logged once: per-iteration logging
-        // would drown the thread that must keep making progress.
-        io.sleep(dur, .awake) catch |err| {
-            if (!sleep_reported) {
-                sleep_reported = true;
-                log("Clock.sleep: the platform refused a {d} ns wait ({any}); the caller is spinning until it can wait again\n", .{ dur.nanoseconds, err });
-            }
-        };
-    }
-
-    /// Set once the first refused platform sleep is reported.
-    var sleep_reported: bool = false;
-};
-
-pub var clock: Clock = .{};
-
-/// Nanoseconds on the library clock (virtual if a test or simulation
-/// installed one).
-pub fn nowNs() i64 {
-    return clock.nowNs();
-}
-
-/// Wait `dur` on the library clock; see `Clock.sleep`.
-pub fn sleep(dur: std.Io.Duration) void {
-    clock.sleep(dur);
-}
+// The clock itself lives in utils/clock.zig (a std/logger leaf) so pure
+// engine files (redbook.zig) can read it without importing this hub, which
+// imports them back. Re-exported here and used below, so `openmiles.clock`,
+// `openmiles.nowNs` and `openmiles.sleep` keep their public spelling for
+// api/ and the tests; the startup-time base further down stays here because
+// the installs that re-base it are this hub's.
+const clock_mod = @import("utils/clock.zig");
+pub const Clock = clock_mod.Clock;
+pub const clock = &clock_mod.clock;
+pub const nowNs = clock_mod.nowNs;
+pub const sleep = clock_mod.sleep;
 
 // --- Simulation seed ---
 

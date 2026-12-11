@@ -144,6 +144,14 @@ OpenMiles records notable changes using
 - `AIL_serve` now advances only the 3D sources with auto-update enabled
   instead of scanning every 3D handle on every call; sources no longer
   auto-updating drop out of the per-frame walk.
+- Module boundaries: the library clock and the miniaudio result
+  description live in `src/utils/clock.zig` and `src/utils/ma_result.zig`
+  as std-only leaves (re-exported from `src/root.zig` under their public
+  names), so `engine/redbook.zig`, `engine/soundbank.zig`,
+  `engine/stream_buffer.zig`, `engine/input.zig`, `rib/provider.zig` and
+  `engine/audio_encoding.zig` no longer import the stateful root hub
+  only for a leaf symbol. The duplicated result description in
+  `audio_encoding.zig` is gone; all callers name the one leaf.
 
 ## [0.11.3] - 2026-12-11
 

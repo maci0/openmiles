@@ -3,11 +3,15 @@
 //! AIL_* / RIB_* surface uses to enumerate and dispatch into plugins.
 
 const std = @import("std");
-const root = @import("../root.zig");
-const ma = root.ma;
-const tsf = root.tsf;
-const log = root.log;
-const fs_compat = root.fs_compat;
+// Leaf imports, not the root hub: this file needs only the binding modules,
+// the logger/fs/dynlib leaves, and root imports it back, so the edge stays
+// one-way (the limits.zig/speaker.zig pattern in root.zig).
+const ma = @import("ma_c");
+const tsf = @import("tsf_c");
+const log = @import("../utils/logger.zig").log;
+const fs_compat = @import("../utils/fs_compat.zig");
+const DynLib = @import("../utils/dynlib.zig").DynLib;
+const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 const mss_math = @import("../utils/mss_math.zig");
 const testing = std.testing;
 
@@ -113,7 +117,7 @@ fn rib_unregister_interface(handle: usize) callconv(.c) void {
 
 pub const Provider = struct {
     handle: HPROVIDER,
-    lib: ?root.DynLib,
+    lib: ?DynLib,
     name: [:0]const u8,
     allocator: std.mem.Allocator,
     interfaces: std.ArrayListUnmanaged(*Interface),
@@ -175,7 +179,7 @@ pub const Provider = struct {
         // redirects execution outside the directory a scan vetted. Refuse it
         // without following it. A missing file falls through to the loader's
         // error, which names the path and OS reason.
-        if (std.Io.Dir.cwd().statFile(root.io, resolved_path, .{ .follow_symlinks = false })) |st| {
+        if (std.Io.Dir.cwd().statFile(io, resolved_path, .{ .follow_symlinks = false })) |st| {
             if (st.kind == .sym_link) {
                 log("Provider.load: refusing plugin '{s}': final component is a symlink\n", .{resolved_path});
                 return error.PathAlreadyExists;
@@ -201,12 +205,12 @@ pub const Provider = struct {
         current_loading_provider = self;
         defer current_loading_provider = prev;
 
-        var lib = root.DynLib.open(resolved_path) catch |err| {
+        var lib = DynLib.open(resolved_path) catch |err| {
             // Log plugin, path and OS code: LoadLibraryW's null covers a
             // missing file, a missing imported DLL, and a refusing DllMain,
             // which the error name alone cannot tell apart.
-            if (@hasDecl(root.DynLib, "last_load_error")) {
-                if (root.DynLib.last_load_error) |why| {
+            if (@hasDecl(DynLib, "last_load_error")) {
+                if (DynLib.last_load_error) |why| {
                     log("Provider.load: loading plugin '{s}' from '{s}' failed (Win32 {d}: {s}, {any})\n", .{ name, resolved_path, why.win32, why.name, err });
                 } else {
                     log("Provider.load: loading plugin '{s}' from '{s}' failed ({any})\n", .{ name, resolved_path, err });
@@ -248,9 +252,9 @@ pub const Provider = struct {
         // bytes is never answered with this provider. AIL_close_ASI_provider
         // has already dropped the last reference; this covers every other
         // route, including a free while an open is still out.
-        g_image_mutex.lockUncancelable(root.io);
+        g_image_mutex.lockUncancelable(io);
         self.unlinkFromImageRegistryLocked();
-        g_image_mutex.unlock(root.io);
+        g_image_mutex.unlock(io);
         if (self.lib) |*lib| {
             if (lib.lookup(RIB_Main_ptr, "RIB_Main")) |rib_main| {
                 // Same loading-provider context as the load call; otherwise
@@ -272,8 +276,8 @@ pub const Provider = struct {
         if (self.temp_path) |tmp| {
             // The path is freed below, so a failed delete can never be
             // retried; log it.
-            fs_compat.deleteFile(root.io, tmp) catch |err| {
-                root.log("Provider.deinit: cannot delete temp image '{s}' ({any}); the file stays on disk\n", .{ tmp, err });
+            fs_compat.deleteFile(io, tmp) catch |err| {
+                log("Provider.deinit: cannot delete temp image '{s}' ({any}); the file stays on disk\n", .{ tmp, err });
             };
             self.allocator.free(tmp);
             self.temp_path = null;
@@ -379,8 +383,8 @@ pub const Provider = struct {
     /// Number of open images. Not SDK: tests use it to prove a second open of
     /// one image loads one module and closing every open empties the registry.
     pub fn openImageCount() usize {
-        g_image_mutex.lockUncancelable(root.io);
-        defer g_image_mutex.unlock(root.io);
+        g_image_mutex.lockUncancelable(io);
+        defer g_image_mutex.unlock(io);
         return g_image_providers.items.len;
     }
 
@@ -408,8 +412,8 @@ pub const Provider = struct {
     /// module: writing the temp image and running RIB_Main take arbitrarily
     /// long, so concurrent opens both pass any check made before loading.
     pub fn publishImage(self: *Provider, key: ImageKey) *Provider {
-        g_image_mutex.lockUncancelable(root.io);
-        defer g_image_mutex.unlock(root.io);
+        g_image_mutex.lockUncancelable(io);
+        defer g_image_mutex.unlock(io);
         for (g_image_providers.items) |p| {
             if (p.image_key) |k| {
                 if (std.meta.eql(k, key)) {
@@ -431,7 +435,7 @@ pub const Provider = struct {
         g_image_providers.append(image_registry_alloc, self) catch {
             // The open succeeded; untracked only means a later open of the
             // same image loads a second copy. Log, don't fail.
-            root.log("Provider.publishImage: cannot track the image provider; a repeated open of these bytes will load the module again\n", .{});
+            log("Provider.publishImage: cannot track the image provider; a repeated open of these bytes will load the module again\n", .{});
         };
         return self;
     }
@@ -440,8 +444,8 @@ pub const Provider = struct {
     /// caller then unloads the module and deletes its temp image). A provider
     /// with no image (file-loaded or never published) returns true at once.
     pub fn releaseImage(self: *Provider) bool {
-        g_image_mutex.lockUncancelable(root.io);
-        defer g_image_mutex.unlock(root.io);
+        g_image_mutex.lockUncancelable(io);
+        defer g_image_mutex.unlock(io);
         if (self.image_key == null) return true;
         if (self.image_refs > 1) {
             self.image_refs -= 1;

@@ -28,11 +28,13 @@ comptime {
     _ = @import("engine/timer.zig");
     _ = @import("engine/xmidi.zig");
     _ = @import("rib/provider.zig");
+    _ = @import("utils/clock.zig");
     _ = @import("utils/dynlib.zig");
     _ = @import("utils/fs_compat.zig");
     _ = @import("utils/limits.zig");
     _ = @import("utils/list.zig");
     _ = @import("utils/logger.zig");
+    _ = @import("utils/ma_result.zig");
     _ = @import("utils/mss_math.zig");
     _ = @import("utils/saturate.zig");
     _ = @import("utils/soundinfo.zig");

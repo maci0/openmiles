@@ -1,10 +1,13 @@
 //! Audio capture device over a miniaudio capture-mode ma_device.
 
 const std = @import("std");
-const root = @import("../root.zig");
-const ma = root.ma;
-const log = root.log;
-const io = root.io;
+// Leaf imports, not the root hub: `ma_c`, the logger and the result-
+// description leaf are all this file needs, and root imports it back, so the
+// edge stays one-way (the limits.zig/speaker.zig pattern in root.zig).
+const ma = @import("ma_c");
+const log = @import("../utils/logger.zig").log;
+const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
+const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
 /// Audio capture device wrapping a miniaudio ma_device in capture mode.
 /// Created via AIL_open_input, controlled via AIL_set_input_state, queried
@@ -41,7 +44,7 @@ pub const Input = struct {
 
         const result = ma.ma_device_init(null, &config, &self.device);
         if (result != ma.MA_SUCCESS) {
-            log("Input.init: ma_device_init failed: {d} ({s})\n", .{ result, root.maResultDescription(result) });
+            log("Input.init: ma_device_init failed: {d} ({s})\n", .{ result, maResultDescription(result) });
             allocator.destroy(self);
             return error.CaptureDeviceInitFailed;
         }

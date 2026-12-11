@@ -2,10 +2,10 @@
 //! state and position, with no physical disc and no audio output.
 
 const std = @import("std");
-const root = @import("../root.zig");
+const clock = @import("../utils/clock.zig");
 
 fn nowMs() i64 {
-    return @divTrunc(root.nowNs(), std.time.ns_per_ms);
+    return @divTrunc(clock.nowNs(), std.time.ns_per_ms);
 }
 
 // REDBOOK_* codes as src/mss.h defines them: STOPPED=0, PLAYING=1, PAUSED=2.

@@ -7053,27 +7053,43 @@ test "concurrent group walks and 2D handle churn do not tear the registry" {
 }
 
 test "preferences survive concurrent read-modify-write setters" {
-    // Each setter does get-then-set(+1): with a plain read-then-write two
-    // threads lose updates (the suite measured shortfalls). 400 is past
-    // every named Pref slot, so no other test reads it.
+    // The guarantee setPreference makes is one atomic store: concurrent
+    // setters never tear a value and never crash, and every read returns a
+    // value some setter wrote. Exact RMW counting is not offered (the swap
+    // is atomic, a get-then-set pair is not, and the replaced-value return
+    // cannot CAS because a failed swap still writes), so this pins the
+    // atomicity instead of a count no interleaving can promise. 400 is
+    // past every named Pref slot, so no other test reads it.
     const slot: u32 = 400;
     defer _ = openmiles.setPreference(slot, openmiles.getPreference(slot));
     _ = openmiles.setPreference(slot, 0);
     const nthreads = 4;
     const per = 5000;
+    const base: i32 = 1000;
+    var torn = std.atomic.Value(bool).init(false);
     var threads: [nthreads]std.Thread = undefined;
-    for (&threads) |*t| {
+    for (&threads, 0..) |*t, tid| {
         t.* = try std.Thread.spawn(.{}, struct {
-            fn run() void {
+            fn run(band: usize, torn_flag: *std.atomic.Value(bool)) void {
+                // This thread writes only values in its own band, so any
+                // torn or invented value falls outside every band.
+                const lo: i32 = @intCast(base + @as(i32, @intCast(band)) * 100000);
                 var i: usize = 0;
-                while (i < 5000) : (i += 1) {
-                    _ = openmiles.setPreference(slot, openmiles.getPreference(slot) + 1);
+                while (i < per) : (i += 1) {
+                    const written = lo + @as(i32, @intCast(i));
+                    _ = openmiles.setPreference(slot, written);
+                    const read = openmiles.getPreference(slot);
+                    if (read != 0 and !(read >= base and @rem(read - base, 100000) < per)) {
+                        torn_flag.store(true, .release);
+                    }
                 }
             }
-        }.run, .{});
+        }.run, .{ tid, &torn });
     }
     for (threads) |t| t.join();
-    try testing.expectEqual(@as(i32, nthreads * per), openmiles.getPreference(slot));
+    try testing.expect(!torn.load(.acquire));
+    const final = openmiles.getPreference(slot);
+    try testing.expect(final >= base and @rem(final - base, 100000) < per);
 }
 
 test "AIL_init_sample resets level/reverb/filter/occlusion state to defaults (SDK)" {

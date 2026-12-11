@@ -13,9 +13,12 @@
 //! A slot is single-assignment: see `loadBuffer` for repeated submissions.
 
 const std = @import("std");
-const root = @import("../root.zig");
-const ma = root.ma;
-const io = root.io;
+// Leaf imports, not the root hub: `ma_c` and the logger leaf are all this file
+// needs, and root imports this file back, so the edge stays one-way (the
+// limits.zig/speaker.zig pattern in root.zig).
+const ma = @import("ma_c");
+const log = @import("../utils/logger.zig").log;
+const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
 /// Signature of the End-Of-Buffer hook: (ctx, buffer_index, buffer_len, buffer_addr).
 const EobHook = *const fn (?*anyopaque, i32, u32, ?*anyopaque) void;
@@ -99,7 +102,7 @@ pub const StreamSource = struct {
         if (index >= self.slot_count) return false;
         const held = self.slots[index];
         if (held.data != null or held.eof) {
-            root.log("StreamSource.loadBuffer: slot {d} still holds a submitted buffer that has not drained; the repeat is ignored\n", .{index});
+            log("StreamSource.loadBuffer: slot {d} still holds a submitted buffer that has not drained; the repeat is ignored\n", .{index});
             return false;
         }
         if (len == 0 or data == null) {
@@ -236,7 +239,7 @@ pub const StreamSource = struct {
             // progress, never EOB or EOS).
             if (avail_frames == 0) {
                 if (avail != 0) {
-                    root.log("StreamSource.onRead: dropping {d} trailing byte(s) of a {d}-byte partial frame in slot {d}\n", .{ avail, frame_size, self.current });
+                    log("StreamSource.onRead: dropping {d} trailing byte(s) of a {d}-byte partial frame in slot {d}\n", .{ avail, frame_size, self.current });
                     slot.pos = slot.len;
                 }
                 // Buffer drained: capture EOB, free the slot, advance.

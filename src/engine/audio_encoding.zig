@@ -7,6 +7,7 @@ const std = @import("std");
 const ma = @import("ma_c");
 const log = @import("../utils/logger.zig").log;
 const limits = @import("../utils/limits.zig");
+const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
 
 /// Bytes an IMA ADPCM WAV header occupies before its payload.
 const adpcm_header_size: usize = 8 + 4 + 8 + 20 + 8 + 4 + 8;
@@ -272,18 +273,7 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
     return buf;
 }
 
-/// Describe a miniaudio result code, as `root.maResultDescription` does for
-/// its callers. Local so this leaf stays off the hub: an empty description
-/// still reads as "(no description)", never as an empty log field.
-fn maResultDescription(result: c_int) []const u8 {
-    const described = ma.ma_result_description(result);
-    if (described == null) return "(no description)";
-    const text = std.mem.span(described);
-    if (text.len == 0) return "(no description)";
-    return text;
-}
-
-const DecodedPcm = struct {
+pub const DecodedPcm = struct {
     samples: []i16, // owned; free with the allocator passed to decodeWavToPcm
     channels: u32,
     rate: u32,

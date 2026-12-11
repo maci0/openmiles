@@ -10,9 +10,13 @@
 //! rejected rather than over-read.
 
 const std = @import("std");
-const root = @import("../root.zig");
-const fs_compat = root.fs_compat;
-const wide = root.wide;
+// Leaf imports, not the root hub: this file needs only the logger, the fs and
+// wide-string leaves, and root imports this file back, so the edge stays
+// one-way (the limits.zig/speaker.zig pattern in root.zig).
+const fs_compat = @import("../utils/fs_compat.zig");
+const wide = @import("../utils/wide.zig");
+const log = @import("../utils/logger.zig").log;
+const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
 pub const BANK_TAG: u32 = (@as(u32, 'B') << 24) | (@as(u32, 'A') << 16) | (@as(u32, 'N') << 8) | @as(u32, 'K');
 pub const BANK_VERSION: i32 = 8;
@@ -37,10 +41,10 @@ const registry_alloc = std.heap.page_allocator;
 const max_loaded_banks: usize = 256;
 
 fn regLock() void {
-    g_registry_mutex.lockUncancelable(root.io);
+    g_registry_mutex.lockUncancelable(io);
 }
 fn regUnlock() void {
-    g_registry_mutex.unlock(root.io);
+    g_registry_mutex.unlock(io);
 }
 
 /// Reserve one more registry entry before a load owns any memory, so a load
@@ -52,7 +56,7 @@ fn registryReserve() void {
     regLock();
     defer regUnlock();
     g_registry.ensureUnusedCapacity(registry_alloc, 1) catch {
-        root.log("soundbank: cannot reserve a registry slot; the load reports a failure only if the publishing append cannot grow the list\n", .{});
+        log("soundbank: cannot reserve a registry slot; the load reports a failure only if the publishing append cannot grow the list\n", .{});
     };
 }
 
@@ -69,14 +73,14 @@ fn registryAdd(bank: *Bank) ?*Bank {
         return existing;
     }
     if (g_registry.items.len >= max_loaded_banks) {
-        root.log("soundbank: refusing bank '{s}': {d} banks are already loaded (the ceiling); close one before loading another\n", .{ bank.source_path, g_registry.items.len });
+        log("soundbank: refusing bank '{s}': {d} banks are already loaded (the ceiling); close one before loading another\n", .{ bank.source_path, g_registry.items.len });
         return null;
     }
     // Fallible, not appendAssumeCapacity: two concurrent loads can reserve
     // against the same length (see registryReserve), landing the second
     // append past capacity.
     g_registry.append(registry_alloc, bank) catch |err| {
-        root.log("soundbank: cannot register bank '{s}' ({any}); the load fails rather than hold an untracked bank\n", .{ bank.source_path, err });
+        log("soundbank: cannot register bank '{s}' ({any}); the load fails rather than hold an untracked bank\n", .{ bank.source_path, err });
         return null;
     };
     return bank;
@@ -113,8 +117,8 @@ fn registryAcquireBySource(source_path: []const u8) ?*Bank {
 /// could reference a bank then torn down under it, and two concurrent closes
 /// could lose a decrement.
 fn registryRelease(bank: *Bank) bool {
-    g_registry_mutex.lockUncancelable(root.io);
-    defer g_registry_mutex.unlock(root.io);
+    g_registry_mutex.lockUncancelable(io);
+    defer g_registry_mutex.unlock(io);
     std.debug.assert(bank.refs > 0);
     bank.refs -= 1;
     if (bank.refs > 0) return false;
@@ -133,8 +137,8 @@ fn registryRelease(bank: *Bank) bool {
 }
 
 pub fn loadedCount() u32 {
-    g_registry_mutex.lockUncancelable(root.io);
-    defer g_registry_mutex.unlock(root.io);
+    g_registry_mutex.lockUncancelable(io);
+    defer g_registry_mutex.unlock(io);
     return @intCast(g_registry.items.len);
 }
 
@@ -147,8 +151,8 @@ const FoundEvent = struct { bank: *Bank, data: [*]const u8 };
 /// (Container_GetEvent), taking the keep-alive reference under the resolving
 /// lock; taking it afterwards would let a release in between free the bank.
 pub fn containerFindEventOwned(event_name: []const u8) ?FoundEvent {
-    g_registry_mutex.lockUncancelable(root.io);
-    defer g_registry_mutex.unlock(root.io);
+    g_registry_mutex.lockUncancelable(io);
+    defer g_registry_mutex.unlock(io);
     for (g_registry.items) |b| {
         if (b.findEventContents(event_name)) |ev| {
             b.refs += 1;
@@ -172,8 +176,8 @@ fn bareSoundName(name: []const u8) []const u8 {
 /// (Container_GetSound -> MILESBANKSOUNDINFO.DurationMs).
 pub fn containerSoundDurationMs(sound_name: []const u8) ?u32 {
     const bare = bareSoundName(sound_name);
-    g_registry_mutex.lockUncancelable(root.io);
-    defer g_registry_mutex.unlock(root.io);
+    g_registry_mutex.lockUncancelable(io);
+    defer g_registry_mutex.unlock(io);
     for (g_registry.items) |b| {
         if (b.soundDurationMs(bare)) |ms| return ms;
     }
@@ -368,7 +372,7 @@ pub const Bank = struct {
         var buf: [128]u8 = undefined;
         if (target.len > buf.len) {
             const heap = self.allocator.alloc(u8, target.len) catch |err| {
-                root.log("soundbank: cannot copy lookup name '{s}' ({any}); the entry reads as unavailable\n", .{ target, err });
+                log("soundbank: cannot copy lookup name '{s}' ({any}); the entry reads as unavailable\n", .{ target, err });
                 return .unavailable;
             };
             defer self.allocator.free(heap);
@@ -400,7 +404,7 @@ pub const Bank = struct {
         // table.
         const capacity_hint: u32 = @intCast(@min(@as(usize, count), self.meta.len / asset_entry_size));
         idx.map.ensureTotalCapacity(self.allocator, capacity_hint) catch |err| {
-            root.log("soundbank: reserving {d} index slots for '{s}' failed ({any}); the index grows on demand\n", .{ capacity_hint, self.filename, err });
+            log("soundbank: reserving {d} index slots for '{s}' failed ({any}); the index grows on demand\n", .{ capacity_hint, self.filename, err });
         };
         var i: u32 = 0;
         while (i < count) : (i += 1) {
@@ -695,11 +699,11 @@ pub fn loadFromMemory(allocator: std.mem.Allocator, filename: []const u8, image:
     // but is logged so a bank scanning thousands of sounds per lookup is
     // attributable.
     self.event_index = self.buildNameIndex(.events) catch |err| blk: {
-        root.log("soundbank: building the '{s}' event name index failed ({any}); the table falls back to a linear scan\n", .{ self.filename, err });
+        log("soundbank: building the '{s}' event name index failed ({any}); the table falls back to a linear scan\n", .{ self.filename, err });
         break :blk .{};
     };
     self.sound_index = self.buildNameIndex(.sounds) catch |err| blk: {
-        root.log("soundbank: building the '{s}' sound name index failed ({any}); the table falls back to a linear scan\n", .{ self.filename, err });
+        log("soundbank: building the '{s}' sound name index failed ({any}); the table falls back to a linear scan\n", .{ self.filename, err });
         break :blk .{};
     };
     // The bank owns `meta`, `fname` and `source`, so the errdefers must be
