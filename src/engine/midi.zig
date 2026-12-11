@@ -1501,6 +1501,11 @@ pub const Sequence = struct {
     pub fn start(self: *Sequence) void {
         self.state_mutex.lockUncancelable(io);
         defer self.state_mutex.unlock(io);
+        // A repeat start of a playing sequence is the same operation:
+        // rewinding would restart the music a second time. Paused counts
+        // as playing here (is_playing stays set), so a paused sequence
+        // restarts only via stop()+start(), as with samples.
+        if (self.is_playing.load(.acquire)) return;
         if (!self.is_initialized) {
             self.ensureSoundInitialized() catch |err| {
                 // Say why: the caller sees SEQ_DONE forever otherwise.

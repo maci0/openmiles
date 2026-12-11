@@ -336,6 +336,7 @@ fn cleanupLoadedSound(self: anytype) void {
         self.driver.allocator.free(buf);
         self.owned_buffer = null;
     }
+    if (@hasField(@TypeOf(self.*), "is_started")) self.is_started = false;
 }
 
 /// Engine PCM frames for an absolute engine-clock point in mixer milliseconds
@@ -1275,6 +1276,10 @@ pub const Sample = struct {
     // Ever started: lets the Quick API tell QSTAT_LOADED from QSTAT_DONE,
     // both SMP_DONE at the sample level.
     has_played: bool = false,
+    // Audibly started and not yet stopped/paused/ended: a repeat start is
+    // the same logical operation, so it must not rewind or re-fire SOB.
+    // A delayed/scheduled start counts: the voice is already committed.
+    is_started: bool = false,
     volume: f32 = 1.0,
     original_volume: i32 = 127,
     pan: f32 = 0.0, // value handed to miniaudio's balance panner
@@ -1424,6 +1429,7 @@ pub const Sample = struct {
         // All looping is handled manually here (miniaudio looping is disabled).
         if (restartLoopOnEnd(self)) return;
         self.is_done.store(true, .release);
+        self.is_started = false;
         self.fireEobThenEosCallbacks();
     }
 
@@ -1966,11 +1972,20 @@ pub const Sample = struct {
 
     pub fn start(self: *Sample) void {
         log("Sample.start: s={*}\n", .{self});
+        // A repeat start of a voice already playing (audibly or awaiting its
+        // scheduled point) is the same logical operation: rewinding and
+        // re-firing SOB would restart the sound a second time. A pending
+        // schedule is not yet audible, so ma_sound_is_playing alone would
+        // miss it; is_started covers it. Re-scheduling clears is_started
+        // first (see AIL_schedule_start_sample), so an explicit new start
+        // time still restarts.
+        if (self.is_started) return;
         self.loops_remaining.store(self.loop_count, .release);
         self.is_done.store(false, .release);
         self.is_paused = false;
         self.was_stopped = false;
         self.has_played = true;
+        self.is_started = true;
         self.scheduled_start_frames = 0;
         // Clear the reported schedule with the voice's, or
         // AIL_sample_schedule_time reports a stale start.
@@ -2004,6 +2019,7 @@ pub const Sample = struct {
                 log("Sample.start: ma_sound_start failed ({d}: {s}); the sample stays silent\n", .{ res, root.maResultDescription(res) });
                 self.is_done.store(true, .release);
                 self.has_played = false;
+                self.is_started = false;
                 return;
             }
         }
@@ -2035,6 +2051,7 @@ pub const Sample = struct {
         self.is_done.store(false, .release);
         self.is_paused = false;
         self.was_stopped = true;
+        self.is_started = false;
     }
 
     pub fn end(self: *Sample) void {
@@ -2051,6 +2068,7 @@ pub const Sample = struct {
             }
         }
         self.is_done.store(true, .release);
+        self.is_started = false;
         if (already_done) return;
         self.fireEobThenEosCallbacks();
     }
@@ -2065,6 +2083,7 @@ pub const Sample = struct {
                 return;
             }
             self.is_paused = true;
+            self.is_started = false;
         }
     }
 
@@ -2079,6 +2098,7 @@ pub const Sample = struct {
                 return;
             }
             self.is_paused = false;
+            self.is_started = true;
             // Resuming a finished sample restarts it: clear SMP_DONE (from
             // AIL_end_sample or reaching the end).
             self.is_done.store(false, .release);
@@ -2508,6 +2528,9 @@ pub const Sample3D = struct {
     is_done: std.atomic.Value(bool) = .init(false),
     is_paused: bool = false,
     was_stopped: bool = false, // SMP_STOPPED only after explicit stop (else SMP_DONE)
+    // Audibly started and not yet stopped/paused/ended: a repeat start is
+    // the same logical operation and must not rewind again.
+    is_started: bool = false,
     driver_is_dead: bool = false,
     volume: f32 = 1.0,
     original_volume: i32 = 127,
@@ -2550,6 +2573,7 @@ pub const Sample3D = struct {
         const self: *Sample3D = @ptrCast(@alignCast(pUserData.?));
         if (restartLoopOnEnd(self)) return;
         self.is_done.store(true, .release);
+        self.is_started = false;
         fireSampleCallback(&self.eos_callback, self);
     }
 
@@ -2726,10 +2750,13 @@ pub const Sample3D = struct {
     }
 
     pub fn start(self: *Sample3D) void {
+        // As Sample.start: a repeat start of a playing voice must not rewind.
+        if (self.is_started) return;
         self.loops_remaining.store(self.loop_count, .release);
         self.is_done.store(false, .release);
         self.is_paused = false;
         self.was_stopped = false;
+        self.is_started = true;
         if (self.is_initialized) {
             applyLoopCount(&self.sound, self.loop_count);
             // SDK AIL_API_start_3D_sample rewinds (AIL_resume_3D_sample
@@ -2743,6 +2770,7 @@ pub const Sample3D = struct {
             if (start_result != ma.MA_SUCCESS) {
                 log("Sample3D.start: ma_sound_start failed ({d}: {s}); the sample stays silent\n", .{ start_result, root.maResultDescription(start_result) });
                 self.is_done.store(true, .release);
+                self.is_started = false;
             }
         }
     }
@@ -2762,6 +2790,7 @@ pub const Sample3D = struct {
         self.is_done.store(false, .release);
         self.is_paused = false;
         self.was_stopped = true;
+        self.is_started = false;
     }
 
     pub fn end(self: *Sample3D) void {
@@ -2776,6 +2805,7 @@ pub const Sample3D = struct {
             }
         }
         self.is_done.store(true, .release);
+        self.is_started = false;
         if (already_done) return;
         fireSampleCallback(&self.eos_callback, self);
     }
@@ -2789,6 +2819,7 @@ pub const Sample3D = struct {
                 return;
             }
             self.is_paused = true;
+            self.is_started = false;
         }
     }
 
@@ -2801,6 +2832,7 @@ pub const Sample3D = struct {
                 return;
             }
             self.is_paused = false;
+            self.is_started = true;
         }
     }
 

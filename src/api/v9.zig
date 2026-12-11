@@ -316,7 +316,9 @@ pub fn AIL_schedule_start_sample(s_opt: ?*Sample, mix_time_to_start: u64) callco
     // sample-accurately. mix_time_to_start is mixer time in ms (not the
     // per-sample position AIL_sample_mixed_ms returns); the engine clock counts
     // PCM frames (AIL_digital_mixed_samples), so convert here. start() runs
-    // first because it clears any earlier schedule on the voice.
+    // first because it clears any earlier schedule on the voice. Clearing
+    // is_started makes this an explicit new start, not a duplicate.
+    s.is_started = false;
     s.start();
     s.setScheduledStartMs(mix_time_to_start);
     s.v9_schedule_time = mix_time_to_start;

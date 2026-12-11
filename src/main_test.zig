@@ -2954,6 +2954,22 @@ test "Sequence start agrees with its reported status" {
     try testing.expectEqual(@as(u32, 4), @backingInt(seq.status())); // SEQ_PLAYING
 }
 
+test "Sequence start twice does not rewind a playing sequence" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+
+    const seq = try openmiles.Sequence.init(driver);
+    defer seq.deinit();
+
+    seq.start();
+    seq.setMsPosition(1234);
+    try testing.expectEqual(@as(i32, 1234), seq.getMsPosition().current);
+    seq.start();
+    try testing.expect(seq.is_playing.load(.acquire));
+    try testing.expectEqual(@as(i32, 1234), seq.getMsPosition().current);
+}
+
 test "AIL_set/stream_reverb + AIL_quick_set_reverb param roles (level, reflect, decay)" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();
@@ -3318,9 +3334,11 @@ test "Sample loadFromBoundedPointer mounts via bounded callbacks" {
 }
 
 var sob_cb_fired: bool = false;
+var sob_cb_count: u32 = 0;
 fn testSobCallback(s: ?*anyopaque) callconv(.winapi) void {
     _ = s;
     sob_cb_fired = true;
+    sob_cb_count += 1;
 }
 
 var eos_cb_count: u32 = 0;
@@ -3454,6 +3472,31 @@ test "AIL_register_SOB_callback: the callback actually fires on AIL_start_sample
     try testing.expectEqual(@as(?*anyopaque, null), prev); // no prior callback
     dg.AIL_start_sample(s);
     try testing.expect(sob_cb_fired);
+}
+
+test "AIL_start_sample twice in a row does not restart or re-fire SOB" {
+    // A double-click or a retried start must not rewind a playing sample
+    // or notify SOB twice: the second start is the same logical operation.
+    const allocator = testing.allocator;
+    const s = try loadedSample(allocator, 44100 * 2 * 2, 1, 44100);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+
+    sob_cb_count = 0;
+    _ = dg.AIL_register_SOB_callback(s, @ptrCast(@constCast(&testSobCallback)));
+    dg.AIL_start_sample(s);
+    try testing.expectEqual(@as(u32, 1), sob_cb_count);
+
+    s.setMsPosition(500);
+    const before = s.getMsPosition().current;
+    try testing.expect(before >= 500);
+
+    dg.AIL_start_sample(s);
+    try testing.expectEqual(@as(u32, 1), sob_cb_count);
+    try testing.expectEqual(openmiles.SampleStatus.playing, s.status());
+    // Position did not rewind to 0.
+    try testing.expect(s.getMsPosition().current >= 500);
 }
 
 test "Sample loadFromMemory then start and stop lifecycle" {

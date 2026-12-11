@@ -615,6 +615,9 @@ pub fn AIL_set_direct_buffer_control(s_opt: ?*Sample, command: u32) callconv(.wi
 }
 pub fn AIL_start_sample_at(s_opt: ?*Sample, offset: u32) callconv(.winapi) void {
     const s = s_opt orelse return;
+    // An explicit offset is a new start, not a duplicate: clear the
+    // already-started flag so start() seeks and plays from `offset`.
+    s.is_started = false;
     s.setPosition(offset);
     s.start();
 }
