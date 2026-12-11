@@ -39,7 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from check_vendored import DEPS, read_sums, readme_entries
+from check_vendored import DEPS, nested_licenses, read_sums, readme_entries
 from gate_common import ROOT, gate_parser, main_guard
 
 PROG = "gen_sbom.py"
@@ -597,8 +597,11 @@ DEPENDS_ON = {
 
 
 # Third-party code nested in deps/miniaudio.h: dr_wav / dr_flac / dr_mp3 as
-# renamed ma_dr_* sections, each banner stating its version triple and MIT-0
-# grant; the header digest in deps/SHA256SUMS pins their bytes. miniaudio's
+# renamed ma_dr_* sections, each stating its version triple in macros; the
+# sections carry no license banner, so their grant is the file-tail grant
+# (Public Domain / MIT-0) nested_licenses() reads from the bytes, checked
+# against GPL_COMPATIBLE like a top-level header's. The header digest in
+# deps/SHA256SUMS pins their bytes. miniaudio's
 # decoder backends reach them, so they are in the DLL. The stb_vorbis wrapper
 # is compiled out (no STB_VORBIS_INCLUDE_STB_VORBIS_H in build.zig or
 # c_impl.c), so no vorbis component. Versions come from the header's macros
@@ -608,26 +611,26 @@ DEPENDS_ON = {
 # dr_* CVE needs a hash to pin, and copying the parent SHA-256 (labeled
 # via openmiles:hash-of) is honest where inventing a per-part digest is not.
 #
-# (name, version macro prefix, license, upstream url, purpose)
+# (name, version macro prefix, upstream url, purpose). The license is read
+# from the header bytes (nested_licenses), not typed here: a tuple entry
+# naming a grant the bytes no longer state would inventory a license the
+# shipped code does not carry.
 NESTED_IN_MINIAUDIO = (
     (
         "dr_wav",
         "MA_DR_WAV",
-        "MIT-0",
         "https://github.com/mackron/dr_libs",
         "Bundled WAV decoder inside miniaudio.h",
     ),
     (
         "dr_flac",
         "MA_DR_FLAC",
-        "MIT-0",
         "https://github.com/mackron/dr_libs",
         "Bundled FLAC decoder inside miniaudio.h",
     ),
     (
         "dr_mp3",
         "MA_DR_MP3",
-        "MIT-0",
         "https://github.com/mackron/dr_libs",
         "Bundled MP3 decoder inside miniaudio.h",
     ),
@@ -645,8 +648,15 @@ def nested_components():
             "cannot inventory bundled dr_* decoders"
         )
     hashes = [{"alg": "SHA-256", "content": parent_digest}]
+    licenses = nested_licenses(DEPS / "miniaudio.h")
+    if not licenses:
+        sys.exit(
+            "error: deps/miniaudio.h states no file-tail grant (Public Domain / MIT-0); "
+            "cannot inventory bundled dr_* decoders"
+        )
+    check_redistributable(licenses, "deps/miniaudio.h bundled dr_*")
     components = []
-    for name, prefix, license_id, url, purpose in NESTED_IN_MINIAUDIO:
+    for name, prefix, url, purpose in NESTED_IN_MINIAUDIO:
         parts = []
         for suffix in ("MAJOR", "MINOR", "REVISION"):
             m = re.search(rf"^#define\s+{prefix}_VERSION_{suffix}\s+(\d+)\s*$", text, re.MULTILINE)
@@ -666,7 +676,7 @@ def nested_components():
                 "scope": "required",
                 "description": purpose,
                 "purl": f"pkg:generic/{name}@{version}",
-                "licenses": [{"license": {"id": license_id}}],
+                "licenses": [{"license": {"id": i}} for i in licenses],
                 "hashes": hashes,
                 "externalReferences": [{"type": "website", "url": url}],
                 "properties": [

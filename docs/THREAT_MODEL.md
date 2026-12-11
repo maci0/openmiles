@@ -655,7 +655,7 @@ Single points of failure:
   in-tree parser that runs on a just-loaded plugin image before the OS
   loader returns; its bounds (`src/utils/dynlib.zig:77 programHeaderTableFits`,
   `src/utils/dynlib.zig:171 dyn_entries`) carry threat 4 alone.
-- SBOM generation (`scripts/gen_sbom.py:748 main`) derives the inventory
+- SBOM generation (`scripts/gen_sbom.py:758 main`) derives the inventory
   from `deps/README.md` provenance, `deps/SHA256SUMS` digests, the pip pins,
   the Makefile pins, and the workflow actions; a vendored file that stops
   recording provenance fails generation, and `--check` fails lint on a stale

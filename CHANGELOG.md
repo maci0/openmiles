@@ -41,6 +41,15 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.9] - 2026-12-11
+
+### Fixed
+
+- The bundled dr_wav, dr_flac and dr_mp3 decoders’ MIT-0 grant is now read
+  from the file-tail license bytes in `deps/miniaudio.h` and checked
+  against the project license, instead of being typed into the SBOM
+  generator; a header swap dropping the tail grant fails `make lint`.
+
 ## [0.11.8] - 2026-12-11
 
 ### Fixed
@@ -2848,7 +2857,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.8...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.9...HEAD
+[0.11.9]: https://github.com/maci0/openmiles/compare/v0.11.8...v0.11.9
 [0.11.8]: https://github.com/maci0/openmiles/compare/v0.11.7...v0.11.8
 [0.11.7]: https://github.com/maci0/openmiles/compare/v0.11.6...v0.11.7
 [0.11.6]: https://github.com/maci0/openmiles/compare/v0.11.5...v0.11.6

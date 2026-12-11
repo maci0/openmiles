@@ -149,7 +149,11 @@ def header_version(path):
 # Decoder versions bundled in miniaudio.h as ma_dr_* sections (dr_wav /
 # dr_flac / dr_mp3). gen_sbom.py inventories each from these macros, so a
 # swap moving one without the inventory is entry_problems' drift, one level
-# down.
+# down. The sections carry no license banner of their own: the file-tail
+# grant (Public Domain / MIT-0, the miniaudio grant) is the only license
+# statement covering them, so nested_licenses() requires that tail grant
+# to be present. A swap dropping it leaves the bundled decoders with no
+# stated grant at all, which neither gate may invent as MIT-0.
 NESTED_VERSION_MACROS = {
     "MA_DR_WAV": (
         "MA_DR_WAV_VERSION_MAJOR",
@@ -184,6 +188,30 @@ def nested_versions(path):
         if parts:
             stated[prefix] = ".".join(parts)
     return stated
+
+
+# File-tail license grant in miniaudio.h: "ALTERNATIVE 1 - Public Domain"
+# and "ALTERNATIVE 2 - MIT No Attribution". Both halves must be present;
+# either alone is a different grant than the one gen_sbom.py inventories.
+NESTED_LICENSE_ALTERNATIVES = (
+    "ALTERNATIVE 1 - Public Domain",
+    "ALTERNATIVE 2 - MIT No Attribution",
+)
+
+
+def nested_licenses(path):
+    """The SPDX ids the file-tail grant in a header states, or [].
+
+    miniaudio.h ends with a dual grant (Public Domain or MIT-0); the SPDX
+    half is MIT-0. Returns [] when either alternative is missing, so a
+    caller fails loud instead of inventorying a grant the bytes no longer
+    state. The tail is searched, not versioned: the grant has no version
+    triple, and the header digest in deps/SHA256SUMS pins its bytes.
+    """
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if not all(alt in text for alt in NESTED_LICENSE_ALTERNATIVES):
+        return []
+    return ["MIT-0"]
 
 
 class Entry(NamedTuple):
@@ -292,18 +320,32 @@ def entry_problems(name, entry):
                 f"{name} VERSION  {readme} claims {entry.version!r}, the file states {stated}"
             )
     if name == "miniaudio.h":
-        # The bundled dr_* decoders have no deps/README.md section, so
-        # these macros are their only record. gen_sbom.py reads them into
-        # the shipped inventory; a swap bumping one must regenerate the
-        # SBOM. Absence fails loud: an unstated bundled version cannot be
-        # inventoried.
-        stated_nested = nested_versions(DEPS / name)
-        for prefix in NESTED_VERSION_MACROS:
-            if prefix not in stated_nested:
-                findings.append(
-                    f"{name} NESTED-UNREADABLE  states no {prefix} version triple, so the "
-                    f"bundled decoder gen_sbom.py inventories from that prefix is unchecked"
-                )
+        findings += nested_problems(name)
+    return findings
+
+
+def nested_problems(name):
+    """What the bundled dr_* sections in miniaudio.h fail to state.
+
+    The bundled dr_* decoders have no deps/README.md section, so their
+    version macros and the file-tail grant are their only record.
+    gen_sbom.py reads them into the shipped inventory; a swap bumping one
+    must regenerate the SBOM. Absence fails loud: an unstated bundled
+    version or grant cannot be inventoried.
+    """
+    stated_nested = nested_versions(DEPS / name)
+    findings = [
+        f"{name} NESTED-UNREADABLE  states no {prefix} version triple, so the "
+        f"bundled decoder gen_sbom.py inventories from that prefix is unchecked"
+        for prefix in NESTED_VERSION_MACROS
+        if prefix not in stated_nested
+    ]
+    if not nested_licenses(DEPS / name):
+        findings.append(
+            f"{name} NESTED-UNLICENSED  its file-tail grant (Public Domain / MIT-0) is "
+            f"absent, so the bundled dr_* decoders gen_sbom.py inventories as MIT-0 "
+            f"carry no stated grant"
+        )
     return findings
 
 
