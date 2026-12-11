@@ -11791,10 +11791,12 @@ test "concurrent Miles starts, drains and queries lose no instance" { // A game'
 test "perf: enumerating instances is linear, not quadratic" {
     // Each enumerate call must not rescan every instance: a full walk over
     // N instances should visit each entry about once, not once per call.
-    // The visit counter below is the verdict, not a wall clock and not a
-    // benchmark (none is kept in this tree): it counts the entries a walk
-    // examines, so a rescan that returns to the head on every call fails
-    // here even on a loaded machine.
+    // The counter below is the verdict, not a wall clock and not a
+    // benchmark (none is kept in this tree): it counts each walk's work
+    // units (binary-search probes past the cursor, plus entries the scan
+    // visits, each with its matchFilter/glob attempt), so a rescan that
+    // returns to the head on every call fails here even on a loaded
+    // machine, whichever path does the rescan.
     const ev = openmiles.miles_events;
     api_miles.MilesShutdownEventSystem();
     defer api_miles.MilesShutdownEventSystem();
@@ -11824,8 +11826,14 @@ test "perf: enumerating instances is linear, not quadratic" {
     for (ev.g_instances.items[0 .. ev.g_instances.items.len - 1], ev.g_instances.items[1..]) |a, b| {
         try testing.expect(a.instance_id < b.instance_id);
     }
-    // Full walk: each live entry visited once. A rescan-from-head walk
-    // visits the already-handed-out prefix on every call (quadratic).
+    // Full walk work bound. Each live entry is visited once and each call
+    // after the first spends O(log N) binary-search probes finding the
+    // entry past its cursor, so the linear total is visits (N-1) plus
+    // probes (at most ceil(log2(N)) per call). A rescan-from-head walk
+    // visits the already-handed-out prefix on every call (quadratic),
+    // as does a linear skip-to-cursor scan; either passes the old
+    // visits-only equality on the first walk below but lands far past
+    // this bound (quadratic alone is ~N*(N-1)/2 visits).
     ev.enumerate_for_test_visits = 0;
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
     var info: api_miles.MILESEVENTSOUNDINFO = undefined;
@@ -11838,12 +11846,18 @@ test "perf: enumerating instances is linear, not quadratic" {
         if (seen > N) return error.TooMany;
     }
     try testing.expectEqual(N - 1, seen);
-    try testing.expectEqual(N - 1, ev.enumerate_for_test_visits);
+    // Binary search over N-1 entries probes at most ceil(log2(N)) times
+    // per call; the terminating call probes once more. A linear total
+    // (visits plus probes) stays inside twice that ceiling; quadratic
+    // does not.
+    const log_steps: usize = std.math.log2_int(usize, N - 1) + 1;
+    try testing.expect(ev.enumerate_for_test_visits <= 2 * (N - 1) + 2 * N * log_steps);
 
     // Re-walk with a label matching only the last entry (w299; w0 was
     // stopped above). Linear walk: the first call scans every entry to
-    // find it, the terminating call scans nothing past the cursor:
-    // N-1 visits. A rescan-from-head walk re-examines every entry on
+    // find it (N-1 visits, no probes: the walk starts at the head), the
+    // terminating call scans nothing past the cursor but still probes
+    // for its start. A rescan-from-head walk re-examines every entry on
     // the terminating call too: 2*(N-1) visits.
     ev.enumerate_for_test_visits = 0;
     var nx2: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
@@ -11853,7 +11867,17 @@ test "perf: enumerating instances is linear, not quadratic" {
         if (seen2 > N) return error.TooMany;
     }
     try testing.expectEqual(@as(usize, 1), seen2);
-    try testing.expectEqual(N - 1, ev.enumerate_for_test_visits);
+    // Visits are exact here (N-1 scans to the match); probes add at most
+    // log_steps for the terminating call. A rescan-from-head walk doubles
+    // the visits; a linear skip-to-cursor scans the N-1 prefix on that
+    // terminating call (each entry with its glob attempt counted as a
+    // scan visit, and its probes absent), failing the bound below.
+    try testing.expect(ev.enumerate_for_test_visits <= (N - 1) + log_steps);
+    // Bound the terminating call alone: no scans past the cursor, only
+    // its binary-search probes.
+    ev.enumerate_for_test_visits = 0;
+    _ = api_miles.MilesEnumerateSoundInstances(null, &nx2, 0, cstr2("w299"), 0, @ptrCast(&info));
+    try testing.expect(ev.enumerate_for_test_visits <= log_steps);
 }
 
 fn milesLiveInstanceCount() usize {

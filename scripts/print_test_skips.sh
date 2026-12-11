@@ -27,11 +27,6 @@
 #     swapped in after the rename (src/utils/fs_compat.zig) - skip on
 #     Windows, where creating a symlink needs a privilege the tests do
 #     not take; run on every POSIX leg.
-#   * a swap whose bank is still rendering returns instead of waiting
-#       forever (src/engine/midi.zig) - its wall-clock bound asserts only
-#     in ReleaseFast, the shipped mode; Debug and ReleaseSafe skip, and
-#     the unfiltered run is Debug or sanitizer, so the note is
-#     unconditional (test-shipped asserts the bound).
 #   * preference defaults cover the 3.x..8.x Pref values
 #     (src/main_test.zig) - skips when mss_version >= 90, so in every
 #     default-config run (mss-version 9, packed 90); the version-aware
@@ -152,7 +147,6 @@ fi
 echo "note: 'Miles 6 sample volume is linear: 64 is -6 dB, 32 is -12 dB (6.0i, measured)' skipped: mss_version >= 65 in the default build (runs only with -Dmss-version=6.0 or 6.1)"
 printf '%s\n' "note: 'Miles 6 master volume combines with a sample's in integers (6.0i, measured)' skipped: mss_version >= 65 in the default build (runs only with -Dmss-version=6.0 or 6.1)"
 echo "note: 'Miles 6 pan: the far side is its distance from the edge over 64.5 (6.0i, measured)' skipped: mss_version >= 65 in the default build (runs only with -Dmss-version=6.0 or 6.1)"
-echo "note: 'a swap whose bank is still rendering returns instead of waiting forever' skipped: wall-clock bound asserts only in ReleaseFast (shipped mode); run make test-shipped FILTER='a swap whose bank' for the optimized figure"
 printf '%s\n' "note: 'preference defaults cover the 3.x..8.x Pref values' skipped: mss_version >= 90 in the default build (runs only with -Dmss-version below 9)"
 
 host_os=$(uname -s 2>/dev/null || echo unknown)

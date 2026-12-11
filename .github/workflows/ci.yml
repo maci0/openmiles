@@ -306,7 +306,7 @@ jobs:
         # The v4 export table is checked only by the local parity sweep
         # (`make parity`, needs the uncommitted references/ DLLs).
         # At v4 the Miles 6 and pre-9 preference tests run, so their default
-        # notes are filtered out; the wall-clock and host-probe notes stay,
+        # notes are filtered out; the host-probe notes stay,
         # and the channel_mask test (v8+ field only) skips here instead.
         # Print exactly those, failing if the probe does.
         shell: bash

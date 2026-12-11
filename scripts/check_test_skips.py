@@ -134,20 +134,10 @@ def reloc_arch_problems(notes: str) -> list[str]:
     return problems
 
 
-# The ReleaseFast-only wall-clock test: its note is unconditional in the
-# script (unfiltered runs are Debug), so a shipped-mode run must filter it
-# out instead of stating a skip that did not happen. Held by substring so a
-# workflow dropping the shipped-mode grep -v fails here, not on the shipped
-# release. release.yml runs zig directly, so its run block must filter (the
-# grep line, or capture-then-grep in the same block); ci.yml delegates to
-# `make test-shipped`, whose recipe filters. A one-line
-# `print_test_skips.sh | grep -v ... || true` also fails: `|| true` masks a
-# failing probe, so a green shipped run would state no skips at all.
-SHIPPED_ONLY_TEST = "a swap whose bank"
-SHIPPED_ONLY_FULL = "a swap whose bank is still rendering returns instead of waiting forever"
-# Shorter filters ("swap whose bank", "waiting forever") still name only
-# this test; the single-test refusal must match them too.
-SHIPPED_ONLY_SUBSTRINGS = ("swap whose bank", "waiting forever")
+# No test skips by optimize mode, so no shipped-mode note filtering is
+# held here. A one-line `print_test_skips.sh | grep -v ... || true` in a
+# shipped step still fails below on the mask alone: `|| true` hides a
+# failing probe, so a green run would state no skips at all.
 SHIPPED_WORKFLOWS = (ROOT / ".github/workflows/release.yml",)
 # The v4 steps: the default notes name the Miles 6 and pre-9 preference
 # tests as skipped, but at v4 both run; the channel_mask test (v8+ field)
@@ -167,33 +157,19 @@ V4_SOURCES = (V4_WORKFLOW, MAKEFILE)
 
 
 def shipped_filter_problems() -> list[str]:
-    """MODE problems when the Debug refusal only covers the long needle."""
+    """MODE problems when a mode-keyed filter refusal returns."""
     problems: list[str] = []
     try:
         build = (ROOT / "build.zig").read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         return [f"MODE     cannot read build.zig: {exc}"]
-    # The refusal keys on the match count, so any filter naming only this
-    # test is refused, however short.
-    if "testNameMatch" not in build or "match.count == 1" not in build:
+    # testNameMatch now answers only the no-match question. A refusal
+    # keyed on its count for one test would reintroduce a mode-only skip
+    # whose verdict a filter could read as a pass with nothing run.
+    if "testNameMatch" not in build:
         problems.append(
-            "MODE     build.zig refuses the ReleaseFast-only test by needle "
-            "substring, so a shorter filter naming only it ('swap whose "
-            "bank', 'waiting forever') passes in Debug with only a skip; "
-            "key the refusal on the filter's match count instead"
-        )
-    # The Makefile early refusal only improves the message for the full
-    # needle; build.zig handles every other spelling.
-    try:
-        makefile = (ROOT / "Makefile").read_text(encoding="utf-8", errors="replace")
-    except OSError as exc:
-        problems.append(f"MODE     cannot read Makefile: {exc}")
-        return problems
-    if f'*"{SHIPPED_ONLY_TEST}"*' not in makefile:
-        problems.append(
-            f"MODE     Makefile lost its '{SHIPPED_ONLY_TEST}...' early "
-            "refusal; build.zig still refuses, but `make test` would name "
-            "a raw zig line instead of the shipped route"
+            "MODE     build.zig lost testNameMatch; a filter naming no "
+            "test would pass with nothing run instead of being refused"
         )
     return problems
 
@@ -210,13 +186,8 @@ def shipped_mode_problems() -> list[str]:
         if "zig build test -Doptimize=ReleaseFast" not in text:
             continue
         lines = text.splitlines()
-        # Capture-then-filter (notes=$(...); grep -v ... $notes) and the
-        # one-liner both name the filter; the one-liner is refused below
-        # when its `|| true` masks a failing probe.
-        filtered = (
-            any("grep -v" in ln and SHIPPED_ONLY_TEST in ln for ln in lines)
-            and "print_test_skips" in text
-        )
+        # Capture first, then grep: a one-liner piping the probe through
+        # `|| true` masks a failing probe, so a green run states no skips.
         masked = any("print_test_skips" in ln and "|" in ln and "|| true" in ln for ln in lines)
         if masked:
             problems.append(
@@ -224,12 +195,6 @@ def shipped_mode_problems() -> list[str]:
                 "print_test_skips.sh through grep with '|| true'; a failing "
                 "probe would be masked and the green run would state no skips. "
                 "Capture the notes first, then grep them"
-            )
-        elif not filtered:
-            problems.append(
-                f"MODE     shipped-mode tests in {path.relative_to(ROOT)} never "
-                f"filter '{SHIPPED_ONLY_TEST}...' from the skip notes; a "
-                "ReleaseFast run would state a skip that did not happen"
             )
     return problems
 

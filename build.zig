@@ -578,27 +578,10 @@ pub fn build(b: *std.Build) void {
             std.debug.print("       run without -Dtest-filter to run the whole suite\n", .{});
             std.process.exit(2);
         }
-        // One scan answers both filter questions: no match at all, and
-        // whether the filter names only the shipped-mode wall-clock test.
-        const swap_test = "a swap whose bank is still rendering returns instead of waiting forever";
-        const match = testNameMatch(b, f, swap_test);
+        const match = testNameMatch(b, f, null);
         if (match.count == 0) {
             std.debug.print("error: no test name in src/ contains '{s}'\n", .{f});
             std.debug.print("       run without -Dtest-filter to run the whole suite\n", .{});
-            std.process.exit(2);
-        }
-        // "a swap whose bank ..." asserts a wall-clock bound that holds only
-        // in ReleaseFast (src/engine/midi.zig) and skips in every other mode.
-        // Requested via the single-test loop it must not pass with nothing
-        // run: refuse here, on the raw zig path every caller shares, and name
-        // the shipped route. An unfiltered run omits it and prints the skip
-        // note (scripts/print_test_skips.sh). Refuse only when the filter's
-        // sole match is that test: a substring ("swap whose bank", "waiting
-        // forever") or a superstring (the whole name plus more, unless it
-        // also contains another declared name) names it alone, while a broad
-        // filter ("bank") also runs real tests and keeps its skip note.
-        if (match.want_matched and match.count == 1 and build_optimize != .fast) {
-            std.debug.print("error: 'a swap whose bank...' asserts its wall-clock bound only in the shipped ReleaseFast mode and skips in {s}; run: zig build test -Doptimize=ReleaseFast -Dtest-filter=\"{s}\"\n", .{ @tagName(build_optimize), f });
             std.process.exit(2);
         }
     }

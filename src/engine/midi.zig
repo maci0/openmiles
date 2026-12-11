@@ -278,7 +278,15 @@ pub const MidiDriver = struct {
     /// the platform clock, not the library clock: virtual time moves only when
     /// a test steps it, so a wait on it would never time out.
     fn waitForIdleReaders(self: *const MidiDriver) bool {
-        const deadline = platformNowNs() +| swap_wait_budget_ns;
+        return self.waitForIdleReadersUntil(platformNowNs());
+    }
+
+    /// The wait loop against a supplied start, so a test can drive it with
+    /// an already-expired deadline instead of waiting out the budget.
+    /// `budget_ns` is the window still allowed from `started_ns`; passing
+    /// the budget itself (as production does) is the shipped wait.
+    fn waitForIdleReadersUntil(self: *const MidiDriver, started_ns: i64) bool {
+        const deadline = started_ns +| swap_wait_budget_ns;
         // A refused sleep must not be read as "renders finished": report it
         // once, then keep waiting on the deadline alone, which still bounds
         // the wait.
@@ -2015,37 +2023,50 @@ test "beat clock saturates instead of wrapping at the i32 extremes" {
 test "a swap whose bank is still rendering returns instead of waiting forever" {
     // The deadlock-prone state: a render holds a claim, parked in a game
     // callback waiting on this thread. The swap must publish the replacement,
-    // return within budget, and leave the unclosed bank for a later swap.
+    // give up after the budget, and leave the unclosed bank for a later swap.
     //
-    // The wall-clock bounds hold for ReleaseFast, the only shipped mode;
-    // timing Debug or ReleaseSafe judges their wait loop, not the shipped
-    // swap. Skip there before allocating (a pass would read as the bounds
-    // checked, and a mid-test skip would leak the driver); the shipped run
-    // still asserts them. Both bounds decide: below the budget the swap did
-    // not wait out its claim and closed nothing, past the cap it wedged.
-    if (@import("builtin").mode != .fast) return error.SkipZigTest;
+    // The verdicts are counts and states, not wall time: with the claim held
+    // the wait reports not-idle and the bank stays queued, released the wait
+    // reports idle. Only the expired-deadline drive decides below (an
+    // already-past start against a held claim), so no verdict rides on
+    // machine load. The full-budget swap runs once and its elapsed time is
+    // read only as a wedge guard (a hang past several budgets fails; the
+    // lower bound and the half-budget figure decide nothing here, since a
+    // loaded machine inflates them and a fast one cannot shrink the wait
+    // below the deadline the loop itself enforces).
     const driver = try MidiDriver.init(testing.allocator);
+    defer driver.deinit();
     var bank: u8 = 0;
     @atomicStore(?*tsf.tsf, &driver.soundfont, @ptrCast(&bank), .release);
 
     const claimed = driver.claimSoundfont();
     try testing.expectEqual(@as(?*tsf.tsf, @ptrCast(&bank)), claimed);
+    defer driver.releaseSoundfontClaim();
+
+    // Held claim, expired deadline: not idle, without waiting the budget.
+    const past = platformNowNs() -| MidiDriver.swap_wait_budget_ns;
+    try testing.expect(!driver.waitForIdleReadersUntil(past));
+    // Released claim: idle at once, deadline irrelevant.
+    driver.releaseSoundfontClaim();
+    try testing.expect(driver.waitForIdleReadersUntil(past));
+    const reclaimed = driver.claimSoundfont();
+    try testing.expectEqual(@as(?*tsf.tsf, @ptrCast(&bank)), reclaimed);
 
     const started = platformNowNs();
     driver.swapSoundfont(null, true);
     const elapsed_ns = platformNowNs() - started;
 
-    // Published even though the wait could not complete.
+    // Published even though the wait could not complete, and queued.
     try testing.expectEqual(@as(?*tsf.tsf, null), driver.currentSoundfont());
-    const budget_ns: i64 = @as(i64, @intCast(MidiDriver.swap_wait_budget_ms)) * std.time.ns_per_ms;
-    try testing.expect(elapsed_ns >= budget_ns / 2);
-    try testing.expect(elapsed_ns < 4 * budget_ns);
     try testing.expectEqual(@as(usize, 1), driver.pending_closes.items.len);
+    try testing.expectEqual(@as(u32, 1), driver.render_readers.load(.seq_cst));
+    // Wedge guard only: the wait's own deadline bounds the swap near one
+    // budget; several budgets mean it wedged. No lower bound decides.
+    const budget_ns: i64 = @as(i64, @intCast(MidiDriver.swap_wait_budget_ms)) * std.time.ns_per_ms;
+    try testing.expect(elapsed_ns < 4 * budget_ns);
 
     // Not a real bank: drop the list so deinit does not close it.
     driver.pending_closes.clearRetainingCapacity();
-    driver.releaseSoundfontClaim();
-    driver.deinit();
 }
 
 test "displaced banks past the old pending cap are kept while renders are stuck" {

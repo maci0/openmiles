@@ -358,15 +358,13 @@ jobs:
 
       - name: Run Tests (shipped mode)
         # No merge gate before publish, so the suite runs in the shipped
-        # mode too: Debug keeps safety checks the shipped DLL lacks. Skip
-        # notes as above, minus the ReleaseFast-only wall-clock test, which
-        # runs here (as `make test-shipped` filters it).
+        # mode too: Debug keeps safety checks the shipped DLL lacks.
         run: |
           set -euo pipefail
           # Capture first: `|| true` on a bare pipeline would mask a failing
-          # probe. Only grep's exit (all lines filtered) is tolerated.
+          # probe.
           notes=$(sh scripts/print_test_skips.sh)
-          printf '%s\n' "$notes" | grep -v "a swap whose bank" || true
+          printf '%s\n' "$notes"
           zig build test -Doptimize=ReleaseFast --summary all
 
       - name: Cross-compile Windows DLL

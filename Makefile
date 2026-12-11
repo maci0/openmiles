@@ -98,19 +98,9 @@ build: check-toolchain
 # that runs zero tests; grepping the summary's wording fired on every cached
 # run and would retire silently if a Zig upgrade renamed the line.
 #
-# One test (src/engine/midi.zig, "a swap whose bank ...") asserts a
-# wall-clock bound that holds only in shipped ReleaseFast mode and skips in
-# every other mode. Named through the single-test loop it must not pass with
-# nothing run, so build.zig refuses a filter whose only match is that test
-# (any substring naming it alone) and names the shipped route; the Debug
-# (`test`) and sanitizer recipes refuse the full needle themselves so
-# `make test` names `make test-shipped` instead of a raw zig line. The
-# unfiltered run leaves it out and its skip note says so (test-shipped drops
-# that note, since the test runs there).
-#
 # The summary counts skips without naming them. scripts/print_test_skips.sh
 # lists src/ SkipZigTest sites and reports active skips: the soundfont fixture,
-# three Miles 6.0/6.1 measurements on default v9, the swap wall-clock bound,
+# three Miles 6.0/6.1 measurements on default v9,
 # the preference-defaults test, the Windows-only stream test, and on Windows
 # the symlink tests; dynlib engine tests skip only off their own host OS/CPU.
 # Filtered runs print matching skip notes
@@ -118,7 +108,6 @@ build: check-toolchain
 # run when a cached summary omits counts.
 test: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
-	  case "$$FILTER" in *"a swap whose bank"*) echo "error: 'a swap whose bank...' asserts its wall-clock bound only in the shipped ReleaseFast mode and skips in Debug; run: make test-shipped FILTER='a swap whose bank'" >&2; exit 1 ;; esac; \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
 	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \
@@ -139,14 +128,14 @@ test: check-toolchain check-interpreter
 test-shipped: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
-	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" | grep -v "a swap whose bank" || true; \
+	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
 	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \
 	  out=$$(zig build test -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
 	  printf '%s\n' "$$out"; \
 	  exit $$rc; \
 	else \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
-	  printf '%s\n' "$$notes" | grep -v "a swap whose bank" || true; \
+	  printf '%s\n' "$$notes"; \
 	  zig build test -Doptimize=ReleaseFast --summary all; \
 	fi
 
@@ -160,7 +149,7 @@ test-shipped: check-toolchain check-interpreter
 test-baseline: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
-	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" | grep -v "a swap whose bank" || true; \
+	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
 	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \
 	  out=$$(zig build test-baseline -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
 	  printf '%s\n' "$$out"; \
@@ -176,7 +165,6 @@ test-baseline: check-toolchain check-interpreter
 # vendored headers translate-C pulls in, where src/'s interpreter code lives.
 sanitize: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
-	  case "$$FILTER" in *"a swap whose bank"*) echo "error: 'a swap whose bank...' asserts its wall-clock bound only in the shipped ReleaseFast mode and skips under -Dsanitize (Debug); run: make test-shipped FILTER='a swap whose bank'" >&2; exit 1 ;; esac; \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
 	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \

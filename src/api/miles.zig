@@ -356,6 +356,7 @@ pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque,
         var lo: usize = 0;
         var hi: usize = ev.g_instances.items.len;
         while (lo < hi) {
+            ev.enumerate_for_test_visits += 1;
             const mid = lo + (hi - lo) / 2;
             if (ev.g_instances.items[mid].instance_id <= after_id) {
                 lo = mid + 1;
