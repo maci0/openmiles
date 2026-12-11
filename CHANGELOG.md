@@ -41,7 +41,6 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
-
 ## [0.11.22] - 2026-12-11
 
 ### Changed
@@ -129,8 +128,9 @@ OpenMiles records notable changes using
   `.` component (`./out.wav`), each resolving against process state
   rather than the name a reviewer reads (`src/root.zig`).
 - The enumeration perf gate now charges the trailing-star skip in
-  `globMatch`, not only main-loop steps, so a tail-walking pattern
-  cannot pass uncharged (`src/engine/miles_events.zig`).
+  `globMatch`, not only main-loop steps, and the per-term label sweep,
+  so a tail-walking pattern or a shape that rescans per term cannot
+  pass uncharged (`src/engine/miles_events.zig`).
 
 ### Changed
 
@@ -141,6 +141,10 @@ OpenMiles records notable changes using
   setter reuses its computed gain/pan terms instead of a second pow set
   (`src/engine/digital.zig`, `src/api/v7.zig`, `src/api/v8.zig`).
   No exported behaviour change.
+- The threat model now names the live driver, device, and stream
+  registry caps, the repeat-close handle registry, miniaudio's AVX2
+  exclusion, and the test-only/build-only vendored units
+  (`docs/THREAT_MODEL.md`).
 
 ## [0.11.18] - 2026-12-11
 
