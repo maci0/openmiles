@@ -10163,6 +10163,47 @@ test "label limits evict the oldest instances by id after the list is shuffled" 
     try testing.expectEqualStrings("m6", std.mem.span(info.UsedSound.?));
 }
 
+test "label limits with two labels on one sound evict under both caps in one pass" {
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, cstr2("music 2:sfx 1")));
+
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("m1"), 0, 0, cstr2("music"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("m2"), 0, 0, cstr2("music"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("s1"), 0, 0, cstr2("sfx"), null, 0, 0);
+    // One sound under both labels: evicts the oldest music (cap 2) and the
+    // only sfx (cap 1) before it is added.
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("both"), 0, 0, cstr2("music,sfx"), null, 0, 0);
+
+    var info: api_miles.MILESEVENTSOUNDINFO = undefined;
+    var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
+    var seen_m1 = false;
+    var seen_m2 = false;
+    var seen_both_music = false;
+    var music_count: i32 = 0;
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)) == 1) {
+        const used = std.mem.span(info.UsedSound.?);
+        if (std.mem.eql(u8, used, "m1")) seen_m1 = true;
+        if (std.mem.eql(u8, used, "m2")) seen_m2 = true;
+        if (std.mem.eql(u8, used, "both")) seen_both_music = true;
+        music_count += 1;
+    }
+    try testing.expectEqual(@as(i32, 2), music_count);
+    try testing.expect(!seen_m1);
+    try testing.expect(seen_m2);
+    try testing.expect(seen_both_music);
+
+    nx = @ptrFromInt(std.math.maxInt(usize));
+    var sfx_count: i32 = 0;
+    var sfx_is_both = false;
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("sfx"), 0, @ptrCast(&info)) == 1) {
+        if (std.mem.eql(u8, std.mem.span(info.UsedSound.?), "both")) sfx_is_both = true;
+        sfx_count += 1;
+    }
+    try testing.expectEqual(@as(i32, 1), sfx_count);
+    try testing.expect(sfx_is_both);
+}
+
 test "zero-duration instances complete on processing instead of accumulating" {
     api_miles.MilesShutdownEventSystem();
     defer api_miles.MilesShutdownEventSystem();

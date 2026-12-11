@@ -461,12 +461,98 @@ fn evictOldestWithLabel(label: []const u8, lim: u32) void {
     compactEvictMarked();
 }
 // Make room under each limited label of a new sound before it is added.
+// One walk over g_instances for every limited label: each instance's labels
+// are tokenized once and matched against every cap, the per-label victim
+// rings (same rule as evictOldestWithLabel: oldest by list order, which is
+// id order) mark victims, and a single compaction destroys them. The old
+// per-label loop re-walked the list and re-tokenized every instance's labels
+// once per label, O(L*N*T) for L labels, N instances, T tokens. A cap of 0
+// or 1 marks every match, so it needs no ring entry.
 fn enforceLimits(labels_in: []const u8) void {
+    // Collect this sound's limited labels. Dedup case-insensitively: a
+    // repeated label would otherwise double-count the same cap.
+    var caps: [16]struct { label: []const u8, lim: u32 } = undefined;
+    var ncaps: usize = 0;
+    var overflow = false;
     var lit = std.mem.tokenizeAny(u8, labels_in, ", ");
     while (lit.next()) |lbl| {
         const lim = limitFor(lbl) orelse continue;
-        evictOldestWithLabel(lbl, lim);
+        for (caps[0..ncaps]) |c| {
+            if (std.ascii.eqlIgnoreCase(c.label, lbl)) break;
+        } else {
+            if (ncaps < caps.len) {
+                caps[ncaps] = .{ .label = lbl, .lim = lim };
+                ncaps += 1;
+            } else {
+                overflow = true;
+            }
+        }
     }
+    if (overflow) {
+        // Past the stack budget: keep the original per-label path. A sound
+        // naming 16+ limited labels is far outside real banks.
+        var lit2 = std.mem.tokenizeAny(u8, labels_in, ", ");
+        while (lit2.next()) |lbl| {
+            const lim = limitFor(lbl) orelse continue;
+            evictOldestWithLabel(lbl, lim);
+        }
+        return;
+    }
+    if (ncaps == 0) return;
+    if (ncaps == 1) {
+        evictOldestWithLabel(caps[0].label, caps[0].lim);
+        return;
+    }
+    // Per-cap ring of the last lim-1 matches (lim > 1 only), stack bound.
+    const ring_max = 64;
+    var rings: [16][64]*SoundInstance = undefined;
+    var ring_len: [16]usize = @splat(0);
+    var ring_head: [16]usize = @splat(0);
+    var matched: [16]usize = @splat(0);
+    var any = false;
+    for (g_instances.items) |inst| {
+        var ilit = std.mem.tokenizeAny(u8, inst.labels, ", ");
+        while (ilit.next()) |ilbl| {
+            for (caps[0..ncaps], 0..) |c, ci| {
+                if (!std.ascii.eqlIgnoreCase(ilbl, c.label)) continue;
+                matched[ci] += 1;
+                if (c.lim <= 1) {
+                    inst.evict_mark = true;
+                    any = true;
+                    continue;
+                }
+                const ring_cap = @min(@as(usize, c.lim) - 1, ring_max);
+                if (c.lim - 1 > ring_max) continue; // large cap: counted below
+                if (ring_len[ci] < ring_cap) {
+                    rings[ci][ring_head[ci] + ring_len[ci]] = inst;
+                    ring_len[ci] += 1;
+                } else {
+                    rings[ci][ring_head[ci]].evict_mark = true;
+                    any = true;
+                    rings[ci][ring_head[ci]] = inst;
+                    ring_head[ci] += 1;
+                    if (ring_head[ci] == ring_cap) ring_head[ci] = 0;
+                }
+                break;
+            }
+        }
+    }
+    // Large caps (> 64 victims kept) cannot use the stack ring: fall back to
+    // count-then-mark for those labels only, still before compaction.
+    for (caps[0..ncaps], 0..) |c, ci| {
+        if (c.lim <= 65) continue;
+        if (matched[ci] < c.lim) continue;
+        var victims_left = matched[ci] - c.lim + 1;
+        for (g_instances.items) |inst| {
+            if (victims_left == 0) break;
+            if (inst.evict_mark) continue;
+            if (!instanceHasLabel(inst, c.label)) continue;
+            inst.evict_mark = true;
+            any = true;
+            victims_left -= 1;
+        }
+    }
+    if (any) compactEvictMarked();
 }
 // Apply a cache/purge step's namelist (built by the decoder) to the cache set.
 fn applyCacheStep(load: anytype, add: bool) void {

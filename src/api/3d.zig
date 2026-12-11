@@ -464,7 +464,7 @@ pub fn AIL_3D_sample_attribute(s: ?*anyopaque, name: [*:0]const u8, val: *anyopa
 pub fn AIL_auto_update_3D_position(s: ?*anyopaque, onoff: i32) callconv(.winapi) void {
     const p = s orelse return;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    sample.auto_update = (onoff != 0);
+    sample.setAutoUpdate(onoff != 0);
 }
 pub fn AIL_update_3D_position(s: ?*anyopaque, dt: f32) callconv(.winapi) void {
     const p = s orelse return;
@@ -558,7 +558,7 @@ pub fn AIL_3D_update_position(obj: ?*anyopaque, dt_milliseconds: f32) callconv(.
 pub fn AIL_3D_auto_update_position(obj: ?*anyopaque, enable: i32) callconv(.winapi) void {
     const p = obj orelse return;
     const s: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    s.auto_update = (enable != 0);
+    s.setAutoUpdate(enable != 0);
 }
 pub fn AIL_close_3D_provider(handle: *anyopaque) callconv(.winapi) void {
     _ = handle; // Driver lifetime managed by AIL_close_digital_driver

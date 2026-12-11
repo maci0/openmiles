@@ -798,6 +798,10 @@ pub const DigitalDriver = struct {
     // Whether last_serve_ns holds a reading; 0 is a valid reading (virtual
     // clock at 0), so a flag rather than a sentinel.
     serve_started: bool = false,
+    // Handles with auto_update set, so serve() skips its per-frame walk when
+    // none exists (the common 2D-only case). api/3d.zig maintains it via
+    // setAutoUpdate; direct field writes (tests) bypass it.
+    auto_update_count: u32 = 0,
     // Origin of the virtual engine clock (see engineTimeFrames), captured on
     // first use.
     virtual_base_ns: CapturedOnceI64 = .{},
@@ -1097,8 +1101,13 @@ pub const DigitalDriver = struct {
         }
         const dt: f32 = @floatCast(@as(f64, @floatFromInt(@max(0, now - self.last_serve_ns))) / std.time.ns_per_ms);
         self.last_serve_ns = now;
+        // No auto source (or zero elapsed time), nothing to advance: with
+        // dt == 0 every step adds velocity * 0. The counter is maintained by
+        // Sample3D.setAutoUpdate and its deinit; the one direct field write
+        // (a unit test) only exercises the baseline return above.
         // dt is finite and non-negative, so the auto step skips the finite
         // check (the public updatePosition still guards its callers).
+        if (dt == 0 or self.auto_update_count == 0) return;
         for (self.samples_3d.items) |s| s.updatePositionAuto(dt);
     }
 
@@ -1108,7 +1117,18 @@ pub const DigitalDriver = struct {
     /// matters for per-frame polls of drivers with hundreds of handles.
     fn countPlaying(list: anytype, cap: u32, count: *u32) void {
         for (list) |s| {
-            if (s.status() == .playing) {
+            // Cheap state first: most handles are done, stopped, or paused;
+            // status() would still call ma_sound_is_playing (engine-time
+            // recompute) for every live one. Only a handle that can be
+            // playing pays that probe. Paused counts differently per list
+            // (2D: playing; 3D: stopped), so branch on the type.
+            const playing = blk: {
+                if (s.is_done.load(.acquire)) break :blk false;
+                if (s.is_paused) break :blk @TypeOf(s.*) == Sample;
+                if (!s.is_initialized) break :blk false;
+                break :blk s.status() == .playing;
+            };
+            if (playing) {
                 count.* += 1;
                 if (count.* >= cap) return;
             }
@@ -2599,7 +2619,22 @@ pub const Sample3D = struct {
         return self;
     }
 
+    /// Set the serve() auto-tick flag, keeping the driver's count in step so
+    /// serve() can skip its walk when no source is auto-updating.
+    pub fn setAutoUpdate(self: *Sample3D, on: bool) void {
+        if (self.auto_update == on) return;
+        self.auto_update = on;
+        if (on) {
+            self.driver.auto_update_count += 1;
+        } else if (self.driver.auto_update_count > 0) {
+            self.driver.auto_update_count -= 1;
+        }
+    }
+
     pub fn deinit(self: *Sample3D) void {
+        if (self.auto_update and self.driver.auto_update_count > 0) {
+            self.driver.auto_update_count -= 1;
+        }
         if (!self.driver_is_dead) {
             const index = self.list_index;
             root.removeAt(&self.driver.samples_3d, index, struct {
@@ -3084,7 +3119,7 @@ test "the first AIL_serve advances 3D sources by one frame, not by process uptim
     const s3d = try Sample3D.init(drv);
     defer s3d.deinit();
     s3d.setVelocity(1.0, 0, 0);
-    s3d.auto_update = true;
+    s3d.setAutoUpdate(true);
 
     drv.serve();
     // An epoch baseline put the source thousands of seconds away. Exactly 0:
