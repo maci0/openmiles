@@ -50,6 +50,10 @@ pub const Timer = struct {
         };
         root.global_timers_mutex.lockUncancelable(io);
         defer root.global_timers_mutex.unlock(io);
+        if (root.global_timers.items.len >= root.max_registered_timers) {
+            root.log("Timer.init: {d} timers are already registered (the ceiling); no timer was created\n", .{root.global_timers.items.len});
+            return error.TooManyTimers;
+        }
         try root.global_timers.append(root.global_allocator, self);
         return self;
     }

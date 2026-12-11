@@ -105,6 +105,9 @@ pub const FalloffKind = digital_mod.FalloffKind;
 pub const max_falloff_points = digital_mod.max_falloff_points;
 pub const max_system_state_level = digital_mod.max_system_state_level;
 pub const max_mixer_buses = digital_mod.max_mixer_buses;
+pub const max_digital_samples = digital_mod.max_digital_samples;
+pub const max_3d_samples = digital_mod.max_3d_samples;
+pub const max_open_filters = @import("engine/filter.zig").max_open_filters;
 const audio_encoding = @import("engine/audio_encoding.zig");
 pub const buildWavFromPcm = audio_encoding.buildWavFromPcm;
 pub const buildAdpcmWav = audio_encoding.buildAdpcmWav;
@@ -1201,6 +1204,17 @@ pub fn unpublishProvider(p: *Provider) void {
 pub var global_timers: std.ArrayList(*Timer) = .empty;
 pub var global_timers_mutex: std.Io.Mutex = .init;
 
+/// Most registered timers. Each registration appends a live timer (and,
+/// once started, a thread) freed only by release, so a
+/// register-without-release loop must stop at this ceiling.
+pub const max_registered_timers: usize = 256;
+
+/// Most tracked (unreleased) sequences. Orphans of a closed driver stay
+/// tracked until the game releases them, so a close/reopen loop that never
+/// releases must still stop here; a live game's handful of sequences sits
+/// far under it.
+pub const max_tracked_sequences: usize = 256;
+
 // start()/stop() join a timer thread, which may be in a game callback
 // calling AIL_register_timer (takes global_timers_mutex): holding the lock
 // across the join deadlocks. So each of these snapshots the registry under
@@ -1482,6 +1496,10 @@ var global_sequences_mutex: std.Io.Mutex = .init;
 pub fn registerSequence(seq: *Sequence) bool {
     global_sequences_mutex.lockUncancelable(io);
     defer global_sequences_mutex.unlock(io);
+    if (global_sequences.items.len >= max_tracked_sequences) {
+        log("registerSequence: {d} sequences are already tracked (the ceiling); this handle cannot be tracked\n", .{global_sequences.items.len});
+        return false;
+    }
     global_sequences.append(global_allocator, seq) catch |err| {
         log("registerSequence: sequence table allocation failed ({any}); this handle cannot be tracked\n", .{err});
         return false;

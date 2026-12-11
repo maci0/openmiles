@@ -8,6 +8,10 @@ const log = root.log;
 /// Fallback ceiling for the low-pass cutoff when the engine rate is unusable.
 const DEFAULT_CUTOFF_HZ: f64 = 22050.0;
 
+/// Most open filters per driver. Each holds a live node in the engine
+/// graph until closed, so the count is capped like the sample lists.
+pub const max_open_filters: usize = 64;
+
 /// Name the built-in low-pass filter enumerates under. Owned here so the v6
 /// enumeration (api/filter.zig) and v7 by-name lookup (api/v7.zig) read it
 /// through root, not from a sibling api module.
@@ -32,6 +36,10 @@ pub const Filter = struct {
     driver_is_dead: bool = false,
 
     pub fn init(provider: *root.Provider, driver: *root.DigitalDriver) !*Filter {
+        if (driver.filters.items.len >= max_open_filters) {
+            log("Filter.init: {d} filters are already open on this driver (the ceiling); no filter was created\n", .{driver.filters.items.len});
+            return error.TooManyFilters;
+        }
         const self = try driver.allocator.create(Filter);
         self.* = .{
             .provider = provider,

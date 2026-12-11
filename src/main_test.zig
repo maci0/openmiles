@@ -155,6 +155,84 @@ test "Sample frees unlink by index, so a hole does not strand a later handle" {
     try testing.expectEqual(@as(usize, 0), driver.samples_3d.items.len);
 }
 
+test "sample registries refuse handles past their ceilings" {
+    // Per-driver handle lists grow on every allocate; an unbounded leak of
+    // handles (or a hostile loop) must stop at the advertised ceiling, and a
+    // freed slot admits a new handle again. Mirrors the mixer-bus cap.
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+
+    var samples: std.ArrayListUnmanaged(*openmiles.Sample) = .empty;
+    defer {
+        for (samples.items) |s| s.deinit();
+        samples.deinit(allocator);
+    }
+    while (samples.items.len < openmiles.max_digital_samples) {
+        try samples.append(allocator, try openmiles.Sample.init(driver));
+    }
+    try testing.expectError(error.TooManySamples, openmiles.Sample.init(driver));
+    try testing.expectEqual(openmiles.max_digital_samples, driver.samples.items.len);
+    samples.items[0].deinit();
+    _ = samples.swapRemove(0);
+    const again = try openmiles.Sample.init(driver);
+    try samples.append(allocator, again);
+
+    var samples_3d: std.ArrayListUnmanaged(*openmiles.Sample3D) = .empty;
+    defer {
+        for (samples_3d.items) |s| s.deinit();
+        samples_3d.deinit(allocator);
+    }
+    while (samples_3d.items.len < openmiles.max_3d_samples) {
+        try samples_3d.append(allocator, try openmiles.Sample3D.init(driver));
+    }
+    try testing.expectError(error.TooManySamples, openmiles.Sample3D.init(driver));
+    try testing.expectEqual(openmiles.max_3d_samples, driver.samples_3d.items.len);
+    samples_3d.items[0].deinit();
+    _ = samples_3d.swapRemove(0);
+    const again_3d = try openmiles.Sample3D.init(driver);
+    try samples_3d.append(allocator, again_3d);
+}
+
+test "sequence registry refuses handles past its ceiling" {
+    // Orphaned sequences stay tracked until released, so a driver-close /
+    // reopen loop that never releases them must still stop at the ceiling
+    // instead of growing the table (and each sequence's data source)
+    // without bound.
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+    try testing.expectEqual(@as(usize, 0), openmiles.trackedSequenceCount());
+    var seqs: std.ArrayListUnmanaged(*openmiles.Sequence) = .empty;
+    defer {
+        for (seqs.items) |s| s.deinit();
+        seqs.deinit(allocator);
+    }
+    while (seqs.items.len < openmiles.max_tracked_sequences) {
+        try seqs.append(allocator, try openmiles.Sequence.init(driver));
+    }
+    try testing.expectError(error.TooManySequences, openmiles.Sequence.init(driver));
+    try testing.expectEqual(openmiles.max_tracked_sequences, openmiles.trackedSequenceCount());
+}
+
+test "filter registry refuses handles past its ceiling" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const provider = try openmiles.Provider.init(allocator);
+    defer provider.deinit();
+    var filters: std.ArrayListUnmanaged(*openmiles.Filter) = .empty;
+    defer {
+        for (filters.items) |f| f.deinit();
+        filters.deinit(allocator);
+    }
+    while (filters.items.len < openmiles.max_open_filters) {
+        try filters.append(allocator, try openmiles.Filter.init(provider, driver));
+    }
+    try testing.expectError(error.TooManyFilters, openmiles.Filter.init(provider, driver));
+    try testing.expectEqual(openmiles.max_open_filters, driver.filters.items.len);
+}
+
 test "MidiDriver init and deinit" {
     const allocator = testing.allocator;
     const driver = try openmiles.MidiDriver.init(allocator);
@@ -9253,6 +9331,21 @@ test "release_all_timers frees registered timers and registration still works" {
     try testing.expectEqual(@intFromPtr(h2.?), @intFromPtr(openmiles.global_timers.items[0]));
     api_timer.AIL_release_all_timers();
     try testing.expectEqual(@as(usize, 0), openmiles.global_timers.items.len);
+}
+
+test "timer registry refuses registration past its ceiling" {
+    // Each registration appends a live timer (and, once started, a thread);
+    // a register-without-release loop must stop at the ceiling, not grow
+    // the registry without bound. Mirrors the sequence cap.
+    api_timer.AIL_release_all_timers();
+    defer api_timer.AIL_release_all_timers();
+    var timers: std.ArrayListUnmanaged(*openmiles.Timer) = .empty;
+    defer timers.deinit(testing.allocator);
+    while (timers.items.len < openmiles.max_registered_timers) {
+        try timers.append(testing.allocator, try openmiles.Timer.init(testing.allocator, noopTimerCb));
+    }
+    try testing.expectError(error.TooManyTimers, openmiles.Timer.init(testing.allocator, noopTimerCb));
+    try testing.expectEqual(openmiles.max_registered_timers, openmiles.global_timers.items.len);
 }
 
 test "Miles event-system variables roundtrip on default and named systems" {

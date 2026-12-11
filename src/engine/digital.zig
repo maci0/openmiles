@@ -729,6 +729,17 @@ pub const max_system_state_level: usize = 255;
 /// allocating in a loop.
 pub const max_mixer_buses: usize = 64;
 
+/// Most unreleased 2D sample handles per driver. A handle left allocated
+/// (game leak or hostile loop) stays in the driver's list with its decode
+/// buffer, so the count is capped like the bus list.
+pub const max_digital_samples: usize = 1024;
+
+/// Most unreleased 3D sample handles per driver. A game sizes its 3D voice
+/// pool from "Maximum supported samples" (the live DIG_MIXER_CHANNELS
+/// preference, 64 by default), so this ceiling sits far past any pool; a
+/// caller allocating in a loop still stops here.
+pub const max_3d_samples: usize = 4096;
+
 /// A 64-bit value captured exactly once, without 64-bit atomics:
 /// `@atomicLoad` on `std.atomic.Value(i64)` does not compile for x86-windows,
 /// the DLL's target. Two 32-bit halves sit behind a state word.
@@ -1555,6 +1566,10 @@ pub const Sample = struct {
     }
 
     pub fn init(driver: *DigitalDriver) !*Sample {
+        if (driver.samples.items.len >= max_digital_samples) {
+            log("Sample.init: {d} samples are already allocated on this driver (the ceiling); no handle was created\n", .{driver.samples.items.len});
+            return error.TooManySamples;
+        }
         const self = try driver.allocator.create(Sample);
         errdefer driver.allocator.destroy(self);
         self.* = .{
@@ -2716,6 +2731,10 @@ pub const Sample3D = struct {
     }
 
     pub fn init(driver: *DigitalDriver) !*Sample3D {
+        if (driver.samples_3d.items.len >= max_3d_samples) {
+            log("Sample3D.init: {d} 3D samples are already allocated on this driver (the ceiling); no handle was created\n", .{driver.samples_3d.items.len});
+            return error.TooManySamples;
+        }
         const self = try driver.allocator.create(Sample3D);
         errdefer driver.allocator.destroy(self);
         self.* = .{ .driver = driver, .sound = undefined };

@@ -1094,6 +1094,12 @@ pub const Sequence = struct {
     };
 
     pub fn init(driver: *MidiDriver) !*Sequence {
+        // Ceiling before the data source init: registerSequence refuses past
+        // it, and checking here avoids building a source only to tear it down.
+        if (root.trackedSequenceCount() >= root.max_tracked_sequences) {
+            log("Sequence.init: {d} sequences are already tracked (the ceiling); no handle was created\n", .{root.trackedSequenceCount()});
+            return error.TooManySequences;
+        }
         const self = try driver.allocator.create(Sequence);
         self.* = .{
             .driver = driver,
