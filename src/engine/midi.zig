@@ -26,6 +26,13 @@ fn platformNowNs() i64 {
     return @intCast(std.Io.Timestamp.now(io, .awake).nanoseconds);
 }
 
+/// Most displaced banks queued for a later close. One entry per swap that
+/// found a render still claimed, so a swap loop against a render that never
+/// drains (parked in a callback) must stop here; past it the displaced bank
+/// is closed by the swapping call instead of queued. A live swap queue holds
+/// the banks of at most a few in-flight swaps.
+pub const max_pending_bank_closes: usize = 16;
+
 pub const MidiDriver = struct {
     allocator: std.mem.Allocator,
     // The audio thread renders from this pointer while the game thread can
@@ -186,7 +193,13 @@ pub const MidiDriver = struct {
         if (candidate) |sf| {
             self.soundfont_mutex.lockUncancelable(io);
             defer self.soundfont_mutex.unlock(io);
-            self.pending_closes.append(self.allocator, sf) catch |err| {
+            if (self.pending_closes.items.len >= max_pending_bank_closes) {
+                // Past the ceiling the bank is not queued: it stays with
+                // this call and is closed by the drain below (or inline
+                // when the queue is empty), never stranded unclosed.
+                log("MidiDriver: {d} displaced banks are already pending (the ceiling); this bank is closed by the swapping call instead\n", .{self.pending_closes.items.len});
+                stranded = sf;
+            } else self.pending_closes.append(self.allocator, sf) catch |err| {
                 log("MidiDriver: cannot queue a displaced bank for a later close ({any}); it is closed by this call once readers go idle\n", .{err});
                 stranded = sf;
             };
@@ -201,8 +214,9 @@ pub const MidiDriver = struct {
         self.pending_closes = .empty;
         self.soundfont_mutex.unlock(io);
         if (to_close.items.len == 0) {
-            // A stranded bank's append failed, so the queue is empty and no
-            // drain runs; close it here, outside the lock.
+            // A bank refused a queue slot (append failure or the ceiling)
+            // stays with this call; with the queue empty no drain runs, so
+            // close it here, outside the lock.
             if (stranded) |sf| tsf.tsf_close(sf);
             return;
         }
@@ -220,7 +234,13 @@ pub const MidiDriver = struct {
             const stranded_count: usize = @intFromBool(stranded != null);
             const needed = self.pending_closes.items.len +| to_close.items.len +| stranded_count;
             var close_all = false;
-            self.pending_closes.ensureTotalCapacity(self.allocator, needed) catch |err| {
+            if (needed > max_pending_bank_closes) {
+                // Requeueing every bank would pass the ceiling (a bank the
+                // queue refused, plus the drained list): close them now
+                // rather than grow past it or strand one unclosed.
+                log("MidiDriver: requeueing {d} displaced bank(s) would pass the {d}-bank pending ceiling; they are closed now rather than stranded\n", .{ to_close.items.len + stranded_count, max_pending_bank_closes });
+                close_all = true;
+            } else self.pending_closes.ensureTotalCapacity(self.allocator, needed) catch |err| {
                 log("MidiDriver: cannot reserve room to requeue {d} displaced bank(s) for a later close ({any}); they are closed now rather than stranded\n", .{ to_close.items.len + stranded_count, err });
                 close_all = true;
             };
@@ -1977,5 +1997,25 @@ test "displaced banks past the old pending cap are kept while renders are stuck"
     try testing.expectEqual(@as(usize, 6), driver.pending_closes.items.len);
     // The stack bytes are not real banks: drop the queue so teardown does not
     // close them.
+    driver.pending_closes.clearRetainingCapacity();
+}
+
+test "pending bank closes reach the ceiling while renders are stuck" {
+    // Each swap against a claimed render queues one displaced bank, so a
+    // swap loop with a parked render queues one bank per swap. The queue
+    // stops at its ceiling; a bank past it is closed by the swapping call
+    // instead of queued (that close runs on a real bank only, so here the
+    // queue is filled to the ceiling and held there). The fake banks are
+    // stack bytes: the queue is dropped, never closed, at the end.
+    const driver = try MidiDriver.init(testing.allocator);
+    defer driver.deinit();
+    var banks: [max_pending_bank_closes + 1]u8 align(8) = @splat(0);
+    _ = driver.render_readers.fetchAdd(1, .seq_cst);
+    defer _ = driver.render_readers.fetchSub(1, .seq_cst);
+    for (banks[0 .. max_pending_bank_closes - 1]) |*b| {
+        try driver.pending_closes.append(testing.allocator, @ptrCast(b));
+    }
+    driver.closeWhenIdle(@ptrCast(&banks[max_pending_bank_closes - 1]));
+    try testing.expectEqual(max_pending_bank_closes, driver.pending_closes.items.len);
     driver.pending_closes.clearRetainingCapacity();
 }

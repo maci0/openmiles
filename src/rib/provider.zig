@@ -9,6 +9,7 @@ const tsf = root.tsf;
 const log = root.log;
 const fs_compat = root.fs_compat;
 const mss_math = @import("../utils/mss_math.zig");
+const testing = std.testing;
 
 pub const RIB_ENTRY_TYPE = enum(u32) {
     RIB_FUNCTION = 0,
@@ -33,6 +34,19 @@ const max_interface_entries: i32 = 65536;
 /// here. Real names ("ASI codec", "DLS provider", "Miles Sound System") are
 /// tens of bytes; MSS's own interface name field is a fixed-size buffer.
 const max_interface_name_bytes: usize = 1024;
+
+/// Most interfaces one provider may hold. Registration appends a live
+/// interface freed only by unregister or provider teardown, so a plugin
+/// registering in a loop (RIB_Main on every load attempt, say) must stop
+/// here. Real providers register a handful. The per-call entry ceiling
+/// above bounds one registration, not the total.
+pub const max_registered_interfaces: usize = 256;
+
+/// Most distinct in-memory images open at once. Each entry pins a loaded
+/// module (and its temp file) until the last close, so an open-without-close
+/// loop opening distinct bytes must stop here. Repeat opens of one image
+/// dedup on the key and never reach this count.
+pub const max_open_images: usize = 64;
 
 pub const RIB_alloc_provider_handle_ptr = *const fn (i32) callconv(.c) HPROVIDER;
 
@@ -350,6 +364,10 @@ pub const Provider = struct {
         if (unnamed > 0) {
             log("Provider.registerInterface: '{s}' registered {d} of {d} entries; {d} carried no usable name\n", .{ name, entry_count - unnamed, entry_count, unnamed });
         }
+        if (self.interfaces.items.len >= max_registered_interfaces) {
+            log("Provider.registerInterface: '{s}' already holds {d} interfaces (the ceiling); the registration is refused\n", .{ name, self.interfaces.items.len });
+            return error.TooManyInterfaces;
+        }
         // Wrapping would reuse a handle.
         if (self.next_handle == std.math.maxInt(usize)) return error.InterfaceHandlesExhausted;
         iface.handle = self.next_handle;
@@ -399,6 +417,14 @@ pub const Provider = struct {
                     return p;
                 }
             }
+        }
+        if (g_image_providers.items.len >= max_open_images) {
+            // Refuse tracking, not the open: the caller still gets its own
+            // loaded copy and unloads it on close, so nothing leaks past
+            // the ceiling. The key stays unset, so releaseImage/deinit
+            // treat this copy as never published.
+            root.log("Provider.publishImage: {d} plugin images are already open (the ceiling); this copy stays untracked and a repeat open reloads it\n", .{g_image_providers.items.len});
+            return self;
         }
         self.image_key = key;
         self.image_refs = 1;
@@ -600,4 +626,48 @@ test "load refuses a path whose final component is a symlink" {
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const planted = try std.fmt.bufPrint(&path_buf, "{s}{c}planted.asi", .{ dir_path, std.fs.path.sep });
     try std.testing.expectError(error.PathAlreadyExists, Provider.load(std.testing.allocator, planted));
+}
+
+test "registerInterface stops at the interface ceiling" {
+    // Registration appends a live interface freed only by unregister or
+    // teardown, so a plugin registering in a loop must stop at the ceiling,
+    // with the refused registration's interface freed, not appended.
+    const provider = try Provider.init(testing.allocator);
+    defer provider.deinit();
+    var n: usize = 0;
+    while (n < max_registered_interfaces) : (n += 1) {
+        _ = try provider.registerInterface("test interface", 0, null);
+    }
+    try testing.expectError(error.TooManyInterfaces, provider.registerInterface("test interface", 0, null));
+    try testing.expectEqual(max_registered_interfaces, provider.interfaces.items.len);
+}
+
+test "publishImage stops tracking distinct images at the ceiling" {
+    // Each tracked image pins a loaded module until its last close, so
+    // opens of distinct bytes without closes must stop at the ceiling. The
+    // copy past it stays usable and untracked: its key is never stamped, so
+    // releaseImage answers last-close at once.
+    const held = try testing.allocator.alloc(*Provider, max_open_images);
+    defer testing.allocator.free(held);
+    var n: usize = 0;
+    while (n < max_open_images) : (n += 1) {
+        const key = ImageKey{};
+        held[n] = try Provider.init(testing.allocator);
+        // Distinct keys: vary the first digest byte.
+        var k = key;
+        k.digest[0] = @intCast(n + 1);
+        try testing.expectEqual(held[n], held[n].publishImage(k));
+    }
+    try testing.expectEqual(max_open_images, Provider.openImageCount());
+    const extra = try Provider.init(testing.allocator);
+    defer extra.deinit();
+    const extra_key = ImageKey{};
+    try testing.expectEqual(extra, extra.publishImage(extra_key));
+    try testing.expectEqual(max_open_images, Provider.openImageCount());
+    try testing.expect(extra.releaseImage());
+    for (held) |prov| {
+        try testing.expect(prov.releaseImage());
+        prov.deinit();
+    }
+    try testing.expectEqual(@as(usize, 0), Provider.openImageCount());
 }

@@ -2452,6 +2452,29 @@ test "opening the same in-memory plugin image twice keeps one module" {
     try testing.expectEqual(@as(usize, 0), openmiles.Provider.openImageCount());
 }
 
+test "adoptPlugin stops at the tracked-provider ceiling" {
+    // Each adoption pins a loaded module in its list until release or
+    // shutdown, so a load loop over distinct paths must stop at the ceiling
+    // in the owned list, unloading the copy it refuses rather than tracking
+    // it. The application list shares the ceiling through the same check;
+    // filling it here would disturb later tests in this binary, so the
+    // owned list carries the assertion.
+    var owned: std.ArrayList(*openmiles.Provider) = .empty;
+    defer {
+        for (owned.items) |prov| prov.deinit();
+        owned.deinit(testing.allocator);
+    }
+    var n: usize = 0;
+    while (n < openmiles.max_tracked_providers) : (n += 1) {
+        const prov = try openmiles.Provider.init(testing.allocator);
+        try testing.expect(openmiles.adoptPlugin(prov, &owned));
+    }
+    try testing.expectEqual(openmiles.max_tracked_providers, owned.items.len);
+    const refused = try openmiles.Provider.init(testing.allocator);
+    try testing.expect(!openmiles.adoptPlugin(refused, &owned));
+    try testing.expectEqual(openmiles.max_tracked_providers, owned.items.len);
+}
+
 test "AIL_open_digital_driver twice returns the driver already open" {
     // The second open must be the first driver: a second miniaudio engine would
     // keep playing past the close the caller makes on the handle it holds.

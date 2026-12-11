@@ -108,6 +108,8 @@ pub const max_mixer_buses = digital_mod.max_mixer_buses;
 pub const max_digital_samples = digital_mod.max_digital_samples;
 pub const max_3d_samples = digital_mod.max_3d_samples;
 pub const max_open_filters = @import("engine/filter.zig").max_open_filters;
+pub const max_registered_interfaces = rib_mod.max_registered_interfaces;
+pub const max_open_images = rib_mod.max_open_images;
 const audio_encoding = @import("engine/audio_encoding.zig");
 pub const buildWavFromPcm = audio_encoding.buildWavFromPcm;
 pub const buildAdpcmWav = audio_encoding.buildAdpcmWav;
@@ -1063,12 +1065,22 @@ pub fn adoptPlugin(p: *Provider, owned: ?*std.ArrayList(*Provider)) bool {
         }
     }
     if (owned) |list| {
+        if (list.items.len >= max_tracked_providers) {
+            log("plugin load: cannot track loaded plugin '{s}': {d} providers are already tracked in this list (the ceiling); it is unloaded\n", .{ p.source_path orelse "?", list.items.len });
+            p.deinit();
+            return false;
+        }
         list.append(p.allocator, p) catch |err| {
             log("plugin load: cannot track loaded plugin '{s}' ({any}); it is unloaded\n", .{ p.source_path orelse "?", err });
             p.deinit();
             return false;
         };
         return true;
+    }
+    if (global_providers.items.len >= max_tracked_providers) {
+        log("plugin load: cannot track loaded plugin '{s}': {d} providers are already tracked in this list (the ceiling); it is unloaded\n", .{ p.source_path orelse "?", global_providers.items.len });
+        p.deinit();
+        return false;
     }
     global_providers.append(global_allocator, p) catch |err| {
         log("plugin load: cannot track loaded plugin '{s}' ({any}); it is unloaded\n", .{ p.source_path orelse "?", err });
@@ -1214,6 +1226,12 @@ pub const max_registered_timers: usize = 256;
 /// releases must still stop here; a live game's handful of sequences sits
 /// far under it.
 pub const max_tracked_sequences: usize = 256;
+
+/// Most tracked providers per list (application or one driver's). Each
+/// adoption pins a loaded module freed only by its release or shutdown, so
+/// a load-without-release loop opening distinct paths must stop at this
+/// ceiling; a real plugin directory holds a handful.
+pub const max_tracked_providers: usize = 256;
 
 // start()/stop() join a timer thread, which may be in a game callback
 // calling AIL_register_timer (takes global_timers_mutex): holding the lock

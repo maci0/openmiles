@@ -80,6 +80,14 @@ OpenMiles records notable changes using
   On a host with no native library the half is skipped with a note.
 - `scripts/check_exports.py` usage line now matches `ruff format`, so
   `make lint` passes again.
+- Provider, interface, in-memory image, and pending soundfont-close
+  registries now stop at ceilings (256 tracked providers per list, 256
+  interfaces per provider, 64 open images, 16 pending bank closes) instead
+  of growing for the life of the process. A refused adoption unloads its
+  module, a refused registration frees its interface, an image past the
+  ceiling stays usable but untracked, and a bank past the pending ceiling
+  is closed by the swapping call. Matches the existing sample, filter,
+  timer, sequence, and bank ceilings.
 
 ### Changed
 
