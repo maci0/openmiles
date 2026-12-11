@@ -165,7 +165,7 @@ pub const Filter = struct {
                 if (reroute != ma.MA_SUCCESS) {
                     // The node is uninit'd below, so a sample still wired to
                     // it dangles; name it instead of freeing under silence.
-                    log("Filter.deinit: reattaching sample {*} to the engine endpoint failed ({d}: {s}); the sample stays wired to the filter being torn down\n", .{ sample, reroute, root.maResultDescription(reroute) });
+                    log("Filter.deinit: reattaching sample {*} to the engine endpoint failed ({d}: {s}); the sample stays wired to the filter being torn down\n", .{ sample, reroute, maResultDescription(reroute) });
                 }
             }
         }
@@ -231,7 +231,7 @@ pub const Filter = struct {
                 0,
             );
             if (reroute != ma.MA_SUCCESS) {
-                log("Filter.attachSample: rerouting the untracked sample {*} to the engine endpoint failed ({d}: {s}); it still feeds this filter without tracking\n", .{ sample, reroute, root.maResultDescription(reroute) });
+                log("Filter.attachSample: rerouting the untracked sample {*} to the engine endpoint failed ({d}: {s}); it still feeds this filter without tracking\n", .{ sample, reroute, maResultDescription(reroute) });
             }
             return;
         };
@@ -384,7 +384,7 @@ pub const Filter = struct {
                         for (self.attached_samples.items) |sample| {
                             const reroute = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
                             if (reroute != ma.MA_SUCCESS) {
-                                log("Filter.setAttribute: rerouting sample {*} to the engine endpoint failed ({d}: {s}); it stays wired to the filter being lost\n", .{ sample, reroute, root.maResultDescription(reroute) });
+                                log("Filter.setAttribute: rerouting sample {*} to the engine endpoint failed ({d}: {s}); it stays wired to the filter being lost\n", .{ sample, reroute, maResultDescription(reroute) });
                             }
                             sample.attached_filter = null;
                         }

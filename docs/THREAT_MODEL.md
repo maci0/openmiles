@@ -435,7 +435,7 @@ Gaps:
   `src/rib/provider.zig` `load`) before the loader sees the path, so a link in
   a scanned directory cannot redirect execution outside it.
 - `Provider.load` resolves the path case-insensitively before loading
-  (`src/rib/provider.zig:182 maybeResolveCaseInsensitivePath`), so an
+  (`src/rib/provider.zig:183 maybeResolveCaseInsensitivePath`), so an
   alternate-case name reaches whatever the resolver finds.
 - Windows DLL search order applies to a relative path handed to the loader, so
   a plugin name also present in the system directory can resolve outside the
@@ -478,7 +478,7 @@ game-supplied path:
 
 `Provider.load` itself validates no path. It takes the basename as the display
 name, resolves the path case-insensitively, and opens it
-(`src/rib/provider.zig:168 load`). The path checks live at the two scans and
+(`src/rib/provider.zig:169 load`). The path checks live at the two scans and
 this gate, not in the shared choke point: a future caller of `Provider.load`
 inherits none of them.
 
@@ -520,7 +520,7 @@ Controls present:
 - The file is created with `.exclusive = true` (`src/api/rib.zig:440 exclusive`),
   so a planted name cannot be opened for overwrite and a racing replacement
   loses.
-- The file is deleted after the module unloads (`src/rib/provider.zig:257 deinit`).
+- The file is deleted after the module unloads (`src/rib/provider.zig:258 deinit`).
   Removal goes through the file I/O fault seam
   (`src/utils/fs_compat.zig:397 deleteFile`), so the locked-image case, where
   the file stays on disk for the life of the process, is reproducible by replay
@@ -547,7 +547,7 @@ Gaps:
   loaded (`src/api/rib.zig:376 raw`); no further validation is possible, since
   the caller wants arbitrary code to run.
 - A repeated open of the same image is answered from the open-image registry
-  (`src/rib/provider.zig:427 publishImage`) with the already-loaded module, and
+  (`src/rib/provider.zig:428 publishImage`) with the already-loaded module, and
   the copy built for the repeat is unloaded before the open returns, so a retry
   leaves one module and one temp image, not one per attempt. The key is the
   image content, so it holds whatever the caller supplies; the registry is
@@ -612,8 +612,8 @@ Gaps:
 | Redist path length refusal, MAX_PATH (260 UTF-16 units, 780 bytes UTF-8) | `src/root.zig:1744 redistPathFits` | An overlong redist path stored as its byte prefix, moving the plugin search to a parent directory the game never named; refusal keeps the previous directory and loads nothing |
 | Bank registry returns the loaded bank for a repeated path | `src/engine/soundbank.zig:105 registryAcquireBySource` | Duplicate copies of one bank accumulating on reload |
 | Stream ring depth clamped to the SDK range | `src/engine/stream_buffer.zig:122 clamped` | Caller-supplied buffer count turning into an oversized ring |
-| Mixer bus count capped per driver, 64 | `src/engine/digital.zig:776 max_mixer_buses`, `src/engine/digital.zig:776 max_mixer_buses` | `AIL_allocate_bus` loop holding one node-graph sound group per call for the driver's life (no per-bus release, only `freeAllBusses` at `src/engine/digital.zig:1242 freeAllBusses`) |
-| Registry count caps, per driver/list/process (not byte caps) | samples 1024 (`src/engine/digital.zig:781 max_digital_samples`), 3D samples 4096 (`src/engine/digital.zig:787 max_3d_samples`), timers 256 (`src/root.zig:1341 max_registered_timers`), sequences 256 (`src/root.zig:1347 max_tracked_sequences`), providers 256 per list (`src/root.zig:1353 max_tracked_providers`), interfaces 256 per provider (`src/rib/provider.zig:48 max_registered_interfaces`), open in-memory images 64 (`src/rib/provider.zig:54 max_open_images`), open filters 64 (`src/engine/filter.zig:17 max_open_filters`), pending bank closes 16 (`src/engine/midi.zig:80 max_pending_bank_closes`), Miles instances 4096 (`src/engine/miles_events.zig:31 max_tracked_instances`) | Register/load-without-release loops growing one registry without bound; each cap bounds slots, not retained bytes, and provider/image caps are per list/process as named |
+| Mixer bus count capped per driver, 64 | `src/engine/digital.zig:776 max_mixer_buses`, `src/engine/digital.zig:1187 max_mixer_buses` | `AIL_allocate_bus` loop holding one node-graph sound group per call for the driver's life (no per-bus release, only `freeAllBusses` at `src/engine/digital.zig:1242 freeAllBusses`) |
+| Registry count caps, per driver/list/process (not byte caps) | samples 1024 (`src/engine/digital.zig:781 max_digital_samples`), 3D samples 4096 (`src/engine/digital.zig:787 max_3d_samples`), timers 256 (`src/root.zig:1341 max_registered_timers`), sequences 256 (`src/root.zig:1347 max_tracked_sequences`), providers 256 per list (`src/root.zig:1353 max_tracked_providers`), interfaces 256 per provider (`src/rib/provider.zig:49 max_registered_interfaces`), open in-memory images 64 (`src/rib/provider.zig:55 max_open_images`), open filters 64 (`src/engine/filter.zig:17 max_open_filters`), pending bank closes 16 (`src/engine/midi.zig:80 max_pending_bank_closes`), Miles instances 4096 (`src/engine/miles_events.zig:31 max_tracked_instances`) | Register/load-without-release loops growing one registry without bound; each cap bounds slots, not retained bytes, and provider/image caps are per list/process as named |
 | 256 MiB bounds single-sourced, comptime equality assert | `src/utils/limits.zig:14 max_file_load_bytes`, `src/root.zig:172 max_declared_image_size` | Declared/pointer/converted caps drifting apart as independent literals |
 | Plugin extension allowlist and separator rejection | `src/root.zig:834 isPluginExtension` | Directory traversal in the CWD plugin scan |
 | Direct provider-load path gate: anchored `.asi`/`.m3d`/`.flt`, no `..`/forbidden codepoint/NTFS stream in any component/DOS device/UNC/`.`-or-empty-or-trailing-dot-or-space component, already-loaded dedup | `src/root.zig:957 isSafeProviderLibraryPath`, `src/api/rib.zig:585 isSafeProviderLibraryPath`, `src/root.zig:1243 findLoadedProviderByPath` | A data-built path reaching `RIB_load_provider_library` as an arbitrary extension, a search-order-relative or UNC name, a traversal/codepoint/stream/device name, or a second copy of a held module |
@@ -652,7 +652,7 @@ Single points of failure:
   what to re-verify: a cap added only to `readWholeFile` would leave the VFS
   boundary open, and a new whole-file read path that skips this function
   inherits no cap.
-- `Provider.load` (`src/rib/provider.zig:168 load`) is the single choke point
+- `Provider.load` (`src/rib/provider.zig:169 load`) is the single choke point
   for every code-execution path, whether the module came from disk or the temp
   file; it validates nothing itself, so each caller-side gate (scan,
   direct-load path gate, temp-image write) is what stands in front of it.
@@ -873,7 +873,7 @@ Fixed classes likely to recur where the same shape survives:
   bound the upfront reservation.
 - Temp/plugin path validation arriving after the loader. Exclusive owner-only
   temp creation, the sweep, and `isSafeProviderLibraryPath` post-date
-  `Provider.load` `src/rib/provider.zig:168 load`, which validates nothing
+  `Provider.load` `src/rib/provider.zig:169 load`, which validates nothing
   itself (section 4a); the gate later widened to whole-path
   codepoint/colon/UNC/component checks
   (`src/root.zig:843 hasForbiddenCodepoint`, `src/root.zig:871 hasNtfsStreamColon`, `src/root.zig:865 isUncPath`, `src/root.zig:984 component`).

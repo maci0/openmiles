@@ -2,7 +2,9 @@
 //! state and position, with no physical disc and no audio output.
 
 const std = @import("std");
-const root = @import("../root.zig");
+// Leaf imports, not the root hub: this file needs only the clock, logger and
+// handle-registry leaves, and root imports it back, so the edge stays
+// one-way (the limits.zig/speaker.zig pattern in root.zig).
 const clock = @import("../utils/clock.zig");
 const handle_registry = @import("../utils/handle_registry.zig");
 const log = @import("../utils/logger.zig").log;

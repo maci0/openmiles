@@ -3,9 +3,10 @@
 //! AIL_* / RIB_* surface uses to enumerate and dispatch into plugins.
 
 const std = @import("std");
-// Leaf imports, not the root hub: this file needs only the binding modules,
-// the logger/fs/dynlib leaves, and root imports it back, so the edge stays
-// one-way (the limits.zig/speaker.zig pattern in root.zig).
+// Hub import kept for the handle registry only: `load` never tracks, so a
+// test/current allocator here would mix registry storage allocators; the
+// hub wrapper keeps one allocator for every provider. All other needs are
+// leaves taken directly.
 const root = @import("../root.zig");
 const ma = @import("ma_c");
 const tsf = @import("tsf_c");
