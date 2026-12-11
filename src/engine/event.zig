@@ -12,6 +12,7 @@ const std = @import("std");
 // of root's state, so taking `log` from utils/logger.zig keeps the edge
 // one-way (the limits.zig/speaker.zig pattern in root.zig).
 const log = @import("../utils/logger.zig").log;
+const file_limits = @import("../utils/limits.zig");
 
 /// Step-type enum (values as the SDK's mss.h defines them); the on-wire char is value + '0'.
 pub const StepType = enum(i32) {
@@ -197,9 +198,21 @@ pub const EventConstruct = struct {
         return self;
     }
     fn printType(self: *EventConstruct, t: StepType) void {
+        if (!self.growBy(1)) return;
         self.bytes.append(self.allocator, @intCast(@as(i32, @backingInt(t)) + '0')) catch {
             self.markFailed();
         };
+    }
+    fn growBy(self: *EventConstruct, n: usize) bool {
+        if (self.failed) return false;
+        // Bound the build before allocating: names come from caller/bank
+        // strings, and an unbounded event would grow without limit.
+        const cap: usize = @intCast(file_limits.max_file_load_bytes);
+        if (self.bytes.items.len > cap or n > cap - self.bytes.items.len) {
+            self.markFailed();
+            return false;
+        }
+        return true;
     }
     fn print(self: *EventConstruct, comptime fmt: []const u8, args: anytype) void {
         var buf: [64]u8 = undefined;
@@ -209,11 +222,13 @@ pub const EventConstruct = struct {
             self.markFailed();
             return;
         };
+        if (!self.growBy(s.len)) return;
         self.bytes.appendSlice(self.allocator, s) catch {
             self.markFailed();
         };
     }
     fn raw(self: *EventConstruct, s: []const u8) void {
+        if (!self.growBy(s.len)) return;
         self.bytes.appendSlice(self.allocator, s) catch {
             self.markFailed();
         };
@@ -426,6 +441,10 @@ pub const EventConstruct = struct {
         // A build that hit an allocation failure is truncated; returning it
         // would look like success while the VM decodes garbage.
         if (self.failed) {
+            self.deinit();
+            return null;
+        }
+        if (!self.growBy(1)) {
             self.deinit();
             return null;
         }
@@ -1071,4 +1090,18 @@ test "a step builder reports success on a build that can hold the step" {
     try testing.expect(e.addComment("hello"));
     try testing.expect(e.addOneString(.exec_event, "boom"));
     try testing.expectEqual(false, e.failed);
+}
+
+test "event build refuses growth past the load ceiling" {
+    const testing = std.testing;
+    const e = EventConstruct.create(testing.allocator) orelse return error.ConstructRefused;
+    // raw() is the append funnel; exceeding the ceiling marks the build
+    // failed without allocating the oversize slice. close() deinits the
+    // builder, so no defer here.
+    const cap: usize = @intCast(file_limits.max_file_load_bytes);
+    const huge = try testing.allocator.alloc(u8, cap);
+    defer testing.allocator.free(huge);
+    e.raw(huge);
+    try testing.expect(e.failed);
+    try testing.expectEqual(@as(?[*]u8, null), e.close());
 }

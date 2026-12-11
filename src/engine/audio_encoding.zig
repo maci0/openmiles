@@ -88,6 +88,9 @@ pub fn wrapAdpcmInWav(alloc: std.mem.Allocator, adpcm: []const u8, block_size: u
     // wSamplesPerBlock is u16; an in-range block alignment can imply more
     // (mono block_size 65535 -> 131063), which the store would truncate.
     if (samples_per_block > 0xFFFF) return error.InvalidParam;
+    // Bound before allocating: callers pass file-derived slices, and the
+    // wrapped copy must stay within the shared load ceiling.
+    if (@as(u64, @intCast(adpcm.len)) > limits.max_file_load_bytes) return error.InvalidParam;
     if (adpcm.len > std.math.maxInt(u32)) return error.InvalidParam;
     const data_size: u32 = @intCast(adpcm.len);
     var buf = try alloc.alloc(u8, adpcm_header_size + adpcm.len);
@@ -98,6 +101,8 @@ pub fn wrapAdpcmInWav(alloc: std.mem.Allocator, adpcm: []const u8, block_size: u
 }
 
 pub fn buildWavFromPcm(allocator: std.mem.Allocator, pcm_data: []const u8, channels: u16, sample_rate: u32, bits: u16) ![]u8 {
+    // Bound before allocating (+44 header fits inside the same ceiling).
+    if (@as(u64, @intCast(pcm_data.len)) + 44 > limits.max_file_load_bytes) return error.InvalidParam;
     if (pcm_data.len > std.math.maxInt(u32) - 44) return error.InvalidParam;
     // Reject parameters no whole-byte PCM header represents exactly: zero
     // channels or a non-multiple-of-8 bit depth understate block_align/
@@ -196,6 +201,7 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
     const num_blocks: usize = total_per_ch / samples_per_block + @intFromBool(total_per_ch % samples_per_block != 0);
     // Reject inputs whose encoded size would not fit the 32-bit WAV size fields.
     const data_bytes: usize = num_blocks *| block_size;
+    if (@as(u64, @intCast(data_bytes)) + adpcm_header_size > limits.max_file_load_bytes) return error.InvalidParam;
     if (data_bytes > std.math.maxInt(u32)) return error.InvalidParam;
     const data_size: u32 = @intCast(data_bytes);
     var buf = try alloc.alloc(u8, adpcm_header_size + data_size);
@@ -345,4 +351,14 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
     // error, so the errdefer above frees it; a deinit here double-frees.
     const samples = list.toOwnedSlice(allocator) catch return error.OutOfMemory;
     return .{ .samples = samples, .channels = channels, .rate = rate };
+}
+
+test "build helpers refuse inputs past the load ceiling before allocating" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+    const big = try alloc.alloc(u8, @as(usize, @intCast(limits.max_file_load_bytes)) + 1);
+    defer alloc.free(big);
+    @memset(big, 0);
+    try testing.expectError(error.InvalidParam, wrapAdpcmInWav(alloc, big, 512, 1, 22050, 1));
+    try testing.expectError(error.InvalidParam, buildWavFromPcm(alloc, big, 1, 22050, 16));
 }
