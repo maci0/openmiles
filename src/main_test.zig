@@ -233,6 +233,58 @@ test "filter registry refuses handles past its ceiling" {
     try testing.expectEqual(openmiles.max_open_filters, driver.filters.items.len);
 }
 
+test "driver registries refuse handles past their ceiling" {
+    // Each live driver holds an engine (and, for MIDI, a soundfont), freed
+    // only by its close, so an open-without-close loop must stop at the
+    // ceiling instead of growing the tables without bound.
+    const allocator = testing.allocator;
+    var midi_drivers: std.ArrayListUnmanaged(*openmiles.MidiDriver) = .empty;
+    defer {
+        for (midi_drivers.items) |d| d.deinit();
+        midi_drivers.deinit(allocator);
+    }
+    while (midi_drivers.items.len < openmiles.max_tracked_midi_drivers) {
+        try midi_drivers.append(allocator, try openmiles.MidiDriver.init(allocator));
+    }
+    try testing.expectError(error.MidiDriverUntrackable, openmiles.MidiDriver.init(allocator));
+    try testing.expectEqual(openmiles.max_tracked_midi_drivers, openmiles.liveMidiDriverCount());
+
+    var drivers: std.ArrayListUnmanaged(*openmiles.DigitalDriver) = .empty;
+    defer {
+        for (drivers.items) |d| d.deinit();
+        drivers.deinit(allocator);
+    }
+    while (drivers.items.len < openmiles.max_tracked_drivers) {
+        try drivers.append(allocator, try openmiles.DigitalDriver.init(allocator, 44100, 16, 2));
+    }
+    try testing.expectError(error.DriverHandleUntrackable, openmiles.DigitalDriver.init(allocator, 44100, 16, 2));
+}
+
+test "redbook and input registries refuse handles past their ceiling" {
+    // Each handle is freed only by its close, so an open-without-close loop
+    // must stop at the ceiling (an input also holds an OS capture device).
+    const allocator = testing.allocator;
+    var redbooks: std.ArrayListUnmanaged(*openmiles.Redbook) = .empty;
+    defer {
+        for (redbooks.items) |r| r.deinit();
+        redbooks.deinit(allocator);
+    }
+    while (redbooks.items.len < openmiles.max_open_redbooks) {
+        try redbooks.append(allocator, try openmiles.Redbook.init(allocator));
+    }
+    try testing.expectError(error.TooManyRedbooks, openmiles.Redbook.init(allocator));
+
+    var inputs: std.ArrayListUnmanaged(*openmiles.Input) = .empty;
+    defer {
+        for (inputs.items) |i| i.deinit();
+        inputs.deinit(allocator);
+    }
+    while (inputs.items.len < openmiles.max_open_inputs) {
+        try inputs.append(allocator, try openmiles.Input.init(allocator));
+    }
+    try testing.expectError(error.TooManyInputs, openmiles.Input.init(allocator));
+}
+
 test "MidiDriver init and deinit" {
     const allocator = testing.allocator;
     const driver = try openmiles.MidiDriver.init(allocator);
@@ -7193,10 +7245,11 @@ test "registerDriver fills slots and unregisterDriver frees them" {
     try testing.expect(!openmiles.isKnownDriver(@ptrCast(d2)));
 }
 
-test "a driver handle stays classifiable past any fixed table size" {
+test "a driver handle stays classifiable within the table ceiling" {
     // isKnownDriver is what tells a driver handle from a Sample3D handle, so a
     // driver missing from the table would have a listener position written
-    // through the Sample3D layout. There is no cap on how many drivers are live.
+    // through the Sample3D layout. Drivers past max_tracked_drivers are
+    // refused at registration, never left untracked.
     const allocator = testing.allocator;
     var drivers: [12]*openmiles.DigitalDriver = undefined;
     for (&drivers) |*d| {
@@ -10653,6 +10706,22 @@ test "Miles event system frees all systems and variables (no leaks)" {
     // Shutdown must free every system, its variable list, and the instance
     // list's storage; if it leaks, the test allocator flags it at teardown.
     api_miles.MilesShutdownEventSystem();
+}
+
+test "MilesAddEventSystem refuses systems past its ceiling" {
+    // Systems are freed only at shutdown, so an add-without-shutdown loop
+    // must stop at max_event_systems instead of growing the list unbounded.
+    const saved = openmiles.global_allocator;
+    openmiles.global_allocator = testing.allocator;
+    defer openmiles.global_allocator = saved;
+    defer api_miles.MilesShutdownEventSystem();
+
+    try testing.expect(api_miles.MilesStartupEventSystem(null, 0, null, 0) != null);
+    var added: usize = 1;
+    while (added < openmiles.miles_events.max_event_systems) : (added += 1) {
+        try testing.expect(api_miles.MilesAddEventSystem(null) != null);
+    }
+    try testing.expectEqual(@as(?*anyopaque, null), api_miles.MilesAddEventSystem(null));
 }
 
 test "a restarted event system starts with empty registries" {

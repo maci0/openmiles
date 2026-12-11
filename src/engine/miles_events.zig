@@ -30,6 +30,12 @@ pub const STATUS_COMPLETE: i32 = 0x4;
 /// any concurrent-sound count a game legitimately enumerates.
 pub const max_tracked_instances: usize = 4096;
 
+/// Hard bound on systems in the g_root list. MilesAddEventSystem appends
+/// one per call and only MilesShutdownEventSystem frees them, so an
+/// add-without-shutdown loop must stop here; a real game adds one per
+/// driver.
+pub const max_event_systems: usize = 64;
+
 /// Hard bound on distinct variable names per event system. Names are
 /// game-supplied and removed only at shutdown, so an unbounded table grows one
 /// owned key plus hash entry per distinct name. Real scripts declare tens;

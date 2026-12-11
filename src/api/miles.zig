@@ -93,6 +93,17 @@ pub fn MilesStartupEventSystem(driver: ?*anyopaque, command_buf_len: i32, memory
 pub fn MilesAddEventSystem(driver: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     ev.stateLock();
     defer ev.stateUnlock();
+    // Count before allocating: systems are freed only at shutdown, so an
+    // add-without-shutdown loop must stop at the ceiling (see
+    // max_event_systems).
+    var system_count: usize = 0;
+    var walk = ev.g_root;
+    while (walk) |w| : (walk = w.next) system_count += 1;
+    if (system_count >= ev.max_event_systems) {
+        log("MilesAddEventSystem: refusing a system: {d} are already live (the ceiling); shut one down before adding another\n", .{system_count});
+        openmiles.setLastErrorFmt("MilesAddEventSystem: too many event systems ({d} live)", .{system_count});
+        return null;
+    }
     const sys = openmiles.global_allocator.create(ev.EventSystem) catch |err| {
         openmiles.setLastErrorFmt("MilesAddEventSystem: cannot allocate the event system ({any})", .{err});
         return null;

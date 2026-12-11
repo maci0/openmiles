@@ -11,6 +11,26 @@ const maResultDescription = @import("../utils/ma_result.zig").maResultDescriptio
 const handle_registry = @import("../utils/handle_registry.zig");
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
+/// Most live capture devices. Each holds an OS capture device and two
+/// pre-allocated second-of-audio buffers, freed only by its close, so an
+/// open-without-close loop must stop here; a real game holds one.
+pub const max_open_inputs: usize = 16;
+var live_inputs: std.atomic.Value(usize) = .init(0);
+
+/// Claim one live-device slot; false when already at the ceiling. Takes
+/// the slot before the device opens, so concurrent opens cannot overshoot.
+fn claimInputSlot() bool {
+    while (true) {
+        const cur = live_inputs.load(.acquire);
+        if (cur >= max_open_inputs) return false;
+        if (live_inputs.cmpxchgWeak(cur, cur + 1, .acq_rel, .acquire) == null) return true;
+    }
+}
+
+fn releaseInputSlot() void {
+    _ = live_inputs.fetchSub(1, .acq_rel);
+}
+
 /// Audio capture device wrapping a miniaudio ma_device in capture mode.
 /// Created via AIL_open_input, controlled via AIL_set_input_state, queried
 /// via AIL_input_info.
@@ -31,6 +51,11 @@ pub const Input = struct {
     snapshot: std.ArrayListUnmanaged(u8) = .empty,
 
     pub fn init(allocator: std.mem.Allocator) !*Input {
+        if (!claimInputSlot()) {
+            log("Input.init: refusing a capture device: {d} are already open (the ceiling); close one before opening another\n", .{max_open_inputs});
+            return error.TooManyInputs;
+        }
+        errdefer releaseInputSlot();
         const self = try allocator.create(Input);
         self.* = .{
             .device = undefined,
@@ -87,6 +112,7 @@ pub const Input = struct {
             log("Input.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }
+        releaseInputSlot();
         self.mutex.lockUncancelable(io);
         self.is_initialized = false;
         self.mutex.unlock(io);

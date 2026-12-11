@@ -145,9 +145,11 @@ pub const Timer = @import("engine/timer.zig").Timer;
 pub const Filter = @import("engine/filter.zig").Filter;
 pub const builtin_filter_name = @import("engine/filter.zig").builtin_filter_name;
 pub const Input = @import("engine/input.zig").Input;
+pub const max_open_inputs = @import("engine/input.zig").max_open_inputs;
 
 const redbook_mod = @import("engine/redbook.zig");
 pub const Redbook = redbook_mod.Redbook;
+pub const max_open_redbooks = redbook_mod.max_open_redbooks;
 pub const RedbookStatus = redbook_mod.RedbookStatus;
 pub const redbook_status_error = redbook_mod.redbook_status_error;
 
@@ -1284,6 +1286,13 @@ pub const max_tracked_sequences: usize = 256;
 /// ceiling; a real plugin directory holds a handful.
 pub const max_tracked_providers: usize = 256;
 
+/// Most tracked (unclosed) drivers per table. Each live driver holds an
+/// engine (digital) or a soundfont (MIDI), freed only by its close, so an
+/// open-without-close loop must stop at this ceiling instead of growing
+/// the tables without bound; a real game holds one or two per table.
+pub const max_tracked_drivers: usize = 64;
+pub const max_tracked_midi_drivers: usize = 64;
+
 // start()/stop() join a timer thread, which may be in a game callback
 // calling AIL_register_timer (takes global_timers_mutex): holding the lock
 // across the join deadlocks. So each of these snapshots the registry under
@@ -1384,10 +1393,11 @@ var driver_create_mutex: std.Io.Mutex = .init;
 
 /// Handles of every live digital driver. `isKnownDriver` uses it to tell a
 /// driver handle from a Sample3D handle, so an untracked driver is
-/// misclassified and written through the wrong layout. Grown on demand, not
-/// capped (a fixed cap turns excess open drivers into memory corruption in a 3D
-/// setter). A failed growth is reported, not just logged: an untracked driver
-/// is as unsafe as none. Guarded by driver_table_mutex: register/unregister
+/// misclassified and written through the wrong layout. Capped at
+/// `max_tracked_drivers`: a driver past the ceiling is refused (and torn
+/// down by its caller), never left untracked where a 3D setter would
+/// misread it. A failed growth is reported, not just logged: an untracked
+/// driver is as unsafe as none. Guarded by driver_table_mutex: register/unregister
 /// run on the opening/closing thread, and every 3D handle-dispatch entry
 /// point calls isKnownDriver.
 var known_drivers: std.ArrayList(*DigitalDriver) = .empty;
@@ -1405,6 +1415,10 @@ var driver_table_mutex: std.Io.Mutex = .init;
 pub fn registerDriver(driver: *DigitalDriver) bool {
     driver_table_mutex.lockUncancelable(io);
     defer driver_table_mutex.unlock(io);
+    if (known_drivers.items.len >= max_tracked_drivers) {
+        log("registerDriver: refusing a driver: {d} drivers are already tracked (the ceiling); close one before opening another\n", .{known_drivers.items.len});
+        return false;
+    }
     known_drivers.append(global_allocator, driver) catch |err| {
         log("registerDriver: driver table allocation failed ({any}); this handle cannot be tracked\n", .{err});
         return false;
@@ -1441,6 +1455,10 @@ fn claimMidiDriverClose(driver: *MidiDriver) bool {
 pub fn registerMidiDriver(driver: *MidiDriver) bool {
     driver_table_mutex.lockUncancelable(io);
     defer driver_table_mutex.unlock(io);
+    if (known_midi_drivers.items.len >= max_tracked_midi_drivers) {
+        log("registerMidiDriver: refusing a driver: {d} MIDI drivers are already tracked (the ceiling); close one before opening another\n", .{known_midi_drivers.items.len});
+        return false;
+    }
     known_midi_drivers.append(global_allocator, driver) catch |err| {
         log("registerMidiDriver: driver table allocation failed ({any}); this handle cannot be tracked\n", .{err});
         return false;

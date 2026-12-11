@@ -17,6 +17,24 @@ const audio_encoding = @import("audio_encoding.zig");
 // bytes and scale by bytesPerFrame.
 const output_bits: u16 = 16;
 
+/// Most live ASI streams. Each holds an open decoder (a file handle and its
+/// decode buffers), freed only by its close, so an open-without-close loop
+/// must stop here; a real game streams a handful at once.
+pub const max_open_asi_streams: usize = 256;
+var live_asi_streams: std.atomic.Value(usize) = .init(0);
+
+fn claimStreamSlot() bool {
+    while (true) {
+        const cur = live_asi_streams.load(.acquire);
+        if (cur >= max_open_asi_streams) return false;
+        if (live_asi_streams.cmpxchgWeak(cur, cur + 1, .acq_rel, .acquire) == null) return true;
+    }
+}
+
+fn releaseStreamSlot() void {
+    _ = live_asi_streams.fetchSub(1, .acq_rel);
+}
+
 /// Built-in ASI (Audio Stream Interface) codec implementation backed by miniaudio.
 /// Decodes MP3, WAV, and FLAC to 16-bit PCM at the source's channels and rate.
 /// Ogg Vorbis has no decoder compiled in (miniaudio's stb_vorbis backend needs
@@ -39,6 +57,11 @@ const ASI_Stream_Impl = struct {
         return (output_bits / 8) * @as(usize, @max(self.decoder.outputChannels, 1));
     }
     pub fn open(filename: []const u8) !*ASI_Stream_Impl {
+        if (!claimStreamSlot()) {
+            log("ASI_Stream_Impl.open: refusing '{s}': {d} streams are already open (the ceiling); close one before opening another\n", .{ filename, max_open_asi_streams });
+            return error.TooManyStreams;
+        }
+        errdefer releaseStreamSlot();
         const self = try root.global_allocator.create(ASI_Stream_Impl);
         errdefer root.global_allocator.destroy(self);
         self.* = .{ .decoder = undefined };
@@ -71,6 +94,7 @@ const ASI_Stream_Impl = struct {
             log("ASI_Stream_Impl.close: this handle has already been released; the close is ignored\n", .{});
             return;
         }
+        releaseStreamSlot();
         _ = ma.ma_decoder_uninit(&self.decoder);
         root.global_allocator.free(self.image);
         root.global_allocator.destroy(self);
@@ -212,5 +236,27 @@ test "ASI stream open refuses a file past the image cap" {
         try f.writePositionalAll(root.io, zeros[0..want], written);
         written += want;
     }
-    try testing.expectError(error.DecoderInitFailed, ASI_Stream_Impl.open(path));
+    const refused = ASI_Stream_Impl.open(path);
+    try testing.expectError(error.DecoderInitFailed, refused);
+}
+
+test "ASI stream registry refuses streams past its ceiling" {
+    const testing = std.testing;
+    const wav = try audio_encoding.buildWavFromPcm(testing.allocator, "abcd", 1, 22050, 16);
+    defer testing.allocator.free(wav);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(root.io, .{ .sub_path = "cap2.wav", .data = wav });
+    var path_buf: [256]u8 = @splat(0);
+    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}cap2.wav", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
+    var streams: std.ArrayListUnmanaged(*ASI_Stream_Impl) = .empty;
+    defer {
+        for (streams.items) |s| s.close();
+        streams.deinit(testing.allocator);
+    }
+    while (streams.items.len < max_open_asi_streams) {
+        try streams.append(testing.allocator, try ASI_Stream_Impl.open(path));
+    }
+    const refused = ASI_Stream_Impl.open(path);
+    try testing.expectError(error.TooManyStreams, refused);
 }

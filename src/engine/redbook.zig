@@ -11,6 +11,23 @@ fn nowMs() i64 {
     return @divTrunc(clock.nowNs(), std.time.ns_per_ms);
 }
 
+/// Most live Redbook handles. Each is freed only by its close, so an
+/// open-without-close loop must stop here; a real game holds one drive.
+pub const max_open_redbooks: usize = 16;
+var live_redbooks: std.atomic.Value(usize) = .init(0);
+
+fn claimSlot() bool {
+    while (true) {
+        const cur = live_redbooks.load(.acquire);
+        if (cur >= max_open_redbooks) return false;
+        if (live_redbooks.cmpxchgWeak(cur, cur + 1, .acq_rel, .acquire) == null) return true;
+    }
+}
+
+fn releaseSlot() void {
+    _ = live_redbooks.fetchSub(1, .acq_rel);
+}
+
 // REDBOOK_* codes as src/mss.h defines them: STOPPED=0, PLAYING=1, PAUSED=2.
 // ERROR (3) is returned only by the API wrapper for a null handle, never a
 // live Redbook state, so it is not an enum variant.
@@ -46,6 +63,11 @@ pub const Redbook = struct {
     paused_position_ms: i64 = 0,
 
     pub fn init(allocator: std.mem.Allocator) !*Redbook {
+        if (!claimSlot()) {
+            log("Redbook.init: refusing a handle: {d} are already open (the ceiling); close one before opening another\n", .{max_open_redbooks});
+            return error.TooManyRedbooks;
+        }
+        errdefer releaseSlot();
         const self = try allocator.create(Redbook);
         self.* = .{ .allocator = allocator };
         handle_registry.trackLiveHandle(self.allocator, .redbook, @intFromPtr(self));
@@ -59,6 +81,7 @@ pub const Redbook = struct {
             log("Redbook.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }
+        releaseSlot();
         self.allocator.destroy(self);
     }
 

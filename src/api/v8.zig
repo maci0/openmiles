@@ -11,6 +11,26 @@ const ma = openmiles.ma;
 
 const MSS_FIRST: usize = std.math.maxInt(usize);
 
+/// Most live memory streams / event constructs. Each holds a growable
+/// buffer freed only by its close, so a create-without-close loop must
+/// stop here; a real game holds a handful at once.
+const max_open_mem_streams: usize = 256;
+const max_open_event_constructs: usize = 256;
+var live_mem_streams: std.atomic.Value(usize) = .init(0);
+var live_event_constructs: std.atomic.Value(usize) = .init(0);
+
+fn claimSlot(counter: *std.atomic.Value(usize), ceiling: usize) bool {
+    while (true) {
+        const cur = counter.load(.acquire);
+        if (cur >= ceiling) return false;
+        if (counter.cmpxchgWeak(cur, cur + 1, .acq_rel, .acquire) == null) return true;
+    }
+}
+
+fn releaseSlot(counter: *std.atomic.Value(usize)) void {
+    _ = counter.fetchSub(1, .acq_rel);
+}
+
 /// RIB property result codes (mss.h RIBRESULT): RIB_NOERR (0) on success,
 /// RIB_NOT_FOUND (2) when the target has no such property.
 const RIB_NOERR: i32 = 0;
@@ -95,7 +115,12 @@ const MemStream = struct {
     err: bool = false,
 
     fn create(self_buf: []u8, length: usize, owns: bool, writable: bool) ?*MemStream {
+        if (!claimSlot(&live_mem_streams, max_open_mem_streams)) {
+            openmiles.setLastError("Cannot allocate the memory stream: too many live streams");
+            return null;
+        }
         const m = openmiles.global_allocator.create(MemStream) catch {
+            releaseSlot(&live_mem_streams);
             openmiles.setLastError("Cannot allocate the memory stream");
             return null;
         };
@@ -332,6 +357,7 @@ pub fn AIL_close_event(event: ?*anyopaque) callconv(.winapi) ?*anyopaque {
         log("AIL_close_event: this handle has already been released; the close is ignored\n", .{});
         return null;
     }
+    releaseSlot(&live_event_constructs);
     return @ptrCast(e.close());
 }
 pub fn AIL_close_soundbank(bank: ?*anyopaque) callconv(.winapi) void {
@@ -340,7 +366,14 @@ pub fn AIL_close_soundbank(bank: ?*anyopaque) callconv(.winapi) void {
 }
 const EventConstruct = openmiles.event.EventConstruct;
 pub fn AIL_create_event() callconv(.winapi) ?*anyopaque {
-    const e = EventConstruct.create(openmiles.global_allocator) orelse return null;
+    if (!claimSlot(&live_event_constructs, max_open_event_constructs)) {
+        log("AIL_create_event: refusing an event construct: {d} are already open (the ceiling); close one before creating another\n", .{max_open_event_constructs});
+        return null;
+    }
+    const e = EventConstruct.create(openmiles.global_allocator) orelse {
+        releaseSlot(&live_event_constructs);
+        return null;
+    };
     openmiles.trackLiveHandle(.event_construct, @intFromPtr(e));
     return @ptrCast(e);
 }
@@ -503,6 +536,7 @@ pub fn AIL_mem_close(mem: ?*anyopaque, data_out: ?*?*anyopaque, size_out: ?*u32)
         if (size_out) |s| s.* = 0;
         return 1;
     }
+    releaseSlot(&live_mem_streams);
     var ret: i32 = 1;
     if (size_out) |s| s.* = @intCast(@min(m.len, @as(usize, std.math.maxInt(u32)))); // SDK: *size = m->totalsize; m.len is never clamped, so saturate as AIL_mem_size does
     if (data_out) |d| {

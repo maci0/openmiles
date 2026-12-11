@@ -1072,10 +1072,10 @@ pub const DigitalDriver = struct {
             allocator.destroy(self);
             return error.OutOfMemory;
         };
-        // Every failure below frees `self`, leaking the reservation otherwise;
-        // ma_engine_init fails whenever the backend has no device, and games
-        // probing for audio retry.
-        errdefer self.system_state_stack.deinit(allocator);
+        // Every failure below frees `self`; each deinitializes the reserved
+        // stack before the destroy (ma_engine_init fails whenever the
+        // backend has no device, and games probing for audio retry).
+        // An errdefer here would run after that destroy, on freed memory.
         var config = ma.ma_engine_config_init();
         if (@import("builtin").is_test) {
             config.noDevice = ma.MA_TRUE;
@@ -1102,6 +1102,7 @@ pub const DigitalDriver = struct {
         const result = ma.ma_engine_init(&config, &self.engine);
         if (result != ma.MA_SUCCESS) {
             log("ma_engine_init failed: {d} ({s})\n", .{ result, root.maResultDescription(result) });
+            self.system_state_stack.deinit(allocator);
             allocator.destroy(self);
             return error.EngineInitFailed;
         }
@@ -1134,6 +1135,7 @@ pub const DigitalDriver = struct {
         // a Sample3D and write through the wrong layout.
         if (!root.registerDriver(self)) {
             ma.ma_engine_uninit(&self.engine);
+            self.system_state_stack.deinit(allocator);
             allocator.destroy(self);
             return error.DriverHandleUntrackable;
         }

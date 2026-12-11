@@ -41,6 +41,21 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.15] - 2026-12-11
+
+### Fixed
+
+- Live-handle registries that only grew now stop at a ceiling, so an
+  open-without-close loop cannot accumulate engines, soundfonts, capture
+  devices, decoder streams or event systems until the process dies:
+  digital and MIDI drivers (64 each), capture inputs (16), ASI streams
+  (256), memory streams and event constructs (256 each), Redbook handles
+  (16) and Miles event systems (64) refuse new handles past the cap
+  instead of growing without bound. `DigitalDriver.init` also deinitializes
+  its reserved system-state stack before freeing the driver on the
+  engine-init and untrackable paths, instead of through an errdefer that
+  ran after the free.
+
 ## [0.11.14] - 2026-12-11
 
 ### Changed
@@ -3003,7 +3018,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.14...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.15...HEAD
+[0.11.15]: https://github.com/maci0/openmiles/compare/v0.11.14...v0.11.15
 [0.11.14]: https://github.com/maci0/openmiles/compare/v0.11.13...v0.11.14
 [0.11.13]: https://github.com/maci0/openmiles/compare/v0.11.12...v0.11.13
 [0.11.12]: https://github.com/maci0/openmiles/compare/v0.11.11...v0.11.12
