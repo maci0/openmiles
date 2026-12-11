@@ -157,6 +157,9 @@ OpenMiles records notable changes using
   of repeating its literal at every centre and front/back site, and drop an
   orphaned doc block left on `createFileAbsolute` by the deleted
   `createFileTruncating`.
+- Drain the loaded-soundbank registry in `shutdown()` (`closeAllBanks` in
+  `src/engine/soundbank.zig`), so a bank the caller never released no longer
+  leaks its registry entry and metadata copy on every startup/shutdown cycle.
 
 ### Changed
 

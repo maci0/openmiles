@@ -147,6 +147,22 @@ pub fn loadedCount() u32 {
     return @intCast(g_registry.items.len);
 }
 
+/// Force every still-open bank out of the registry and free it, ignoring
+/// outstanding references. root.shutdown() calls this (after the drivers,
+/// whose samples may hold bank pointers) so a caller that never released a
+/// bank, or a host restarting the library in-process, does not leak one
+/// registry entry plus its metadata copy per bank forever. A release after
+/// the drain finds no entry and frees nothing (registryRelease), so a late
+/// deinit cannot double-free.
+pub fn closeAllBanks() void {
+    g_registry_mutex.lockUncancelable(io);
+    var drained = g_registry;
+    g_registry = .empty;
+    g_registry_mutex.unlock(io);
+    for (drained.items) |bank| bank.teardown();
+    drained.deinit(registry_alloc);
+}
+
 /// A found event's bytecode plus a reference on its owning bank. The bytes are
 /// valid only while the reference is held; drop it with `bank.deinit()` after
 /// the walk.
@@ -1079,4 +1095,21 @@ test "the bank registry refuses a new distinct bank past the ceiling" {
     try testing.expectEqual(held.items[0], again);
     again.deinit();
     try testing.expectEqual(@as(u32, @intCast(max_loaded_banks)), loadedCount());
+}
+
+test "closeAllBanks forces still-open banks out of the registry" {
+    const testing = std.testing;
+    var img: [header_size]u8 = @splat(0);
+    std.mem.writeInt(u32, img[off_tag..][0..4], BANK_TAG, .little);
+    std.mem.writeInt(i32, img[off_version..][0..4], @bitCast(BANK_VERSION), .little);
+    std.mem.writeInt(i32, img[off_meta_size..][0..4], @intCast(header_size), .little);
+    try testing.expectEqual(@as(u32, 0), loadedCount());
+    const leaked = try loadFromMemory(testing.allocator, "leaked.mbnk", &img);
+    _ = leaked;
+    try testing.expectEqual(@as(u32, 1), loadedCount());
+    closeAllBanks();
+    try testing.expectEqual(@as(u32, 0), loadedCount());
+    const again = try loadFromMemory(testing.allocator, "again.mbnk", &img);
+    defer again.deinit();
+    try testing.expectEqual(@as(u32, 1), loadedCount());
 }

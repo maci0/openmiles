@@ -2173,6 +2173,9 @@ pub fn shutdown() void {
     // down), then the drivers.
     releaseAllTimers();
     closeAllDrivers();
+    // Banks outlive drivers in the registry; drain them too or a caller
+    // that never released one leaks it per startup/shutdown cycle.
+    soundbank.closeAllBanks();
     // Unpublish the startup provider before freeing it, and empty the
     // application list under the lock, so a concurrent enumeration sees null,
     // not freed memory.

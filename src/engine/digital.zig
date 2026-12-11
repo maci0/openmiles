@@ -960,7 +960,8 @@ pub const DigitalDriver = struct {
     // never above either.
     registry_mutex: std.Io.Mutex = .init,
     providers: std.ArrayListUnmanaged(*root.Provider),
-    timers: std.ArrayListUnmanaged(*root.Timer),
+    // Timers are tracked only in root.global_timers (capped, drained at
+    // shutdown); a per-driver list here was never appended to.
     samples: std.ArrayListUnmanaged(*Sample),
     // Miles 6 master volume, 0..127 as given; scaled to 0..128
     // (mss_math.v6Scale128) on use. Atomic: the setter writes it while
@@ -1045,7 +1046,6 @@ pub const DigitalDriver = struct {
             .engine = undefined,
             .allocator = allocator,
             .providers = .empty,
-            .timers = .empty,
             .samples = .empty,
             .samples_3d = .empty,
             .auto_samples_3d = .empty,
@@ -1285,10 +1285,6 @@ pub const DigitalDriver = struct {
             p.deinit();
         }
         dead_providers.deinit(self.allocator);
-        for (self.timers.items) |t| {
-            t.deinit();
-        }
-        self.timers.deinit(self.allocator);
         // Free filters the game left open. driver_is_dead makes Filter.deinit
         // skip the engine graph (about to go) and this list. Drain under
         // registry_mutex (Filter.init/deinit edit membership under it).
