@@ -16,7 +16,15 @@ does NOT match in, naming the binary, before the run (so also on a
 cached run). No line means the filter matches in both binaries. It
 never reads build output.
 
-Usage: filter_roots.py FILTER
+With `--targets`, it prints the Makefile step(s) that run exactly the
+matching binaries instead, so a filtered run compiles only binaries
+that collect a match (`zig build test` builds both, at ReleaseFast
+cost when -Doptimize is set). `--step` names the step stem: `test` for
+the test binary of each root, `test-baseline` for both baseline
+binaries. A filter matching in no root prints nothing and exits 0, so
+the caller's build.zig no-match refusal stays the one failure.
+
+Usage: filter_roots.py FILTER [--targets] [--step STEM]
 
 Exit status: 0 answered, 1 a root file could not be read, 2 bad invocation.
 """
@@ -143,6 +151,25 @@ def root_matches(root_file: Path, needle: str) -> bool:
     return False
 
 
+def _roots_readable() -> bool:
+    """True when every root file reads; the caller names the failure."""
+    try:
+        for root_file in (path for _, path in ROOTS):
+            root_file.read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"{PROG}: cannot read a test root: {exc}", file=sys.stderr)
+        return False
+    return True
+
+
+def _target_steps(step: str, matches: list[tuple[str, bool]]) -> list[str]:
+    """Per-root step names for the binaries the filter matched in."""
+    stem = {"test_main": "test-main", "test_engine": "test-engine"}
+    if step == "test-baseline":
+        stem = {"test_main": "test-baseline-main", "test_engine": "test-baseline-engine"}
+    return [stem[binary] for binary, matched in matches if matched]
+
+
 def main(argv: list[str] | None = None) -> int:
     """Print one line per binary the filter does not match in."""
     parser = gate_parser(
@@ -161,22 +188,39 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "filter", nargs="?", help="substring of a test name, as passed to -Dtest-filter"
     )
+    parser.add_argument(
+        "--targets",
+        action="store_true",
+        help="print the matching build step(s) instead of notes",
+    )
+    parser.add_argument(
+        "--step",
+        default="test",
+        help="step stem to print with --targets: 'test' (default) or 'test-baseline'",
+    )
     args = parser.parse_args(argv)
     if args.filter is None:
         parser.error("the following arguments are required: filter")
 
-    try:
-        for root_file in (path for _, path in ROOTS):
-            root_file.read_text(encoding="utf-8")
-    except OSError as exc:
-        print(f"{PROG}: cannot read a test root: {exc}", file=sys.stderr)
+    if not _roots_readable():
         return 1
+
+    if args.step not in {"test", "test-baseline"}:
+        print(
+            f"{PROG}: --step must be 'test' or 'test-baseline', got '{args.step}'",
+            file=sys.stderr,
+        )
+        return 2
 
     try:
         matches = [(binary, root_matches(root_file, args.filter)) for binary, root_file in ROOTS]
     except OSError as exc:
         print(f"{PROG}: cannot read a file a test root imports: {exc}", file=sys.stderr)
         return 1
+    if args.targets:
+        for step_name in _target_steps(args.step, matches):
+            print(step_name)
+        return 0
     for binary, matched in matches:
         if not matched:
             print(

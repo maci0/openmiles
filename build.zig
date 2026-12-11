@@ -913,6 +913,30 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&run_engine_tests.step);
     }
 
+    // Per-root run steps: a filtered run compiles only the binary whose
+    // root collects a match, instead of both (the second binary's compile
+    // is the same ReleaseFast cost the filter was avoiding). The Makefile
+    // filtered recipes pick the step(s) from scripts/filter_roots.py
+    // --targets; unfiltered `test` still runs both. These steps never
+    // join `test`, and install nothing, so the default install and the
+    // test-binaries collection gate are unchanged.
+    const test_main_step = b.step("test-main", "Run the src/test_root.zig test binary only (FILTER picks this one)");
+    if (test_arch_blocked) {
+        test_main_step.dependOn(&b.addFail(
+            b.fmt("error: zig build test-main is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
+        ).step);
+    } else {
+        test_main_step.dependOn(&run_mod_tests.step);
+    }
+    const test_engine_step = b.step("test-engine", "Run the src/engine_test_root.zig test binary only (FILTER picks this one)");
+    if (test_arch_blocked) {
+        test_engine_step.dependOn(&b.addFail(
+            b.fmt("error: zig build test-engine is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
+        ).step);
+    } else {
+        test_engine_step.dependOn(&run_engine_tests.step);
+    }
+
     // Same two test binaries at the shipped baseline level (see
     // baseline_test_target), with their own baseline openmiles bundle: the
     // vendored conversions and the Zig float code take the shipped ISA's
@@ -966,6 +990,8 @@ pub fn build(b: *std.Build) void {
     engine_tests_baseline.root_module.addIncludePath(b.path("src"));
     engine_tests_baseline.root_module.addObject(tb_baseline.c_impl);
     const test_baseline_step = b.step("test-baseline", "Run tests at the shipped baseline CPU level");
+    const run_mod_tests_baseline = b.addRunArtifact(mod_tests_baseline);
+    const run_engine_tests_baseline = b.addRunArtifact(engine_tests_baseline);
     if (test_arch_blocked) {
         test_baseline_step.dependOn(&b.addFail(
             b.fmt("error: zig build test-baseline is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
@@ -975,11 +1001,31 @@ pub fn build(b: *std.Build) void {
         // the baseline engine binary otherwise recompiles the bundle to
         // run zero conversion tests.
         if (test_filter == null or rootMatchesFilter(b, "test_root.zig", test_filter.?)) {
-            test_baseline_step.dependOn(&b.addRunArtifact(mod_tests_baseline).step);
+            test_baseline_step.dependOn(&run_mod_tests_baseline.step);
         }
         if (test_filter == null or rootMatchesFilter(b, "engine_test_root.zig", test_filter.?)) {
-            test_baseline_step.dependOn(&b.addRunArtifact(engine_tests_baseline).step);
+            test_baseline_step.dependOn(&run_engine_tests_baseline.step);
         }
+    }
+    // Per-root baseline steps, for the same filtered-run reason as
+    // test-main/test-engine above: the shipped-baseline gate filters to
+    // the conversion tests, which live only in the main root, so the
+    // engine baseline binary (a full ReleaseFast compile) ran zero tests.
+    const test_baseline_main_step = b.step("test-baseline-main", "Run the baseline main test binary only");
+    if (test_arch_blocked) {
+        test_baseline_main_step.dependOn(&b.addFail(
+            b.fmt("error: zig build test-baseline-main is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
+        ).step);
+    } else {
+        test_baseline_main_step.dependOn(&run_mod_tests_baseline.step);
+    }
+    const test_baseline_engine_step = b.step("test-baseline-engine", "Run the baseline engine test binary only");
+    if (test_arch_blocked) {
+        test_baseline_engine_step.dependOn(&b.addFail(
+            b.fmt("error: zig build test-baseline-engine is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
+        ).step);
+    } else {
+        test_baseline_engine_step.dependOn(&run_engine_tests_baseline.step);
     }
 
     // Build-only step: installs both test binaries under

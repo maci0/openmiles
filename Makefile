@@ -137,9 +137,13 @@ list-tests:
 # passed" settles it. The summary is per binary for the two test roots, and a
 # cached run prints no count, so a filter matching nothing in one root would
 # read green. The recipes therefore first match the filter against each
-# root's declared test names (scripts/filter_roots.py) and name the binary
-# that runs zero tests; grepping the summary's wording fired on every cached
-# run and would retire silently if a Zig upgrade renamed the line.
+# root's declared test names (scripts/filter_roots.py): filtered runs invoke
+# only the per-root step(s) that collect a match (test-main/test-engine, or
+# test-baseline-main/test-baseline-engine), so a one-root filter never pays
+# the other binary's compile; a filter matching nowhere prints no step and
+# the build.zig no-match refusal below still fails it. Grepping the
+# summary's wording fired on every cached run and would retire silently if
+# a Zig upgrade renamed the line.
 #
 # The summary counts skips without naming them. scripts/print_test_skips.sh
 # lists src/ SkipZigTest sites and reports active skips: the soundfont fixture,
@@ -153,10 +157,9 @@ test: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
-	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \
-	  out=$$(zig build test -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
-	  printf '%s\n' "$$out"; \
-	  exit $$rc; \
+	  steps=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets ) || exit 1; \
+	  if [ -z "$$steps" ]; then zig build test -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
+	  for s in $$steps; do zig build "$$s" -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes"; \
@@ -173,10 +176,9 @@ test-shipped: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
-	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \
-	  out=$$(zig build test -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
-	  printf '%s\n' "$$out"; \
-	  exit $$rc; \
+	  steps=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets ) || exit 1; \
+	  if [ -z "$$steps" ]; then zig build test -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
+	  for s in $$steps; do zig build "$$s" -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes"; \
@@ -194,12 +196,11 @@ test-baseline: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
-	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \
-	  out=$$(zig build test-baseline -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
-	  printf '%s\n' "$$out"; \
-	  exit $$rc; \
+	  steps=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets --step test-baseline ) || exit 1; \
+	  if [ -z "$$steps" ]; then zig build test-baseline -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
+	  for s in $$steps; do zig build "$$s" -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \
-	  zig build test-baseline -Doptimize=ReleaseFast -Dtest-filter="vendored PCM conversion" --summary all; \
+	  zig build test-baseline-main -Doptimize=ReleaseFast -Dtest-filter="vendored PCM conversion" --summary all; \
 	fi
 
 # The undefined-behaviour sanitizer build. Separate from `test` because it
@@ -211,10 +212,9 @@ sanitize: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
-	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \
-	  out=$$(zig build test -Dsanitize -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
-	  printf '%s\n' "$$out"; \
-	  exit $$rc; \
+	  steps=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets ) || exit 1; \
+	  if [ -z "$$steps" ]; then zig build test -Dsanitize -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
+	  for s in $$steps; do zig build "$$s" -Dsanitize -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes"; \
@@ -234,10 +234,9 @@ test-v4: check-toolchain check-interpreter
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" | grep -v "Miles 6" | grep -v "preference defaults" || true; \
 	  case "AIL_set_sample_info channel_mask round-trips via channel_count" in *"$$FILTER"*) echo "note: 'AIL_set_sample_info channel_mask round-trips via channel_count' skipped: mss_version < 80 in this build (v8+ field only)";; esac; \
-	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \
-	  out=$$(zig build test -Dmss-version=4 -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
-	  printf '%s\n' "$$out"; \
-	  exit $$rc; \
+	  steps=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets ) || exit 1; \
+	  if [ -z "$$steps" ]; then zig build test -Dmss-version=4 -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
+	  for s in $$steps; do zig build "$$s" -Dmss-version=4 -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes" | grep -v "Miles 6" | grep -v "preference defaults" || true; \

@@ -428,7 +428,7 @@ jobs:
         # is exercised. It needs no make, so it runs where the Ubuntu
         # shipped-mode step cannot.
         shell: bash
-        run: zig build test-baseline -Doptimize=ReleaseFast -Dtest-filter="vendored PCM conversion" --summary all
+        run: zig build test-baseline-main -Doptimize=ReleaseFast -Dtest-filter="vendored PCM conversion" --summary all
 
       # Log the Ubuntu-only steps (no make/uv/shellcheck on Windows) so a
       # green Windows leg does not read as the full gate.
