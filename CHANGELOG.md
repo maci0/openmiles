@@ -41,6 +41,21 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-11
+
+### Changed
+
+- README header logos upgraded to crisp SVGs (light/dark pair, plus new
+  program icons under `docs/`). No exported behaviour change.
+
+### Fixed
+
+- The release archive now carries `docs/logo-dark.svg` and
+  `docs/logo-light.svg`, which the shipped `README.md` references; it
+  previously shipped only `docs/logo.svg`, so both picture sources 404ed
+  on unpack. `scripts/check_release_archive.py` now also checks inline
+  HTML `src`/`srcset` references, which its Markdown-link check missed.
+
 ## [0.11.0] - 2026-12-09
 
 ### Changed
@@ -2385,7 +2400,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/maci0/openmiles/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/maci0/openmiles/compare/v0.10.26...v0.11.0
 [0.10.26]: https://github.com/maci0/openmiles/compare/v0.10.25...v0.10.26
 [0.10.25]: https://github.com/maci0/openmiles/compare/v0.10.24...v0.10.25

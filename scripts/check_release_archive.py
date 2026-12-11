@@ -38,6 +38,14 @@ ENTRY_RE = re.compile(r'^\s+"(?P<name>[^":]+):(?P<src>[^"]+)"\s*$', re.MULTILINE
 # parentheses. The caller strips title text and "#anchor".
 LINK_RE = re.compile(r"\]\(([^)]*)\)")
 
+# An inline HTML image reference, which Markdown files also carry (the
+# README picture element). LINK_RE never sees these, so a shipped file
+# naming one the archive lacks passed the gate while its reference 404ed
+# on unpack. srcset carries one candidate per comma-separated entry, each
+# "<url> <descriptor>".
+SRC_RE = re.compile(r'\bsrc\s*=\s*"([^"]+)"')
+SRCSET_RE = re.compile(r'\bsrcset\s*=\s*"([^"]+)"')
+
 # A SHA256SUMS line is "<hex digest>  <path>"; the path is the second field.
 SUMS_LINE_RE = re.compile(r"^(?P<digest>[0-9a-f]{64})\s+(?P<path>\S.*)$")
 
@@ -115,19 +123,25 @@ def main() -> int:  # noqa: C901
     # A relative link from a shipped file is dead unless the archive carries
     # its target. Resolve against the entry's own directory: the archive
     # unpacks flat and the link was written from the file's tree position.
+    # HTML src/srcset references are checked the same way: Markdown files
+    # carry them beside Markdown links, and the archive owes both.
     for name, src in entries:
         src_path = ROOT / src
         if src_path.suffix != ".md" or not src_path.is_file():
             continue
         here = posixpath.dirname(name)
         text = src_path.read_text(encoding="utf-8")
-        for m in LINK_RE.finditer(text):
-            target = link_target(m.group(1))
+        refs = [(m.start(), m.group(1)) for m in LINK_RE.finditer(text)]
+        refs += [(m.start(), m.group(1)) for m in SRC_RE.finditer(text)]
+        for m in SRCSET_RE.finditer(text):
+            refs += [(m.start(), cand.split(maxsplit=1)[0]) for cand in m.group(1).split(",")]
+        for pos, raw in refs:
+            target = link_target(raw)
             if target is None:
                 continue
             resolved = posixpath.normpath(posixpath.join(here, target))
             if resolved not in shipped:
-                line = text.count("\n", 0, m.start()) + 1
+                line = text.count("\n", 0, pos) + 1
                 problems.append(
                     f"{name}:{line} links {target}, which the release archive does not carry"
                 )
