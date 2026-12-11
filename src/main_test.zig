@@ -9083,6 +9083,40 @@ test "v9 bus limiter: soft-clip math + attach/detach lifecycle" {
     api_v9.AIL_bus_enable_limiter(drv, 0, 1); // re-enable; freed by driver deinit
 }
 
+test "v9 bus limiter process: early loud sample still soft-clips whole block" {
+    // Process-level pin for the peak scan's early exit: a loud sample at
+    // frame 0 (and a NaN at frame 0) must route the whole block through
+    // softClip exactly as the full scan did, trailing quiet samples intact.
+    var in_buf = [8]f32{ 2.0, -2.0, 0.5, -0.5, 0.25, -0.25, 0.0, -0.0 };
+    var out_buf = [8]f32{ 9, 9, 9, 9, 9, 9, 9, 9 };
+    var ip: [*c]const f32 = &in_buf;
+    var op: [*c]f32 = &out_buf;
+    var inc: u32 = 4;
+    var outc: u32 = 4;
+    openmiles.LimiterNode.process(null, &ip, &inc, &op, &outc);
+    for (0..8) |i| {
+        try testing.expectEqual(openmiles.LimiterNode.softClip(in_buf[i]), out_buf[i]);
+    }
+    // Quiet block: verbatim copy, -0.0 bit preserved.
+    var qin = [4]f32{ 0.5, -0.5, 0.0, -0.0 };
+    var qout = [4]f32{ 9, 9, 9, 9 };
+    var qip: [*c]const f32 = &qin;
+    var qop: [*c]f32 = &qout;
+    var qc: u32 = 2;
+    openmiles.LimiterNode.process(null, &qip, &qc, &qop, &qc);
+    try testing.expectEqual(@as(u32, 0x8000_0000), @as(u32, @bitCast(qout[3])));
+    // NaN first: routes per-sample, NaN passes through, loud still clipped.
+    var nin = [4]f32{ std.math.nan(f32), 2.0, 0.5, -0.5 };
+    var nout = [4]f32{ 9, 9, 9, 9 };
+    var nip: [*c]const f32 = &nin;
+    var nop: [*c]f32 = &nout;
+    var nc: u32 = 2;
+    openmiles.LimiterNode.process(null, &nip, &nc, &nop, &nc);
+    try testing.expect(std.math.isNan(nout[0]));
+    try testing.expectEqual(openmiles.LimiterNode.softClip(2.0), nout[1]);
+    try testing.expectEqual(@as(f32, 0.5), nout[2]);
+}
+
 test "v9 bus compressor installs and reduces peaks" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();

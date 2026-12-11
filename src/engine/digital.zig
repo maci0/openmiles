@@ -434,7 +434,7 @@ pub const LimiterNode = extern struct {
         // false; the result is NaN.
         return if (x < 0) -shaped else shaped;
     }
-    fn process(_: ?*ma.ma_node, ppIn: [*c][*c]const f32, pInCount: [*c]u32, ppOut: [*c][*c]f32, pOutCount: [*c]u32) callconv(.c) void {
+    pub fn process(_: ?*ma.ma_node, ppIn: [*c][*c]const f32, pInCount: [*c]u32, ppOut: [*c][*c]f32, pOutCount: [*c]u32) callconv(.c) void {
         const n = @min(pInCount.*, pOutCount.*);
         const in = ppIn[0];
         const out = ppOut[0];
@@ -446,14 +446,22 @@ pub const LimiterNode = extern struct {
         // An in-place block (in == out) needs no copy at all.
         var peak: f32 = 0.0;
         var has_nan = false;
-        for (in[0 .. @as(usize, n) * 2]) |x| {
-            const ax = @abs(x);
+        const total: usize = @as(usize, n) * 2;
+        var idx: usize = 0;
+        // Stop at the first sample that alone routes to the per-sample loop:
+        // once > knee or NaN, the peak scan cannot return to the memcpy path.
+        while (idx < total) : (idx += 1) {
+            const ax = @abs(in[idx]);
             peak = @max(peak, ax);
-            if (ax != ax) has_nan = true;
+            if (ax != ax) {
+                has_nan = true;
+                break;
+            }
+            if (peak > knee) break;
         }
         if (!has_nan and !(peak > knee)) {
             if (@intFromPtr(in) != @intFromPtr(out)) {
-                @memcpy(out[0 .. @as(usize, n) * 2], in[0 .. @as(usize, n) * 2]);
+                @memcpy(out[0..total], in[0..total]);
             }
         } else {
             // Per frame, both channels per iteration: half the loop compares
