@@ -55,6 +55,12 @@ OpenMiles records notable changes using
   previously shipped only `docs/logo.svg`, so both picture sources 404ed
   on unpack. `scripts/check_release_archive.py` now also checks inline
   HTML `src`/`srcset` references, which its Markdown-link check missed.
+- Event decoder: a CRLF bank file's inter-step line ending (`;\r\n` after a
+  step, `\r\n` before the next type byte) ended the walk, dropping every
+  following step. `nextStep` now skips the line ending at the step boundary;
+  a CR before `;` inside a numeric field was already trimmed.
+- `scripts/check_examples.py` and `scripts/check_header.py`: temp C files are
+  written with `newline="\n"`, so text mode does not CRLF them on Windows.
 
 ## [0.11.0] - 2026-12-09
 

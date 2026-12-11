@@ -707,11 +707,14 @@ def compile_version(zig, version):
     """Compile mss.h with OPENMILES_MSS_VERSION `version` and report the run."""
     with tempfile.TemporaryDirectory() as tmp:
         tu = Path(tmp) / "header_check.c"
+        # newline="\n": text mode would write CRLF on Windows; see
+        # check_examples.py.
         tu.write_text(
             f"#define OPENMILES_MSS_VERSION {version}\n"
             f'#include "{MSS_H}"\n'
             "int main(void) { return 0; }\n",
             encoding="utf-8",
+            newline="\n",
         )
         return compile_header(zig, tu, tmp)
 

@@ -669,9 +669,17 @@ pub fn nextStep(event_string: [*:0]const u8, step: *EVENT_STEP_INFO, scratch: []
 }
 
 fn nextStepDepth(event_string: [*:0]const u8, step: *EVENT_STEP_INFO, scratch: []u8, version_headers: u32) ?[*:0]const u8 {
-    if (event_string[0] == 0) return null;
-    var d = Decoder{ .p = event_string, .wp = scratch.ptr, .wlimit = scratch.ptr + scratch.len };
-    const t: i32 = @as(i32, event_string[0]) - '0';
+    // A CRLF (or LF/CR) bank file puts a line ending between steps:
+    // ";\r\n" after the last field, then the next type byte. Skip the
+    // ending here, at the step boundary only, so string fields keep
+    // their bytes and the type-byte range check below still ends the
+    // walk on any other stray byte. Without this the cursor lands on
+    // CR, reads out of range, and the rest of the event is dropped.
+    var cursor = event_string;
+    while (cursor[0] == '\r' or cursor[0] == '\n') cursor += 1;
+    if (cursor[0] == 0) return null;
+    var d = Decoder{ .p = cursor, .wp = scratch.ptr, .wlimit = scratch.ptr + scratch.len };
+    const t: i32 = @as(i32, cursor[0]) - '0';
     // The step-type byte is file data: a tag outside the enum range must end the
     // walk, not trap the conversion.
     if (t < @backingInt(StepType.start_sound) or t > @backingInt(StepType.move_var)) return null;
@@ -869,6 +877,28 @@ test "nextStep numeric fields tolerate a CRLF trailing CR" {
 
     _ = nextStep(":n;l;1.5\r;tg;0;0;2;", &step, &scratch) orelse return error.TestUnexpectedResult;
     try testing.expectEqual(@as(f32, 1.5), step.u.ramp.time);
+}
+
+test "nextStep tolerates CRLF between steps" {
+    const testing = std.testing;
+    var step: EVENT_STEP_INFO = undefined;
+    var scratch: [256]u8 align(8) = undefined;
+
+    // A CRLF bank file puts ";\r\n" after a step's last field and "\r\n"
+    // before the next type byte. fieldText handles CR before ';'; the
+    // inter-step CRLF must not end the walk: with it, the cursor lands on
+    // CR, whose type tag is out of range, and the ramp decode dropped
+    // the following clear_state.
+    const ramp = ":n;l;1.5;tg;0;0;2;\r\n";
+    const mid = nextStep(ramp, &step, &scratch) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(@as(f32, 1.5), step.u.ramp.time);
+    _ = mid;
+    const joined = ":n;l;1.5;tg;0;0;2;\r\n<;";
+    const first = nextStep(joined, &step, &scratch) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(@as(f32, 1.5), step.u.ramp.time);
+    const end = nextStep(first, &step, &scratch) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(@backingInt(StepType.clear_state), step.type);
+    try testing.expect(end[0] == 0);
 }
 
 test "nextStep stops at a premature NUL inside float/decimal fields" {

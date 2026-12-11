@@ -188,7 +188,11 @@ def main():
                 # S603: fixed argv, no shell, the zig resolved above. Its only
                 # path is the temp file holding this block; no document text
                 # reaches argv.
-                unit.write_text(block, encoding="utf-8")
+                # newline="\n": text mode translates "\n" to CRLF on Windows,
+                # and a CRLF temp TU reads differently from the LF doc block
+                # it was cut from. Siblings writing tree files use write_bytes
+                # for the same reason (gen_sbom.py, check_vendored.py).
+                unit.write_text(block, encoding="utf-8", newline="\n")
                 proc = subprocess.run(  # noqa: S603
                     [
                         zig,
