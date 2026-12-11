@@ -55,6 +55,18 @@ OpenMiles records notable changes using
   registry lock, sample/provider user-data slots are atomic, the MIDI
   sample rate is one atomic load (no torn cached frame time on the audio
   thread), and the one-line temp-directory report cannot tear.
+- The shipped x86-windows DLL cross-build failed again on 64-bit atomics:
+  the sequence time fields used `std.atomic.Value(u64)`, which Zig 0.17.1
+  rejects for x86-windows (`@atomicStore`/`@atomicLoad` accept at most
+  32 bits), so `make cross`, `make check-repro`, the version parity sweep
+  and CI's cross-build all broke while the native build passed. The
+  sequence fields now use a split-halves seqlock atomic
+  (`src/utils/atomic64.zig`), the same pattern `CapturedOnceI64` already
+  uses for the virtual clock base.
+- `make check-repro` now refuses a dirty working tree by name instead of
+  comparing the working tree against `git archive HEAD` and failing (or
+  passing on stale binaries) without naming why: the mirror is HEAD, so
+  an uncommitted change made the two sides different sources.
 
 ## [0.11.8] - 2026-12-11
 

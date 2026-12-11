@@ -65,6 +65,7 @@ pub const unitToMidi127 = @import("utils/saturate.zig").unitToMidi127;
 /// the tests.
 pub const max_file_load_bytes: u64 = @import("utils/limits.zig").max_file_load_bytes;
 pub const speaker = @import("utils/speaker.zig");
+pub const atomic64 = @import("utils/atomic64.zig");
 
 /// Target MSS version (major*10+minor, e.g. 66 = 6.6), selected via -Dmss-version.
 pub const mss_version: u16 = @import("build_options").mss_version;

@@ -864,8 +864,10 @@ pub const Sequence = struct {
     // Every other access runs under state_mutex; the helpers still use
     // release stores / acquire loads, so the unlocked readers synchronize
     // with the audio thread's advances too.
-    time_ms_bits: std.atomic.Value(u64) = .init(0),
-    total_ms_bits: std.atomic.Value(u64) = .init(0),
+    // Split-halves atomics, not std.atomic.Value(u64): the latter does not
+    // compile for x86-windows (see utils/atomic64.zig).
+    time_ms_bits: root.atomic64.AtomicU64 = .{},
+    total_ms_bits: root.atomic64.AtomicU64 = .{},
 
     // Playback flags are written under state_mutex but read without it (by
     // status() on the caller's thread and the root registry's active-sequence

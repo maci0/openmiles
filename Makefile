@@ -271,7 +271,10 @@ cross: check-toolchain
 # Local double-build proof, as in release.yml: rebuild the shipped DLL from a
 # pristine copy (git archive HEAD, so zig-out/ and .zig-cache/ cannot leak in)
 # under a different path, timezone and locale, and cmp the images byte for
-# byte. The global zig cache stays warm on purpose (content-addressed); the
+# byte. The mirror is HEAD, so refuse a dirty tree first: against an
+# unexported or modified working tree the cmp would compare two different
+# sources and fail (or, worse, pass on stale binaries) without naming why.
+# The global zig cache stays warm on purpose (content-addressed); the
 # mirror has its own local cache. Needs git, tar and cmp; names a missing one.
 # git archive + plain `tar -xf` avoids GNU tar's `--null`/`-T -` list mode,
 # which BSD tar (macOS, FreeBSD) rejects.
@@ -282,6 +285,7 @@ cross: check-toolchain
 # libmss32.so to compare, so that half is skipped with a note.
 check-repro: check-toolchain
 	@command -v git >/dev/null 2>&1 || { echo "error: git not found on PATH (needed to stage a pristine copy for check-repro)" >&2; exit 1; }
+	@if [ -n "$$(git status --porcelain --untracked-files=no)" ]; then echo "error: check-repro compares against 'git archive HEAD', so it needs a clean tree; commit or stash the working changes first" >&2; exit 1; fi
 	@command -v tar >/dev/null 2>&1 || { echo "error: tar not found on PATH (needed to stage a pristine copy for check-repro)" >&2; exit 1; }
 	@command -v cmp >/dev/null 2>&1 || { echo "error: cmp not found on PATH (needed to compare the two builds for check-repro)" >&2; exit 1; }
 	zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
