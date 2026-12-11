@@ -325,12 +325,18 @@ def post_cut_problems(version: str) -> list[str]:
         # Fail closed if git is missing, fails or times out. Returning []
         # could pass a STALE changelog, as ci.yml notes for shallow checkouts.
         # Report the likely cause and fix: `--depth 1` can hide a cut commit.
+        # A git-archive / tarball export has no .git at all: rev-parse fails
+        # there too, so name that case instead of leaving a remedy-less fail.
         shallow = _git("rev-parse", "--is-shallow-repository") == "true"
+        in_git_tree = _git("rev-parse", "--git-dir") is not None
         remedy = (
             "this looks like a shallow clone (git fetch --unshallow, or re-clone "
             "with full history); "
             if shallow
             else ""
+            if in_git_tree
+            else "no git repository here (git archive or tarball export; clone with "
+            "git to run make lint, or run make build / make test without it); "
         )
         return [
             (
