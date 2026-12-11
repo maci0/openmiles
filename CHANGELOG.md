@@ -48,6 +48,15 @@ OpenMiles records notable changes using
 - `scripts/package_release.sh` refuses a set-but-empty `SOURCE_DATE_EPOCH`
   instead of silently stamping the HEAD commit time, as the `Makefile`
   already refuses it; only an unset variable uses that default.
+- The enumeration perf gate now charges the labels-tokenize sweep
+  `labelMatch` runs per query term, not only once per visited entry:
+  with many query terms and long labels the inner tokenize rescans the
+  labels per term, and charging once per entry read that shape as
+  linear (`src/engine/miles_events.zig`, `src/main_test.zig`). The
+  MThd perf gate likewise charges one fold unit per candidate, so a
+  multi-byte compare re-read per candidate moves its counter instead
+  of hiding inside the probe spans (`src/engine/audio_detect.zig`).
+  Output unchanged.
 
 ### Changed
 

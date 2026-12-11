@@ -77,6 +77,9 @@ fn globMatch(pat: []const u8, text: []const u8) bool {
     var ti: usize = 0;
     var star: ?usize = null;
     var star_ti: usize = 0;
+    // Each loop step is charged below, retries included, so a body that
+    // rescans text per retry moves the counter on either path out of a
+    // star (see the perf gate's long-label walk).
     while (ti < text.len) {
         enumerate_for_test_visits += 1;
         if (pi < pat.len and pat[pi] == '*') {
@@ -124,13 +127,19 @@ fn labelMatch(labels: []const u8, query: ?[*:0]const u8) bool {
     // Charge this entry's tokenize scans (query span plus labels scan):
     // both run per visited entry, so a shape that grows them (a longer
     // query re-spanned per entry) must move the counter, not hide inside
-    // the visit charge below.
+    // the visit charge below. The inner tokenize runs per query term, so
+    // its labels scan repeats per term: charging `labels.len` once hides
+    // a per-term rescan shape (many query terms x long labels). Charge
+    // labels.len per decoded term attempt, not only per visited entry.
     enumerate_for_test_visits += q.len + labels.len;
     var qit = std.mem.tokenizeAny(u8, q, ", ");
     while (qit.next()) |qterm| {
         var lit = std.mem.tokenizeAny(u8, labels, ", ");
         while (lit.next()) |lbl| {
-            enumerate_for_test_visits += 1;
+            // One attempt (the glob itself charges its steps below) plus
+            // one labels-tokenize sweep, so a term-count-product shape
+            // (qterms x every label) moves the counter per product cell.
+            enumerate_for_test_visits += 1 + labels.len;
             if (globMatch(qterm, lbl)) return true;
         }
     }
@@ -158,16 +167,20 @@ var state_mutex: std.Io.Mutex = .init;
 /// reset: one per binary-search probe past the cursor, one per entry the
 /// scan visits, one per `globMatch` attempt `labelMatch` runs for a
 /// visited entry plus one per `globMatch` loop step (star retries and
-/// '?' continuation skips included), plus the query and labels bytes
-/// `labelMatch` tokenize per visited entry. Test-only work counter: it
-/// lets a test fail when enumeration rescans entries at or before the
-/// walk cursor, whatever path rescans them, and when the per-entry
-/// label work itself grows (e.g. re-tokenizing the query per entry is
-/// charged here, not hidden inside a visit; a glob body that rescans
-/// per retry on a long label moves the step charge, not only the
-/// attempt). Incremented under `stateLock`; production code never
-/// reads it. `globMatch` itself also runs outside enumeration (its own
-/// unit tests), where the charge is unread.
+/// '?' continuation skips included), plus the query bytes `labelMatch`
+/// spans per visited entry and one labels-tokenize sweep (`labels.len`)
+/// per term x label attempt. Test-only work counter: it lets a test fail
+/// when enumeration rescans entries at or before the walk cursor,
+/// whatever path rescans them, and when the per-entry label work itself
+/// grows (e.g. re-tokenizing the query per entry is charged here, not
+/// hidden inside a visit; a glob body that rescans per retry on a long
+/// label moves the step charge, not only the attempt; a label tokenize
+/// repeated per query term moves it per attempt). `labelMatch` runs on
+/// more than enumeration (stop/pause/resume share it), so the counter
+/// also moves there where nobody reads it. Incremented under
+/// `stateLock`; production code never reads it. `globMatch` itself also
+/// runs outside enumeration (its own unit tests), where the charge is
+/// unread.
 pub var enumerate_for_test_visits: usize = 0;
 
 pub fn stateLock() void {

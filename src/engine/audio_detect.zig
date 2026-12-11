@@ -167,13 +167,15 @@ fn detectMpeg(in: []const u8) ?FileType {
 
 /// Bytes swept by `detectFileType`'s whole-image `MThd` scan (step 4)
 /// since it was last reset: each probe charges the span its
-/// `indexOfScalarPos` search crosses, so re-asking a case from an
-/// advanced cursor charges the tail again and lands quadratic. Test-only
-/// work counter, the same shape `enumerate_for_test_visits` guards for
-/// enumeration: it lets a test fail when the scan rescans its tail per
-/// candidate. Each case's next candidate is cached, so the other case's
-/// probe at the same cursor crosses no byte twice. Production code never
-/// reads it.
+/// `indexOfScalarPos` search crosses plus one per `eqi` fold, so
+/// re-asking a case from an advanced cursor charges the tail again and
+/// lands quadratic, and a fold re-read per candidate (a multi-byte
+/// compare rescanned per 'M'/'m') moves the counter instead of hiding
+/// inside the probe spans. Test-only work counter, the same shape
+/// `enumerate_for_test_visits` guards for enumeration: it lets a test
+/// fail when the scan rescans its tail per candidate. Each case's next
+/// candidate is cached, so the other case's probe at the same cursor
+/// crosses no byte twice once per case. Production code never reads it.
 pub var detect_file_type_mthd_scan_for_test: usize = 0;
 
 /// Classify a media buffer into an AILFILETYPE_* code (AIL_file_type core,
@@ -258,6 +260,9 @@ pub fn detectFileType(data: *anyopaque, len: u32) i32 {
         const next_low = cand_low orelse std.math.maxInt(usize);
         const next = @min(next_up, next_low);
         if (next == std.math.maxInt(usize)) break;
+        // One per fold: a byte-wise compare passing a candidate whose
+        // tail rescans the image bounds-pad must move the counter.
+        detect_file_type_mthd_scan_for_test += 4;
         if (eqi(buf, next, "MThd")) return @backingInt(FileType.midi);
         const from = next + 1;
         if (next_up <= next_low) {

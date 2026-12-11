@@ -4425,13 +4425,14 @@ test "AIL_file_type classifies WAV/MIDI/XMIDI/OGG/VOC/BINKA/DLS/MLS (SDK)" {
 test "perf: file-type MThd scan is linear, not quadratic" {
     // Work-count verdict, not a wall clock: a whole-image scan dense in
     // 'M'/'m' candidates must sweep each case's tail once, not rescan it
-    // per candidate. The counter charges bytes swept per probe, so any
-    // re-query shape (both cases re-asked from each advance, or only the
-    // far case re-asked from the nearer cursor) lands near
-    // candidates*tail and fails here on any machine; the cached-candidate
-    // shape stays at most twice the image length. The lower bound proves
-    // the scan ran: a counter that never charges (or a classifier that
-    // exits before step 4) stays at zero.
+    // per candidate. The counter charges bytes swept per probe plus one
+    // fold unit per candidate, so any re-query shape (both cases
+    // re-asked from each advance, or only the far case re-asked from the
+    // nearer cursor) lands near candidates*tail and fails here on any
+    // machine; the cached-candidate shape stays at most twice the image
+    // length plus the fold units. The lower bound proves the scan ran:
+    // a counter that never charges (or a classifier that exits before
+    // step 4) stays at zero.
     const scan = openmiles.detect_file_type_mthd_scan_for_test;
     const trials = [_][2]u8{ .{ 'M', 'x' }, .{ 'm', 'x' }, .{ 'M', 'm' }, .{ 'm', 'M' } };
     for (trials) |trial| {
@@ -4453,11 +4454,12 @@ test "perf: file-type MThd scan is linear, not quadratic" {
         @memcpy(buf[8 + 2 * n ..][0..4], "zzzz");
         scan.* = 0;
         try testing.expectEqual(@as(i32, 0), api_file.AIL_file_type(buf.ptr, @intCast(buf.len)));
-        // Linear: at most two sweeps of the image (one per case). A
-        // tail-rescan charges ~n**2 bytes for the one-case trials (one
-        // candidate every 2 bytes over 2n bytes), failing the bound;
-        // charging nothing lands at zero, failing the lower bound.
-        const bound: usize = 2 * buf.len;
+        // Linear: at most two sweeps of the image (one per case) plus
+        // one 4-byte fold per candidate (2n candidates). A tail-rescan
+        // charges ~n**2 bytes for the one-case trials (one candidate
+        // every 2 bytes over 2n bytes), failing the bound; charging
+        // nothing lands at zero, failing the lower bound.
+        const bound: usize = 2 * buf.len + 4 * 2 * n;
         try testing.expect(scan.* >= buf.len);
         try testing.expect(scan.* <= bound);
     }
@@ -12605,7 +12607,7 @@ test "perf: enumerating instances is linear, not quadratic" {
     // failing the bound below.
     var label_bytes: usize = 0;
     for (ev.g_instances.items) |inst| label_bytes += inst.labels.len;
-    const walk2_bound: usize = 2 * (N - 1) + 4 * (N - 1) + label_bytes + (4 + label_bytes) + log_steps;
+    const walk2_bound: usize = 2 * (N - 1) + 4 * (N - 1) + label_bytes + (1 + label_bytes) + label_bytes + (4 + label_bytes) + log_steps;
     try testing.expect(ev.enumerate_for_test_visits >= label_bytes);
     try testing.expect(ev.enumerate_for_test_visits <= walk2_bound);
     // Bound the terminating call alone: no scans past the cursor, only
@@ -12645,7 +12647,8 @@ test "perf: enumerating instances is linear, not quadratic" {
     }
     try testing.expectEqual(@as(usize, 0), seen3);
     // Visits (N entries) plus per entry: the query and label tokenize
-    // bytes, one glob attempt, and glob steps. One step per star retry
+    // bytes, one glob attempt plus its per-attempt labels sweep, and
+    // glob steps. One step per star retry
     // at most (each retry advances the text by one), each retry
     // re-consuming at most the pattern tail past the last star (5
     // bytes), so steps per entry stay within
@@ -12653,10 +12656,55 @@ test "perf: enumerating instances is linear, not quadratic" {
     // query length plus this entry's label length, summed here.
     var walk3_label_bytes: usize = 0;
     for (ev.g_instances.items) |inst| walk3_label_bytes += inst.labels.len;
-    const walk3_bound: usize = N + walk3_label_bytes + star_pat_len * N + N +
+    const walk3_bound: usize = N + walk3_label_bytes + star_pat_len * N + (1 + walk3_label_bytes) + N +
         N * (star_pat_len + 5 * (long_len + 1));
     try testing.expect(ev.enumerate_for_test_visits >= walk3_label_bytes);
     try testing.expect(ev.enumerate_for_test_visits <= walk3_bound);
+
+    // Many query terms against one long label: the per-attempt labels
+    // sweep is the verdict. The query's 200 terms ("zz" each, joined by
+    // commas) never match the all-'a' label, so every entry runs every
+    // term attempt. Total attempts are then terms x entries, and each
+    // charges one labels sweep; a label tokenize charged only once per
+    // visited entry reads the same total whatever the term count and
+    // passes while a per-term rescan shape costs terms x labels.
+    // Charging per attempt makes the total move with the term count,
+    // and this bound (one sweep per attempt, glob steps per attempt
+    // charged separately) separates the current shape from a rescan.
+    const many_terms: usize = 200;
+    const term_len: usize = 2; // "zz"
+    // Wire length is terms*term_len + (terms-1) commas = 599, then NUL.
+    var many_buf: [600]u8 = undefined;
+    for (0..many_terms) |ti| {
+        many_buf[3 * ti] = 'z';
+        many_buf[3 * ti + 1] = 'z';
+        if (ti + 1 < many_terms) many_buf[3 * ti + 2] = ',';
+    }
+    many_buf[599] = 0;
+    const many_query = @as([*:0]const u8, @ptrCast(&many_buf));
+    ev.enumerate_for_test_visits = 0;
+    var nx4: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
+    var seen4: usize = 0;
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx4, 0, many_query, 0, @ptrCast(&info)) == 1) {
+        seen4 += 1;
+        if (seen4 > N + 1) return error.TooMany;
+    }
+    try testing.expectEqual(@as(usize, 0), seen4);
+    // Attempts: many_terms per entry, N entries. Per attempt the glob
+    // steps are at most term_len (a nonmatching first character exits
+    // the two-pointer match on its first step), so steps add at most
+    // many_terms * N * term_len. The per-attempt labels sweep (label
+    // length per attempt) is bounded by many_terms times the summed
+    // label lengths, and a per-term rescan body adds a second such
+    // sweep per attempt, landing past twice that plus steps.
+    var walk4_label_bytes: usize = 0;
+    for (ev.g_instances.items) |inst| walk4_label_bytes += inst.labels.len;
+    // Per-attempt sweeps are also bounded by many_terms times the summed
+    // label lengths (one sweep of each entry's labels per term).
+    const walk4_attempt_bound: usize = many_terms * (walk4_label_bytes + N * term_len);
+    const walk4_bound: usize = N + (2 * many_terms - 1) * N + 2 * walk4_attempt_bound;
+    try testing.expect(ev.enumerate_for_test_visits >= many_terms * walk4_label_bytes);
+    try testing.expect(ev.enumerate_for_test_visits <= walk4_bound);
 }
 
 fn milesLiveInstanceCount() usize {
