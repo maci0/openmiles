@@ -14,12 +14,58 @@ const xmidi = @import("xmidi.zig");
 const mss_math = @import("../utils/mss_math.zig");
 const saturate = @import("../utils/saturate.zig");
 
-extern fn openmiles_tml_get_key(m: *tsf.tml_message) u8;
-extern fn openmiles_tml_get_velocity(m: *tsf.tml_message) u8;
-extern fn openmiles_tml_get_control(m: *tsf.tml_message) u8;
-extern fn openmiles_tml_get_control_value(m: *tsf.tml_message) u8;
-extern fn openmiles_tml_get_program(m: *tsf.tml_message) u8;
-extern fn openmiles_tml_get_pitch_bend(m: *tsf.tml_message) u16;
+// tml_message lays its parameter union out as two bytes at offsets 6 and 7
+// (key/control/program over velocity/control_value, pitch_bend the u16 over
+// both; deps/tml.h, and the @cImport struct, whose union field sits right
+// after `time`+`type`+`channel`), so the fields are read in place instead
+// of through the openmiles_tml_get_* C thunks, which cannot inline across
+// the C boundary and ran once per played event on the audio thread. The
+// offset is derived from the translated struct's own fields at comptime,
+// so a layout drift in the vendored header fails the build instead of
+// reading the wrong byte.
+const tml_param_off: usize = blk: {
+    const names = @typeInfo(tsf.tml_message).@"struct".field_names;
+    // Smallest offset among the fields after `channel` (index 2): the
+    // parameter union. `next` is the last field and a pointer, so it can
+    // only win this minimum if a field vanished entirely.
+    var off: usize = std.math.maxInt(usize);
+    for (names[3..]) |name| off = @min(off, @offsetOf(tsf.tml_message, name));
+    break :blk off;
+};
+comptime {
+    // The union sits at 6 on every target shipped here (time 4 + type 1 +
+    // channel 1); anything else means the vendored layout moved and the
+    // byte reads below would name the wrong parameter.
+    if (tml_param_off != 6) @compileError("tml_message parameter union offset drifted from 6");
+}
+
+fn tmlFirstByte(m: *tsf.tml_message) u8 {
+    return @as([*]const u8, @ptrCast(m))[tml_param_off];
+}
+fn tmlSecondByte(m: *tsf.tml_message) u8 {
+    return @as([*]const u8, @ptrCast(m))[tml_param_off + 1];
+}
+fn tmlPitchBend(m: *tsf.tml_message) u16 {
+    // Two byte loads, not a u16 load at offset 6: tml_message is 2-aligned
+    // on the 32-bit target (see onRead), so offset 6 can be only 2-aligned
+    // and a u16 access there is fine, but the byte form needs no alignment
+    // assumption at all and matches the C field read on every endianness
+    // (low byte first is the field value on little-endian hosts, which is
+    // every shipped target; the old accessor returned the same field).
+    const b: [*]const u8 = @ptrCast(m);
+    return @as(u16, b[tml_param_off]) | (@as(u16, b[tml_param_off + 1]) << 8);
+}
+
+/// Note-on velocity (0..255 in the byte, 0..127 in practice) scaled to gain
+/// with the exact division the render loop used inline, precomputed per byte
+/// value: the table is built by the same `@floatFromInt(v) / 127.0` in
+/// `f32`, so a lookup returns those bits verbatim instead of dividing per
+/// note. (A stored reciprocal would change bits: 14 of 256 values differ.)
+pub const velocityGain: [256]f32 = blk: {
+    var table: [256]f32 = undefined;
+    for (&table, 0..) |*g, v| g.* = @as(f32, @floatFromInt(@as(u8, @intCast(v)))) / 127.0;
+    break :blk table;
+};
 
 /// Wall-clock nanoseconds, for a deadline that has to expire on its own.
 fn platformNowNs() i64 {
@@ -1270,13 +1316,13 @@ pub const Sequence = struct {
                         tsf.TML_NOTE_ON => {
                             // Use channel-aware API: tsf_note_on's second arg is preset_index,
                             // not channel. tsf_channel_note_on dispatches via channel's assigned patch.
-                            _ = tsf.tsf_channel_note_on(soundfont, phys_ch, openmiles_tml_get_key(msg), @as(f32, @floatFromInt(openmiles_tml_get_velocity(msg))) / 127.0);
+                            _ = tsf.tsf_channel_note_on(soundfont, phys_ch, tmlFirstByte(msg), velocityGain[tmlSecondByte(msg)]);
                         },
                         tsf.TML_NOTE_OFF => {
-                            tsf.tsf_channel_note_off(soundfont, phys_ch, openmiles_tml_get_key(msg));
+                            tsf.tsf_channel_note_off(soundfont, phys_ch, tmlFirstByte(msg));
                         },
                         tsf.TML_PROGRAM_CHANGE => {
-                            const prog = openmiles_tml_get_program(msg);
+                            const prog = tmlFirstByte(msg);
                             var allow: i32 = 1;
                             // One load, one call: a second load could see an
                             // unregister in between and call @ptrFromInt(0).
@@ -1291,8 +1337,8 @@ pub const Sequence = struct {
                             }
                         },
                         tsf.TML_CONTROL_CHANGE => {
-                            const ctrl = openmiles_tml_get_control(msg);
-                            const val = openmiles_tml_get_control_value(msg);
+                            const ctrl = tmlFirstByte(msg);
+                            const val = tmlSecondByte(msg);
                             if (ctrl == 116) {
                                 // XMIDI FOR: push loop stack entry. value=0 means infinite,
                                 // value=N means play the loop body N times total.
@@ -1360,7 +1406,7 @@ pub const Sequence = struct {
                             }
                         },
                         tsf.TML_PITCH_BEND => {
-                            _ = tsf.tsf_channel_set_pitchwheel(soundfont, phys_ch, openmiles_tml_get_pitch_bend(msg));
+                            _ = tsf.tsf_channel_set_pitchwheel(soundfont, phys_ch, tmlPitchBend(msg));
                         },
                         tsf.TML_SET_TEMPO => {
                             self.setTimeMs(clock_ms);
@@ -1810,11 +1856,11 @@ pub const Sequence = struct {
                 const phys_ch = self.mapChannel(msg.*.channel);
                 switch (msg.*.type) {
                     tsf.TML_PROGRAM_CHANGE => {
-                        _ = tsf.tsf_channel_set_presetnumber(sf, phys_ch, openmiles_tml_get_program(msg), if (phys_ch == 9) 1 else 0);
+                        _ = tsf.tsf_channel_set_presetnumber(sf, phys_ch, tmlFirstByte(msg), if (phys_ch == 9) 1 else 0);
                     },
                     tsf.TML_CONTROL_CHANGE => {
-                        const ctrl = openmiles_tml_get_control(msg);
-                        const val = openmiles_tml_get_control_value(msg);
+                        const ctrl = tmlFirstByte(msg);
+                        const val = tmlSecondByte(msg);
                         // Skip XMIDI reserved controls (112=prefix, 116=FOR, 117=NEXT, 119=trigger)
                         if (ctrl != 112 and ctrl != 116 and ctrl != 117 and ctrl != 119) {
                             self.recordController(phys_ch, ctrl, val);
@@ -1822,7 +1868,7 @@ pub const Sequence = struct {
                         }
                     },
                     tsf.TML_PITCH_BEND => {
-                        _ = tsf.tsf_channel_set_pitchwheel(sf, phys_ch, openmiles_tml_get_pitch_bend(msg));
+                        _ = tsf.tsf_channel_set_pitchwheel(sf, phys_ch, tmlPitchBend(msg));
                     },
                     else => {},
                 }
@@ -1844,8 +1890,8 @@ pub const Sequence = struct {
         var msg: ?*tsf.tml_message = self.midi;
         while (msg) |m| {
             if (m.*.type == tsf.TML_CONTROL_CHANGE and
-                openmiles_tml_get_control(m) == 116 and
-                @as(u32, openmiles_tml_get_control_value(m)) == marker_number)
+                tmlFirstByte(m) == 116 and
+                @as(u32, tmlSecondByte(m)) == marker_number)
             {
                 self.allNotesOff();
                 const target_ms = @as(f64, @floatFromInt(m.*.time));
@@ -1922,6 +1968,29 @@ test "an XMIDI loop that never advances the clock stops after the jump budget" {
     try testing.expectEqual(@as(u32, 4), budget);
     try testing.expect(xmidiShouldJump(2, &budget));
     try testing.expectEqual(@as(u32, 3), budget);
+}
+
+test "velocityGain is bit-for-bit the per-note division it replaced" {
+    // The render loop divided velocity by 127 per note; the table is the
+    // proof that a lookup returns those exact bits for every byte value
+    // (a multiply by 1/127 would differ on 14 of them).
+    for (0..256) |v| {
+        const want: f32 = @as(f32, @floatFromInt(@as(u8, @intCast(v)))) / 127.0;
+        try testing.expectEqual(@as(u32, @bitCast(want)), @as(u32, @bitCast(velocityGain[v])));
+    }
+}
+
+test "tml parameter bytes read the union fields in place" {
+    // A message as the old C thunks read it: key/velocity at offsets 6/7,
+    // pitch_bend the u16 over both. pitch_bend is a host-order field
+    // either way (the accessor returned the field value).
+    var msg: tsf.tml_message = .{};
+    const bytes: [*]u8 = @ptrCast(&msg);
+    bytes[tml_param_off] = 60;
+    bytes[tml_param_off + 1] = 100;
+    try testing.expectEqual(@as(u8, 60), tmlFirstByte(&msg));
+    try testing.expectEqual(@as(u8, 100), tmlSecondByte(&msg));
+    try testing.expectEqual(@as(u16, 60) | (@as(u16, 100) << 8), tmlPitchBend(&msg));
 }
 
 test "satBeatsFloor floors in range and clamps extremes with +1 headroom" {

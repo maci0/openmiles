@@ -1165,24 +1165,20 @@ pub const DigitalDriver = struct {
         if (frames != null and frame_count > 0) {
             const total: usize = @intCast(frame_count * self.engine_channels);
             const vals = frames[0..total];
-            // Single scan with early exit: a block already in range (the
-            // common case) is only read, never stored; clipToFullScale would
-            // return every sample verbatim there (-0.0 included), so skipping
-            // its stores leaves the block byte-identical. The scan breaks at
-            // the first sample that needs clipping (out of range or NaN,
-            // which fails `>= -1.0 and <= 1.0` exactly as in clipToFullScale),
-            // then clipping resumes from that sample instead of rescanning
-            // the in-range prefix the scan just proved needs no store:
-            // clipToFullScale is the identity there (see its fast path).
-            var first_clip: usize = vals.len;
-            for (vals, 0..) |v, vi| {
-                if (!(v >= -1.0 and v <= 1.0)) {
-                    first_clip = vi;
-                    break;
-                }
-            }
-            if (first_clip < vals.len) {
-                for (vals[first_clip..]) |*v| v.* = clipToFullScale(v.*);
+            // One fused pass, each sample read once. Until the first sample
+            // needs clipping (out of range or NaN, which fails the in-range
+            // test exactly as in clipToFullScale's fast path), samples are
+            // only read: clipToFullScale would return each in-range sample
+            // verbatim (-0.0 included), so leaving it in place leaves the
+            // prefix byte-identical. From that sample on, every sample goes
+            // through clipToFullScale (identity in range, clamp or silence
+            // out of it). The result matches a full clip pass bit for bit,
+            // without the old scan-then-reclip second read of the tail.
+            var clipping = false;
+            for (vals) |*v| {
+                if (!clipping and v.* >= -1.0 and v.* <= 1.0) continue;
+                clipping = true;
+                v.* = clipToFullScale(v.*);
             }
         }
         // Atomic: written on the app thread by AIL_register_mix_callback.

@@ -83,11 +83,7 @@ int AIL_mem_printf(void* mem, const char* fmt, ...) {
 // it, so a no-op is faithful.
 void mss_stream_background_stub(void) {}
 
-// Named accessors for tml_message's anonymous-union fields, which Zig's
-// @cImport cannot reach.
-unsigned char openmiles_tml_get_key(tml_message* m) { return m->key; }
-unsigned char openmiles_tml_get_velocity(tml_message* m) { return m->velocity; }
-unsigned char openmiles_tml_get_control(tml_message* m) { return m->control; }
-unsigned char openmiles_tml_get_control_value(tml_message* m) { return m->control_value; }
-unsigned char openmiles_tml_get_program(tml_message* m) { return m->program; }
-unsigned short openmiles_tml_get_pitch_bend(tml_message* m) { return m->pitch_bend; }
+// No openmiles_tml_get_* accessors: tml_message's anonymous-union fields are
+// unreachable through Zig's @cImport, so src/engine/midi.zig reads the
+// parameter bytes in place (tmlFirstByte/tmlSecondByte) instead of calling
+// through this file once per played event.
