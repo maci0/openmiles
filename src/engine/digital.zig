@@ -347,10 +347,11 @@ fn cleanupLoadedSound(self: anytype) void {
 fn mixTimeMsToFrames(mix_ms: u64, sample_rate: u32) u64 {
     if (sample_rate == 0) return 0;
     const rate: u128 = sample_rate;
-    // Exact in u128 (u64 ms * u32 rate < 2^96): bounding ms by maxInt/rate
-    // first saturated 1 ms in the past at the top of the range, and a plain
-    // u64 product would wrap into the past instead.
-    return @intCast(@min(@as(u128, mix_ms) * rate / 1000, std.math.maxInt(u64)));
+    // Exact in u128 (u64 ms * u32 rate < 2^96): no u64 wrap into the past and
+    // no ms-bound clamp short of maxInt at the top of the range. +500 rounds
+    // to nearest frame, like msPosition/seekMsPosition; truncation starts
+    // every schedule up to a frame early.
+    return @intCast(@min((@as(u128, mix_ms) * rate + 500) / 1000, std.math.maxInt(u64)));
 }
 
 /// PCM frames elapsed on the engine clock; relative playback delays are
@@ -1431,7 +1432,7 @@ fn wavSourceFormat(data: []const u8) WavSourceFormat {
                 if (block_align > 4 * @as(u32, channels)) {
                     // 4 header bytes per channel (holding the first sample),
                     // then two 4-bit samples per byte.
-                    out.adpcm = .{ block_align, (block_align - 4 * @as(u32, channels)) * 2 / @as(u32, channels) + 1 };
+                    out.adpcm = .{ block_align, audio_encoding.imaSamplesPerBlock(block_align, channels) };
                 }
             }
             return out;
@@ -2536,7 +2537,12 @@ pub const Sample = struct {
         // Clamp the delay to <=1s so huge/Inf inputs cannot overflow
         // @intFromFloat or exceed the delay node.
         const max_delay: u64 = @as(u64, sample_rate);
-        const delay_frames: u32 = @intCast(@max(@as(u64, 1), @min(satU64(@floatCast(reflect_time * @as(f32, @floatFromInt(sample_rate)))), max_delay)));
+        // f64 product with rounding: in f32 the product loses whole frames
+        // above 2^24 (a 1 s delay at 192 kHz is 192000, spacing 0.015625:
+        // truncating there drops up to a frame), and truncation always
+        // shortens the delay. satU64 keeps huge/Inf inputs clamped below.
+        const delay_seconds: f64 = @as(f64, reflect_time) * @as(f64, @floatFromInt(sample_rate));
+        const delay_frames: u32 = @intCast(@max(@as(u64, 1), @min(satU64(@round(delay_seconds)), max_delay)));
         // Higher room_type = longer decay. Clamped below too (negative decay
         // inverts the feedback phase). NaN -> 0, not std.math.clamp's hi
         // (0.95, the longest tail); +Inf -> 0.95, -Inf -> 0.
@@ -3458,8 +3464,13 @@ test "mixer milliseconds convert to engine frames at the engine rate" {
     // 1 s of mixer time is the engine's own frame count, not one frame.
     try std.testing.expectEqual(@as(u64, 44_100), mixTimeMsToFrames(1_000, 44_100));
     try std.testing.expectEqual(@as(u64, 0), mixTimeMsToFrames(0, 48_000));
-    // Sub-millisecond remainders truncate downward.
+    // Sub-millisecond remainders round to the nearest frame: 1 ms at
+    // 44100 Hz is 44.1 frames, not 44.
+    try std.testing.expectEqual(@as(u64, 44), mixTimeMsToFrames(1, 44_100));
+    try std.testing.expectEqual(@as(u64, 45), mixTimeMsToFrames(1, 44_500));
     try std.testing.expectEqual(@as(u64, 1), mixTimeMsToFrames(1, 1_000));
+    // A near-maxInt engine rate must not overflow the remainder term.
+    try std.testing.expect(mixTimeMsToFrames(std.math.maxInt(u64), std.math.maxInt(u32)) > 0);
     // A far-future timestamp saturates rather than wrap into the past (an
     // immediate start): the exact product converted, not merely past a
     // ms-boundary clamp (which left maxInt/rate*rate/1000 a fortieth of the

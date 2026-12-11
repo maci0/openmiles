@@ -3190,6 +3190,33 @@ test "Sample setReverb NaN room type builds no feedback tail" {
     try testing.expectEqual(@as(f32, 0.0), openmiles.ma.ma_delay_node_get_decay(sample.reverb_node.?));
 }
 
+test "reverb delay rounds to the nearest frame at the engine rate" {
+    // 0.3 s at 44100 Hz is 13230 frames exactly; in f32 the product is
+    // 13229.999... and truncation gave 13229.
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const sample = try openmiles.Sample.init(driver);
+    defer sample.deinit();
+    const wav = try zeroWav(allocator);
+    defer allocator.free(wav);
+    try sample.loadFromMemory(wav, true);
+    sample.setReverb(2.5, 0.7, 0.3);
+    try testing.expectEqual(@as(u32, 13230), sample.reverb_delay_frames);
+}
+
+test "v9 loop samples round to the nearest frame on stereo samples" {
+    // 3 per-channel samples on a stereo sample is frame 1.5: rounding
+    // reports it back as 3 samples; flooring moved the loop half a frame.
+    const s = try loadedSample(testing.allocator, 4096, 2, 8000); // stereo 16-bit
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+    try testing.expectEqual(@as(i32, 1), api_v9.AIL_set_sample_loop_samples(s, 3, 4000));
+    try testing.expectEqual(@as(u64, 2), s.loop_start_frame);
+    try testing.expectEqual(@as(u64, 2000), s.loop_end_frame);
+}
+
 test "huge finite cone angles saturate to a bounded value" {
     // f32max degrees * pi/180 stays finite (~5.9e36 rad), but an angle
     // that large is noise to the spatializer's cos(). Saturation keeps
