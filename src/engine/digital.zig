@@ -1815,13 +1815,13 @@ pub const Sample = struct {
 
     /// Context for ma_decoder_init's bounded read/seek callbacks, so miniaudio
     /// reads a raw pointer without a Zig slice past the real allocation.
-    pub const BoundedMemCtx = struct {
+    const BoundedMemCtx = struct {
         base: [*]const u8,
         size: usize,
         cursor: usize,
     };
 
-    pub fn boundedMemRead(pDecoder: [*c]ma.ma_decoder, pBufferOut: ?*anyopaque, bytesToRead: usize, pBytesRead: ?*usize) callconv(.c) ma.ma_result {
+    fn boundedMemRead(pDecoder: [*c]ma.ma_decoder, pBufferOut: ?*anyopaque, bytesToRead: usize, pBytesRead: ?*usize) callconv(.c) ma.ma_result {
         const user_data = pDecoder.*.pUserData orelse {
             if (pBytesRead) |br| br.* = 0;
             return ma.MA_INVALID_ARGS;
@@ -1840,7 +1840,7 @@ pub const Sample = struct {
         return if (to_read < bytesToRead) ma.MA_AT_END else ma.MA_SUCCESS;
     }
 
-    pub fn boundedMemSeek(pDecoder: [*c]ma.ma_decoder, byteOffset: ma.ma_int64, origin: ma.ma_seek_origin) callconv(.c) ma.ma_result {
+    fn boundedMemSeek(pDecoder: [*c]ma.ma_decoder, byteOffset: ma.ma_int64, origin: ma.ma_seek_origin) callconv(.c) ma.ma_result {
         const user_data = pDecoder.*.pUserData orelse return ma.MA_INVALID_ARGS;
         const ctx: *BoundedMemCtx = @ptrCast(@alignCast(user_data));
         const new_pos: i64 = switch (origin) {
@@ -3259,13 +3259,6 @@ pub const Sample3D = struct {
         }
     }
 
-    /// Whether serve()'s auto-tick has work for this source. Takes primitive
-    /// args so the per-sample, per-frame call needs no proof of Sample3D field
-    /// stability mid-loop.
-    fn autoUpdateActive(auto: bool, vx: f32, vy: f32, vz: f32) bool {
-        return auto and !(vx == 0 and vy == 0 and vz == 0);
-    }
-
     /// Explicit AIL_3D_update_position step: advance position by velocity over
     /// `dt_ms`. Skips a sample at rest; unlike the auto-tick updatePositionAuto
     /// it ignores `auto_update`.
@@ -3293,7 +3286,7 @@ pub const Sample3D = struct {
     /// serve() auto-tick: dt is finite (see serve), so it skips
     /// advancePosition's finite guard.
     fn updatePositionAuto(self: *Sample3D, dt_ms: f32) void {
-        if (!autoUpdateActive(self.auto_update, self.velocity_x, self.velocity_y, self.velocity_z)) return;
+        if (!self.auto_update or (self.velocity_x == 0 and self.velocity_y == 0 and self.velocity_z == 0)) return;
         self.advancePositionUnchecked(dt_ms);
     }
 

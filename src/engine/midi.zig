@@ -267,7 +267,7 @@ pub const MidiDriver = struct {
     /// How long a swap waits for in-flight renders before giving up on closing
     /// the displaced bank. One render is a single audio buffer, so a render
     /// this far past it is parked, not rendering.
-    pub const swap_wait_budget_ms: u64 = 500;
+    const swap_wait_budget_ms: u64 = 500;
     const swap_wait_budget_ns: i64 = @intCast(swap_wait_budget_ms * std.time.ns_per_ms);
     // Gap between claim checks: long enough not to spin a core the audio
     // thread needs, short enough that a render already on its way out still
@@ -312,7 +312,7 @@ pub const MidiDriver = struct {
     /// records paths), or null. A load via the file callbacks has no image
     /// identity (its buffer is released on return and forgetSoundfontImage
     /// dropped the record), so repeat loads match on the name.
-    pub fn soundfontFromFilename(self: *const MidiDriver, filename: []const u8) ?*tsf.tsf {
+    fn soundfontFromFilename(self: *const MidiDriver, filename: []const u8) ?*tsf.tsf {
         if (self.soundfont_path == null) return null;
         // Resolve into a stack buffer: this runs on every repeat load, and a
         // heap dupe + free per call is churn. A name that does not fit or
@@ -757,7 +757,7 @@ pub fn releaseChannel(owner: *anyopaque, channel: i32) void {
 /// pointer, each leak costing one of the 15 lockable channels for the process
 /// life until AIL_lock_channel answers -1 forever. Teardown can only release
 /// by owner, since a single release call names one channel.
-pub fn releaseAllChannels(owner: *anyopaque) void {
+fn releaseAllChannels(owner: *anyopaque) void {
     locked_channels_mutex.lockUncancelable(io);
     defer locked_channels_mutex.unlock(io);
     for (&locked_channels) |*slot| {
@@ -940,7 +940,7 @@ pub const Sequence = struct {
     pub fn setTimeMs(self: *Sequence, v: f64) void {
         self.time_ms_bits.store(@bitCast(v), .release);
     }
-    pub fn totalMs(self: *const Sequence) f64 {
+    fn totalMs(self: *const Sequence) f64 {
         return @bitCast(self.total_ms_bits.load(.acquire));
     }
     pub fn setTotalMs(self: *Sequence, v: f64) void {
@@ -950,7 +950,7 @@ pub const Sequence = struct {
     pub fn gain(self: *const Sequence) f32 {
         return @bitCast(self.volume_bits.load(.acquire));
     }
-    pub fn setVolumeBits(self: *Sequence, v: f32) void {
+    fn setVolumeBits(self: *Sequence, v: f32) void {
         self.volume_bits.store(@bitCast(v), .release);
     }
 
@@ -1802,7 +1802,7 @@ pub const Sequence = struct {
         try self.loadMidi(@as([*]const u8, @ptrCast(data))[0..@intCast(size)], 0);
     }
 
-    pub fn ensureSoundInitialized(self: *Sequence) !void {
+    fn ensureSoundInitialized(self: *Sequence) !void {
         if (self.is_initialized) return;
         // Auto-create a digital driver if none exists (the game may have opened
         // only a MIDI driver), via openDigitalDriver: init() alone leaves it

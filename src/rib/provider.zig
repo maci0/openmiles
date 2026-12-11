@@ -50,9 +50,9 @@ pub const max_open_images: usize = 64;
 
 pub const RIB_alloc_provider_handle_ptr = *const fn (i32) callconv(.c) HPROVIDER;
 
-pub const RIB_register_interface_ptr = *const fn (HPROVIDER, [*c]const u8, i32, [*c]RIB_INTERFACE_ENTRY) callconv(.c) usize;
+const RIB_register_interface_ptr = *const fn (HPROVIDER, [*c]const u8, i32, [*c]RIB_INTERFACE_ENTRY) callconv(.c) usize;
 
-pub const RIB_unregister_interface_ptr = *const fn (usize) callconv(.c) void;
+const RIB_unregister_interface_ptr = *const fn (usize) callconv(.c) void;
 
 pub const RIB_Main_ptr = *const fn (HPROVIDER, u32, RIB_alloc_provider_handle_ptr, RIB_register_interface_ptr, RIB_unregister_interface_ptr) callconv(.c) i32;
 
@@ -556,7 +556,7 @@ pub const Interface = struct {
     }
 };
 
-pub const HPROVIDER = ?*anyopaque;
+const HPROVIDER = ?*anyopaque;
 
 /// Identity of an in-memory plugin image; the open registry dedups on it.
 /// SHA-256 of the content, not the buffer pointer: a different image at a

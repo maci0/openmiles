@@ -95,10 +95,4 @@ pub const Redbook = struct {
             .stopped => 0,
         };
     }
-
-    pub fn trackCount(_: *const Redbook) u32 {
-        // No physical disc: most games handle 0 tracks by falling back to
-        // internal music.
-        return 0;
-    }
 };

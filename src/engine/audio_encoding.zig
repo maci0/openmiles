@@ -283,7 +283,7 @@ fn maResultDescription(result: c_int) []const u8 {
     return text;
 }
 
-pub const DecodedPcm = struct {
+const DecodedPcm = struct {
     samples: []i16, // owned; free with the allocator passed to decodeWavToPcm
     channels: u32,
     rate: u32,

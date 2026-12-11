@@ -18,7 +18,7 @@ const ma = root.ma;
 const io = root.io;
 
 /// Signature of the End-Of-Buffer hook: (ctx, buffer_index, buffer_len, buffer_addr).
-pub const EobHook = *const fn (?*anyopaque, i32, u32, ?*anyopaque) void;
+const EobHook = *const fn (?*anyopaque, i32, u32, ?*anyopaque) void;
 
 const Slot = struct {
     data: ?[*]const u8 = null,

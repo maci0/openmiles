@@ -17,7 +17,7 @@ const win = if (is_windows) struct {
         dwHighDateTime: u32,
     };
 
-    pub const WIN32_FIND_DATAW = extern struct {
+    const WIN32_FIND_DATAW = extern struct {
         dwFileAttributes: u32,
         ftCreationTime: FILETIME,
         ftLastAccessTime: FILETIME,
@@ -30,7 +30,7 @@ const win = if (is_windows) struct {
         cAlternateFileName: [14]u16,
     };
 
-    pub const invalid_handle_value: HANDLE = @ptrFromInt(std.math.maxInt(usize));
+    const invalid_handle_value: HANDLE = @ptrFromInt(std.math.maxInt(usize));
 
     /// MAX_PATH, the bound on cFileName; its UTF-8 form can need up to three
     /// bytes per unit.

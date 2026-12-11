@@ -5424,7 +5424,6 @@ test "Redbook init deinit and default state" {
     try testing.expectEqual(openmiles.RedbookStatus.stopped, rb.status);
     try testing.expectEqual(@as(u32, 0), rb.current_track);
     try testing.expectEqual(@as(u32, 127), rb.volume);
-    try testing.expectEqual(@as(u32, 0), rb.trackCount());
 }
 
 test "Redbook play sets playing state" {
@@ -7417,12 +7416,12 @@ test "Sample setPosition on initialized sample" {
     try testing.expectEqual(@as(u32, 0), sample.getPosition());
 }
 
-test "Redbook trackCount returns 0" {
+test "Redbook tracks returns 0 with no disc" {
     const allocator = testing.allocator;
     const rb = try openmiles.Redbook.init(allocator);
     defer rb.deinit();
 
-    try testing.expectEqual(@as(u32, 0), rb.trackCount());
+    try testing.expectEqual(@as(u32, 0), api_redbook.AIL_redbook_tracks(rb));
 }
 
 test "Sample3D setLoopBlock stores frame boundaries" {

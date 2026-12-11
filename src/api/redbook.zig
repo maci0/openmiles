@@ -49,8 +49,8 @@ pub fn AIL_redbook_status(hb: ?*openmiles.Redbook) callconv(.winapi) u32 {
     return @backingInt(rb.status);
 }
 pub fn AIL_redbook_tracks(hb: ?*openmiles.Redbook) callconv(.winapi) u32 {
-    const rb = hb orelse return 0;
-    return rb.trackCount();
+    _ = hb;
+    return 0; // No physical disc: games fall back to internal music.
 }
 // SDK (mss.h): both declared `void AILCALL`, no return value.
 pub fn AIL_redbook_eject(hb: ?*openmiles.Redbook) callconv(.winapi) void {

@@ -264,7 +264,7 @@ const WindowsDynLib = struct {
     /// because a load is; null on non-Windows.
     pub threadlocal var last_load_error: ?LoadFailure = null;
 
-    pub const LoadFailure = struct {
+    const LoadFailure = struct {
         /// The raw Win32 code.
         win32: u32,
         /// Zig's readable name for the matching std error.

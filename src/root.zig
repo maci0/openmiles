@@ -37,7 +37,6 @@ pub const removeFirst = @import("utils/list.zig").removeFirst;
 pub const removeAt = @import("utils/list.zig").removeAt;
 pub const satI32 = @import("utils/saturate.zig").satI32;
 pub const satU32 = @import("utils/saturate.zig").satU32;
-pub const satU64 = @import("utils/saturate.zig").satU64;
 pub const unitToMidi127 = @import("utils/saturate.zig").unitToMidi127;
 /// The load-size ceiling, defined in utils/limits.zig so pure engine files
 /// can name it without importing this hub. The speaker tables are likewise a
@@ -117,8 +116,6 @@ pub const buildAdpcmWav = audio_encoding.buildAdpcmWav;
 pub const wrapAdpcmInWav = audio_encoding.wrapAdpcmInWav;
 pub const ima_step_table = audio_encoding.ima_step_table;
 pub const ima_index_table = audio_encoding.ima_index_table;
-pub const imaSamplesPerBlock = audio_encoding.imaSamplesPerBlock;
-pub const DecodedPcm = audio_encoding.DecodedPcm;
 pub const decodeWavToPcm = audio_encoding.decodeWavToPcm;
 
 const midi_mod = @import("engine/midi.zig");
@@ -128,7 +125,6 @@ pub const MidiStatus = midi_mod.MidiStatus;
 pub const locked_channels = &midi_mod.locked_channels;
 pub const lockChannel = midi_mod.lockChannel;
 pub const releaseChannel = midi_mod.releaseChannel;
-pub const releaseAllChannels = midi_mod.releaseAllChannels;
 
 pub const Timer = @import("engine/timer.zig").Timer;
 pub const Filter = @import("engine/filter.zig").Filter;
@@ -147,10 +143,6 @@ pub const Interface = rib_mod.Interface;
 pub const InterfaceEntry = rib_mod.InterfaceEntry;
 pub const RIB_INTERFACE_ENTRY = rib_mod.RIB_INTERFACE_ENTRY;
 pub const RIB_ENTRY_TYPE = rib_mod.RIB_ENTRY_TYPE;
-pub const HPROVIDER = rib_mod.HPROVIDER;
-pub const RIB_alloc_provider_handle_ptr = rib_mod.RIB_alloc_provider_handle_ptr;
-pub const RIB_register_interface_ptr = rib_mod.RIB_register_interface_ptr;
-pub const RIB_unregister_interface_ptr = rib_mod.RIB_unregister_interface_ptr;
 pub const RIB_Main_ptr = rib_mod.RIB_Main_ptr;
 pub const callStaticRibMain = rib_mod.callStaticRibMain;
 
@@ -231,7 +223,7 @@ pub const AILSOUNDINFO = @import("utils/soundinfo.zig").AILSOUNDINFO;
 
 /// ADPCMDATA (mss.h): per-stream IMA ADPCM decode state. Only used here to size
 /// AILMIXINFO correctly; UINTa fields are pointer-sized.
-pub const ADPCMDATA = extern struct {
+const ADPCMDATA = extern struct {
     blocksize: u32 = 0,
     extrasamples: u32 = 0,
     blockleft: u32 = 0,
@@ -390,7 +382,7 @@ fn writeErrorLocked(buf: *[256:0]u8, msg: []const u8) void {
 /// Actionable cases (permission denial, a name the host rejects, a
 /// directory) get their own message; anything unrecognised carries its error
 /// name rather than reading as "File not found".
-pub fn setOpenFileError(err: anyerror, path: []const u8) void {
+fn setOpenFileError(err: anyerror, path: []const u8) void {
     switch (err) {
         error.FileNotFound => setFileError("File not found"),
         error.AccessDenied => setFileError("File access denied"),
@@ -416,7 +408,7 @@ pub const SEEK_SET: u32 = 0;
 pub const SEEK_CUR: u32 = 1;
 pub const SEEK_END: u32 = 2;
 
-pub const FileCallbacks = struct {
+const FileCallbacks = struct {
     open: ?*const fn ([*:0]const u8, *u32) callconv(.winapi) u32 = null,
     close: ?*const fn (u32) callconv(.winapi) void = null,
     read: ?*const fn (u32, *anyopaque, u32) callconv(.winapi) u32 = null,
@@ -503,7 +495,7 @@ pub fn fileCallbackReadAll(allocator: std.mem.Allocator, filename: [*:0]const u8
 /// a fresh malloc'd buffer (free with `std.c.free`), then close it. A caller
 /// handing out malloc'd memory skips the allocator form's second allocation
 /// and memcpy.
-pub fn fileCallbackReadAllMalloc(filename: [*:0]const u8) ![]u8 {
+fn fileCallbackReadAllMalloc(filename: [*:0]const u8) ![]u8 {
     const opened = try openVfsSized(filename);
     defer opened.close_fn(opened.handle);
 
@@ -519,7 +511,7 @@ pub fn fileCallbackReadAllMalloc(filename: [*:0]const u8) ![]u8 {
 /// Read the whole VFS file into a caller buffer with room for its full length
 /// (the direct path's `dest` capacity contract), then close it. Returns the
 /// byte count read. No allocation, one read, no copy.
-pub fn fileCallbackReadAllInto(filename: [*:0]const u8, dest: [*]u8) !usize {
+fn fileCallbackReadAllInto(filename: [*:0]const u8, dest: [*]u8) !usize {
     const opened = try openVfsSized(filename);
     defer opened.close_fn(opened.handle);
 
@@ -1301,8 +1293,8 @@ fn snapshotTimers(caller: []const u8) ?[]*Timer {
 // by driver open/close, possibly on a worker thread while the main thread calls
 // the API. Atomic so a reader never sees a torn pointer. Read them through
 // lastDigitalDriver()/lastMidiDriver().
-pub var last_digital_driver: std.atomic.Value(?*DigitalDriver) = .init(null);
-pub var last_midi_driver: std.atomic.Value(?*MidiDriver) = .init(null);
+var last_digital_driver: std.atomic.Value(?*DigitalDriver) = .init(null);
+var last_midi_driver: std.atomic.Value(?*MidiDriver) = .init(null);
 
 pub fn lastDigitalDriver() ?*DigitalDriver {
     return last_digital_driver.load(.acquire);
@@ -1378,7 +1370,7 @@ pub fn unregisterDriver(driver: *DigitalDriver) void {
 /// handle only the first finds it; a second teardown would uninitialize an
 /// engine and free a struct the first close released. Digital drivers match
 /// closes against an open count instead.
-pub fn claimMidiDriverClose(driver: *MidiDriver) bool {
+fn claimMidiDriverClose(driver: *MidiDriver) bool {
     driver_table_mutex.lockUncancelable(io);
     defer driver_table_mutex.unlock(io);
     for (known_midi_drivers.items, 0..) |d, i| {
@@ -1798,7 +1790,7 @@ pub const gainToMssVolume = mss_math.gainToMssVolume;
 /// The library's only monotonic time source: every deadline, period, and
 /// elapsed-counter read goes through it, so a test or simulation can install a
 /// virtual clock and replay a run from the same step sequence.
-pub const Clock = struct {
+const Clock = struct {
     // A mutex, not an atomic: the 32-bit target has no 64-bit atomics, and
     // virtual time is only read while a virtual clock is installed.
     virtual_ns: i64 = 0,
@@ -2130,7 +2122,7 @@ pub fn openDigitalDriver(frequency: u32, bits: i32, channels: i32) ?*DigitalDriv
 
 /// Tear a digital driver down unconditionally; callers have established the
 /// handle is live.
-pub fn destroyDigitalDriver(driver: *DigitalDriver) void {
+fn destroyDigitalDriver(driver: *DigitalDriver) void {
     clearLastDigitalDriver(driver);
     driver.deinit();
 }
@@ -2183,7 +2175,7 @@ pub fn closeMidiDriver(driver: *MidiDriver) void {
 
 /// Tear a MIDI driver down unconditionally, for callers holding a driver the
 /// table no longer names.
-pub fn destroyMidiDriver(driver: *MidiDriver) void {
+fn destroyMidiDriver(driver: *MidiDriver) void {
     clearLastMidiDriver(driver);
     // The driver's sequences keep their table entries, marked orphaned: a
     // release is matched against the entry, so dropping it would make a held
