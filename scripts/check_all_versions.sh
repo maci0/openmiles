@@ -188,6 +188,18 @@ dll="$out_prefix/bin/mss32.dll"
 errfile=$(mktemp zig-out/parity/err.XXXXXX) || exit 1
 for ver in "${VERSIONS[@]}"; do
   ref=$(entry_for "$ver" "${REF_ENTRIES[@]}")
+  # Reference DLLs were named on Windows; their on-disk case varies
+  # (`3.6a-mss32.dll` vs `5.0b-mss32.DLL`). Fall back to a case-insensitive
+  # basename match in the same directory so a case-sensitive checkout
+  # (Linux/macOS) sweeps the file it already has instead of skipping it.
+  if [ ! -f "$ref" ]; then
+    ref_dir=$(dirname -- "$ref")
+    ref_base=$(basename -- "$ref")
+    if [ -d "$ref_dir" ]; then
+      ref_found=$(find "$ref_dir" -maxdepth 1 -type f -iname "$ref_base" | LC_ALL=C sort | head -n 1)
+      if [ -n "$ref_found" ]; then ref=$ref_found; fi
+    fi
+  fi
   if [ ! -f "$ref" ]; then
     # stderr: a sentence in stdout breaks the table.
     echo "v$ver: reference missing ($ref) -- skipped" >&2

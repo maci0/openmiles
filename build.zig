@@ -558,6 +558,13 @@ pub fn build(b: *std.Build) void {
     // standardTargetOptionsQueryOnly ignores default_target when any of
     // -Dtarget/-Dcpu/-Dofmt/-Ddynamic-linker is present.
     const target = b.standardTargetOptions(.{ .default_target = .{ .cpu_model = .baseline } });
+    // Native macOS is untested and needs the macOS SDK for CoreAudio
+    // (`CoreAudio/CoreAudio.h` via miniaudio): refuse a macOS target by
+    // name here, on any host, rather than failing deep in vendored headers.
+    if (target.result.os.tag == .macos) {
+        std.debug.print("error: native macOS builds are untested and need the macOS SDK (CoreAudio/miniaudio); build for x86-windows or Linux, or run under Wine on macOS (see README.md)\n", .{});
+        std.process.exit(1);
+    }
     const optimize = b.standardOptimizeOption(.{});
     // Refuse ambient zig cache/stdlib overrides on this raw path: the
     // Makefile unexports them for its recipes and gate_common drops them

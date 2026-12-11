@@ -481,7 +481,10 @@ const GuardedImage = struct {
     img: []align(@alignOf(std.elf.ElfN.Ehdr)) u8,
 
     fn init(img_len: usize) !GuardedImage {
-        const page = std.heap.page_size_min;
+        // Runtime page size, not page_size_min: on aarch64 Linux the minimum
+        // is 4 KiB while the kernel page can be 16 KiB or 64 KiB, so the
+        // guard page offset and the mprotect length must use the real size.
+        const page = std.heap.pageSize();
         const pages = std.mem.alignForward(usize, img_len, page) / page + 1;
         const buf = try std.heap.page_allocator.alloc(u8, pages * page);
         errdefer std.heap.page_allocator.free(buf);
@@ -503,7 +506,8 @@ const GuardedImage = struct {
     fn deinit(self: *GuardedImage) void {
         // Unmapping a range holding the PROT_NONE guard page is fine, but
         // restoring it first keeps the free independent of the mapping state.
-        _ = std.c.mprotect(@ptrCast(@alignCast(self.buf.ptr + std.mem.alignForward(usize, self.img.len, std.heap.page_size_min))), std.heap.page_size_min, .{ .READ = true, .WRITE = true });
+        const page = std.heap.pageSize();
+        _ = std.c.mprotect(@ptrCast(@alignCast(self.buf.ptr + std.mem.alignForward(usize, self.img.len, page))), page, .{ .READ = true, .WRITE = true });
         std.heap.page_allocator.free(self.buf);
     }
 };
