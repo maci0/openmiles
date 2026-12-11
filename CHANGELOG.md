@@ -51,6 +51,13 @@ OpenMiles records notable changes using
   `make clean` now also removes the release staging tree, the zig global
   cache, and Python caches.
 
+### Changed
+
+- Input opening is deduplicated and partial-write cleanup is consolidated
+  (`src/api/input.zig`, `src/api/file.zig`, `src/api/digital.zig`,
+  `src/api/midi.zig`, `src/utils/fs_compat.zig`). No exported behaviour
+  change.
+
 ## [0.11.4] - 2026-12-11
 
 ### Fixed
