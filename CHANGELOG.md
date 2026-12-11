@@ -64,6 +64,14 @@ OpenMiles records notable changes using
   invoked; and the single-point-of-failure and vendored-surface notes
   name the direct whole-file path, the `dest` VFS form, the ELF fixup,
   and SBOM generation. No code change.
+- The built-in ASI stream provider no longer advertises `.ogg`: no Vorbis
+  decoder is compiled in (miniaudio's stb_vorbis backend needs an
+  `stb_vorbis.h` this tree does not vendor), so Ogg Vorbis streams stay
+  with an external `Mssogg.asi`/`Ogg.asi` plugin when a game ships one.
+  The `Input file types` attribute now lists only `.mp3`, `.wav`, `.flac`.
+- CI no longer restores the Zig global cache by version prefix: a bumped
+  compiler never restores another version's cache objects, matching the
+  release workflow's exact-key cache.
 
 ### Changed
 

@@ -31,7 +31,7 @@ This project defines no disclosure deadline or embargo policy yet.
 ## What is in scope
 
 - Memory safety problems reached from a data file the game opens (soundbank,
-  event bytecode, XMIDI/MIDI, MP3, OGG, WAV, FLAC, DLS), including the
+  event bytecode, XMIDI/MIDI, MP3, WAV, FLAC, DLS), including the
   handle-named stream form of `AIL_open_stream` and the in-memory decode in
   `AIL_decompress_ASI`.
 - The temporary-file handling in `AIL_open_ASI_provider`, which writes a

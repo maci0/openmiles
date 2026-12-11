@@ -121,11 +121,10 @@ jobs:
             ~/.local/share/zig
             ~/AppData/Local/zig
             ~/Library/Caches/zig
-          # The Zig version is in the key and the restore prefix: a Zig bump
-          # misses, a build.zig.zon edit alone still hits.
+          # Keyed on the pinned Zig version (from build.zig.zon) via the
+          # setup step's output; a bump misses exactly, with no prefix
+          # restore from another compiler's cache.
           key: ${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-${{ hashFiles('build.zig.zon') }}
-          restore-keys: |
-            ${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-
 
       # uv's wheel cache, at the RUNNER_TEMP/uv-cache the linter install
       # step sets UV_CACHE_DIR to. Keyed on the tools file hash; the restore
@@ -316,8 +315,8 @@ jobs:
           printf '%s\n' "$notes" \
             | grep -v "Miles 6" \
             | grep -v "preference defaults" || true
-          echo "note: 'AIL_set_sample_info channel_mask round-trips" \
-            "via channel_count' skipped: mss_version < 80 in this build (v8+ field only)"
+          echo "note: 'AIL_set_sample_info channel_mask round-trips via channel_count'" \
+            "skipped: mss_version < 80 in this build (v8+ field only)"
           zig build test -Dmss-version=4 --summary all
 
       - name: Collect every declared test

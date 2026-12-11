@@ -2020,9 +2020,9 @@ pub fn startup() void {
         return;
     };
     // Also register the built-in decoder as "ASI stream": games query
-    // RIB_enumerate_providers("ASI stream", ...) to decide whether MP3/OGG
-    // streaming is available. miniaudio decodes MP3, OGG, WAV and FLAC
-    // natively, so no external .asi is required. Not fatal: streaming is a
+    // RIB_enumerate_providers("ASI stream", ...) to decide whether MP3
+    // streaming is available. miniaudio decodes MP3, WAV and FLAC natively
+    // (no Vorbis backend is compiled in), so no external .asi is required. Not fatal: streaming is a
     // subset of the codec interface above, so the provider is published anyway.
     _ = p.registerInterface("ASI stream", @intCast(src.len), &src) catch |err| {
         log("startup: registerInterface ASI stream FAILED ({any}); streaming formats are unavailable\n", .{err});

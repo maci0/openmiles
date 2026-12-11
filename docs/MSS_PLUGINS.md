@@ -38,8 +38,8 @@ ASI providers are decoders for compressed formats. They register with the RIB (R
 | `Mp3dec.asi` | MPEG Layer 3 (early) | MSS 3.x | `.mp3` | Yes |
 | `Mssmp3.asi` | MPEG Layer 3 (optimized) | MSS 5.x | `.mp3` | Yes |
 | `Mss64mp3.asi` | MPEG Layer 3 (x64) | MSS 6.1+ | `.mp3` | Yes |
-| `Mssogg.asi` / `Ogg.asi` | Ogg Vorbis | MSS 6.1+ | `.ogg` | Yes (wrapper) |
-| `Mss64ogg.asi` | Ogg Vorbis (x64) | MSS 6.1+ | `.ogg` | Yes (wrapper) |
+| `Mssogg.asi` / `Ogg.asi` | Ogg Vorbis | MSS 6.1+ | `.ogg` | External plugin only |
+| `Mss64ogg.asi` | Ogg Vorbis (x64) | MSS 6.1+ | `.ogg` | External plugin only |
 | `Mssvoice.asi` | Voxware MetaVoice (meta) | MSS 5.x | `.wav` (encoded) | Yes |
 | `Mssv12.asi` | Voxware MetaVoice VR12 | MSS 5.x | `.wav` (1200 bps speech) | Yes |
 | `Mssv24.asi` | Voxware MetaVoice RT24 | MSS 5.x | `.wav` (2400 bps speech) | Yes |
@@ -55,7 +55,7 @@ Every ASI plugin registers **two** interfaces with the RIB system:
 1. **`"ASI codec"`**: identifies the plugin as an audio codec provider.
 2. **`"ASI stream"`**: identifies streaming/playback capability; this is what games query.
 
-Games call `RIB_enumerate_providers("ASI stream", ...)` to check whether MP3/OGG/etc. streaming is available. If no provider with an `"ASI stream"` interface is found, the game silently skips background music.
+Games call `RIB_enumerate_providers("ASI stream", ...)` to check whether MP3/etc. streaming is available. If no provider with an `"ASI stream"` interface is found, the game silently skips background music.
 
 ### ASI Interface Entry Reference
 
@@ -68,7 +68,7 @@ Each interface is an array of `RIB_INTERFACE_ENTRY` structs. The core entries ev
 | `ASI stream process` | `RIB_FUNCTION` | Decodes the next chunk of PCM data from the stream into a caller-supplied buffer. Returns bytes written. |
 | `ASI stream seek` | `RIB_FUNCTION` | Seeks to a byte position within the decoded PCM output. |
 | `ASI stream attribute` | `RIB_FUNCTION` | Queries a named attribute of the stream (e.g. `"OUTPUT RATE"`, `"OUTPUT CHANNELS"`, `"OUTPUT BITS"`). |
-| `Input file types` | `RIB_ATTRIBUTE` | Null-separated list of handled extensions, e.g. `".mp3\0"` or `".ogg\0"`. |
+| `Input file types` | `RIB_ATTRIBUTE` | Null-separated list of handled extensions, e.g. `".mp3\0"`, `".wav\0"`, `".flac\0"`. |
 | `Output file types` | `RIB_ATTRIBUTE` | Null-separated list of output formats, typically `".raw\0.pcm\0"`. |
 
 Real MSS plugins register additional codec-specific entries (10-23 total per interface), including:
@@ -114,7 +114,7 @@ proprietary codecs.
 | Format | Original Plugin | OpenMiles Built-in | Status |
 |--------|----------------|-------------------|--------|
 | MP3 | `Mp3dec.asi` / `Mssmp3.asi` | miniaudio `ma_decoder` | **Fully replaced** |
-| Ogg Vorbis | `Mssogg.asi` / `Ogg.asi` | miniaudio `ma_decoder` | **Fully replaced** |
+| Ogg Vorbis | `Mssogg.asi` / `Ogg.asi` | none (no Vorbis backend compiled in) | Falls back to external `.asi` if present |
 | WAV / PCM | (native in MSS) | miniaudio `ma_decoder` | **Fully replaced** |
 | FLAC | (not in original MSS) | miniaudio `ma_decoder` | **Exceeds original MSS** |
 | Voxware VR12 | `Mssv12.asi` | Not implemented | Falls back to external `.asi` if present |
@@ -167,7 +167,7 @@ graph TD
 
     B["OpenMiles AIL_open_stream<br/><i>src/api/stream.zig</i>"] --> C
 
-    C["Sample.loadFromFile()<br/><i>src/engine/digital.zig</i><br/><br/>Uses miniaudio ma_decoder<br/>MP3 (dr_mp3) | OGG (stb_vorbis)<br/>WAV (dr_wav) | FLAC (dr_flac)"] --> D
+    C["Sample.loadFromFile()<br/><i>src/engine/digital.zig</i><br/><br/>Uses miniaudio ma_decoder<br/>MP3 (dr_mp3)<br/>WAV (dr_wav) | FLAC (dr_flac)"] --> D
 
     D["miniaudio ma_engine<br/>WASAPI / PulseAudio / CoreAudio"]
 ```

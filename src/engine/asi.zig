@@ -13,7 +13,10 @@ const audio_encoding = @import("audio_encoding.zig");
 const output_bits: u16 = 16;
 
 /// Built-in ASI (Audio Stream Interface) codec implementation backed by miniaudio.
-/// Decodes MP3, OGG, WAV, and FLAC to 16-bit PCM at the source's channels and rate.
+/// Decodes MP3, WAV, and FLAC to 16-bit PCM at the source's channels and rate.
+/// Ogg Vorbis has no decoder compiled in (miniaudio's stb_vorbis backend needs
+/// an stb_vorbis.h this tree does not vendor), so `.ogg` streams stay with an
+/// external `Mssogg.asi`/`Ogg.asi` plugin when a game ships one.
 const ASI_Stream_Impl = struct {
     decoder: ma.ma_decoder,
     /// Bytes in one decoded frame, from the decoder's channel count.
@@ -128,7 +131,7 @@ pub fn get_ASI_INTERFACE() [7]root.RIB_INTERFACE_ENTRY {
         .{ .entry_type = .RIB_FUNCTION, .name = "ASI stream process", .token = @intFromPtr(&openmiles_ASI_stream_process), .subtype = 0 },
         .{ .entry_type = .RIB_FUNCTION, .name = "ASI stream seek", .token = @intFromPtr(&openmiles_ASI_stream_seek), .subtype = 0 },
         .{ .entry_type = .RIB_FUNCTION, .name = "ASI stream attribute", .token = @intFromPtr(&openmiles_ASI_stream_attribute), .subtype = 0 },
-        .{ .entry_type = .RIB_ATTRIBUTE, .name = "Input file types", .token = @intFromPtr(".mp3\x00.ogg\x00.wav\x00.flac\x00"), .subtype = 0 },
+        .{ .entry_type = .RIB_ATTRIBUTE, .name = "Input file types", .token = @intFromPtr(".mp3\x00.wav\x00.flac\x00"), .subtype = 0 },
         .{ .entry_type = .RIB_ATTRIBUTE, .name = "Output file types", .token = @intFromPtr(".raw\x00.pcm\x00"), .subtype = 0 },
     };
 }

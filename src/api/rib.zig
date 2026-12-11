@@ -745,9 +745,10 @@ fn adoptBytesOut(bytes: []const u8, out: ?*?*anyopaque, out_size: ?*u32, err_msg
 }
 /// AIL_compress_ASI(info, ext, outdata, outsize, callback)
 /// Real MSS compresses `info`'s PCM to the ASI codec `ext` implies, returning
-/// a malloc'd buffer in outdata/outsize. OpenMiles only decodes MP3/Vorbis
-/// (miniaudio), so the output is IMA-ADPCM, its one encoder, as
-/// AIL_compress_ADPCM. Returns 1 on success, 0 on failure.
+/// a malloc'd buffer in outdata/outsize. OpenMiles decodes MP3/WAV/FLAC
+/// (miniaudio; no Vorbis backend is compiled in), so the output is
+/// IMA-ADPCM, its one encoder, as AIL_compress_ADPCM. Returns 1 on success,
+/// 0 on failure.
 pub fn AIL_compress_ASI(info_opt: ?*const openmiles.AILSOUNDINFO, ext: ?[*:0]const u8, outdata: ?*?*anyopaque, outsize: ?*u32, callback: ?*anyopaque) callconv(.winapi) i32 {
     _ = ext;
     _ = callback;

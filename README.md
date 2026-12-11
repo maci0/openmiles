@@ -27,7 +27,7 @@ from the PE tables. `6`, `6.0`, and `6.6` lack committed reference DLLs.
 `scripts/check_versions.py` lists them as unswept, and `scripts/check_header.py`
 checks them against the export table.
 
-It replaces the proprietary MSS audio stack with [miniaudio](https://miniaud.io/) for output, [TinySoundFont](https://github.com/schellingb/TinySoundFont) for MIDI synthesis, and native MP3, OGG, and WAV decoders in place of MSS's proprietary ASI plugins, plus FLAC, which the original MSS lacks.
+It replaces the proprietary MSS audio stack with [miniaudio](https://miniaud.io/) for output, [TinySoundFont](https://github.com/schellingb/TinySoundFont) for MIDI synthesis, and native MP3 and WAV decoders in place of MSS's proprietary ASI plugins, plus FLAC, which the original MSS lacks. Ogg Vorbis stays with an external `Mssogg.asi` plugin when a game ships one: no Vorbis decoder is compiled in.
 
 ## Features
 
@@ -35,7 +35,7 @@ It replaces the proprietary MSS audio stack with [miniaudio](https://miniaud.io/
 - **Digital audio**: sample playback, streaming, volume/pan/pitch/loop control
 - **MIDI/XMIDI**: real-time synthesis via SF2 soundfonts, tempo control, beat callbacks, XMIDI loop/branch support
 - **3D positional audio**: distance attenuation, Doppler, cones, obstruction/occlusion
-- **ASI codec system**: built-in MP3/OGG/WAV/FLAC decoding; external `.asi` plugins load as fallback
+- **ASI codec system**: built-in MP3/WAV/FLAC decoding; external `.asi` plugins load as fallback (Ogg Vorbis needs one)
 - **RIB provider system**: full provider enumeration and interface registration
 - **Filter API**: real-time low-pass filtering via miniaudio DSP nodes
 - **Reverb**: per-sample delay-based reverb
