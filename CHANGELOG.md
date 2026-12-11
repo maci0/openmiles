@@ -54,7 +54,8 @@ OpenMiles records notable changes using
 - `make test` compiles again: `src/engine/input.zig` and
   `src/engine/redbook.zig` called `root.trackLiveHandle` /
   `root.claimHandleRelease` with no `root` declared (0.11.7's handle
-  idempotence change). Both now import `../root.zig` for the registry.
+  idempotence change). Both now reach the registry through the
+  `handle_registry` leaf (`src/utils/handle_registry.zig`).
 - Virtual clock advance saturates at `maxInt(i64)` instead of overflowing:
   `Clock.advance` widens the step to `i128` and clamps, so a step past
   the top pins at the maximum in Debug and ReleaseFast alike
@@ -62,6 +63,12 @@ OpenMiles records notable changes using
 - Stale v9 loop-samples test corrected to the 0.11.6 frame contract:
   per-channel samples are frames, so 3 samples on stereo is frame 3,
   not frame 2 rounded from 1.5 (`src/main_test.zig`).
+- Performance verdicts no longer ride on wall time or on a scan counter
+  that missed the work it guarded: the sound-bank swap test's elapsed
+  500 ms wait decides nothing (its counts and states still decide), the
+  enumeration counter now charges each `labelMatch` glob attempt, and
+  the `MThd` scan gains a work-count test that fails if either case
+  rescans its tail per candidate. No exported behaviour change.
 
 ### Changed
 

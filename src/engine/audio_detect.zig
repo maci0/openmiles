@@ -165,6 +165,18 @@ fn detectMpeg(in: []const u8) ?FileType {
     return if (ftype != .unknown) ftype else null;
 }
 
+/// Work units done by `detectFileType`'s whole-image `MThd` scan (step 4)
+/// since it was last reset: one per `indexOfScalarPos` probe the scan makes,
+/// counted by candidate, not by byte (the scalar search itself is a
+/// library call whose per-byte cost is not charged here). Test-only work
+/// counter: it lets a test fail when the scan rescans its tail per
+/// candidate (quadratic on an image dense in one case), the same shape
+/// `enumerate_for_test_visits` guards for enumeration. The counter is
+/// incremented only inside this file's step-4 loop, so its cost is one
+/// increment per candidate, never per byte. Production code never reads
+/// it.
+pub var detect_file_type_mthd_scan_for_test: usize = 0;
+
 /// Classify a media buffer into an AILFILETYPE_* code (AIL_file_type core,
 /// miscutil.cpp). MSS 3.x-9.x codes, NOT sequential: UNKNOWN=0, PCM_WAV=1,
 /// ADPCM_WAV=2, MIDI=5, XMIDI=6, MPEG layers 11-13. Pure byte inspection; the
@@ -240,6 +252,7 @@ pub fn detectFileType(data: *anyopaque, len: u32) i32 {
     var mi_up: usize = 0;
     var mi_low: usize = 0;
     while (true) {
+        detect_file_type_mthd_scan_for_test += 2;
         const next_up = std.mem.indexOfScalarPos(u8, buf, mi_up, 'M') orelse std.math.maxInt(usize);
         const next_low = std.mem.indexOfScalarPos(u8, buf, mi_low, 'm') orelse std.math.maxInt(usize);
         const next = @min(next_up, next_low);

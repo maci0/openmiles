@@ -2057,11 +2057,12 @@ test "a swap whose bank is still rendering returns instead of waiting forever" {
     // the wait reports not-idle and the bank stays queued, released the wait
     // reports idle. Only the expired-deadline drive decides below (an
     // already-past start against a held claim), so no verdict rides on
-    // machine load. The full-budget swap runs once and its elapsed time is
-    // read only as a wedge guard (a hang past several budgets fails; the
-    // lower bound and the half-budget figure decide nothing here, since a
-    // loaded machine inflates them and a fast one cannot shrink the wait
-    // below the deadline the loop itself enforces).
+    // machine load. The full-budget swap runs once only because
+    // `swapSoundfont` itself must be exercised against a held claim; its
+    // elapsed wall time decides nothing (a loaded machine inflates it, a
+    // fast one cannot shrink the wait below the deadline the loop itself
+    // enforces), and a truly wedged wait is already bounded by the CI job
+    // timeout rather than by this test.
     const driver = try MidiDriver.init(testing.allocator);
     defer driver.deinit();
     var bank: u8 = 0;
@@ -2080,18 +2081,12 @@ test "a swap whose bank is still rendering returns instead of waiting forever" {
     const reclaimed = driver.claimSoundfont();
     try testing.expectEqual(@as(?*tsf.tsf, @ptrCast(&bank)), reclaimed);
 
-    const started = platformNowNs();
     driver.swapSoundfont(null, true);
-    const elapsed_ns = platformNowNs() - started;
 
     // Published even though the wait could not complete, and queued.
     try testing.expectEqual(@as(?*tsf.tsf, null), driver.currentSoundfont());
     try testing.expectEqual(@as(usize, 1), driver.pending_closes.items.len);
     try testing.expectEqual(@as(u32, 1), driver.render_readers.load(.seq_cst));
-    // Wedge guard only: the wait's own deadline bounds the swap near one
-    // budget; several budgets mean it wedged. No lower bound decides.
-    const budget_ns: i64 = @as(i64, @intCast(MidiDriver.swap_wait_budget_ms)) * std.time.ns_per_ms;
-    try testing.expect(elapsed_ns < 4 * budget_ns);
 
     // Not a real bank: drop the list so deinit does not close it.
     driver.pending_closes.clearRetainingCapacity();

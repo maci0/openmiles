@@ -109,6 +109,7 @@ fn labelMatch(labels: []const u8, query: ?[*:0]const u8) bool {
     while (qit.next()) |qterm| {
         var lit = std.mem.tokenizeAny(u8, labels, ", ");
         while (lit.next()) |lbl| {
+            enumerate_for_test_visits += 1;
             if (globMatch(qterm, lbl)) return true;
         }
     }
@@ -133,11 +134,14 @@ fn labelMatch(labels: []const u8, query: ?[*:0]const u8) bool {
 var state_mutex: std.Io.Mutex = .init;
 
 /// Work units done by `MilesEnumerateSoundInstances` since it was last
-/// reset: one per binary-search probe past the cursor and one per entry
-/// the scan visits (each such visit also runs `matchFilter`). Test-only
-/// work counter: it lets a test fail when enumeration rescans entries at
-/// or before the walk cursor, whatever path rescans them. Incremented
-/// under `stateLock`; production code never reads it.
+/// reset: one per binary-search probe past the cursor, one per entry the
+/// scan visits, and one per `globMatch` attempt `labelMatch` runs for a
+/// visited entry. Test-only work counter: it lets a test fail when
+/// enumeration rescans entries at or before the walk cursor, whatever
+/// path rescans them, and when the per-entry label work itself grows
+/// (e.g. re-tokenizing the query per entry is charged here, not hidden
+/// inside a visit). Incremented under `stateLock`; production code never
+/// reads it.
 pub var enumerate_for_test_visits: usize = 0;
 
 pub fn stateLock() void {

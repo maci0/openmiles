@@ -4350,6 +4350,42 @@ test "AIL_file_type classifies WAV/MIDI/XMIDI/OGG/VOC/BINKA/DLS/MLS (SDK)" {
     try testing.expectEqual(@as(i32, 0), api_file.AIL_file_type(&junk, junk.len)); // UNKNOWN
 }
 
+test "perf: file-type MThd scan is linear, not quadratic" {
+    // Work-count verdict, not a wall clock: a whole-image scan dense in
+    // 'M'/'m' candidates must probe once (two indexOfScalarPos calls) per
+    // candidate, not rescan its tail per candidate. The counter charges
+    // probes, so the old re-query shape (both cases re-asked from each
+    // advance) lands near candidates**2 and fails here on any machine;
+    // the linear shape stays at most twice the candidate count plus the
+    // final empty probes.
+    const scan = openmiles.detect_file_type_mthd_scan_for_test;
+    const trials = [_][2]u8{ .{ 'M', 'x' }, .{ 'm', 'x' }, .{ 'M', 'm' }, .{ 'm', 'M' } };
+    for (trials) |trial| {
+        const n: usize = 4000;
+        const buf = try testing.allocator.alloc(u8, 8 + 2 * n + 4);
+        defer testing.allocator.free(buf);
+        @memset(buf, 0);
+        // No RIFF/WAV/FORM/OggS head, no MPEG sync: the classifier must
+        // reach step 4 and scan the whole image without finding "MThd".
+        buf[0] = 'J';
+        buf[1] = 'U';
+        buf[2] = 'N';
+        buf[3] = 'K';
+        var i: usize = 0;
+        while (i < n) : (i += 1) {
+            buf[8 + 2 * i] = trial[0];
+            buf[8 + 2 * i + 1] = trial[1];
+        }
+        @memcpy(buf[8 + 2 * n ..][0..4], "zzzz");
+        scan.* = 0;
+        try testing.expectEqual(@as(i32, 0), api_file.AIL_file_type(buf.ptr, @intCast(buf.len)));
+        // Linear: at most 2 probes per candidate plus the two terminating
+        // empty probes. Quadratic tail-rescans charge ~n**2 probes here.
+        const bound: usize = 2 * (2 * n + 2);
+        try testing.expect(scan.* <= bound);
+    }
+}
+
 test "AIL_file_type MPEG scan honors the version-dependent header-size cap" {
     // AIL_MAX_FILE_HEADER_SIZE bounds the MPEG frame-sync scan: 4096 before MSS
     // 7.0, 8192 from 7.0 (verified by disassembling AIL_file_type). An MPEG-1
@@ -12306,9 +12342,10 @@ test "perf: enumerating instances is linear, not quadratic" {
     // The counter below is the verdict, not a wall clock and not a
     // benchmark (none is kept in this tree): it counts each walk's work
     // units (binary-search probes past the cursor, plus entries the scan
-    // visits, each with its matchFilter/glob attempt), so a rescan that
-    // returns to the head on every call fails here even on a loaded
-    // machine, whichever path does the rescan.
+    // visits, plus one per glob attempt `labelMatch` runs on a visited
+    // entry), so a rescan that returns to the head on every call, or a
+    // per-entry label cost that grows with the list, fails here even on a
+    // loaded machine, whichever path does the work.
     const ev = openmiles.miles_events;
     api_miles.MilesShutdownEventSystem();
     defer api_miles.MilesShutdownEventSystem();
@@ -12379,12 +12416,13 @@ test "perf: enumerating instances is linear, not quadratic" {
         if (seen2 > N) return error.TooMany;
     }
     try testing.expectEqual(@as(usize, 1), seen2);
-    // Visits are exact here (N-1 scans to the match); probes add at most
-    // log_steps for the terminating call. A rescan-from-head walk doubles
-    // the visits; a linear skip-to-cursor scans the N-1 prefix on that
-    // terminating call (each entry with its glob attempt counted as a
-    // scan visit, and its probes absent), failing the bound below.
-    try testing.expect(ev.enumerate_for_test_visits <= (N - 1) + log_steps);
+    // Visits are exact here (N-1 scans to the match, each with one glob
+    // attempt against its single label, so 2*(N-1) units); probes add at
+    // most log_steps for the terminating call. A rescan-from-head walk
+    // doubles both; a linear skip-to-cursor scans the N-1 prefix on that
+    // terminating call (each entry with its glob attempt counted), failing
+    // the bound below.
+    try testing.expect(ev.enumerate_for_test_visits <= 2 * (N - 1) + log_steps);
     // Bound the terminating call alone: no scans past the cursor, only
     // its binary-search probes.
     ev.enumerate_for_test_visits = 0;

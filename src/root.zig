@@ -174,6 +174,7 @@ pub const detectMidiSize = audio_detect.detectMidiSize;
 pub const detectFileType = audio_detect.detectFileType;
 pub const FileType = audio_detect.FileType;
 pub const wavInfoBounded = audio_detect.wavInfoBounded;
+pub const detect_file_type_mthd_scan_for_test = &audio_detect.detect_file_type_mthd_scan_for_test;
 
 pub const dls_container = @import("engine/dls_container.zig");
 pub const StreamSource = @import("engine/stream_buffer.zig").StreamSource;
