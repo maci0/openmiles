@@ -113,7 +113,8 @@ jobs:
             printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
             rm -rf "$RUNNER_TEMP/zig-dist"
             mkdir -p "$RUNNER_TEMP/zig-dist"
-            tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig-dist" --strip-components=1 --no-same-owner --no-same-permissions
+            tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig-dist" \
+              --strip-components=1 --no-same-owner --no-same-permissions
             echo "$RUNNER_TEMP/zig-dist" >> "$GITHUB_PATH"
           fi
 
@@ -165,7 +166,8 @@ jobs:
             --proto '=https' --proto-redir '=https' \
             -o "$RUNNER_TEMP/uv.tar.gz" "$url"
           printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/uv.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/uv.tar.gz" -C "$RUNNER_TEMP/uv-bin" --strip-components=1 --no-same-owner --no-same-permissions
+          tar -xzf "$RUNNER_TEMP/uv.tar.gz" -C "$RUNNER_TEMP/uv-bin" \
+            --strip-components=1 --no-same-owner --no-same-permissions
           install -m 0755 "$RUNNER_TEMP/uv-bin/uv" "$HOME/.local/bin/uv"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
@@ -221,7 +223,8 @@ jobs:
             --proto '=https' --proto-redir '=https' \
             -o "$RUNNER_TEMP/shellcheck.tar.xz" "$url"
           printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c -
-          tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP/shellcheck" --strip-components=1 --no-same-owner --no-same-permissions
+          tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP/shellcheck" \
+            --strip-components=1 --no-same-owner --no-same-permissions
           install -m 0755 "$RUNNER_TEMP/shellcheck/shellcheck" "$HOME/.local/bin/shellcheck"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 

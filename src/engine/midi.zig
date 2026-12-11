@@ -1424,7 +1424,13 @@ pub const Sequence = struct {
                 }
                 // Account for tempo_ratio: when playing faster, fewer frames elapse per ms of MIDI time.
                 // Clamp to a small positive value to avoid division by zero from pathological fades.
-                const rawFramesUntilEvent = @max(0.0, @min(timeToNextEvent / msPerFrameEffective, @as(f64, @floatFromInt(frameCount))));
+                // A zero effective rate (no output rate: msPerFrame reports 0)
+                // would divide by zero here; render the whole buffer instead,
+                // as msPerFrame documents (clock does not advance).
+                const rawFramesUntilEvent = if (msPerFrameEffective > 0)
+                    @max(0.0, @min(timeToNextEvent / msPerFrameEffective, @as(f64, @floatFromInt(frameCount))))
+                else
+                    @as(f64, @floatFromInt(frameCount));
                 const framesUntilEvent = @as(ma.ma_uint64, @intFromFloat(rawFramesUntilEvent));
                 const framesToRender = @min(framesRemaining, @max(1, framesUntilEvent));
                 // Converted once, used twice (realMs, the playback clock).

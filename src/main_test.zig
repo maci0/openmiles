@@ -5859,6 +5859,28 @@ test "AIL_sample_ms_lookup converts ms to a byte position (SDK)" {
     try testing.expectEqual(~@as(u32, 0), api_v9.AIL_sample_ms_lookup(null, 100, null));
 }
 
+test "AIL_sample_ms_lookup keeps full precision past f32 effective rate" {
+    // Effective rate 44100 * 44100.5: in f32 the product rounds to a multiple
+    // of 256 (about 1.9e9), dropping ~200 Hz; x2 bytes/frame at 1000 ms the
+    // old path was hundreds of bytes off. f64 keeps the exact product.
+    const s = try loadedSample(testing.allocator, 8000, 1, 44100);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+    api_v8.AIL_set_sample_playback_rate_factor(s, 44100.5);
+    const want: u32 = @intFromFloat(@as(f64, 44100.0) * 44100.5 * 2.0);
+    try testing.expectEqual(want, api_v9.AIL_sample_ms_lookup(s, 1000, null));
+    // A large finite factor overflowed the old f32 product to Inf; in f64
+    // the 0 ms position is exactly 0 and a 1 s position saturates honestly.
+    const s2 = try loadedSample(testing.allocator, 8000, 1, 8000);
+    const drv2 = s2.driver;
+    defer drv2.deinit();
+    defer s2.deinit();
+    api_v8.AIL_set_sample_playback_rate_factor(s2, 1e35);
+    try testing.expectEqual(@as(u32, 0), api_v9.AIL_sample_ms_lookup(s2, 0, null));
+    try testing.expectEqual(@as(u32, std.math.maxInt(u32)), api_v9.AIL_sample_ms_lookup(s2, 1000, null));
+}
+
 test "ms_position uses the effective playback rate (rate*factor) round-trip" {
     const s = try loadedSample(testing.allocator, 32000, 1, 8000); // 16000 mono-16 frames
     const drv = s.driver;

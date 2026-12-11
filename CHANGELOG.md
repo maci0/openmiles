@@ -41,6 +41,38 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.20] - 2026-12-11
+
+### Fixed
+
+- `writeErrorLocked` zeroes the error-buffer tail past the NUL, so a
+  shorter message leaves no readable trace of the previous, longer one
+  (`src/root.zig`).
+- Workflow and reproducibility archive extracts ignore archive ownership
+  and permissions (`--no-same-owner --no-same-permissions`), so an
+  archive carrying another user's ownership extracts cleanly
+  (`.github/workflows/ci.yml`, `.github/workflows/release.yml`,
+  `Makefile`).
+- The release build asserts ELF hardening and import-library
+  reproducibility, and `AIL_sprintf` is bounded whole, `stderr` error
+  text is scrubbed, and the DLL loader refuses wrong-class/wrong-endian
+  images before any fixup walk (`build.zig`,
+  `scripts/package_release.sh`, `src/bindings/c_impl.c`, `src/root.zig`,
+  `src/utils/dynlib.zig`).
+- Filtered test runs no longer leak handle registries between
+  filtered-out tests (`src/utils/handle_registry.zig`).
+- The v9 millisecond sample lookup computes in `f64` from the start
+  (a large finite rate factor no longer overflows to `Inf` in `f32`
+  and saturates, and ordinary positions keep whole bytes), and the
+  MIDI render guards a zero effective rate instead of dividing by
+  zero (`src/api/v9.zig`, `src/engine/midi.zig`).
+
+### Changed
+
+- Shared path gates are factored in `src/root.zig`, with no exported
+  behaviour change (`src/root.zig`, `src/api/digital.zig`,
+  `src/engine/soundbank.zig`, `src/rib/provider.zig`).
+
 ## [0.11.19] - 2026-12-11
 
 ### Fixed
@@ -3163,7 +3195,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.19...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.20...HEAD
+[0.11.20]: https://github.com/maci0/openmiles/compare/v0.11.19...v0.11.20
 [0.11.19]: https://github.com/maci0/openmiles/compare/v0.11.18...v0.11.19
 [0.11.18]: https://github.com/maci0/openmiles/compare/v0.11.17...v0.11.18
 [0.11.17]: https://github.com/maci0/openmiles/compare/v0.11.16...v0.11.17
