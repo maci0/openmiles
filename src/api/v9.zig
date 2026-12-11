@@ -400,6 +400,52 @@ pub fn AIL_set_async_callbacks(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _
 // Act on every HSAMPLE with a matching id, then re-tag the matches with
 // `set_to_id` so they form a new group.
 const GroupOp = enum { start, stop, unpause };
+
+/// Matches collected for one group operation: a stack slice for the common
+/// small group, heap only past it. Groups are gameplay-frequency calls
+/// (start/stop/end per group), so the heap list this replaced paid an
+/// allocation and growth reallocs per call.
+const group_scratch_cap: usize = 32;
+
+const GroupMatches = struct {
+    stack: [group_scratch_cap]*Sample = undefined,
+    heap: std.ArrayListUnmanaged(*Sample) = .empty,
+    len: usize = 0,
+    heap_failed: bool = false,
+
+    fn append(self: *GroupMatches, s: *Sample) void {
+        if (self.heap_failed) return;
+        if (self.len < self.stack.len and self.heap.items.len == 0) {
+            // Still in the stack tier (heap untouched): grow into it.
+            if (self.len < group_scratch_cap) {
+                self.stack[self.len] = s;
+                self.len += 1;
+                return;
+            }
+        }
+        if (self.heap.items.len == 0 and self.len == group_scratch_cap) {
+            // First overflow: move the stack tier to the heap once.
+            self.heap.appendSlice(openmiles.global_allocator, self.stack[0..self.len]) catch {
+                self.heap_failed = true;
+                return;
+            };
+        }
+        self.heap.append(openmiles.global_allocator, s) catch {
+            self.heap_failed = true;
+        };
+        if (!self.heap_failed) self.len += 1;
+    }
+
+    fn items(self: *const GroupMatches) []const *Sample {
+        if (self.heap.items.len != 0) return self.heap.items;
+        return self.stack[0..self.len];
+    }
+
+    fn deinit(self: *GroupMatches) void {
+        self.heap.deinit(openmiles.global_allocator);
+    }
+};
+
 fn sampleGroup(dig: ?*DigitalDriver, match_id: i32, set_to_id: i32, op: GroupOp) void {
     const d = dig orelse return;
     // Collect matches under registry_mutex, act unlocked: registry
@@ -410,26 +456,18 @@ fn sampleGroup(dig: ?*DigitalDriver, match_id: i32, set_to_id: i32, op: GroupOp)
     // act is the caller's own use-after-release, as with any handle API;
     // the walk itself can no longer tear.
     d.registry_mutex.lockUncancelable(openmiles.io);
-    var matches: std.ArrayListUnmanaged(*Sample) = .empty;
-    defer matches.deinit(openmiles.global_allocator);
+    var matches: GroupMatches = .{};
+    defer matches.deinit();
     for (d.samples.items) |s| {
         if (s.v9Id() != match_id) continue;
-        matches.append(openmiles.global_allocator, s) catch {
-            d.registry_mutex.unlock(openmiles.io);
-            log("sampleGroup: cannot collect group {d}; acting on the {d} matches collected so far\n", .{ match_id, matches.items.len });
-            for (matches.items) |m| {
-                switch (op) {
-                    .start => m.start(),
-                    .stop => m.stop(),
-                    .unpause => m.resumePlayback(),
-                }
-                m.setV9Id(set_to_id);
-            }
-            return;
-        };
+        matches.append(s);
+        if (matches.heap_failed) break;
     }
     d.registry_mutex.unlock(openmiles.io);
-    for (matches.items) |s| {
+    if (matches.heap_failed) {
+        log("sampleGroup: cannot collect group {d}; acting on the {d} matches collected so far\n", .{ match_id, matches.items().len });
+    }
+    for (matches.items()) |s| {
         switch (op) {
             .start => s.start(),
             .stop => s.stop(),
@@ -455,19 +493,18 @@ pub fn AIL_end_sample_group(dig: ?*DigitalDriver, end_id: i32) callconv(.winapi)
     // collect and act is the caller's own use-after-release, as with any
     // other handle API; the walk itself can no longer tear.
     d.registry_mutex.lockUncancelable(openmiles.io);
-    var matches: std.ArrayListUnmanaged(*Sample) = .empty;
-    defer matches.deinit(openmiles.global_allocator);
+    var matches: GroupMatches = .{};
+    defer matches.deinit();
     for (d.samples.items) |s| {
         if (s.v9Id() != end_id) continue;
-        matches.append(openmiles.global_allocator, s) catch {
-            d.registry_mutex.unlock(openmiles.io);
-            log("AIL_end_sample_group: cannot collect group {d}; ending the matches collected so far\n", .{end_id});
-            for (matches.items) |m| m.end();
-            return;
-        };
+        matches.append(s);
+        if (matches.heap_failed) break;
     }
     d.registry_mutex.unlock(openmiles.io);
-    for (matches.items) |m| m.end();
+    if (matches.heap_failed) {
+        log("AIL_end_sample_group: cannot collect group {d}; ending the matches collected so far\n", .{end_id});
+    }
+    for (matches.items()) |m| m.end();
 }
 
 // --- 3D falloff graphs / position segments ---

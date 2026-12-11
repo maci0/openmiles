@@ -1608,16 +1608,26 @@ pub fn serveAllDrivers() void {
 /// rather than casting the handle to a Filter: only the driver's filter list
 /// (appended by Filter.init) maps a provider to its opened filter.
 pub fn filterForProvider(prov: *Provider) ?*Filter {
+    // Both locks are needed to pin what is walked: driver_table_mutex
+    // keeps every listed driver (and its filters list) alive, since
+    // unregisterDriver takes it before deinit frees the driver; each
+    // driver's registry_mutex guards its filters membership
+    // (Filter.init/deinit). The per-driver defer this replaced accumulated
+    // every registry lock until return, so a multi-driver scan held all
+    // of them (and stalled sample alloc/release) for its whole length.
+    // Release each registry lock before the next driver instead.
     driver_table_mutex.lockUncancelable(io);
     defer driver_table_mutex.unlock(io);
     for (known_drivers.items) |d| {
-        // Filters membership sits under the driver's registry_mutex
-        // (Filter.init/deinit); driver_table_mutex alone does not cover it.
         d.registry_mutex.lockUncancelable(io);
-        defer d.registry_mutex.unlock(io);
-        for (d.filters.items) |f| {
-            if (f.provider == prov) return f;
-        }
+        const found: ?*Filter = blk: {
+            for (d.filters.items) |f| {
+                if (f.provider == prov) break :blk f;
+            }
+            break :blk null;
+        };
+        d.registry_mutex.unlock(io);
+        if (found) |f| return f;
     }
     return null;
 }

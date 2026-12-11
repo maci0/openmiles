@@ -41,6 +41,20 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+- Handle creation and release do O(1) work instead of scanning the
+  live/released handle registries: `handle_registry` indexes each bounded
+  set by (kind, address) with FIFO eviction through the same map, so
+  tracking, claiming, and evicting at the 8192 caps no longer charge a
+  full scan and an 8191-entry shift per call; the sets keep the fixed
+  process-lifetime storage on a process-stable allocator, so a
+  leak-checked test allocator still reports no registry growth
+  (`src/utils/handle_registry.zig`).
+  `filterForProvider` releases each driver's registry lock before the
+  next instead of accumulating every one (via loop defers) until return
+  (`src/root.zig`), and the v9 sample-group operations collect matches in
+  a stack scratch for small groups instead of allocating per call
+  (`src/api/v9.zig`). No exported behaviour change.
+
 ## [0.11.21] - 2026-12-11
 
 ### Fixed
