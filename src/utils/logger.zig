@@ -174,6 +174,15 @@ const log_file_permissions: std.Io.File.Permissions = if (builtin.os.tag == .win
 else
     .fromMode(0o600);
 
+/// Open `path` for appending. `exclusive` is the missing-name create that
+/// refuses a link planted after the caller's stat; non-exclusive opens the
+/// already-checked regular file (openLog re-verifies its inode).
+fn openLogFile(path: []const u8, exclusive: bool) !std.Io.File {
+    const opts: std.Io.Dir.CreateFileOptions = .{ .truncate = false, .exclusive = exclusive, .permissions = log_file_permissions };
+    if (std.fs.path.isAbsolute(path)) return std.Io.Dir.createFileAbsolute(io, path, opts);
+    return std.Io.Dir.cwd().createFile(io, path, opts);
+}
+
 fn openLog(path: []const u8) ?std.Io.File {
     // The log path can name a shared directory (the default is the process
     // cwd). A pre-planted symlink or non-regular file there would receive the
@@ -200,10 +209,11 @@ fn openLog(path: []const u8) ?std.Io.File {
             return null;
         },
     }
-    const opened = if (std.fs.path.isAbsolute(path))
-        std.Io.Dir.createFileAbsolute(io, path, .{ .truncate = false, .permissions = log_file_permissions })
-    else
-        std.Io.Dir.cwd().createFile(io, path, .{ .truncate = false, .permissions = log_file_permissions });
+    // A missing name is exclusive-created (a link planted since the stat
+    // refuses instead of being followed); an existing regular file is
+    // opened without truncating and kept only when its inode is the checked
+    // one. openLogFile owns the absolute/relative dispatch for both opens.
+    const opened = openLogFile(path, checked_inode == null);
     const file = opened catch |err| {
         var buf: [max_log_path_bytes]u8 = undefined;
         std.debug.print("openmiles: cannot open '{s}' for appending: {t}\n", .{ scrubbedCopy(&buf, path), err });
@@ -1142,6 +1152,31 @@ test "openLog refuses a pre-planted symlink" {
     const plain_path = try std.fmt.bufPrint(&plain_buf, "{s}{c}plain.log", .{ dir_path, std.fs.path.sep });
     const plain = openLog(plain_path) orelse return error.Unexpected;
     plain.close(t_io);
+}
+
+test "openLogFile exclusive refuses a link where the log name was absent" {
+    // openLog stats the name, then opens it. Between the stat (absent) and
+    // the open, a planted symlink must refuse, not be followed into its
+    // target: the exclusive create is the only open that cannot be raced
+    // into following a link the stat never saw. The non-exclusive open of
+    // an already-checked regular file keeps its inode re-check in openLog.
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const t_io = std.Io.Threaded.global_single_threaded.io();
+    const victim = try tmp.dir.createFile(t_io, "victim.txt", .{});
+    try victim.writeStreamingAll(t_io, "precious");
+    victim.close(t_io);
+    try tmp.dir.symLink(t_io, "victim.txt", "raced.log", .{});
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(t_io, &dir_buf);
+    const dir_path = dir_buf[0..dir_len];
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const raced = try std.fmt.bufPrint(&path_buf, "{s}{c}raced.log", .{ dir_path, std.fs.path.sep });
+    try testing.expectError(error.PathAlreadyExists, openLogFile(raced, true));
+    const back = try tmp.dir.readFileAlloc(t_io, "victim.txt", testing.allocator, .unlimited);
+    defer testing.allocator.free(back);
+    try testing.expectEqualSlices(u8, "precious", back);
 }
 
 test "staged log bytes reach the file on flush and in order" {

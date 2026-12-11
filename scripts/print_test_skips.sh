@@ -20,7 +20,8 @@
 #   * AIL_open_stream reads a RIFF file at an open handle's position
 #     (Windows) (src/main_test.zig) - skips unless the test target OS is
 #     Windows (runs on the Windows CI leg).
-#   * openLog refuses a pre-planted symlink (src/utils/logger.zig),
+#   * openLog refuses a pre-planted symlink and openLogFile exclusive
+#     refuses a link where the log name was absent (src/utils/logger.zig),
 #     load refuses a path whose final component is a symlink
 #     (src/rib/provider.zig) and createFileTruncating refuses a
 #     pre-planted symlink and leaves its target intact, or a link
@@ -166,6 +167,7 @@ fi
 
 if [ "$is_windows" -eq 1 ]; then
 printf '%s\n' "note: 'openLog refuses a pre-planted symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
+printf '%s\n' "note: 'openLogFile exclusive refuses a link where the log name was absent' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 printf '%s\n' "note: 'load refuses a path whose final component is a symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 printf '%s\n' "note: 'createFileTruncating refuses a pre-planted symlink and leaves its target intact' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 printf '%s\n' "note: 'createFileTruncating refuses a link swapped in after the rename' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"

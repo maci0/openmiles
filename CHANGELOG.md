@@ -67,6 +67,10 @@ OpenMiles records notable changes using
   comparing the working tree against `git archive HEAD` and failing (or
   passing on stale binaries) without naming why: the mirror is HEAD, so
   an uncommitted change made the two sides different sources.
+- The debug log no longer follows a symlink planted at the log name after
+  the pre-open stat: a missing log name is exclusive-created, so a raced
+  link refuses instead of receiving log appends (`src/utils/logger.zig`).
+  Stale threat-model anchors for the CI workflow moved with the file.
 
 ## [0.11.8] - 2026-12-11
 
