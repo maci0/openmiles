@@ -32,6 +32,10 @@ pub const Clock = struct {
     /// every elapsed counter clamps to 0 and a rewound run reads as a stalled one.
     pub fn advance(self: *Clock, ns: i64) void {
         self.virtual_mutex.lockUncancelable(io);
+        // Saturating: a step past maxInt pins at maxInt (the test
+        // "virtual clock advance saturates at the top of the range" and
+        // elapsed readers assume it) instead of overflowing in Debug or
+        // wrapping negative in Release.
         const step: i64 = @max(@as(i64, 0), ns);
         const sum = @addWithOverflow(self.virtual_ns, step);
         self.virtual_ns = if (sum[1] != 0) std.math.maxInt(i64) else sum[0];

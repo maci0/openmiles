@@ -4,6 +4,7 @@ const std = @import("std");
 // Leaf imports, not the root hub: `ma_c`, the logger and the result-
 // description leaf are all this file needs, and root imports it back, so the
 // edge stays one-way (the limits.zig/speaker.zig pattern in root.zig).
+const root = @import("../root.zig");
 const ma = @import("ma_c");
 const log = @import("../utils/logger.zig").log;
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;

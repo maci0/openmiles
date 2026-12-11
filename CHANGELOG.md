@@ -41,7 +41,6 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
-
 ## [0.11.8] - 2026-12-11
 
 ### Fixed
@@ -169,6 +168,10 @@ OpenMiles records notable changes using
 - Gate CLIs pin Python to UTF-8 under `LC_ALL=C`.
 - Documentation counts and bus/filter/startup descriptions match the code
   (`README.md`, `docs/API_STATUS.md`, `docs/MSS_PLUGINS.md`, `src/mss.h`).
+- Numeric saturation: the virtual clock pins at `maxInt(i64)` instead of
+  overflowing past it, Sample3D pitch saturates instead of storing an
+  infinite ratio, and the engine test roots for input and redbook compile
+  again.
 
 ### Changed
 

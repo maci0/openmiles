@@ -3266,8 +3266,11 @@ test "reverb delay rounds to the nearest frame at the engine rate" {
 
 test "v9 loop samples count per-channel samples as frames on stereo samples" {
     // Per-channel samples are already frames (one per channel per frame):
-    // 3 samples is frame 3, not frame 1.5 rounded or floored. Dividing by
-    // the channel count (ae00b23's predecessor) halved a stereo loop.
+    // 3 samples is frame 3, not frame 1.5 rounded or floored, so 3/4000 on
+    // stereo 16-bit (4 bytes/frame) is frames 3/4000, bytes 12/16000.
+    // Dividing by the channel count (ae00b23's predecessor, whose
+    // expectation was 2/2000) halved a stereo loop; the per-channel test
+    // below pins the same 100->400 semantics.
     const s = try loadedSample(testing.allocator, 4096, 2, 8000); // stereo 16-bit
     const drv = s.driver;
     defer drv.deinit();
@@ -3275,6 +3278,7 @@ test "v9 loop samples count per-channel samples as frames on stereo samples" {
     try testing.expectEqual(@as(i32, 1), api_v9.AIL_set_sample_loop_samples(s, 3, 4000));
     try testing.expectEqual(@as(u64, 3), s.loop_start_frame);
     try testing.expectEqual(@as(u64, 4000), s.loop_end_frame);
+    try testing.expectEqual(@as(u32, 4), s.bytesPerFrame());
 }
 
 test "v9 loop samples on IMA ADPCM land at the requested frames" {

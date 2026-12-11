@@ -3053,7 +3053,10 @@ pub const Sample3D = struct {
 
         if (self.target_rate) |tr| {
             const native_rate = @as(f32, @floatFromInt(decoder.outputSampleRate));
-            if (native_rate > 0) self.pitch = tr / native_rate;
+            // finiteSaturated as in Sample.finishDecoderLoad: tr/native can
+            // overflow f32 (rate maxInt(i32) over a 1 Hz file) and an
+            // infinite pitch would poison the voice for its life.
+            if (native_rate > 0) self.pitch = finiteSaturated(tr / native_rate);
         }
 
         self.applyVolume();
@@ -3328,7 +3331,7 @@ pub const Sample3D = struct {
         if (self.is_initialized) {
             if (self.decoder) |d| {
                 const native_rate = @as(f32, @floatFromInt(d.outputSampleRate));
-                if (native_rate > 0) self.pitch = tr / native_rate;
+                if (native_rate > 0) self.pitch = finiteSaturated(tr / native_rate);
                 ma.ma_sound_set_pitch(&self.sound, self.pitch);
             }
         }

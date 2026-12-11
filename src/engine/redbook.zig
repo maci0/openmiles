@@ -2,6 +2,7 @@
 //! state and position, with no physical disc and no audio output.
 
 const std = @import("std");
+const root = @import("../root.zig");
 const clock = @import("../utils/clock.zig");
 const handle_registry = @import("../utils/handle_registry.zig");
 const log = @import("../utils/logger.zig").log;
