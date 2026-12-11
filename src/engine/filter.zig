@@ -43,7 +43,12 @@ pub const Filter = struct {
         errdefer driver.allocator.destroy(self);
         try self.initLpfNode();
         errdefer ma.ma_lpf_node_uninit(&self.lpf_node, null);
+        // Membership under the driver's registry_mutex (filterForProvider
+        // walks this list; the driver drain in deinit takes the same lock).
+        driver.registry_mutex.lockUncancelable(root.io);
+        errdefer driver.registry_mutex.unlock(root.io);
         try driver.filters.append(driver.allocator, self);
+        driver.registry_mutex.unlock(root.io);
         return self;
     }
 
@@ -83,7 +88,11 @@ pub const Filter = struct {
     pub fn deinit(self: *Filter) void {
         // Unregister so DigitalDriver.deinit doesn't free us again. Skip if
         // driver_is_dead (the driver is iterating its list and frees us).
-        if (!self.driver_is_dead) root.removeFirst(&self.driver.filters, self);
+        if (!self.driver_is_dead) {
+            self.driver.registry_mutex.lockUncancelable(root.io);
+            defer self.driver.registry_mutex.unlock(root.io);
+            root.removeFirst(&self.driver.filters, self);
+        }
         // Clear attached samples' back-references; re-route to the engine
         // endpoint only if the driver is alive.
         for (self.attached_samples.items) |sample| {

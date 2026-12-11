@@ -139,6 +139,23 @@ OpenMiles records notable changes using
   the resolved CPU model and features, and `mock.asi` now compiles its C
   source with PIC like the shipped library's object.
 
+- Registry walks (`AIL_serve`, sample groups, doppler/rolloff pushes,
+  master-volume rescale, limiter enable, bus allocation and lookup, filter
+  membership) now run under a per-driver mutex, so a walk on one thread can
+  no longer iterate a sample or bus list another thread is reallocating, or
+  dereference a handle whose release already freed it. Group walks collect
+  matches under the lock and act unlocked, so user callbacks fired by
+  start/end never run under it.
+- Sequence playback clock, duration and volume are atomic, so
+  `AIL_sequence_position` and `AIL_sequence_volume` no longer read torn
+  values while the audio thread advances playback.
+- Preference writes, the enqueue-event token, and the memory/bank/trace
+  callback round-trips are atomic exchanges; concurrent setters no longer
+  lose updates or read the same previous value.
+- The D3D speaker/receiver configuration setters and the bus effect-slot
+  swaps are serialized; a torn receiver count or a double-installed limiter
+  node is no longer possible.
+
 ## [0.11.0] - 2026-12-09
 
 ### Changed

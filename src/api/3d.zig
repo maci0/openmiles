@@ -506,6 +506,9 @@ pub fn AIL_set_3D_doppler_factor(dig_opt: ?*DigitalDriver, factor: f32) callconv
 /// Push the driver's combined doppler scaling to every live 3D sample.
 fn pushDopplerFactor(dig: *DigitalDriver) void {
     const eff = dig.effectiveDoppler();
+    // Hold registry_mutex: a concurrent release frees its handle under it.
+    dig.registry_mutex.lockUncancelable(openmiles.io);
+    defer dig.registry_mutex.unlock(openmiles.io);
     for (dig.samples_3d.items) |s| {
         if (s.is_initialized) openmiles.ma.ma_sound_set_doppler_factor(&s.sound, eff);
     }
@@ -518,6 +521,9 @@ pub fn AIL_set_3D_rolloff_factor(dig_opt: ?*DigitalDriver, factor: f32) callconv
     const dig = dig_opt orelse return;
     if (!std.math.isFinite(factor)) return; // see distance_factor
     dig.rolloff_factor = factor;
+    // Hold registry_mutex: a concurrent release frees its handle under it.
+    dig.registry_mutex.lockUncancelable(openmiles.io);
+    defer dig.registry_mutex.unlock(openmiles.io);
     for (dig.samples_3d.items) |s| {
         if (s.is_initialized) openmiles.ma.ma_sound_set_rolloff(&s.sound, factor);
     }

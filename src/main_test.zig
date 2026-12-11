@@ -512,7 +512,7 @@ test "MidiDriver ms-per-frame stays finite for any output rate" {
     try testing.expectApproxEqAbs(@as(f64, 1000.0 / 44100.0), driver.msPerFrame(), 1e-12);
 
     // An engine with no playback device reports a rate of 0. The unguarded
-    // 1000/rate is +inf, and one added to Sequence.time_ms on the audio thread
+    // 1000/rate is +inf, and one added to the playback clock on the audio thread
     // turns every later position read into INF and every diff into NaN.
     driver.sample_rate = 0;
     try testing.expectEqual(@as(f64, 0), driver.msPerFrame());
@@ -570,14 +570,14 @@ test "Sequence ms position saturates instead of panicking beyond i32" {
 
     // TML event times are u32 milliseconds, so total_ms can exceed maxInt(i32)
     // on a long/crafted sequence; time_ms accumulates unbounded in playback.
-    seq.total_ms = 4294967295.0; // u32 max
-    seq.time_ms = 4e12; // ~46 days of playback
+    seq.setTotalMs(4294967295.0); // u32 max
+    seq.setTimeMs(4e12); // ~46 days of playback
     const pos = seq.getMsPosition();
     try testing.expectEqual(std.math.maxInt(i32), pos.total);
     try testing.expectEqual(std.math.maxInt(i32), pos.current);
 
     // In-range values keep the plain truncating conversion.
-    seq.time_ms = 1234.0;
+    seq.setTimeMs(1234.0);
     try testing.expectEqual(@as(i32, 1234), seq.getMsPosition().current);
 }
 
@@ -593,7 +593,7 @@ test "Sequence setMsPosition clamps beat math for tiny ms_per_beat" {
     // i32-max ms then divides to ~2.1e12 beats, far past i32 range.
     seq.ms_per_beat = 0.001;
     seq.setMsPosition(2000000000);
-    try testing.expectEqual(@as(f64, 2000000000.0), seq.time_ms);
+    try testing.expectEqual(@as(f64, 2000000000.0), seq.timeMs());
     // beats_elapsed saturates at maxInt-1 so the +1 bookkeeping cannot overflow.
     const beats: i32 = std.math.maxInt(i32) - 1;
     try testing.expectEqual(@mod(beats, seq.beats_per_measure) + 1, seq.current_beat_in_measure.load(.acquire));
@@ -604,7 +604,7 @@ test "Sequence setMsPosition clamps beat math for tiny ms_per_beat" {
     // and both counters floor the beat count, so the seek lands on beat 1 of a
     // negative measure and they agree on the bar.
     seq.setMsPosition(std.math.minInt(i32));
-    try testing.expectEqual(@as(f64, @floatFromInt(std.math.minInt(i32))), seq.time_ms);
+    try testing.expectEqual(@as(f64, @floatFromInt(std.math.minInt(i32))), seq.timeMs());
     const per_measure: i64 = @max(seq.beats_per_measure, 1);
     const neg_beats: i64 = std.math.minInt(i32);
     try testing.expectEqual(@as(i32, @intCast(@mod(neg_beats, per_measure) + 1)), seq.current_beat_in_measure.load(.acquire));
@@ -6769,6 +6769,88 @@ test "AIL_serve advances auto-updated 3D sources by the frame, not by process up
     drv.serve();
     api_3d.AIL_3D_position(@constCast(h3), &x, null, null);
     try testing.expectApproxEqAbs(@as(f32, 2.0 * 1000.0 / 240.0 + 1.0), x, 0.001);
+}
+
+test "concurrent serve and 3D handle churn do not tear the registry" {
+    // AIL_serve walks the 3D registry while another thread allocates and
+    // releases handles: before registry_mutex, the walk iterated a list
+    // being reallocated and dereferenced a freed handle (GP fault in
+    // updatePositionAuto). The churn handles are this thread's own; releasing
+    // a handle another thread is mid-act on stays the SDK contract violation
+    // it always was, so the churn targets handles the walk cannot be acting
+    // on beyond updatePositionAuto's own atomic-safe reads.
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    driver.serve(); // baseline frame, as a game loop's first tick
+    var stop = std.atomic.Value(bool).init(false);
+    const th = try std.Thread.spawn(.{}, struct {
+        fn run(d: *openmiles.DigitalDriver, s: *std.atomic.Value(bool)) void {
+            while (!s.load(.acquire)) d.serve();
+        }
+    }.run, .{ driver, &stop });
+    defer th.join();
+    var i: usize = 0;
+    while (i < 2000) : (i += 1) {
+        const s = openmiles.Sample3D.init(driver) catch break;
+        s.auto_update = true;
+        s.setVelocity(0.001, 0, 0);
+        s.deinit();
+    }
+    stop.store(true, .release);
+    try testing.expectEqual(@as(usize, 0), driver.samples_3d.items.len);
+}
+
+test "concurrent group walks and 2D handle churn do not tear the registry" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    var stop = std.atomic.Value(bool).init(false);
+    const th = try std.Thread.spawn(.{}, struct {
+        fn run(d: *openmiles.DigitalDriver, s: *std.atomic.Value(bool)) void {
+            while (!s.load(.acquire)) {
+                api_v9.AIL_start_sample_group(d, 7, 8);
+                api_v9.AIL_stop_sample_group(d, 8, 9);
+                api_v9.AIL_end_sample_group(d, 9);
+            }
+        }
+    }.run, .{ driver, &stop });
+    // One live group member so the walks always have a target; the churn
+    // handles stay out of every group id the walker cycles through.
+    const keep = try openmiles.Sample.init(driver);
+    keep.v9_id = 8;
+    var i: usize = 0;
+    while (i < 2000) : (i += 1) {
+        const s = openmiles.Sample.init(driver) catch break;
+        s.deinit();
+    }
+    stop.store(true, .release);
+    th.join(); // before keep.deinit: the walker must not act on a freed handle
+    keep.deinit();
+}
+
+test "preferences survive concurrent read-modify-write setters" {
+    // Each setter does get-then-set(+1): with a plain read-then-write two
+    // threads lose updates (the suite measured shortfalls). 400 is past
+    // every named Pref slot, so no other test reads it.
+    const slot: u32 = 400;
+    defer _ = openmiles.setPreference(slot, openmiles.getPreference(slot));
+    _ = openmiles.setPreference(slot, 0);
+    const nthreads = 4;
+    const per = 5000;
+    var threads: [nthreads]std.Thread = undefined;
+    for (&threads) |*t| {
+        t.* = try std.Thread.spawn(.{}, struct {
+            fn run() void {
+                var i: usize = 0;
+                while (i < 5000) : (i += 1) {
+                    _ = openmiles.setPreference(slot, openmiles.getPreference(slot) + 1);
+                }
+            }
+        }.run, .{});
+    }
+    for (threads) |t| t.join();
+    try testing.expectEqual(@as(i32, nthreads * per), openmiles.getPreference(slot));
 }
 
 test "AIL_init_sample resets level/reverb/filter/occlusion state to defaults (SDK)" {

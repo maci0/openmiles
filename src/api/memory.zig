@@ -8,7 +8,9 @@ const openmiles = @import("openmiles");
 const log = openmiles.log;
 
 // App-provided allocator callbacks are stored for round-tripping; OpenMiles uses
-// its own allocator internally.
+// its own allocator internally. Atomic exchange: the setters return the
+// previous callback, and two racing setters must not both read the same
+// "previous" or tear the pointer.
 var stored_malloc_fn: ?*anyopaque = null;
 var stored_free_fn: ?*anyopaque = null;
 
@@ -40,16 +42,12 @@ pub fn AIL_mem_free_lock(ptr: *anyopaque) callconv(.winapi) void {
 pub fn AIL_mem_use_malloc(malloc_fn: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     // SDK (genericmss.cpp): return the previous allocator, then install the new
     // one (null reverts to the platform default, modelled here as null).
-    const old = stored_malloc_fn;
-    stored_malloc_fn = malloc_fn;
-    return old;
+    return @atomicRmw(?*anyopaque, &stored_malloc_fn, .Xchg, malloc_fn, .acq_rel);
 }
 pub fn AIL_mem_use_free(free_fn: ?*anyopaque) callconv(.winapi) ?*anyopaque {
-    const old = stored_free_fn;
-    stored_free_fn = free_fn;
-    return old;
+    return @atomicRmw(?*anyopaque, &stored_free_fn, .Xchg, free_fn, .acq_rel);
 }
 pub fn AIL_set_mem_callbacks(malloc_fn: ?*anyopaque, free_fn: ?*anyopaque) callconv(.winapi) void {
-    stored_malloc_fn = malloc_fn;
-    stored_free_fn = free_fn;
+    _ = @atomicRmw(?*anyopaque, &stored_malloc_fn, .Xchg, malloc_fn, .acq_rel);
+    _ = @atomicRmw(?*anyopaque, &stored_free_fn, .Xchg, free_fn, .acq_rel);
 }

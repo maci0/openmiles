@@ -570,6 +570,12 @@ pub const MixBus = struct {
     group: ma.ma_sound_group,
     index: i32,
     driver: *DigitalDriver,
+    // Serializes effect-slot swaps: two concurrent enableLimiter(true)
+    // calls would otherwise both pass the empty-slot check, install two
+    // nodes, and leak (and orphan) one. Taken inside the walker's
+    // registry_mutex when reached via AIL_enable_limiter; never held while
+    // taking registry_mutex, so the order registry -> bus cannot invert.
+    effect_mutex: std.Io.Mutex = .init,
     limiter: ?*LimiterNode = null,
     compressor: ?*CompressorNode = null,
 
@@ -643,6 +649,8 @@ pub const MixBus = struct {
     /// Insert (on) or remove (off) a peak limiter between this bus and the
     /// engine endpoint.
     pub fn enableLimiter(self: *MixBus, on: bool) void {
+        self.effect_mutex.lockUncancelable(root.io);
+        defer self.effect_mutex.unlock(root.io);
         if (!on) {
             self.removeEffect(LimiterNode, &self.limiter);
             return;
@@ -656,6 +664,8 @@ pub const MixBus = struct {
     /// Insert (on) or remove (off) a compressor between this bus and the engine
     /// endpoint, replacing any limiter (one effect node per bus).
     pub fn installCompressor(self: *MixBus, on: bool) void {
+        self.effect_mutex.lockUncancelable(root.io);
+        defer self.effect_mutex.unlock(root.io);
         if (!on) {
             self.removeEffect(CompressorNode, &self.compressor);
             return;
@@ -769,6 +779,16 @@ pub const DigitalDriver = struct {
     // through both; the driver lives until the last close, and neither close
     // path tears down a device the other still owns.
     refs: std.atomic.Value(usize) = std.atomic.Value(usize).init(1),
+    // Guards membership of `samples`, `samples_3d`, `buses` and `filters`
+    // (append, swapRemove and the `list_index` fixup that follows it): a
+    // walk on one thread (AIL_serve, a group op, a doppler push) must never
+    // iterate a list another thread is reallocating, nor touch a handle
+    // whose release already unlinked and freed it. Walks that fire user
+    // callbacks (group start/end) collect matches under the lock and act
+    // unlocked; membership changes take it only for the list edit itself.
+    // Lock order: below driver_table_mutex, above MixBus.effect_mutex,
+    // never above either.
+    registry_mutex: std.Io.Mutex = .init,
     providers: std.ArrayListUnmanaged(*root.Provider),
     timers: std.ArrayListUnmanaged(*root.Timer),
     samples: std.ArrayListUnmanaged(*Sample),
@@ -948,44 +968,79 @@ pub const DigitalDriver = struct {
     /// Allocate a mixer bus (a miniaudio sound group), capped at
     /// max_mixer_buses (see there).
     pub fn allocateBus(self: *DigitalDriver) ?*MixBus {
-        if (self.buses.items.len >= max_mixer_buses) {
+        // Cap check and index assignment run under registry_mutex (two
+        // concurrent allocations must not both claim the last slot or the
+        // same index); the sound-group init runs unlocked, and the append
+        // re-checks the cap under the lock so a racing allocation cannot
+        // push past it.
+        self.registry_mutex.lockUncancelable(io);
+        const would_be: usize = self.buses.items.len;
+        const at_cap = would_be >= max_mixer_buses;
+        self.registry_mutex.unlock(io);
+        if (at_cap) {
             log("allocateBus: bus cap ({d}) reached; no mixer bus was created\n", .{max_mixer_buses});
             return null;
         }
         // AIL_allocate_bus reports only "no bus", so each of the three
         // failures logs itself with the would-be bus index.
         const bus = self.allocator.create(MixBus) catch |err| {
-            log("allocateBus: bus {d} could not be allocated ({any}); no mixer bus was created\n", .{ self.buses.items.len, err });
+            log("allocateBus: bus {d} could not be allocated ({any}); no mixer bus was created\n", .{ would_be, err });
             return null;
         };
-        bus.* = .{ .group = undefined, .index = @intCast(self.buses.items.len), .driver = self };
+        bus.* = .{ .group = undefined, .index = @intCast(would_be), .driver = self };
         const init_result = ma.ma_sound_group_init(&self.engine, 0, null, &bus.group);
         if (init_result != ma.MA_SUCCESS) {
             log("allocateBus: bus {d} sound group init failed ({d}: {s})\n", .{ bus.index, init_result, root.maResultDescription(init_result) });
             self.allocator.destroy(bus);
             return null;
         }
+        self.registry_mutex.lockUncancelable(io);
+        if (self.buses.items.len >= max_mixer_buses) {
+            self.registry_mutex.unlock(io);
+            log("allocateBus: bus cap ({d}) reached while allocating; no mixer bus was created\n", .{max_mixer_buses});
+            ma.ma_sound_group_uninit(&bus.group);
+            self.allocator.destroy(bus);
+            return null;
+        }
+        bus.index = @intCast(self.buses.items.len);
         self.buses.append(self.allocator, bus) catch |err| {
             log("allocateBus: bus {d} could not be added to the driver's bus list ({any}); no mixer bus was created\n", .{ bus.index, err });
+            self.registry_mutex.unlock(io);
             ma.ma_sound_group_uninit(&bus.group);
             self.allocator.destroy(bus);
             return null;
         };
+        self.registry_mutex.unlock(io);
         return bus;
     }
 
     pub fn busAt(self: *DigitalDriver, index: i32) ?*MixBus {
+        self.registry_mutex.lockUncancelable(io);
+        defer self.registry_mutex.unlock(io);
         if (index < 0 or index >= self.buses.items.len) return null;
         return self.buses.items[@intCast(index)];
     }
 
-    pub fn freeAllBusses(self: *DigitalDriver) void {
-        for (self.buses.items) |bus| {
+    fn freeBusses(self: *DigitalDriver, buses: *const std.ArrayListUnmanaged(*MixBus)) void {
+        for (buses.items) |bus| {
             bus.enableLimiter(false); // detach + free any effect nodes first
             bus.installCompressor(false);
             ma.ma_sound_group_uninit(&bus.group);
             self.allocator.destroy(bus);
         }
+    }
+
+    pub fn freeAllBusses(self: *DigitalDriver) void {
+        // Drain under registry_mutex (a concurrent limiter walk or busAt
+        // must not touch a bus being freed), then tear down unlocked.
+        self.registry_mutex.lockUncancelable(io);
+        var drained = self.buses;
+        self.buses = .empty;
+        self.registry_mutex.unlock(io);
+        self.freeBusses(&drained);
+        drained.deinit(self.allocator);
+        self.registry_mutex.lockUncancelable(io);
+        defer self.registry_mutex.unlock(io);
         self.buses.clearRetainingCapacity();
     }
 
@@ -994,36 +1049,59 @@ pub const DigitalDriver = struct {
     pub fn deinit(self: *DigitalDriver) void {
         root.clearLastDigitalDriver(self);
         root.unregisterDriver(self);
-        self.freeAllBusses();
-        self.buses.deinit(self.allocator);
+        // Drain the registries under registry_mutex first: any walk holding
+        // the lock finishes on live handles, and any walk starting after sees
+        // empty lists. The drained handles are then torn down unlocked (their
+        // deinits re-enter Sample/Filter code, never this lock).
+        self.registry_mutex.lockUncancelable(io);
+        var dead_samples = self.samples;
+        self.samples = .empty;
+        var dead_samples_3d = self.samples_3d;
+        self.samples_3d = .empty;
+        var dead_buses = self.buses;
+        self.buses = .empty;
+        self.registry_mutex.unlock(io);
+        self.freeBusses(&dead_buses);
+        dead_buses.deinit(self.allocator);
         self.system_state_stack.deinit(self.allocator);
-        for (self.providers.items) |p| {
+        // Drain under provider_mutex: adoptPlugin appends and unpublish
+        // removes under it, so an unlocked walk races a scan reallocating.
+        root.provider_mutex.lockUncancelable(io);
+        var dead_providers = self.providers;
+        self.providers = .empty;
+        root.provider_mutex.unlock(io);
+        for (dead_providers.items) |p| {
             p.deinit();
         }
-        self.providers.deinit(self.allocator);
+        dead_providers.deinit(self.allocator);
         for (self.timers.items) |t| {
             t.deinit();
         }
         self.timers.deinit(self.allocator);
         // Free filters the game left open. driver_is_dead makes Filter.deinit
-        // skip the engine graph (about to go) and this list.
-        for (self.filters.items) |f| {
+        // skip the engine graph (about to go) and this list. Drain under
+        // registry_mutex (Filter.init/deinit edit membership under it).
+        self.registry_mutex.lockUncancelable(io);
+        var dead_filters = self.filters;
+        self.filters = .empty;
+        self.registry_mutex.unlock(io);
+        for (dead_filters.items) |f| {
             f.driver_is_dead = true;
             f.deinit();
         }
-        self.filters.deinit(self.allocator);
+        dead_filters.deinit(self.allocator);
         // Samples before the engine (miniaudio's order). driver_is_dead makes
         // deinit() skip the swapRemove on these lists.
-        for (self.samples.items) |s| {
+        for (dead_samples.items) |s| {
             s.driver_is_dead = true;
             s.deinit();
         }
-        self.samples.deinit(self.allocator);
-        for (self.samples_3d.items) |s| {
+        dead_samples.deinit(self.allocator);
+        for (dead_samples_3d.items) |s| {
             s.driver_is_dead = true;
             s.deinit();
         }
-        self.samples_3d.deinit(self.allocator);
+        dead_samples_3d.deinit(self.allocator);
         ma.ma_engine_uninit(&self.engine);
         self.allocator.destroy(self);
     }
@@ -1048,7 +1126,16 @@ pub const DigitalDriver = struct {
                 // already scanned may load a second copy.
                 var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
                 const resolved = fs_compat.maybeResolveCaseInsensitivePath(full_path, &resolved_buf) orelse full_path;
-                if (root.isPluginLoadedAnywhere(self.providers.items, resolved)) continue;
+                // isPluginLoadedAnywhere reads the owned list's items
+                // directly, so snapshot under provider_mutex (the lock
+                // adoptPlugin appends under) instead of handing it the live
+                // slice.
+                root.provider_mutex.lockUncancelable(io);
+                const owned_snapshot = self.allocator.dupe(*root.Provider, self.providers.items) catch &.{};
+                root.provider_mutex.unlock(io);
+                const is_loaded = root.isPluginLoadedAnywhere(owned_snapshot, resolved);
+                if (owned_snapshot.len > 0) self.allocator.free(owned_snapshot);
+                if (is_loaded) continue;
                 const p = root.Provider.load(alloc, full_path) catch |err| {
                     log("loadAllAsi: failed to load plugin '{s}': {any}\n", .{ name, err });
                     continue;
@@ -1108,6 +1195,14 @@ pub const DigitalDriver = struct {
         // dt is finite and non-negative, so the auto step skips the finite
         // check (the public updatePosition still guards its callers).
         if (dt == 0 or self.auto_update_count == 0) return;
+        // Hold registry_mutex across the walk: a concurrent release unlinks
+        // and frees its handle under the same lock, so a walk that released
+        // it mid-iteration dereferenced freed storage (crashed in
+        // updatePositionAuto). updatePositionAuto fires no user callback and
+        // takes no other lock, so holding is deadlock-free; the walk is
+        // bounded by the live handle count.
+        self.registry_mutex.lockUncancelable(io);
+        defer self.registry_mutex.unlock(io);
         for (self.samples_3d.items) |s| s.updatePositionAuto(dt);
     }
 
@@ -1137,6 +1232,8 @@ pub const DigitalDriver = struct {
 
     pub fn getActiveSampleCount(self: *DigitalDriver, cap: u32) u32 {
         if (cap == 0) return 0;
+        self.registry_mutex.lockUncancelable(io);
+        defer self.registry_mutex.unlock(io);
         var count: u32 = 0;
         countPlaying(self.samples.items, cap, &count);
         return count;
@@ -1144,6 +1241,8 @@ pub const DigitalDriver = struct {
 
     pub fn get3DActiveSampleCount(self: *DigitalDriver, cap: u32) u32 {
         if (cap == 0) return 0;
+        self.registry_mutex.lockUncancelable(io);
+        defer self.registry_mutex.unlock(io);
         var count: u32 = 0;
         countPlaying(self.samples_3d.items, cap, &count);
         return count;
@@ -1155,6 +1254,8 @@ pub const DigitalDriver = struct {
     /// counts added.
     pub fn getActiveSampleCountCombined(self: *DigitalDriver, cap: u32) u32 {
         if (cap == 0) return 0;
+        self.registry_mutex.lockUncancelable(io);
+        defer self.registry_mutex.unlock(io);
         var count: u32 = 0;
         countPlaying(self.samples.items, cap, &count);
         if (count >= cap) return cap;
@@ -1463,8 +1564,11 @@ pub const Sample = struct {
             .owned_buffer = null,
         };
         // Set list_index only after append succeeds.
+        driver.registry_mutex.lockUncancelable(io);
+        errdefer driver.registry_mutex.unlock(io);
         try driver.samples.append(driver.allocator, self);
         self.list_index = driver.samples.items.len - 1;
+        driver.registry_mutex.unlock(io);
         log("Sample.init: s={*}\n", .{self});
         return self;
     }
@@ -1472,12 +1576,14 @@ pub const Sample = struct {
     pub fn deinit(self: *Sample) void {
         log("Sample.deinit: s={*}\n", .{self});
         if (!self.driver_is_dead) {
+            self.driver.registry_mutex.lockUncancelable(io);
             const index = self.list_index;
             root.removeAt(&self.driver.samples, index, struct {
                 fn fixup(moved: *Sample, at: usize) void {
                     moved.list_index = at;
                 }
             }.fixup);
+            self.driver.registry_mutex.unlock(io);
         }
         // Detach first, or Filter.attached_samples dangles. The result is
         // ignored: the sound is uninitialised below, and detachSample logs
@@ -2614,8 +2720,11 @@ pub const Sample3D = struct {
         errdefer driver.allocator.destroy(self);
         self.* = .{ .driver = driver, .sound = undefined };
         // As Sample.init: set list_index only after append succeeds.
+        driver.registry_mutex.lockUncancelable(io);
+        errdefer driver.registry_mutex.unlock(io);
         try driver.samples_3d.append(driver.allocator, self);
         self.list_index = driver.samples_3d.items.len - 1;
+        driver.registry_mutex.unlock(io);
         return self;
     }
 
@@ -2636,12 +2745,14 @@ pub const Sample3D = struct {
             self.driver.auto_update_count -= 1;
         }
         if (!self.driver_is_dead) {
+            self.driver.registry_mutex.lockUncancelable(io);
             const index = self.list_index;
             root.removeAt(&self.driver.samples_3d, index, struct {
                 fn fixup(moved: *Sample3D, at: usize) void {
                     moved.list_index = at;
                 }
             }.fixup);
+            self.driver.registry_mutex.unlock(io);
         }
         self.cleanupPlaybackState();
         self.driver.allocator.destroy(self);

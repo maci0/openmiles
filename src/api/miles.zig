@@ -551,10 +551,10 @@ pub fn MilesEventSetAuditionFunctions(functions: ?*const anyopaque) callconv(.c)
 }
 var stored_bank_functions: ?*const anyopaque = null;
 pub fn MilesGetBankFunctions() callconv(.winapi) ?*const anyopaque {
-    return stored_bank_functions;
+    return @atomicLoad(?*const anyopaque, &stored_bank_functions, .acquire);
 }
 pub fn MilesSetBankFunctions(functions: ?*const anyopaque) callconv(.winapi) void {
-    stored_bank_functions = functions;
+    _ = @atomicRmw(?*const anyopaque, &stored_bank_functions, .Xchg, functions, .acq_rel);
 }
 pub fn MilesUseTelemetry(context: ?*anyopaque) callconv(.winapi) void {
     _ = context;

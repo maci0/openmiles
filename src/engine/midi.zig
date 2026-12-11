@@ -355,7 +355,7 @@ pub const MidiDriver = struct {
     }
 
     /// Milliseconds of MIDI time per output frame. With no output rate,
-    /// 1000/rate is infinity, which the render loop would add to `time_ms`,
+    /// 1000/rate is infinity, which the render loop would add to the playback clock,
     /// making later positions INF, NaN, or saturated. Reports 0 then, which
     /// renders the buffer without advancing MIDI time.
     pub fn msPerFrame(self: *const MidiDriver) f64 {
@@ -819,8 +819,16 @@ pub const Sequence = struct {
     orphaned: bool = false,
     midi: ?*tsf.tml_message = null,
     current_msg: ?*tsf.tml_message = null,
-    time_ms: f64 = 0,
-    total_ms: f64 = 0,
+    // Playback clock and duration, bit-stored atomically: onRead advances
+    // time_ms under state_mutex while AIL_sequence_position reads both from
+    // any thread without it (taking state_mutex there would deadlock inside
+    // a beat callback), and a plain f64 read/write pair is a torn-read race.
+    // Every other access runs under state_mutex; the helpers still use
+    // release stores / acquire loads, so the unlocked readers synchronize
+    // with the audio thread's advances too.
+    time_ms_bits: std.atomic.Value(u64) = .init(0),
+    total_ms_bits: std.atomic.Value(u64) = .init(0),
+
     // Playback flags are written under state_mutex but read without it (by
     // status() on the caller's thread and the root registry's active-sequence
     // count). Atomic so those reads need no lock the audio thread may hold.
@@ -837,7 +845,11 @@ pub const Sequence = struct {
     sound: ma.ma_sound,
     data_source: ma.ma_data_source_base,
     is_initialized: bool = false,
-    volume: f32 = 1.0,
+    // Atomic bits for the same reason as time_ms_bits: setVolume writes from
+    // the game thread while getVolume reads from any thread, neither under
+    // state_mutex.
+    volume_bits: std.atomic.Value(u32) = .init(@as(u32, 0x3f800000)), // bits of 1.0f
+
     tempo: i32 = 120,
     user_bpm: i32 = 0, // explicitly set by AIL_set_sequence_tempo (0 = follow MIDI file)
     tempo_ratio: f64 = 1.0, // user_bpm / file_bpm; scales time advancement in onRead
@@ -893,6 +905,26 @@ pub const Sequence = struct {
     /// every call, so past the budget the clock derives from elapsed time.
     const max_beat_callbacks_per_call: u32 = 16;
 
+    pub fn timeMs(self: *const Sequence) f64 {
+        return @bitCast(self.time_ms_bits.load(.acquire));
+    }
+    pub fn setTimeMs(self: *Sequence, v: f64) void {
+        self.time_ms_bits.store(@bitCast(v), .release);
+    }
+    pub fn totalMs(self: *const Sequence) f64 {
+        return @bitCast(self.total_ms_bits.load(.acquire));
+    }
+    pub fn setTotalMs(self: *Sequence, v: f64) void {
+        self.total_ms_bits.store(@bitCast(v), .release);
+    }
+
+    pub fn gain(self: *const Sequence) f32 {
+        return @bitCast(self.volume_bits.load(.acquire));
+    }
+    pub fn setVolumeBits(self: *Sequence, v: f32) void {
+        self.volume_bits.store(@bitCast(v), .release);
+    }
+
     /// Resolve a logical MIDI channel to its physical (mapped) channel.
     fn mapChannel(self: *const Sequence, ch: i32) i32 {
         const idx: usize = @intCast(@min(@max(ch, 0), 15));
@@ -945,7 +977,7 @@ pub const Sequence = struct {
             self.tempo = file_bpm;
             self.ms_per_beat = file_ms_per_beat;
             self.recalcTempoRatio(file_bpm);
-            // Anchor the new grid at time_ms: a beat deadline set at the old
+            // Anchor the new grid at the current position: a beat deadline set at the old
             // tempo can sit many beats ahead under a faster one, skipping every
             // beat until it and leaving the reported measure behind the music
             // for the rest of the sequence.
@@ -978,7 +1010,7 @@ pub const Sequence = struct {
     }
 
     fn resyncBeatClock(self: *Sequence) void {
-        self.resyncBeatClockAt(self.time_ms);
+        self.resyncBeatClockAt(self.timeMs());
     }
 
     /// Clamp a raw user/file BPM ratio to a range every consumer can divide
@@ -1148,7 +1180,7 @@ pub const Sequence = struct {
         while (framesProcessed < frameCount) {
             const framesRemaining = frameCount - framesProcessed;
             if (self.current_msg) |msg| {
-                const timeToNextEvent = @as(f64, @floatFromInt(msg.*.time)) - self.time_ms;
+                const timeToNextEvent = @as(f64, @floatFromInt(msg.*.time)) - self.timeMs();
                 if (timeToNextEvent <= 0) {
                     var xmidi_jumped = false;
                     const phys_ch = self.mapChannel(msg.*.channel);
@@ -1184,7 +1216,7 @@ pub const Sequence = struct {
                                 // value=N means play the loop body N times total.
                                 if (self.xmidi_loop_depth < max_xmidi_loop_depth) {
                                     const loop_start = msg.*.next;
-                                    const loop_time = if (loop_start) |lm| @as(f64, @floatFromInt(lm.*.time)) else self.time_ms;
+                                    const loop_time = if (loop_start) |lm| @as(f64, @floatFromInt(lm.*.time)) else self.timeMs();
                                     self.xmidi_loop_stack[self.xmidi_loop_depth] = .{
                                         .start_msg = loop_start,
                                         .start_time_ms = loop_time,
@@ -1203,7 +1235,7 @@ pub const Sequence = struct {
                                         if (top.count > 1) top.count -= 1;
                                         self.allNotesOff();
                                         self.current_msg = top.start_msg;
-                                        self.time_ms = top.start_time_ms;
+                                        self.setTimeMs(top.start_time_ms);
                                         self.resyncBeatClock();
                                         xmidi_jumped = true;
                                     } else {
@@ -1264,13 +1296,13 @@ pub const Sequence = struct {
                 const rawFramesUntilEvent = @max(0.0, @min(timeToNextEvent / msPerFrameEffective, @as(f64, @floatFromInt(frameCount))));
                 const framesUntilEvent = @as(ma.ma_uint64, @intFromFloat(rawFramesUntilEvent));
                 const framesToRender = @min(framesRemaining, @max(1, framesUntilEvent));
-                // Converted once, used twice (realMs, time_ms).
+                // Converted once, used twice (realMs, the playback clock).
                 const render_f: f64 = @floatFromInt(framesToRender);
                 tsf.tsf_render_float(soundfont, buffer + (@as(usize, @intCast(framesProcessed)) * 2), @intCast(@as(usize, @intCast(framesToRender))), 0);
                 const realMs = render_f * msPerFrame;
                 const fade_changed = self.advanceTempoFade(realMs);
                 framesProcessed += framesToRender;
-                self.time_ms += render_f * msPerFrameEffective;
+                self.setTimeMs(self.timeMs() + render_f * msPerFrameEffective);
                 // tempo_ratio only moves inside advanceTempoFade (and the
                 // tempo-event arm above, which refreshes inline); with no
                 // fade active the product is unchanged, so skip the refresh.
@@ -1284,7 +1316,7 @@ pub const Sequence = struct {
                 // fade, not the clamped product above.
                 const fade_changed_post = self.advanceTempoFade(realMsPost);
                 framesProcessed += framesRemaining;
-                self.time_ms += remaining_f * msPerFrame * self.tempo_ratio;
+                self.setTimeMs(self.timeMs() + remaining_f * msPerFrame * self.tempo_ratio);
                 if (fade_changed_post) msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
                 self.fireBeatCallbacks();
                 if (self.loops_remaining <= 0 or self.loops_remaining > 1) {
@@ -1353,10 +1385,10 @@ pub const Sequence = struct {
         // atomic load and the beat/measure loads entirely when no beat is
         // due. A callback registered after this check is still picked up
         // on the next render chunk once its beat falls due.
-        if (self.time_ms < self.next_beat_ms) return;
+        if (self.timeMs() < self.next_beat_ms) return;
         const cb_ptr = self.beat_callback.load(.acquire);
         var budget: u32 = max_beat_callbacks_per_call;
-        while (self.time_ms >= self.next_beat_ms and budget > 0) : (budget -= 1) {
+        while (self.timeMs() >= self.next_beat_ms and budget > 0) : (budget -= 1) {
             const beat = self.current_beat_in_measure.load(.acquire);
             const measure = self.current_measure.load(.acquire);
             if (cb_ptr != 0) {
@@ -1375,7 +1407,7 @@ pub const Sequence = struct {
         // shortened the beat) leaves next_beat_ms behind time_ms, so every later
         // call would re-fire the capped run with a wrong beat forever. Resync to
         // the derived position.
-        if (budget == 0 and self.time_ms >= self.next_beat_ms) {
+        if (budget == 0 and self.timeMs() >= self.next_beat_ms) {
             self.resyncBeatClock();
         }
     }
@@ -1426,13 +1458,13 @@ pub const Sequence = struct {
         }
         self.midi = loaded;
         self.current_msg = self.midi;
-        self.time_ms = 0;
+        self.setTimeMs(0);
         self.beats_per_measure = xmidi.parseSmfBeatsPerMeasure(smf_data);
         // Single pass: find initial tempo AND compute total duration.
         {
             self.initial_tempo = 120;
             self.initial_ms_per_beat = 500.0;
-            self.total_ms = 0;
+            self.setTotalMs(0);
             var found_tempo = false;
             var scan: ?*tsf.tml_message = self.midi;
             while (scan) |m| {
@@ -1445,7 +1477,7 @@ pub const Sequence = struct {
                     }
                     found_tempo = true;
                 }
-                self.total_ms = @max(self.total_ms, @as(f64, @floatFromInt(m.*.time)));
+                self.setTotalMs(@max(self.totalMs(), @as(f64, @floatFromInt(m.*.time))));
                 scan = m.*.next;
             }
             self.ms_per_beat = self.initial_ms_per_beat;
@@ -1485,7 +1517,7 @@ pub const Sequence = struct {
     fn rewindToStart(self: *Sequence) void {
         self.allNotesOff();
         self.current_msg = self.midi;
-        self.time_ms = 0;
+        self.setTimeMs(0);
         self.ms_per_beat = self.initial_ms_per_beat;
         // Restart at the file's tempo: a tempo change from the finished pass
         // must not leak in, or ms_per_beat and tempo disagree and the loop
@@ -1614,7 +1646,7 @@ pub const Sequence = struct {
 
     pub fn setVolume(self: *Sequence, volume: i32, ms: i32) void {
         const new_vol = mss_math.mssVolumeToGain(volume);
-        self.volume = new_vol;
+        self.setVolumeBits(new_vol);
         if (self.is_initialized) {
             if (ms > 0) {
                 ma.ma_sound_set_fade_in_milliseconds(&self.sound, -1, new_vol, @intCast(ms));
@@ -1632,7 +1664,7 @@ pub const Sequence = struct {
     }
 
     pub fn getVolume(self: *Sequence) i32 {
-        return mss_math.gainToMssVolume(self.volume);
+        return mss_math.gainToMssVolume(self.gain());
     }
 
     // One MsPosition for every getMsPosition(): defined by Sample
@@ -1644,8 +1676,8 @@ pub const Sequence = struct {
         return .{
             // Saturating: total_ms comes from TML u32 event times and can
             // exceed maxInt(i32); time_ms accumulates unbounded in playback.
-            .current = saturate.satI32(self.time_ms),
-            .total = saturate.satI32(self.total_ms),
+            .current = saturate.satI32(self.timeMs()),
+            .total = saturate.satI32(self.totalMs()),
         };
     }
 
@@ -1654,7 +1686,7 @@ pub const Sequence = struct {
         defer self.state_mutex.unlock(io);
         self.allNotesOff();
         const target_ms = @as(f64, @floatFromInt(ms));
-        self.time_ms = target_ms;
+        self.setTimeMs(target_ms);
         // Replay non-note events before the target (program, control, pitch
         // bend, tempo) so channels have the patches, volumes, pans etc. they
         // would have had playing through.
@@ -1710,7 +1742,7 @@ pub const Sequence = struct {
             {
                 self.allNotesOff();
                 const target_ms = @as(f64, @floatFromInt(m.*.time));
-                self.time_ms = target_ms;
+                self.setTimeMs(target_ms);
                 self.current_msg = m.*.next;
                 self.recalcBeatPosition(target_ms);
                 return;
@@ -1742,7 +1774,7 @@ pub const Sequence = struct {
             const result = ma.ma_sound_init_from_data_source(&driver.engine, @ptrCast(&self.data_source), ma.MA_SOUND_FLAG_NO_SPATIALIZATION, null, &self.sound);
             if (result != ma.MA_SUCCESS) return error.SoundInitFailed;
             self.is_initialized = true;
-            ma.ma_sound_set_volume(&self.sound, self.volume);
+            ma.ma_sound_set_volume(&self.sound, self.gain());
         } else {
             return error.NoDigitalDriver;
         }
@@ -1805,7 +1837,7 @@ test "beat clock advances with no beat callback registered" {
     seq.beats_per_measure = 4;
     seq.next_beat_ms = 500.0;
     // No beat callback: AIL_sequence_position still reports a moving clock.
-    seq.time_ms = 2600.0;
+    seq.setTimeMs(2600.0);
     seq.fireBeatCallbacks();
     try testing.expectEqual(@as(i32, 2), seq.current_beat_in_measure.load(.acquire));
     try testing.expectEqual(@as(i32, 2), seq.current_measure.load(.acquire));
@@ -1822,7 +1854,7 @@ test "beat clock resyncs after the per-call beat budget is spent" {
     seq.ms_per_beat = 1.0;
     seq.beats_per_measure = 4;
     seq.next_beat_ms = 1.0;
-    seq.time_ms = 1000.0;
+    seq.setTimeMs(1000.0);
     seq.fireBeatCallbacks();
     // Resynced to the derived position, not left 984 ms behind, which would
     // re-run the capped loop every call with the same stale beat.
@@ -1843,7 +1875,7 @@ test "a mid-sequence tempo change re-anchors the beat grid" {
     seq.tempo = 60;
     seq.beats_per_measure = 4;
     seq.next_beat_ms = 5000.0;
-    seq.time_ms = 4000.0;
+    seq.setTimeMs(4000.0);
     seq.resyncBeatClock();
     try testing.expectEqual(@as(f64, 5000.0), seq.next_beat_ms);
     try testing.expectEqual(@as(i32, 1), seq.current_beat_in_measure.load(.acquire));
@@ -1851,7 +1883,7 @@ test "a mid-sequence tempo change re-anchors the beat grid" {
 
     // The file doubles the tempo here. Old-grid beats 4.5 and 4.9 must fall
     // where the new grid puts them, not at the pending old-grid deadline.
-    seq.time_ms = 4100.0;
+    seq.setTimeMs(4100.0);
     seq.ms_per_beat = 500.0;
     seq.resyncBeatClock();
     // 4100 / 500 = 8.2 beats elapsed: beat 9 of measure 3, next deadline 4500.

@@ -87,9 +87,10 @@ pub fn AIL_configure_logging(filename: ?*anyopaque, cb: ?*anyopaque, level: i32)
     // can restore). No log file is emitted: filename/level are unused.
     _ = filename;
     _ = level;
-    const old = g_trace_cb;
-    g_trace_cb = cb;
-    return old;
+    // Atomic exchange: two racing installs must not both read the same
+    // "previous" callback (see request_logging). The callback itself is
+    // logger-internal state; this pointer only round-trips.
+    return @atomicRmw(?*anyopaque, &g_trace_cb, .Xchg, cb, .acq_rel);
 }
 pub fn AIL_file_callbacks(open_fn: ?*anyopaque, close_fn: ?*anyopaque, seek_fn: ?*anyopaque, read_fn: ?*anyopaque) callconv(.winapi) void {
     // v9 spelling of AIL_set_file_callbacks (6.1+): same (open, close, seek,
@@ -267,6 +268,10 @@ pub fn AIL_bus_sample_handle(dig: ?*DigitalDriver, bus_index: i32) callconv(.win
 pub fn AIL_enable_limiter(dig: ?*DigitalDriver, on_off: i32) callconv(.winapi) void {
     // Master limiter == limiter on every bus (the master submix path here).
     const d = dig orelse return;
+    // Hold registry_mutex: a concurrent freeAllBusses drains and destroys
+    // buses under it, so an unlocked walk could touch a freed bus.
+    d.registry_mutex.lockUncancelable(openmiles.io);
+    defer d.registry_mutex.unlock(openmiles.io);
     for (d.buses.items) |bus| bus.enableLimiter(on_off != 0);
 }
 pub fn AIL_bus_enable_limiter(dig: ?*DigitalDriver, bus_index: i32, on_off: i32) callconv(.winapi) void {
@@ -387,8 +392,34 @@ pub fn AIL_set_async_callbacks(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _
 const GroupOp = enum { start, stop, unpause };
 fn sampleGroup(dig: ?*DigitalDriver, match_id: i32, set_to_id: i32, op: GroupOp) void {
     const d = dig orelse return;
+    // Collect matches under registry_mutex, act unlocked: registry
+    // membership must pin while collecting (a concurrent release unlinks
+    // and frees its handle under the same lock), but start() fires the SOB
+    // callback (user code) which may allocate or release a sample and
+    // would deadlock on the lock. A handle released between collect and
+    // act is the caller's own use-after-release, as with any handle API;
+    // the walk itself can no longer tear.
+    d.registry_mutex.lockUncancelable(openmiles.io);
+    var matches: std.ArrayListUnmanaged(*Sample) = .empty;
+    defer matches.deinit(openmiles.global_allocator);
     for (d.samples.items) |s| {
         if (s.v9_id != match_id) continue;
+        matches.append(openmiles.global_allocator, s) catch {
+            d.registry_mutex.unlock(openmiles.io);
+            log("sampleGroup: cannot collect group {d}; acting on the {d} matches collected so far\n", .{ match_id, matches.items.len });
+            for (matches.items) |m| {
+                switch (op) {
+                    .start => m.start(),
+                    .stop => m.stop(),
+                    .unpause => m.resumePlayback(),
+                }
+                m.v9_id = set_to_id;
+            }
+            return;
+        };
+    }
+    d.registry_mutex.unlock(openmiles.io);
+    for (matches.items) |s| {
         switch (op) {
             .start => s.start(),
             .stop => s.stop(),
@@ -408,9 +439,25 @@ pub fn AIL_resume_sample_group(dig: ?*DigitalDriver, resume_id: i32, set_to_id: 
 }
 pub fn AIL_end_sample_group(dig: ?*DigitalDriver, end_id: i32) callconv(.winapi) void {
     const d = dig orelse return;
+    // Collect matches under registry_mutex, act unlocked: end() fires the
+    // EOS callback (user code) and the callback may release a sample or
+    // allocate a new one, which takes the lock. A handle released between
+    // collect and act is the caller's own use-after-release, as with any
+    // other handle API; the walk itself can no longer tear.
+    d.registry_mutex.lockUncancelable(openmiles.io);
+    var matches: std.ArrayListUnmanaged(*Sample) = .empty;
+    defer matches.deinit(openmiles.global_allocator);
     for (d.samples.items) |s| {
-        if (s.v9_id == end_id) s.end();
+        if (s.v9_id != end_id) continue;
+        matches.append(openmiles.global_allocator, s) catch {
+            d.registry_mutex.unlock(openmiles.io);
+            log("AIL_end_sample_group: cannot collect group {d}; ending the matches collected so far\n", .{end_id});
+            for (matches.items) |m| m.end();
+            return;
+        };
     }
+    d.registry_mutex.unlock(openmiles.io);
+    for (matches.items) |m| m.end();
 }
 
 // --- 3D falloff graphs / position segments ---
@@ -467,10 +514,11 @@ pub fn AIL_set_sample_3D_position_segments(s_opt: ?*Sample, segments: ?*anyopaqu
 // signatures (return types matter: S32 in EAX, U64 in EDX:EAX) and report
 // benign success so the caller's result register is defined. Builders return
 // the running token; the *_start/*_by_name/*_end_named finalizers return an id.
-var g_enqueue_token: i32 = 1;
+var g_enqueue_token: std.atomic.Value(i32) = .init(1);
 pub fn AIL_enqueue_event_start() callconv(.winapi) i32 {
-    g_enqueue_token +%= 1;
-    return g_enqueue_token;
+    // fetchAdd: builders on two threads must each get a distinct token;
+    // a plain += is a lost-update race that hands out duplicates.
+    return g_enqueue_token.fetchAdd(1, .acq_rel) + 1;
 }
 pub fn AIL_enqueue_event_cancel(token: i32) callconv(.winapi) void {
     _ = token;

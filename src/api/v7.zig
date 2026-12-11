@@ -19,6 +19,14 @@ const MidiDriver = openmiles.MidiDriver;
 const AILSOUNDINFO = openmiles.AILSOUNDINFO;
 const speaker = openmiles.speaker;
 
+// Guards the D3D speaker/receiver configuration below. The getters hand out
+// raw pointers into these arrays (SDK ABI), so a caller reading through one
+// races a setter's memcpy by design; what the lock does pin is setter-vs-
+// setter overlap, and the count-vs-copy pair in
+// AIL_set_listener_relative_receiver_array (a torn count would expose a
+// half-copied spec array). All four arrays sit under this one lock.
+var d3d_config_mutex: std.Io.Mutex = .init;
+
 // EAX_ENVIRONMENT_* indexes wet level, decay time, predelay and damping
 // copied verbatim from m3d.cpp's `static ROOM_PARAMS rooms[]` ("MSS 6 values",
 // active #if 1). AIL_set_room_type applies them to software master reverb.
@@ -595,7 +603,10 @@ pub fn AIL_listener_relative_receiver_array(dig_opt: ?*DigitalDriver, n_receiver
         if (n_receivers) |p| p.* = 0;
         return null;
     };
-    if (n_receivers) |p| p.* = g_n_receiver_specs;
+    d3d_config_mutex.lockUncancelable(openmiles.io);
+    const n_now = g_n_receiver_specs;
+    d3d_config_mutex.unlock(openmiles.io);
+    if (n_receivers) |p| p.* = n_now;
     return @ptrCast(&g_receiver_specs[0]); // SDK returns dig->D3D.receiver_specifications
 }
 pub fn AIL_set_listener_relative_receiver_array(dig_opt: ?*DigitalDriver, array: ?*anyopaque, n_receivers: i32) callconv(.winapi) void {
@@ -603,6 +614,10 @@ pub fn AIL_set_listener_relative_receiver_array(dig_opt: ?*DigitalDriver, array:
     // the receiver specs in. A null driver is a no-op.
     _ = dig_opt orelse return;
     const n: i32 = @min(@max(n_receivers, 0), MAX_RECEIVER_SPECS);
+    // Count and copy under one lock: publishing the count before the copy
+    // (or interleaved with another setter's copy) exposes torn specs.
+    d3d_config_mutex.lockUncancelable(openmiles.io);
+    defer d3d_config_mutex.unlock(openmiles.io);
     g_n_receiver_specs = n;
     if (n > 0) {
         if (array) |a| {
@@ -652,7 +667,10 @@ pub fn AIL_speaker_configuration(dig_opt: ?*DigitalDriver, n_physical: ?*i32, n_
     _ = channel_spec;
     if (n_physical) |p| p.* = 2;
     if (n_logical) |p| p.* = 2;
-    if (falloff_power) |p| p.* = g_falloff_power;
+    d3d_config_mutex.lockUncancelable(openmiles.io);
+    const power_now = g_falloff_power;
+    d3d_config_mutex.unlock(openmiles.io);
+    if (falloff_power) |p| p.* = power_now;
     return &g_speaker_positions[0]; // SDK returns dig->D3D.speaker_positions
 }
 pub fn AIL_set_speaker_configuration(dig_opt: ?*DigitalDriver, array: ?*anyopaque, n_channels: i32, falloff_power: f32) callconv(.winapi) void {
@@ -660,6 +678,8 @@ pub fn AIL_set_speaker_configuration(dig_opt: ?*DigitalDriver, array: ?*anyopaqu
     // speaker positions (any beyond n_channels keep their current values). A
     // null array / 0 count changes only the falloff power.
     _ = dig_opt orelse return;
+    d3d_config_mutex.lockUncancelable(openmiles.io);
+    defer d3d_config_mutex.unlock(openmiles.io);
     g_falloff_power = falloff_power;
     if (array) |a| {
         if (n_channels > 0) {
@@ -679,6 +699,8 @@ pub fn AIL_speaker_reverb_levels(dig_opt: ?*DigitalDriver, wet_array: ?*?*f32, d
     const d = dig_opt orelse return 0;
     const logical = logicalChannels(d);
     if (logical == 0) return 0;
+    d3d_config_mutex.lockUncancelable(openmiles.io);
+    defer d3d_config_mutex.unlock(openmiles.io);
     if (speaker_index_array) |p| p.* = @ptrCast(&speaker.output_speaker_order[logical][0]);
     if (wet_array) |p| p.* = &g_speaker_wet_reverb[0];
     if (dry_array) |p| p.* = &g_speaker_dry_reverb[0];
@@ -691,6 +713,8 @@ pub fn AIL_set_speaker_reverb_levels(dig_opt: ?*DigitalDriver, wet_array: ?*cons
     const d = dig_opt orelse return;
     const logical = logicalChannels(d);
     if (logical == 0) return;
+    d3d_config_mutex.lockUncancelable(openmiles.io);
+    defer d3d_config_mutex.unlock(openmiles.io);
     if (wet_array == null or speaker_index_array == null) {
         for (0..logical) |i| g_speaker_wet_reverb[i] = 1.0;
     }

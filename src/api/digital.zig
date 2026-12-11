@@ -221,6 +221,11 @@ pub fn AIL_set_digital_master_volume(driver_opt: ?*DigitalDriver, master_volume:
         // Miles 6 master is 0..128 (128 = full); the getter clamps to 127.
         driver.v6_master_volume = std.math.clamp(master_volume, 0, 128);
         driver.setMasterVolume(@as(f32, @floatFromInt(openmiles.v6Scale128(driver.v6_master_volume))) / 128.0);
+        // Hold registry_mutex: a concurrent release frees its handle under
+        // it, so an unlocked walk could touch freed storage. setVolume fires
+        // no user callback.
+        driver.registry_mutex.lockUncancelable(openmiles.io);
+        defer driver.registry_mutex.unlock(openmiles.io);
         for (driver.samples.items) |s| s.setVolume(s.original_volume);
         return;
     }

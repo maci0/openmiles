@@ -734,7 +734,7 @@ pub fn startupProvider() ?*Provider {
 // emptied by shutdown; a reallocating append frees the buffer a concurrent
 // reader walks, so the slice is never handed out raw.
 var global_providers: std.ArrayList(*Provider) = .empty;
-var provider_mutex: std.Io.Mutex = .init;
+pub var provider_mutex: std.Io.Mutex = .init;
 
 pub fn getProviderCount() usize {
     provider_mutex.lockUncancelable(io);
@@ -1011,8 +1011,18 @@ pub fn loadApplicationProviders(dir: []const u8) i32 {
             // misses.
             var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
             const resolved = fs_compat.maybeResolveCaseInsensitivePath(full_path, &resolved_buf) orelse full_path;
-            const owned_providers: []const *Provider = if (lastDigitalDriver()) |drv| drv.providers.items else &.{};
-            if (isPluginLoadedAnywhere(owned_providers, resolved)) continue;
+            // Snapshot the driver's owned list under provider_mutex (the
+            // lock adoptPlugin appends under); passing the live slice would
+            // race a concurrent scan's append reallocation.
+            const owned_snapshot: []const *Provider = blk: {
+                const drv = lastDigitalDriver() orelse break :blk &.{};
+                provider_mutex.lockUncancelable(io);
+                defer provider_mutex.unlock(io);
+                break :blk global_allocator.dupe(*Provider, drv.providers.items) catch &.{};
+            };
+            const already_loaded = isPluginLoadedAnywhere(owned_snapshot, resolved);
+            if (owned_snapshot.len > 0) global_allocator.free(owned_snapshot);
+            if (already_loaded) continue;
             const p = Provider.load(alloc, full_path) catch |err| {
                 log("loadApplicationProviders: failed to load plugin '{s}': {any}\n", .{ name, err });
                 continue;
@@ -1434,6 +1444,10 @@ pub fn filterForProvider(prov: *Provider) ?*Filter {
     driver_table_mutex.lockUncancelable(io);
     defer driver_table_mutex.unlock(io);
     for (known_drivers.items) |d| {
+        // Filters membership sits under the driver's registry_mutex
+        // (Filter.init/deinit); driver_table_mutex alone does not cover it.
+        d.registry_mutex.lockUncancelable(io);
+        defer d.registry_mutex.unlock(io);
         for (d.filters.items) |f| {
             if (f.provider == prov) return f;
         }
@@ -1712,16 +1726,17 @@ var preferences: [512]i32 = init: {
 };
 
 pub fn getPreference(number: u32) i32 {
-    if (number < preferences.len) return preferences[number];
+    if (number < preferences.len) return @atomicLoad(i32, &preferences[number], .acquire);
     log("getPreference: {d} is past the {d}-slot table; the read returns 0\n", .{ number, preferences.len });
     return 0;
 }
 
 pub fn setPreference(number: u32, value: i32) i32 {
     if (number < preferences.len) {
-        const old = preferences[number];
-        preferences[number] = value;
-        return old;
+        // Atomic swap: concurrent setters (audio and game threads both call
+        // AIL_set_preference) must not tear the read-then-write into a lost
+        // update or a torn order; each caller learns the value it replaced.
+        return @atomicRmw(i32, &preferences[number], .Xchg, value, .acq_rel);
     }
     log("setPreference: {d} is past the {d}-slot table; {d} was not stored\n", .{ number, preferences.len, value });
     return 0;
