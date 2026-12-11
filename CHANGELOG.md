@@ -45,10 +45,11 @@ OpenMiles records notable changes using
 
 ### Fixed
 
-- v7 3D dead reckoning (`AIL_update_sample_3D_position` and the listener
-  twin) now saturates a finite velocity-times-dt overflow instead of
-  storing infinity, which the setter would return verbatim and which
-  would poison every later step.
+- v7 3D dead reckoning saturates on overflow: `AIL_update_sample_3D_position`
+  and `AIL_update_listener_3D_position` no longer store infinity when finite
+  velocity times `dt_ms` exceeds the f32 range, matching `Sample3D` dead
+  reckoning. The setter would return the infinity verbatim, and it would
+  poison every later position step.
 - FLAC files are now classified by `AIL_file_type` as the OpenMiles-only
   `AILFILETYPE_FLAC` (25) instead of UNKNOWN; MSS has no FLAC type, but the
   built-in codec provider decodes FLAC.
@@ -64,6 +65,9 @@ OpenMiles records notable changes using
 - `check-repro` stages its pristine copy with `git archive` instead of
   GNU tar `--null`, which BSD tar rejects; the double-build proof now
   runs on macOS and FreeBSD tar as well as GNU tar.
+- Gate scripts run with an isolated environment (`LC_ALL=C`, `TZ=UTC`,
+  deterministic hash seed), and CI gains a reproducibility check, so gate
+  output no longer depends on the caller locale or timezone.
 
 ## [0.11.2] - 2026-12-11
 
