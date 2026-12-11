@@ -8770,6 +8770,39 @@ test "v9 bus mixer allocates, routes samples, and frees" {
     try testing.expectEqual(@as(usize, 0), drv.buses.items.len);
 }
 
+test "v9 position segments enable spatialization on a loaded sample" {
+    const s = try loadedSample(testing.allocator, 64, 1, 8000);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+    try testing.expectEqual(@as(u32, 0), openmiles.ma.ma_sound_is_spatialization_enabled(&s.sound));
+    api_v9.AIL_set_sample_3D_position_segments(s, null, 0);
+    try testing.expectEqual(@as(i32, 1), s.is_3D);
+    try testing.expectEqual(@as(u32, 1), openmiles.ma.ma_sound_is_spatialization_enabled(&s.sound));
+}
+
+test "v9 bus routing survives a reload" {
+    const s = try loadedSample(testing.allocator, 64, 1, 8000);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+    const bus_ptr = api_v9.AIL_allocate_bus(drv) orelse return error.NoBus;
+    const bus: *openmiles.MixBus = @ptrCast(@alignCast(bus_ptr));
+    api_v9.AIL_set_sample_bus(s, 0);
+    const out_bus = s.sound.engineNode.baseNode.pOutputBuses[0];
+    try testing.expectEqual(@as(?*openmiles.ma.ma_node, @ptrCast(&bus.group)), @as(?*openmiles.ma.ma_node, @ptrCast(out_bus.pInputNode)));
+    // Reload the same handle: the fresh sound starts on the endpoint, so
+    // the stored bus routing must be re-driven on load.
+    const pcm = try testing.allocator.alloc(u8, 64);
+    defer testing.allocator.free(pcm);
+    @memset(pcm, 0);
+    const wav = try openmiles.buildWavFromPcm(testing.allocator, pcm, 1, 8000, 16);
+    defer testing.allocator.free(wav);
+    try s.loadFromMemory(wav, true);
+    const out_bus2 = s.sound.engineNode.baseNode.pOutputBuses[0];
+    try testing.expectEqual(@as(?*openmiles.ma.ma_node, @ptrCast(&bus.group)), @as(?*openmiles.ma.ma_node, @ptrCast(out_bus2.pInputNode)));
+}
+
 test "v9 bus allocation is bounded; freeing reopens the slots" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();

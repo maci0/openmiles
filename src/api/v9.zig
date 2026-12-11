@@ -31,7 +31,7 @@ pub fn AIL_set_sample_bus(s_opt: ?*Sample, bus_index: i32) callconv(.winapi) voi
 }
 pub fn AIL_sample_bus(s_opt: ?*Sample) callconv(.winapi) i32 {
     const s = s_opt orelse return 0;
-    return s.v9_bus;
+    return s.v9_bus orelse 0;
 }
 // Stores the mask for AIL_sample_level_mask to read back. The software mixer
 // has no per-level bus for it to gate, so the mask does not change the mix.
@@ -504,9 +504,11 @@ pub fn AIL_set_sample_3D_position_segments(s_opt: ?*Sample, segments: ?*anyopaqu
     _ = segments;
     _ = count;
     // SDK (m3d.cpp) stores the position-segment graph (no engine consumer yet)
-    // and marks the sample 3D; we reflect only the observable is_3D state.
+    // and marks the sample 3D; reflect is_3D on the live sound too, as
+    // enable3D (api/v7.zig) and AIL_set_sample_is_3D (api/v8.zig) do.
     const s = s_opt orelse return;
     s.is_3D = 1;
+    if (s.is_initialized) openmiles.ma.ma_sound_set_spatialization_enabled(&s.sound, openmiles.ma.MA_TRUE);
 }
 
 // --- Event command queue (audition/remote-control build API) ---

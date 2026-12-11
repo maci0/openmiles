@@ -1523,7 +1523,9 @@ pub const Sample = struct {
     falloff_cb: ?*anyopaque = null,
     // v9 sample attributes (synchronized control / buses / system levels).
     v9_id: i32 = 0,
-    v9_bus: i32 = 0,
+    // Null until AIL_set_sample_bus: bus 0 is a real bus, so its index
+    // cannot double as "no bus" for the load-time routing restore.
+    v9_bus: ?i32 = null,
     v9_level_mask: u8 = 0xFF,
     // HSAMPLE.S3D falloff graphs (volume, exclusion, lowpass, spread), stored
     // verbatim by AIL_set_sample_3D_*_falloff; count 0 = no graph.
@@ -1658,6 +1660,21 @@ pub const Sample = struct {
         ma.ma_sound_set_spatialization_enabled(&self.sound, if (self.is_3D != 0) ma.MA_TRUE else ma.MA_FALSE);
     }
 
+    /// Re-apply the single output-bus routing stored before this load: an
+    /// attached filter wins over the v9 bus (set_sample_filter routes onto
+    /// the filter node, set_sample_bus onto the bus group), as the two
+    /// setters leave it. A fresh sound starts on the endpoint, so routing
+    /// set before the load (or left across a reload) is re-driven here.
+    fn applyOutputRouting(self: *Sample) void {
+        if (self.attached_filter) |f| {
+            f.attachSample(self);
+            return;
+        }
+        if (self.v9_bus) |idx| {
+            if (self.driver.busAt(idx)) |bus| _ = bus.route(self);
+        }
+    }
+
     /// Infallible tail of every decoder-backed Sample load: adopt the decoder,
     /// cache the length, apply stored rate/volume/pan, register the EOS
     /// bridge, re-apply any loop range. Callers set owned buffer/bounded ctx
@@ -1691,6 +1708,7 @@ pub const Sample = struct {
         ma.ma_sound_set_looping(&self.sound, 0);
         _ = ma.ma_sound_set_end_callback(&self.sound, Sample.eosCallbackBridge, self);
         self.applyS3DState();
+        self.applyOutputRouting();
         if (self.loop_end_frame > 0) {
             const range_result = ma.ma_data_source_set_range_in_pcm_frames(decoder, 0, self.loop_end_frame);
             if (range_result != ma.MA_SUCCESS) {
@@ -1988,6 +2006,7 @@ pub const Sample = struct {
             ma.ma_sound_set_looping(&self.sound, 0);
             _ = ma.ma_sound_set_end_callback(&self.sound, Sample.eosCallbackBridge, self);
             self.applyS3DState();
+            self.applyOutputRouting();
         }
         if (!self.stream_src.loadBuffer(index, data, @intCast(len))) return error.BufferSlotOccupied;
     }
