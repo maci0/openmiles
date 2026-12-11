@@ -30,6 +30,20 @@ else:  # pragma: no cover - the scripts always live inside the repository
     sys.exit(1)
 
 
+def _refuse_as_cli() -> None:
+    # Shared module, never a command: silence here read as a passing gate.
+    if __name__ == "__main__":
+        print(
+            "usage: gate_common.py (shared module, no command line)\n"
+            "gate_common.py: import it from a scripts/*.py gate; it takes no arguments",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
+
+_refuse_as_cli()
+
+
 def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """Environment for gate compiler subprocesses, pinned like the Makefile.
 
@@ -98,14 +112,15 @@ def version_scan(prog: str, root: Path, argv: list[str]) -> int | None:
     """Answer a sole --version (exit 0), reject a stray one (exit 2), else None.
 
     -h/--help wins over a stray --version, mirroring the C harnesses in
-    tests/test_utils.h; tokens after -- are positionals, not flags.
+    tests/test_utils.h; tokens after -- are positionals, not flags, so a
+    --version there is never the flag and a lone trailing -- beside a
+    leading --version still counts as another argument.
     """
-    if "--" in argv:
-        argv = argv[: argv.index("--")]
+    head = argv[: argv.index("--")] if "--" in argv else list(argv)
     if argv == ["--version"]:
         print(f"{prog} {(root / 'build.zig.zon').read_text(encoding='utf-8').split(chr(34))[1]}")
         return 0
-    if "--version" in argv and "-h" not in argv and "--help" not in argv:
+    if "--version" in head and "-h" not in head and "--help" not in head:
         print(f"{prog}: --version takes no other arguments", file=sys.stderr)
         return 2
     return None

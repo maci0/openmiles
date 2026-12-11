@@ -30,7 +30,7 @@
 # Bash, not sh: `set -o pipefail` and arrays are bashisms, and under dash/sh
 # (how print_test_skips.sh is called) the `set` line died without naming the
 # shell. This guard uses syntax every sh parses.
-[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/package_release.sh (bash), not via sh" >&2; exit 1; }
+[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/package_release.sh (bash), not via sh" >&2; exit 2; }
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
 

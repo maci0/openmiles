@@ -31,7 +31,7 @@
 # uses syntax every sh parses. No bash-4 syntax (associative arrays, mapfile):
 # macOS, a documented host, ships bash 3.2, so the version->reference tables
 # are KEY|VALUE entries looked up by scan instead of `declare -A`.
-[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/check_all_versions.sh (bash), not via sh" >&2; exit 1; }
+[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/check_all_versions.sh (bash), not via sh" >&2; exit 2; }
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
 # Pin collation and timezone for this process and its children (as

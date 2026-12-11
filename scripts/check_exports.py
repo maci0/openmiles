@@ -118,8 +118,10 @@ def main(argv=None):  # noqa: C901
         return EXIT_OK
     # --help anywhere wins (argparse handles it past this point;
     # `--check-deps --help` must not demand the DLLs). A stray positional
-    # beside --check-deps is a bad invocation, not silently ignored.
-    if "--check-deps" in argv and "-h" not in argv and "--help" not in argv:
+    # beside --check-deps is a bad invocation, not silently ignored. Only
+    # tokens before -- are flags: after it --check-deps is a DLL name.
+    head = argv[: argv.index("--")] if "--" in argv else argv
+    if "--check-deps" in head and "-h" not in head and "--help" not in head:
         usage_line = "usage: check_exports.py [-h] [--version] [--check-deps] [--names-only]"
         print(usage_line, file=sys.stderr)
         print("                        [--strict]", file=sys.stderr)
