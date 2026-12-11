@@ -332,6 +332,12 @@ cross: check-toolchain
 # locale leak into its DWARF or build-id would otherwise go unnoticed, since
 # only the DLL was rebuilt-and-compared. On a non-Linux host there is no
 # libmss32.so to compare, so that half is skipped with a note.
+# The import library a Windows build emits beside the DLL (lib/mss32.lib)
+# ships to consumers too (README: link against it), so the cross half
+# compares it as well: its archive members could carry a timestamp, path or
+# ordering leak the DLL compare cannot see. The mirror inherits the warm
+# global cache; objects are content-addressed, and a hit still links in
+# the mirror tree, so a path leak at link time still shows.
 check-repro: check-toolchain
 	@command -v git >/dev/null 2>&1 || { echo "error: git not found on PATH (needed to stage a pristine copy for check-repro)" >&2; exit 1; }
 	@if [ -n "$$(git status --porcelain --untracked-files=no)" ]; then echo "error: check-repro compares against 'git archive HEAD', so it needs a clean tree; commit or stash the working changes first" >&2; exit 1; fi
@@ -346,6 +352,12 @@ check-repro: check-toolchain
 	(cd "$$mirror" && TZ=Asia/Tokyo LC_ALL=C.UTF-8 zig build -Dtarget=x86-windows -Doptimize=ReleaseFast) || exit 1; \
 	cmp "$$mirror/zig-out/bin/mss32.dll" zig-out/bin/mss32.dll || { echo "error: mss32.dll differs between paths/timezone/locale (see check-repro)" >&2; exit 1; }; \
 	echo "check-repro: mss32.dll byte-identical from a second path, timezone and locale"; \
+	if [ -f zig-out/lib/mss32.lib ]; then \
+	  cmp "$$mirror/zig-out/lib/mss32.lib" zig-out/lib/mss32.lib || { echo "error: mss32.lib differs between paths/timezone/locale (see check-repro)" >&2; exit 1; }; \
+	  echo "check-repro: mss32.lib byte-identical from a second path, timezone and locale"; \
+	else \
+	  echo "check-repro: no mss32.lib on this host; import-library comparison skipped"; \
+	fi; \
 	if [ -f zig-out/lib/libmss32.so ]; then \
 	  (cd "$$mirror" && TZ=Asia/Tokyo LC_ALL=C.UTF-8 zig build -Doptimize=ReleaseFast) || exit 1; \
 	  cmp "$$mirror/zig-out/lib/libmss32.so" zig-out/lib/libmss32.so || { echo "error: libmss32.so differs between paths/timezone/locale (see check-repro)" >&2; exit 1; }; \
@@ -388,6 +400,12 @@ check-tests-collected: check-interpreter
 # mss32.dll on a native Windows install, libmss32.dylib on macOS), taken
 # from the one .so/.dll/.dylib the install produced rather than assumed,
 # so the check runs on every claimed host instead of only the ELF one.
+# The shipped ReleaseFast ELF is asserted too (GNU_RELRO, BIND_NOW, RW
+# GNU_STACK): build.zig states those flags, but a named opt-out or a Zig
+# bump that dropped them would ship silently where `make check-install-set`
+# is the only ELF gate (release.yml asserts the PE bits, not these).
+# readelf is probed at the Makefile's OBJDUMP_VERSION pin, like objdump:
+# its output wording is the assertion, so a binutils bump must re-pin it.
 check-install-set: check-toolchain
 	@prefix=$$(mktemp -d); trap 'rm -rf "$$prefix"' EXIT; \
 	if ! zig build --prefix "$$prefix" >/dev/null; then echo "error: native install build failed (see zig output above)" >&2; exit 1; fi; \
@@ -396,7 +414,24 @@ check-install-set: check-toolchain
 	[ -n "$$lib" ] || { echo "error: native install carries no shared library under lib/" >&2; exit 1; }; \
 	want=$$(printf 'include/mss.h\n%s\n' "$$lib"); \
 	if [ "$$installed" != "$$want" ]; then echo "error: native install set mismatch (expected: include/mss.h, $$lib)" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; fi; \
-	echo "native install set exact: include/mss.h, $$lib"
+	echo "native install set exact: include/mss.h, $$lib"; \
+	if ! zig build --prefix "$$prefix" -Doptimize=ReleaseFast >/dev/null; then echo "error: ReleaseFast install build failed (see zig output above)" >&2; exit 1; fi; \
+	case "$$lib" in \
+	  *.so) \
+	    elf="$$prefix/$$lib"; \
+	    command -v readelf >/dev/null 2>&1 || { echo "error: readelf not found on PATH (needed to assert ELF hardening; see OBJDUMP_VERSION)" >&2; exit 1; }; \
+	    rv=`readelf --version | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1`; \
+	    [ "$$rv" = "$(OBJDUMP_VERSION)" ] || { echo "error: readelf $(OBJDUMP_VERSION) required, found $$rv (see OBJDUMP_VERSION)" >&2; exit 1; }; \
+	    prog=`readelf -lW "$$elf"`; \
+	    printf '%s\n' "$$prog" | grep -q 'GNU_RELRO' || { echo "error: $$lib has no GNU_RELRO segment (full RELRO lost)" >&2; exit 1; }; \
+	    stack=`printf '%s\n' "$$prog" | grep 'GNU_STACK'`; \
+	    [ -n "$$stack" ] || { echo "error: $$lib has no GNU_STACK segment" >&2; exit 1; }; \
+	    case "$$stack" in \
+	      *RWE*) echo "error: $$lib GNU_STACK is executable (RWE)" >&2; exit 1 ;; \
+	    esac; \
+	    readelf -dW "$$elf" | grep -q 'BIND_NOW' || { echo "error: $$lib lacks BIND_NOW (full RELRO lost)" >&2; exit 1; }; \
+	    echo "ELF hardening exact: GNU_RELRO, BIND_NOW, non-executable GNU_STACK on $$lib" ;; \
+	esac
 
 # With neither python3 nor python, $(PYTHON) is empty and a gate recipe would
 # fail with the shell's exit 127, naming neither the tool nor the fix.

@@ -587,7 +587,9 @@ pub fn build(b: *std.Build) void {
     }
 
     // -Dsanitize builds every C translation unit with the undefined-behaviour
-    // sanitizer, the only gate for UB Zig's safety checks cannot see:
+    // sanitizer (.full: ASan+UBSan, Zig's only mode; .trap aborts on first
+    // finding without a report, so it is not a gate), the only gate for UB
+    // Zig's safety checks cannot see:
     // c_impl.c, the tests/*.c harnesses, the mock plugin, and the vendored
     // tsf.h/miniaudio.h code translate-C pulls into the Zig modules. Nothing
     // else looks for it, and the source carries fixes from a hand-run (the
@@ -797,7 +799,10 @@ pub fn build(b: *std.Build) void {
     // comptime declarations in parallel-codegen order, so two Debug builds
     // differ in __anon_N symbol names even from one path, and the CodeView
     // GUID derives from the compile directory. No build option controls
-    // either; nothing shipped or compared is Debug.
+    // either; nothing shipped or compared is Debug. The COFF import
+    // library emitted beside the DLL (lib/mss32.lib on Windows) is built
+    // from the same stripped link and verified byte-identical across
+    // paths in `make check-repro`; its members carry no path or clock.
     //
     // Stack canaries: .stack_protector is set on this library's root module
     // and on c_impl. The imported openmiles/ma/tsf modules' flag has no effect

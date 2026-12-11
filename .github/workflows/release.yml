@@ -469,7 +469,8 @@ jobs:
           TZ=Asia/Tokyo LC_ALL=C.UTF-8 zig build \
             -Dtarget=x86-windows -Doptimize=ReleaseFast
           cmp "$mirror/zig-out/bin/mss32.dll" "$GITHUB_WORKSPACE/zig-out/bin/mss32.dll"
-          echo "mss32.dll is byte-identical from a second path, timezone and locale"
+          cmp "$mirror/zig-out/lib/mss32.lib" "$GITHUB_WORKSPACE/zig-out/lib/mss32.lib"
+          echo "mss32.dll and mss32.lib are byte-identical from a second path, timezone and locale"
 
       # deps/README.md, deps/SHA256SUMS and SBOM.cdx.json ship with the DLL so
       # a consumer can trace the vendored headers' redistribution grant to an

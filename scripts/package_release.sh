@@ -536,7 +536,18 @@ fi
 # Heredoc, quoted: the expansion has to be the shell's, not the values' own,
 # and the unquoted form would let a backtick or $ in a version string run.
 # Target and optimize mode are what require_i386_pe proved, so stated, not
-# parsed from the PE header.
+# parsed from the PE header. The import library is not shipped, so record
+# its digest from the built zig-out copy: a rebuild must match both images.
+# The staged DLL digest is of the exact bytes in the archive.
+dll_digest=$(sha256 zig-out/bin/mss32.dll)
+dll_digest=${dll_digest%% *}
+if [ -f zig-out/lib/mss32.lib ]; then
+  importlib_digest=$(sha256 zig-out/lib/mss32.lib)
+  importlib_digest=${importlib_digest%% *}
+else
+  echo "error: zig-out/lib/mss32.lib not found; run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast" >&2
+  exit 1
+fi
 cat >"$stage/BUILDINFO.txt" <<EOF
 openmiles $pkg_version release build information
 
@@ -546,6 +557,10 @@ target:      x86-windows
 optimize:    ReleaseFast
 archiver:    zip $zip_version (pinned in Makefile ZIP_VERSION)
 source date: $epoch (UTC)
+mss32.dll sha256:
+  $dll_digest
+mss32.lib sha256 (import library, not shipped):
+  $importlib_digest
 
 Rebuild the DLL with zig $pkg_zig:
 
