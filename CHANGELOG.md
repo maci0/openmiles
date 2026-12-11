@@ -43,6 +43,16 @@ OpenMiles records notable changes using
 
 ## [0.11.4] - 2026-12-11
 
+### Changed
+
+- MSS math helpers (`clampUnit`, `mssVolumeToGain`, and siblings) moved
+  from `src/root.zig` to the leaf `src/utils/mss_math.zig` and are
+  re-exported from the root, so engine files name them without the hub.
+  No behavior change.
+- Per-block audio loops in the digital, MIDI, and stream engines skip
+  redundant work (`src/engine/digital.zig`, `src/engine/midi.zig`,
+  `src/engine/stream_buffer.zig`).
+
 ### Fixed
 
 - Threat model and `SECURITY.md` corrected where the code already
