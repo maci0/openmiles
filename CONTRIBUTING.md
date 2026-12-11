@@ -153,9 +153,10 @@ Record a change under `## [Unreleased]`, then in the same commit bump
 `.version` in `build.zig.zon` past the last tagged release, move the notes
 under `## [<version>] - <date>` with footer compare links, bump the
 `TEST_VERSION` fallback in `tests/test_utils.h`, and run `make update-sbom`.
-Never extend a cut section: a change landing after its section was cut
-belongs under `## [Unreleased]` of the next version, cut with that bump.
-`make check-release-version` (in `make lint`) fails otherwise.
+The gate also fails a consumer-facing change that lands after its section
+is cut with no later changelog entry (`make check-release-version`, in
+`make lint`), so a post-cut change belongs under `## [Unreleased]` of the
+next version, cut with that bump, never in the cut section.
 
 ## The harnesses in `tests/`
 

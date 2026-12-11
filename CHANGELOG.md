@@ -51,6 +51,26 @@ OpenMiles records notable changes using
   u8 to s32 no longer shifts a negative value, and the gainer
   interpolates the remaining smoothing window (whole frames, twice-stepped
   stereo/5.1 unrolls) instead of running past it. No AVX2 form ships.
+- `make test` compiles again: `src/engine/input.zig` and
+  `src/engine/redbook.zig` called `root.trackLiveHandle` /
+  `root.claimHandleRelease` with no `root` declared (0.11.7's handle
+  idempotence change). Both now import `../root.zig` for the registry.
+- Virtual clock advance saturates at `maxInt(i64)` instead of overflowing:
+  `Clock.advance` widens the step to `i128` and clamps, so a step past
+  the top pins at the maximum in Debug and ReleaseFast alike
+  (`src/utils/clock.zig`).
+- Stale v9 loop-samples test corrected to the 0.11.6 frame contract:
+  per-channel samples are frames, so 3 samples on stereo is frame 3,
+  not frame 2 rounded from 1.5 (`src/main_test.zig`).
+
+### Changed
+
+- Agent and contributor rules corrected to the release gate's actual
+  contract and tightened: the gate also fails a consumer-facing change
+  landed after its section was cut with no later changelog entry, so
+  post-cut changes belong under `## [Unreleased]` of the next version,
+  never in the cut section; comment-only edits run `make lint` only
+  (`make test` cannot see them) (`AGENTS.md`, `CONTRIBUTING.md`).
 
 ## [0.11.7] - 2026-12-11
 
