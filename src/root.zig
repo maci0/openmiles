@@ -1017,17 +1017,12 @@ pub fn loadApplicationProviders(dir: []const u8) i32 {
             // misses.
             var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
             const resolved = fs_compat.maybeResolveCaseInsensitivePath(full_path, &resolved_buf) orelse full_path;
-            // Snapshot the driver's owned list under provider_mutex (the
-            // lock adoptPlugin appends under); passing the live slice would
-            // race a concurrent scan's append reallocation.
-            const owned_snapshot: []const *Provider = blk: {
-                const drv = lastDigitalDriver() orelse break :blk &.{};
-                provider_mutex.lockUncancelable(io);
-                defer provider_mutex.unlock(io);
-                break :blk global_allocator.dupe(*Provider, drv.providers.items) catch &.{};
+            // driverPluginLoaded reads both lists under provider_mutex, so
+            // no per-file snapshot allocation is needed.
+            const already_loaded = blk: {
+                if (lastDigitalDriver()) |drv| break :blk driverPluginLoaded(drv, resolved);
+                break :blk isPluginLoadedAnywhere(&.{}, resolved);
             };
-            const already_loaded = isPluginLoadedAnywhere(owned_snapshot, resolved);
-            if (owned_snapshot.len > 0) global_allocator.free(owned_snapshot);
             if (already_loaded) continue;
             const p = Provider.load(alloc, full_path) catch |err| {
                 log("loadApplicationProviders: failed to load plugin '{s}': {any}\n", .{ name, err });
@@ -1112,6 +1107,18 @@ pub fn isPluginLoadedAnywhere(owned: []const *Provider, path: []const u8) bool {
     provider_mutex.lockUncancelable(io);
     defer provider_mutex.unlock(io);
     return isPluginAlreadyLoaded(global_providers.items, path);
+}
+
+/// Whether `driver`'s own provider list, or the application list, already
+/// holds `path`. Both lists are read under `provider_mutex` in one hold, so
+/// a scan needs no per-file snapshot allocation: the snapshot only existed
+/// to read the driver's live list after dropping the lock that guards its
+/// appends, and the check itself is short pointer-chasing compares.
+pub fn driverPluginLoaded(driver: *DigitalDriver, path: []const u8) bool {
+    provider_mutex.lockUncancelable(io);
+    defer provider_mutex.unlock(io);
+    return isPluginAlreadyLoaded(driver.providers.items, path) or
+        isPluginAlreadyLoaded(global_providers.items, path);
 }
 
 /// The already-loaded provider for `path` (resolved as Provider.load records
@@ -1204,12 +1211,10 @@ pub fn unpublishProvider(p: *Provider) void {
         // shipped path closes through) rather than skip the unlink.
         removeFirst(&driver.providers, p);
     }
-    for (global_providers.items, 0..) |q, i| {
-        if (q == p) {
-            _ = global_providers.orderedRemove(i);
-            break;
-        }
-    }
+    // swapRemove, not orderedRemove: enumeration order is this list's
+    // contract only while it stands; unlinking one provider may reorder
+    // the rest (the same trade removeFirst makes for the driver lists).
+    removeFirst(&global_providers, p);
 }
 
 // --- Timer state ---

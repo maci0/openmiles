@@ -231,17 +231,21 @@ pub fn detectFileType(data: *anyopaque, len: u32) i32 {
 
     // 4. Last resort: scan the whole image for an 'MThd' header -> MIDI.
     // Unbounded by design (the caller passes the whole image), so per-offset
-    // cost matters: only 'm'/'M' can open 'MThd', so the search jumps to the
-    // next candidate of each case (two resumes, no per-byte fold) and runs
-    // the four-byte case fold only at a candidate.
-    var mi: usize = 0;
+    // cost matters: only 'm'/'M' can open 'MThd'. Resume each case's search
+    // independently: re-querying the absent case from each advance rescanned
+    // the tail once per candidate (O(n^2) on an image dense in the other
+    // case). Each case advances only past its own hits, so both sweeps stay
+    // linear, and the next candidate is the nearer of the two. The fold runs
+    // only at a candidate.
+    var mi_up: usize = 0;
+    var mi_low: usize = 0;
     while (true) {
-        const next_up = std.mem.indexOfScalarPos(u8, buf, mi, 'M') orelse std.math.maxInt(usize);
-        const next_low = std.mem.indexOfScalarPos(u8, buf, mi, 'm') orelse std.math.maxInt(usize);
+        const next_up = std.mem.indexOfScalarPos(u8, buf, mi_up, 'M') orelse std.math.maxInt(usize);
+        const next_low = std.mem.indexOfScalarPos(u8, buf, mi_low, 'm') orelse std.math.maxInt(usize);
         const next = @min(next_up, next_low);
         if (next == std.math.maxInt(usize)) break;
+        if (next_up <= next_low) mi_up = next + 1 else mi_low = next + 1;
         if (eqi(buf, next, "MThd")) return @backingInt(FileType.midi);
-        mi = next + 1;
     }
     return @backingInt(FileType.unknown);
 }

@@ -1208,16 +1208,10 @@ pub const DigitalDriver = struct {
                 // already scanned may load a second copy.
                 var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
                 const resolved = fs_compat.maybeResolveCaseInsensitivePath(full_path, &resolved_buf) orelse full_path;
-                // isPluginLoadedAnywhere reads the owned list's items
-                // directly, so snapshot under provider_mutex (the lock
-                // adoptPlugin appends under) instead of handing it the live
-                // slice.
-                root.provider_mutex.lockUncancelable(io);
-                const owned_snapshot = self.allocator.dupe(*root.Provider, self.providers.items) catch &.{};
-                root.provider_mutex.unlock(io);
-                const is_loaded = root.isPluginLoadedAnywhere(owned_snapshot, resolved);
-                if (owned_snapshot.len > 0) self.allocator.free(owned_snapshot);
-                if (is_loaded) continue;
+                // driverPluginLoaded reads this driver's list under
+                // provider_mutex (the lock adoptPlugin appends under), so
+                // no per-file snapshot allocation is needed.
+                if (root.driverPluginLoaded(self, resolved)) continue;
                 const p = root.Provider.load(alloc, full_path) catch |err| {
                     log("loadAllAsi: failed to load plugin '{s}': {any}\n", .{ name, err });
                     continue;
