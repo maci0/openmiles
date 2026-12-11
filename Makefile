@@ -106,8 +106,10 @@ build: check-toolchain
 #
 # The summary counts skips without naming them. scripts/print_test_skips.sh
 # lists src/ SkipZigTest sites and reports active skips: the soundfont fixture,
-# three Miles 6.0/6.1 measurements on default v9, the Windows-only stream
-# test and the dynlib engine tests. Filtered runs print matching skip notes
+# three Miles 6.0/6.1 measurements on default v9, the swap wall-clock bound,
+# the preference-defaults test, the Windows-only stream test, and on Windows
+# the symlink tests; dynlib engine tests skip only off their own host OS/CPU.
+# Filtered runs print matching skip notes
 # and the summary, so a test that skips in its body cannot appear to have
 # run when a cached summary omits counts.
 test: check-toolchain check-interpreter

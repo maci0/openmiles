@@ -141,10 +141,11 @@ release-version, vendored-checksum, SBOM-drift, threat-model-reference,
 configuration-documentation, release-archive, and pin-agreement checks.
 `make format` applies the two formatters.
 
-A change that goes under `## [Unreleased]` must bump `.version` in
-`build.zig.zon`, move the notes under `## [<version>] - <date>`, and
-regenerate `SBOM.cdx.json` (`make update-sbom`) in the same
-commit; `make check-release-version` (in `make lint`) fails otherwise.
+A change that goes under `## [Unreleased]` must, in the same commit, bump
+`.version` in `build.zig.zon`, move the notes under `## [<version>] - <date>`
+with footer compare links, bump the `TEST_VERSION` fallback in
+`tests/test_utils.h`, and run `make update-sbom`.
+`make check-release-version` (in `make lint`) fails otherwise.
 
 ## The harnesses in `tests/`
 
@@ -164,7 +165,8 @@ from `zig-out/bin`, as the recipe does. `make cross` installs a PE plugin at
 that same path, so the target first installs its own native copy
 (`zig build install-harness`); in that order nothing is left over from a
 Windows build. A plain `zig build` does not install the harnesses:
-`zig build harnesses` compiles all five (so they cannot break unnoticed) and
+`zig build harnesses` compiles all four C harnesses plus `native_rib_test`
+and `mock.asi` (so they cannot break unnoticed) and
 `zig build install-harness` installs `native_rib_test` plus `mock.asi`.
 
 The four Windows C harnesses (`play_test`, `midi_test`, `full_suite`, and

@@ -79,6 +79,8 @@ OpenMiles records notable changes using
   model and `SECURITY.md` now name the Windows debug-stream log sink, the
   live MIDI sends, the `MilesAsync*` no-op stubs, and the vendored `tml.h`
   parse of converted SMF.
+- CLI exit codes and pipe handling align across gates and harnesses.
+- Enumerate-visit counts replace a benchmark citation in the tests.
 
 ## [0.11.1] - 2026-12-11
 

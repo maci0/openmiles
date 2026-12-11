@@ -509,7 +509,7 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
   `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows and delegates
   to `std.DynLib` elsewhere.
 - Windows (`x86-windows` ReleaseFast) and native `libmss32.so` both build
-  clean. The native test suite runs 646 declared unit tests (7 skipped in the
+  clean. The native test suite runs 655 declared unit tests (7 skipped in the
   default native build on this host; `make check-tests-collected` asserts
   every declared test ran) plus a multi-seed fuzz harness that calls every
   exported function taking caller input with adversarial inputs; all pass. On

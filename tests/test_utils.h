@@ -22,7 +22,7 @@
 #define TEST_VERSION "0.11.3"
 #endif
 
-/* All four harnesses share one CLI: -h/--help prints usage on stdout, exit 0;
+/* The four C harnesses share one CLI: -h/--help prints usage on stdout, exit 0;
  * --version prints "<prog> <version>" on stdout, exit 0; a mistyped flag or
  * surplus positional prints usage on stderr, exit 2. Results go to stdout,
  * run-stopping diagnostics to stderr, so a piped report never interleaves
