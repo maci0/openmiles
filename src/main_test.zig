@@ -2021,6 +2021,11 @@ test "Sample3D obstruction has no volume effect; occlusion attenuates (m3d model
     // Occlusion 0.5: volume scaled by (1 - 0.5).
     s.setOcclusion(0.5);
     try testing.expect(@abs(openmiles.ma.ma_sound_get_volume(&s.sound) - base * 0.5) < 0.01);
+    // A NaN occlusion stores verbatim (SDK) but must not silence the voice:
+    // the mix-side clamp maps it to 0, as the 2D low-pass path does.
+    s.setOcclusion(std.math.nan(f32));
+    try testing.expect(std.math.isNan(s.occlusion));
+    try testing.expect(@abs(openmiles.ma.ma_sound_get_volume(&s.sound) - base) < 0.01);
 }
 
 test "Sample3D setVelocity" {
@@ -8094,6 +8099,25 @@ test "a non-finite volume level fails safe to silence" {
     api_v7.AIL_sample_volume_pan(s, &vol, &pan);
     try testing.expectEqual(@as(i32, @intFromFloat(vol * 127.0)), dg.AIL_sample_volume(s));
     try testing.expectEqual(@as(i32, @intFromFloat(pan * 127.0)), dg.AIL_sample_pan(s));
+}
+
+test "a negative volume level reads back as the other channel, not silence" {
+    // pow(-0.5, 10/3) is NaN: the reconstruction kept save_volume 0, so
+    // AIL_sample_volume_pan reported silence while the 0..127 getter (which
+    // plays the peak) reported full volume. A negative level plays out as
+    // its magnitude (here: no right channel), like a 0 right level.
+    const s = try loadedSample(testing.allocator, 64, 1, 8000);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+
+    s.setVolumeLevels(1.0, -0.5);
+    var vol: f32 = 0;
+    var pan: f32 = 0;
+    api_v7.AIL_sample_volume_pan(s, &vol, &pan);
+    try testing.expect(@abs(vol - 1.0) < 0.001);
+    try testing.expect(@abs(pan) < 0.001);
+    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_pan(s));
 }
 
 test "infinite volume levels fail safe to centre, not hard right" {

@@ -41,6 +41,15 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-11
+
+### Fixed
+
+- `AIL_set_sample_volume_levels` with a negative level no longer reports
+  silence from the float getter while the engine plays the other channel at
+  full volume; the 5.1 levels setter got the same ratio clamp. A NaN 3D
+  occlusion no longer silences the voice it is stored on.
+
 ## [0.11.1] - 2026-12-11
 
 ### Changed
@@ -2426,7 +2435,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.2...HEAD
+[0.11.2]: https://github.com/maci0/openmiles/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/maci0/openmiles/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/maci0/openmiles/compare/v0.10.26...v0.11.0
 [0.10.26]: https://github.com/maci0/openmiles/compare/v0.10.25...v0.10.26

@@ -864,6 +864,16 @@ fn panFromRatio(r: f32) f32 {
     if (std.math.isNan(r)) return 0.5; // non-finite input levels stay neutral
     return r / (r + 1);
 }
+// pow(ratio_level, 10/3) for a level ratio: a negative level's ratio is
+// negative, and pow(negative, 10/3) is NaN (which panFromRatio would read as
+// centre). Levels play out as magnitudes, so the ratio clamps at 0 first.
+fn panRatioPow(numerator: f32, denominator: f32) f32 {
+    const raw = numerator / denominator;
+    // Finite negative ratios clamp at 0; non-finite ratios (Inf/Inf NaN,
+    // overflow +Inf) pass through to panFromRatio's neutral/limit handling.
+    const rl = if (std.math.isFinite(raw)) @max(raw, 0.0) else raw;
+    return std.math.pow(f32, rl, 10.0 / 3.0);
+}
 // SDK header order: (S, f_left, f_right, b_left, b_right, center, sub).
 pub fn AIL_set_sample_51_volume_levels(s_opt: ?*Sample, f_left: f32, f_right: f32, b_left: f32, b_right: f32, center: f32, sub: f32) callconv(.winapi) void {
     const s = s_opt orelse return;
@@ -876,15 +886,15 @@ pub fn AIL_set_sample_51_volume_levels(s_opt: ?*Sample, f_left: f32, f_right: f3
     var save_fb_pan: f32 = 0.5;
     var save_volume: f32 = 0;
     if (f_left > openmiles.mss_epsilon) {
-        save_pan = panFromRatio(std.math.pow(f32, f_right / f_left, 10.0 / 3.0));
-        save_fb_pan = panFromRatio(std.math.pow(f32, b_left / f_left, 10.0 / 3.0));
+        save_pan = panFromRatio(panRatioPow(f_right, f_left));
+        save_fb_pan = panFromRatio(panRatioPow(b_left, f_left));
         save_volume = recon51Volume(save_pan, save_fb_pan, f_left, f_right, b_left, b_right);
     } else if (b_left > openmiles.mss_epsilon) {
-        save_pan = panFromRatio(std.math.pow(f32, b_right / b_left, 10.0 / 3.0));
-        save_fb_pan = 1.0 - panFromRatio(std.math.pow(f32, f_left / b_left, 10.0 / 3.0));
+        save_pan = panFromRatio(panRatioPow(b_right, b_left));
+        save_fb_pan = 1.0 - panFromRatio(panRatioPow(f_left, b_left));
         save_volume = recon51Volume(save_pan, save_fb_pan, f_left, f_right, b_left, b_right);
     } else if (f_right > openmiles.mss_epsilon) {
-        save_fb_pan = panFromRatio(std.math.pow(f32, b_right / f_right, 10.0 / 3.0));
+        save_fb_pan = panFromRatio(panRatioPow(b_right, f_right));
         save_pan = 1.0;
         save_volume = if (save_fb_pan > openmiles.mss_epsilon) b_right * std.math.pow(f32, save_fb_pan, -0.3) else f_right;
     } else if (b_right > openmiles.mss_epsilon) {

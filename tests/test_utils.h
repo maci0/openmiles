@@ -19,7 +19,7 @@
  * outside build.zig; `make check-release-version` checks the release version
  * against the copy build.zig injects. */
 #ifndef TEST_VERSION
-#define TEST_VERSION "0.11.1"
+#define TEST_VERSION "0.11.2"
 #endif
 
 /* All four harnesses share one CLI: -h/--help prints usage on stdout, exit 0;

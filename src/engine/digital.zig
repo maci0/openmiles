@@ -2152,7 +2152,13 @@ pub const Sample = struct {
         var save_pan: f32 = 0.5;
         var save_volume: f32 = 0;
         if (left > root.mss_epsilon) {
-            const rl = right / left;
+            // A negative level's ratio is negative, and pow(negative, 10/3)
+            // is NaN, which would leave save_volume 0 while the engine plays
+            // the peak (left). Clamp a finite negative ratio at 0 (pan to
+            // the other channel); a NaN ratio (non-finite levels) still
+            // falls through to the neutral defaults below.
+            const raw_rl = right / left;
+            const rl = if (std.math.isFinite(raw_rl)) @max(raw_rl, 0.0) else raw_rl;
             const ratio = std.math.pow(f32, rl, 10.0 / 3.0);
             if (std.math.isInf(ratio) and rl > 0) {
                 // right/left^10/3 overflowed: the exact limit of
@@ -2771,7 +2777,9 @@ pub const Sample3D = struct {
             // the legacy H3DSAMPLE path it is approximated as loudness
             // reduction. Stored verbatim (SDK m3d.cpp), clamped to [0,1] only
             // here so the getter returns out-of-range values.
-            const occ = @min(1.0, @max(0.0, self.occlusion));
+            // clampUnitOr: NaN occlusion would make eff NaN, and the outer
+            // @max(0, eff) keeps NaN, silencing the voice on garbage input.
+            const occ = root.clampUnitOr(self.occlusion, 0.0);
             const eff = self.volume * (1.0 - occ);
             ma.ma_sound_set_volume(&self.sound, @max(0.0, eff));
         }
