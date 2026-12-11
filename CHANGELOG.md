@@ -49,6 +49,22 @@ OpenMiles records notable changes using
   silence from the float getter while the engine plays the other channel at
   full volume; the 5.1 levels setter got the same ratio clamp. A NaN 3D
   occlusion no longer silences the voice it is stored on.
+- Defined shifts in the vendored PCM conversions: left-shifting a negative
+  signed value and right-shifting into a signed type in the miniaudio
+  `__reference` bodies and dr_wav A-law/mu-law converters was undefined
+  behaviour. The shifts now run over the unsigned counterpart and cast
+  back, with identical results. A `test-baseline` target runs the
+  conversion tests at the shipped baseline ISA level.
+- `AIL_enumerate_output_filter_driver_properties` and
+  `AIL_enumerate_output_filter_sample_properties` now clear the caller's
+  cursor on the empty (no output-filter driver) walk, like the v7
+  attribute siblings.
+- `AIL_file_type` now classifies FLAC (`fLaC`) files as the new
+  `AILFILETYPE_FLAC` (25, OpenMiles-only: MSS has no FLAC type), instead of
+  `AILFILETYPE_UNKNOWN` for a file the built-in codec provider decodes.
+  Miles 6 master volume keeps its full 128 setting: the setter stores
+  0..128 and the scale no longer overshoots full gain, while the getter
+  still reports at most 127.
 
 ## [0.11.1] - 2026-12-11
 
