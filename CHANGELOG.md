@@ -45,6 +45,12 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- The vendored SSE2/NEON f32-to-s16 conversion now clips each lane to
+  `[-1, 1]` before scaling, matching the scalar reference: pack saturation
+  alone mapped below -1 to -32768 in the 8-wide batch while shorter batches
+  clipped to -32767 (`deps/miniaudio.h`, local patch recorded in
+  `deps/README.md`). The vendored-conversion test now carries out-of-range
+  lanes in the SIMD batch and a random sweep.
 - `make test-v4 FILTER=...` filtered runs now name the `channel_mask`
   test they skip at mss-version 4 (`mss_version < 80`), instead of
   reporting only the summary's skip count; `make test` and

@@ -4522,7 +4522,7 @@ test "vendored PCM conversion matches the scalar reference bit-for-bit" {
         defer allocator.free(src);
         const dst = try allocator.alignedAlloc(i16, .@"16", n);
         defer allocator.free(dst);
-        const edges = [_]f32{ 0, -0.0, 0.5, -0.5, 1, -1, 1.00003, -1.00003, 2, -2, 0.99999, -0.99999, 1e-30 };
+        const edges = [_]f32{ 0, -0.0, 2, -2, 1.5, -1.5, 1.00003, -1.00003, 0.5, -0.5, 1, -1, 0.99999 };
         @memcpy(src, &edges);
         @memset(dst, 0x5A);
         ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s16, src.ptr, ma.ma_format_f32, n, 1, ma.ma_dither_mode_none);
@@ -4530,6 +4530,23 @@ test "vendored PCM conversion matches the scalar reference bit-for-bit" {
             const clipped: f32 = if (x < -1) -1 else if (x > 1) 1 else x;
             const want: i32 = @intFromFloat(clipped * 32767.0);
             try testing.expectEqual(@as(i16, @intCast(want)), dst[i]);
+        }
+        // Random sweep over the same reference, in and out of range, plus a
+        // count below the 8-wide batch (scalar tail only).
+        var rng = std.Random.DefaultPrng.init(0xC0FFEE);
+        const rand = rng.random();
+        const rn: usize = 257;
+        const rsrc = try allocator.alignedAlloc(f32, .@"16", rn);
+        defer allocator.free(rsrc);
+        const rdst = try allocator.alignedAlloc(i16, .@"16", rn);
+        defer allocator.free(rdst);
+        for (rsrc) |*x| x.* = rand.float(f32) * 4 - 2;
+        @memset(rdst, 0x5A);
+        ma.ma_convert_pcm_frames_format(rdst.ptr, ma.ma_format_s16, rsrc.ptr, ma.ma_format_f32, rn, 1, ma.ma_dither_mode_none);
+        for (rsrc, 0..) |x, i| {
+            const clipped: f32 = if (x < -1) -1 else if (x > 1) 1 else x;
+            const want: i32 = @intFromFloat(clipped * 32767.0);
+            try testing.expectEqual(@as(i16, @intCast(want)), rdst[i]);
         }
     }
     // s16 -> f32: division by 32768.

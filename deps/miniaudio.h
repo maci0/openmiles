@@ -46733,6 +46733,11 @@ static MA_INLINE void ma_pcm_f32_to_s16__neon(void* dst, const void* src, ma_uin
         x0 = vaddq_f32(x0, d0);
         x1 = vaddq_f32(x1, d1);
 
+        /* Clip to the scalar range before scaling (see the SSE2 twin):
+           saturation alone maps below -1 to -32768, scalar clips to -32767. */
+        x0 = vmaxq_f32(vminq_f32(x0, vdupq_n_f32(1)), vdupq_n_f32(-1));
+        x1 = vmaxq_f32(vminq_f32(x1, vdupq_n_f32(1)), vdupq_n_f32(-1));
+
         x0 = vmulq_n_f32(x0, 32767.0f);
         x1 = vmulq_n_f32(x1, 32767.0f);
 

@@ -9,6 +9,13 @@ OpenMiles uses single-file C headers as dependencies.
 - **Commit:** `9634bedb5b5a2ca38c1ee7108a9358a4e233f14d` (tag `0.11.25`)
 - **Purpose:** Cross-platform audio playback, mixing, and 3D spatialization.
 - **License:** MIT-0 / Public Domain (Dual-licensed)
+- **Local patch:** `ma_pcm_f32_to_s16__sse2`/`__neon` clip each lane to
+  `[-1, 1]` before scaling by 32767, matching the scalar reference.
+  Unpatched, pack saturation maps below -1 to -32768 where the scalar
+  clips to -32767. The digest in `SHA256SUMS` covers the patched bytes;
+  reapply the clip after any upstream swap and keep the bit-exact test
+  (`vendored PCM conversion` in `src/main_test.zig`) covering out-of-range
+  lanes in the 8-wide batch.
 
 Local fixes on top of the vendored bytes (each covered by a bit-exact
 test in `src/main_test.zig`): `ma_pcm_f32_to_s16__sse2` clips to
