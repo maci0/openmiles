@@ -229,6 +229,16 @@ pub fn writeAll(io: std.Io, file: std.Io.File, path: []const u8, bytes: []const 
     return len;
 }
 
+/// Close `file` and remove `path`, naming the caller in a failed removal so
+/// the partial file a whole-file writer leaves behind is traceable. Used by
+/// both whole-file write exports after a failed or short write.
+pub fn discardPartial(io: std.Io, file: std.Io.File, path: []const u8, caller: []const u8) void {
+    file.close(io);
+    deleteFile(io, path) catch |del_err| {
+        log("{s}: cannot remove partial '{s}' ({any}); it stays on disk\n", .{ caller, path, del_err });
+    };
+}
+
 pub fn openFile(io: std.Io, path: []const u8, options: std.Io.Dir.OpenFileOptions) !std.Io.File {
     if (fault) |f| if (f.open) |hook| if (hook(path)) |err| return err;
     const absolute = std.fs.path.isAbsolute(path);

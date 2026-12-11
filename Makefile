@@ -46,12 +46,6 @@ EXE_SUFFIX := $(if $(filter MINGW% MSYS% CYGWIN% Windows%,$(HOST_OS)),.exe,)
 # the caller's argument into recipe text.
 export FILTER
 
-# Pin locale and timezone for every recipe shell, as package_release.sh does,
-# so a local build matches CI's (collation in sort-backed gates, dates in
-# diagnostics). Exported globally so a new target cannot forget it.
-export LC_ALL := C
-export TZ := UTC
-
 # Ambient zig cache overrides would silently reuse objects built under
 # another zig or from another path, defeating check-toolchain and the
 # reproducibility gates; keep them out of every recipe shell.

@@ -3,16 +3,20 @@
 const openmiles = @import("openmiles");
 const log = openmiles.log;
 
-pub fn AIL_open_input(device: *anyopaque) callconv(.winapi) ?*openmiles.Input {
-    _ = device;
+fn openInput(comptime caller: []const u8, log_success: bool) ?*openmiles.Input {
     openmiles.clearLastError();
     const input = openmiles.Input.init(openmiles.global_allocator) catch |err| {
-        log("AIL_open_input failed: {any}\n", .{err});
+        log(caller ++ " failed: {any}\n", .{err});
         openmiles.setLastError("Failed to open input device");
         return null;
     };
-    log("AIL_open_input: input={*}\n", .{input});
+    if (log_success) log("AIL_open_input: input={*}\n", .{input});
     return input;
+}
+
+pub fn AIL_open_input(device: *anyopaque) callconv(.winapi) ?*openmiles.Input {
+    _ = device;
+    return openInput("AIL_open_input", true);
 }
 pub fn AIL_close_input(input_ptr: ?*openmiles.Input) callconv(.winapi) void {
     const input = input_ptr orelse return;
@@ -27,13 +31,7 @@ pub fn AIL_input_open(info: ?*anyopaque, a1: usize, a2: usize) callconv(.winapi)
     _ = info;
     _ = a1;
     _ = a2;
-    openmiles.clearLastError();
-    const input = openmiles.Input.init(openmiles.global_allocator) catch |err| {
-        log("AIL_input_open failed: {any}\n", .{err});
-        openmiles.setLastError("Failed to open input device");
-        return null;
-    };
-    return input;
+    return openInput("AIL_input_open", false);
 }
 pub fn AIL_set_input_state(input_ptr: ?*openmiles.Input, state: i32) callconv(.winapi) i32 {
     const input = input_ptr orelse return 0;

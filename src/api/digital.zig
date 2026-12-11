@@ -392,8 +392,7 @@ pub fn AIL_sample_granularity(s_opt: ?*Sample) callconv(.winapi) u32 {
     return if (bpf == 0) 1 else bpf;
 }
 pub fn AIL_minimum_sample_buffer_size(driver_opt: ?*DigitalDriver, rate: i32, format: i32) callconv(.winapi) u32 {
-    const driver = driver_opt orelse return 0;
-    _ = driver;
+    _ = driver_opt orelse return 0;
     _ = rate;
     _ = format;
     // The SDK derives this from hardware_buffer_size, DMA_rate and
@@ -636,8 +635,7 @@ pub fn AIL_get_DirectSound_info(s_opt: ?*Sample, lplpDS: ?*?*anyopaque, lplpDSB:
 // SDK (mss.h 3.x/6.1): S32 status (1; 0 for a null driver). No DirectSound
 // backend, so a no-op that reports OK.
 pub fn AIL_set_DirectSound_HWND(driver_opt: ?*DigitalDriver, hwnd: *anyopaque) callconv(.winapi) i32 {
-    const driver = driver_opt orelse return 0;
-    _ = driver;
+    _ = driver_opt orelse return 0;
     _ = hwnd;
     return 1;
 }
@@ -1041,19 +1039,13 @@ pub fn AIL_WAV_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32, r
     // is reported, not a truncated WAV returning 1.
     const written = openmiles.fs_compat.writeAll(io, file, out_path, wav) catch |err| {
         log("AIL_WAV_file_write: writing {d} bytes to '{s}' failed ({any}); the partial file is removed\n", .{ wav.len, out_path, err });
-        file.close(io);
-        openmiles.fs_compat.deleteFile(io, out_path) catch |del_err| {
-            log("AIL_WAV_file_write: cannot remove partial '{s}' ({any}); it stays on disk\n", .{ out_path, del_err });
-        };
+        openmiles.fs_compat.discardPartial(io, file, out_path, "AIL_WAV_file_write");
         openmiles.setFileErrorFmt("AIL_WAV_file_write: write of {d} bytes to '{s}' failed", .{ wav.len, out_path });
         return 0;
     };
     if (written != wav.len) {
         log("AIL_WAV_file_write: wrote {d} of {d} bytes to '{s}'; the partial file is removed\n", .{ written, wav.len, out_path });
-        file.close(io);
-        openmiles.fs_compat.deleteFile(io, out_path) catch |del_err| {
-            log("AIL_WAV_file_write: cannot remove partial '{s}' ({any}); it stays on disk\n", .{ out_path, del_err });
-        };
+        openmiles.fs_compat.discardPartial(io, file, out_path, "AIL_WAV_file_write");
         openmiles.setFileErrorFmt("AIL_WAV_file_write: write of {d} bytes to '{s}' failed", .{ wav.len, out_path });
         return 0;
     }

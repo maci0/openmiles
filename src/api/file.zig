@@ -55,10 +55,7 @@ pub fn AIL_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32) callc
     // injected truncate_write schedule can produce a short write.
     const written = fs_compat.writeAll(io, file, path, buf[0..len]) catch |err| {
         log("AIL_file_write: writing {d} bytes to '{s}' failed ({any}); the partial file is removed\n", .{ len, path, err });
-        file.close(io);
-        fs_compat.deleteFile(io, path) catch |del_err| {
-            log("AIL_file_write: cannot remove partial '{s}' ({any}); it stays on disk\n", .{ path, del_err });
-        };
+        fs_compat.discardPartial(io, file, path, "AIL_file_write");
         openmiles.setFileErrorFmt("Write of {d} bytes to '{s}' failed", .{ len, path });
         return 0;
     };
@@ -66,10 +63,7 @@ pub fn AIL_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32) callc
     // take it for the complete file.
     if (written != len) {
         log("AIL_file_write: wrote {d} of {d} bytes to '{s}'; the partial file is removed\n", .{ written, len, path });
-        file.close(io);
-        fs_compat.deleteFile(io, path) catch |del_err| {
-            log("AIL_file_write: cannot remove partial '{s}' ({any}); it stays on disk\n", .{ path, del_err });
-        };
+        fs_compat.discardPartial(io, file, path, "AIL_file_write");
         openmiles.setFileErrorFmt("Write of {d} bytes to '{s}' failed", .{ len, path });
         return 0;
     }

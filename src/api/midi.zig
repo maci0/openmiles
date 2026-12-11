@@ -126,8 +126,7 @@ pub fn AIL_set_sequence_tempo(seq_opt: ?*Sequence, tempo: i32, ms: i32) callconv
     log("AIL_set_sequence_tempo(seq={*}, tempo={d}, ms={d})\n", .{ seq, tempo, ms });
     seq.startTempoFade(tempo, ms);
 }
-pub fn AIL_active_sequence_count(driver: *anyopaque) callconv(.winapi) u32 {
-    _ = driver;
+pub fn AIL_active_sequence_count(_: *anyopaque) callconv(.winapi) u32 {
     return openmiles.getActiveSequenceCount();
 }
 pub fn AIL_sequence_position(seq_opt: ?*Sequence, beat: ?*i32, measure: ?*i32) callconv(.winapi) void {
@@ -173,22 +172,18 @@ pub fn AIL_set_XMIDI_master_volume(driver_opt: ?*openmiles.MidiDriver, volume: i
         openmiles.tsf.tsf_set_volume(sf, midi.master_volume);
     }
 }
-pub fn AIL_midiOutClose(driver: *anyopaque) callconv(.winapi) void {
-    _ = driver;
-}
+pub fn AIL_midiOutClose(_: *anyopaque) callconv(.winapi) void {}
 pub fn AIL_midiOutOpen(driver: *anyopaque, hmidiout: **anyopaque, device_id: i32) callconv(.winapi) i32 {
     _ = device_id;
     hmidiout.* = driver;
     return 0;
 }
-pub fn AIL_MIDI_handle_release(driver: *anyopaque) callconv(.winapi) i32 {
+pub fn AIL_MIDI_handle_release(_: *anyopaque) callconv(.winapi) i32 {
     // SDK returns S32. We hold no exclusive OS MIDI handle, so release always
     // "succeeds" (1), like AIL_MIDI_handle_reacquire.
-    _ = driver;
     return 1;
 }
-pub fn AIL_MIDI_handle_reacquire(driver: *anyopaque) callconv(.winapi) i32 {
-    _ = driver;
+pub fn AIL_MIDI_handle_reacquire(_: *anyopaque) callconv(.winapi) i32 {
     return 1;
 }
 // S32 AIL_MIDI_to_XMI(void const* MIDI, U32 MIDI_size, void** XMIDI, U32* XMIDI_size, S32 flags)

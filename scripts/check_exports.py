@@ -139,8 +139,7 @@ def main(argv=None):  # noqa: C901, PLR0912
     if isinstance(parser, int):
         return parser
     parser.usage = (
-        "%(prog)s [-h] [--version] [--check-deps] [--names-only] [--strict] "
-        "OURS.dll REFERENCE.dll"
+        "%(prog)s [-h] [--version] [--check-deps] [--names-only] [--strict] OURS.dll REFERENCE.dll"
     )
     # Optional here so an unrecognized flag is named as the error; required
     # positionals make argparse report the missing DLLs first and never name
