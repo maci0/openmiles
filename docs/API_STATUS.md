@@ -70,7 +70,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_set_file_callbacks` | 🟢 Implemented | |
 | `AIL_file_callbacks` | 🟢 Implemented | v9 spelling of `AIL_set_file_callbacks`; same (open, close, seek, read) VFS install |
 | `AIL_set_file_async_callbacks` | 🟢 Implemented | |
-| `AIL_startup` | 🟢 Implemented | Registers built-in ASI codec provider |
+| `AIL_startup` | 🟢 Implemented | Registers the built-in ASI interface under both `"ASI codec"` and `"ASI stream"` and scans for external plugins |
 | `AIL_shutdown` | 🟢 Implemented | Tears down digital and MIDI drivers |
 | `AIL_set_redist_directory` | 🟢 Implemented | Stores path (MAX_PATH limit: 260 UTF-16 units, 780 bytes of UTF-8; a longer one is refused, reported on stderr, and leaves the previous directory in place) and triggers provider scanning on existing drivers |
 | `AIL_last_error` | 🟢 Implemented | Returns last error set by API calls; empty string when none |
@@ -333,7 +333,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_3D_distance_factor` / `AIL_set_3D_distance_factor` | 🟢 Implemented | |
 | `AIL_3D_doppler_factor` / `AIL_set_3D_doppler_factor` | 🟢 Implemented | Maps to miniaudio engine doppler |
 | `AIL_3D_rolloff_factor` / `AIL_set_3D_rolloff_factor` | 🟢 Implemented | Maps to miniaudio engine rolloff |
-| `AIL_3D_room_type` / `AIL_set_3D_room_type` | 🟢 Implemented | EAX-provider room type (stored). The HDIGDRIVER `AIL_set_room_type` / `AIL_set_digital_master_room_type` additionally apply the 26-entry EAX `rooms[]` preset (dry 1.0 / wet=level / time / predelay / damping) to the master reverb |
+| `AIL_3D_room_type` / `AIL_set_3D_room_type` | 🟢 Implemented | EAX-provider room type (stored). The HDIGDRIVER `AIL_set_room_type` / `AIL_set_digital_master_room_type` also apply the 26-entry EAX `rooms[]` preset (dry 1.0 / wet=level / time / predelay / damping) to the master reverb |
 | `AIL_3D_speaker_type` / `AIL_set_3D_speaker_type` | 🟢 Implemented | |
 | `AIL_open_3D_provider` / `AIL_close_3D_provider` | 🟢 Implemented | Returns driver handle as 3D provider |
 | `AIL_open_3D_listener` / `AIL_close_3D_listener` | 🟢 Implemented | Returns provider as listener handle |
@@ -352,11 +352,11 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_filter_property` | 🟢 Implemented | v7+ before/new/after triplet over the opened filter, keyed on its provider; `RIB_NOERR`/`RIB_NOT_FOUND` |
 | `AIL_sample_stage_property` | 🟢 Implemented | Filter stages (`SP_FILTER_0..7`) read/set the sample's attached filter; other stages report `RIB_NOT_FOUND` |
 | `AIL_enumerate_sample_stage_properties` | 🟢 Implemented | Walks the attached filter's Cutoff/Order RIB entries on filter stages only |
-| `AIL_filter_sample_attribute` | 🟢 Implemented | Reads Cutoff/Order from the sample's attached filter; no exported call attaches one (`AIL_set_sample_filter` is `never_export`), so an external caller reads 0 |
-| `AIL_filter_stream_attribute` | 🟢 Implemented | Reads Cutoff/Order from the stream's attached filter; same unreachable-attach caveat as the sample spelling |
-| `AIL_set_filter_preference` | 🟢 Implemented | Sets Cutoff/Order on filter handle |
-| `AIL_set_filter_sample_preference` | 🟢 Implemented | Sets Cutoff/Order via the sample's attached filter; no exported call attaches one, so an external caller changes nothing |
-| `AIL_set_filter_stream_preference` | 🟢 Implemented | Sets Cutoff/Order via the stream's attached filter; same unreachable-attach caveat as the sample spelling |
+| `AIL_filter_sample_attribute` | 🟢 Implemented | Reads Cutoff/Order from the sample's attached filter; no exported call attaches one (`AIL_set_sample_filter` is `never_export`), so an external caller reads 0. The exported 6.x setter is `AIL_set_filter_sample_preference` |
+| `AIL_filter_stream_attribute` | 🟢 Implemented | Reads Cutoff/Order from the stream's attached filter; same unreachable-attach caveat as the sample spelling (6.x only) |
+| `AIL_set_filter_preference` | 🟢 Implemented | Sets Cutoff/Order on filter handle (6.x only) |
+| `AIL_set_filter_sample_preference` | 🟢 Implemented | Sets Cutoff/Order via the sample's attached filter; no exported call attaches one, so an external caller changes nothing (6.x only) |
+| `AIL_set_filter_stream_preference` | 🟢 Implemented | Sets Cutoff/Order via the stream's attached filter; same unreachable-attach caveat as the sample spelling (6.x only) |
 | `AIL_open_filter` | 🟢 Implemented | Creates Filter with miniaudio ma_lpf_node for low-pass filtering |
 | `AIL_close_filter` | 🟢 Implemented | Detaches all samples and frees filter node |
 | `AIL_set_sample_filter` | 🟢 Implemented | Routes sample audio through filter's LPF node. Not exported by any build (`never_export`) |
@@ -436,6 +436,11 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_set_mem_callbacks` | 🟡 Partial | Stores callback pointers for round-tripping; OpenMiles uses its own allocator internally. Not exported by any build (`never_export`) |
 | `AIL_mem_alloc_lock` | 🟢 Implemented | Uses C allocator |
 | `AIL_mem_free_lock` | 🟢 Implemented | |
+| `AIL_mem_open` | 🟢 Implemented | Opens a growable memory stream over a caller buffer (v8+) |
+| `AIL_mem_close` | 🟢 Implemented | Copies the stream contents out and frees the stream (v8+) |
+| `AIL_mem_write` | 🟢 Implemented | Appends to the stream memory, growing its buffer as needed (v8+) |
+| `AIL_mem_seek` | 🟢 Implemented | Seeks within the stream memory (v8+) |
+| `AIL_mem_printf` | 🟢 Implemented | Formats variadic arguments into the stream; a result that does not fit the 4096-byte buffer writes nothing and returns 0 (v8+, in `src/bindings/c_impl.c`) |
 
 ## Compression API
 *(Appeared in MSS v5+)*
@@ -491,7 +496,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 - 🟡 Partial: works, with known limitations
 - ⚪ Stub: exported for compatibility, no-op or returns default
 
-## Test Coverage (2026-04-14)
+## Test coverage (2026-04-14)
 Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine 11.6:
 - `AIL_startup` → 4 external ASI plugins loaded, built-in codec registered
 - `AIL_waveOutOpen` → 3 digital drivers opened (WASAPI backend)
@@ -501,7 +506,7 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
 - Volume, pan, loop count, position seek, pause/resume all exercised
 - Build: `zig build -Dtarget=x86-windows -Doptimize=ReleaseFast`
 
-## Toolchain Notes (2026-05-29, Zig 0.16; current toolchain Zig 0.17.1)
+## Toolchain notes (2026-05-29, Zig 0.16; current toolchain Zig 0.17.1)
 - The Zig 0.16 port (now 0.17.1, see `build.zig.zon`) restored RIB/ASI
   loading of original MSS `.asi`/`.m3d`/`.flt` plugin DLLs.
   `std.DynLib` dropped its Windows backend (`@compileError` in the
@@ -509,7 +514,7 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
   `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows and delegates
   to `std.DynLib` elsewhere.
 - Windows (`x86-windows` ReleaseFast) and native `libmss32.so` both build
-  clean. The native test suite runs 655 declared unit tests (7 skipped in the
+  clean. The native test suite runs 676 declared unit tests (7 skipped in the
   default native build on this host; `make check-tests-collected` asserts
   every declared test ran) plus a multi-seed fuzz harness that calls every
   exported function taking caller input with adversarial inputs; all pass. On

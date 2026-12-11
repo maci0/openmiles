@@ -15,8 +15,9 @@
  * Declared: the core surface for playback, streaming, MIDI, 3D, RIB, filters,
  * timers, the Quick API, file I/O, and (8.0+) the Miles* event-system and
  * SoundBank API. Exported by the DLL but not declared: the v7 DSP-stage
- * surface, the AIL_add_*_event_step event-text builders, the per-bus v9 mixer
- * calls, and the legacy midiOut/DLS spellings. Per-function list:
+ * surface, the AIL_add_*_event_step event-text builders, the v9 bus calls
+ * (AIL_allocate_bus, AIL_set_sample_bus, and the other AIL_bus_* names), and
+ * the legacy midiOut/DLS spellings. Per-function list:
  * docs/API_STATUS.md; export table: src/main.zig.
  */
 

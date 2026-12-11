@@ -342,7 +342,7 @@ check-examples: check-interpreter
 	$(PYTHON) scripts/check_examples.py
 
 # Every -Dmss-version value must be swept against a reference DLL or declared
-# unswept with a reason, and the five places that list the values must agree.
+# unswept with a reason, and the places that list the values must agree.
 # See scripts/check_versions.py.
 check-versions: check-interpreter
 	$(PYTHON) scripts/check_versions.py

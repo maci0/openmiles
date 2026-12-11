@@ -133,22 +133,28 @@ proprietary codecs.
 Open the built-in low-pass filter with `AIL_open_filter`. It supports
 real-time cutoff (20 Hz to the driver's Nyquist) and order control via
 `AIL_filter_attribute` (6.x only, `MSS_BEFORE(67)` in `src/mss.h`).
-The v7+ `AIL_filter_property` takes the HFILTER's provider handle, name and
-before/new/after triplet. It applies the same clamping and returns
-`RIB_NOERR` (0), or `RIB_NOT_FOUND` (2) for an unknown property or a provider
-without an open filter. `AIL_sample_stage_property` does the same for the
-sample's attached filter at `SP_FILTER_0..7`. `AIL_enumerate_*_properties`
-fills Cutoff and Order `RIB_INTERFACE_ENTRY` records with a name, index token,
-and `RIB_FLOAT` subtype.
+The v7+ `AIL_filter_property` takes the provider handle the filter was
+opened for, name and before/new/after triplet. It applies the same clamping
+and returns `RIB_NOERR` (0), or `RIB_NOT_FOUND` (2) for an unknown property
+or a provider without an open filter. `AIL_sample_stage_property` does the
+same for the sample's attached filter at `SP_FILTER_0..7`.
+`AIL_enumerate_*_properties` fills Cutoff and Order `RIB_INTERFACE_ENTRY`
+records with a name, index token, and `RIB_FLOAT` subtype.
 
 No Miles release exported 6.x `AIL_set_sample_filter` or
 `AIL_set_filter_attribute`, so both are in `never_export`. No build exports
-sample filter attachment. The exported `AIL_set_filter_preference` (6.x)
-and per-sample/stream preference setters operate on attached filters.
+sample filter attachment. The exported 6.x setters
+(`AIL_set_filter_preference`, `AIL_set_filter_sample_preference`,
+`AIL_set_filter_stream_preference`) operate on attached filters, and the
+6.x getters (`AIL_filter_sample_attribute`, `AIL_filter_stream_attribute`)
+read them, but nothing exported attaches one first, so an external caller
+reaches the attached-filter paths only through the internal
+`AIL_set_sample_filter` that tests call directly.
 `AIL_set_sample_low_pass_cut_off` (v6.5+) stores the normalized cutoff and
 forwards it if a filter is attached. External callers can read the stored
-value but cannot attach a filter to get filtered audio. See the filter
-declarations in `src/mss.h`.
+value but cannot attach a filter to get filtered audio. See
+[docs/API_STATUS.md](API_STATUS.md) for the per-function list and
+`src/mss.h` for the declarations.
 
 Per-sample reverb (via `AIL_set_sample_reverb`/`AIL_set_stream_reverb`/`AIL_quick_set_reverb`) uses a `ma_delay_node` that maps `room_type`→decay, `level`→wet/dry mix, `reflect_time`→delay frames. It is independent of the Filter API.
 

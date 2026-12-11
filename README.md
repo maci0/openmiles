@@ -82,9 +82,10 @@ behaviour in the bindings and vendored headers pulled in by translate-C.
 `references/`.
 
 Before pushing, run `make check`. It follows CI's order: `make lint`,
-`make build`, `make test`, `make test-shipped`, `make check-tests-collected`,
-`make check-install-set`, `make sanitize`, `make harnesses`, the Windows
-cross-compile, `make check-repro`, and `zig build harnesses` to compile-check
+`make build`, `make test`, `make test-shipped`, `make test-v4`,
+`make test-baseline`, `make check-tests-collected`, `make check-install-set`,
+`make sanitize`, `make harnesses`, the Windows cross-compile
+(`make cross`), `make check-repro`, and `zig build harnesses` to compile-check
 the four C harnesses
 under `tests/`. That last step installs nothing. Plain `zig build` installs
 only `mss32` and `include/mss.h`, skipping unused harness links.
@@ -504,8 +505,9 @@ that export them, so a version-gated `#include` alone does not tell you they
 are there: the XMIDI/sequence pair only for 6.1 to 7.0 (from 8.0 on, use the
 `Miles*` event API), and the Quick API and the redbook pair only below 7.1.
 Not declared: the v7 DSP-stage, the `AIL_add_*_event_step` event-text
-builders, the v9 per-bus mixer calls, and the legacy `midiOut`/`DLS`
-spellings. See [docs/API_STATUS.md](docs/API_STATUS.md) for the full list, and
+builders, the v9 bus calls (`AIL_allocate_bus`, `AIL_set_sample_bus`, and
+the other `AIL_bus_*` names), and the legacy `midiOut`/`DLS` spellings. See
+[docs/API_STATUS.md](docs/API_STATUS.md) for the full list, and
 add your own declaration from the export table in `src/main.zig` if you need
 one, including `AIL_create_event` and the step builders `MilesEnqueueEvent`
 takes its event text from, which the event section of `docs/API_STATUS.md`
