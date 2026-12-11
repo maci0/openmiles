@@ -370,14 +370,14 @@ pub fn AIL_enumerate_filter_sample_properties(lib: ?*anyopaque, next_var: *?*any
 }
 pub fn AIL_enumerate_output_filter_driver_properties(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque) callconv(.winapi) i32 {
     _ = a0;
-    _ = a1;
-    _ = a2;
+    _ = a2; // empty walk (no output-filter driver): terminal-clear the cursor like the v7 attribute siblings
+    if (a1) |p| (@as(*?*anyopaque, @ptrCast(@alignCast(p)))).* = null;
     return 0;
 }
 pub fn AIL_enumerate_output_filter_sample_properties(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque) callconv(.winapi) i32 {
     _ = a0;
-    _ = a1;
     _ = a2;
+    if (a1) |p| (@as(*?*anyopaque, @ptrCast(@alignCast(p)))).* = null;
     return 0;
 }
 pub fn AIL_enumerate_sample_stage_properties(sample: ?*anyopaque, stage: i32, next_var: *?*anyopaque, dest: *openmiles.RIB_INTERFACE_ENTRY) callconv(.winapi) i32 {
