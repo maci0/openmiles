@@ -41,6 +41,20 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.16] - 2026-12-11
+
+### Changed
+
+- MIDI and mix rendering do less work per event and frame for the same
+  output: the mix clipping pass is one fused pass (each sample read once)
+  instead of a scan then a re-clip of the tail, `tml_message` parameter
+  fields are read in place instead of through per-event C thunks
+  (`openmiles_tml_get_*` removed, `src/engine/midi.zig`,
+  `src/bindings/c_impl.c`), and note-on velocity gain is a precomputed
+  table bit-for-bit equal to the division it replaces
+  (`src/engine/digital.zig`, `src/engine/midi.zig`). No exported behaviour
+  change.
+
 ## [0.11.15] - 2026-12-11
 
 ### Fixed
@@ -104,11 +118,37 @@ OpenMiles records notable changes using
 - The `TMPDIR` fallback report no longer claims a changed environment
   is never re-read: `tempDir` reads it on every open, so only the
   one-shot report mark is process-lifetime (`src/api/rib.zig`).
-- Error buffers are scrubbed and regular-file gates tightened: a raced
-  symlink at the log name refuses (`src/utils/logger.zig`), file opens
-  require a regular file (`src/utils/fs_compat.zig`), and the Windows
+- Error buffers no longer leak a silently cut prefix or raw control
+  characters: a message longer than the scratch or the 255-byte buffer
+  reports "Error message too long", stored error text is scrubbed
+  like a log record (`src/root.zig`, `src/utils/logger.zig`), and a
+  raced symlink at the log name refuses (`src/utils/logger.zig`).
+  Regular-file gates now refuse anything but a proven regular file:
+  plugin loads (`src/rib/provider.zig`), overwrites through
+  `createFileTruncating` (`src/utils/fs_compat.zig`), file opens, and
+  the owner-only mode on the overwrite neighbour. The Windows
   MAX_PATH bound is shared across redistributable-directory handling
   (`src/root.zig`, `src/rib/provider.zig`).
+- Contributor-path preflights name the fix before any work runs:
+  `make check-repro` refuses a tree with no git history (an archive
+  export) up front instead of building twice and failing in `tar`, and
+  `make setup-tools` asserts the pinned Python first instead of leaving
+  uv to report the missing minor. The `CONTRIBUTING.md` uv row names
+  the pinned Linux x86_64 tarball (the asset CI verifies) instead of
+  an undefined `${UV_ASSET}` placeholder.
+
+### Added
+
+- `make list-tests` prints every declared test name, one per line, so a
+  `FILTER=` substring can be picked without grepping `src/` by hand.
+
+### Changed
+
+- Filtered test runs compile only the test binary whose declared names
+  contain the filter (`test-main`/`test-engine`,
+  `test-baseline-main`/`test-baseline-engine`), so a conversion-only
+  baseline run and a single-root edit-loop run no longer recompile the
+  other root's bundle to run zero tests. No exported behaviour change.
 
 ## [0.11.10] - 2026-12-11
 
@@ -3018,7 +3058,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.15...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.16...HEAD
+[0.11.16]: https://github.com/maci0/openmiles/compare/v0.11.15...v0.11.16
 [0.11.15]: https://github.com/maci0/openmiles/compare/v0.11.14...v0.11.15
 [0.11.14]: https://github.com/maci0/openmiles/compare/v0.11.13...v0.11.14
 [0.11.13]: https://github.com/maci0/openmiles/compare/v0.11.12...v0.11.13
