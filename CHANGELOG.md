@@ -41,6 +41,19 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.4] - 2026-12-11
+
+### Fixed
+
+- Threat model and `SECURITY.md` corrected where the code already
+  disagreed: `AIL_input_info` returns only a frame count and no shipped
+  export hands microphone PCM to a caller; `isSafeWritePath` also
+  refuses a leading `~` and a UNC path; the Miles no-op setters
+  (`MilesRegisterRand` and siblings) are now named as stored-but-never-
+  invoked; and the single-point-of-failure and vendored-surface notes
+  name the direct whole-file path, the `dest` VFS form, the ELF fixup,
+  and SBOM generation. No code change.
+
 ## [0.11.3] - 2026-12-11
 
 ### Fixed
@@ -2519,7 +2532,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.3...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.4...HEAD
+[0.11.4]: https://github.com/maci0/openmiles/compare/v0.11.3...v0.11.4
 [0.11.3]: https://github.com/maci0/openmiles/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/maci0/openmiles/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/maci0/openmiles/compare/v0.11.0...v0.11.1

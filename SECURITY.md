@@ -5,9 +5,10 @@
 OpenMiles replaces the Miles Sound System's `mss32.dll` in the game process.
 It opens no network ports and has no server or user accounts. If the game
 opens the capture device with `AIL_open_input`, microphone PCM stays in
-process memory and goes to the caller. Inputs include game-opened audio,
-MIDI/XMIDI, DLS and MSS soundbanks, plus `.asi`/`.m3d`/`.flt` plugin DLLs
-loaded from the game directory.
+process memory and no shipped export hands it back to a caller;
+`AIL_input_info` returns only the captured frame count. Inputs include
+game-opened audio, MIDI/XMIDI, DLS and MSS soundbanks, plus
+`.asi`/`.m3d`/`.flt` plugin DLLs loaded from the game directory.
 
 [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) ranks current risks and cites
 each claimed control as a `file:line anchor`. `make check-threat-model` (also
@@ -73,7 +74,8 @@ This project defines no disclosure deadline or embargo policy yet.
 - A path traversal or unexpected overwrite reached through `AIL_WAV_file_write`
   or `AIL_file_write`, which create or truncate a caller-named path. Oversized
   lengths and `isSafeWritePath`-refused names (`..`, forbidden codepoints,
-  DOS-device/NTFS-stream/trailing-dot-or-space basenames) are refused, but an
+  DOS-device/NTFS-stream/trailing-dot-or-space basenames, a leading `~`,
+  and a UNC path) are refused, but an
   absolute or otherwise caller-chosen path without `..` still truncates, with
   no extension check. Report it anyway, since the module is the write
   primitive, but the caller chooses the path.
@@ -103,6 +105,11 @@ This project defines no disclosure deadline or embargo policy yet.
 - A callback the module stores but never invokes (`AIL_configure_logging`,
   `AIL_register_falloff_function_callback`, `AIL_register_trace_callback`, the
   processor setters `AIL_set_stream_processor` /
-  `AIL_set_digital_driver_processor` / `AIL_set_DLS_processor`, and
-  `AIL_set_async_callbacks`, which discards its arguments): expecting the SDK
-  callback where none is invoked is misbehaviour, not a vulnerability.
+  `AIL_set_digital_driver_processor` / `AIL_set_DLS_processor`,
+  `AIL_set_async_callbacks`, which discards its arguments, and the Miles
+  no-op setters `MilesRegisterRand` / `MilesSetEventErrorCallback` /
+  `MilesEventSetAuditionFunctions` / `MilesUseTelemetry` / `MilesUseTmLite`,
+  which discard theirs; `MilesGetBankFunctions` returns what
+  `MilesSetBankFunctions` stored, but the module never invokes it):
+  expecting the SDK callback where none is invoked is misbehaviour, not a
+  vulnerability.

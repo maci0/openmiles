@@ -17,7 +17,17 @@ or remote-admin surface. `src/` references none of `ws2_32`, `winhttp` or
 `wininet`. The model covers **game process to DLL**, **file system or game
 VFS to DLL**, **environment**, and **deployment artifact** boundaries. The
 last includes plugin code loaded and executed from scanned
-`.asi`/`.m3d`/`.flt` files and paths passed directly by callers.
+`.asi`/`.m3d`/`.flt` files and paths passed directly by callers. The shipped
+vendored surface is three single-header libraries compiled in
+`src/bindings/c_impl.c`: miniaudio (audio decode/playback, wrapped by
+`src/engine/digital.zig:1907 loadFromFile`), TinySoundFont (`tsf.h`, via
+`tsf_load_memory` at `src/engine/midi.zig:606 tsf_load_memory`), and
+TinyMidiLoader (`tml.h`, via `tml_load_memory` at
+`src/engine/midi.zig:1462 tml_load_memory`). Miniaudio is built with
+`MA_NO_ENCODING` (`src/bindings/c_impl.c:1 MA_NO_ENCODING`), so the encoder
+path is not compiled in; `TSF_NO_STDIO`/`TML_NO_STDIO` are not defined, so
+the stdio helpers in `deps/tsf.h`/`deps/tml.h` are compiled but unused by
+the memory paths above. No other vendored decoder is shipped.
 
 The repository defines neither a security owner nor a review cadence. A
 security owner must set both.
@@ -31,7 +41,7 @@ security owner must set both.
 | 3 | `RIB_load_provider_library` loads a game-named path as code | game to DLL | Code execution as the game user, from an anchored plugin path a data-controlled string can name | Partial: path gate and already-loaded dedup (`src/root.zig:830 isSafeProviderLibraryPath`, `src/api/rib.zig:558 isSafeProviderLibraryPath`, `src/root.zig:1110 findLoadedProviderByPath`); plugin still unsigned; a fresh load is adopted into the application list and refcounted, so repeats dedup and one free does not unload a module another answer still names |
 | 3a | `RIB_load_static_provider_library` invokes a caller-supplied `RIB_Main` function pointer as plugin code (`src/api/v7.zig:878 callStaticRibMain`) | game to DLL | Code execution as the game user, from a function pointer a data-controlled call can name; no path gate applies | Partial by ABI: caller is in-process and trusted for memory safety, but bypasses the `RIB_load_provider_library` path gate entirely; adopted as a provider (`src/api/v7.zig:859 RIB_load_static_provider_library`) and then called back like a file-loaded plugin |
 | 4 | Plugin image parsed by the ELF fixup on a Linux build with no libc or static musl (`src/utils/dynlib.zig:24 needs_elf_fixup`, `src/utils/dynlib.zig:115 applyElfFixups`) | file to process | Crash, in-process memory corruption | Partial: wrong-class/wrong-endian images refused before any walk (`src/utils/dynlib.zig:141 native_class`, `src/utils/dynlib.zig:146 native_data`); program header table, dynamic-section walk, and `DT_RELA` slots bounded in `u64`/image space (`src/utils/dynlib.zig:77 programHeaderTableFits`, `src/utils/dynlib.zig:171 dyn_entries`) |
-| 5 | `AIL_WAV_file_write` / `AIL_file_write` create or truncate a game-named path | game to DLL, DLL to disk | Overwrite of any file the game user can write | Partial: oversized length and `..` refused (`src/api/digital.zig:1004 max_file_load_bytes`, `src/api/file.zig:38 max_file_load_bytes`); absolute caller path still truncates, no extension check (`src/api/digital.zig:993 AIL_WAV_file_write`, `src/api/file.zig:29 AIL_file_write`) |
+| 5 | `AIL_WAV_file_write` / `AIL_file_write` create or truncate a game-named path | game to DLL, DLL to disk | Overwrite of any file the game user can write | Partial: oversized length and `isSafeWritePath`-refused names (`..`, forbidden codepoints, DOS-device/NTFS-stream/trailing-dot-or-space basenames, a leading `~`, a UNC path) refused (`src/api/digital.zig:1004 max_file_load_bytes`, `src/api/file.zig:38 max_file_load_bytes`, `src/root.zig:788 isSafeWritePath`), and a symlink final component refused without following it (`src/utils/fs_compat.zig:307 createFileTruncating`); absolute caller path still truncates, no extension check (`src/api/digital.zig:993 AIL_WAV_file_write`, `src/api/file.zig:29 AIL_file_write`) |
 | 5a | Audio capture device opened and sampled (`AIL_open_input` -> capture `ma_device_init`); `AIL_input_info` returns only a frame count and exposes no PCM accessor | device/OS to process | Microphone audio captured into process memory; no shipped export returns the PCM bytes to a caller, so export-side disclosure is by count only; privacy boundary | Partial: ~1s ring bounds retention (`src/engine/input.zig:21 max_buffer_bytes`, `src/engine/input.zig:106 captureCallback`); no consent or indicator control in module, OS prompt only. Internal spellings `AIL_input_open`/`AIL_input_close` are never exported (`src/main.zig:866 never_export`) |
 | 6 | Malformed soundbank / event bytecode (`.BANK`) | file to process | Crash, in-process memory corruption, audio DoS | Partial: bounds chokepoint `src/engine/soundbank.zig:272 rdU32`, step decode bounded in `src/engine/event.zig:487 copyString` |
 | 7 | Malformed XMIDI / MIDI sequence | file to process | Crash, memory exhaustion | Partial: saturating cursor arithmetic, fixed loop stack (`src/engine/xmidi.zig:389 xmidiToSmf`, `src/engine/midi.zig:892 xmidi_loop_stack`), per-buffer jump budget (`src/engine/midi.zig:795 max_xmidi_jumps_per_buffer`); converted SMF parsed by vendored `tml.h` with no in-tree bounds chokepoint (`src/engine/midi.zig:1456 tml_load_memory`) |
@@ -39,7 +49,7 @@ security owner must set both.
 | 9 | App VFS callback reports an arbitrary file size | game to DLL | Heap exhaustion in the game process | Mitigated: same 256 MiB cap as the direct path (`src/utils/limits.zig:12 max_file_load_bytes`) |
 | 10 | Caller-supplied pointer/length pairs trusted as extent within cap | game to DLL | Read/write of game memory on a bad call within 256 MiB | Partial: oversized lengths refused on most sample/file paths (section 1); extent unprovable in ABI within cap |
 | 11 | Debug logging enabled by environment variable | environment to process | Verbose internal logging to disk, paths and asset names disclosed; on Windows also via the debug stream to any local debug listener | Partial: opt-in, 64 MiB on-disk cap (`src/utils/logger.zig:15 max_log_bytes`); the `OutputDebugStringW` sink (`src/utils/logger.zig:713 OutputDebugStringW`) is uncapped |
-| 12 | `TMPDIR` redirects the ASI image write | environment to process | PE image written into an attacker-chosen directory | Unmitigated (`src/api/rib.zig:220 TMPDIR`) |
+| 12 | `TMPDIR` (POSIX) redirects the ASI image write; on Windows `GetTempPathW` confines it to the per-user `TEMP` | environment to process | PE image written into an attacker-chosen directory (POSIX) or the per-user temp directory (Windows) | Unmitigated on POSIX (`src/api/rib.zig:220 TMPDIR`); per-user on Windows (`src/api/rib.zig:187 GetTempPathW`). An accepted but absent `TMPDIR` falls through to `./om_asi_*.dll` in the game directory (`src/api/rib.zig:404 om_asi_`); an overlong Windows temp path likewise falls back to the game directory (`src/api/rib.zig:166 pathFitsUnitLimit`) |
 | 13 | Release zip substituted/stale before reaching users | build to user | Unverifiable DLL installed as trusted component | Mitigated (tagged): provenance before draft publish (`.github/workflows/release.yml:535 provenance`, `.github/workflows/release.yml:557 draft`); non-tagged builds unattested |
 
 ## 1. Game process boundary
@@ -89,11 +99,12 @@ contract, not remote attack vectors.
   writes audio output to disk, and it truncates rather than appends, so a
   caller-chosen name destroys whatever was there. Partial guard: oversized
   `len` and any `isSafeWritePath`-refused name (`..`, forbidden codepoints, a
-  DOS-device/NTFS-stream/trailing-dot-or-space basename) are refused
-  (`src/api/digital.zig:1004 max_file_load_bytes`,
-  `src/api/digital.zig:1005 isSafeWritePath`), and a symlink final component is
-  refused without following it (`createFileTruncating` in
-  `src/utils/fs_compat.zig`); no extension check, no prompt, and an absolute or
+  DOS-device/NTFS-stream/trailing-dot-or-space basename, a leading `~`, or a
+  UNC path) are refused (`src/api/digital.zig:1004 max_file_load_bytes`,
+  `src/api/digital.zig:1005 isSafeWritePath`, `src/root.zig:788 isSafeWritePath`),
+  and a symlink final component is refused without following it
+  (`createFileTruncating` in `src/utils/fs_compat.zig`); no extension check,
+  no prompt, and an absolute or
   other caller-chosen path without `..` still truncates. `AIL_file_write`
   (`src/api/file.zig:29 AIL_file_write`) reaches the same create path for
   arbitrary bytes.
@@ -147,7 +158,16 @@ discards all seven arguments. `AIL_configure_logging`
 `falloff_cb`, and `AIL_register_trace_callback`
 (`src/api/v8.zig:732 AIL_register_trace_callback`) discards its argument; a
 game registering any of these three is not handed the callback the SDK
-contract implies. Like the invoked callbacks, these are ABI contract, not
+contract implies. The Miles setters are the same shape: `MilesRegisterRand`
+(`src/api/miles.zig:543 MilesRegisterRand`), `MilesSetEventErrorCallback`
+(`src/api/miles.zig:546 MilesSetEventErrorCallback`),
+`MilesEventSetAuditionFunctions` (`src/api/miles.zig:549 MilesEventSetAuditionFunctions`),
+`MilesUseTelemetry` (`src/api/miles.zig:559 MilesUseTelemetry`), and
+`MilesUseTmLite` (`src/api/miles.zig:562 MilesUseTmLite`) discard their
+argument; `MilesSetBankFunctions` (`src/api/miles.zig:556 MilesSetBankFunctions`)
+stores into `stored_bank_functions` (`src/api/miles.zig:552 stored_bank_functions`)
+and `MilesGetBankFunctions` (`src/api/miles.zig:553 MilesGetBankFunctions`)
+returns it, but no invocation site calls it. Like the invoked callbacks, these are ABI contract, not
 attack vectors: the module calls back into the game that loaded it, and a
 plugin that has run already holds the game's authority. They are listed for
 the boundary count, not as threats. The Miles event registries are the same
@@ -278,7 +298,13 @@ convertibility at `src/api/rib.zig:187 GetTempPathW`.
 - `OPENMILES_LOG_PATH` (`src/utils/logger.zig:299 GetEnvironmentVariableW`):
   chooses the debug log file. Unset, empty, or 1024 bytes or longer keeps
   `openmiles.log` in the current directory; otherwise any path the process can
-  write is followed, so the log can live outside a shared game directory.
+  write is followed, so the log can live outside a shared game directory. A
+  freshly created log is owner-only (0600, not the umask default; Windows uses
+  the default file permissions), and an existing file keeps its permissions
+  (`src/utils/logger.zig:169 log_file_permissions`). A pre-planted symlink or
+  non-regular file at that path is refused without following it, and the
+  opened handle is re-checked by inode, so a failure leaves the process
+  console-only (`src/utils/logger.zig:174 openLog`).
 - `TMPDIR` (`src/api/rib.zig:220 TMPDIR`): the non-Windows directory the
   in-memory ASI image is written to. Any process that can set the game's
   environment chooses where a PE image is written and loaded from. An empty,
@@ -515,7 +541,7 @@ Gaps:
 | Whole-file read cap, 256 MiB | `src/utils/limits.zig:12 max_file_load_bytes` | Oversized allocation on every whole-file read path: VFS branch at `src/root.zig:478 max_file_load_bytes`, direct branch at `src/root.zig:568 max_file_load_bytes`, `AIL_file_read` before its `malloc` at `src/root.zig:629 max_file_load_bytes` |
 | Whole-file read cap on the sample loader | `src/engine/digital.zig:1920 root.max_file_load_bytes` | Oversized audio file through `AIL_open_stream` / `AIL_quick_load` on the direct-filesystem branch; the VFS branch is covered by the shared cap above |
 | Caller-length cap before slicing, 256 MiB | `src/engine/digital.zig:1946 root.max_file_load_bytes`, `src/engine/digital.zig:1956 root.max_file_load_bytes`, `src/engine/digital.zig:1992 root.max_file_load_bytes`, `src/engine/midi.zig:1776 root.max_file_load_bytes` | Lying `Sample.load`/`setAddress`/`loadStreamBuffer`/`Sequence.load` length past cap driving slice/decoder/audio-thread reads past caller buffer |
-| Write-export length + `isSafeWritePath` refusal | `src/api/digital.zig:1004 max_file_load_bytes`, `src/api/file.zig:38 max_file_load_bytes`, `src/root.zig:788 isSafeWritePath` | Oversized write length reading past caller buffer; `..`, forbidden codepoints, DOS-device/NTFS-stream/trailing-dot-or-space basenames refused. Absolute path passing the gate still truncates |
+| Write-export length + `isSafeWritePath` refusal | `src/api/digital.zig:1004 max_file_load_bytes`, `src/api/file.zig:38 max_file_load_bytes`, `src/root.zig:788 isSafeWritePath` | Oversized write length reading past caller buffer; `..`, forbidden codepoints, DOS-device/NTFS-stream/trailing-dot-or-space basenames, a leading `~`, and a UNC path refused. Absolute path passing the gate still truncates |
 | Quick-load-mem length cap, 256 MiB | `src/api/quick.zig:88 max_file_load_bytes` | `AIL_quick_load_mem`/`AIL_quick_load_named_mem` copying up to 4 GiB from bare pointer |
 | Declared container size cap, 256 MiB | `src/engine/audio_detect.zig:23 max_declared_image_size` | Lying RIFF/FORM headers |
 | Pointer image cap, 256 MiB | `src/engine/dls_container.zig:80 max_ptr_image_size` | Lying DLS container sizes over bare pointers |
@@ -559,8 +585,14 @@ Gaps:
 
 Single points of failure:
 
-- `fileCallbackReadAll` (`src/root.zig:488 fileCallbackReadAll`) is the only
-  place a VFS-reported file length becomes an allocation. It re-checks
+- `fileCallbackReadAll` (`src/root.zig:488 fileCallbackReadAll`) turns a
+  VFS-reported file length into an allocation (`fileCallbackReadAllMalloc`
+  at `src/root.zig:503 fileCallbackReadAllMalloc` for the `AIL_file_read`
+  null-`dest` form); the direct-filesystem branch of `readWholeFile`
+  (`src/root.zig:551 readWholeFile`) carries its own check, and
+  `fileCallbackReadAllInto` (`src/root.zig:519 fileCallbackReadAllInto`)
+  is the `dest` form with no destination length. `fileCallbackReadAll`
+  re-checks
   `max_file_load_bytes` itself (`src/root.zig:478 max_file_load_bytes`)
   instead of inheriting a cap from `readWholeFile`
   (`src/root.zig:551 readWholeFile`), which returns the VFS result at
@@ -571,7 +603,17 @@ Single points of failure:
   inherits no cap.
 - `Provider.load` (`src/rib/provider.zig:147 load`) is the single choke point
   for every code-execution path, whether the module came from disk or the temp
-  file.
+  file; it validates nothing itself, so each caller-side gate (scan,
+  direct-load path gate, temp-image write) is what stands in front of it.
+- The ELF fixup (`src/utils/dynlib.zig:115 applyElfFixups`) is the only
+  in-tree parser that runs on a just-loaded plugin image before the OS
+  loader returns; its bounds (`src/utils/dynlib.zig:77 programHeaderTableFits`,
+  `src/utils/dynlib.zig:171 dyn_entries`) carry threat 4 alone.
+- SBOM generation (`scripts/gen_sbom.py:744 main`) derives the inventory
+  from `deps/README.md` provenance, `deps/SHA256SUMS` digests, the pip pins,
+  the Makefile pins, and the workflow actions; a vendored file that stops
+  recording provenance fails generation, and `--check` fails lint on a stale
+  inventory.
 - The C ABI shape: several exports take `(pointer, length)` with no way to
   validate the length, so those calls are only as safe as the game.
 
@@ -605,8 +647,9 @@ bound individual registries, not the process.
   truncates a caller-named file (`src/api/digital.zig:1035 createFileTruncating`).
   A game that builds the name from a level or save name turns a
   data-file-controlled string into a path: `isSafeWritePath` refuses `..`,
-  forbidden codepoints, and DOS-device/NTFS-stream/trailing-dot-or-space
-  basenames (`src/api/digital.zig:1005 isSafeWritePath`, `src/root.zig:788 isSafeWritePath`),
+  forbidden codepoints, DOS-device/NTFS-stream/trailing-dot-or-space
+  basenames, a leading `~`, and a UNC path
+  (`src/api/digital.zig:1005 isSafeWritePath`, `src/root.zig:788 isSafeWritePath`),
   but an absolute or plain caller-chosen name without `..` still truncates. The
   caller is in-process, so this is a confused-deputy case, not a remote one:
   the module becomes the write primitive for a string it did not validate.
@@ -777,5 +820,14 @@ Fixed classes likely to recur where the same shape survives:
   itself (section 4a); the gate later widened to whole-path
   codepoint/colon/UNC/component checks
   (`src/root.zig:840 hasForbiddenCodepoint`, `src/root.zig:846 rest`, `src/root.zig:791 path`, `src/root.zig:861 component`).
+- Discarded-argument setters. `MilesRegisterRand`
+  (`src/api/miles.zig:543 MilesRegisterRand`) and siblings accept a pointer
+  and drop it, repeating the stored-but-never-invoked callback shape above;
+  a new setter added the same way inherits the silent no-op.
+- Write-path gates arriving after the create. `createFileTruncating`
+  (`src/utils/fs_compat.zig:307 createFileTruncating`) now refuses a symlink
+  final component, but `isSafeWritePath` (`src/root.zig:788 isSafeWritePath`)
+  is still the only name gate in front of the truncating create; a new
+  write export that skips it reopens the traversal/UNC/`~` refusals.
 - Silent failure modes. Swallowed startup/temp/load errors recur; controls
   now report on stderr `src/api/rib.zig:255 reportTempDir` or AIL_last_error.
