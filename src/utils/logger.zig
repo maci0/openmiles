@@ -75,6 +75,7 @@ const build_default_debug: bool = builtin.mode == .debug and build_options.log_b
 var log_path_buf: [max_log_path_bytes]u8 = undefined;
 var log_path_len: usize = default_log_name.len;
 var write_error_reported = false;
+var emit_dropped_reported = false;
 var wide_error_reported = false;
 var mutex: std.Io.Mutex = .init;
 
@@ -395,6 +396,7 @@ pub fn deinit() void {
     @atomicStore(bool, &config_logged, false, .release);
     @atomicStore(bool, &config_echoed, false, .release);
     @atomicStore(bool, &write_error_reported, false, .release);
+    @atomicStore(bool, &emit_dropped_reported, false, .release);
     config_line_reported = false;
     @atomicStore(bool, &wide_error_reported, false, .release);
     // The flag describes the environment of the run just ended. Carried into
@@ -748,7 +750,18 @@ fn flushStageLocked() void {
 }
 
 fn emit(out: []const u8) void {
-    mutex.lockUncancelable(io);
+    // Render path and audio callbacks log through here (161 call sites).
+    // Blocking on the mutex behind a flushStageLocked disk write waits the
+    // audio thread for a journal record, so a contended emit drops: the
+    // record is diagnostics, the deadline is not. Counted once on stderr
+    // (outside the lock, impossible to recurse through emit) so a dropping
+    // run is visible instead of silently thinner.
+    if (!mutex.tryLock()) {
+        if (!@atomicRmw(bool, &emit_dropped_reported, .Xchg, true, .acq_rel)) {
+            std.debug.print("openmiles: log record dropped (logger busy); further contended records drop silently\n", .{});
+        }
+        return;
+    }
     defer mutex.unlock(io);
 
     if (builtin.os.tag == .windows) {
@@ -1195,6 +1208,14 @@ test "openLogFile exclusive refuses a link where the log name was absent" {
     const back = try tmp.dir.readFileAlloc(t_io, "victim.txt", testing.allocator, .unlimited);
     defer testing.allocator.free(back);
     try testing.expectEqualSlices(u8, "precious", back);
+}
+
+test "a contended emit drops instead of blocking the audio thread" {
+    mutex.lockUncancelable(io);
+    defer mutex.unlock(io);
+    const dropped_before = @atomicLoad(bool, &emit_dropped_reported, .acquire);
+    emit("openmiles: must not block\n");
+    try testing.expect(@atomicLoad(bool, &emit_dropped_reported, .acquire) or dropped_before);
 }
 
 test "staged log bytes reach the file on flush and in order" {

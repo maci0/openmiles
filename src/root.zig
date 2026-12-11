@@ -64,6 +64,7 @@ pub const unitToMidi127 = @import("utils/saturate.zig").unitToMidi127;
 /// utils leaf, re-exported so `openmiles.speaker` keeps its name for api/ and
 /// the tests.
 pub const max_file_load_bytes: u64 = @import("utils/limits.zig").max_file_load_bytes;
+pub const sameLengthAfterRead = @import("utils/limits.zig").sameLengthAfterRead;
 pub const speaker = @import("utils/speaker.zig");
 pub const atomic64 = @import("utils/atomic64.zig");
 
@@ -611,6 +612,10 @@ pub fn readWholeFile(path: []const u8) ![]u8 {
         log("readWholeFile: '{s}' ended after {d} of {d} bytes; refusing the truncated image\n", .{ path, n, buf.len });
         return error.ReadFailed;
     }
+    if (!sameLengthAfterRead(f, io, sz)) {
+        log("readWholeFile: '{s}' changed size during its read; refusing the image\n", .{path});
+        return error.ReadFailed;
+    }
     return buf;
 }
 
@@ -677,6 +682,11 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
         if (n < size) {
             @memset(buf[n..size], 0);
         }
+        if (!sameLengthAfterRead(file, io, file_len)) {
+            setFileErrorFmt("Read failed: '{s}' changed size during its read", .{path});
+            @memset(buf[0..size], 0);
+            return null;
+        }
         return d;
     } else {
         const buf: [*]u8 = @ptrCast(std.c.malloc(size) orelse {
@@ -690,6 +700,11 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
         };
         if (n < size) {
             @memset(buf[n..size], 0);
+        }
+        if (!sameLengthAfterRead(file, io, file_len)) {
+            setFileErrorFmt("Read failed: '{s}' changed size during its read", .{path});
+            std.c.free(buf);
+            return null;
         }
         return buf;
     }

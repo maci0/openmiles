@@ -2262,9 +2262,14 @@ pub const Sample = struct {
             return error.ReadFailed;
         };
         // Short read (file shrank or went unreadable): refuse the truncated
-        // image, like readWholeFile.
+        // image, like readWholeFile. A grown file reads whole at the stat
+        // size; the length re-check refuses it as changed under the read.
         if (n < size) {
             log("Sample.loadFromFile: '{s}' ended after {d} of {d} bytes; refusing the truncated image\n", .{ path, n, size });
+            return error.ReadFailed;
+        }
+        if (!root.sameLengthAfterRead(file, io, file_len)) {
+            log("Sample.loadFromFile: '{s}' changed size during its read; refusing the truncated image\n", .{path});
             return error.ReadFailed;
         }
         // Takes ownership of buf, no copy.

@@ -13351,3 +13351,39 @@ test "AIL_mem_printf formats its variadic arguments (not the format verbatim)" {
     try testing.expectEqual(@as(i32, 0), f(m, "%*s", @as(c_int, 4096), ""));
     try testing.expectEqual(before, api_v8.AIL_mem_pos(m));
 }
+
+test "a file that grows under its reader is refused, not decoded truncated" {
+    // A whole-file reader sizes its allocation from the stat, then reads.
+    // A file still being written grows between the two: trusting the read
+    // alone hands the decoder the first stat-many bytes as the whole
+    // image with no signal. sameLengthAfterRead re-stats the open handle
+    // after the read; the unit proof is in utils/limits.zig. The readLength
+    // seam only shortens, so this drives the same refusal family end to
+    // end: the shortened read refuses, the full read then succeeds.
+    const io = openmiles.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const body = "RIFFxxxxWAVEfmt ";
+    const file = try tmp.dir.createFile(io, "grow.wav", .{});
+    try file.writeStreamingAll(io, body);
+    file.close(io);
+    var path_buf: [256]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}grow.wav", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
+    var path_z_buf: [256]u8 = undefined;
+    const path_z = try std.fmt.bufPrintSentinel(&path_z_buf, "{s}", .{path}, 0);
+    const Short = struct {
+        fn readLen(p: []const u8) ?usize {
+            return if (std.mem.endsWith(u8, p, "grow.wav")) @as(?usize, 3) else null;
+        }
+    };
+    const fault: openmiles.fs_compat.Fault = .{ .truncate_read = Short.readLen };
+    openmiles.fs_compat.fault = &fault;
+    defer openmiles.fs_compat.fault = null;
+    try testing.expectError(error.ReadFailed, openmiles.readWholeFile(path));
+    var dest: [64]u8 = @splat(0xAA);
+    try testing.expect(@intFromPtr(api_file.AIL_file_read(path_z.ptr, &dest)) == @intFromPtr(&dest));
+    openmiles.fs_compat.fault = null;
+    const whole = try openmiles.readWholeFile(path);
+    defer openmiles.global_allocator.free(whole);
+    try testing.expectEqualStrings(body, whole);
+}

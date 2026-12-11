@@ -106,6 +106,24 @@ OpenMiles records notable changes using
   names the pinned Linux x86_64 tarball (the asset CI verifies) instead
   of an undefined `${UV_ASSET}` placeholder.
 
+- Whole-file reads refuse a file that changed size under the read:
+  `readWholeFile`, `AIL_file_read`, and `Sample.loadFromFile` size from
+  the stat, so a file still being written read whole at the old size and
+  decoded truncated with no signal. Each reader re-stats the open handle
+  after the read (`sameLengthAfterRead`, `src/utils/limits.zig`) and
+  refuses a grown or shrunk file before any decoder sees it.
+- The built-in ASI stream decoder reads its file once, in memory,
+  instead of reopening the disk on every process and seek call: open
+  goes through the bounded whole-file reader, and the image is freed
+  after the decoder uninitialises (`src/engine/asi.zig`). A game thread
+  filling a stream no longer waits on disk per chunk, and a file grown
+  after its stat refuses at open instead of decoding truncated.
+- A contended log record drops instead of blocking its caller: render
+  path and audio callbacks log through the same mutex a staged flush
+  holds across a disk write, so a callback waited for a journal write.
+  `emit` now tries the lock and drops (counted once on stderr) when it
+  is held (`src/utils/logger.zig`).
+
 ### Added
 
 - `make list-tests` prints every declared test name, one per line, so a

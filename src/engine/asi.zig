@@ -24,6 +24,16 @@ const output_bits: u16 = 16;
 /// external `Mssogg.asi`/`Ogg.asi` plugin when a game ships one.
 const ASI_Stream_Impl = struct {
     decoder: ma.ma_decoder,
+    /// Whole-file image the decoder reads from memory. Kept for the
+    /// decoder's life: decoding from the file (`ma_decoder_init_file`)
+    /// re-read the disk on every process/seek call, which a game thread
+    /// driving stream fill waits on per chunk, and sized its internal
+    /// allocation from whatever the header claimed with no cap. Loading
+    /// through the same bounded whole-file read as every other loader
+    /// caps both the allocation and every later read at the stat size;
+    /// a file grown after the stat is refused there, not decoded
+    /// truncated. Freed in close, after the decoder uninitialises.
+    image: []u8 = &.{},
     /// Bytes in one decoded frame, from the decoder's channel count.
     fn bytesPerFrame(self: *const ASI_Stream_Impl) usize {
         return (output_bits / 8) * @as(usize, @max(self.decoder.outputChannels, 1));
@@ -31,34 +41,24 @@ const ASI_Stream_Impl = struct {
     pub fn open(filename: []const u8) !*ASI_Stream_Impl {
         const self = try root.global_allocator.create(ASI_Stream_Impl);
         errdefer root.global_allocator.destroy(self);
-        // Bound the file before miniaudio opens it: every other file loader
-        // refuses past max_file_load_bytes, but ma_decoder_init_file sized
-        // its internal allocation from whatever the header/stat claimed, with
-        // no cap. Stat first (through fs_compat, so case-resolved names and
-        // fault hooks apply), then hand the decoder the same name.
-        const probe = fs_compat.openFile(root.io, filename, .{}) catch |err| {
-            log("ASI_Stream_Impl.open: cannot open '{s}' ({any})\n", .{ filename, err });
+        self.* = .{ .decoder = undefined };
+        // One bounded whole-file read, the same cap every loader uses.
+        // readWholeFile refuses an empty or past-cap stat, a short read,
+        // and a file that grew after its stat, so the decoder's extent is
+        // the allocation, never the header's claim.
+        self.image = root.readWholeFile(filename) catch |err| {
+            log("ASI_Stream_Impl.open: cannot read '{s}' ({any})\n", .{ filename, err });
             return error.DecoderInitFailed;
         };
-        defer probe.close(root.io);
-        const file_len = probe.length(root.io) catch |err| {
-            log("ASI_Stream_Impl.open: cannot stat '{s}' ({any})\n", .{ filename, err });
-            return error.DecoderInitFailed;
-        };
-        if (file_len == 0 or file_len > limits.max_file_load_bytes) {
-            log("ASI_Stream_Impl.open: '{s}' is {d} bytes, past the {d}-byte image cap; refusing it\n", .{ filename, file_len, limits.max_file_load_bytes });
-            return error.DecoderInitFailed;
-        }
+        errdefer root.global_allocator.free(self.image);
         // Channels and rate 0: the decoder's own, so callers sizing buffers
         // from the source format get the source's frames (not 44100 Hz stereo).
         var config = ma.ma_decoder_config_init(ma.ma_format_s16, 0, 0);
-        const resolved = try fs_compat.dupeResolvedPathZ(root.global_allocator, filename);
-        defer root.global_allocator.free(resolved);
-        const result = ma.ma_decoder_init_file(resolved.ptr, &config, &self.decoder);
+        const result = ma.ma_decoder_init_memory(self.image.ptr, self.image.len, &config, &self.decoder);
         if (result != ma.MA_SUCCESS) {
             // Log the file and status: error.DecoderInitFailed does not tell a
             // missing file from a corrupt one or a device/format rejection.
-            log("ASI_Stream_Impl.open: ma_decoder_init_file('{s}') failed with {d} ({s})\n", .{ filename, result, maResultDescription(result) });
+            log("ASI_Stream_Impl.open: ma_decoder_init_memory('{s}') failed with {d} ({s})\n", .{ filename, result, maResultDescription(result) });
             return error.DecoderInitFailed;
         }
         root.trackLiveHandle(.asi_stream, @intFromPtr(self));
@@ -72,6 +72,7 @@ const ASI_Stream_Impl = struct {
             return;
         }
         _ = ma.ma_decoder_uninit(&self.decoder);
+        root.global_allocator.free(self.image);
         root.global_allocator.destroy(self);
     }
 };
