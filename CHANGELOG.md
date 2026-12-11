@@ -41,6 +41,17 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.8] - 2026-12-11
+
+### Fixed
+
+- Vendored PCM conversion and gain smoothing now match their scalar
+  references bit-for-bit on every format pair and channel layout:
+  f32 to s16 clips out-of-range lanes before the saturating pack,
+  u8 to s32 no longer shifts a negative value, and the gainer
+  interpolates the remaining smoothing window (whole frames, twice-stepped
+  stereo/5.1 unrolls) instead of running past it. No AVX2 form ships.
+
 ## [0.11.7] - 2026-12-11
 
 ### Changed
@@ -2711,7 +2722,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.7...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.8...HEAD
+[0.11.8]: https://github.com/maci0/openmiles/compare/v0.11.7...v0.11.8
 [0.11.7]: https://github.com/maci0/openmiles/compare/v0.11.6...v0.11.7
 [0.11.6]: https://github.com/maci0/openmiles/compare/v0.11.5...v0.11.6
 [0.11.5]: https://github.com/maci0/openmiles/compare/v0.11.4...v0.11.5

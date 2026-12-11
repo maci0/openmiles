@@ -4472,9 +4472,9 @@ test "vendored PCM conversion matches the scalar reference bit-for-bit" {
     const allocator = testing.allocator;
 
     // f32 -> s16, no dither: scalar clips to [-1, 1], scales by 32767,
-    // truncates. The SSE2 path has no clip but packs saturate, so finite
-    // out-of-range lanes still match; the 8-wide batch and the short
-    // tail (3 lanes) both run.
+    // truncates. The SSE2 path clips the same way (a bare saturating pack
+    // would diverge below -1; the matrix test below covers those lanes);
+    // the 8-wide batch and the short tail (3 lanes) both run.
     {
         const n: usize = 13;
         const src = try allocator.alignedAlloc(f32, .@"16", n);
@@ -4550,6 +4550,492 @@ test "vendored PCM conversion matches the scalar reference bit-for-bit" {
         ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s16, src.ptr, ma.ma_format_u8, n, 1, ma.ma_dither_mode_none);
         for (edges, 0..) |u, i| {
             try testing.expectEqual(@as(i16, @intCast((@as(i32, u) - 128) << 8)), dst[i]);
+        }
+    }
+}
+
+test "vendored PCM conversion matrix matches the scalar reference bit-for-bit" {
+    // Every ordered format pair routed through ma_pcm_convert, against
+    // the scalar (__reference) formulas, plus the identity copies.
+    // Edge lanes cover both 8-wide SSE2 batches and the short tail;
+    // exhaustive u8/s16 sources and random f32 lanes cover the rest.
+    // Destinations are pre-filled and carry slack guards, so an
+    // unwritten or overrun lane fails. NaN f32 inputs are excluded for
+    // the reason given in the test above; finite out-of-range f32 lanes
+    // are included, where the SSE2 pack saturation used to diverge
+    // from the scalar clip below -1.
+    const ma = openmiles.ma;
+    const allocator = testing.allocator;
+    const none = ma.ma_dither_mode_none;
+    const expectFill = struct {
+        fn expect(ptr: [*]u8, from: usize, byte: u8) !void {
+            for (ptr[from..][0..16]) |b| try testing.expectEqual(byte, b);
+        }
+    };
+
+    // Exhaustive u8 sources.
+    {
+        const n: usize = 256;
+        var src: [n]u8 = undefined;
+        const src_slice = src[0..];
+        for (src_slice, 0..) |*s, i| s.* = @intCast(i);
+        {
+            const dst = try allocator.alignedAlloc(i16, .@"16", n + 8);
+            defer allocator.free(dst);
+            @memset(dst, @as(i16, 0x5A5A));
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s16, &src, ma.ma_format_u8, n, 1, none);
+            for (src, 0..) |u, i| try testing.expectEqual(@as(i16, @intCast((@as(i32, u) - 128) << 8)), dst[i]);
+            try expectFill.expect(@ptrCast(dst.ptr), n * 2, 0x5A);
+        }
+        {
+            const dst = try allocator.alloc(u8, n * 3 + 8);
+            defer allocator.free(dst);
+            @memset(dst, 0xA5);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s24, &src, ma.ma_format_u8, n, 1, none);
+            for (src, 0..) |u, i| {
+                try testing.expectEqual(@as(u8, 0), dst[i * 3]);
+                try testing.expectEqual(@as(u8, 0), dst[i * 3 + 1]);
+                try testing.expectEqual(@as(u8, @bitCast(@as(i8, @intCast(@as(i32, u) - 128)))), dst[i * 3 + 2]);
+            }
+        }
+        {
+            const dst = try allocator.alloc(i32, n);
+            defer allocator.free(dst);
+            @memset(dst, 0x5A5A5A5A);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s32, &src, ma.ma_format_u8, n, 1, none);
+            for (src, 0..) |u, i| try testing.expectEqual((@as(i32, u) - 128) << 24, dst[i]);
+        }
+        {
+            const dst = try allocator.alloc(f32, n);
+            defer allocator.free(dst);
+            @memset(@as([*]u8, @ptrCast(dst.ptr))[0 .. n * 4], 0xA5);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_f32, &src, ma.ma_format_u8, n, 1, none);
+            for (src, 0..) |u, i| {
+                const scaled: f32 = @as(f32, @floatFromInt(u)) * 0.00784313725490196078;
+                try testing.expectEqual(@as(u32, @bitCast(scaled - 1)), @as(u32, @bitCast(dst[i])));
+            }
+        }
+        {
+            const dst = try allocator.alloc(u8, n);
+            defer allocator.free(dst);
+            @memset(dst, 0xA5);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_u8, &src, ma.ma_format_u8, n, 1, none);
+            try testing.expectEqualSlices(u8, &src, dst);
+        }
+    }
+
+    // Exhaustive s16 sources: every lane of every wider/narrower target.
+    {
+        const n: usize = 65536;
+        const src = try allocator.alignedAlloc(i16, .@"16", n);
+        defer allocator.free(src);
+        for (src, 0..) |*s, i| s.* = @bitCast(@as(u16, @intCast(i)));
+        {
+            const dst = try allocator.alloc(u8, n);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_u8, src.ptr, ma.ma_format_s16, n, 1, none);
+            for (src, 0..) |s, i| try testing.expectEqual(@as(u8, @intCast((@as(i32, s) >> 8) + 128)), dst[i]);
+        }
+        {
+            const dst = try allocator.alloc(u8, n * 3);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s24, src.ptr, ma.ma_format_s16, n, 1, none);
+            for (src, 0..) |s, i| {
+                const ub: u16 = @bitCast(s);
+                try testing.expectEqual(@as(u8, 0), dst[i * 3]);
+                try testing.expectEqual(@as(u8, @truncate(ub)), dst[i * 3 + 1]);
+                try testing.expectEqual(@as(u8, @truncate(ub >> 8)), dst[i * 3 + 2]);
+            }
+        }
+        {
+            const dst = try allocator.alloc(i32, n);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s32, src.ptr, ma.ma_format_s16, n, 1, none);
+            for (src, 0..) |s, i| try testing.expectEqual(@as(i32, s) << 16, dst[i]);
+        }
+        {
+            const dst = try allocator.alloc(f32, n);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_f32, src.ptr, ma.ma_format_s16, n, 1, none);
+            for (src, 0..) |s, i| {
+                const want: f32 = @as(f32, @floatFromInt(s)) * 0.000030517578125;
+                try testing.expectEqual(@as(u32, @bitCast(want)), @as(u32, @bitCast(dst[i])));
+            }
+        }
+        {
+            const dst = try allocator.alloc(i16, n);
+            defer allocator.free(dst);
+            @memset(dst, 0x5A5A);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s16, src.ptr, ma.ma_format_s16, n, 1, none);
+            try testing.expectEqualSlices(i16, src, dst);
+        }
+    }
+
+    // s32 edge lanes (bit patterns) to every format.
+    {
+        const n: usize = 16;
+        const edge_bits = [_]u32{ 0, 1, 0xFFFFFFFF, 0x00010000, 0xFFFF0000, 0x40000000, 0xC0000000, 0x7FFFFFFF, 0x80000000, 0x12345678, 0xEDCBA988, 0xFF000000, 0x00FFFFFF, 0x7FFF0000, 0x80010000, 42 };
+        const src = try allocator.alignedAlloc(i32, .@"16", n);
+        defer allocator.free(src);
+        for (src, edge_bits) |*s, b| s.* = @bitCast(b);
+        {
+            const dst = try allocator.alloc(u8, n);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_u8, src.ptr, ma.ma_format_s32, n, 1, none);
+            for (src, 0..) |s, i| try testing.expectEqual(@as(u8, @intCast((s >> 24) + 128)), dst[i]);
+        }
+        {
+            const dst = try allocator.alloc(i16, n);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s16, src.ptr, ma.ma_format_s32, n, 1, none);
+            for (src, 0..) |s, i| try testing.expectEqual(@as(i16, @intCast(s >> 16)), dst[i]);
+        }
+        {
+            const dst = try allocator.alloc(u8, n * 3);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s24, src.ptr, ma.ma_format_s32, n, 1, none);
+            for (src, 0..) |s, i| {
+                const ub: u32 = @bitCast(s);
+                try testing.expectEqual(@as(u8, @truncate(ub >> 8)), dst[i * 3]);
+                try testing.expectEqual(@as(u8, @truncate(ub >> 16)), dst[i * 3 + 1]);
+                try testing.expectEqual(@as(u8, @truncate(ub >> 24)), dst[i * 3 + 2]);
+            }
+        }
+        {
+            const dst = try allocator.alloc(f32, n);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_f32, src.ptr, ma.ma_format_s32, n, 1, none);
+            for (src, 0..) |s, i| {
+                const want: f32 = @floatCast(@as(f64, @floatFromInt(s)) / 2147483648.0);
+                try testing.expectEqual(@as(u32, @bitCast(want)), @as(u32, @bitCast(dst[i])));
+            }
+        }
+        {
+            const dst = try allocator.alloc(i32, n);
+            defer allocator.free(dst);
+            @memset(dst, 0x5A5A5A5A);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s32, src.ptr, ma.ma_format_s32, n, 1, none);
+            try testing.expectEqualSlices(i32, src, dst);
+        }
+    }
+
+    // s24 edge lanes (packed sign-extended values) to every format.
+    {
+        const n: usize = 16;
+        const vals = [_]i32{ 0, 1, -1, 255, -255, 256, -256, 32767, -32768, 8388607, -8388608, 1193046, -1193046, 65535, -65536, -1000000 };
+        var src: [n * 3]u8 = undefined;
+        for (vals, 0..) |v, i| {
+            const ub: u32 = @bitCast(v << 8);
+            src[i * 3] = @as(u8, @truncate(ub >> 8));
+            src[i * 3 + 1] = @as(u8, @truncate(ub >> 16));
+            src[i * 3 + 2] = @as(u8, @truncate(ub >> 24));
+        }
+        {
+            const dst = try allocator.alloc(u8, n);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_u8, &src, ma.ma_format_s24, n, 1, none);
+            for (vals, 0..) |v, i| try testing.expectEqual(@as(u8, @intCast(@as(i32, @as(i8, @intCast(v >> 16))) + 128)), dst[i]);
+        }
+        {
+            const dst = try allocator.alloc(i16, n);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s16, &src, ma.ma_format_s24, n, 1, none);
+            for (vals, 0..) |v, i| try testing.expectEqual(@as(i16, @intCast(v >> 8)), dst[i]);
+        }
+        {
+            const dst = try allocator.alloc(i32, n);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s32, &src, ma.ma_format_s24, n, 1, none);
+            for (vals, 0..) |v, i| try testing.expectEqual(v << 8, dst[i]);
+        }
+        {
+            const dst = try allocator.alloc(f32, n);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_f32, &src, ma.ma_format_s24, n, 1, none);
+            for (vals, 0..) |v, i| {
+                const want: f32 = @as(f32, @floatFromInt(v)) * 0.00000011920928955078125;
+                try testing.expectEqual(@as(u32, @bitCast(want)), @as(u32, @bitCast(dst[i])));
+            }
+        }
+        {
+            const dst = try allocator.alloc(u8, n * 3);
+            defer allocator.free(dst);
+            @memset(dst, 0xA5);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s24, &src, ma.ma_format_s24, n, 1, none);
+            try testing.expectEqualSlices(u8, &src, dst);
+        }
+    }
+
+    // f32 edge lanes (including out-of-range) to every format, plus
+    // random lanes spanning the clip boundary.
+    {
+        const n: usize = 16;
+        const edges = [_]f32{ -1e30, -100, -2, -1.5, -1, -0.5, -0.0, 0, 0.5, 1, 1.5, 2, 100, 1e30, 0.99999, -0.99999 };
+        const src = try allocator.alignedAlloc(f32, .@"16", n + 8);
+        defer allocator.free(src);
+        @memcpy(src[0..n], &edges);
+        const clipx = struct {
+            fn f(x: f32) f32 {
+                return if (x < -1) -1 else if (x > 1) 1 else x;
+            }
+        };
+        {
+            const dst = try allocator.alignedAlloc(i16, .@"16", n + 8);
+            defer allocator.free(dst);
+            @memset(dst, @as(i16, 0x5A5A));
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s16, src.ptr, ma.ma_format_f32, n, 1, none);
+            for (edges, 0..) |x, i| try testing.expectEqual(@as(i16, @intFromFloat(clipx.f(x) * 32767.0)), dst[i]);
+            try expectFill.expect(@ptrCast(dst.ptr), n * 2, 0x5A);
+        }
+        {
+            const dst = try allocator.alloc(u8, n);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_u8, src.ptr, ma.ma_format_f32, n, 1, none);
+            for (edges, 0..) |x, i| {
+                const v: f32 = (clipx.f(x) + 1) * 127.5;
+                try testing.expectEqual(@as(u8, @intFromFloat(v)), dst[i]);
+            }
+        }
+        {
+            const dst = try allocator.alloc(u8, n * 3);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s24, src.ptr, ma.ma_format_f32, n, 1, none);
+            for (edges, 0..) |x, i| {
+                const r: u32 = @bitCast(@as(i32, @intFromFloat(clipx.f(x) * 8388607.0)));
+                try testing.expectEqual(@as(u8, @truncate(r)), dst[i * 3]);
+                try testing.expectEqual(@as(u8, @truncate(r >> 8)), dst[i * 3 + 1]);
+                try testing.expectEqual(@as(u8, @truncate(r >> 16)), dst[i * 3 + 2]);
+            }
+        }
+        {
+            const dst = try allocator.alloc(i32, n);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s32, src.ptr, ma.ma_format_f32, n, 1, none);
+            for (edges, 0..) |x, i| {
+                const want: i32 = @intFromFloat(@as(f64, clipx.f(x)) * 2147483647.0);
+                try testing.expectEqual(want, dst[i]);
+            }
+        }
+        {
+            const dst = try allocator.alloc(f32, n);
+            defer allocator.free(dst);
+            @memset(@as([*]u8, @ptrCast(dst.ptr))[0 .. n * 4], 0xA5);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_f32, src.ptr, ma.ma_format_f32, n, 1, none);
+            for (edges, 0..) |x, i| try testing.expectEqual(@as(u32, @bitCast(x)), @as(u32, @bitCast(dst[i])));
+        }
+        const rn: usize = 4096;
+        const rsrc = try allocator.alloc(f32, rn);
+        defer allocator.free(rsrc);
+        var prng = std.Random.DefaultPrng.init(0xC0FFEE);
+        const rnd = prng.random();
+        for (rsrc) |*s| s.* = rnd.float(f32) * 6 - 3;
+        {
+            const dst = try allocator.alloc(i16, rn);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s16, rsrc.ptr, ma.ma_format_f32, rn, 1, none);
+            for (rsrc, 0..) |x, i| try testing.expectEqual(@as(i16, @intFromFloat(clipx.f(x) * 32767.0)), dst[i]);
+        }
+        {
+            const dst = try allocator.alloc(i32, rn);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s32, rsrc.ptr, ma.ma_format_f32, rn, 1, none);
+            for (rsrc, 0..) |x, i| try testing.expectEqual(@as(i32, @intFromFloat(@as(f64, clipx.f(x)) * 2147483647.0)), dst[i]);
+        }
+        {
+            const dst = try allocator.alloc(u8, rn);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_u8, rsrc.ptr, ma.ma_format_f32, rn, 1, none);
+            for (rsrc, 0..) |x, i| try testing.expectEqual(@as(u8, @intFromFloat((clipx.f(x) + 1) * 127.5)), dst[i]);
+        }
+    }
+
+    // Short tails and zero frames: fewer than one SSE2 batch, and no
+    // frames at all, must leave every pre-filled byte past the output
+    // untouched (no spare-lane stores).
+    {
+        const edges = [_]f32{ -2, -0.5, 0, 0.5, 2, -1, 1 };
+        const src = try allocator.alignedAlloc(f32, .@"16", edges.len + 8);
+        defer allocator.free(src);
+        @memcpy(src[0..edges.len], &edges);
+        const dst = try allocator.alignedAlloc(i16, .@"16", edges.len + 8);
+        defer allocator.free(dst);
+        @memset(dst, @as(i16, 0x5A5A));
+        ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s16, src.ptr, ma.ma_format_f32, edges.len, 1, none);
+        for (edges, 0..) |x, i| {
+            const clipped: f32 = if (x < -1) -1 else if (x > 1) 1 else x;
+            try testing.expectEqual(@as(i16, @intFromFloat(clipped * 32767.0)), dst[i]);
+        }
+        try expectFill.expect(@ptrCast(dst.ptr), edges.len * 2, 0x5A);
+        @memset(dst, @as(i16, 0x5A5A));
+        ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s16, src.ptr, ma.ma_format_f32, 0, 1, none);
+        try testing.expectEqual(@as(i16, 0x5A5A), dst[0]);
+    }
+
+    // Unaligned buffers take the scalar fallback and must still match.
+    {
+        const n: usize = 9;
+        const edges = [_]f32{ -2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2 };
+        const src = try allocator.alignedAlloc(f32, .@"16", n + 8);
+        defer allocator.free(src);
+        @memcpy(src[1 .. n + 1], &edges);
+        const dst = try allocator.alignedAlloc(i16, .@"16", n + 8);
+        defer allocator.free(dst);
+        @memset(dst, @as(i16, 0x5A5A));
+        ma.ma_convert_pcm_frames_format(dst.ptr + 1, ma.ma_format_s16, src.ptr + 1, ma.ma_format_f32, n, 1, none);
+        for (edges, 0..) |x, i| {
+            const clipped: f32 = if (x < -1) -1 else if (x > 1) 1 else x;
+            try testing.expectEqual(@as(i16, @intFromFloat(clipped * 32767.0)), dst[1 + i]);
+        }
+        try testing.expectEqual(@as(i16, 0x5A5A), dst[0]);
+        try testing.expectEqual(@as(i16, 0x5A5A), dst[n + 1]);
+        @memset(dst, @as(i16, 0x5A5A));
+        ma.ma_convert_pcm_frames_format(dst.ptr + 4, ma.ma_format_s16, src.ptr + 1, ma.ma_format_f32, n, 1, none);
+        for (edges, 0..) |x, i| {
+            const clipped: f32 = if (x < -1) -1 else if (x > 1) 1 else x;
+            try testing.expectEqual(@as(i16, @intFromFloat(clipped * 32767.0)), dst[4 + i]);
+        }
+    }
+
+    // Multichannel frames: the sample count is frames*channels, so a
+    // batch straddling the frame boundary must not drop or shift lanes.
+    {
+        const frames: usize = 11;
+        const chans: usize = 2;
+        const n = frames * chans;
+        const src = try allocator.alignedAlloc(f32, .@"16", n);
+        defer allocator.free(src);
+        for (src, 0..) |*s, i| s.* = @as(f32, @floatFromInt(@as(i32, @intCast(i)) - 10)) * 0.2;
+        const dst = try allocator.alignedAlloc(i16, .@"16", n);
+        defer allocator.free(dst);
+        @memset(dst, @as(i16, 0x5A5A));
+        ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s16, src.ptr, ma.ma_format_f32, frames, chans, none);
+        for (src, 0..) |x, i| {
+            const clipped: f32 = if (x < -1) -1 else if (x > 1) 1 else x;
+            try testing.expectEqual(@as(i16, @intFromFloat(clipped * 32767.0)), dst[i]);
+        }
+        const ssrc = try allocator.alloc(i16, 15);
+        defer allocator.free(ssrc);
+        for (ssrc, 0..) |*s, i| s.* = @as(i16, @intCast(@as(i32, @intCast(i)) * 3000 - 20000));
+        const sdst = try allocator.alloc(f32, 15);
+        defer allocator.free(sdst);
+        ma.ma_convert_pcm_frames_format(sdst.ptr, ma.ma_format_f32, ssrc.ptr, ma.ma_format_s16, 5, 3, none);
+        for (ssrc, 0..) |s, i| try testing.expectEqual(@as(u32, @bitCast(@as(f32, @floatFromInt(s)) * 0.000030517578125)), @as(u32, @bitCast(sdst[i])));
+    }
+
+    // Dither changes lanes only within the dither amplitude; modes the
+    // reference ignores must stay bit-identical to the no-dither result.
+    {
+        const n: usize = 64;
+        const src = try allocator.alloc(f32, n);
+        defer allocator.free(src);
+        @memset(src, 0);
+        for ([_]ma.ma_dither_mode{ ma.ma_dither_mode_rectangle, ma.ma_dither_mode_triangle }) |mode| {
+            const dst = try allocator.alignedAlloc(i16, .@"16", n);
+            defer allocator.free(dst);
+            ma.ma_convert_pcm_frames_format(dst.ptr, ma.ma_format_s16, src.ptr, ma.ma_format_f32, n, 1, mode);
+            for (dst) |v| try testing.expect(v >= -1 and v <= 1);
+        }
+        var usrc: [32]u8 = undefined;
+        for (&usrc, 0..) |*s, i| s.* = @intCast(i * 7);
+        const d1 = try allocator.alloc(i16, usrc.len);
+        defer allocator.free(d1);
+        const d2 = try allocator.alloc(i16, usrc.len);
+        defer allocator.free(d2);
+        ma.ma_convert_pcm_frames_format(d1.ptr, ma.ma_format_s16, &usrc, ma.ma_format_u8, usrc.len, 1, none);
+        ma.ma_convert_pcm_frames_format(d2.ptr, ma.ma_format_s16, &usrc, ma.ma_format_u8, usrc.len, 1, ma.ma_dither_mode_triangle);
+        try testing.expectEqualSlices(i16, d1, d2);
+        const ssrc = try allocator.alloc(i16, 64);
+        defer allocator.free(ssrc);
+        @memset(ssrc, 0);
+        const plain = try allocator.alloc(u8, 64);
+        defer allocator.free(plain);
+        const dithered = try allocator.alloc(u8, 64);
+        defer allocator.free(dithered);
+        ma.ma_convert_pcm_frames_format(plain.ptr, ma.ma_format_u8, ssrc.ptr, ma.ma_format_s16, 64, 1, none);
+        ma.ma_convert_pcm_frames_format(dithered.ptr, ma.ma_format_u8, ssrc.ptr, ma.ma_format_s16, 64, 1, ma.ma_dither_mode_triangle);
+        for (plain, dithered) |p, d| {
+            const diff: i32 = @as(i32, d) - @as(i32, p);
+            try testing.expect(diff >= -1 and diff <= 1);
+        }
+    }
+}
+
+test "vendored PCM conversion gainer interpolation stays in its smoothing window" {
+    // The gainer lerps old->new gain over smoothTimeInFrames frames,
+    // then applies the new gain flat. Across calls the timer must not
+    // restart the window or run the interpolation past it: every lane
+    // must stay between the old and new gains (bit-exact here, since
+    // the gains are dyadic) and reach the new gain at the window end.
+    // Covers the mono, stereo, 5.1 and 7.1 channel layouts the
+    // vectorized arms specialize.
+    const ma = openmiles.ma;
+    const allocator = testing.allocator;
+    const smooth: u32 = 4;
+    for ([_]u32{ 1, 2, 3, 5, 6, 8 }) |ch| {
+        {
+            var cfg = ma.ma_gainer_config_init(ch, smooth);
+            var g: ma.ma_gainer = undefined;
+            try testing.expectEqual(@as(i32, 0), @as(i32, @intCast(ma.ma_gainer_init(&cfg, null, &g))));
+            defer ma.ma_gainer_uninit(&g, null);
+            try testing.expectEqual(@as(i32, 0), @as(i32, @intCast(ma.ma_gainer_set_gain(&g, 0))));
+            const frames: usize = 8;
+            const inp = try allocator.alloc(f32, frames * ch);
+            defer allocator.free(inp);
+            @memset(inp, 1);
+            const out = try allocator.alloc(f32, frames * ch);
+            defer allocator.free(out);
+            @memset(out, -99);
+            try testing.expectEqual(@as(i32, 0), @as(i32, @intCast(ma.ma_gainer_process_pcm_frames(&g, out.ptr, inp.ptr, frames))));
+            for (out) |v| try testing.expectEqual(@as(u32, @bitCast(@as(f32, 0))), @as(u32, @bitCast(v)));
+        }
+        {
+            var cfg = ma.ma_gainer_config_init(ch, smooth);
+            var g: ma.ma_gainer = undefined;
+            try testing.expectEqual(@as(i32, 0), @as(i32, @intCast(ma.ma_gainer_init(&cfg, null, &g))));
+            defer ma.ma_gainer_uninit(&g, null);
+            const one_in = try allocator.alloc(f32, ch);
+            defer allocator.free(one_in);
+            @memset(one_in, 1);
+            const one_out = try allocator.alloc(f32, ch);
+            defer allocator.free(one_out);
+            @memset(one_out, -99);
+            try testing.expectEqual(@as(i32, 0), @as(i32, @intCast(ma.ma_gainer_process_pcm_frames(&g, one_out.ptr, one_in.ptr, 1))));
+            for (one_out) |v| try testing.expectEqual(@as(u32, @bitCast(@as(f32, 1))), @as(u32, @bitCast(v)));
+            try testing.expectEqual(@as(i32, 0), @as(i32, @intCast(ma.ma_gainer_set_gain(&g, 0))));
+            for (0..ch) |c| {
+                try testing.expectEqual(@as(u32, @bitCast(@as(f32, 1))), @as(u32, @bitCast(g.pOldGains[c])));
+                try testing.expectEqual(@as(u32, @bitCast(@as(f32, 0))), @as(u32, @bitCast(g.pNewGains[c])));
+            }
+            const want_gain = [_]f32{ 1, 0.75, 0.5, 0.25, 0, 0, 0, 0, 0 };
+            const frames: usize = want_gain.len;
+            const inp = try allocator.alloc(f32, frames * ch);
+            defer allocator.free(inp);
+            @memset(inp, 1);
+            const out = try allocator.alloc(f32, frames * ch);
+            defer allocator.free(out);
+            @memset(out, -99);
+            try testing.expectEqual(@as(i32, 0), @as(i32, @intCast(ma.ma_gainer_process_pcm_frames(&g, out.ptr, inp.ptr, 2))));
+            try testing.expectEqual(@as(u32, 2), @as(u32, g.t));
+            try testing.expectEqual(@as(i32, 0), @as(i32, @intCast(ma.ma_gainer_process_pcm_frames(&g, out.ptr + 2 * ch, inp.ptr + 2 * ch, frames - 2))));
+            try testing.expectEqual(@as(u32, smooth), @as(u32, g.t));
+            for (want_gain, 0..) |gain, f| {
+                for (0..ch) |c| try testing.expectEqual(@as(u32, @bitCast(gain)), @as(u32, @bitCast(out[f * ch + c])));
+            }
+            try testing.expectEqual(@as(i32, 0), @as(i32, @intCast(ma.ma_gainer_set_gain(&g, 2))));
+            try testing.expectEqual(@as(i32, 0), @as(i32, @intCast(ma.ma_gainer_set_master_volume(&g, 0.5))));
+            const buf = try allocator.alloc(f32, 6 * ch);
+            defer allocator.free(buf);
+            @memset(buf, 1);
+            const bufin = try allocator.alloc(f32, 6 * ch);
+            defer allocator.free(bufin);
+            @memset(bufin, 1);
+            // Separate in/out buffers: the internal path marks both
+            // MA_RESTRICT, so an in-place call is outside its contract.
+            try testing.expectEqual(@as(i32, 0), @as(i32, @intCast(ma.ma_gainer_process_pcm_frames(&g, buf.ptr, bufin.ptr, 6))));
+            const want2 = [_]f32{ 0, 0.25, 0.5, 0.75, 1, 1 };
+            for (want2, 0..) |gain, f| {
+                for (0..ch) |c| try testing.expectEqual(@as(u32, @bitCast(gain)), @as(u32, @bitCast(buf[f * ch + c])));
+            }
         }
     }
 }

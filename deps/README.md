@@ -10,6 +10,17 @@ OpenMiles uses single-file C headers as dependencies.
 - **Purpose:** Cross-platform audio playback, mixing, and 3D spatialization.
 - **License:** MIT-0 / Public Domain (Dual-licensed)
 
+Local fixes on top of the vendored bytes (each covered by a bit-exact
+test in `src/main_test.zig`): `ma_pcm_f32_to_s16__sse2` clips to
+[-1, 1] before scaling, matching the scalar reference where a bare
+saturating pack diverged below -1; `ma_pcm_u8_to_s32__reference`
+shifts in unsigned arithmetic, not on a negative value;
+`ma_gainer_process_pcm_frames_internal` interpolates the remaining
+window (`smooth - t`, not `t - smooth`), offsets the flat path by
+whole frames, and steps the stereo/5.1 SSE2 unrolls twice per
+two-frame iteration with the scalar gain carried past the loop.
+`src/bindings/c_impl.c` defines `MA_NO_AVX2`: no AVX2 form ships.
+
 ## tsf.h (TinySoundFont)
 - **Package:** TinySoundFont
 - **Version:** v0.9

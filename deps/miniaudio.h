@@ -45243,10 +45243,8 @@ static MA_INLINE void ma_pcm_u8_to_s32__reference(void* dst, const void* src, ma
 
     ma_uint64 i;
     for (i = 0; i < count; i += 1) {
-        ma_int32 x = src_u8[i];
-        x = x - 128;
-        x = x << 24;
-        dst_s32[i] = x;
+        ma_uint32 x = (ma_uint32)(ma_int32)src_u8[i] - 128;
+        dst_s32[i] = (ma_int32)(x << 24);
     }
 
     (void)ditherMode;
@@ -46622,6 +46620,12 @@ static MA_INLINE void ma_pcm_f32_to_s16__sse2(void* dst, const void* src, ma_uin
 
         x0 = _mm_add_ps(x0, d0);
         x1 = _mm_add_ps(x1, d1);
+
+        /* Clip like the scalar reference: the pack below saturates at
+           -32768 for lanes below -1, but the scalar clips to -1 first,
+           yielding -32767. */
+        x0 = _mm_max_ps(_mm_min_ps(x0, _mm_set1_ps(1.0f)), _mm_set1_ps(-1.0f));
+        x1 = _mm_max_ps(_mm_min_ps(x1, _mm_set1_ps(1.0f)), _mm_set1_ps(-1.0f));
 
         x0 = _mm_mul_ps(x0, _mm_set1_ps(32767.0f));
         x1 = _mm_mul_ps(x1, _mm_set1_ps(32767.0f));
@@ -50708,7 +50712,7 @@ static /*__attribute__((noinline))*/ ma_result ma_gainer_process_pcm_frames_inte
     if (pGainer->t >= pGainer->config.smoothTimeInFrames) {
         interpolatedFrameCount = 0;
     } else {
-        interpolatedFrameCount = pGainer->t - pGainer->config.smoothTimeInFrames;
+        interpolatedFrameCount = pGainer->config.smoothTimeInFrames - pGainer->t;
         if (interpolatedFrameCount > frameCount) {
             interpolatedFrameCount = frameCount;
         }
@@ -50757,9 +50761,16 @@ static /*__attribute__((noinline))*/ ma_result ma_gainer_process_pcm_frames_inte
 
                         for (; iFrame < unrolledLoopCount; iFrame += 1) {
                             _mm_storeu_ps(&pFramesOutF32[iFrame*4 + 0], _mm_mul_ps(_mm_loadu_ps(&pFramesInF32[iFrame*4 + 0]), runningGain0));
-                            runningGain0 = _mm_add_ps(runningGain0, runningGainDelta0);
+                            /* Two frames per iteration: step each lane twice
+                               so every lane follows the scalar per-frame
+                               addition sequence. */
+                            runningGain0 = _mm_add_ps(_mm_add_ps(runningGain0, runningGainDelta0), runningGainDelta0);
                         }
 
+                        /* Advance the scalar running gain past the unrolled
+                           pairs: the vector register now holds the gain for
+                           the next frame in its low lanes. */
+                        _mm_storeu_ps(pRunningGain, runningGain0);
                         iFrame = unrolledLoopCount << 1;
                     } else
                 #endif
@@ -50785,11 +50796,12 @@ static /*__attribute__((noinline))*/ ma_result ma_gainer_process_pcm_frames_inte
                             pFramesOutF32[iFrame*4 + 2] = pFramesInF32[iFrame*4 + 2] * pRunningGain[2];
                             pFramesOutF32[iFrame*4 + 3] = pFramesInF32[iFrame*4 + 3] * pRunningGain[3];
 
-                            /* Move the running gain forward towards the new gain. */
-                            pRunningGain[0] += pRunningGainDelta[0];
-                            pRunningGain[1] += pRunningGainDelta[1];
-                            pRunningGain[2] += pRunningGainDelta[2];
-                            pRunningGain[3] += pRunningGainDelta[3];
+                            /* Move the running gain forward towards the new gain
+                               (two frames per iteration). */
+                            pRunningGain[0] = (pRunningGain[0] + pRunningGainDelta[0]) + pRunningGainDelta[0];
+                            pRunningGain[1] = (pRunningGain[1] + pRunningGainDelta[1]) + pRunningGainDelta[1];
+                            pRunningGain[2] = (pRunningGain[2] + pRunningGainDelta[2]) + pRunningGainDelta[2];
+                            pRunningGain[3] = (pRunningGain[3] + pRunningGainDelta[3]) + pRunningGainDelta[3];
                         }
 
                         iFrame = unrolledLoopCount << 1;
@@ -50829,11 +50841,22 @@ static /*__attribute__((noinline))*/ ma_result ma_gainer_process_pcm_frames_inte
                             _mm_storeu_ps(&pFramesOutF32[iFrame*12 + 4], _mm_mul_ps(_mm_loadu_ps(&pFramesInF32[iFrame*12 + 4]), runningGain1));
                             _mm_storeu_ps(&pFramesOutF32[iFrame*12 + 8], _mm_mul_ps(_mm_loadu_ps(&pFramesInF32[iFrame*12 + 8]), runningGain2));
 
-                            runningGain0 = _mm_add_ps(runningGain0, runningGainDelta0);
-                            runningGain1 = _mm_add_ps(runningGain1, runningGainDelta1);
-                            runningGain2 = _mm_add_ps(runningGain2, runningGainDelta2);
+                            /* Two frames per iteration: step each lane twice,
+                               matching the scalar per-frame addition sequence. */
+                            runningGain0 = _mm_add_ps(_mm_add_ps(runningGain0, runningGainDelta0), runningGainDelta0);
+                            runningGain1 = _mm_add_ps(_mm_add_ps(runningGain1, runningGainDelta1), runningGainDelta1);
+                            runningGain2 = _mm_add_ps(_mm_add_ps(runningGain2, runningGainDelta2), runningGainDelta2);
                         }
 
+                        /* Advance the scalar running gain past the unrolled
+                           pairs for the tail frame below. */
+                        {
+                            float tmp[4];
+                            _mm_storeu_ps(pRunningGain, runningGain0);
+                            _mm_storeu_ps(tmp, runningGain1);
+                            pRunningGain[4] = tmp[2];
+                            pRunningGain[5] = tmp[3];
+                        }
                         iFrame = unrolledLoopCount << 1;
                     } else
                 #endif
@@ -50899,8 +50922,8 @@ static /*__attribute__((noinline))*/ ma_result ma_gainer_process_pcm_frames_inte
                 }
             }
 
-            pFramesOut = ma_offset_ptr(pFramesOut, interpolatedFrameCount * sizeof(float));
-            pFramesIn  = ma_offset_ptr(pFramesIn,  interpolatedFrameCount * sizeof(float));
+            pFramesOut = ma_offset_ptr(pFramesOut, interpolatedFrameCount * pGainer->config.channels * sizeof(float));
+            pFramesIn  = ma_offset_ptr(pFramesIn,  interpolatedFrameCount * pGainer->config.channels * sizeof(float));
         }
 
         frameCount -= interpolatedFrameCount;

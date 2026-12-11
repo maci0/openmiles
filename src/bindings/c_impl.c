@@ -1,6 +1,11 @@
 #define MA_NO_ENCODING
 #define MA_NO_GENERATION
 #define MA_NO_RESOURCE_MANAGER
+/* No AVX2 path ships: the wide mix helpers have no caller and no
+   measurement, and an AVX2-capable host compile must not pull the
+   256-bit forms (or the cpuid probe that enables them) into the
+   SSE2-baseline binary. SSE2 and the scalar fallbacks stay. */
+#define MA_NO_AVX2
 #define MINIAUDIO_IMPLEMENTATION
 #include "miniaudio.h"
 
