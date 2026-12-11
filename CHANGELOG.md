@@ -41,6 +41,16 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.13] - 2026-12-11
+
+### Fixed
+
+- Instance enumeration now charges the bytes `labelMatch` sweeps, not
+  probes alone: each visited entry charges the query and label bytes it
+  tokenizes, so a growing query re-spanned per entry moves the counter
+  instead of hiding in the visit charge (`src/engine/miles_events.zig`,
+  `src/main_test.zig`). Output unchanged.
+
 ## [0.11.12] - 2026-12-11
 
 ### Fixed
@@ -66,6 +76,11 @@ OpenMiles records notable changes using
 - The `TMPDIR` fallback report no longer claims a changed environment
   is never re-read: `tempDir` reads it on every open, so only the
   one-shot report mark is process-lifetime (`src/api/rib.zig`).
+- Error buffers are scrubbed and regular-file gates tightened: a raced
+  symlink at the log name refuses (`src/utils/logger.zig`), file opens
+  require a regular file (`src/utils/fs_compat.zig`), and the Windows
+  MAX_PATH bound is shared across redistributable-directory handling
+  (`src/root.zig`, `src/rib/provider.zig`).
 
 ## [0.11.10] - 2026-12-11
 
@@ -2969,7 +2984,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.12...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.13...HEAD
+[0.11.13]: https://github.com/maci0/openmiles/compare/v0.11.12...v0.11.13
 [0.11.12]: https://github.com/maci0/openmiles/compare/v0.11.11...v0.11.12
 [0.11.11]: https://github.com/maci0/openmiles/compare/v0.11.10...v0.11.11
 [0.11.10]: https://github.com/maci0/openmiles/compare/v0.11.9...v0.11.10
