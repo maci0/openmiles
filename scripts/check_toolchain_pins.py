@@ -943,13 +943,15 @@ def main():
     problems.extend(python_version_file_problems(pins))
 
     if problems:
-        print(f"{len(problems)} toolchain pin(s) disagree: {', '.join(problems)}")
+        print(f"{len(problems)} toolchain pin(s) disagree: {', '.join(problems)}", file=sys.stderr)
         print(
             "build.zig.zon pins zig; the Makefile literals pin uv, ruff, yamllint, "
-            "shellcheck with its tarball digest, objdump, zip, and the git floor."
+            "shellcheck with its tarball digest, objdump, zip, and the git floor.",
+            file=sys.stderr,
         )
         print(
-            "ruff.toml pins the Python floor; the Makefile pins the exact minor the gates run on."
+            "ruff.toml pins the Python floor; the Makefile pins the exact minor the gates run on.",
+            file=sys.stderr,
         )
         return 1
 

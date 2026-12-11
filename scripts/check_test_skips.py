@@ -357,7 +357,7 @@ def main(argv: list[str] | None = None) -> int:
         problems += v4_mode_problems()
 
     for problem in problems:
-        print(problem)
+        print(problem, file=sys.stderr)
     if not problems:
         print(f"{len(named)} conditional skip(s) named in scripts/print_test_skips.sh")
     return 1 if problems else 0

@@ -22,6 +22,7 @@ visible rather than silent.
 
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -197,10 +198,12 @@ def main() -> int:
                 )
 
     for problem in problems:
-        print(problem)
+        print(problem, file=sys.stderr)
+    if problems:
+        return 1
     print(f"checked {checked} C snippet(s) against {MSS_H.relative_to(ROOT)}")
 
-    return 1 if problems else 0
+    return 0
 
 
 if __name__ == "__main__":

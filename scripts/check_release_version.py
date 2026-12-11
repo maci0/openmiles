@@ -441,9 +441,12 @@ def main() -> int:
     problems += post_cut_problems(version)
 
     for problem in problems:
-        print(problem)
+        print(problem, file=sys.stderr)
     if problems:
-        print(f"{len(problems)} release-version finding(s); see CHANGELOG.md Release process")
+        print(
+            f"{len(problems)} release-version finding(s); see CHANGELOG.md Release process",
+            file=sys.stderr,
+        )
         return 1
     print(f"release version {version}: changelog section, foot links, and SBOM agree")
     return 0

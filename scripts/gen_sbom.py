@@ -774,11 +774,12 @@ def main():
     text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
     if args.check:
         if not SBOM.exists():
-            print(f"{SBOM.relative_to(ROOT)} MISSING  run scripts/gen_sbom.py")
+            print(f"{SBOM.relative_to(ROOT)} MISSING  run scripts/gen_sbom.py", file=sys.stderr)
             return 1
         if SBOM.read_bytes().decode("utf-8") != text:
             print(
-                f"{SBOM.relative_to(ROOT)} STALE  does not match the tree; run scripts/gen_sbom.py"
+                f"{SBOM.relative_to(ROOT)} STALE  does not match the tree; run scripts/gen_sbom.py",
+                file=sys.stderr,
             )
             return 1
         print(f"{SBOM.relative_to(ROOT)} matches the tree")

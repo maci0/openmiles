@@ -29,6 +29,7 @@ lists agree has to notice it appearing there first.
 """
 
 import re
+import sys
 
 from gate_common import ROOT, gate_parser, main_guard
 
@@ -294,7 +295,7 @@ def main():
             )
 
     for problem in problems:
-        print(problem)
+        print(problem, file=sys.stderr)
 
     covered = sorted(swept & set(build_versions), key=lambda n: (build_versions[n], n))
     print(f"swept against a reference DLL: {', '.join(covered)}")

@@ -26,6 +26,7 @@ Reported per value:
 """
 
 import re
+import sys
 
 from gate_common import ROOT, gate_parser, main_guard
 
@@ -110,7 +111,10 @@ def document_problems(path, text, required):
     for what, needle in required:
         if needle in text:
             continue
-        print(f"{path.relative_to(ROOT)} STALE     {what}: the document does not say {needle!r}")
+        print(
+            f"{path.relative_to(ROOT)} STALE     {what}: the document does not say {needle!r}",
+            file=sys.stderr,
+        )
         bad.append(f"{path.name} {what}")
     return bad
 
@@ -185,7 +189,7 @@ def main():
     # pinned here; the flag half by the unit test beside build_default_debug.
     if "builtin.mode == .debug" not in logger:
         rel = LOGGER.relative_to(ROOT)
-        print(f"{rel} STALE     the OPENMILES_DEBUG default: no Debug-mode gate")
+        print(f"{rel} STALE     the OPENMILES_DEBUG default: no Debug-mode gate", file=sys.stderr)
         problems.append(f"{LOGGER.name} build default")
     problems += document_problems(
         README,
@@ -226,9 +230,15 @@ def main():
         )
 
     if problems:
-        print()
-        print(f"{len(problems)} documented configuration value(s) drifted from the code")
-        print("update the document, or the constant, so the two name the same value")
+        print(file=sys.stderr)
+        print(
+            f"{len(problems)} documented configuration value(s) drifted from the code",
+            file=sys.stderr,
+        )
+        print(
+            "update the document, or the constant, so the two name the same value",
+            file=sys.stderr,
+        )
         return 1
 
     print(

@@ -482,9 +482,9 @@ def main() -> int:
         print(f"{path.relative_to(ROOT)}: {len(blocks)} run block(s) clean")
 
     if problems:
-        print(f"{len(problems)} shellcheck finding(s) in the workflow run blocks:")
+        print(f"{len(problems)} shellcheck finding(s) in the workflow run blocks:", file=sys.stderr)
         for problem in problems:
-            print(f"  {problem}")
+            print(f"  {problem}", file=sys.stderr)
         return 1
 
     print(f"workflow shell: {total} run block(s) shellcheck clean")

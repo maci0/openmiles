@@ -27,6 +27,7 @@ The header is a documented core subset, so that part is informational.
 
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -748,7 +749,7 @@ def main():
     problems += compile_problems()
 
     for p in problems:
-        print(p)
+        print(p, file=sys.stderr)
 
     for version in SUPPORTED_VERSIONS:
         provided = {name for name in exports if emitted(exports, never_export, name, version)}

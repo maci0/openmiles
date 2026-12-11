@@ -185,21 +185,24 @@ def main(argv=None):  # ruff: ignore[complex-structure, too-many-branches]
     deco = sorted(k for k in (set(rn) & set(on)) if rn[k] != on[k])
     extra = sorted(k for k in on if k not in rn)
 
-    print(f"ours={len(ours)}  reference={len(ref)}")
-    print(f"MISSING (in reference, absent from ours): {len(missing)}")
+    diffs = len(missing) + len(deco) + (len(extra) if args.strict else 0)
+    # A mismatch is an error, not data: the report goes to stderr and stdout
+    # stays empty on failure (the counts above are the finding).
+    stream = sys.stderr if diffs else sys.stdout
+    print(f"ours={len(ours)}  reference={len(ref)}", file=stream)
+    print(f"MISSING (in reference, absent from ours): {len(missing)}", file=stream)
     if not args.names_only:
         for k in missing:
-            print(f"    {rn[k]}")
-    print(f"DECORATION MISMATCH (wrong @N or underscore): {len(deco)}")
+            print(f"    {rn[k]}", file=stream)
+    print(f"DECORATION MISMATCH (wrong @N or underscore): {len(deco)}", file=stream)
     if not args.names_only:
         for k in deco:
-            print(f"    reference={rn[k]:44} ours={on[k]}")
-    print(f"EXTRA (in ours, not in reference): {len(extra)}")
+            print(f"    reference={rn[k]:44} ours={on[k]}", file=stream)
+    print(f"EXTRA (in ours, not in reference): {len(extra)}", file=stream)
     if not args.names_only:
         for k in extra:
-            print(f"    {on[k]}")
+            print(f"    {on[k]}", file=stream)
 
-    diffs = len(missing) + len(deco) + (len(extra) if args.strict else 0)
     return EXIT_FAIL if diffs else EXIT_OK
 
 

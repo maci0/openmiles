@@ -24,6 +24,7 @@ that changing a digest is a conscious act.
 
 import hashlib
 import re
+import sys
 from typing import NamedTuple
 
 from gate_common import ROOT, gate_parser, main_guard
@@ -484,8 +485,8 @@ def main():  # ruff: ignore[complex-structure]
     ]
     if nested:
         for finding in nested:
-            print(finding)
-        print(f"{len(nested)} finding(s) disagree with {SUMS.relative_to(ROOT)}")
+            print(finding, file=sys.stderr)
+        print(f"{len(nested)} finding(s) disagree with {SUMS.relative_to(ROOT)}", file=sys.stderr)
         return 1
 
     if args.update:
@@ -517,10 +518,13 @@ def main():  # ruff: ignore[complex-structure]
     problems += shipped_readme_problems(entries)
 
     for p in problems:
-        print(p)
+        print(p, file=sys.stderr)
 
     if problems:
-        print(f"{len(problems)} finding(s) disagree with the recorded dependency state")
+        print(
+            f"{len(problems)} finding(s) disagree with the recorded dependency state",
+            file=sys.stderr,
+        )
         return 1
 
     print(

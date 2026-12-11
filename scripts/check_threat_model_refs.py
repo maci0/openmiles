@@ -218,12 +218,12 @@ def main() -> int:  # ruff: ignore[complex-structure]
         DOC.write_bytes(text.encode("utf-8"))
         print(f"rewrote {len(rewrites)} reference(s) in {DOC.relative_to(ROOT)}")
 
-    # Findings go to stdout with the passing summary, as in sibling gates;
-    # stderr carries only the hard errors meaning the check never ran.
+    # Findings are errors, not data: stderr, so stdout stays the clean
+    # passing report. Hard errors (the check never ran) already use it.
     if problems:
-        print(f"{len(problems)} threat model reference problem(s):")
+        print(f"{len(problems)} threat model reference problem(s):", file=sys.stderr)
         for problem in problems:
-            print(f"  {problem}")
+            print(f"  {problem}", file=sys.stderr)
         return 1
 
     print(f"threat model: {checked} file:line reference(s) resolve")

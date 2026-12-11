@@ -136,12 +136,13 @@ def main() -> int:  # ruff: ignore[complex-structure]
                 )
 
     for p in problems:
-        print(p)
+        print(p, file=sys.stderr)
 
     if problems:
         print(
             f"{len(problems)} finding(s) the release archive cannot satisfy; "
-            "add the entry to package_release.sh"
+            "add the entry to package_release.sh",
+            file=sys.stderr,
         )
         return 1
 
