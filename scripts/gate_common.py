@@ -30,14 +30,26 @@ else:  # pragma: no cover - the scripts always live inside the repository
     sys.exit(1)
 
 
+_USAGE = (
+    "usage: gate_common.py (shared module, no command line)\n"
+    "gate_common.py: import it from a scripts/*.py gate; it takes no arguments"
+)
+
+
 def _refuse_as_cli() -> None:
     # Shared module, never a command: silence here read as a passing gate.
+    # -h/--help still answers like every gate's (stdout, exit 0); any other
+    # invocation is a bad invocation (stderr, exit 2). Tokens after -- are
+    # positionals, not flags, and -h/--help wins from any position before
+    # them, as in the C harnesses (tests/test_utils.h).
     if __name__ == "__main__":
-        print(
-            "usage: gate_common.py (shared module, no command line)\n"
-            "gate_common.py: import it from a scripts/*.py gate; it takes no arguments",
-            file=sys.stderr,
-        )
+        for arg in sys.argv[1:]:
+            if arg == "--":
+                break
+            if arg in ("-h", "--help"):
+                print(_USAGE)
+                sys.exit(0)
+        print(_USAGE, file=sys.stderr)
         sys.exit(2)
 
 

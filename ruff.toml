@@ -31,7 +31,9 @@
 # check_threat_model_refs.main, check_vendored.main), measured at 13, 14, 12,
 # 13 and 11. Each carries a scoped `# noqa: C901` on its def line, not a
 # file-wide ignore, so a new complex function in the same file still fails;
-# re-measure with `ruff check --isolated --select C901`.
+# re-measure with `ruff check --isolated --select C901`. check_exports.main
+# also carries PLR0912 (13 branches): the missing-positional check that names
+# a mistyped flag instead of the absent DLLs.
 
 line-length = 100
 # The floor scripts/ needs: Entry, a typing.NamedTuple in check_vendored.py,

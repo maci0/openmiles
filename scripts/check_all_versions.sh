@@ -26,20 +26,16 @@
 # stdout is the report: one row per version, the unswept values, then the
 # RESULT line. Diagnostics (missing reference, failed build, checker stderr)
 # go to stderr so stdout stays a well-formed table.
-# Bash (any version), not sh: the indexed arrays and herestring are bashisms,
-# and under dash/sh the first one died without naming the shell. This guard
-# uses syntax every sh parses. No bash-4 syntax (associative arrays, mapfile):
-# macOS, a documented host, ships bash 3.2, so the version->reference tables
-# are KEY|VALUE entries looked up by scan instead of `declare -A`.
-[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/check_all_versions.sh (bash), not via sh" >&2; exit 2; }
-set -euo pipefail
+# Bash (any version) for the sweep itself: the indexed arrays and herestring
+# are bashisms, and under dash/sh the first one died without naming the shell.
+# The guard uses syntax every sh parses, and sits after the POSIX-only
+# --help/--version answers below so those work under sh too
+# (`sh scripts/check_all_versions.sh --help`). No bash-4 syntax (associative
+# arrays, mapfile): macOS, a documented host, ships bash 3.2, so the
+# version->reference tables are KEY|VALUE entries looked up by scan instead
+# of `declare -A`.
+set -eu
 cd "$(dirname "$0")/.." || exit 1
-# Pin collation and timezone for this process and its children (as
-# package_release.sh and the Makefile do): `make parity` exports them, but a
-# direct run would inherit the host's, and its sort and diagnostics could
-# differ from the make/CI verdict.
-export LC_ALL=C
-export TZ=UTC
 
 usage() {
   cat <<EOF
@@ -58,12 +54,12 @@ no reference DLL, 2 bad invocation.
 EOF
 }
 
-# Parsed before the toolchain preflight, so --help and bad flags answer the
-# same with or without zig and an interpreter.
-STRICT=""
-# -h/--help wins from any position, even after --strict or an unknown token
-# (as in the C harnesses' test_utils.h), so it is scanned first. --version
-# works only as the sole argument; anything beside it is a bad invocation.
+# Parsed before the toolchain preflight and the bash guard, so --help and
+# --version answer the same with or without zig and in any sh. -h/--help
+# wins from any position, even after --strict or an unknown token (as in the
+# C harnesses' test_utils.h), so it is scanned first. --version works only
+# as the sole argument; anything beside it is a bad invocation (the second
+# parse loop below names it).
 for arg in "$@"; do
   case "$arg" in
     --) break ;;
@@ -77,6 +73,15 @@ if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
   printf '%s %s\n' "${0##*/}" "$v"
   exit 0
 fi
+[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/check_all_versions.sh (bash), not via sh" >&2; exit 2; }
+set -euo pipefail
+# Pin collation and timezone for this process and its children (as
+# package_release.sh and the Makefile do): `make parity` exports them, but a
+# direct run would inherit the host's, and its sort and diagnostics could
+# differ from the make/CI verdict.
+export LC_ALL=C
+export TZ=UTC
+STRICT=""
 seen_dashdash=""
 for arg in "$@"; do
   case "$arg" in

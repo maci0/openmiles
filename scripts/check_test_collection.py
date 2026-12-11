@@ -255,6 +255,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.no_run and args.binaries:
         parser.error("--no-run reads names from stdin; test-binary arguments are not used with it")
+    if args.no_run and sys.stdin.isatty():
+        # A terminal stdin waits for EOF with no way to see that (Ctrl-D):
+        # name the pipe to use instead of hanging.
+        parser.error(
+            "--no-run reads names from stdin, one per line; "
+            "pipe a listing in, e.g. `< listing` or `cmd | check_test_collection.py --no-run`"
+        )
 
     declared = declared_tests()
     if args.no_run:

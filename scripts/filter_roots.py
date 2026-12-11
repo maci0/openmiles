@@ -127,11 +127,20 @@ def main(argv: list[str] | None = None) -> int:
         allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=__doc__,
+        usage="%(prog)s [-h] [--version] filter",
         epilog="Exit status: 0 answered, 1 a root file could not be read, 2 bad invocation.",
     )
     parser.add_argument("--version", action="store_true", help="show this script's version")
-    parser.add_argument("filter", help="substring of a test name, as passed to -Dtest-filter")
+    # Optional here so an unrecognized flag is named as the error; a required
+    # positional makes argparse report the missing FILTER first and never
+    # name the mistyped flag (`filter_roots.py --bogus`). The check below
+    # keeps exit 2 and the same message.
+    parser.add_argument(
+        "filter", nargs="?", help="substring of a test name, as passed to -Dtest-filter"
+    )
     args = parser.parse_args(argv)
+    if args.filter is None:
+        parser.error("the following arguments are required: filter")
 
     try:
         for root_file in (path for _, path in ROOTS):

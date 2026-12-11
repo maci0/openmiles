@@ -27,11 +27,12 @@
 # cross-compile produces: any build can leave a file at zig-out/bin/mss32.dll.
 #
 # Exit status: 0 archive written, 1 packaging failed, 2 bad invocation.
-# Bash, not sh: `set -o pipefail` and arrays are bashisms, and under dash/sh
-# (how print_test_skips.sh is called) the `set` line died without naming the
-# shell. This guard uses syntax every sh parses.
-[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/package_release.sh (bash), not via sh" >&2; exit 2; }
-set -euo pipefail
+# Bash for packaging: `set -o pipefail` and arrays are bashisms, and under
+# dash/sh (how print_test_skips.sh is called) the `set` line died without
+# naming the shell. This guard uses syntax every sh parses, and sits after
+# the POSIX-only --help/--version answers below so those work under sh too
+# (`sh scripts/package_release.sh --help`).
+set -eu
 cd "$(dirname "$0")/.." || exit 1
 
 usage() {
@@ -101,6 +102,8 @@ if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
   printf '%s %s\n' "${0##*/}" "$v"
   exit 0
 fi
+[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/package_release.sh (bash), not via sh" >&2; exit 2; }
+set -euo pipefail
 # After "--" every argument is a file name, even with a leading '-'
 # (`package_release.sh -- -weird.zip` archives to -weird.zip). "$@" is rebuilt
 # from the positionals for the count checks and OUT/SUMS.

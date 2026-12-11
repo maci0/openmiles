@@ -105,7 +105,7 @@ def norm(n):
     return re.sub(r"@\d+$", "", n.lstrip("_"))
 
 
-def main(argv=None):  # noqa: C901
+def main(argv=None):  # noqa: C901, PLR0912
     # Before argparse: the preflight passes no DLLs and only asks whether the
     # third-party import resolved.
     if argv is None:
@@ -122,10 +122,11 @@ def main(argv=None):  # noqa: C901
     # tokens before -- are flags: after it --check-deps is a DLL name.
     head = argv[: argv.index("--")] if "--" in argv else argv
     if "--check-deps" in head and "-h" not in head and "--help" not in head:
-        usage_line = "usage: check_exports.py [-h] [--version] [--check-deps] [--names-only]"
-        print(usage_line, file=sys.stderr)
-        print("                        [--strict]", file=sys.stderr)
-        print("                        OURS.dll REFERENCE.dll", file=sys.stderr)
+        print(
+            "usage: check_exports.py [-h] [--version] [--check-deps] [--names-only] "
+            "[--strict] OURS.dll REFERENCE.dll",
+            file=sys.stderr,
+        )
         print(f"{PROG}: --check-deps takes no other arguments", file=sys.stderr)
         return EXIT_USAGE
 
@@ -137,6 +138,10 @@ def main(argv=None):  # noqa: C901
         allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Diff a built mss32.dll export table against a real Miles DLL.",
+        usage=(
+            "%(prog)s [-h] [--version] [--check-deps] [--names-only] [--strict] "
+            "OURS.dll REFERENCE.dll"
+        ),
         epilog=(
             "Exit status: 0 export tables match, 1 discrepancies found or a DLL "
             "could not be read, 2 bad invocation."
@@ -147,8 +152,12 @@ def main(argv=None):  # noqa: C901
         action="store_true",
         help="show this script's version",
     )
-    parser.add_argument("ours", metavar="OURS.dll", help="DLL we built")
-    parser.add_argument("reference", metavar="REFERENCE.dll", help="real Miles DLL")
+    # Optional here so an unrecognized flag is named as the error; required
+    # positionals make argparse report the missing DLLs first and never name
+    # the mistyped flag (`check_exports.py --bogus`). The check below keeps
+    # exit 2 and the same messages.
+    parser.add_argument("ours", nargs="?", metavar="OURS.dll", help="DLL we built")
+    parser.add_argument("reference", nargs="?", metavar="REFERENCE.dll", help="real Miles DLL")
     parser.add_argument(
         "--check-deps",
         action="store_true",
@@ -165,6 +174,13 @@ def main(argv=None):  # noqa: C901
         help="fail on EXTRA too (we export symbols the reference lacks)",
     )
     args = parser.parse_args(argv)
+    if args.ours is None or args.reference is None:
+        missing = ", ".join(
+            name
+            for name, value in (("OURS.dll", args.ours), ("REFERENCE.dll", args.reference))
+            if value is None
+        )
+        parser.error(f"the following arguments are required: {missing}")
 
     try:
         ours = exports(args.ours)
