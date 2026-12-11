@@ -16,10 +16,16 @@ Review every Markdown file and comment you touch against these rules.
 - Preserve behavior. State only what the code or a run shows. Omit em dashes,
   filler and marketing language.
 - Preserve functional code, shell and code examples, and machine-read text
-  (including parsed tables and markers). Refresh moved `file:line` references in
-  `docs/THREAT_MODEL.md` with `make update-threat-model` and verify ambiguous
-  matches.
-- Published `CHANGELOG.md` sections are immutable. Add entries under
-  `Unreleased`.
+  (including parsed tables and markers).
+- A `path:line anchor` reference in `docs/THREAT_MODEL.md` names the line
+  holding `anchor`. After an edit shifts lines in a referenced file, run
+  `make update-threat-model` and review each printed move; it handles no
+  reference the majority shift cannot explain. `make lint` re-checks them.
+- Published `CHANGELOG.md` sections are immutable. A change that goes under
+  `## [Unreleased]` must, in the same commit, bump `.version` in
+  `build.zig.zon`, move the notes under `## [<version>] - <date>` with footer
+  compare links, bump the `TEST_VERSION` fallback in `tests/test_utils.h`,
+  and run `make update-sbom`. `make check-release-version` (in `make lint`)
+  fails otherwise.
 - Run `make lint` and `make test` after comment-only edits, which can shift
   threat-model references.
