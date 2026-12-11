@@ -386,9 +386,15 @@ pub fn AIL_enumerate_sample_stage_properties(sample: ?*anyopaque, stage: i32, ne
     // enumerates its Cutoff/Order; any other stage, or no attached filter,
     // has no properties.
     const smp = sample orelse return 0;
-    if (stage < sp_filter_first or stage > sp_filter_last) return 0;
+    if (stage < sp_filter_first or stage > sp_filter_last) {
+        next_var.* = null; // empty walk: terminal-clear like the shared walk
+        return 0;
+    }
     const sm: *Sample = @ptrCast(@alignCast(smp));
-    if (sm.attached_filter == null) return 0;
+    if (sm.attached_filter == null) {
+        next_var.* = null;
+        return 0;
+    }
     return enumerateFilterProperties(next_var, dest);
 }
 pub fn AIL_enumerate_sound_assets(bank: ?*anyopaque, next: ?*anyopaque, name: ?*anyopaque) callconv(.winapi) i32 {

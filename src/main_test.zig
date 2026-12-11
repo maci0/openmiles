@@ -12108,6 +12108,21 @@ test "sample stage property enumeration walks the attached filter table on filte
     try testing.expectEqual(@as(i32, 0), api_v8.AIL_enumerate_sample_stage_properties(bare, 1, &next, &entry));
 }
 
+test "sample stage property enumeration clears the cursor on an empty walk" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const bare = try openmiles.Sample.init(driver);
+    defer bare.deinit();
+    var next: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize)); // MSS_FIRST
+    var entry: openmiles.RIB_INTERFACE_ENTRY = undefined;
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_enumerate_sample_stage_properties(bare, 1, &next, &entry));
+    try testing.expectEqual(@as(?*anyopaque, null), next);
+    next = @ptrFromInt(std.math.maxInt(usize));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_enumerate_sample_stage_properties(bare, 0, &next, &entry));
+    try testing.expectEqual(@as(?*anyopaque, null), next);
+}
+
 test "AIL_file_type PCM tag at non-8/16-bit widths is OTHER_WAV, not PCM_WAV" {
     const api_file2 = @import("api/file.zig");
     // Format tag 1 at 32 bits: not the 8/16-bit PCM the PCM_WAV code names.
