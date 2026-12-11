@@ -3334,6 +3334,12 @@ test "AIL_controller_value inverts the tsf volume cube and rounds pan to nearest
     try testing.expectEqual(@as(i32, 64), api_midi.AIL_controller_value(seq, 0, 10));
     api_midi.AIL_send_channel_voice_message(mdi, seq, 0xB0, 10, 0);
     try testing.expectEqual(@as(i32, 0), api_midi.AIL_controller_value(seq, 0, 10));
+    // Controllers tsf does not store (modulation wheel here) still read back
+    // the value they were set with; an unset one reads its MIDI default 0.
+    api_midi.AIL_send_channel_voice_message(mdi, seq, 0xB0, 1, 99);
+    try testing.expectEqual(@as(i32, 99), api_midi.AIL_controller_value(seq, 0, 1));
+    try testing.expectEqual(@as(i32, 0), api_midi.AIL_controller_value(seq, 0, 91));
+    try testing.expectEqual(@as(i32, 0), api_midi.AIL_controller_value(seq, 0, 128));
 }
 
 test "AIL_3D_sample_cone outer volume clamps to the 0..127 domain" {

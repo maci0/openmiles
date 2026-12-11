@@ -303,7 +303,7 @@ pub fn AIL_controller_value(seq_opt: ?*Sequence, channel: i32, controller: i32) 
             const unit = if (std.math.isFinite(p)) @min(1.0, @max(0.0, p + 1.0)) else 0.0;
             return openmiles.unitToMidi127(unit);
         },
-        else => return 0,
+        else => return seq.controllerValue(channel, controller),
     }
 }
 // AIL_send_channel_voice_message(HMDIDRIVER mdi, HSEQUENCE S, S32 status, S32 data_1, S32 data_2)
@@ -332,6 +332,7 @@ pub fn AIL_send_channel_voice_message(mdi_opt: ?*MidiDriver, seq_opt: ?*Sequence
             tsf_mod.tsf_channel_note_off(sf, channel, b1);
         },
         0xB0 => {
+            if (seq_opt) |seq| seq.recordController(channel, @intCast(b1), @intCast(b2));
             _ = tsf_mod.tsf_channel_midi_control(sf, channel, b1, b2);
         },
         0xC0 => {

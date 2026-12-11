@@ -906,6 +906,13 @@ pub const Sequence = struct {
     sequence_callback: std.atomic.Value(usize) = .init(0),
     // Per-channel bank select (CC0 MSB) for timbre_callback
     channel_bank: [16]i32 = @splat(0),
+    // Last value sent for each (channel, controller), backing
+    // AIL_controller_value for controllers tsf does not store (it keeps only
+    // volume/expression/pan/bank/RPN/sustain state). Atomic: written on the
+    // audio thread (onRead, seek replay) and the game thread
+    // (AIL_send_channel_voice_message), read from any thread. Indexed by
+    // physical channel, matching the tsf channel the value was sent to.
+    controller_values: [16][128]std.atomic.Value(u8) = @splat(@splat(.init(0))),
     // XMIDI FOR/NEXT loop stack. A deeper FOR is ignored; its NEXT then closes
     // the enclosing loop.
     xmidi_loop_depth: usize = 0,
@@ -967,6 +974,16 @@ pub const Sequence = struct {
 
     pub fn getPhysicalChannel(self: *const Sequence, logical: i32) i32 {
         return self.mapChannel(logical);
+    }
+
+    pub fn recordController(self: *Sequence, channel: i32, controller: u8, value: u8) void {
+        if (channel < 0 or channel > 15) return;
+        self.controller_values[@intCast(channel)][controller].store(value, .release);
+    }
+
+    pub fn controllerValue(self: *Sequence, channel: i32, controller: i32) i32 {
+        if (channel < 0 or channel > 15 or controller < 0 or controller > 127) return 0;
+        return self.controller_values[@intCast(channel)][@intCast(controller)].load(.acquire);
     }
 
     pub fn getUserData(self: *const Sequence, index: u32) u32 {
@@ -1303,6 +1320,7 @@ pub const Sequence = struct {
                                     const ch_idx: usize = @intCast(@as(u32, @intCast(phys_ch)));
                                     self.channel_bank[ch_idx] = @intCast(val);
                                 }
+                                self.recordController(phys_ch, ctrl, val);
                                 _ = tsf.tsf_channel_midi_control(soundfont, phys_ch, ctrl, val);
                                 // AILEVENTCB(HMDIDRIVER hmi, HSEQUENCE seq, S32 status, S32 data_1, S32 data_2)
                                 // status = 0xB0 | logical channel for a control-change event.
@@ -1751,6 +1769,7 @@ pub const Sequence = struct {
                         const val = openmiles_tml_get_control_value(msg);
                         // Skip XMIDI reserved controls (112=prefix, 116=FOR, 117=NEXT, 119=trigger)
                         if (ctrl != 112 and ctrl != 116 and ctrl != 117 and ctrl != 119) {
+                            self.recordController(phys_ch, ctrl, val);
                             _ = tsf.tsf_channel_midi_control(sf, phys_ch, ctrl, val);
                         }
                     },
