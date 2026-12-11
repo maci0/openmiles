@@ -374,6 +374,13 @@ jobs:
         # broken one fails here rather than on Windows by hand.
         run: zig build harnesses
 
+      - name: Compile every artifact (Debug)
+        if: matrix.os == 'ubuntu-24.04'
+        # Every artifact from the build graph at the edit loop's mode,
+        # installing nothing: a Debug-only error reaches here, not the
+        # next person's single-test run. Mirrors `make check`'s compile-all.
+        run: make compile-all
+
       # if-no-files-found fires only when every path matches nothing, so a
       # leg missing one file would still upload green. Check each file.
       - name: Verify expected artifacts exist

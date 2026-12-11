@@ -41,14 +41,10 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
-## [0.11.9] - 2026-12-11
+## [0.11.10] - 2026-12-11
 
 ### Fixed
 
-- The bundled dr_wav, dr_flac and dr_mp3 decoders’ MIT-0 grant is now read
-  from the file-tail license bytes in `deps/miniaudio.h` and checked
-  against the project license, instead of being typed into the SBOM
-  generator; a header swap dropping the tail grant fails `make lint`.
 - Shared state touched from more than one thread is now synchronized:
   filter sample lists are guarded against a concurrent detach during
   teardown, the system-state stack depth is updated under the driver
@@ -71,6 +67,25 @@ OpenMiles records notable changes using
   the pre-open stat: a missing log name is exclusive-created, so a raced
   link refuses instead of receiving log appends (`src/utils/logger.zig`).
   Stale threat-model anchors for the CI workflow moved with the file.
+
+### Changed
+
+- Filtered test runs compile only the test binary whose declared names
+  contain the filter, so a conversion-only baseline run and a
+  single-root edit-loop run no longer recompile the other root's bundle
+  to run zero tests. `zig build compile-all` and `make compile-all`
+  compile every artifact from the build graph in Debug, installing
+  nothing, so a Debug-only error fails in `make check` and CI instead
+  of in the next single-test run. No exported behaviour change.
+
+## [0.11.9] - 2026-12-11
+
+### Fixed
+
+- The bundled dr_wav, dr_flac and dr_mp3 decoders’ MIT-0 grant is now read
+  from the file-tail license bytes in `deps/miniaudio.h` and checked
+  against the project license, instead of being typed into the SBOM
+  generator; a header swap dropping the tail grant fails `make lint`.
 
 ## [0.11.8] - 2026-12-11
 
@@ -2879,7 +2894,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.9...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.10...HEAD
+[0.11.10]: https://github.com/maci0/openmiles/compare/v0.11.9...v0.11.10
 [0.11.9]: https://github.com/maci0/openmiles/compare/v0.11.8...v0.11.9
 [0.11.8]: https://github.com/maci0/openmiles/compare/v0.11.7...v0.11.8
 [0.11.7]: https://github.com/maci0/openmiles/compare/v0.11.6...v0.11.7

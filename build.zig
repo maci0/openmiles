@@ -170,6 +170,76 @@ fn isAnonTest(rest: []const u8) bool {
     return i < rest.len and rest[i] == ' ' and i + 1 < rest.len and rest[i + 1] == '{';
 }
 
+/// Whether a test root collects a test whose name contains `filter`.
+/// Reads the root's own import list (plus the hub a listed file names
+/// by path, and one list-file follow level, as
+/// scripts/filter_roots.py does), then counts names in those files. A
+/// root whose list or a listed file cannot be read reports a match:
+/// selecting wrong would drop a test a filter named, while compiling
+/// both only costs time.
+fn rootMatchesFilter(b: *std.Build, root_rel: []const u8, filter: []const u8) bool {
+    const io = b.graph.io;
+    const src_dir = blk: {
+        var sub: []const u8 = "src";
+        if (b.root.sub_path.len != 0) {
+            sub = std.fs.path.join(b.allocator, &.{ b.root.sub_path, "src" }) catch break :blk null;
+        }
+        break :blk b.root.root_dir.handle.openDir(io, sub, .{ .iterate = false }) catch break :blk null;
+    } orelse return true;
+    defer src_dir.close(io);
+    const root_src = src_dir.readFileAlloc(io, root_rel, b.allocator, .limited(max_test_scan_bytes)) catch return true;
+    defer b.allocator.free(root_src);
+    var count: usize = 0;
+    var matched = false;
+    countTestNames(root_src, filter, null, &count, &matched);
+    if (matched) return true;
+    var files: std.ArrayListUnmanaged([]const u8) = .empty;
+    defer files.deinit(b.allocator);
+    var scan: usize = 0;
+    const marker = "@import(\"";
+    while (std.mem.indexOfPos(u8, root_src, scan, marker)) |at| {
+        const start = at + marker.len;
+        const end = std.mem.indexOfScalarPos(u8, root_src, start, '"') orelse break;
+        const rel = root_src[start..end];
+        scan = end + 1;
+        if (!std.mem.endsWith(u8, rel, ".zig")) continue;
+        files.append(b.allocator, rel) catch return true;
+    }
+    var i: usize = 0;
+    while (i < files.items.len) : (i += 1) {
+        const rel = files.items[i];
+        const text = src_dir.readFileAlloc(io, rel, b.allocator, .limited(max_test_scan_bytes)) catch return true;
+        defer b.allocator.free(text);
+        var inner_matched = false;
+        countTestNames(text, filter, null, &count, &inner_matched);
+        if (inner_matched) return true;
+        var j: usize = 0;
+        while (std.mem.indexOfPos(u8, text, j, marker)) |at| {
+            const start = at + marker.len;
+            const end = std.mem.indexOfScalarPos(u8, text, start, '"') orelse break;
+            const nxt = text[start..end];
+            j = end + 1;
+            if (!std.mem.endsWith(u8, nxt, ".zig")) continue;
+            const resolved = resolveImportPath(b.allocator, rel, nxt) orelse return true;
+            defer b.allocator.free(resolved);
+            var seen = false;
+            for (files.items) |have| {
+                if (std.mem.eql(u8, have, resolved)) seen = true;
+            }
+            if (!seen) {
+                const owned = b.allocator.dupe(u8, resolved) catch return true;
+                files.append(b.allocator, owned) catch return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn resolveImportPath(allocator: std.mem.Allocator, from_rel: []const u8, rel: []const u8) ?[]u8 {
+    const dir = std.fs.path.dirname(from_rel) orelse return allocator.dupe(u8, rel) catch null;
+    return std.fs.path.resolve(allocator, &.{ dir, rel }) catch null;
+}
+
 /// Count the `test "name"` declarations in one source whose name contains
 /// `filter`, noting whether `want` is among them. Only the literal form is
 /// read. An anonymous (`test {`) or decl-ref (`test name {`) block has no
@@ -800,7 +870,11 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&b.addFail(
             b.fmt("error: zig build test is not supported on a {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the test binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the test binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the tests on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }),
         ).step);
-    } else {
+    } else if (test_filter == null or rootMatchesFilter(b, "test_root.zig", test_filter.?)) {
+        // A filtered run compiles and runs only the root(s) whose declared
+        // names contain the filter: the other binary would compile the
+        // same bundle again to run zero tests (16s at ReleaseFast here).
+        // Unfiltered, both run; an unreadable root reads as a match.
         test_step.dependOn(&run_mod_tests.step);
     }
 
@@ -835,7 +909,9 @@ pub fn build(b: *std.Build) void {
     engine_tests.root_module.addIncludePath(b.path("src"));
     engine_tests.root_module.addObject(tb.c_impl);
     const run_engine_tests = b.addRunArtifact(engine_tests);
-    if (!test_arch_blocked) test_step.dependOn(&run_engine_tests.step);
+    if (!test_arch_blocked and (test_filter == null or rootMatchesFilter(b, "engine_test_root.zig", test_filter.?))) {
+        test_step.dependOn(&run_engine_tests.step);
+    }
 
     // Same two test binaries at the shipped baseline level (see
     // baseline_test_target), with their own baseline openmiles bundle: the
@@ -895,8 +971,15 @@ pub fn build(b: *std.Build) void {
             b.fmt("error: zig build test-baseline is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
         ).step);
     } else {
-        test_baseline_step.dependOn(&b.addRunArtifact(mod_tests_baseline).step);
-        test_baseline_step.dependOn(&b.addRunArtifact(engine_tests_baseline).step);
+        // Filtered runs compile only the matching root, as `test` does:
+        // the baseline engine binary otherwise recompiles the bundle to
+        // run zero conversion tests.
+        if (test_filter == null or rootMatchesFilter(b, "test_root.zig", test_filter.?)) {
+            test_baseline_step.dependOn(&b.addRunArtifact(mod_tests_baseline).step);
+        }
+        if (test_filter == null or rootMatchesFilter(b, "engine_test_root.zig", test_filter.?)) {
+            test_baseline_step.dependOn(&b.addRunArtifact(engine_tests_baseline).step);
+        }
     }
 
     // Build-only step: installs both test binaries under
@@ -1088,6 +1171,30 @@ pub fn build(b: *std.Build) void {
             const note = b.addSystemCommand(&.{ "sh", "-c", "echo 'note: test_media/ not found, test fixtures are not installed' >&2" });
             note.stdio = .inherit;
             install_harness_step.dependOn(&note.step);
+        }
+    }
+
+    // Compile-only, install-nothing: every artifact the graph defines, at
+    // the requested mode, so a Debug-only error (or a compiler crash only
+    // that mode hits) fails here instead of in the next person's edit loop.
+    // Depends on compile steps, never install steps, so it leaves the
+    // output directory untouched. Baseline binaries join only when no
+    // filter selects a root: a filter matching one root has no tests for
+    // the other root's baseline binary to run.
+    const compile_all_step = b.step("compile-all", "Compile every artifact without installing or running anything");
+    compile_all_step.dependOn(&lib.step);
+    if (test_arch_blocked) {
+        const fail = b.addFail(b.fmt("error: zig build compile-all is not supported on a {s} target: the test and harness binaries cannot compile there (see the test step above); run it on an x86 host", .{test_arch_name}));
+        compile_all_step.dependOn(&fail.step);
+    } else {
+        compile_all_step.dependOn(&mod_tests.step);
+        compile_all_step.dependOn(&engine_tests.step);
+        compile_all_step.dependOn(harness_step);
+        if (test_filter == null or rootMatchesFilter(b, "test_root.zig", test_filter.?)) {
+            compile_all_step.dependOn(&mod_tests_baseline.step);
+        }
+        if (test_filter == null or rootMatchesFilter(b, "engine_test_root.zig", test_filter.?)) {
+            compile_all_step.dependOn(&engine_tests_baseline.step);
         }
     }
 }

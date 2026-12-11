@@ -61,6 +61,7 @@ absent, so a clone can build and pass without it.
 make check-setup        # name every missing/unpinned tool in one run (fresh clone: run first)
 make setup-tools        # .venv-tools with pinned ruff/yamllint (once, needs uv)
 make build                # zig build (library + mss.h only)
+make compile-all          # compile every artifact in Debug, installing nothing
 make test FILTER=redbook  # one test, by substring of its name
 make test                 # the whole suite (minutes)
 make test-shipped         # the same suite in the shipped ReleaseFast mode
@@ -74,7 +75,9 @@ make check                # everything CI runs, in CI's order
 ```
 
 `make help` lists every target. For the edit-test loop, a filter rebuilds only
-test artifacts, runs only matching tests and fails if none match. Tests run
+the test binary whose declared names match, runs only matching tests and
+fails if none match. `zig build compile-all` (Debug by default) compiles
+every artifact and installs nothing. Tests run
 quietly by default. Set `OPENMILES_DEBUG=1` to enable tracing and write
 `openmiles.log`.
 
@@ -108,7 +111,7 @@ longer, so CI runs it separately.
 
 ## Before you push
 
-`make check` runs `make lint`, `make build`, `make test`, `make test-shipped`,
+`make check` runs `make lint`, `make build`, `make compile-all`, `make test`, `make test-shipped`,
 `make test-v4`, `make test-baseline`, `make check-tests-collected`,
 `make check-install-set`, `make sanitize`, `make harnesses`, the
 x86-windows cross-compile, `make check-repro`, and `zig build harnesses`
