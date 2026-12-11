@@ -3808,6 +3808,50 @@ test "AIL_end_sample fires the EOS callback once (only on the live->DONE transit
     try testing.expectEqual(@as(u32, 1), eos_cb_count);
 }
 
+test "AIL_end_sample on a stopped sample fires nothing (repeat end is the same operation)" {
+    // The SDK fires end callbacks only on the live->DONE transition; a
+    // stopped sample never started this play, so end is already terminal
+    // for it and a retried end must stay a no-op.
+    const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const s = try openmiles.Sample.init(driver);
+    defer s.deinit();
+    const wav = try zeroWav(testing.allocator);
+    defer testing.allocator.free(wav);
+    try s.loadFromMemory(wav, true);
+
+    eos_cb_count = 0;
+    _ = dg.AIL_register_EOS_callback(s, @ptrCast(@constCast(&testEosCallback)));
+
+    dg.AIL_start_sample(s);
+    dg.AIL_stop_sample(s);
+    try testing.expectEqual(openmiles.SampleStatus.stopped, s.status());
+    dg.AIL_end_sample(s);
+    try testing.expectEqual(@as(u32, 0), eos_cb_count);
+    try testing.expectEqual(openmiles.SampleStatus.stopped, s.status());
+    dg.AIL_end_sample(s);
+    try testing.expectEqual(@as(u32, 0), eos_cb_count);
+}
+
+test "double resume of a playing 2D sample is a no-op (retry safety)" {
+    const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const s = try openmiles.Sample.init(driver);
+    defer s.deinit();
+    const wav = try zeroWav(testing.allocator);
+    defer testing.allocator.free(wav);
+    try s.loadFromMemory(wav, true);
+    s.start();
+    s.setMsPosition(50);
+    s.resumePlayback();
+    const p1 = s.getMsPosition().current;
+    s.resumePlayback();
+    const p2 = s.getMsPosition().current;
+    try testing.expect(p1 >= 40);
+    try testing.expectEqual(p1, p2);
+    try testing.expectEqual(openmiles.SampleStatus.playing, s.status());
+}
+
 test "AIL_register_SOB_callback: the callback actually fires on AIL_start_sample" {
     // Registration round-trips elsewhere; this checks that a registered
     // Start-Of-Buffer callback is invoked (AILSAMPLECB void(HSAMPLE)) when the

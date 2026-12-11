@@ -496,7 +496,9 @@ pub fn AIL_end_sample_group(dig: ?*DigitalDriver, end_id: i32) callconv(.winapi)
     // EOS callback (user code) and the callback may release a sample or
     // allocate a new one, which takes the lock. A handle released between
     // collect and act is the caller's own use-after-release, as with any
-    // other handle API; the walk itself can no longer tear.
+    // other handle API; the walk itself can no longer tear. end()'s status
+    // guard skips already-terminal members, so a repeated group end is a
+    // no-op for them.
     d.registry_mutex.lockUncancelable(openmiles.io);
     var matches: GroupMatches = .{};
     defer matches.deinit();

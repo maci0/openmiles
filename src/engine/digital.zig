@@ -2584,8 +2584,10 @@ pub const Sample = struct {
         // the single-winner claim: two concurrent ends (or the EOS bridge
         // racing this call) cannot both pass it and re-fire. A fresh sample
         // reports DONE with is_done false, so the CAS must follow the load,
-        // not replace it.
-        if (self.status() == .done) return;
+        // not replace it. A stopped sample is likewise already terminal for
+        // this play: end fires only on the live->DONE transition, so a
+        // retried end after stop stays a no-op.
+        if (self.status() != .playing) return;
         if (self.is_initialized) {
             // A failed stop leaves the voice audible: not DONE, no EOS.
             const stop_result = ma.ma_sound_stop(&self.sound);
@@ -3549,8 +3551,9 @@ pub const Sample3D = struct {
         // SDK AIL_API_end_sample (the 3D handle is an HSAMPLE): stop, mark
         // SMP_DONE, fire EOS once unless already done. No rewind. As
         // Sample.end: the status load spares the stop on a repeat, the CAS
-        // is the single-winner claim.
-        if (self.status() == .done) return;
+        // is the single-winner claim. A stopped sample is already terminal
+        // for this play, so end fires only on the live->DONE transition.
+        if (self.status() != .playing) return;
         if (self.is_initialized) {
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
