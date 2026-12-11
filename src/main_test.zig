@@ -6948,7 +6948,7 @@ test "concurrent serve and 3D handle churn do not tear the registry" {
     var i: usize = 0;
     while (i < 2000) : (i += 1) {
         const s = try openmiles.Sample3D.init(driver);
-        s.auto_update = true;
+        s.setAutoUpdate(true);
         s.setVelocity(0.001, 0, 0);
         s.deinit();
     }
@@ -12010,6 +12010,39 @@ test "mixDispatch clips using the cached engine channel count" {
     try testing.expectEqual(@as(f32, -1.0), block[1]);
     try testing.expectEqual(@as(f32, 2.0), block[2]);
     try testing.expectEqual(@as(f32, -2.0), block[3]);
+}
+
+test "mixDispatch in-range scan leaves quiet blocks byte-identical" {
+    // The per-block fast path scans for a sample needing clip and only then
+    // runs the full clip pass. Its proof is this comparison against the
+    // reference clip pass on the same bytes: a quiet block (including -0.0,
+    // whose sign clipToFullScale returns verbatim) must come out bit for
+    // bit unchanged, and a block with one late out-of-range or NaN sample
+    // must be clipped everywhere the reference clips. The sentinel prefill
+    // exposes any element the dispatch fails to reach.
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const sentinel: f32 = 12345.0;
+    const quiet = [_]f32{ 0.0, -0.0, 0.5, -1.0, 1.0, -0.25 };
+    const late = [_]f32{ 0.0, -0.0, 0.5, -1.0, 1.0, 2.0 };
+    const with_nan = [_]f32{ 0.0, -0.0, 0.5, -1.0, 1.0, std.math.nan(f32) };
+    for ([_]struct { src: [6]f32, frames: u64 }{
+        .{ .src = quiet, .frames = 3 },
+        .{ .src = late, .frames = 3 },
+        .{ .src = with_nan, .frames = 3 },
+        .{ .src = late, .frames = 2 },
+    }) |case| {
+        var got: [6]f32 = @splat(sentinel);
+        var want: [6]f32 = @splat(sentinel);
+        @memcpy(got[0..], &case.src);
+        @memcpy(want[0..], &case.src);
+        const total = @as(usize, @intCast(case.frames)) * 2;
+        for (want[0..total]) |*v| v.* = openmiles.DigitalDriver.clipToFullScale(v.*);
+        openmiles.DigitalDriver.mixDispatch(@ptrCast(drv), &got, case.frames);
+        for (got, want) |g, w| {
+            try testing.expectEqual(@as(u32, @bitCast(w)), @as(u32, @bitCast(g)));
+        }
+    }
 }
 
 test "non-finite rate_factor is ignored, like factor <= 0" {

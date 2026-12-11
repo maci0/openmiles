@@ -1261,9 +1261,9 @@ pub const DigitalDriver = struct {
         const dt: f32 = @floatCast(@as(f64, @floatFromInt(@max(0, now - self.last_serve_ns))) / std.time.ns_per_ms);
         self.last_serve_ns = now;
         // No auto source (or zero elapsed time), nothing to advance: with
-        // dt == 0 every step adds velocity * 0. The list and counter are
-        // maintained by Sample3D.setAutoUpdate and its deinit; the one direct
-        // field write (a unit test) only exercises the baseline return above.
+        // dt == 0 every step adds velocity * 0. The counter is maintained by
+        // Sample3D.setAutoUpdate and its deinit; every writer goes through
+        // setAutoUpdate, so the count and the flags cannot drift apart.
         // dt is finite and non-negative, so the auto step skips the finite
         // check (explicit steps via advancePosition still guard theirs).
         if (dt == 0 or self.auto_update_count == 0) return;

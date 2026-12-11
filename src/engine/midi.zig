@@ -1958,11 +1958,12 @@ test "a swap whose bank is still rendering returns instead of waiting forever" {
     // callback waiting on this thread. The swap must publish the replacement,
     // return within budget, and leave the unclosed bank for a later swap.
     //
-    // The wall-clock bound holds for ReleaseFast, the only shipped mode;
+    // The wall-clock bounds hold for ReleaseFast, the only shipped mode;
     // timing Debug or ReleaseSafe judges their wait loop, not the shipped
-    // swap. Skip there before allocating (a pass would read as the bound
+    // swap. Skip there before allocating (a pass would read as the bounds
     // checked, and a mid-test skip would leak the driver); the shipped run
-    // still asserts it.
+    // still asserts them. Both bounds decide: below the budget the swap did
+    // not wait out its claim and closed nothing, past the cap it wedged.
     if (@import("builtin").mode != .fast) return error.SkipZigTest;
     const driver = try MidiDriver.init(testing.allocator);
     var bank: u8 = 0;
@@ -1977,7 +1978,9 @@ test "a swap whose bank is still rendering returns instead of waiting forever" {
 
     // Published even though the wait could not complete.
     try testing.expectEqual(@as(?*tsf.tsf, null), driver.currentSoundfont());
-    try testing.expect(elapsed_ns < 4 * @as(i64, @intCast(MidiDriver.swap_wait_budget_ms)) * std.time.ns_per_ms);
+    const budget_ns: i64 = @as(i64, @intCast(MidiDriver.swap_wait_budget_ms)) * std.time.ns_per_ms;
+    try testing.expect(elapsed_ns >= budget_ns / 2);
+    try testing.expect(elapsed_ns < 4 * budget_ns);
     try testing.expectEqual(@as(usize, 1), driver.pending_closes.items.len);
 
     // Not a real bank: drop the list so deinit does not close it.
