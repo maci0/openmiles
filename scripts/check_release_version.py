@@ -135,7 +135,7 @@ def last_tagged_version() -> tuple[str | None, bool]:
     try:
         # S603: fixed argv, no shell, `git` resolved on PATH above; no file
         # content reaches argv.
-        out = subprocess.run(  # noqa: S603
+        out = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
             [git, "describe", "--tags", "--abbrev=0", "--match=v*"],
             cwd=ROOT,
             env=deterministic_env(),
@@ -301,7 +301,7 @@ def _git(*args: str) -> str | None:
         return None
     try:
         # S603: fixed argv, no shell; nothing from file content reaches it.
-        out = subprocess.run(  # noqa: S603
+        out = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
             [git, *args],
             cwd=ROOT,
             env=deterministic_env(),
@@ -357,7 +357,7 @@ def post_cut_problems(version: str) -> list[str]:
     if git is not None:
         try:
             covered = (
-                subprocess.run(  # noqa: S603
+                subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
                     [git, "merge-base", "--is-ancestor", latest_consumer, latest_notes],
                     cwd=ROOT,
                     env=deterministic_env(),

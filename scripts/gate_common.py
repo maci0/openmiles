@@ -204,7 +204,7 @@ def checked_zig() -> str:
         print("error: no .minimum_zig_version in build.zig.zon", file=sys.stderr)
         sys.exit(1)
     # S603: a fixed argv list with no shell, running the zig resolved above.
-    have_zig = subprocess.run(  # noqa: S603
+    have_zig = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         [zig, "version"],
         capture_output=True,
         encoding="utf-8",

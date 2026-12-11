@@ -77,7 +77,7 @@ def link_target(raw: str) -> str | None:
     return target
 
 
-def main() -> int:  # noqa: C901
+def main() -> int:  # ruff: ignore[complex-structure]
     ap = gate_parser(
         PROG,
         "Exit status: 0 the archive carries what it names, 1 it does not, 2 bad invocation.",

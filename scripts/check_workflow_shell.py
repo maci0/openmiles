@@ -384,7 +384,7 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
     # S603: fixed argv, no shell, the shellcheck resolved below. stdin gets
     # only the script built from this repository's workflows; nothing
     # untrusted reaches argv.
-    proc = subprocess.run(  # noqa: S603
+    proc = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         [
             str(shellcheck),
             f"--enable={shellcheck_enable()}",
@@ -414,7 +414,7 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
         findings.append(
             f"{step}: {found.group('text')} (script line {line_no}, column {found.group('column')})"
         )
-    if proc.returncode not in (0, 1) and not findings:
+    if proc.returncode not in {0, 1} and not findings:
         # Exit > 1 is shellcheck's own failure (bad option, missing file);
         # report it, since no finding would.
         findings.append(proc.stderr.strip() or f"shellcheck exited {proc.returncode}")
@@ -450,7 +450,7 @@ def main() -> int:
         print("error: no SHELLCHECK_VERSION in the Makefile", file=sys.stderr)
         return 1
     # S603: a fixed argv list with no shell, running the shellcheck resolved above.
-    have_sc = subprocess.run(  # noqa: S603
+    have_sc = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         [shellcheck, "--version"],
         env=deterministic_env(),
         capture_output=True,

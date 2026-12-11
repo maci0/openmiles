@@ -170,7 +170,7 @@ def eval_guard(expr, version):
 
 # PLR0912: one branch per preprocessor directive, as cpp reads the file;
 # fewer branches would have to reconstruct the #if/#elif/#else nesting.
-def resolve_header(text, version):  # noqa: PLR0912, C901
+def resolve_header(text, version):  # ruff: ignore[too-many-branches, complex-structure]
     """Return the declarations mss.h makes when OPENMILES_MSS_VERSION is `version`."""
     decls = []
     stack = []
@@ -584,7 +584,7 @@ def compile_problems():
 # (promoted by -Werror) when it is set at -O0, failing every TU that includes
 # a libc header on gnu targets but not musl. Compile only; nothing runs.
 def compile_header(zig, tu, out_dir):
-    return subprocess.run(  # noqa: S603
+    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         [
             zig,
             "cc",

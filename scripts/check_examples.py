@@ -167,7 +167,7 @@ def main() -> int:
                 # it was cut from. Siblings writing tree files use write_bytes
                 # for the same reason (gen_sbom.py, check_vendored.py).
                 unit.write_text(block, encoding="utf-8", newline="\n")
-                proc = subprocess.run(  # noqa: S603
+                proc = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
                     [
                         zig,
                         "cc",

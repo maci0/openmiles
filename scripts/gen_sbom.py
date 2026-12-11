@@ -200,6 +200,10 @@ def pip_records(text):
     A trailing backslash continues a record (pip's hash list under one pin).
     An unterminated continuation at EOF is yielded as is, so the pin check
     names the line instead of silently losing the last requirement.
+
+    Yields:
+        (lineno, logical record) tuples.
+
     """
     pending = ""
     start = 0

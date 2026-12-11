@@ -104,7 +104,7 @@ def norm(n):
     return re.sub(r"@\d+$", "", n.lstrip("_"))
 
 
-def main(argv=None):  # noqa: C901, PLR0912
+def main(argv=None):  # ruff: ignore[complex-structure, too-many-branches]
     # Before argparse: the preflight passes no DLLs and only asks whether the
     # third-party import resolved.
     if argv is None:

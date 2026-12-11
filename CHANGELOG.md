@@ -90,6 +90,12 @@ OpenMiles records notable changes using
   post-cut changes belong under `## [Unreleased]` of the next version,
   never in the cut section; comment-only edits run `make lint` only
   (`make test` cannot see them) (`AGENTS.md`, `CONTRIBUTING.md`).
+- Analysis gate tightened and release version un-staled: Ruff preview rules
+  `PLR0914`, `PLR6201`, `S404`, `DOC402` and `RUF105` run in `make lint`
+  (the S404/PLR0914 ratchets name the files/functions not yet clean, like
+  the existing ANN/D ratchet), the renamed `TCH` selector is dropped for
+  `TC`, and the post-0.11.7 consumer-facing commits are recorded here
+  instead of extending the cut 0.11.7 section.
 
 ## [0.11.7] - 2026-12-11
 

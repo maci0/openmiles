@@ -144,7 +144,7 @@ def scan(
         problems.append(f"NOMATCH {path}:{line_no} {anchor}: anchor is not on that line")
 
 
-def main() -> int:  # noqa: C901
+def main() -> int:  # ruff: ignore[complex-structure]
     """Run the threat-model reference check, or rewrite stale anchors with --update."""
     parser = gate_parser(
         PROG,

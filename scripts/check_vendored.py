@@ -417,7 +417,7 @@ def read_sums():
     return recorded, malformed
 
 
-def main():  # noqa: C901
+def main():  # ruff: ignore[complex-structure]
     parser = gate_parser(
         PROG,
         "Exit status: 0 deps/ matches SHA256SUMS, 1 they disagree, 2 bad invocation.",

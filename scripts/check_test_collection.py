@@ -104,7 +104,7 @@ def embedded_names(data):
     for raw in EMBEDDED_NAME.findall(data):
         try:
             names.add(raw.decode("utf-8"))
-        except UnicodeDecodeError:  # noqa: PERF203
+        except UnicodeDecodeError:  # ruff: ignore[try-except-in-loop]
             continue
     return names
 
@@ -120,7 +120,7 @@ def build_test_binaries():
     """
     zig = checked_zig()
     # S603 - fixed argv list, no shell, running the zig resolved above.
-    proc = subprocess.run(  # noqa: S603
+    proc = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         [zig, "build", "test-binaries", "--summary", "all"],
         cwd=ROOT,
         capture_output=True,
