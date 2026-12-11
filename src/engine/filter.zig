@@ -113,12 +113,17 @@ pub const Filter = struct {
         for (self.attached_samples.items) |sample| {
             sample.attached_filter = null;
             if (!self.driver_is_dead and sample.is_initialized) {
-                _ = ma.ma_node_attach_output_bus(
+                const reroute = ma.ma_node_attach_output_bus(
                     @ptrCast(&sample.sound),
                     0,
                     ma.ma_engine_get_endpoint(&self.driver.engine),
                     0,
                 );
+                if (reroute != ma.MA_SUCCESS) {
+                    // The node is uninit'd below, so a sample still wired to
+                    // it dangles; name it instead of freeing under silence.
+                    log("Filter.deinit: reattaching sample {*} to the engine endpoint failed ({d}: {s}); the sample stays wired to the filter being torn down\n", .{ sample, reroute, root.maResultDescription(reroute) });
+                }
             }
         }
         self.attached_samples.deinit(self.allocator);
@@ -161,12 +166,15 @@ pub const Filter = struct {
         // re-route so the sample never feeds a node that does not track it.
         self.attached_samples.append(self.allocator, sample) catch |err| {
             log("Filter.attachSample: failed to track sample ({any})\n", .{err});
-            _ = ma.ma_node_attach_output_bus(
+            const reroute = ma.ma_node_attach_output_bus(
                 @ptrCast(&sample.sound),
                 0,
                 ma.ma_engine_get_endpoint(&self.driver.engine),
                 0,
             );
+            if (reroute != ma.MA_SUCCESS) {
+                log("Filter.attachSample: rerouting the untracked sample {*} to the engine endpoint failed ({d}: {s}); it still feeds this filter without tracking\n", .{ sample, reroute, root.maResultDescription(reroute) });
+            }
             return;
         };
         sample.attached_filter = self;
@@ -270,7 +278,10 @@ pub const Filter = struct {
             const repoint = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, @ptrCast(&self.lpf_node), 0);
             if (repoint != ma.MA_SUCCESS) {
                 log("Filter.rebuildLpfNode: re-pointing a sample at the rebuilt node failed ({d}: {s}); it is rerouted to the engine endpoint\n", .{ repoint, root.maResultDescription(repoint) });
-                _ = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
+                const reroute = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
+                if (reroute != ma.MA_SUCCESS) {
+                    log("Filter.rebuildLpfNode: rerouting sample {*} to the engine endpoint also failed ({d}: {s}); it stays wired to the rebuilt node\n", .{ sample, reroute, root.maResultDescription(reroute) });
+                }
             }
         }
         return null;
@@ -297,7 +308,10 @@ pub const Filter = struct {
                         // false keeps a later attach out of the gone node.
                         log("Filter.setAttribute: restoring order {d} also failed ({d}: {s}); the filter node is gone and its samples are rerouted to the engine endpoint\n", .{ previous, restore, root.maResultDescription(restore) });
                         for (self.attached_samples.items) |sample| {
-                            _ = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
+                            const reroute = ma.ma_node_attach_output_bus(@ptrCast(&sample.sound), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
+                            if (reroute != ma.MA_SUCCESS) {
+                                log("Filter.setAttribute: rerouting sample {*} to the engine endpoint failed ({d}: {s}); it stays wired to the filter being lost\n", .{ sample, reroute, root.maResultDescription(reroute) });
+                            }
                             sample.attached_filter = null;
                         }
                         self.attached_samples.clearRetainingCapacity();

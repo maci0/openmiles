@@ -642,7 +642,12 @@ pub const MixBus = struct {
         const attach_group = ma.ma_node_attach_output_bus(@ptrCast(&self.group.engineNode), 0, @ptrCast(node), 0);
         if (attach_group != ma.MA_SUCCESS) {
             log("MixBus: {s} node could not take the bus's output ({d}); the effect is removed\n", .{ @typeName(Node), attach_group });
-            _ = ma.ma_node_attach_output_bus(@ptrCast(&self.group.engineNode), 0, ma.ma_engine_get_endpoint(eng), 0);
+            const reroute = ma.ma_node_attach_output_bus(@ptrCast(&self.group.engineNode), 0, ma.ma_engine_get_endpoint(eng), 0);
+            if (reroute != ma.MA_SUCCESS) {
+                // The slot is refused, but the group is still wired to the
+                // node being freed below; name it instead of silent silence.
+                log("MixBus: {s} node could not return bus {d} to the endpoint ({d}: {s}); the bus stays wired to the node being freed\n", .{ @typeName(Node), self.index, reroute, root.maResultDescription(reroute) });
+            }
             ma.ma_node_uninit(@ptrCast(node), null);
             self.driver.allocator.destroy(node);
             return;
@@ -695,15 +700,26 @@ pub const MixBus = struct {
     }
 
     /// Route a sample's output through this bus instead of straight to the
-    /// engine endpoint. Returns true on success.
+    /// engine endpoint. Returns true on success. A refused attach is logged
+    /// with the sample and bus: the caller stores the bus index either way,
+    /// so an attach failure the log cannot see reads as a successful route
+    /// that plays dry.
     pub fn route(self: *MixBus, s: *Sample) bool {
-        if (!s.is_initialized) return false;
-        return ma.ma_node_attach_output_bus(
+        if (!s.is_initialized) {
+            log("MixBus.route: sample {*} is not initialized; it stays on its current output and will be rerouted on load\n", .{s});
+            return false;
+        }
+        const result = ma.ma_node_attach_output_bus(
             @ptrCast(&s.sound.engineNode),
             0,
             @ptrCast(&self.group.engineNode),
             0,
-        ) == ma.MA_SUCCESS;
+        );
+        if (result != ma.MA_SUCCESS) {
+            log("MixBus.route: attaching sample {*} to bus {d} failed ({d}: {s}); the sample stays on its current output\n", .{ s, self.index, result, root.maResultDescription(result) });
+            return false;
+        }
+        return true;
     }
 };
 
@@ -2696,7 +2712,10 @@ pub const Sample = struct {
             if (attach_sound != ma.MA_SUCCESS) {
                 log("Sample.setReverb: wiring the delay node failed: {d} ({s}); the sample stays dry\n", .{ attach_sound, root.maResultDescription(attach_sound) });
                 if (self.is_initialized) {
-                    _ = ma.ma_node_attach_output_bus(@ptrCast(&self.sound), 0, endpoint, 0);
+                    const reroute = ma.ma_node_attach_output_bus(@ptrCast(&self.sound), 0, endpoint, 0);
+                    if (reroute != ma.MA_SUCCESS) {
+                        log("Sample.setReverb: rerouting sample {*} to the endpoint also failed ({d}: {s}); it stays wired to the delay node being freed\n", .{ self, reroute, root.maResultDescription(reroute) });
+                    }
                 }
                 ma.ma_node_uninit(@ptrCast(node), null);
                 self.driver.allocator.destroy(node);

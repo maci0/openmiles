@@ -611,12 +611,12 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
         return null;
     };
     defer file.close(io);
-    const file_len = file.length(io) catch {
-        setFileError("Stat failed");
+    const file_len = file.length(io) catch |err| {
+        setFileErrorFmt("Cannot stat '{s}': {s}", .{ path, @errorName(err) });
         return null;
     };
     if (file_len == 0 or file_len > max_file_load_bytes) {
-        setFileError("Empty or oversized file");
+        setFileErrorFmt("Empty or oversized file: '{s}' is {d} bytes (limit {d})", .{ path, file_len, max_file_load_bytes });
         return null;
     }
     const size: usize = @intCast(file_len);
@@ -626,8 +626,8 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
     const read_len = fs_compat.readLength(path, size);
     if (dest) |d| {
         const buf: [*]u8 = @ptrCast(@alignCast(d));
-        const n = file.readPositionalAll(io, buf[0..read_len], 0) catch {
-            setFileError("Read error");
+        const n = file.readPositionalAll(io, buf[0..read_len], 0) catch |err| {
+            setFileErrorFmt("Cannot read '{s}': {s}", .{ path, @errorName(err) });
             return null;
         };
         if (n < size) {
@@ -639,9 +639,9 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
             setFileError("Out of memory");
             return null;
         });
-        const n = file.readPositionalAll(io, buf[0..read_len], 0) catch {
+        const n = file.readPositionalAll(io, buf[0..read_len], 0) catch |err| {
             std.c.free(buf);
-            setFileError("Read error");
+            setFileErrorFmt("Cannot read '{s}': {s}", .{ path, @errorName(err) });
             return null;
         };
         if (n < size) {
@@ -684,12 +684,12 @@ pub fn ailFileSize(filename: [*:0]const u8) u32 {
         return 0;
     };
     defer file.close(io);
-    const file_len = file.length(io) catch {
-        setFileError("Stat failed");
+    const file_len = file.length(io) catch |err| {
+        setFileErrorFmt("Cannot stat '{s}': {s}", .{ path, @errorName(err) });
         return 0;
     };
     if (file_len == 0) {
-        setFileError("Empty file");
+        setFileErrorFmt("Empty file: '{s}'", .{path});
         return 0;
     }
     return @intCast(@min(file_len, std.math.maxInt(u32)));

@@ -1633,7 +1633,13 @@ pub const Sequence = struct {
         defer self.state_mutex.unlock(io);
         self.is_playing.store(false, .release);
         if (self.is_initialized) {
-            _ = ma.ma_sound_stop(&self.sound);
+            // Teardown path: a refused stop must still uninit (else the voice
+            // leaks), but name it instead of the discarded code the
+            // stop/pause siblings log.
+            const stop_result = ma.ma_sound_stop(&self.sound);
+            if (stop_result != ma.MA_SUCCESS) {
+                log("Sequence.stopAndUninit: ma_sound_stop failed ({d}: {s}); the sound is uninitialized anyway\n", .{ stop_result, root.maResultDescription(stop_result) });
+            }
             ma.ma_sound_uninit(&self.sound);
             self.is_initialized = false;
         }
