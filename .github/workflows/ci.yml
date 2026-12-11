@@ -305,7 +305,19 @@ jobs:
         # pre-5.0 plugin-scan gates (versions below first_plugin_version).
         # The v4 export table is checked only by the local parity sweep
         # (`make parity`, needs the uncommitted references/ DLLs).
-        run: zig build test -Dmss-version=4 --summary all
+        # At v4 the Miles 6 and pre-9 preference tests run, so their default
+        # notes are filtered out; the wall-clock and host-probe notes stay,
+        # and the channel_mask test (v8+ field only) skips here instead.
+        # Print exactly those, failing if the probe does.
+        shell: bash
+        run: |
+          set -euo pipefail
+          notes=$(sh scripts/print_test_skips.sh)
+          printf '%s\n' "$notes" \
+            | grep -v "Miles 6" \
+            | grep -v "preference defaults" || true
+          echo "note: 'AIL_set_sample_info channel_mask round-trips via channel_count' skipped: mss_version < 80 in this build (v8+ field only)"
+          zig build test -Dmss-version=4 --summary all
 
       - name: Collect every declared test
         if: matrix.os == 'ubuntu-24.04'

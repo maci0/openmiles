@@ -20,6 +20,12 @@ src/utils/dynlib.zig the same way, so an arch added there without a
 probe spelling fails here instead of printing a skip note for a test
 that ran.
 
+A non-default -Dmss-version step (ci.yml's v4 run) skips a different set:
+the v8+ channel_mask test skips there while the Miles 6 and pre-9
+preference tests run. Its block must print the channel_mask note and
+filter the two default-only notes, or a green v4 run states skips that
+did not happen and hides the one that did.
+
 Usage: scripts/check_test_skips.py [src-file ...]
   With arguments, audit those files instead of every .zig under src/.
 
@@ -142,6 +148,14 @@ SHIPPED_ONLY_FULL = "a swap whose bank is still rendering returns instead of wai
 # this test; the single-test refusal must match them too.
 SHIPPED_ONLY_SUBSTRINGS = ("swap whose bank", "waiting forever")
 SHIPPED_WORKFLOWS = (ROOT / ".github/workflows/release.yml",)
+# ci.yml's v4 step: the default notes name the Miles 6 and pre-9 preference
+# tests as skipped, but at v4 both run; the channel_mask test (v8+ field)
+# skips there instead and no default note names it. Held by substring, as
+# the shipped-mode filter above, so dropping either line fails here.
+V4_WORKFLOW = ROOT / ".github/workflows/ci.yml"
+V4_RUN = "zig build test -Dmss-version=4"
+V4_CHANNEL_MASK_TEST = "AIL_set_sample_info channel_mask"
+V4_DEFAULT_ONLY = ("Miles 6", "preference defaults")
 
 
 def shipped_filter_problems() -> list[str]:
@@ -208,6 +222,34 @@ def shipped_mode_problems() -> list[str]:
                 f"MODE     shipped-mode tests in {path.relative_to(ROOT)} never "
                 f"filter '{SHIPPED_ONLY_TEST}...' from the skip notes; a "
                 "ReleaseFast run would state a skip that did not happen"
+            )
+    return problems
+
+
+def v4_mode_problems() -> list[str]:
+    """MODE problems when ci.yml's v4 run states the wrong skip set."""
+    try:
+        text = V4_WORKFLOW.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return [f"MODE     cannot read {V4_WORKFLOW.relative_to(ROOT)}: {exc}"]
+    if V4_RUN not in text:
+        return []
+    lines = text.splitlines()
+    problems = []
+    if "print_test_skips" not in text or not any(
+        V4_CHANNEL_MASK_TEST in ln for ln in lines
+    ):
+        problems.append(
+            "MODE     the mss-version 4 tests in .github/workflows/ci.yml never "
+            f"print the '{V4_CHANNEL_MASK_TEST}...' skip note; at v4 that test "
+            "skips (v8+ field only) while the default notes omit it"
+        )
+    for needle in V4_DEFAULT_ONLY:
+        if not any("grep -v" in ln and needle in ln for ln in lines):
+            problems.append(
+                "MODE     the mss-version 4 tests in .github/workflows/ci.yml never "
+                f"filter '{needle}' from the default skip notes; at v4 those "
+                "tests run, so the note would claim a skip that did not happen"
             )
     return problems
 
@@ -327,6 +369,7 @@ def main(argv: list[str] | None = None) -> int:
         problems += reloc_arch_problems(notes)
         problems += shipped_mode_problems()
         problems += shipped_filter_problems()
+        problems += v4_mode_problems()
 
     for problem in problems:
         print(problem)
