@@ -104,7 +104,7 @@ if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
   printf '%s %s\n' "${0##*/}" "$v"
   exit 0
 fi
-[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/package_release.sh (bash), not via sh" >&2; exit 2; }
+[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/package_release.sh (bash), not via sh" >&2; usage >&2; exit 2; }
 set -euo pipefail
 # After "--" every argument is a file name, even with a leading '-'
 # (`package_release.sh -- -weird.zip` archives to -weird.zip). "$@" is rebuilt

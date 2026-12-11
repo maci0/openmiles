@@ -206,6 +206,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.step not in {"test", "test-baseline"}:
+        print(parser.format_usage(), file=sys.stderr, end="")
         print(
             f"{PROG}: --step must be 'test' or 'test-baseline', got '{args.step}'",
             file=sys.stderr,

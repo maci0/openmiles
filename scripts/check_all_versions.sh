@@ -73,7 +73,7 @@ if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
   printf '%s %s\n' "${0##*/}" "$v"
   exit 0
 fi
-[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/check_all_versions.sh (bash), not via sh" >&2; exit 2; }
+[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/check_all_versions.sh (bash), not via sh" >&2; usage >&2; exit 2; }
 set -euo pipefail
 # Pin collation and timezone for this process and its children (as
 # package_release.sh and the Makefile do): `make parity` exports them, but a
