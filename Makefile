@@ -149,11 +149,11 @@ compile-all: check-toolchain
 	zig build compile-all --summary all
 
 # Every declared test name, one per line, for picking a FILTER substring
-# without grepping src/ by hand. Names print as written in source, escapes
-# included; FILTER matches the unescaped name, so a name carrying an escape
-# filters by any plain substring of it.
+# without grepping src/ by hand. Names print unescaped, as the runner
+# prints them and FILTER matches them: `\\` in source is one backslash
+# here, so a listed name used verbatim as FILTER runs that test.
 list-tests:
-	@grep -rhoE 'test "[^"]*"' src | sed 's/^test "//; s/"$$//' | LC_ALL=C sort -u
+	@grep -rhoE 'test "(([^"\\]|\\.)*)"' src | sed 's/^test "//; s/"$$//; s/\\\(.\)/\1/g' | LC_ALL=C sort -u
 
 # make test FILTER=<substring> runs only tests whose name contains it
 # (seconds instead of minutes).
@@ -640,7 +640,7 @@ check-setup:
 	elif [ "`objdump --version | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1`" != "$(OBJDUMP_VERSION)" ]; then echo "note: objdump `objdump --version | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1` found, objdump $(OBJDUMP_VERSION) required by the release smoke test (see OBJDUMP_VERSION)" >&2; fi; \
 	if ! command -v zip >/dev/null 2>&1; then echo "note: zip $(ZIP_VERSION) not found on PATH; only scripts/package_release.sh needs it (see ZIP_VERSION; CONTRIBUTING.md Setup)" >&2; \
 	elif [ "`zip -v 2>/dev/null | sed -n 's/^This is Zip \([^ ]*\).*/\1/p' | head -1`" != "$(ZIP_VERSION)" ]; then echo "note: zip `zip -v 2>/dev/null | sed -n 's/^This is Zip \([^ ]*\).*/\1/p' | head -1` found, zip $(ZIP_VERSION) required by scripts/package_release.sh (see ZIP_VERSION)" >&2; fi; \
-	if [ $$fail -eq 0 ]; then echo "setup ok: zig $(ZIG_VERSION), uv $(UV_VERSION), python $(PYTHON_VERSION), ruff $(RUFF_VERSION), yamllint $(YAMLLINT_VERSION), shellcheck $(SHELLCHECK_VERSION), git $(GIT_MIN_VERSION)+"; else echo "run 'make setup-tools' for the Python linters, then re-run 'make check-setup'; zig/uv/shellcheck/Python/git installs are in CONTRIBUTING.md Setup" >&2; exit 1; fi
+	if [ $$fail -eq 0 ]; then echo "setup ok: zig $(ZIG_VERSION), uv $(UV_VERSION), python $(PYTHON_VERSION), ruff $(RUFF_VERSION), yamllint $(YAMLLINT_VERSION), shellcheck $(SHELLCHECK_VERSION), git $(GIT_MIN_VERSION)+"; elif ! command -v uv >/dev/null 2>&1; then echo "install uv $(UV_VERSION) first (CONTRIBUTING.md Setup), then run 'make setup-tools', then re-run 'make check-setup'" >&2; exit 1; else echo "run 'make setup-tools' for the Python linters, then re-run 'make check-setup'; zig/uv/shellcheck/Python/git installs are in CONTRIBUTING.md Setup" >&2; exit 1; fi
 
 check-host-tools:
 	@command -v shellcheck >/dev/null 2>&1 || { echo "error: shellcheck $(SHELLCHECK_VERSION) not found on PATH; 'make lint' shellchecks scripts/*.sh and the workflow run blocks" >&2; exit 1; }

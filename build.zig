@@ -102,11 +102,10 @@ fn runningZigVersion(b: *std.Build) []const u8 {
 const max_test_scan_bytes: usize = 16 * 1024 * 1024;
 
 /// The number of `test "name"` declarations under src/ whose name contains
-/// `filter`, and whether the one named `want` (may be null) is among them.
-/// Walks the whole tree, since whether the filter names only `want` depends
-/// on every match. Matches as the runner does, but from sources rather than
+/// `filter`, and whether any name matched. Walks the whole tree.
+/// Matches as the runner does, but from sources rather than
 /// the compiled list, so a rejected filter never costs a build.
-fn testNameMatch(b: *std.Build, filter: []const u8, want: ?[]const u8) struct { count: usize, want_matched: bool } {
+fn testNameMatch(b: *std.Build, filter: []const u8) struct { count: usize, want_matched: bool } {
     const io = b.graph.io;
     // Package-root rule as in zonField: under a consumer the cwd's src/ is
     // the wrong tree. Tracked so a cached configuration cannot carry a
@@ -145,7 +144,7 @@ fn testNameMatch(b: *std.Build, filter: []const u8, want: ?[]const u8) struct { 
             }
         };
         defer b.allocator.free(src);
-        countTestNames(src, filter, want, &count, &want_matched);
+        countTestNames(src, filter, &count, &want_matched);
     }
     if (unreadable) {
         std.debug.print("error: -Dtest-filter scan left a source unread: refusing to report no match over an incomplete scan\n", .{});
@@ -191,7 +190,7 @@ fn rootMatchesFilter(b: *std.Build, root_rel: []const u8, filter: []const u8) bo
     defer b.allocator.free(root_src);
     var count: usize = 0;
     var matched = false;
-    countTestNames(root_src, filter, null, &count, &matched);
+    countTestNames(root_src, filter, &count, &matched);
     if (matched) return true;
     var files: std.ArrayListUnmanaged([]const u8) = .empty;
     defer files.deinit(b.allocator);
@@ -211,7 +210,7 @@ fn rootMatchesFilter(b: *std.Build, root_rel: []const u8, filter: []const u8) bo
         const text = src_dir.readFileAlloc(io, rel, b.allocator, .limited(max_test_scan_bytes)) catch return true;
         defer b.allocator.free(text);
         var inner_matched = false;
-        countTestNames(text, filter, null, &count, &inner_matched);
+        countTestNames(text, filter, &count, &inner_matched);
         if (inner_matched) return true;
         var j: usize = 0;
         while (std.mem.indexOfPos(u8, text, j, marker)) |at| {
@@ -241,12 +240,12 @@ fn resolveImportPath(allocator: std.mem.Allocator, from_rel: []const u8, rel: []
 }
 
 /// Count the `test "name"` declarations in one source whose name contains
-/// `filter`, noting whether `want` is among them. Only the literal form is
+/// `filter`, setting `want_matched` on any match. Only the literal form is
 /// read. An anonymous (`test {`) or decl-ref (`test name {`) block has no
 /// string for a filter to match, so it would read as unmatched while still
 /// running unfiltered; refuse it at configure instead. The gates
 /// (check_test_collection.py, check_test_skips.py) fail the same shape.
-fn countTestNames(src: []const u8, filter: []const u8, want: ?[]const u8, count: *usize, want_matched: *bool) void {
+fn countTestNames(src: []const u8, filter: []const u8, count: *usize, want_matched: *bool) void {
     // Anonymous/decl-ref shapes, line-anchored like the gates' regexes:
     // `test {` at once, or `test <ident> {` (a dotted decl path included).
     // Offset 0 has no preceding newline, so seed the scan there too.
@@ -269,16 +268,50 @@ fn countTestNames(src: []const u8, filter: []const u8, want: ?[]const u8, count:
     var pos: usize = 0;
     while (std.mem.indexOfPos(u8, src, pos, decl)) |at| {
         const start = at + decl.len;
-        const end = std.mem.indexOfScalarPos(u8, src, start, '"') orelse return;
+        // The closing quote is the first unescaped `"`: a name carrying
+        // `\"` must not desync the scan for every later declaration.
+        var end: usize = start;
+        while (end < src.len and src[end] != '"') : (end += 1) {
+            if (src[end] == '\\' and end + 1 < src.len) end += 1;
+        }
+        if (end >= src.len) return;
         const name = src[start..end];
-        if (std.mem.indexOf(u8, name, filter) != null) {
+        // Match the unescaped name, as the test runner and
+        // scripts/filter_roots.py do: `\\` in source is one backslash in
+        // the printed name a FILTER is matched against.
+        if (std.mem.indexOf(u8, name, filter) != null or containsUnescaped(name, filter)) {
             count.* += 1;
-            if (want) |w| {
-                if (std.mem.eql(u8, name, w)) want_matched.* = true;
-            }
+            want_matched.* = true;
         }
         pos = end + 1;
     }
+}
+
+/// Whether `needle` occurs in `raw` once simple `\<char>` escapes fold to
+/// `<char>`, as scripts/gate_common.py's zig_unescape folds them for the
+/// runner's printed names. A trailing lone backslash folds to itself.
+fn containsUnescaped(raw: []const u8, needle: []const u8) bool {
+    if (needle.len == 0) return true;
+    var buf: [4096]u8 = undefined;
+    const folded = foldEscapes(raw, buf[0..]) orelse return std.mem.indexOf(u8, raw, needle) != null;
+    return std.mem.indexOf(u8, folded, needle) != null;
+}
+
+fn foldEscapes(raw: []const u8, buf: []u8) ?[]const u8 {
+    if (raw.len > buf.len) return null;
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < raw.len) {
+        if (raw[i] == '\\' and i + 1 < raw.len) {
+            buf[n] = raw[i + 1];
+            i += 2;
+        } else {
+            buf[n] = raw[i];
+            i += 1;
+        }
+        n += 1;
+    }
+    return buf[0..n];
 }
 
 const OpenmilesModule = struct {
@@ -682,7 +715,7 @@ pub fn build(b: *std.Build) void {
             std.debug.print("       run without -Dtest-filter to run the whole suite\n", .{});
             std.process.exit(2);
         }
-        const match = testNameMatch(b, f, null);
+        const match = testNameMatch(b, f);
         if (match.count == 0) {
             std.debug.print("error: no test name in src/ contains '{s}'\n", .{f});
             std.debug.print("       run without -Dtest-filter to run the whole suite\n", .{});

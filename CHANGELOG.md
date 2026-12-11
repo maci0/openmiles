@@ -161,6 +161,11 @@ OpenMiles records notable changes using
   `test-baseline-main`/`test-baseline-engine`), so a conversion-only
   baseline run and a single-root edit-loop run no longer recompile the
   other root's bundle to run zero tests. No exported behaviour change.
+- A filtered test run (`-Dtest-filter`, `make test FILTER=`) now runs the
+  tests it names instead of exiting 0 having run zero tests: the
+  per-root filter scan (`scripts/filter_roots.py`) names the binary each
+  filter matches in, and `build.zig` refuses a filter matching no
+  declared test name before any compile work.
 
 ## [0.11.10] - 2026-12-11
 

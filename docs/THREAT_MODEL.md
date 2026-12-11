@@ -35,7 +35,7 @@ TinyMidiLoader (`tml.h`, via `tml_load_memory` at
 `MA_NO_RESOURCE_MANAGER`
 (`src/bindings/c_impl.c:3 MA_NO_RESOURCE_MANAGER`), so the encoder,
 waveform-generation, and resource-manager paths are not compiled in; the same
-three defines are set on the translate-C declaration view (`build.zig:466 tma`).
+three defines are set on the translate-C declaration view (`build.zig:499 tma`).
 Its built-in MP3/WAV/FLAC decoders are compiled in; Ogg Vorbis is not (no
 `stb_vorbis.h` is vendored),
 so `.ogg` streams remain with an external `.asi` plugin
@@ -601,7 +601,7 @@ Gaps:
 | Unpredictable exclusive temp file | `src/api/rib.zig:436 exclusive` | Temp-file pre-planting and name race |
 | Orphan temp-image sweep on open, exact shape only | `src/api/rib.zig:302 sweepOrphanTempImages`, `src/api/rib.zig:346 isTempImageName` | Dead-process temp images accumulating; a wider glob would delete game-owned files, and a symlink with the orphan shape would delete its target. Sweep skips non-regular files (`src/api/rib.zig:315 file`), so a symlink with that shape is never unlinked through |
 | Driver-list unlink on provider free, every live driver | `src/root.zig:1255 removeFirst` | Freed scan module handed out again or freed twice from any live driver's list; snapshot failure falls back to the last driver (`src/root.zig:1255 removeFirst`) |
-| Release PE hardening asserted, stack canaries | `build.zig:448 stackCanariesFor`, `.github/workflows/release.yml:402 DYNAMIC_BASE` | Memory-corruption exploitability in the shipped x86-windows ReleaseFast DLL: ASLR (`DYNAMIC_BASE`) and NX (`NX_COMPAT`) asserted on the built image before publish, stack canaries on non-Debug builds. GUARD_CF is asserted absent (no Zig 0.17.1 option; `.github/workflows/release.yml:409 GUARD_CF`), so control-flow guard is a named gap on a toolchain bump, not a claimed control |
+| Release PE hardening asserted, stack canaries | `build.zig:481 stackCanariesFor`, `.github/workflows/release.yml:402 DYNAMIC_BASE` | Memory-corruption exploitability in the shipped x86-windows ReleaseFast DLL: ASLR (`DYNAMIC_BASE`) and NX (`NX_COMPAT`) asserted on the built image before publish, stack canaries on non-Debug builds. GUARD_CF is asserted absent (no Zig 0.17.1 option; `.github/workflows/release.yml:409 GUARD_CF`), so control-flow guard is a named gap on a toolchain bump, not a claimed control |
 | Release attested pre-publish, draft, fail-on-unmatched | `.github/workflows/release.yml:532 provenance`, `.github/workflows/release.yml:554 draft` | Substituted/stale zip unverifiable; SHA256SUMS proves consistency, not origin |
 | Token minimization, tag validation | `.github/workflows/release.yml:22 permissions`, `.github/workflows/release.yml:59 TAG` | Build job gaining write scopes; dispatch tag steering publish |
 | Redist rescan only on an actual path change | `src/root.zig:1696 unchanged` | Repeated directory walks and double plugin loads from a game that re-sets the same redist path |
