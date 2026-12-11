@@ -1305,13 +1305,27 @@ pub const Sequence = struct {
         // the tail branch, the EOF timestamp) use the local directly,
         // so no acquire load runs per note or per beat.
         var clock_ms: f64 = self.timeMs();
+        // Channel map snapshot for this callback: one load per slot instead
+        // of one per event. setChannelMap takes state_mutex (held here via
+        // tryLock for the whole callback), so no writer can change a slot
+        // mid-callback and every event resolves as before.
+        const phys_channels: [16]i32 = .{
+            self.channel_map[0].load(.acquire),  self.channel_map[1].load(.acquire),
+            self.channel_map[2].load(.acquire),  self.channel_map[3].load(.acquire),
+            self.channel_map[4].load(.acquire),  self.channel_map[5].load(.acquire),
+            self.channel_map[6].load(.acquire),  self.channel_map[7].load(.acquire),
+            self.channel_map[8].load(.acquire),  self.channel_map[9].load(.acquire),
+            self.channel_map[10].load(.acquire), self.channel_map[11].load(.acquire),
+            self.channel_map[12].load(.acquire), self.channel_map[13].load(.acquire),
+            self.channel_map[14].load(.acquire), self.channel_map[15].load(.acquire),
+        };
         while (framesProcessed < frameCount) {
             const framesRemaining = frameCount - framesProcessed;
             if (self.current_msg) |msg| {
                 const timeToNextEvent = @as(f64, @floatFromInt(msg.*.time)) - clock_ms;
                 if (timeToNextEvent <= 0) {
                     var xmidi_jumped = false;
-                    const phys_ch = self.mapChannel(msg.*.channel);
+                    const phys_ch = phys_channels[@as(usize, @intCast(@min(@max(msg.*.channel, 0), 15)))];
                     switch (msg.*.type) {
                         tsf.TML_NOTE_ON => {
                             // Use channel-aware API: tsf_note_on's second arg is preset_index,
