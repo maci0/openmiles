@@ -333,7 +333,9 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
         if (fr == 0) break;
         // Cap decoded PCM at the file-load bound: a crafted header/length must
         // not expand a small image without limit (decompression bomb).
-        if (@as(u64, @intCast(list.items.len)) + fr * channels > limits.max_file_load_bytes / 2) {
+        // Saturating add: `fr` is decoder-reported, so a plain add can wrap
+        // past the cap and admit the oversize decode it guards.
+        if (@as(u64, @intCast(list.items.len)) +| fr *| channels > limits.max_file_load_bytes / 2) {
             return error.DecodeFailed;
         }
         list.appendSlice(allocator, chunk[0..@intCast(fr * channels)]) catch return error.OutOfMemory;

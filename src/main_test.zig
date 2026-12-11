@@ -10942,6 +10942,16 @@ test "StreamSource.bufferInfo reports each slot's play position and length" {
     try testing.expectEqual(@as(u32, first.len), len0);
     try testing.expectEqual(@as(u32, 0), pos1);
     try testing.expectEqual(@as(u32, second.len), len1);
+
+    // A depth below 2 cannot be set through the public clamp (min_slots is
+    // 2), so drive the field directly: slotInfo zeroes past-depth reads and
+    // bufferInfo must not leak the slot-1 buffer through the legacy path.
+    ss.slot_count = 1;
+    ss.bufferInfo(&pos0, &len0, &pos1, &len1);
+    try testing.expectEqual(@as(u32, 4), pos0);
+    try testing.expectEqual(@as(u32, first.len), len0);
+    try testing.expectEqual(@as(u32, 0), pos1);
+    try testing.expectEqual(@as(u32, 0), len1);
 }
 
 test "StreamSource.isStarved latches until the next submission" {

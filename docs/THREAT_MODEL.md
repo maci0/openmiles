@@ -325,7 +325,7 @@ directory scan.
    directory pointing at a download or per-user shared folder extends plugin
    execution to every plugin extension found there.
 3. `RIB_load_provider_library` (`src/api/rib.zig:551 RIB_load_provider_library`,
-   and its stdcall alias `src/api/rib.zig:899 RIB_load_provider_library_std`)
+   and its stdcall alias `src/api/rib.zig:901 RIB_load_provider_library_std`)
    gates a game-supplied path, answers a repeat load of a held module with that
    module, and otherwise calls `Provider.load` directly
    (`src/api/rib.zig:558 isSafeProviderLibraryPath`,

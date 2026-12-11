@@ -151,12 +151,12 @@ pub const StreamSource = struct {
     }
 
     pub fn bufferInfo(self: *StreamSource, pos0: *u32, len0: *u32, pos1: *u32, len1: *u32) void {
-        self.mutex.lockUncancelable(io);
-        defer self.mutex.unlock(io);
-        pos0.* = byteLenU32(self.slots[0].pos);
-        len0.* = byteLenU32(self.slots[0].len);
-        pos1.* = byteLenU32(self.slots[1].pos);
-        len1.* = byteLenU32(self.slots[1].len);
+        // Delegate to slotInfo per slot: it zeroes reads past the active
+        // ring depth, as slot_info for a shrunken ring already does. Reading
+        // slots 0/1 directly leaked a buffer submitted before the depth
+        // dropped below 2 through this legacy two-slot readout.
+        self.slotInfo(0, pos0, len0);
+        self.slotInfo(1, pos1, len1);
     }
 
     /// Play position and length held in one ring slot. A slot past the current

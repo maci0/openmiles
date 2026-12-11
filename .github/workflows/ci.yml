@@ -316,7 +316,8 @@ jobs:
           printf '%s\n' "$notes" \
             | grep -v "Miles 6" \
             | grep -v "preference defaults" || true
-          echo "note: 'AIL_set_sample_info channel_mask round-trips via channel_count' skipped: mss_version < 80 in this build (v8+ field only)"
+          echo "note: 'AIL_set_sample_info channel_mask round-trips" \
+            "via channel_count' skipped: mss_version < 80 in this build (v8+ field only)"
           zig build test -Dmss-version=4 --summary all
 
       - name: Collect every declared test

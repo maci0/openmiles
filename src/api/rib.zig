@@ -846,7 +846,9 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
         }
         if (fr == 0) break;
         // Cap decoded PCM at the file-load bound (decompression bomb).
-        if (@as(u64, @intCast(all_pcm.items.len)) + fr * pcm_bytes_per_frame > openmiles.max_file_load_bytes) {
+        // Saturating add/mul: `fr` is decoder-reported, so a plain add can
+        // wrap past the cap and admit the oversize decode it guards.
+        if (@as(u64, @intCast(all_pcm.items.len)) +| fr *| pcm_bytes_per_frame > openmiles.max_file_load_bytes) {
             openmiles.setLastError("AIL_decompress_ASI: decoded output exceeds the size limit");
             return 0;
         }

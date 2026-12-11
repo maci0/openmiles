@@ -236,21 +236,19 @@ def v4_mode_problems() -> list[str]:
         return []
     lines = text.splitlines()
     problems = []
-    if "print_test_skips" not in text or not any(
-        V4_CHANNEL_MASK_TEST in ln for ln in lines
-    ):
+    if "print_test_skips" not in text or not any(V4_CHANNEL_MASK_TEST in ln for ln in lines):
         problems.append(
             "MODE     the mss-version 4 tests in .github/workflows/ci.yml never "
             f"print the '{V4_CHANNEL_MASK_TEST}...' skip note; at v4 that test "
             "skips (v8+ field only) while the default notes omit it"
         )
-    for needle in V4_DEFAULT_ONLY:
-        if not any("grep -v" in ln and needle in ln for ln in lines):
-            problems.append(
-                "MODE     the mss-version 4 tests in .github/workflows/ci.yml never "
-                f"filter '{needle}' from the default skip notes; at v4 those "
-                "tests run, so the note would claim a skip that did not happen"
-            )
+    problems.extend(
+        "MODE     the mss-version 4 tests in .github/workflows/ci.yml never "
+        f"filter '{needle}' from the default skip notes; at v4 those "
+        "tests run, so the note would claim a skip that did not happen"
+        for needle in V4_DEFAULT_ONLY
+        if not any("grep -v" in ln and needle in ln for ln in lines)
+    )
     return problems
 
 

@@ -81,6 +81,9 @@ OpenMiles records notable changes using
   parse of converted SMF.
 - CLI exit codes and pipe handling align across gates and harnesses.
 - Enumerate-visit counts replace a benchmark citation in the tests.
+- Sized bare-pointer sample loads decode through bounded callbacks at the
+  header-declared extent, so a lying RIFF size cannot slice past the
+  caller's allocation.
 
 ## [0.11.1] - 2026-12-11
 
