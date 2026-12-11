@@ -1038,26 +1038,17 @@ pub fn AIL_WAV_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32, r
     };
     defer openmiles.global_allocator.free(wav);
     const io = openmiles.io;
-    const file = openmiles.fs_compat.createFileTruncating(io, out_path) catch |err| {
-        log("AIL_WAV_file_write: cannot create '{s}' ({any})\n", .{ out_path, err });
-        openmiles.setFileErrorFmt("AIL_WAV_file_write: cannot create '{s}'", .{out_path});
-        return 0;
-    };
-    // Via fs_compat.writeAll like AIL_file_write, so an injected short write
-    // is reported, not a truncated WAV returning 1.
-    const written = openmiles.fs_compat.writeAll(io, file, out_path, wav) catch |err| {
-        log("AIL_WAV_file_write: writing {d} bytes to '{s}' failed ({any}); the partial file is removed\n", .{ wav.len, out_path, err });
-        openmiles.fs_compat.discardPartial(io, file, out_path, "AIL_WAV_file_write");
+    // Staged like AIL_file_write: a failed or short write stores nothing, so
+    // an injected short write is reported and any previous file is intact.
+    const written = openmiles.fs_compat.writeWholeFile(io, out_path, wav) catch |err| {
+        log("AIL_WAV_file_write: writing {d} bytes to '{s}' failed ({any}); nothing was stored\n", .{ wav.len, out_path, err });
         openmiles.setFileErrorFmt("AIL_WAV_file_write: write of {d} bytes to '{s}' failed", .{ wav.len, out_path });
         return 0;
     };
     if (written != wav.len) {
-        log("AIL_WAV_file_write: wrote {d} of {d} bytes to '{s}'; the partial file is removed\n", .{ written, wav.len, out_path });
-        openmiles.fs_compat.discardPartial(io, file, out_path, "AIL_WAV_file_write");
         openmiles.setFileErrorFmt("AIL_WAV_file_write: write of {d} bytes to '{s}' failed", .{ wav.len, out_path });
         return 0;
     }
-    file.close(io);
     return 1;
 }
 /// Hand a freshly built WAV to the caller as a malloc'd buffer (free with

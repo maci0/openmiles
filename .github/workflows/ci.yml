@@ -132,9 +132,9 @@ jobs:
           key: ${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-${{ hashFiles('build.zig.zon') }}
 
       # uv's wheel cache, at the RUNNER_TEMP/uv-cache the linter install
-      # step sets UV_CACHE_DIR to. Keyed on the tools file hash; the restore
-      # prefix lets an edited file still hit, since uv verifies each wheel
-      # by hash on install. Ubuntu only, like every uv step.
+      # step sets UV_CACHE_DIR to. Keyed exactly on the tools file hash, no
+      # restore-keys prefix: a prefix fallback would restore a wheel cache
+      # saved under older pins. Ubuntu only, like every uv step.
       - name: Cache uv wheels
         id: cache-uv
         if: matrix.os == 'ubuntu-24.04'
@@ -142,8 +142,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/uv-cache
           key: ${{ runner.os }}-uv-${{ hashFiles('scripts/requirements-tools.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-uv-
 
       # The pins below are read from the Makefile, as in release.yml;
       # scripts/check_toolchain_pins.py fails a workflow that repeats one.

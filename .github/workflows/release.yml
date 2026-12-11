@@ -202,17 +202,15 @@ jobs:
           key: release-${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-${{ hashFiles('build.zig.zon') }}
 
       # uv's wheel cache, at the RUNNER_TEMP/uv-cache the linter install
-      # step sets UV_CACHE_DIR to. Keyed on the tools file hash; the restore
-      # prefix lets an edited file still hit, since uv verifies each wheel
-      # by hash on install. release- prefix as for the Zig cache above.
+      # step sets UV_CACHE_DIR to. Keyed exactly on the tools file hash, no
+      # restore-keys prefix, as for the Zig cache above. release- prefix
+      # as there: this job holds write permissions CI lacks.
       - name: Cache uv wheels
         id: cache-uv
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ runner.temp }}/uv-cache
           key: release-${{ runner.os }}-uv-${{ hashFiles('scripts/requirements-tools.txt') }}
-          restore-keys: |
-            release-${{ runner.os }}-uv-
 
       # Log cache reuse, as in ci.yml: `cache-hit` is true only for the
       # exact key; a miss here is a cold cache (no restore-keys fallback).

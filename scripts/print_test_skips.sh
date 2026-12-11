@@ -23,9 +23,9 @@
 #   * openLog refuses a pre-planted symlink and openLogFile exclusive
 #     refuses a link where the log name was absent (src/utils/logger.zig),
 #     load refuses a path whose final component is a symlink
-#     (src/rib/provider.zig) and createFileTruncating refuses a
-#     pre-planted symlink and leaves its target intact, or a link
-#     swapped in after the rename (src/utils/fs_compat.zig) - skip on
+#     (src/rib/provider.zig) and writeWholeFile refuses a pre-planted
+#     symlink and leaves its target intact (src/utils/fs_compat.zig) -
+#     skip on
 #     Windows, where creating a symlink needs a privilege the tests do
 #     not take; run on every POSIX leg.
 #   * preference defaults cover the 3.x..8.x Pref values
@@ -169,8 +169,7 @@ if [ "$is_windows" -eq 1 ]; then
 printf '%s\n' "note: 'openLog refuses a pre-planted symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 printf '%s\n' "note: 'openLogFile exclusive refuses a link where the log name was absent' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 printf '%s\n' "note: 'load refuses a path whose final component is a symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
-printf '%s\n' "note: 'createFileTruncating refuses a pre-planted symlink and leaves its target intact' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
-printf '%s\n' "note: 'createFileTruncating refuses a link swapped in after the rename' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
+printf '%s\n' "note: 'writeWholeFile refuses a pre-planted symlink and leaves its target intact' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 fi
 
 # Engine-binary skips (src/utils/dynlib.zig).

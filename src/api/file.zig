@@ -43,31 +43,23 @@ pub fn AIL_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32) callc
         openmiles.setFileError("Path contains '..' or names a device/stream");
         return 0;
     }
-    const file = fs_compat.createFileTruncating(io, path) catch |err| {
+    const buf: [*]const u8 = @ptrCast(@alignCast(data));
+    // Staged whole-file write: bytes land in an entropy-named neighbour and
+    // rename over `path` only when complete, so a failed or short write
+    // stores nothing and any previous file at `path` stays intact.
+    const written = fs_compat.writeWholeFile(io, path, buf[0..len]) catch |err| {
         // AIL_file_error() is this call's only channel: name the file and
         // reason so a missing directory is distinguishable from a full disk.
-        log("AIL_file_write: cannot create '{s}' ({any})\n", .{ path, err });
-        openmiles.setFileErrorFmt("Cannot create '{s}'", .{path});
-        return 0;
-    };
-    const buf: [*]const u8 = @ptrCast(@alignCast(data));
-    // Through the compat shim, like every engine whole-file write, so an
-    // injected truncate_write schedule can produce a short write.
-    const written = fs_compat.writeAll(io, file, path, buf[0..len]) catch |err| {
-        log("AIL_file_write: writing {d} bytes to '{s}' failed ({any}); the partial file is removed\n", .{ len, path, err });
-        fs_compat.discardPartial(io, file, path, "AIL_file_write");
+        log("AIL_file_write: writing {d} bytes to '{s}' failed ({any}); nothing was stored\n", .{ len, path, err });
         openmiles.setFileErrorFmt("Write of {d} bytes to '{s}' failed", .{ len, path });
         return 0;
     };
-    // A short write fails: remove the prefix on disk so a later read cannot
-    // take it for the complete file.
     if (written != len) {
-        log("AIL_file_write: wrote {d} of {d} bytes to '{s}'; the partial file is removed\n", .{ written, len, path });
-        fs_compat.discardPartial(io, file, path, "AIL_file_write");
+        // writeWholeFile reports a short write as an error, so this is
+        // unreachable; keep the refusal explicit.
         openmiles.setFileErrorFmt("Write of {d} bytes to '{s}' failed", .{ len, path });
         return 0;
     }
-    file.close(io);
     return 1;
 }
 // SDK arg order is (open, close, SEEK, READ), not (open, close, read, seek).

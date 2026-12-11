@@ -41,6 +41,18 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.17] - 2026-12-11
+
+### Fixed
+
+- Scrub the `AIL_last_error` and `AIL_file_error` buffers of control and bidi
+  characters, so a game-named path cannot forge log lines or render reversed
+  in the message a game logs or shows; stage the `AIL_file_write` and
+  `AIL_WAV_file_write` whole-file writes through an entropy-named neighbour
+  that renames over the destination only when complete, so a failed write
+  stores nothing and leaves any previous file intact, and refuse a symlink
+  final component without following it (`fs_compat.writeWholeFile`).
+
 ## [0.11.16] - 2026-12-11
 
 ### Changed
@@ -3058,7 +3070,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.16...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.17...HEAD
+[0.11.17]: https://github.com/maci0/openmiles/compare/v0.11.16...v0.11.17
 [0.11.16]: https://github.com/maci0/openmiles/compare/v0.11.15...v0.11.16
 [0.11.15]: https://github.com/maci0/openmiles/compare/v0.11.14...v0.11.15
 [0.11.14]: https://github.com/maci0/openmiles/compare/v0.11.13...v0.11.14

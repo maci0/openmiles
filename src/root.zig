@@ -1894,20 +1894,16 @@ pub const sleep = clock_mod.sleep;
 
 // --- Simulation seed ---
 
-// The library's only run-to-run randomness reaching observable output: the
-// name an ASI provider image is written under. OS entropy there would block
-// byte-for-byte replay, so a simulated run needs this seed as well as the
-// virtual clock. Unseeded, the draw is secure entropy (name unguessable);
-// seeded, a PRNG sequence, so only a simulation gets a predictable name.
-var sim_prng: ?std.Random.DefaultPrng = null;
-var sim_prng_mutex: std.Io.Mutex = .init;
+// The PRNG state lives in utils/name_random.zig (a std-only leaf) so
+// fs_compat.zig's temp neighbour names draw from it without importing this
+// hub, which imports fs_compat back. Same pattern as clock.zig above. The
+// virtual-clock installs stay here, beside `useVirtualClock`.
+const name_random = @import("utils/name_random.zig");
 
 /// Start a simulated run at a fixed epoch with `seed` as the source for every
 /// invented name. The seed and the step sequence together determine the run.
 pub fn startSimulation(seed: u64) void {
-    sim_prng_mutex.lockUncancelable(io);
-    sim_prng = std.Random.DefaultPrng.init(seed);
-    sim_prng_mutex.unlock(io);
+    name_random.installSeed(seed);
     useVirtualClock(0);
     // The seed is the replay key, and a test runner usually reports only the
     // failure, so this log line is where it survives.
@@ -1916,31 +1912,20 @@ pub fn startSimulation(seed: u64) void {
 
 /// End a simulated run: back to the platform clock and to secure entropy.
 pub fn endSimulation() void {
-    sim_prng_mutex.lockUncancelable(io);
-    sim_prng = null;
-    sim_prng_mutex.unlock(io);
+    name_random.clearSeed();
     useRealClock();
 }
 
 /// True while a simulation seed is installed.
 pub fn isSimulated() bool {
-    sim_prng_mutex.lockUncancelable(io);
-    defer sim_prng_mutex.unlock(io);
-    return sim_prng != null;
+    return name_random.isSeeded();
 }
 
 /// Fill `buf` with bytes for a name that must not be predictable: secure
 /// entropy in production, the seeded PRNG under a simulation, an error (not a
 /// guessable stand-in) when entropy is unavailable.
 pub fn randomNameBytes(buf: []u8) !void {
-    sim_prng_mutex.lockUncancelable(io);
-    if (sim_prng) |*prng| {
-        prng.random().bytes(buf);
-        sim_prng_mutex.unlock(io);
-        return;
-    }
-    sim_prng_mutex.unlock(io);
-    try io.randomSecure(buf);
+    try name_random.fillRandomNameBytes(buf);
 }
 
 // --- Startup time ---

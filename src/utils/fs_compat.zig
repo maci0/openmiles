@@ -5,6 +5,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const logger = @import("logger.zig");
 const wide = @import("wide.zig");
+const name_random = @import("name_random.zig");
 
 const log = logger.log;
 const is_windows = builtin.os.tag == .windows;
@@ -229,14 +230,78 @@ pub fn writeAll(io: std.Io, file: std.Io.File, path: []const u8, bytes: []const 
     return len;
 }
 
-/// Close `file` and remove `path`, naming the caller in a failed removal so
-/// the partial file a whole-file writer leaves behind is traceable. Used by
-/// both whole-file write exports after a failed or short write.
-pub fn discardPartial(io: std.Io, file: std.Io.File, path: []const u8, caller: []const u8) void {
-    file.close(io);
-    deleteFile(io, path) catch |del_err| {
-        log("{s}: cannot remove partial '{s}' ({any}); it stays on disk\n", .{ caller, path, del_err });
+fn stagedName(path: []const u8, buf: []u8) ![]const u8 {
+    // The neighbour carries the library's name entropy, like the ASI temp
+    // image's: an address-derived suffix was predictable to any local
+    // attacker who can pre-create (or symlink) the neighbour and so refuse
+    // or redirect the overwrite. Under a simulation the draw is the seeded
+    // PRNG, so a replayed run invents the same neighbour.
+    var suffix: [8]u8 = undefined;
+    try name_random.fillRandomNameBytes(&suffix);
+    const hex = std.fmt.bytesToHex(suffix, .lower);
+    return std.fmt.bufPrint(buf, "{s}.omstg{s}", .{ path, &hex }) catch error.NameTooLong;
+}
+
+const staged_permissions: std.Io.File.Permissions = if (builtin.os.tag == .windows) .default_file else .fromMode(0o600);
+
+/// Whether a stat `kind` proves a regular file. `.unknown` (a filesystem
+/// that does not classify its entries) proves nothing, so it is accepted
+/// only on Windows, where std.Io reports every entry in an unclassified
+/// directory as `.unknown`; on POSIX a plain file stats as `.file`, and an
+/// `.unknown` here is a directory, FIFO, or device the check must refuse.
+fn isRegularKind(kind: std.Io.File.Kind) bool {
+    if (kind == .file) return true;
+    if (kind != .unknown) return false;
+    return builtin.os.tag == .windows or builtin.os.tag == .uefi;
+}
+
+/// Write `bytes` whole to `path` through an exclusive staging neighbour in
+/// the same directory, renaming over `path` only once every byte is stored
+/// and synced. A short or failed write removes the neighbour and leaves any
+/// existing `path` untouched, replacing the truncating create the write
+/// exports used, which destroyed the previous save before its replacement
+/// was known to fit. A symlink final component at `path` is refused before
+/// the rename (the rename would replace the link itself, never its target,
+/// but a link there is not the file the caller named). The fault seam on
+/// writes keys on `path`, not the staging name, so a schedule naming the
+/// destination still produces the short write it models. Returns the bytes
+/// stored (`bytes.len` on success).
+pub fn writeWholeFile(io: std.Io, path: []const u8, bytes: []const u8) !usize {
+    if (fault) |f| if (f.open) |hook| if (hook(path)) |err| return err;
+    // Refuse a non-regular final component without following it, as the
+    // truncating create did. A missing name is fine (the rename creates it).
+    if (std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false })) |st| {
+        if (!isRegularKind(st.kind)) return error.PathAlreadyExists;
+    } else |err| switch (err) {
+        error.FileNotFound => {},
+        else => return err,
+    }
+    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const tmp = try stagedName(path, &tmp_buf);
+    const tmpf = try createFile(io, tmp, .{ .exclusive = true, .permissions = staged_permissions });
+    const len = writeLength(path, bytes.len);
+    tmpf.writeStreamingAll(io, bytes[0..len]) catch |err| {
+        tmpf.close(io);
+        deleteFile(io, tmp) catch {};
+        return err;
     };
+    tmpf.sync(io) catch |err| {
+        tmpf.close(io);
+        deleteFile(io, tmp) catch {};
+        return err;
+    };
+    tmpf.close(io);
+    if (len != bytes.len) {
+        deleteFile(io, tmp) catch {};
+        return error.ShortWrite;
+    }
+    std.Io.Dir.cwd().rename(tmp, std.Io.Dir.cwd(), path, io) catch |err| {
+        deleteFile(io, tmp) catch |del_err| {
+            log("fs_compat: cannot remove staged neighbour '{s}' after a failed rename onto '{s}' ({any}); it stays on disk\n", .{ tmp, path, del_err });
+        };
+        return err;
+    };
+    return len;
 }
 
 pub fn openFile(io: std.Io, path: []const u8, options: std.Io.Dir.OpenFileOptions) !std.Io.File {
@@ -313,79 +378,6 @@ pub fn createFile(io: std.Io, path: []const u8, flags: std.Io.Dir.CreateFileOpti
 /// the verified handle, so a link swapped in between the rename and the
 /// reopen is refused before any byte of its target is touched. On Windows
 /// the rename also replaces the link, and the no-follow stat reports a
-/// reparse point as `sym_link`.
-pub fn createFileTruncating(io: std.Io, path: []const u8) !std.Io.File {
-    if (fault) |f| if (f.open) |hook| if (hook(path)) |err| return err;
-    return createFile(io, path, .{ .exclusive = true }) catch |first_err| createRegularOverwrite(io, path, first_err);
-}
-
-/// Whether a stat `kind` proves a regular file. `.unknown` (a filesystem
-/// that does not classify its entries) proves nothing, so it is accepted
-/// only on Windows, where std.Io reports every entry in an unclassified
-/// directory as `.unknown`; on POSIX a plain file stats as `.file`, and an
-/// `.unknown` here is a directory, FIFO, or device the check must refuse.
-fn isRegularKind(kind: std.Io.File.Kind) bool {
-    if (kind == .file) return true;
-    if (kind != .unknown) return false;
-    return builtin.os.tag == .windows or builtin.os.tag == .uefi;
-}
-
-/// The overwrite half of `createFileTruncating`: `path` exists, so only a
-/// no-follow stat showing a regular file may be replaced, by renaming an
-/// empty exclusive-created neighbour over it (replacing the name, never a
-/// link target). Any other create failure (missing directory, permission
-/// refusal) is returned unchanged, not masked as an existing file.
-fn createRegularOverwrite(io: std.Io, path: []const u8, first_err: anyerror) !std.Io.File {
-    if (first_err != error.PathAlreadyExists) return first_err;
-    // A symlink, directory, or missing name never reaches the rename.
-    const st = std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false }) catch |e| return e;
-    if (!isRegularKind(st.kind)) return error.PathAlreadyExists;
-    var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const tmp = std.fmt.bufPrint(&tmp_buf, "{s}.omtmp{d}", .{ path, @intFromPtr(&tmp_buf) }) catch return error.NameTooLong;
-    // Close, rename the empty neighbour over path, then open it truncating.
-    // The neighbour must exist at rename: deleting it first (to close the
-    // handle) would fail every regular-file overwrite at rename (ENOENT on
-    // POSIX) after the create reported PathAlreadyExists.
-    // Owner-only like every other file this library creates with content:
-    // the neighbour is renamed onto `path` and then written, so the
-    // destination must not briefly carry the permissive umask default.
-    const overwrite_tmp_permissions: std.Io.File.Permissions = if (builtin.os.tag == .windows)
-        .default_file
-    else
-        .fromMode(0o600);
-    const tmpf = createFile(io, tmp, .{ .exclusive = true, .permissions = overwrite_tmp_permissions }) catch |e| return e;
-    // The temp's inode, to verify the reopened path still names the file the
-    // rename put there (same directory, so no device split is possible) and
-    // not a link swapped in afterwards. A stat failure refuses the overwrite
-    // rather than reopening unverified.
-    const tmp_stat = tmpf.stat(io) catch |e| {
-        tmpf.close(io);
-        return e;
-    };
-    tmpf.close(io);
-    // Delete the neighbour only on error paths after its creation; a
-    // successful rename moves it onto `path` and the flag disarms cleanup.
-    var renamed = false;
-    errdefer if (!renamed) {
-        std.Io.Dir.cwd().deleteFile(io, tmp) catch |del_err| {
-            log("fs_compat: cannot remove temp neighbour '{s}' after a failed overwrite of '{s}' ({any}); it stays on disk\n", .{ tmp, path, del_err });
-        };
-    };
-    try std.Io.Dir.cwd().rename(tmp, std.Io.Dir.cwd(), path, io);
-    renamed = true;
-    // Reopen without truncating and verify the inode before truncating
-    // through the handle: a truncating open here would follow a link swapped
-    // in after the rename onto its target before any check could run.
-    const reopened = try createFile(io, path, .{ .truncate = false });
-    errdefer reopened.close(io);
-    const opened_stat = try reopened.stat(io);
-    if (opened_stat.inode != tmp_stat.inode or !isRegularKind(opened_stat.kind)) {
-        return error.PathAlreadyExists;
-    }
-    try reopened.setLength(io, 0);
-    return reopened;
-}
-
 /// Create `path` by absolute route only. AIL_open_ASI_provider tries the temp
 /// directory, then the process directory, so it cannot use `createFile`,
 /// whose `isAbsolute` dispatch would silently turn the first attempt into the
@@ -548,11 +540,7 @@ test "pathEql folds separator and case on Windows only" {
     }
 }
 
-test "createFileTruncating refuses a pre-planted symlink and leaves its target intact" {
-    // The whole-file write exports create/truncate a name built from level or
-    // save strings. A symlink planted there (by whatever wrote the level) must
-    // not redirect the truncating create onto its target (the '..' refusal's
-    // confused-deputy write, via the filesystem). A plain new file still works.
+test "writeWholeFile refuses a pre-planted symlink and leaves its target intact" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -566,68 +554,16 @@ test "createFileTruncating refuses a pre-planted symlink and leaves its target i
     const dir_path = dir_buf[0..dir_len];
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const planted = try std.fmt.bufPrint(&path_buf, "{s}{c}planted.wav", .{ dir_path, std.fs.path.sep });
-    try testing.expectError(error.PathAlreadyExists, createFileTruncating(io, planted));
+    try testing.expectError(error.PathAlreadyExists, writeWholeFile(io, planted, "x"));
     const back = try tmp.dir.readFileAlloc(io, "victim.txt", testing.allocator, .unlimited);
     defer testing.allocator.free(back);
     try testing.expectEqualSlices(u8, "precious", back);
     var plain_buf: [std.fs.max_path_bytes]u8 = undefined;
     const plain = try std.fmt.bufPrint(&plain_buf, "{s}{c}plain.wav", .{ dir_path, std.fs.path.sep });
-    const f = try createFileTruncating(io, plain);
-    f.close(io);
+    try testing.expectEqual(@as(usize, 1), try writeWholeFile(io, plain, "x"));
 }
 
-test "createFileTruncating refuses a link swapped in after the rename" {
-    // The overwrite renames its temp over the target, then reopens the name.
-    // A link swapped in between must be refused by the inode check before
-    // any truncation: the fault hook performs the swap at the reopen, when
-    // the rename has already landed.
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const io = std.Io.Threaded.global_single_threaded.io();
-    const victim = try tmp.dir.createFile(io, "victim.txt", .{});
-    try victim.writeStreamingAll(io, "precious");
-    victim.close(io);
-    const seed = try tmp.dir.createFile(io, "save.wav", .{});
-    try seed.writeStreamingAll(io, "old-bytes");
-    seed.close(io);
-    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dir_len = try tmp.dir.realPath(io, &dir_buf);
-    const dir_path = dir_buf[0..dir_len];
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}{c}save.wav", .{ dir_path, std.fs.path.sep });
-    var victim_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const victim_path = try std.fmt.bufPrint(&victim_buf, "{s}{c}victim.txt", .{ dir_path, std.fs.path.sep });
-    // The hook runs inside createFile before each open. Attempts on path:
-    // 1 is the exclusive create (fails: the file exists), 2 is the reopen
-    // after the rename, which swaps in a link to the victim first.
-    const state = struct {
-        var calls: usize = 0;
-        var target: []const u8 = "";
-        var link_target: []const u8 = "";
-        fn hook(p: []const u8) ?anyerror {
-            if (!std.mem.eql(u8, p, target)) return null;
-            calls += 1;
-            if (calls < 2) return null;
-            const t_io = std.Io.Threaded.global_single_threaded.io();
-            std.Io.Dir.cwd().deleteFile(t_io, target) catch return null;
-            std.Io.Dir.cwd().symLink(t_io, link_target, target, .{}) catch return null;
-            return null;
-        }
-    };
-    state.target = path;
-    state.link_target = victim_path;
-    state.calls = 0;
-    defer fault = null;
-    fault = &.{ .open = state.hook };
-    try testing.expectError(error.PathAlreadyExists, createFileTruncating(io, path));
-    fault = null;
-    const back = try tmp.dir.readFileAlloc(io, "victim.txt", testing.allocator, .unlimited);
-    defer testing.allocator.free(back);
-    try testing.expectEqualSlices(u8, "precious", back);
-}
-
-test "createFileTruncating truncates an existing regular file" {
+test "writeWholeFile replaces an existing regular file" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const io = std.Io.Threaded.global_single_threaded.io();
@@ -639,10 +575,40 @@ test "createFileTruncating truncates an existing regular file" {
     const dir_path = dir_buf[0..dir_len];
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const path = try std.fmt.bufPrint(&path_buf, "{s}{c}save.wav", .{ dir_path, std.fs.path.sep });
-    const f = try createFileTruncating(io, path);
-    try f.writeStreamingAll(io, "new");
-    f.close(io);
+    try testing.expectEqual(@as(usize, 3), try writeWholeFile(io, path, "new"));
     const back = try tmp.dir.readFileAlloc(io, "save.wav", testing.allocator, .unlimited);
     defer testing.allocator.free(back);
     try testing.expectEqualSlices(u8, "new", back);
+}
+
+test "writeWholeFile leaves the previous file intact on a short write" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const seed = try tmp.dir.createFile(io, "save.bin", .{});
+    try seed.writeStreamingAll(io, "old-bytes");
+    seed.close(io);
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(io, &dir_buf);
+    const dir_path = dir_buf[0..dir_len];
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "{s}{c}save.bin", .{ dir_path, std.fs.path.sep });
+    const Hooks = struct {
+        fn truncate(p: []const u8) ?usize {
+            if (!std.mem.endsWith(u8, p, "save.bin")) return null;
+            return 3;
+        }
+    };
+    const f: Fault = .{ .truncate_write = Hooks.truncate };
+    fault = &f;
+    defer fault = null;
+    try testing.expectError(error.ShortWrite, writeWholeFile(io, path, "replacement-bytes"));
+    fault = null;
+    const back = try tmp.dir.readFileAlloc(io, "save.bin", testing.allocator, .unlimited);
+    defer testing.allocator.free(back);
+    try testing.expectEqualSlices(u8, "old-bytes", back);
+    try testing.expectEqual(@as(usize, 3), try writeWholeFile(io, path, "new"));
+    const after = try tmp.dir.readFileAlloc(io, "save.bin", testing.allocator, .unlimited);
+    defer testing.allocator.free(after);
+    try testing.expectEqualSlices(u8, "new", after);
 }

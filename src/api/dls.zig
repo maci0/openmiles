@@ -154,8 +154,11 @@ pub fn AIL_DLS_load_memory(driver_opt: ?*MidiDriver, mem: *anyopaque, flags: u32
     // `size` comes from the header (detectAudioSize), so it can claim ~4GB.
     // tsf_load_memory takes a C `int`, and a larger buffer cannot exist in the
     // 32-bit address space, so the header is bogus: reject it rather than cast
-    // (panics) or truncate (tsf reads out of bounds).
-    if (size > std.math.maxInt(c_int)) {
+    // (panics) or truncate (tsf reads out of bounds). The tighter
+    // max_file_load_bytes cap is the same bound every other load path applies
+    // before slicing; here it also keeps a header-claimed size past the cap
+    // from reaching tsf as a length over a shorter caller buffer.
+    if (size > std.math.maxInt(c_int) or @as(u64, @intCast(size)) > openmiles.max_file_load_bytes) {
         openmiles.setLastError("DLS/SF2 header declares an implausible size");
         return null;
     }
