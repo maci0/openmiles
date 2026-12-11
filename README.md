@@ -561,12 +561,18 @@ resolution. Other environment variables have no effect.
 
 | Variable | Values | Default | Effect |
 |----------|--------|---------|--------|
-| `OPENMILES_DEBUG` | `1`/`0`, `true`/`false`, `yes`/`no`, `on`/`off`, any case | logging on in a Debug build, off otherwise | Verbose trace to the debug log and to the debugger, capped at 64 MiB |
+| `OPENMILES_DEBUG` | `1`/`0`, `true`/`false`, `yes`/`no`, `on`/`off`, any case, surrounding whitespace ignored | logging on in a Debug build, off otherwise | Verbose trace to the debug log and to the debugger, capped at 64 MiB |
 | `OPENMILES_LOG_PATH` | a file path, absolute or relative to the current directory, at most 1023 bytes | `openmiles.log` in the current directory | Where the debug log is written |
 | `TMPDIR` | an absolute directory path of at most 778 bytes | unused on Windows, the game directory on other systems | Where the in-memory ASI plugin image is unpacked before it is loaded |
 | `TMP`, then `TEMP` (Windows only) | a directory path, at most 259 UTF-16 units | the user profile directory | The same directory on Windows, through `GetTempPathW`; a `%TEMP%` too long to hold the image name is reported and the image goes to the game directory |
 
-Windows ignores `TMPDIR`. Other platforms ignore `TMP` and `TEMP`.
+Windows ignores `TMPDIR`. Other platforms ignore `TMP` and `TEMP`. On
+Windows `GetTempPathW` picks the first usable of `TMP`, `TEMP`, and the user
+profile directory; setting `TMPDIR` there has no effect, and setting `TMP`
+or `TEMP` on other platforms has none. Precedence among the environment,
+the build default, and the game-directory fallback is: a valid exported
+value wins, an invalid exported value is reported and leaves the default in
+place, and an unset variable uses the default.
 
 An `OPENMILES_DEBUG` value outside that set (including an empty one) is
 reported on stderr and leaves the default in place, rather than silently

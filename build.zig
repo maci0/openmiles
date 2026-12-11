@@ -40,7 +40,8 @@ fn parseMssVersion(s: []const u8) ?u16 {
 }
 
 /// Read a quoted build.zig.zon field at configure time. On read failure,
-/// return empty. The Zig pin gate treats that as fatal, projectVersion permits it.
+/// return empty; callers that require the field fail fast on empty rather
+/// than silently building with a wrong value.
 fn zonField(b: *std.Build, marker: []const u8) []const u8 {
     const io = b.graph.io;
     // Use b.root's Cache.Path (build root or fetched dependency tree).
@@ -65,8 +66,16 @@ fn zonField(b: *std.Build, marker: []const u8) []const u8 {
 /// Read the sole project version declaration, build.zig.zon's `.version`
 /// (see scripts/check_release_version.py). The tests/ harnesses use
 /// build_options and -DTEST_VERSION for --version so they stay current.
+/// An unreadable or absent field fails the configure: an empty version baked
+/// into TEST_VERSION and the config line would silently misidentify the
+/// build instead of failing at startup, unlike the Zig pin beside it.
 fn projectVersion(b: *std.Build) []const u8 {
-    return zonField(b, ".version");
+    const v = zonField(b, ".version");
+    if (v.len == 0) {
+        std.debug.print("error: no .version in build.zig.zon\n", .{});
+        std.process.exit(1);
+    }
+    return v;
 }
 
 /// The pinned Zig version from build.zig.zon's `.minimum_zig_version`, in

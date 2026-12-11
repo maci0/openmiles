@@ -98,10 +98,13 @@ const max_echoed_debug_value: usize = 64;
 
 fn parseDebugFlag(value: []const u8) ?bool {
     // Empty is "set to empty", not "off": `OPENMILES_DEBUG=` is a broken
-    // launcher environment, and reading it as off hides that.
-    if (value.len == 0) return null;
-    for (debug_on_values) |v| if (std.ascii.eqlIgnoreCase(value, v)) return true;
-    for (debug_off_values) |v| if (std.ascii.eqlIgnoreCase(value, v)) return false;
+    // launcher environment, and reading it as off hides that. Surrounding
+    // whitespace is trimmed: `OPENMILES_DEBUG=" 1 "` from a launcher that
+    // quotes or pads its exports is the documented value, not a typo.
+    const trimmed = std.mem.trim(u8, value, " \t\r\n");
+    if (trimmed.len == 0) return null;
+    for (debug_on_values) |v| if (std.ascii.eqlIgnoreCase(trimmed, v)) return true;
+    for (debug_off_values) |v| if (std.ascii.eqlIgnoreCase(trimmed, v)) return false;
     return null;
 }
 
@@ -832,9 +835,14 @@ test "an environment read that Windows cannot decode by length alone is classifi
 
 test "an unrecognized OPENMILES_DEBUG is rejected, not read as off" {
     // Guards a typo silently disabling the log: no trace and no message.
-    for ([_][]const u8{ "", " ", "2", "enabled", "TRUE-ish", "t", "no!", "-1" }) |v| {
+    for ([_][]const u8{ "", " ", "  ", "2", "enabled", "TRUE-ish", "t", "no!", "-1" }) |v| {
         try testing.expectEqual(@as(?bool, null), parseDebugFlag(v));
     }
+    // Surrounding whitespace is not a typo: a launcher that pads or quotes
+    // its exports must not silently leave the build default in place.
+    try testing.expectEqual(true, parseDebugFlag(" 1 ").?);
+    try testing.expectEqual(true, parseDebugFlag("\tTRUE\n").?);
+    try testing.expectEqual(false, parseDebugFlag(" off ").?);
 }
 
 test "a rejected OPENMILES_DEBUG leaves the build default in place" {
