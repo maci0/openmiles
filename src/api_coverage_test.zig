@@ -79,12 +79,15 @@ test "coverage: digital.zig exports" {
     try testing.expectEqualStrings("om_cov_err", std.mem.span(dg.AIL_last_error()));
     dg.AIL_set_error(null); // null clears, per the SDK
     try testing.expectEqualStrings("", std.mem.span(dg.AIL_last_error()));
-    _ = dg.AIL_get_preference(0);
     // The preference table is a process global that outlives this test and
     // main_test asserts shipped defaults against it, so restore the prior
     // value after writing one the exporter would not be called with.
     const old_pref = dg.AIL_set_preference(0, 0);
     defer _ = dg.AIL_set_preference(0, old_pref);
+    // set returns previous; get reads back the installed value.
+    try testing.expectEqual(@as(i32, 0), dg.AIL_get_preference(0));
+    try testing.expectEqual(@as(i32, 0), dg.AIL_set_preference(0, 17));
+    try testing.expectEqual(@as(i32, 17), dg.AIL_get_preference(0));
     // Monotonic counters never go backwards across consecutive reads.
     const ms1 = dg.AIL_ms_count();
     try testing.expect(dg.AIL_ms_count() >= ms1);
@@ -167,8 +170,12 @@ test "coverage: digital.zig exports" {
     // clearing it returns the installed pointer.
     try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_set_digital_driver_processor(drv, 0, sc()));
     try testing.expectEqual(@as(*anyopaque, sc()), dg.AIL_set_digital_driver_processor(drv, 0, null).?);
-    _ = dg.AIL_process_digital_audio(sc(), 0, 0, 0, 0, null);
-    _ = dg.AIL_size_processed_digital_audio(44100, 1, 1, sc());
+    // Guard returns only (real mixes/sizes are pinned in main_test): null
+    // source and zero sources/size all return 0, never a stale length.
+    try testing.expectEqual(@as(i32, 0), dg.AIL_process_digital_audio(sc(), 0, 0, 0, 0, null));
+    try testing.expectEqual(@as(i32, 0), dg.AIL_size_processed_digital_audio(44100, 1, 0, sc()));
+    try testing.expectEqual(@as(i32, 0), dg.AIL_size_processed_digital_audio(0, 1, 1, sc()));
+    try testing.expectEqual(@as(i32, 0), dg.AIL_size_processed_digital_audio(44100, 1, 1, null));
     try testing.expectEqual(@as(i32, 1), dg.AIL_digital_handle_release(drv));
     try testing.expectEqual(@as(i32, 1), dg.AIL_digital_handle_reacquire(drv));
     try testing.expectEqual(@as(i32, 0), dg.AIL_digital_handle_release(null));
@@ -789,7 +796,8 @@ test "coverage: file/input.zig exports" {
     // A missing file is the negative path each must answer without inventing
     // a result: size 0, read null, write into a nonexistent directory -> 0
     // with a named file error. The returns are asserted to verify the guards.
-    _ = fl.AIL_file_error();
+    // Empty file-error buffer reads "No error" until a failure names one.
+    try testing.expectEqualStrings("No error", std.mem.span(fl.AIL_file_error()));
     try testing.expectEqual(@as(u32, 0), fl.AIL_file_size("/nonexistent_om_test"));
     try testing.expect(fl.AIL_file_type(sc(), 16) == 0); // all-zero scratch: unknown
     try testing.expect(fl.AIL_file_read("/nonexistent_om_test", null) == null);
@@ -1003,14 +1011,28 @@ test "coverage: dls.zig exports" {
     dl.AIL_DLS_compact(nd);
     dl.AIL_DLS_get_info(nd, sc(), @ptrCast(@alignCast(sc())));
     dl.AIL_DLS_set_reverb(nd, 1, 0.5, 0.1);
-    _ = dl.AIL_DLS_open(null, null, null, 44100, 16, 2, 0);
-    dl.AIL_DLS_close(nd, 0);
+    // Null library opens a bankless device; missing library fails the open.
+    // Both pinned in main_test's AIL_DLS_open test; close restores no driver.
+    const dls_open = dl.AIL_DLS_open(null, null, null, 44100, 16, 2, 0);
+    try testing.expect(dls_open != null);
+    dl.AIL_DLS_close(dls_open, 0);
+    try testing.expectEqual(@as(?*openmiles.MidiDriver, null), dl.AIL_DLS_open(null, null, "/nonexistent_om.dls", 44100, 16, 2, 0));
     try testing.expectEqual(@as(?*anyopaque, null), dl.AIL_set_DLS_processor(nd, 0, null));
     dl.DLSClose(nd, sc());
     dl.DLSCompactMemory(nd);
     dl.DLSGetInfo(nd, sc(), @ptrCast(@alignCast(sc())));
-    _ = dl.DLSMSSOpen(null, null, null, 44100, 16, 2, 0);
-    _ = dl.DLSMSSGetCPU(nd);
+    const dls_mss = dl.DLSMSSOpen(null, null, null, 44100, 16, 2, 0);
+    try testing.expect(dls_mss != null);
+    // Alias shares AIL_DLS_open: same missing-library failure, pinned here
+    // because main_test covers only the AIL_ name.
+    try testing.expectEqual(@as(?*openmiles.MidiDriver, null), dl.DLSMSSOpen(null, null, "/nonexistent_om.dls", 44100, 16, 2, 0));
+    dl.DLSClose(dls_mss, sc());
+    // CPU estimate ignores its argument and reads the last digital driver:
+    // with none current it is 0, whatever driver passed in.
+    const prev_dig = openmiles.lastDigitalDriver();
+    openmiles.setLastDigitalDriver(null);
+    defer openmiles.setLastDigitalDriver(prev_dig);
+    try testing.expectEqual(@as(f32, 0.0), dl.DLSMSSGetCPU(nd));
     dl.DLSSetAttribute(nd, "Cutoff", sc());
     dl.DLSUnloadAll(nd);
     dl.DLSUnloadFile(nd, sc());
@@ -1065,7 +1087,8 @@ test "coverage: rib.zig exports" {
     // Null provider: every query answers its empty value and every mutator is
     // a no-op; asserted so a dropped null guard fails here, not in a game.
     try testing.expectEqual(@as(i32, 0), rib.RIB_request_interface(np, "ASI codec", 0, sc()));
-    _ = rib.RIB_find_files_provider("ASI codec", "x", "x", ".", "x");
+    // Unregistered name resolves to null (order-independent, as below).
+    try testing.expectEqual(@as(?*openmiles.Provider, null), rib.RIB_find_files_provider("no_such_interface_om", "x", "x", ".", "x"));
     rib.RIB_register_interface(np, "x", 0, sc());
     rib.RIB_unregister_interface(np, "x", 0, sc());
     // RIB_error reports the shared last-error buffer: empty reads "No error",
@@ -1097,7 +1120,7 @@ test "coverage: rib.zig exports" {
     try testing.expectEqual(@as(usize, 0), rib.RIB_provider_system_data(np, openmiles.user_data_slots));
     rib.RIB_set_provider_system_data(np, 0, 0);
     rib.RIB_set_provider_user_data(np, 0, 0);
-    _ = rib.RIB_find_file_dec_provider("ASI codec", "x", "x", ".", "x");
+    try testing.expectEqual(@as(?*openmiles.Provider, null), rib.RIB_find_file_dec_provider("no_such_interface_om", "x", "x", ".", "x"));
     try testing.expectEqual(@as(?*openmiles.Provider, null), rib.RIB_find_provider("no_such_interface_om", "x", "y"));
     try testing.expectEqual(@as(?*anyopaque, null), rib.AIL_ASI_provider_attribute(np, "x"));
     // Real provider: user/system slots are separate arrays, zero-initialised,
@@ -1473,8 +1496,15 @@ test "coverage: v7.zig unified exports" {
     v7.AIL_set_speaker_configuration(drv, null, 2, 1);
     _ = v7.AIL_speaker_reverb_levels(drv, null, null, null);
     v7.AIL_set_speaker_reverb_levels(drv, &f32o, &f32o, null, 0);
-    _ = v7.AIL_calculate_3D_channel_levels(drv, &f32o, sc(), sc(), sc(), sc(), 0, 0, 0, 0, 0, sc(), sc(), sc(), 1, sc(), &f32o);
-    _ = v7.AIL_digital_output_filter(drv);
+    // 3D levels: unmodelled -> 0 and doppler shift pinned to 1.0 (no pitch
+    // shift), driver or not.
+    f32o = -1;
+    try testing.expectEqual(@as(i32, 0), v7.AIL_calculate_3D_channel_levels(drv, &f32o, sc(), sc(), sc(), sc(), 0, 0, 0, 0, 0, sc(), sc(), sc(), 1, sc(), &f32o));
+    try testing.expectEqual(@as(f32, 1.0), f32o);
+    try testing.expectEqual(@as(i32, 0), v7.AIL_calculate_3D_channel_levels(null, &f32o, sc(), sc(), sc(), sc(), 0, 0, 0, 0, 0, sc(), sc(), sc(), 1, sc(), &f32o));
+    // No output-filter driver is opened in this build.
+    try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_digital_output_filter(drv));
+    try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_digital_output_filter(null));
     v7.AIL_output_filter_driver_attribute(null, "x", sc());
     v7.AIL_set_output_filter_driver_preference(null, "x", sc());
     // Output-filter attributes enumerate as empty (next cleared, 0), same

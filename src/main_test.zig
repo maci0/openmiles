@@ -7866,7 +7866,12 @@ test "concurrent group walks and 2D handle churn do not tear the registry" {
     }
     stop.store(true, .release);
     th.join(); // before keep.deinit: the walker must not act on a freed handle
+    // Exactly the kept handle survives 2000 churn cycles: churn must not
+    // lose, duplicate, or corrupt the registry entry the walker targets.
+    try testing.expectEqual(@as(usize, 1), driver.samples.items.len);
+    try testing.expectEqual(driver.samples.items[0], keep);
     keep.deinit();
+    try testing.expectEqual(@as(usize, 0), driver.samples.items.len);
 }
 
 test "preferences survive concurrent read-modify-write setters" {
