@@ -57,8 +57,8 @@ OpenMiles records notable changes using
   idempotence change). Both now reach the registry through the
   `handle_registry` leaf (`src/utils/handle_registry.zig`).
 - Virtual clock advance saturates at `maxInt(i64)` instead of overflowing:
-  `Clock.advance` widens the step to `i128` and clamps, so a step past
-  the top pins at the maximum in Debug and ReleaseFast alike
+  `Clock.advance` checks the addition (`@addWithOverflow`) and clamps,
+  so a step past the top pins at the maximum in Debug and ReleaseFast alike
   (`src/utils/clock.zig`).
 - Stale v9 loop-samples test corrected to the 0.11.6 frame contract:
   per-channel samples are frames, so 3 samples on stereo is frame 3,
@@ -78,6 +78,9 @@ OpenMiles records notable changes using
 - Threat-model anchor for `AIL_set_async_callbacks` re-pointed at its
   current line after the `src/api/v9.zig` edit (`docs/THREAT_MODEL.md`).
   `make lint` passes again.
+- 32-bit DLL target compiles again: `last_serve_ns` no longer uses
+  a 64-bit atomic, which does not compile for x86-windows; it uses
+  the 32-bit-halves locked cell (`src/engine/digital.zig`).
 
 ### Changed
 

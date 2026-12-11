@@ -797,45 +797,99 @@ pub const max_digital_samples: usize = 1024;
 /// caller allocating in a loop still stops here.
 pub const max_3d_samples: usize = 4096;
 
-/// A 64-bit value captured exactly once, without 64-bit atomics:
-/// `@atomicLoad` on `std.atomic.Value(i64)` does not compile for x86-windows,
-/// the DLL's target. Two 32-bit halves sit behind a state word.
-///
-/// The writer claims state 0 -> 1 by compare-exchange, so only one racer owns
-/// the halves; a loser spins through state 1 and reads the winner's value.
-/// State 2 is stored .release after both halves and loaded .acquire, so no
-/// reader sees a torn pair.
+/// A 64-bit value behind 32-bit atomics only, for the 32-bit DLL target:
+/// `@atomicLoad` on `std.atomic.Value(i64)` does not compile for
+/// x86-windows. Two 32-bit halves sit behind a sequence word, and a reader
+/// retries while the sequence changed or is odd, so it never sees a torn
+/// pair. The writer bumps the sequence to odd, writes both halves, then
+/// stores it back even (.release), so no reader pairs a new half with an
+/// old one. Exactly-once capture (`capture`) and repeated exchanges
+/// (`swap`/`fetchSub`, for the serve baseline) share the same halves.
 const CapturedOnceI64 = struct {
-    /// 0 nothing captured, 1 a caller owns the capture, 2 both halves written.
-    state: std.atomic.Value(u32) = .init(0),
+    /// Even: stable. Odd: a writer owns the halves.
+    seq: std.atomic.Value(u32) = .init(0),
     lo: std.atomic.Value(u32) = .init(0),
     hi: std.atomic.Value(u32) = .init(0),
 
-    /// The captured value, or null before capture. A null reader may race
-    /// others into capture; capture resolves that race.
-    fn read(self: *const CapturedOnceI64) ?i64 {
-        while (true) {
-            switch (self.state.load(.acquire)) {
-                0 => return null,
-                2 => break,
-                else => std.atomic.spinLoopHint(),
-            }
-        }
+    fn readUnchecked(self: *const CapturedOnceI64) i64 {
         const bits = (@as(u64, self.hi.load(.monotonic)) << 32) | @as(u64, self.lo.load(.monotonic));
         return @bitCast(bits);
+    }
+
+    fn writeUnchecked(self: *CapturedOnceI64, v: i64) void {
+        const bits: u64 = @bitCast(v);
+        self.lo.store(@truncate(bits), .monotonic);
+        self.hi.store(@truncate(bits >> 32), .monotonic);
+    }
+
+    /// The captured value, or null if nothing was ever captured. A null
+    /// reader may race others into capture; capture resolves that race.
+    /// Legacy state word 0/1/2 is read as seq: 0 or 2 both mean stable;
+    /// a capture in flight (odd) spins until it publishes.
+    fn read(self: *const CapturedOnceI64) ?i64 {
+        while (true) {
+            const s0 = self.seq.load(.acquire);
+            if (s0 == 0) return null;
+            if (s0 % 2 == 1) {
+                std.atomic.spinLoopHint();
+                continue;
+            }
+            const v = self.readUnchecked();
+            if (self.seq.load(.acquire) == s0) return v;
+        }
     }
 
     /// Capture `v` unless already captured; return the value in force, so a
     /// race loser uses the winner's origin.
     fn capture(self: *CapturedOnceI64, v: i64) i64 {
-        if (self.state.cmpxchgStrong(0, 1, .acquire, .monotonic) == null) {
-            const bits: u64 = @bitCast(v);
-            self.lo.store(@truncate(bits), .monotonic);
-            self.hi.store(@truncate(bits >> 32), .monotonic);
-            self.state.store(2, .release);
+        // Claim an empty cell by seq 0 -> 1; only the winner writes.
+        if (self.seq.cmpxchgStrong(0, 1, .acquire, .monotonic) == null) {
+            self.writeUnchecked(v);
+            self.seq.store(2, .release);
             return v;
         }
         return self.read() orelse v;
+    }
+
+    /// Store `v`, returning the previous value. Writers serialize on the
+    /// sequence word: claim an even seq by CAS, publish at seq + 2.
+    pub fn store(self: *CapturedOnceI64, v: i64) void {
+        _ = self.swap(v);
+    }
+
+    pub fn load(self: *const CapturedOnceI64) i64 {
+        return self.read() orelse 0;
+    }
+
+    fn swap(self: *CapturedOnceI64, v: i64) i64 {
+        while (true) {
+            const s = self.seq.load(.acquire);
+            if (s % 2 == 1) {
+                std.atomic.spinLoopHint();
+                continue;
+            }
+            if (self.seq.cmpxchgStrong(s, s + 1, .acq_rel, .monotonic) != null) continue;
+            const prev = self.readUnchecked();
+            self.writeUnchecked(v);
+            self.seq.store(s + 2, .release);
+            return prev;
+        }
+    }
+
+    /// Subtract `delta` from the stored value. Same claim as `swap`.
+    fn fetchSub(self: *CapturedOnceI64, delta: i64) i64 {
+        while (true) {
+            const s = self.seq.load(.acquire);
+            if (s % 2 == 1) {
+                std.atomic.spinLoopHint();
+                continue;
+            }
+            if (self.seq.cmpxchgStrong(s, s + 1, .acq_rel, .monotonic) != null) continue;
+            const prev = self.readUnchecked();
+            self.writeUnchecked(prev -% delta);
+            self.seq.store(s + 2, .release);
+            return prev;
+        }
     }
 };
 

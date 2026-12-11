@@ -398,6 +398,11 @@ fn addOpenmilesModule(
     const ma = tma.createModule();
 
     const ttsf = b.addTranslateC(.{ .root_source_file = b.path("deps/tsf_tml.h"), .target = rtarget, .optimize = optimize });
+    // Memory loads only (see the matching defines in c_impl.c): the
+    // filename loaders are never called, so their stdio path is not
+    // compiled into the declaration view either.
+    ttsf.defineCMacro("TSF_NO_STDIO", "");
+    ttsf.defineCMacro("TML_NO_STDIO", "");
     ttsf.addIncludePath(b.path("deps"));
     const tsf = ttsf.createModule();
 
@@ -632,6 +637,10 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = build_optimize,
     });
+    // Same unused-surface defines as c_impl.c (see addOpenmilesModule):
+    // the filename loaders stay out of the declaration view.
+    translate_tsf.defineCMacro("TSF_NO_STDIO", "");
+    translate_tsf.defineCMacro("TML_NO_STDIO", "");
     translate_tsf.addIncludePath(b.path("deps"));
     const tsf_mod = translate_tsf.createModule();
 
