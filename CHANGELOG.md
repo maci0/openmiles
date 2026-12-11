@@ -103,7 +103,15 @@ OpenMiles records notable changes using
   probes alone: each visited entry charges the query and label bytes it
   tokenizes, so a growing query re-spanned per entry moves the counter
   instead of hiding in the visit charge (`src/engine/miles_events.zig`,
-  `src/main_test.zig`). Output unchanged.
+  `src/main_test.zig`).
+- The enumeration perf gate now charges each `globMatch` loop step
+  (star retries and `?` continuation skips included), not only the
+  attempt, and its null-query walk carries the lower bound the MThd
+  gate has: a glob body that rescans per retry passes the old gate on
+  its short test labels whatever its cost on a long label, and a
+  counter that never charges passed the first walk (`src/engine/
+  miles_events.zig`, `src/main_test.zig`). The gate gains a long-label
+  star-query walk bound the same way. Output unchanged.
 
 ## [0.11.12] - 2026-12-11
 

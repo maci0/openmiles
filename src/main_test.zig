@@ -12513,7 +12513,8 @@ test "perf: enumerating instances is linear, not quadratic" {
     // benchmark (none is kept in this tree): it counts each walk's work
     // units (binary-search probes past the cursor, plus entries the scan
     // visits, plus one per glob attempt `labelMatch` runs on a visited
-    // entry, plus the query and labels bytes it tokenizes per entry), so
+    // entry and one per `globMatch` loop step, plus the query and labels
+    // bytes it tokenizes per entry), so
     // a rescan that returns to the head on every call, or a per-entry
     // label cost that grows with the list, fails here even on a loaded
     // machine, whichever path does the work.
@@ -12571,6 +12572,11 @@ test "perf: enumerating instances is linear, not quadratic" {
     // (visits plus probes) stays inside twice that ceiling; quadratic
     // does not.
     const log_steps: usize = std.math.log2_int(usize, N - 1) + 1;
+    // The lower bound proves the scan charged at all: visits alone are
+    // N-1, so a counter that never charges (or a walk that exits before
+    // scanning) stays below it, as in the MThd gate. The null query
+    // runs no glob, so no step charge hides here.
+    try testing.expect(ev.enumerate_for_test_visits >= N - 1);
     try testing.expect(ev.enumerate_for_test_visits <= 2 * (N - 1) + 2 * N * log_steps);
 
     // Re-walk with a label matching only the last entry (w299; w0 was
@@ -12587,15 +12593,19 @@ test "perf: enumerating instances is linear, not quadratic" {
         if (seen2 > N) return error.TooMany;
     }
     try testing.expectEqual(@as(usize, 1), seen2);
-    // Per entry the charges are exact: one visit, one glob attempt, the
-    // 4 query bytes and that entry's label bytes tokenized. Probes add
-    // at most log_steps for the terminating call. A rescan-from-head
-    // walk doubles every charge; a linear skip-to-cursor scans the N-1
+    // Per entry the charges are bounded: one visit, one glob attempt,
+    // the 4 query bytes and that entry's label bytes tokenized, and at
+    // most one step per pattern or text byte the match consumes (the
+    // query holds no '*', so no star retry can re-consume text; each
+    // step advances the pattern or the text). The glob step bound is
+    // therefore query bytes plus label bytes per entry. Probes add at
+    // most log_steps for the terminating call. A rescan-from-head walk
+    // doubles every charge; a linear skip-to-cursor scans the N-1
     // prefix on that terminating call (each entry's visit counted),
     // failing the bound below.
     var label_bytes: usize = 0;
     for (ev.g_instances.items) |inst| label_bytes += inst.labels.len;
-    const walk2_bound: usize = 2 * (N - 1) + 4 * (N - 1) + label_bytes + log_steps;
+    const walk2_bound: usize = 2 * (N - 1) + 4 * (N - 1) + label_bytes + (4 + label_bytes) + log_steps;
     try testing.expect(ev.enumerate_for_test_visits >= label_bytes);
     try testing.expect(ev.enumerate_for_test_visits <= walk2_bound);
     // Bound the terminating call alone: no scans past the cursor, only
@@ -12603,6 +12613,50 @@ test "perf: enumerating instances is linear, not quadratic" {
     ev.enumerate_for_test_visits = 0;
     _ = api_miles.MilesEnumerateSoundInstances(null, &nx2, 0, cstr2("w299"), 0, @ptrCast(&info));
     try testing.expect(ev.enumerate_for_test_visits <= log_steps);
+
+    // One long-label entry against a star query that cannot match it:
+    // the glob steps are the verdict. The two-pointer match advances
+    // the text once per star retry, so its steps stay within pattern
+    // bytes plus text bytes plus one retry per text byte; a body that
+    // rescans the text per retry (or recurses per star) charges far
+    // past that on this shape, where the short labels above could not
+    // show it. The match outcome (no match) is asserted too, so a glob
+    // that exits before stepping fails the lower bound, not only a
+    // slow one the upper.
+    const long_len: usize = 400;
+    var long_buf: [520]u8 = undefined;
+    @memset(long_buf[0..long_len], 'a');
+    long_buf[long_len] = 0;
+    const long_label = std.mem.span(@as([*:0]const u8, @ptrCast(&long_buf)));
+    _ = api_miles.MilesStartSoundInstance(null, "slong", 0, 0, long_label, null, 0, 0);
+    try testing.expectEqual(N, ev.g_instances.items.len);
+    var star_buf: [64]u8 = undefined;
+    @memset(star_buf[0..48], '*');
+    @memcpy(star_buf[48..53], "*a*bx");
+    star_buf[53] = 0;
+    const star_query = @as([*:0]const u8, @ptrCast(&star_buf));
+    const star_pat_len: usize = 53;
+    ev.enumerate_for_test_visits = 0;
+    var nx3: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
+    var seen3: usize = 0;
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx3, 0, star_query, 0, @ptrCast(&info)) == 1) {
+        seen3 += 1;
+        if (seen3 > N + 1) return error.TooMany;
+    }
+    try testing.expectEqual(@as(usize, 0), seen3);
+    // Visits (N entries) plus per entry: the query and label tokenize
+    // bytes, one glob attempt, and glob steps. One step per star retry
+    // at most (each retry advances the text by one), each retry
+    // re-consuming at most the pattern tail past the last star (5
+    // bytes), so steps per entry stay within
+    // star_pat_len + 5 * (long_len + 1). The tokenize charge is the
+    // query length plus this entry's label length, summed here.
+    var walk3_label_bytes: usize = 0;
+    for (ev.g_instances.items) |inst| walk3_label_bytes += inst.labels.len;
+    const walk3_bound: usize = N + walk3_label_bytes + star_pat_len * N + N +
+        N * (star_pat_len + 5 * (long_len + 1));
+    try testing.expect(ev.enumerate_for_test_visits >= walk3_label_bytes);
+    try testing.expect(ev.enumerate_for_test_visits <= walk3_bound);
 }
 
 fn milesLiveInstanceCount() usize {

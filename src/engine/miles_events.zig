@@ -67,12 +67,18 @@ pub const SoundInstance = struct {
 };
 
 // Case-insensitive glob with '*' (any run) and '?' (one character).
+// Each loop step charges `enumerate_for_test_visits`, star retries and
+// '?' continuation skips included: charging only the attempt (see
+// `labelMatch`) let a glob body that rescans per retry pass the
+// enumeration perf gate on its short test labels, where the retry cost
+// is invisible whatever its shape on a long label.
 fn globMatch(pat: []const u8, text: []const u8) bool {
     var pi: usize = 0;
     var ti: usize = 0;
     var star: ?usize = null;
     var star_ti: usize = 0;
     while (ti < text.len) {
+        enumerate_for_test_visits += 1;
         if (pi < pat.len and pat[pi] == '*') {
             star = pi;
             star_ti = ti;
@@ -84,7 +90,9 @@ fn globMatch(pat: []const u8, text: []const u8) bool {
             // '?' is one character, not one byte: continuation bytes go with
             // their lead byte, else it matches half a code point.
             if (is_question) {
-                while (ti < text.len and text[ti] & 0xC0 == 0x80) : (ti += 1) {}
+                while (ti < text.len and text[ti] & 0xC0 == 0x80) : (ti += 1) {
+                    enumerate_for_test_visits += 1;
+                }
             }
         } else if (star) |s| {
             pi = s + 1;
@@ -94,7 +102,9 @@ fn globMatch(pat: []const u8, text: []const u8) bool {
             // "a<e-acute>b"), so a legacy-code-page label query would select
             // instances whose labels it does not equal.
             star_ti += 1;
-            while (star_ti < text.len and text[star_ti] & 0xC0 == 0x80) : (star_ti += 1) {}
+            while (star_ti < text.len and text[star_ti] & 0xC0 == 0x80) : (star_ti += 1) {
+                enumerate_for_test_visits += 1;
+            }
             ti = star_ti;
         } else return false;
     }
@@ -147,13 +157,17 @@ var state_mutex: std.Io.Mutex = .init;
 /// Work units done by `MilesEnumerateSoundInstances` since it was last
 /// reset: one per binary-search probe past the cursor, one per entry the
 /// scan visits, one per `globMatch` attempt `labelMatch` runs for a
-/// visited entry, plus the query and labels bytes `labelMatch` tokenize
-/// per visited entry. Test-only work counter: it lets a test fail when
-/// enumeration rescans entries at or before the walk cursor, whatever
-/// path rescans them, and when the per-entry label work itself grows
-/// (e.g. re-tokenizing the query per entry is charged here, not hidden
-/// inside a visit). Incremented under `stateLock`; production code never
-/// reads it.
+/// visited entry plus one per `globMatch` loop step (star retries and
+/// '?' continuation skips included), plus the query and labels bytes
+/// `labelMatch` tokenize per visited entry. Test-only work counter: it
+/// lets a test fail when enumeration rescans entries at or before the
+/// walk cursor, whatever path rescans them, and when the per-entry
+/// label work itself grows (e.g. re-tokenizing the query per entry is
+/// charged here, not hidden inside a visit; a glob body that rescans
+/// per retry on a long label moves the step charge, not only the
+/// attempt). Incremented under `stateLock`; production code never
+/// reads it. `globMatch` itself also runs outside enumeration (its own
+/// unit tests), where the charge is unread.
 pub var enumerate_for_test_visits: usize = 0;
 
 pub fn stateLock() void {
