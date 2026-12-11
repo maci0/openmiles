@@ -43,6 +43,12 @@ OpenMiles records notable changes using
 
 ## [0.11.18] - 2026-12-11
 
+### Fixed
+
+- `scripts/package_release.sh` refuses a set-but-empty `SOURCE_DATE_EPOCH`
+  instead of silently stamping the HEAD commit time, as the `Makefile`
+  already refuses it; only an unset variable uses that default.
+
 ### Changed
 
 - Agent rules now point to the canonical release text in

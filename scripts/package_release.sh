@@ -71,8 +71,10 @@ Options:
 
 Environment:
   SOURCE_DATE_EPOCH  mtime stamped on every archive entry, as a Unix epoch.
-                     Defaults to the HEAD commit time; set it to reproduce an
-                     archive from a tree that is not a git checkout. Must be an
+                     Defaults to the HEAD commit time when unset; set it to
+                     reproduce an archive from a tree that is not a git
+                     checkout. Set but empty is refused (as in the Makefile):
+                     unset it to use the HEAD commit time. Must be an
                      integer in 315532800..4354819198 (1980-01-01..2107-12-31):
                      a zip entry cannot record anything outside that, and an
                      older value would be clamped to 1980-01-01.
@@ -153,6 +155,14 @@ fi
 # the year, so 9999-12-31 reads back as 2064.
 min_epoch=315532800   # 1980-01-01T00:00:00Z
 max_epoch=4354819198  # 2107-12-31T23:59:58Z
+# Set-but-empty is a misconfiguration, not "use the HEAD commit time", as
+# the Makefile refuses it at parse time: SOURCE_DATE_EPOCH= would otherwise
+# silently stamp a different time than the caller named. Only unset falls
+# back, so the empty case is refused before the default below applies.
+if [ "${SOURCE_DATE_EPOCH+x}" = x ] && [ -z "$SOURCE_DATE_EPOCH" ]; then
+  echo "error: SOURCE_DATE_EPOCH is set but empty; run without SOURCE_DATE_EPOCH= to use the HEAD commit time, or set it to a non-negative integer epoch" >&2
+  exit 2
+fi
 epoch=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || true)}
 if [ -z "$epoch" ]; then
   echo "error: no commit time available; set SOURCE_DATE_EPOCH" >&2
