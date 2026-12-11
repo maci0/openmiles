@@ -45,6 +45,12 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- `make test-v4 FILTER=...` filtered runs now name the `channel_mask`
+  test they skip at mss-version 4 (`mss_version < 80`), instead of
+  reporting only the summary's skip count; `make test` and
+  `make sanitize` unfiltered runs now fail if the skip probe fails
+  instead of running green unnamed. No gate saving: a filtered run
+  that selects the v4-skipped test now states that skip.
 - Vendored PCM conversion and gain smoothing now match their scalar
   references bit-for-bit on every format pair and channel layout:
   f32 to s16 clips out-of-range lanes before the saturating pack,

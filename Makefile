@@ -144,7 +144,8 @@ test: check-toolchain check-interpreter
 	  printf '%s\n' "$$out"; \
 	  exit $$rc; \
 	else \
-	  sh scripts/print_test_skips.sh; \
+	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
+	  printf '%s\n' "$$notes"; \
 	  zig build test --summary all; \
 	fi
 
@@ -201,7 +202,8 @@ sanitize: check-toolchain check-interpreter
 	  printf '%s\n' "$$out"; \
 	  exit $$rc; \
 	else \
-	  sh scripts/print_test_skips.sh; \
+	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
+	  printf '%s\n' "$$notes"; \
 	  zig build test -Dsanitize --summary all; \
 	fi
 
@@ -210,12 +212,14 @@ sanitize: check-toolchain check-interpreter
 # measurements, pre-9 preference defaults) and skips the v8+ ones
 # (channel_mask). ci.yml runs the same suite as its mss-version 4 step;
 # scripts/check_test_skips.py holds both copies to the same skip notes.
-# FILTER works here (the summary settles a zero-match). With no filter,
-# the channel_mask note states this run's one skip set member.
+# FILTER works here (the summary settles a zero-match). The channel_mask
+# note is this run's skip: unfiltered it prints always; filtered it prints
+# only when the filter names that test, or it would read as a pass.
 test-v4: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
 	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" | grep -v "Miles 6" | grep -v "preference defaults" || true; \
+	  case "AIL_set_sample_info channel_mask round-trips via channel_count" in *"$$FILTER"*) echo "note: 'AIL_set_sample_info channel_mask round-trips via channel_count' skipped: mss_version < 80 in this build (v8+ field only)";; esac; \
 	  $(PYTHON) scripts/filter_roots.py "$$FILTER"; \
 	  out=$$(zig build test -Dmss-version=4 -Dtest-filter="$$FILTER" --summary all 2>&1); rc=$$?; \
 	  printf '%s\n' "$$out"; \

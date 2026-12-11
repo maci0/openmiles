@@ -212,11 +212,29 @@ def v4_mode_problems() -> list[str]:
             continue
         lines = text.splitlines()
         where = str(source.relative_to(ROOT))
-        if "print_test_skips" not in text or not any(V4_CHANNEL_MASK_TEST in ln for ln in lines):
+        # The note must be echoed, not merely mentioned: a comment naming
+        # the test while no branch prints it reads as a pass for a test
+        # that skipped (the FILTER branch once did exactly that).
+        if "print_test_skips" not in text or not any(
+            V4_CHANNEL_MASK_TEST in ln and ("echo" in ln or "printf" in ln) for ln in lines
+        ):
             problems.append(
                 f"MODE     the mss-version 4 tests in {where} never "
                 f"print the '{V4_CHANNEL_MASK_TEST}...' skip note; at v4 that test "
                 "skips (v8+ field only) while the default notes omit it"
+            )
+        # Makefile test-v4 also runs filtered. Its FILTER branch must
+        # gate the channel_mask note on the filter naming that test:
+        # unconditional would claim a skip for every filtered run, absent
+        # would hide the one skip a channel_mask filter selects.
+        if where == "Makefile" and not any(
+            ln.strip().startswith("case") and V4_CHANNEL_MASK_TEST in ln for ln in lines
+        ):
+            problems.append(
+                "MODE     the mss-version 4 tests in Makefile never gate the "
+                f"'{V4_CHANNEL_MASK_TEST}...' skip note on FILTER in the "
+                "filtered branch; a channel_mask filter would run and skip "
+                "that test unnamed"
             )
         problems.extend(
             f"MODE     the mss-version 4 tests in {where} never "
