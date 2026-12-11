@@ -521,22 +521,30 @@ fn sampleSourceChannels(s: *Sample) u32 {
     return 1;
 }
 // speaker_enum_to_source_chan (wavefile.cpp): the source channel carrying an
-// MSS_SPEAKER, from channel_mask: the Nth set bit maps to source N.
-fn srcChanOf(s: *Sample, spk: i32) i32 {
+// MSS_SPEAKER, from channel_mask: the Nth set bit maps to source N. `routed`
+// is `@min(sampleSourceChannels(s), max_logical_channels)`, computed once by
+// the caller (the channel-level walks call this per entry).
+fn srcChanOfRouted(s: *Sample, spk: i32, routed: u32) i32 {
     if (spk < 0 or spk > 31) return -1;
     const bit = @as(u32, 1) << @intCast(spk);
     if (s.channel_mask & bit == 0) return -1;
     const idx: u32 = @popCount(s.channel_mask & (bit - 1));
     // The channel-level matrix is [9][9]: source lanes beyond it are unroutable
     // even when set_sample_info accepted a wider channel count.
-    const routed = @min(sampleSourceChannels(s), max_logical_channels);
     return if (idx >= routed) -1 else @intCast(idx);
+}
+fn srcChanOf(s: *Sample, spk: i32) i32 {
+    return srcChanOfRouted(s, spk, @intCast(@min(sampleSourceChannels(s), max_logical_channels)));
 }
 // Default mono/stereo routing (set_user_channel_defaults) used until the matrix
 // is explicitly set: stereo source is identity; mono source feeds outputs 0 & 1.
-fn defaultChannelLevel(s: *Sample, dest: usize, src: usize) f32 {
-    if (sampleSourceChannels(s) >= 2) return if (dest < 2 and dest == src) 1.0 else 0.0;
+// `src_ch` is sampleSourceChannels(s), hoisted by the caller's loop.
+fn defaultChannelLevelCh(src_ch: u32, dest: usize, src: usize) f32 {
+    if (src_ch >= 2) return if (dest < 2 and dest == src) 1.0 else 0.0;
     return if (src == 0 and dest < 2) 1.0 else 0.0;
+}
+fn defaultChannelLevel(s: *Sample, dest: usize, src: usize) f32 {
+    return defaultChannelLevelCh(sampleSourceChannels(s), dest, src);
 }
 // Logical output channels of a sample's own driver engine, capped at the
 // routing-table width. Captured once at init (DigitalDriver.engine_channels):
@@ -555,16 +563,18 @@ pub fn AIL_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, dst: ?
     // src_idx/dst_idx/levels past an array sized to the SDK's speaker/channel
     // range before the per-entry range checks below can skip it.
     const n_capped: usize = @min(@as(usize, @intCast(n_levels)), max_logical_channels);
+    const src_ch = sampleSourceChannels(s);
+    const routed: u32 = @intCast(@min(src_ch, max_logical_channels));
     var i: usize = 0;
     while (i < n_capped) : (i += 1) {
-        const sc = srcChanOf(s, src_idx[i]);
+        const sc = srcChanOfRouted(s, src_idx[i], routed);
         const dspk = dst_idx[i];
         const dc: i32 = if (dspk >= 0 and dspk <= speaker.SPK_MAX_INDEX) row[@intCast(dspk)] else -1;
         if (sc < 0 or dc < 0) {
             lv[i] = 0.0;
             continue;
         }
-        lv[i] = if (s.user_channel_levels_set) s.user_channel_levels[@intCast(dc)][@intCast(sc)] else defaultChannelLevel(s, @intCast(dc), @intCast(sc));
+        lv[i] = if (s.user_channel_levels_set) s.user_channel_levels[@intCast(dc)][@intCast(sc)] else defaultChannelLevelCh(src_ch, @intCast(dc), @intCast(sc));
     }
 }
 pub fn AIL_set_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, dst: ?*const anyopaque, levels: ?*const f32, n_levels: i32) callconv(.winapi) void {
@@ -581,17 +591,19 @@ pub fn AIL_set_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, ds
     // Materialize the current defaults before the first explicit edit so
     // unspecified entries keep their default routing.
     if (!s.user_channel_levels_set) {
+        const src_ch = sampleSourceChannels(s);
         for (0..max_logical_channels) |d| for (0..max_logical_channels) |c| {
-            s.user_channel_levels[d][c] = defaultChannelLevel(s, d, c);
+            s.user_channel_levels[d][c] = defaultChannelLevelCh(src_ch, d, c);
         };
         s.user_channel_levels_set = true;
     }
     const row = speaker.output_speaker_index[logicalChannels(s.driver)];
     // Cap as the getter above does.
     const n_capped: usize = @min(@as(usize, @intCast(n_levels)), max_logical_channels);
+    const routed: u32 = @intCast(@min(sampleSourceChannels(s), max_logical_channels));
     var i: usize = 0;
     while (i < n_capped) : (i += 1) {
-        const sc = srcChanOf(s, src_idx[i]);
+        const sc = srcChanOfRouted(s, src_idx[i], routed);
         const dspk = dst_idx[i];
         const dc: i32 = if (dspk >= 0 and dspk <= speaker.SPK_MAX_INDEX) row[@intCast(dspk)] else -1;
         if (sc < 0 or dc < 0) continue;

@@ -2677,6 +2677,14 @@ pub const Sample = struct {
     // AIL_set_sample_volume_pan / AIL_set_stream_volume_pan: F32 volume and
     // pan in 0.0..1.0 (0.5 = centre), unlike the S32 0..127 setters.
     pub fn setVolumePanF(self: *Sample, volume: f32, pan: f32) void {
+        self.setVolumePanFTerms(volume, pan, null);
+    }
+
+    /// setVolumePanF with the caller-supplied MSS volume/pan-law terms
+    /// (gain, lr_left, lr_right) for the already-clamped inputs, reused
+    /// verbatim when the caller computed the same terms for its own bookkeeping
+    /// (the 5.1 setter): one `pow` set per call, bit-identical output.
+    pub fn setVolumePanFTerms(self: *Sample, volume: f32, pan: f32, terms: ?struct { gain: f32, lr_left: f32, lr_right: f32 }) void {
         // NaN -> silence, centre; clamp() would map NaN to the upper bound
         // (@min/@max skip NaN), i.e. full volume.
         const v = mss_math.clampUnitOr(volume, 0.0);
@@ -2695,11 +2703,11 @@ pub const Sample = struct {
         //   gain  = volume^(10/6)            (0.5 -> -10 dB)
         //   left  = gain * (1-pan)^0.3       right = gain * pan^0.3
         //   (pan==0.5 center uses 0.5^0.3 = 0.812252196)
-        const gain = mss_math.volumePow(v);
+        const gain: f32 = if (terms) |t| t.gain else mss_math.volumePow(v);
         // Gain-independent pan ratios: pan survives zero volume, as MSS keeps
         // save_pan apart from the gains.
-        const lr_left: f32 = if (p == 0.5) mss_math.pan_center_factor else mss_math.panPow03(1.0 - p);
-        const lr_right: f32 = if (p == 0.5) mss_math.pan_center_factor else mss_math.panPow03(p);
+        const lr_left: f32 = if (terms) |t| t.lr_left else if (p == 0.5) mss_math.pan_center_factor else mss_math.panPow03(1.0 - p);
+        const lr_right: f32 = if (terms) |t| t.lr_right else if (p == 0.5) mss_math.pan_center_factor else mss_math.panPow03(p);
         // SDK (wavefile.cpp): 4+ channel output scales front L/R by an extra
         // centre-pan front/back factor; stereo does not.
         const fb: f32 = if (self.driver.engine_channels >= 4) mss_math.pan_center_factor else 1.0;

@@ -1005,8 +1005,10 @@ pub fn AIL_set_sample_51_volume_pan(s_opt: ?*Sample, volume: f32, pan: f32, fb_p
     const back: f32 = if (fb == 0.5) openmiles.pan_center_factor else openmiles.panPow03(fb);
     // Pan law on p alone: the SDK's p == fb arm evaluates front/back at
     // fb == p, so both arms are sv * panlaw(p).
-    const left: f32 = if (p == 0.5) sv * openmiles.pan_center_factor else sv * openmiles.panPow03(1.0 - p);
-    const right: f32 = if (p == 0.5) sv * openmiles.pan_center_factor else sv * openmiles.panPow03(p);
+    const pan_left: f32 = if (p == 0.5) openmiles.pan_center_factor else openmiles.panPow03(1.0 - p);
+    const pan_right: f32 = if (p == 0.5) openmiles.pan_center_factor else openmiles.panPow03(p);
+    const left: f32 = sv * pan_left;
+    const right: f32 = sv * pan_right;
     // Drive the stereo engine first (setVolumePanF writes v51_levels[0..1] as
     // the 2D pair), then store the full 5.1 set so it is not clobbered.
     // Non-finite center/sub keep the previous level (the getter returns them
@@ -1014,7 +1016,9 @@ pub fn AIL_set_sample_51_volume_pan(s_opt: ?*Sample, volume: f32, pan: f32, fb_p
     // setter does per axis. Captured before setVolumePanF resets both to 1.0.
     const cl = if (std.math.isFinite(center_level)) center_level else s.v51_center_level;
     const sl = if (std.math.isFinite(sub_level)) sub_level else s.v51_sub_level;
-    s.setVolumePanF(volume, pan);
+    // setVolumePanF recomputes sv/left/right from the same clamped v/p:
+    // hand it the terms above instead of a second pow set.
+    s.setVolumePanFTerms(volume, pan, .{ .gain = sv, .lr_left = pan_left, .lr_right = pan_right });
     s.original_volume = openmiles.unitToMidi127(v);
     s.original_pan = openmiles.unitToMidi127(p);
     s.v51_fb_pan = fb;
