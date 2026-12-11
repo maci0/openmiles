@@ -96,13 +96,13 @@ pub fn AIL_waveOutOpen(drvr_ptr: ?*?*DigitalDriver, lphwo: ?*u32, device_id: i32
         // devices on one output (the second open can fail) and leave
         // waveOutClose as the only release of the first.
         const driver = openmiles.openDigitalDriver(44100, 16, 2) orelse {
-            log("Error: digital driver init failed\n", .{});
+            log("AIL_waveOutOpen: digital driver init failed\n", .{});
             return 1;
         }; // MMSYSERR_ERROR
         ptr.* = driver;
     }
     if (lphwo) |ptr| {
-        ptr.* = 0x12345678; // Dummy waveOut handle
+        ptr.* = 0x12345678; // waveOut handle value no caller reads back
     }
     return 0; // MMSYSERR_NOERROR
 }

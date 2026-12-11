@@ -853,6 +853,38 @@ fn hasForbiddenCodepoint(name: []const u8) bool {
     return false;
 }
 
+/// Last component under either separator: std.fs.path.basename splits on
+/// the host separator only, so on POSIX a Windows path's "basename" is the
+/// whole path and checks reading it read the wrong string.
+fn lastPathComponent(path: []const u8) []const u8 {
+    const last_sep = std.mem.lastIndexOfAny(u8, path, "/\\") orelse return path;
+    return path[last_sep + 1 ..];
+}
+
+/// Whether `path` is a UNC path ("\\server\share\...", "//server/share/...").
+fn isUncPath(path: []const u8) bool {
+    return path.len >= 2 and ((path[0] == '\\' and path[1] == '\\') or (path[0] == '/' and path[1] == '/'));
+}
+
+/// Whether `path` carries a colon in any component but a drive prefix
+/// ("C:..."), which opens an NTFS named stream.
+fn hasNtfsStreamColon(path: []const u8) bool {
+    var rest = path;
+    if (rest.len >= 2 and rest[1] == ':' and std.ascii.isAlphabetic(rest[0])) rest = rest[2..];
+    return std.mem.indexOfScalar(u8, rest, ':') != null;
+}
+
+/// Whether any component of `path` ends in a dot or space, which the
+/// filesystem strips before storing or resolving the next component.
+fn hasTrailingDotOrSpaceComponent(path: []const u8) bool {
+    var it = std.mem.splitAny(u8, path, "/\\");
+    while (it.next()) |component| {
+        if (component.len == 0) continue;
+        if (component[component.len - 1] == '.' or component[component.len - 1] == ' ') return true;
+    }
+    return false;
+}
+
 /// Whether a truncating whole-file write may use `path`. `AIL_file_write` and
 /// `AIL_WAV_file_write` create/truncate a caller-named path built from
 /// level/save strings, so a name resolving to a file other than the one it
@@ -869,10 +901,9 @@ fn hasForbiddenCodepoint(name: []const u8) bool {
 pub fn isSafeWritePath(path: []const u8) bool {
     if (path.len == 0) return false;
     if (path[0] == '~') return false;
-    // A UNC path ("\\server\share\out.wav", "//server/share/out.wav") names a
-    // remote host: a truncating create would overwrite a file on a machine the
-    // name only appears local to. Refused for plugin loads below too.
-    if (path.len >= 2 and ((path[0] == '\\' and path[1] == '\\') or (path[0] == '/' and path[1] == '/'))) return false;
+    // A UNC path names a remote host: a truncating create would overwrite a
+    // file on a machine the name only appears local to.
+    if (isUncPath(path)) return false;
     if (std.mem.indexOf(u8, path, "..") != null) return false;
     if (hasForbiddenCodepoint(path)) return false;
     // A colon in any component but the drive prefix opens an NTFS named
@@ -880,10 +911,9 @@ pub fn isSafeWritePath(path: []const u8) bool {
     // or space before the next component resolves ("dir /out.wav"): either
     // way, in a directory component as in the basename, the create lands on a
     // file the written path does not name. Mirrors the provider gate below.
+    if (hasNtfsStreamColon(path)) return false;
+    if (hasTrailingDotOrSpaceComponent(path)) return false;
     {
-        var rest = path;
-        if (rest.len >= 2 and rest[1] == ':' and std.ascii.isAlphabetic(rest[0])) rest = rest[2..];
-        if (std.mem.indexOfScalar(u8, rest, ':') != null) return false;
         var it = std.mem.splitAny(u8, path, "/\\");
         while (it.next()) |component| {
             if (component.len == 0) continue;
@@ -891,7 +921,6 @@ pub fn isSafeWritePath(path: []const u8) bool {
             // by shells and some path APIs to a home directory this gate never
             // named; the leading-"~" check above misses it after a separator.
             if (component[0] == '~') return false;
-            if (component[component.len - 1] == '.' or component[component.len - 1] == ' ') return false;
         }
     }
     // A drive-relative spelling ("C:out.wav": no separator after the colon)
@@ -908,8 +937,7 @@ pub fn isSafeWritePath(path: []const u8) bool {
         const first = path[0..first_sep];
         if (std.mem.eql(u8, first, ".")) return false;
     }
-    const last_sep = std.mem.lastIndexOfAny(u8, path, "/\\") orelse path.len;
-    const base = if (last_sep < path.len) path[last_sep + 1 ..] else path;
+    const base = lastPathComponent(path);
     if (base.len == 0) return false;
     const stem_end = std.mem.indexOfScalar(u8, base, '.') orelse base.len;
     if (isDosDeviceName(base[0..stem_end])) return false;
@@ -938,22 +966,16 @@ pub fn isSafeProviderLibraryPath(path: []const u8) bool {
     // reverses the rendered path as one in the basename does.
     if (hasForbiddenCodepoint(path)) return false;
     // A colon in any component but the drive prefix opens an NTFS named
-    // stream ("plugins/decoder.asi:evil/m.m3d", "sub:stream/decoder.asi"), so
-    // the loader's file is not the directory entry's. The basename check
-    // alone misses directory streams.
-    {
-        var rest = path;
-        if (rest.len >= 2 and rest[1] == ':' and std.ascii.isAlphabetic(rest[0])) rest = rest[2..];
-        if (std.mem.indexOfScalar(u8, rest, ':') != null) return false;
-    }
-    // A UNC path ("\\server\share\decoder.asi", "//server/share/...") is
-    // anchored to a remote host; refused like the drive- and root-relative
-    // forms.
-    if (path.len >= 2 and ((path[0] == '\\' and path[1] == '\\') or (path[0] == '/' and path[1] == '/'))) return false;
+    // stream, so the loader's file is not the directory entry's. The
+    // basename check alone misses directory streams.
+    if (hasNtfsStreamColon(path)) return false;
+    // A UNC path is anchored to a remote host; refused like the drive- and
+    // root-relative forms.
+    if (isUncPath(path)) return false;
     // Every component: no "." (refused at the head for the working-directory
-    // reason, and a later one is the same spelling), no empty component except
-    // the leading one of a POSIX-absolute path, and no trailing dot or space,
-    // which the filesystem strips before resolving the next one.
+    // reason, and a later one is the same spelling) and no empty component
+    // except the leading one of a POSIX-absolute path. Trailing dot/space
+    // is the shared check above.
     {
         var it = std.mem.splitAny(u8, path, "/\\");
         var component_index: usize = 0;
@@ -962,9 +984,9 @@ pub fn isSafeProviderLibraryPath(path: []const u8) bool {
             if (component_index == 0 and component.len == 0) continue;
             if (component.len == 0) return false;
             if (std.mem.eql(u8, component, ".")) return false;
-            if (component[component.len - 1] == '.' or component[component.len - 1] == ' ') return false;
         }
     }
+    if (hasTrailingDotOrSpaceComponent(path)) return false;
     // The OS loader resolves a bare name ("decoder.asi", ".\decoder.asi")
     // through the DLL search order, maybe not from the directory meant.
     // Require an anchored path: absolute, or with a separator and a real first
@@ -984,12 +1006,7 @@ pub fn isSafeProviderLibraryPath(path: []const u8) bool {
     // directory on that drive: not anchored either.
     if (!is_drive_prefix and path.len >= 2 and path[1] == ':' and std.ascii.isAlphabetic(path[0])) return false;
     if (std.mem.indexOf(u8, path, "..") != null) return false;
-    // Last component under either separator: std.fs.path.basename splits on
-    // the host separator only, so on POSIX a Windows path's "basename" is the
-    // whole path and the extension and device-name checks read the wrong
-    // string.
-    const last_sep = std.mem.lastIndexOfAny(u8, path, "/\\") orelse path.len;
-    const base = path[last_sep + 1 ..];
+    const base = lastPathComponent(path);
     if (!isPluginExtension(base)) return false;
     if (!isSafePluginFilename(base)) return false;
     return true;

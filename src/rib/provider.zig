@@ -170,11 +170,13 @@ pub const Provider = struct {
         // Must precede the dupeSentinel below, which can fail while self is
         // uninitialized.
         errdefer allocator.destroy(self);
-        // Basename under either separator: std.fs.path.basename splits on the
-        // host separator only, and RIB_load_provider_library passes the game's
-        // own (possibly Windows-spelled) path.
-        const sep = std.mem.lastIndexOfAny(u8, path, "/\\") orelse path.len - 1;
-        const name = try allocator.dupeSentinel(u8, path[sep + 1 ..], 0);
+        // Basename under either separator (lastPathComponent in root.zig):
+        // std.fs.path.basename splits on the host separator only, and
+        // RIB_load_provider_library passes the game's own
+        // (possibly Windows-spelled) path.
+        const sep = std.mem.lastIndexOfAny(u8, path, "/\\");
+        const base = if (sep) |s| path[s + 1 ..] else path;
+        const name = try allocator.dupeSentinel(u8, base, 0);
         errdefer allocator.free(name);
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved_path = fs_compat.maybeResolveCaseInsensitivePath(path, &resolved_buf) orelse path;

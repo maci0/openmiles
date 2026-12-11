@@ -169,12 +169,12 @@ pub fn containerFindEventOwned(event_name: []const u8) ?FoundEvent {
 
 // Event sound references read "<bank>/<sound>"; the asset table is keyed by the
 // bare name, so drop any leading "<bank>/" (Container_GetSound). Either
-// separator: a Windows-authored bank may use '\' on a POSIX host (and vice
-// versa), which lastIndexOfScalar('/') misses and std.fs.path.basename (host
-// separator only) does too.
+// separator, as in root.zig's lastPathComponent (which this file must not
+// import): a Windows-authored bank may use '\' on a POSIX host (and vice
+// versa), which lastIndexOfScalar('/') and host-separator basename miss.
 fn bareSoundName(name: []const u8) []const u8 {
-    if (std.mem.lastIndexOfAny(u8, name, "/\\")) |slash| return name[slash + 1 ..];
-    return name;
+    const slash = std.mem.lastIndexOfAny(u8, name, "/\\") orelse return name;
+    return name[slash + 1 ..];
 }
 
 /// Resolve a named sound's playback duration (ms) across all loaded banks
