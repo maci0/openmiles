@@ -41,6 +41,39 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.7] - 2026-12-11
+
+### Changed
+
+- The plugin scans no longer allocate a per-file provider-list snapshot to
+  test for an already-loaded plugin: `driverPluginLoaded` reads the
+  driver's list and the application list under `provider_mutex` in one
+  hold (`src/root.zig`, `src/engine/digital.zig`). No exported behaviour
+  change.
+- The linear `MThd` scan resumes each case (`M`/`m`) past its own hits, so
+  an image dense in one case no longer rescans its tail once per candidate
+  (`src/engine/audio_detect.zig`). No exported behaviour change.
+
+### Fixed
+
+- Discarded reroute and file-operation failures are now named instead of
+  dropped: bus and filter re-routes that fail log the sample or bus and
+  the miniaudio result, a refused sequence stop is logged before uninit,
+  and `AIL_file_read`/`AIL_file_size` stat, read and size errors name the
+  path (and the size or limit where relevant) (`src/engine/digital.zig`,
+  `src/engine/filter.zig`, `src/engine/midi.zig`, `src/root.zig`).
+- Agent and contributor rules corrected to the gate's actual release
+  contract: record under `## [Unreleased]`, then bump `.version` past the
+  last tag and cut the section in the same commit; never extend a cut
+  section (`AGENTS.md`, `CONTRIBUTING.md`). Duplicate `make test-v4` line
+  in `CONTRIBUTING.md` dropped.
+- Threat-model anchors re-pointed at the lines the plugin-scan and
+  digital/load symbols moved to, and the scan-dedup control reworded for
+  `driverPluginLoaded` (`docs/THREAT_MODEL.md`). `make lint` passes again.
+- Gate Python pinned to UTF-8 (`PYTHONUTF8=1` in the `Makefile` and both
+  workflows), so a gate under `LC_ALL=C` reports its finding instead of
+  crashing with `UnicodeEncodeError` on a non-ASCII path or test name.
+
 ## [0.11.6] - 2026-12-11
 
 ### Fixed
@@ -2647,7 +2680,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.6...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.7...HEAD
+[0.11.7]: https://github.com/maci0/openmiles/compare/v0.11.6...v0.11.7
 [0.11.6]: https://github.com/maci0/openmiles/compare/v0.11.5...v0.11.6
 [0.11.5]: https://github.com/maci0/openmiles/compare/v0.11.4...v0.11.5
 [0.11.4]: https://github.com/maci0/openmiles/compare/v0.11.3...v0.11.4

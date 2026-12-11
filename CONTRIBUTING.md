@@ -66,7 +66,6 @@ make test                 # the whole suite (minutes)
 make test-shipped         # the same suite in the shipped ReleaseFast mode
 make test-v4              # the same suite at the pre-5.0 surface (-Dmss-version=4)
 make test-baseline        # the conversion tests at the shipped baseline ISA level
-make test-v4              # the suite at -Dmss-version=4 (the pre-5.0 surface)
 make check-tests-collected  # every declared test ran in a test binary
 make check-install-set    # plain native install is exactly libmss32.so + include/mss.h
 make sanitize             # the same suite with the C undefined-behaviour sanitizer
@@ -150,10 +149,12 @@ release-version, vendored-checksum, SBOM-drift, threat-model-reference,
 configuration-documentation, release-archive, and pin-agreement checks.
 `make format` applies the two formatters.
 
-A change that goes under `## [Unreleased]` must, in the same commit, bump
-`.version` in `build.zig.zon`, move the notes under `## [<version>] - <date>`
-with footer compare links, bump the `TEST_VERSION` fallback in
-`tests/test_utils.h`, and run `make update-sbom`.
+Record a change under `## [Unreleased]`, then in the same commit bump
+`.version` in `build.zig.zon` past the last tagged release, move the notes
+under `## [<version>] - <date>` with footer compare links, bump the
+`TEST_VERSION` fallback in `tests/test_utils.h`, and run `make update-sbom`.
+Never extend a cut section: a change landing after its section was cut
+belongs under `## [Unreleased]` of the next version, cut with that bump.
 `make check-release-version` (in `make lint`) fails otherwise.
 
 ## The harnesses in `tests/`
@@ -207,7 +208,8 @@ every call would use a null pointer.
 
 ## What a change is expected to carry
 
-- A changelog entry under `## [Unreleased]` in `CHANGELOG.md`, in the
+- A changelog entry in `CHANGELOG.md`, cut under `## [<version>] - <date>`
+  in the same commit as its `.version` bump (see above), in the
   Keep-a-Changelog section for its kind.
 - Tests. A bug fix gets the failing test first; Zig tests live in the `test`
   blocks of the module they cover, with the module-level suites in
