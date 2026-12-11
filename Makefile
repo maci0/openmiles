@@ -92,6 +92,39 @@ unexport ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR 
 ifeq ($(origin SOURCE_DATE_EPOCH),undefined)
 SOURCE_DATE_EPOCH := $(shell git log -1 --format=%ct 2>/dev/null)
 endif
+# A set-but-empty or non-integer SOURCE_DATE_EPOCH (environment or command
+# line) is a misconfiguration, not "use the commit time": `SOURCE_DATE_EPOCH=
+# make build` must not silently fall back to a different stamp than the one
+# the caller named, as FILTER= is refused above. A sub-make inheriting the
+# top level's export (MAKELEVEL>0, environment origin) must not refuse the
+# value this Makefile itself exported, so the check binds only at the top
+# level. Validated at parse time so every recipe agrees.
+ifeq ($(MAKELEVEL),0)
+ifeq ($(SOURCE_DATE_EPOCH),)
+# Empty and unset are both "no value": $(error) fires only for a set origin,
+# so an exported-but-empty value at the top level is refused here.
+ifneq ($(origin SOURCE_DATE_EPOCH),undefined)
+$(error SOURCE_DATE_EPOCH is set but empty; run without SOURCE_DATE_EPOCH= to use the HEAD commit time, or set it to a non-negative integer epoch)
+endif
+else
+# Strip each digit in turn; anything left is not a non-negative integer.
+# (filter-out matches whole words, so it cannot test characters.)
+_epoch_digits := $(SOURCE_DATE_EPOCH)
+_epoch_digits := $(subst 0,,$(_epoch_digits))
+_epoch_digits := $(subst 1,,$(_epoch_digits))
+_epoch_digits := $(subst 2,,$(_epoch_digits))
+_epoch_digits := $(subst 3,,$(_epoch_digits))
+_epoch_digits := $(subst 4,,$(_epoch_digits))
+_epoch_digits := $(subst 5,,$(_epoch_digits))
+_epoch_digits := $(subst 6,,$(_epoch_digits))
+_epoch_digits := $(subst 7,,$(_epoch_digits))
+_epoch_digits := $(subst 8,,$(_epoch_digits))
+_epoch_digits := $(subst 9,,$(_epoch_digits))
+ifneq ($(_epoch_digits),)
+$(error SOURCE_DATE_EPOCH is not a non-negative integer; set it to seconds since the Unix epoch, e.g. SOURCE_DATE_EPOCH=1750000000, or unset it to use the HEAD commit time)
+endif
+endif
+endif
 ifneq ($(SOURCE_DATE_EPOCH),)
 export SOURCE_DATE_EPOCH
 endif

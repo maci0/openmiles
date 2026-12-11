@@ -74,8 +74,11 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """
     env = dict(os.environ)
     env.update({"LC_ALL": "C", "TZ": "UTC", "PYTHONHASHSEED": "0", "PYTHONUTF8": "1"})
-    if not env.get("SOURCE_DATE_EPOCH"):
-        env["SOURCE_DATE_EPOCH"] = "0"
+    # An exported epoch is a deliberate choice, like the Makefile's: keep a
+    # valid integer, replace a missing, empty, or malformed one with 0
+    # rather than passing a value the subprocess reads as another stamp.
+    epoch = env.get("SOURCE_DATE_EPOCH", "")
+    env["SOURCE_DATE_EPOCH"] = epoch if epoch.isdigit() else "0"
     for var in (
         "CFLAGS",
         "CPPFLAGS",

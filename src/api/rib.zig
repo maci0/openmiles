@@ -255,8 +255,9 @@ fn configuredTempDir(dir: []const u8, buf: []u8) ?[]const u8 {
 /// Reported once per (source, reason): tempDir reads the environment on every
 /// open, so an unguarded report repeats per open and a game opening many
 /// in-memory providers floods stderr with one misconfiguration. The first
-/// report carries the remedy; later opens fall back silently. State is
-/// process-lifetime: a changed environment is not re-read (see tempDir).
+/// report carries the remedy; later opens fall back silently. The mark is
+/// process-lifetime and stores only the reported pair, so a changed
+/// environment is re-read on the next open while its report stays struck.
 /// Guarded by temp_dir_mutex: concurrent opens race the check-then-set
 /// (a torn pair, or two reports of one misconfiguration) without it. The
 /// print runs unlocked: a racing second report sees the mark and stays

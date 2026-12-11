@@ -41,6 +41,20 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.11] - 2026-12-11
+
+### Fixed
+
+- A malformed `SOURCE_DATE_EPOCH` is now refused at make parse time
+  instead of silently stamping archives with the host or HEAD time:
+  set-but-empty and non-integer values fail like `FILTER=` does, and
+  the gate subprocess environment replaces a malformed epoch with 0
+  instead of passing it through (`Makefile`,
+  `scripts/gate_common.py`).
+- The `TMPDIR` fallback report no longer claims a changed environment
+  is never re-read: `tempDir` reads it on every open, so only the
+  one-shot report mark is process-lifetime (`src/api/rib.zig`).
+
 ## [0.11.10] - 2026-12-11
 
 ### Fixed
@@ -2943,7 +2957,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.10...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.11...HEAD
+[0.11.11]: https://github.com/maci0/openmiles/compare/v0.11.10...v0.11.11
 [0.11.10]: https://github.com/maci0/openmiles/compare/v0.11.9...v0.11.10
 [0.11.9]: https://github.com/maci0/openmiles/compare/v0.11.8...v0.11.9
 [0.11.8]: https://github.com/maci0/openmiles/compare/v0.11.7...v0.11.8
