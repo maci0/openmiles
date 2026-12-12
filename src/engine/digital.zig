@@ -312,6 +312,10 @@ fn seekMsPosition(self: anytype, ms: i32, rate_factor: f32) void {
     const native = @as(f64, @floatFromInt(decoder.outputSampleRate));
     const base: f64 = if (self.target_rate) |tr| @as(f64, tr) else native;
     const effective = base * @as(f64, rate_factor);
+    // A zero effective rate (a decoder reporting rate 0, no target rate)
+    // has no millisecond-to-frame mapping: msPosition reports 0/0 there,
+    // so seeking must not rewind to frame 0 as if the caller asked for 0 ms.
+    if (!(effective > 0)) return;
     const frame = satU64(@round(@as(f64, @floatFromInt(ms)) * effective / 1000.0));
     const seek_result = ma.ma_sound_seek_to_pcm_frame(&self.sound, frame);
     if (seek_result != ma.MA_SUCCESS) {
@@ -1014,7 +1018,11 @@ pub const DigitalDriver = struct {
     pub fn mixDispatch(user: ?*anyopaque, frames: [*c]f32, frame_count: u64) callconv(.c) void {
         const self: *DigitalDriver = @ptrCast(@alignCast(user orelse return));
         if (frames != null and frame_count > 0) {
-            const total: usize = @intCast(frame_count * self.engine_channels);
+            // Saturating: the product is a callback block count times the
+            // channel count; an unchecked multiply panics (safe builds) or
+            // wraps (release) before the narrowing cast on a hostile or
+            // corrupt frame count, as at the other byte-count sites.
+            const total: usize = @intCast(@min(frame_count *| @as(u64, self.engine_channels), std.math.maxInt(usize)));
             const vals = frames[0..total];
             // One fused pass, each sample read once. Until the first sample
             // needs clipping (out of range or NaN, which fails the in-range
@@ -3919,6 +3927,20 @@ test "a playback delay keeps the engine's frame resolution, not the millisecond 
     // wrapping into the past.
     try std.testing.expectEqual(std.math.maxInt(u64), mixDelayToFrames(std.math.maxInt(u64) - 5 * 44_100, 5_000, 192_000));
     try std.testing.expectEqual(@as(u64, 0), mixDelayToFrames(0, 5_000, 0));
+}
+
+test "mixDispatch clips out-of-range samples and leaves in-range ones verbatim" {
+    const drv = try DigitalDriver.init(std.testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    var frames = [4]f32{ 2.0, -2.0, 0.5, -0.5 };
+    DigitalDriver.mixDispatch(drv, &frames, 2);
+    try std.testing.expectEqual(@as(f32, 1.0), frames[0]);
+    try std.testing.expectEqual(@as(f32, -1.0), frames[1]);
+    try std.testing.expectEqual(@as(f32, 0.5), frames[2]);
+    try std.testing.expectEqual(@as(f32, -0.5), frames[3]);
+    // No frames or a null block is the callback idle case, not a clip pass.
+    DigitalDriver.mixDispatch(drv, &frames, 0);
+    DigitalDriver.mixDispatch(drv, null, 2);
 }
 
 test "EOB/EOS callbacks fire with single HSAMPLE arg" {
