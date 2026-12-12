@@ -198,8 +198,9 @@ const testing = std.testing;
 test "track then claim once; a repeat claim is refused until re-tracked" {
     // The global sets grow through the registry's own process-stable
     // allocator, never the caller's, so no test allocator reports them.
-    // Addresses are unique to this test.
-    const alloc = @import("../root.zig").global_allocator;
+    // Addresses are unique to this test. The allocator argument is
+    // ignored (see above), so pass the test allocator, never the root hub.
+    const alloc = testing.allocator;
     trackLiveHandle(alloc, .sample, 0x5a0001);
     // Duplicate track is a no-op: one claim still succeeds exactly once.
     trackLiveHandle(alloc, .sample, 0x5a0001);
@@ -213,7 +214,7 @@ test "track then claim once; a repeat claim is refused until re-tracked" {
 }
 
 test "an untracked address claims true once, by absence" {
-    const alloc = @import("../root.zig").global_allocator;
+    const alloc = testing.allocator;
     try testing.expect(claimHandleRelease(alloc, .timer, 0x5a0002));
     try testing.expect(!claimHandleRelease(alloc, .timer, 0x5a0002));
 }

@@ -40,6 +40,7 @@ comptime {
     _ = @import("utils/ma_result.zig");
     _ = @import("utils/mss_math.zig");
     _ = @import("utils/name_random.zig");
+    _ = @import("utils/path_safety.zig");
     _ = @import("utils/saturate.zig");
     _ = @import("utils/soundinfo.zig");
     _ = @import("utils/speaker.zig");
