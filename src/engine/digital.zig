@@ -1899,7 +1899,12 @@ pub const Sample = struct {
         // start() re-enables looping for count 0; the EOS bridge counts finite
         // loops.
         ma.ma_sound_set_looping(&self.sound, 0);
-        _ = ma.ma_sound_set_end_callback(&self.sound, Sample.eosCallbackBridge, self);
+        // A failed install leaves no EOS bridge: finite loops would neither
+        // repeat nor fire end callbacks, and the sound would hang playing.
+        const eos_result = ma.ma_sound_set_end_callback(&self.sound, Sample.eosCallbackBridge, self);
+        if (eos_result != ma.MA_SUCCESS) {
+            log("Sample: installing the end-of-sample callback failed ({d}: {s}); finite looping and end callbacks are unavailable\n", .{ eos_result, root.maResultDescription(eos_result) });
+        }
         self.applyS3DState();
         self.applyOutputRouting();
         if (self.loop_end_frame > 0) {
@@ -2231,7 +2236,10 @@ pub const Sample = struct {
             ma.ma_sound_set_pan(&self.sound, self.pan);
             ma.ma_sound_set_pitch(&self.sound, self.pitch);
             ma.ma_sound_set_looping(&self.sound, 0);
-            _ = ma.ma_sound_set_end_callback(&self.sound, Sample.eosCallbackBridge, self);
+            const eos_result = ma.ma_sound_set_end_callback(&self.sound, Sample.eosCallbackBridge, self);
+            if (eos_result != ma.MA_SUCCESS) {
+                log("Sample.loadStreamBuffer: installing the end-of-sample callback failed ({d}: {s}); finite looping and end callbacks are unavailable\n", .{ eos_result, root.maResultDescription(eos_result) });
+            }
             self.applyS3DState();
             self.applyOutputRouting();
         }
@@ -2247,7 +2255,12 @@ pub const Sample = struct {
 
     pub fn reset(self: *Sample) void {
         self.removeReverb();
-        if (self.is_initialized) _ = ma.ma_sound_stop(&self.sound);
+        if (self.is_initialized) {
+            const stop_result = ma.ma_sound_stop(&self.sound);
+            if (stop_result != ma.MA_SUCCESS) {
+                log("Sample.reset: stopping the sound failed ({d}: {s}); cleanup continues and the voice may keep playing into the next state\n", .{ stop_result, root.maResultDescription(stop_result) });
+            }
+        }
         self.cleanupPlaybackState();
         self.volume = 1.0;
         self.original_volume = 127;
@@ -2806,8 +2819,16 @@ pub const Sample = struct {
     fn removeReverb(self: *Sample) void {
         if (self.reverb_node) |node| {
             // Stop first so the audio thread does not walk a node being freed.
+            // A failed stop leaves the sound playing into the node, so the
+            // removal is refused and the node stays installed.
             const was_playing = self.is_initialized and (ma.ma_sound_is_playing(&self.sound) != 0);
-            if (was_playing) _ = ma.ma_sound_stop(&self.sound);
+            if (was_playing) {
+                const stop_result = ma.ma_sound_stop(&self.sound);
+                if (stop_result != ma.MA_SUCCESS) {
+                    log("Sample.removeReverb: stopping playback failed ({d}: {s}); the reverb stays installed so the sound is not freed under a playing voice\n", .{ stop_result, root.maResultDescription(stop_result) });
+                    return;
+                }
+            }
             if (self.is_initialized) {
                 // Only a successful reattach lets the node be freed. On
                 // failure keep the effect (and resume playback); a later
@@ -2827,7 +2848,12 @@ pub const Sample = struct {
                 );
                 if (reattach != ma.MA_SUCCESS) {
                     log("Sample.removeReverb: reattaching the sound to the endpoint failed ({d}: {s}); the reverb stays installed so the sound is not left wired to a freed node\n", .{ reattach, root.maResultDescription(reattach) });
-                    if (was_playing) _ = ma.ma_sound_start(&self.sound);
+                    if (was_playing) {
+                        const start_result = ma.ma_sound_start(&self.sound);
+                        if (start_result != ma.MA_SUCCESS) {
+                            log("Sample.removeReverb: restarting playback after the failed reattach also failed ({d}: {s}); the sample stays stopped with the reverb installed\n", .{ start_result, root.maResultDescription(start_result) });
+                        }
+                    }
                     return;
                 }
             }
@@ -2835,7 +2861,12 @@ pub const Sample = struct {
             ma.ma_delay_node_uninit(node, null);
             self.driver.allocator.destroy(node);
             self.reverb_node = null;
-            if (was_playing) _ = ma.ma_sound_start(&self.sound);
+            if (was_playing) {
+                const start_result = ma.ma_sound_start(&self.sound);
+                if (start_result != ma.MA_SUCCESS) {
+                    log("Sample.removeReverb: restarting playback after removal failed ({d}: {s}); the sample stays stopped\n", .{ start_result, root.maResultDescription(start_result) });
+                }
+            }
         }
     }
 
@@ -2959,7 +2990,12 @@ pub const Sample = struct {
         if (attach_sound != ma.MA_SUCCESS) {
             log("Sample.setLowPassNormalized: wiring the low-pass node failed: {d} ({s}); the sample keeps its current output\n", .{ attach_sound, root.maResultDescription(attach_sound) });
             // Restore the sound's previous downstream target if it was moved.
-            if (self.is_initialized) _ = ma.ma_node_attach_output_bus(@ptrCast(&self.sound.engineNode), 0, target, 0);
+            if (self.is_initialized) {
+                const restore = ma.ma_node_attach_output_bus(@ptrCast(&self.sound.engineNode), 0, target, 0);
+                if (restore != ma.MA_SUCCESS) {
+                    log("Sample.setLowPassNormalized: restoring the sound's previous output also failed ({d}: {s}); the sample stays wired to the low-pass node being freed\n", .{ restore, root.maResultDescription(restore) });
+                }
+            }
             ma.ma_lpf_node_uninit(node, null);
             self.driver.allocator.destroy(node);
             return;
@@ -2972,13 +3008,25 @@ pub const Sample = struct {
     /// only after the sound is reattached, and keep the node on failure.
     fn removeLowPass(self: *Sample) void {
         const node = self.low_pass_node orelse return;
+        // A failed stop leaves the sound playing into the node being freed.
         const was_playing = self.is_initialized and (ma.ma_sound_is_playing(&self.sound) != 0);
-        if (was_playing) _ = ma.ma_sound_stop(&self.sound);
+        if (was_playing) {
+            const stop_result = ma.ma_sound_stop(&self.sound);
+            if (stop_result != ma.MA_SUCCESS) {
+                log("Sample.removeLowPass: stopping playback failed ({d}: {s}); the low-pass node stays installed so the sound is not freed under a playing voice\n", .{ stop_result, root.maResultDescription(stop_result) });
+                return;
+            }
+        }
         if (self.is_initialized) {
             const reattach = ma.ma_node_attach_output_bus(@ptrCast(&self.sound.engineNode), 0, self.outputTarget(), 0);
             if (reattach != ma.MA_SUCCESS) {
                 log("Sample.removeLowPass: reattaching the sound failed ({d}: {s}); the low-pass node stays installed so the sound is not left wired to a freed node\n", .{ reattach, root.maResultDescription(reattach) });
-                if (was_playing) _ = ma.ma_sound_start(&self.sound);
+                if (was_playing) {
+                    const start_result = ma.ma_sound_start(&self.sound);
+                    if (start_result != ma.MA_SUCCESS) {
+                        log("Sample.removeLowPass: restarting playback after the failed reattach also failed ({d}: {s}); the sample stays stopped with the low-pass installed\n", .{ start_result, root.maResultDescription(start_result) });
+                    }
+                }
                 return;
             }
         }
@@ -2986,7 +3034,12 @@ pub const Sample = struct {
         ma.ma_lpf_node_uninit(node, null);
         self.driver.allocator.destroy(node);
         self.low_pass_node = null;
-        if (was_playing) _ = ma.ma_sound_start(&self.sound);
+        if (was_playing) {
+            const start_result = ma.ma_sound_start(&self.sound);
+            if (start_result != ma.MA_SUCCESS) {
+                log("Sample.removeLowPass: restarting playback after removal failed ({d}: {s}); the sample stays stopped\n", .{ start_result, root.maResultDescription(start_result) });
+            }
+        }
     }
 
     pub fn setLoopCount(self: *Sample, count: i32) void {
@@ -3264,7 +3317,10 @@ pub const Sample3D = struct {
         // start() re-enables looping for infinite loops; the EOS bridge counts
         // finite loops.
         ma.ma_sound_set_looping(&self.sound, 0);
-        _ = ma.ma_sound_set_end_callback(&self.sound, Sample3D.eosCallbackBridge, self);
+        const eos_result = ma.ma_sound_set_end_callback(&self.sound, Sample3D.eosCallbackBridge, self);
+        if (eos_result != ma.MA_SUCCESS) {
+            log("Sample3D: installing the end-of-sample callback failed ({d}: {s}); finite looping and end callbacks are unavailable\n", .{ eos_result, root.maResultDescription(eos_result) });
+        }
         const rolloff = self.driver.rolloffFactor();
         if (rolloff != 1.0) ma.ma_sound_set_rolloff(&self.sound, rolloff);
         const doppler = self.driver.effectiveDoppler();

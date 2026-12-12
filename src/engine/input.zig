@@ -103,7 +103,9 @@ pub const Input = struct {
         self.mutex.lockUncancelable(io);
         self.is_initialized = false;
         self.mutex.unlock(io);
-        _ = ma.ma_device_stop(&self.device);
+        if (ma.ma_device_stop(&self.device) != ma.MA_SUCCESS) {
+            log("Input.deinit: ma_device_stop failed; the device is uninitialized anyway so capture does not outlive the handle\n", .{});
+        }
         ma.ma_device_uninit(&self.device);
         self.buffer.deinit(self.allocator);
         self.snapshot.deinit(self.allocator);
