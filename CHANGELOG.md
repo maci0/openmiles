@@ -185,6 +185,11 @@ OpenMiles records notable changes using
   workflows unset them before extracting pinned tool tarballs, so host
   environment cannot steer extraction of the hash-verified archives.
 - The ELF hardening gate also rejects a `TEXTREL` dynamic relocation.
+- Timed and shipped builds now name ReleaseFast instead of relying on
+  the Debug default: `make build`, the CI Build step, the native
+  install-set build, and the check-build-modes gate fails every other
+  bare `zig build` (the Debug edit loop, compile-all, sanitize,
+  baseline, v4-surface and test-collection builds remain named uses).
 - `.version` is bumped past `0.14.4` in the same commit as this section,
   with the `TEST_VERSION` fallback and the SBOM regenerated to match
   (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`):

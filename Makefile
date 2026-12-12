@@ -178,7 +178,7 @@ check-toolchain:
 	@v=`zig version`; [ "$$v" = "$(ZIG_VERSION)" ] || { echo "error: zig $(ZIG_VERSION) required, found $$v" >&2; exit 1; }
 
 build: check-toolchain
-	zig build
+	zig build -Doptimize=ReleaseFast
 
 # Compile every artifact in the unoptimized (Debug) mode the edit loop uses,
 # from the build graph, installing nothing. A Debug-only error or compiler
@@ -513,7 +513,7 @@ check-tests-collected: check-interpreter
 # assertion, so a binutils bump must re-pin it.
 check-install-set: check-toolchain
 	@mkdir -p zig-out && prefix=$$(mktemp -d zig-out/install-set.XXXXXX) || exit 1; trap 'rm -rf "$$prefix"' EXIT; \
-	if ! out=$$(zig build --prefix "$$prefix" 2>&1); then printf '%s\n' "$$out" >&2; echo "error: native install build failed" >&2; exit 1; fi; \
+	if ! out=$$(zig build --prefix "$$prefix" -Doptimize=ReleaseFast 2>&1); then printf '%s\n' "$$out" >&2; echo "error: native install build failed" >&2; exit 1; fi; \
 	installed=$$(find "$$prefix" -type f | sed "s|^$$prefix/||" | LC_ALL=C sort); \
 	case "`uname -s`" in \
 	  Linux*) lib="lib/libmss32.so" ;; \

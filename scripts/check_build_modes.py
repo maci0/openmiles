@@ -9,9 +9,13 @@ The shipped mode is ReleaseFast, selected by sibling commands in the
 same files (`cross`, `test-shipped`, package_release.sh); the unoptimized
 uses that stay are the named list below: the Debug edit loop (`make test`,
 `zig build test`), the Debug compile of every artifact (`compile-all`),
-and the sanitizer and baseline-ISA runs, each of which tests a mode
-Debug cannot. A future bare run named here fails this gate instead of
-passing green in the wrong mode. Physical lines joined by a trailing
+the `-Dmss-version=4` surface (`test-v4`, debug messages on), the
+sanitizer and baseline-ISA runs, and the test-name collection build
+(`test-binaries`, which runs nothing), each of which tests a mode
+Debug cannot. Every other bare `zig build` is a finding: it names no mode,
+so it builds Debug beside a shipped sibling. A future bare run named
+here fails this gate instead of passing green in the wrong mode.
+Physical lines joined by a trailing
 `\\` are audited as one logical line (the first physical line's number
 names it), or a split `-Doptimize=` would dodge the gate; the
 unoptimized exemptions bind only on an untimed command and only for
@@ -46,22 +50,33 @@ SHIPPED = "ReleaseFast"
 ZIG_BUILD_RE = re.compile(r"\bzig\s+build\b(?:\s+[^\s|;&]+)*")
 OPTIMIZE_RE = re.compile(r"-Doptimize=([A-Za-z]+)")
 STEP_RE = re.compile(r"\bzig\s+build\s+(?:-D\S+\s+)*([A-Za-z][\w-]*)")
+# An indirect step (`zig build "$$s"`, from filter_roots.py) names no step
+# literally; audited at its members' own lines, not at the loop. Read on
+# the raw line: _strip_quoted removes the quoted variable itself.
+_VARIABLE_STEP_RE = re.compile(r'zig\s+build\s+"\$')
 TIMING_RE = re.compile(r"timing:\s*(.*)")
 # Steps whose Debug (or sanitized, or baseline-ISA) run is the point:
 # the edit loop, the compile-every-artifact gate, the sanitizer gate,
 # and the baseline-ISA conversion run. `test` alone is the edit loop;
 # `test-shipped` and `test-baseline*` select ReleaseFast themselves and
-# are held to it below, not to this list.
+# are held to it below, not to this list. Bare only untimed; a timed
+# `-Doptimize=Debug` on these steps is a finding (see problems_for).
 UNOPTIMIZED_OK = frozenset({"test", "test-main", "test-engine", "compile-all"})
+# A bare `zig build test` whose line also carries -Dmss-version=4 builds
+# the pre-5.0 surface, never shipped at any optimize mode, so no
+# -Doptimize=ReleaseFast can make it a shipped figure; the suite-not-
+# shipped problem it would otherwise trip is named by its make target.
+UNOPTIMIZED_VERSION = "4"
+# `test-binaries` builds both test roots only to read their embedded
+# names (check_test_collection.py); it runs nothing and takes no figure.
+# ReleaseFast dead-strips names the optimizer elides, so the collection
+# gate builds it in Debug: the names, not a shipped run, are the point.
+UNOPTIMIZED_COLLECTION_STEP = "test-binaries"
 # build.zig `b.step("...")` names, read by missing_unoptimized_steps below:
 # a name here that build.zig never declares exempts nothing, so it is a
 # finding itself rather than a standing hole for a future bare run.
 BUILD_STEP_RE = re.compile(r'b\.step\("([^"]+)"')
 _missing_steps: list[str] | None = None
-# `make harnesses` runs native_rib_test, the dlopen path no other run
-# reaches: it selects ReleaseFast in its recipe (held below), so the
-# make-level name is never read as an unoptimized use.
-RUN_TARGETS = frozenset({"harnesses", "test-shipped"})
 # Steps that run shipped code only, never the edit loop: `harnesses`
 # (compile-check) and `install-harness` (the dlopen run `make harnesses`
 # executes). Bare `install-harness` once ran that path in Debug beside
@@ -101,6 +116,11 @@ def line_commands(text: str, path: Path) -> list[tuple[int, str]]:
             [(n, ln) for n, ln in enumerate(text.splitlines(), 1) if ln.startswith("\t")]
         )
     if path.suffix in {".yml", ".yaml"}:
+        # Workflow comments are prose, not commands: a `# locale for zig
+        # build` line inside a run block must not read as a bare build.
+        comment_lines = {
+            n for n, ln in enumerate(text.splitlines(), 1) if ln.lstrip().startswith("#")
+        }
         out: list[tuple[int, str]] = []
         in_run = False
         run_indent = 0
@@ -118,7 +138,7 @@ def line_commands(text: str, path: Path) -> list[tuple[int, str]]:
             if in_run:
                 if ln.strip() and len(ln) - len(ln.lstrip()) <= run_indent:
                     in_run = False
-                else:
+                elif n not in comment_lines:
                     out.append((n, ln))
         return _join_continuations(out)
     return _join_continuations([(n, ln) for n, ln in enumerate(text.splitlines(), 1)])
@@ -178,6 +198,8 @@ def problems_for(path: Path, text: str) -> list[str]:
         # it. A timed bare build is a figure: shipped mode only.
         timed = bool(TIMING_RE.search(line)) or bool(re.search(r"\btime\s+zig\s+build\b", line))
         for m in ZIG_BUILD_RE.finditer(line):
+            if _VARIABLE_STEP_RE.search(raw):
+                continue
             cmd = m.group(0)
             opt = OPTIMIZE_RE.search(cmd)
             step_m = STEP_RE.search(cmd)
@@ -201,6 +223,10 @@ def problems_for(path: Path, text: str) -> list[str]:
                 continue
             if "-Dsanitize" in cmd and not timed:
                 continue
+            if f"-Dmss-version={UNOPTIMIZED_VERSION}" in cmd and not timed:
+                continue
+            if step == UNOPTIMIZED_COLLECTION_STEP and not timed:
+                continue
             if step in UNOPTIMIZED_OK and not timed:
                 continue
             if step in SHIPPED_RUN_STEPS:
@@ -210,12 +236,11 @@ def problems_for(path: Path, text: str) -> list[str]:
                     f"Debug stays in compile-all: {raw.strip()}"
                 )
                 continue
-            if timed or step.startswith("test-baseline"):
-                problems.append(
-                    f"MODE     {shown}:{lineno}: zig build {step} "
-                    f"names no mode; a figure or run taken from it reads as shipped "
-                    f"evidence: add -Doptimize={SHIPPED}: {raw.strip()}"
-                )
+            problems.append(
+                f"MODE     {shown}:{lineno}: zig build {step} "
+                f"names no mode; a figure or run taken from it reads as shipped "
+                f"evidence: add -Doptimize={SHIPPED}: {raw.strip()}"
+            )
     return problems
 
 
