@@ -2,9 +2,12 @@
 
 const std = @import("std");
 // Hub import kept for the allocator and RIB_INTERFACE_ENTRY; leaf-only
-// needs (log, fs, ceiling, result text) come from their utils owners so
-// this file does not reach them through the hub (root.zig pattern).
+// needs (log, fs, ceiling, result text, handle registry) come from their
+// utils owners so this file does not reach them through the hub
+// (root.zig pattern). io is the single-threaded global, as in input.zig.
 const root = @import("../root.zig");
+const handle_registry = @import("../utils/handle_registry.zig");
+const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 const ma = @import("ma_c");
 const log = @import("../utils/logger.zig").log;
 const fs_compat = @import("../utils/fs_compat.zig");
@@ -73,13 +76,13 @@ const ASI_Stream_Impl = struct {
             log("ASI_Stream_Impl.open: ma_decoder_init_memory('{s}') failed with {d} ({s})\n", .{ filename, result, maResultDescription(result) });
             return error.DecoderInitFailed;
         }
-        root.trackLiveHandle(.asi_stream, @intFromPtr(self));
+        handle_registry.trackLiveHandle(.asi_stream, @intFromPtr(self));
         return self;
     }
     pub fn close(self: *ASI_Stream_Impl) void {
         // Claim by address first, touching no field, as Sample.deinit
         // does: a repeat release names freed memory.
-        if (!root.claimHandleRelease(.asi_stream, @intFromPtr(self))) {
+        if (!handle_registry.claimHandleRelease(.asi_stream, @intFromPtr(self))) {
             log("ASI_Stream_Impl.close: this handle has already been released; the close is ignored\n", .{});
             return;
         }
@@ -174,7 +177,7 @@ test "ASI stream read and seek move the decode position" {
     // Per-test tmp dir: a fixed cwd name reused a killed run's stale ramp.wav.
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.writeFile(root.io, .{ .sub_path = "ramp.wav", .data = wav });
+    try tmp.dir.writeFile(io, .{ .sub_path = "ramp.wav", .data = wav });
     var path_buf: [256]u8 = @splat(0);
     // ASI_stream_open spans a sentinel-terminated name, so the buffer must be
     // zero-filled; a bufPrint slice leaves stack garbage past its end.
@@ -210,19 +213,19 @@ test "ASI stream open refuses a file past the image cap" {
     defer tmp.cleanup();
     const wav = try audio_encoding.buildWavFromPcm(testing.allocator, "abcd", 1, 22050, 16);
     defer testing.allocator.free(wav);
-    try tmp.dir.writeFile(root.io, .{ .sub_path = "cap.wav", .data = wav });
+    try tmp.dir.writeFile(io, .{ .sub_path = "cap.wav", .data = wav });
     var path_buf: [256]u8 = @splat(0);
     const path = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}cap.wav", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
     const ok = ASI_Stream_Impl.open(path) catch return error.StreamOpenFailed;
     ok.close();
-    const f = try fs_compat.openFile(root.io, path, .{ .mode = .read_write });
-    defer f.close(root.io);
+    const f = try fs_compat.openFile(io, path, .{ .mode = .read_write });
+    defer f.close(io);
     var zeros: [4096]u8 = @splat(0);
     var written: u64 = 0;
     const target = limits.max_file_load_bytes + 1;
     while (written < target) {
         const want: usize = @intCast(@min(target - written, @as(u64, zeros.len)));
-        try f.writePositionalAll(root.io, zeros[0..want], written);
+        try f.writePositionalAll(io, zeros[0..want], written);
         written += want;
     }
     const refused = ASI_Stream_Impl.open(path);
@@ -235,7 +238,7 @@ test "ASI stream registry refuses streams past its ceiling" {
     defer testing.allocator.free(wav);
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.writeFile(root.io, .{ .sub_path = "cap2.wav", .data = wav });
+    try tmp.dir.writeFile(io, .{ .sub_path = "cap2.wav", .data = wav });
     var path_buf: [256]u8 = @splat(0);
     const path = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}cap2.wav", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
     var streams: std.ArrayListUnmanaged(*ASI_Stream_Impl) = .empty;

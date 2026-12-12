@@ -4,7 +4,8 @@ const std = @import("std");
 const root = @import("../root.zig");
 const ma = @import("ma_c");
 const log = @import("../utils/logger.zig").log;
-const io = root.io;
+const io: std.Io = std.Io.Threaded.global_single_threaded.io();
+const handle_registry = @import("../utils/handle_registry.zig");
 
 // Leaf imports taken by path, not through the root hub (root.zig's
 // limits.zig/speaker.zig pattern): these leaves import only std and their
@@ -681,8 +682,8 @@ pub const MixBus = struct {
     /// Insert (on) or remove (off) a peak limiter between this bus and the
     /// engine endpoint.
     pub fn enableLimiter(self: *MixBus, on: bool) void {
-        self.effect_mutex.lockUncancelable(root.io);
-        defer self.effect_mutex.unlock(root.io);
+        self.effect_mutex.lockUncancelable(io);
+        defer self.effect_mutex.unlock(io);
         if (!on) {
             self.removeEffect(LimiterNode, &self.limiter);
             return;
@@ -700,8 +701,8 @@ pub const MixBus = struct {
     /// Insert (on) or remove (off) a compressor between this bus and the engine
     /// endpoint, replacing any limiter (one effect node per bus).
     pub fn installCompressor(self: *MixBus, on: bool) void {
-        self.effect_mutex.lockUncancelable(root.io);
-        defer self.effect_mutex.unlock(root.io);
+        self.effect_mutex.lockUncancelable(io);
+        defer self.effect_mutex.unlock(io);
         if (!on) {
             self.removeEffect(CompressorNode, &self.compressor);
             return;
@@ -1765,7 +1766,7 @@ pub const Sample = struct {
         };
         self.list_index = driver.samples.items.len - 1;
         driver.registry_mutex.unlock(io);
-        root.trackLiveHandle(.sample, @intFromPtr(self));
+        handle_registry.trackLiveHandle(.sample, @intFromPtr(self));
         log("Sample.init: s={*}\n", .{self});
         return self;
     }
@@ -1776,7 +1777,7 @@ pub const Sample = struct {
         // freed memory, and dereferencing it (`driver`, `attached_filter`)
         // would touch that memory again. See `claimHandleRelease` in
         // root.zig.
-        if (!root.claimHandleRelease(.sample, @intFromPtr(self))) {
+        if (!handle_registry.claimHandleRelease(.sample, @intFromPtr(self))) {
             log("Sample.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }
@@ -3246,7 +3247,7 @@ pub const Sample3D = struct {
         };
         self.list_index = driver.samples_3d.items.len - 1;
         driver.registry_mutex.unlock(io);
-        root.trackLiveHandle(.sample_3d, @intFromPtr(self));
+        handle_registry.trackLiveHandle(.sample_3d, @intFromPtr(self));
         return self;
     }
 
@@ -3293,7 +3294,7 @@ pub const Sample3D = struct {
 
     pub fn deinit(self: *Sample3D) void {
         // Claim by address first, touching no field, as Sample.deinit does.
-        if (!root.claimHandleRelease(.sample_3d, @intFromPtr(self))) {
+        if (!handle_registry.claimHandleRelease(.sample_3d, @intFromPtr(self))) {
             log("Sample3D.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }

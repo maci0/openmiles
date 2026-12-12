@@ -1,10 +1,12 @@
 //! Periodic timer callbacks on a background thread (inline under a virtual clock).
 
 const std = @import("std");
-// Hub import kept for the timer registry and allocator; clock and list
-// leaves are taken directly so this file does not reach them via the hub.
+// Hub import kept for the timer registry and allocator; clock, list and
+// handle-registry leaves are taken directly so this file does not reach
+// them via the hub. io is the single-threaded global, as in input.zig.
 const root = @import("../root.zig");
-const io = root.io;
+const io: std.Io = std.Io.Threaded.global_single_threaded.io();
+const handle_registry = @import("../utils/handle_registry.zig");
 const log = @import("../utils/logger.zig").log;
 const clock_mod = @import("../utils/clock.zig");
 const removeFirst = @import("../utils/list.zig").removeFirst;
@@ -60,7 +62,7 @@ pub const Timer = struct {
             return error.TooManyTimers;
         }
         try root.global_timers.append(root.global_allocator, self);
-        root.trackLiveHandle(.timer, @intFromPtr(self));
+        handle_registry.trackLiveHandle(.timer, @intFromPtr(self));
         return self;
     }
 
@@ -68,7 +70,7 @@ pub const Timer = struct {
         // Claim by address first, touching no field: a repeat release names
         // freed memory, and dereferencing it to lock `state_mutex` would
         // touch that memory again. See `claimHandleRelease` in root.zig.
-        if (!root.claimHandleRelease(.timer, @intFromPtr(self))) {
+        if (!handle_registry.claimHandleRelease(.timer, @intFromPtr(self))) {
             log("Timer.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }

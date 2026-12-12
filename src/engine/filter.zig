@@ -2,12 +2,15 @@
 
 const std = @import("std");
 // Hub import kept for Provider/DigitalDriver/Sample types; leaf-only needs
-// (ma, log, result text, list removal) come from their owners directly.
+// (ma, log, result text, list removal, handle registry) come from their
+// owners directly, and io is the single-threaded global, as in input.zig.
 const root = @import("../root.zig");
 const ma = @import("ma_c");
 const log = @import("../utils/logger.zig").log;
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
 const removeFirst = @import("../utils/list.zig").removeFirst;
+const handle_registry = @import("../utils/handle_registry.zig");
+const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
 /// Fallback ceiling for the low-pass cutoff when the engine rate is unusable.
 const DEFAULT_CUTOFF_HZ: f64 = 22050.0;
@@ -70,10 +73,10 @@ pub const Filter = struct {
     pub fn init(provider: *root.Provider, driver: *root.DigitalDriver) !*Filter {
         // Ceiling pre-check under the lock: an unlocked len read races a
         // concurrent append reallocating the list.
-        driver.registry_mutex.lockUncancelable(root.io);
+        driver.registry_mutex.lockUncancelable(io);
         const at_cap = driver.filters.items.len >= max_open_filters;
         const count = driver.filters.items.len;
-        driver.registry_mutex.unlock(root.io);
+        driver.registry_mutex.unlock(io);
         if (at_cap) {
             log("Filter.init: {d} filters are already open on this driver (the ceiling); no filter was created\n", .{count});
             return error.TooManyFilters;
@@ -93,21 +96,21 @@ pub const Filter = struct {
         // walks this list; the driver drain in deinit takes the same lock).
         // Re-check the ceiling there: two racing inits past the pre-check
         // must not both take the last slot.
-        driver.registry_mutex.lockUncancelable(root.io);
+        driver.registry_mutex.lockUncancelable(io);
         if (driver.filters.items.len >= max_open_filters) {
             const cap_count = driver.filters.items.len;
-            driver.registry_mutex.unlock(root.io);
+            driver.registry_mutex.unlock(io);
             // The errdefers above uninit the node and destroy the handle;
             // freeing here too would double-free both.
             log("Filter.init: {d} filters are already open on this driver (the ceiling); no filter was created\n", .{cap_count});
             return error.TooManyFilters;
         }
         driver.filters.append(driver.allocator, self) catch |err| {
-            driver.registry_mutex.unlock(root.io);
+            driver.registry_mutex.unlock(io);
             return err;
         };
-        driver.registry_mutex.unlock(root.io);
-        root.trackLiveHandle(.filter, @intFromPtr(self));
+        driver.registry_mutex.unlock(io);
+        handle_registry.trackLiveHandle(.filter, @intFromPtr(self));
         return self;
     }
 
@@ -149,20 +152,20 @@ pub const Filter = struct {
         // if driver_is_dead (the driver is iterating its list and frees
         // us). Claim by address first, touching no field, as Sample.deinit
         // does: a repeat release names freed memory.
-        if (!root.claimHandleRelease(.filter, @intFromPtr(self))) {
+        if (!handle_registry.claimHandleRelease(.filter, @intFromPtr(self))) {
             log("Filter.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }
         if (!self.driver_is_dead) {
-            self.driver.registry_mutex.lockUncancelable(root.io);
-            defer self.driver.registry_mutex.unlock(root.io);
+            self.driver.registry_mutex.lockUncancelable(io);
+            defer self.driver.registry_mutex.unlock(io);
             removeFirst(&self.driver.filters, self);
         }
         // Clear attached samples' back-references; re-route to the engine
         // endpoint only if the driver is alive. Under attached_mutex: a
         // concurrent detach (Sample.deinit on another thread) must not
         // swap-remove from the list this walk reads, nor free its buffer.
-        self.attached_mutex.lockUncancelable(root.io);
+        self.attached_mutex.lockUncancelable(io);
         for (self.attached_samples.items) |sample| {
             sample.attached_filter = null;
             if (!self.driver_is_dead and sample.is_initialized) {
@@ -191,7 +194,7 @@ pub const Filter = struct {
         }
         // Explicit unlock, not defer: the defers would run after destroy(self)
         // and touch the freed mutex word.
-        self.attached_mutex.unlock(root.io);
+        self.attached_mutex.unlock(io);
         self.allocator.destroy(self);
     }
 
@@ -214,8 +217,8 @@ pub const Filter = struct {
         // two filters cannot invert (each would hold its own and wait for
         // the other's). The re-checks under the lock refuse a race another
         // thread won while this call was detaching.
-        self.attached_mutex.lockUncancelable(root.io);
-        defer self.attached_mutex.unlock(root.io);
+        self.attached_mutex.lockUncancelable(io);
+        defer self.attached_mutex.unlock(io);
         if (sample.attached_filter == self) return;
         if (sample.attached_filter != null) {
             log("Filter.attachSample: sample was attached to another filter concurrently; this attachment is refused\n", .{});
@@ -257,8 +260,8 @@ pub const Filter = struct {
     /// Detach a sample from this filter, routing its source (the built-in
     /// low-pass when installed, else the sound) to its next target.
     pub fn detachSample(self: *Filter, sample: *root.Sample) bool {
-        self.attached_mutex.lockUncancelable(root.io);
-        defer self.attached_mutex.unlock(root.io);
+        self.attached_mutex.lockUncancelable(io);
+        defer self.attached_mutex.unlock(io);
         if (sample.is_initialized) {
             // Target excludes this filter (outputTarget would return it
             // while the back-reference is still set).
@@ -286,8 +289,8 @@ pub const Filter = struct {
 
     /// Set the low-pass cutoff frequency in Hz and reinitialize the filter.
     pub fn setCutoff(self: *Filter, frequency: f64) void {
-        self.config_mutex.lockUncancelable(root.io);
-        defer self.config_mutex.unlock(root.io);
+        self.config_mutex.lockUncancelable(io);
+        defer self.config_mutex.unlock(io);
         self.setCutoffLocked(frequency);
     }
 
@@ -362,8 +365,8 @@ pub const Filter = struct {
         // reporting silence as a successful rebuild. Under attached_mutex,
         // as deinit's walk: a concurrent detach must not edit the list
         // mid-walk.
-        self.attached_mutex.lockUncancelable(root.io);
-        defer self.attached_mutex.unlock(root.io);
+        self.attached_mutex.lockUncancelable(io);
+        defer self.attached_mutex.unlock(io);
         for (self.attached_samples.items) |sample| {
             const repoint = ma.ma_node_attach_output_bus(sample.outputSource(), 0, @ptrCast(&self.lpf_node.baseNode), 0);
             if (repoint != ma.MA_SUCCESS) {
@@ -380,8 +383,8 @@ pub const Filter = struct {
 
     /// Set a named attribute. Supported: "Cutoff" (Hz), "Order" (1-4).
     pub fn setAttribute(self: *Filter, name: []const u8, value: f32) void {
-        self.config_mutex.lockUncancelable(root.io);
-        defer self.config_mutex.unlock(root.io);
+        self.config_mutex.lockUncancelable(io);
+        defer self.config_mutex.unlock(io);
         if (std.ascii.eqlIgnoreCase(name, "cutoff")) {
             self.setCutoffLocked(@floatCast(value));
         } else if (std.ascii.eqlIgnoreCase(name, "order")) {
@@ -400,8 +403,8 @@ pub const Filter = struct {
                         // order/cutoff say otherwise. Log it; lpf_initialized
                         // false keeps a later attach out of the gone node.
                         log("Filter.setAttribute: restoring order {d} also failed ({d}: {s}); the filter node is gone and its samples are rerouted to the engine endpoint\n", .{ previous, restore, maResultDescription(restore) });
-                        self.attached_mutex.lockUncancelable(root.io);
-                        defer self.attached_mutex.unlock(root.io);
+                        self.attached_mutex.lockUncancelable(io);
+                        defer self.attached_mutex.unlock(io);
                         for (self.attached_samples.items) |sample| {
                             const target = targetExcludingFilter(sample);
                             const reroute = ma.ma_node_attach_output_bus(sample.outputSource(), 0, target, 0);
@@ -432,8 +435,8 @@ pub const Filter = struct {
         // pair update must read one consistent cutoff/order, not a torn
         // f64 or a half-applied order change.
         const mself: *Filter = @alignCast(@constCast(self));
-        mself.config_mutex.lockUncancelable(root.io);
-        defer mself.config_mutex.unlock(root.io);
+        mself.config_mutex.lockUncancelable(io);
+        defer mself.config_mutex.unlock(io);
         if (std.ascii.eqlIgnoreCase(name, "cutoff")) {
             return @floatCast(self.cutoff_frequency);
         } else if (std.ascii.eqlIgnoreCase(name, "order")) {

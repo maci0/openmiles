@@ -13,6 +13,8 @@
 const std = @import("std");
 const root = @import("../root.zig");
 // Logger leaf taken by path, not through the hub (asi.zig/filter.zig pattern).
+// io is the single-threaded global, as in input.zig.
+const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 const log = @import("../utils/logger.zig").log;
 const textkey = @import("../utils/textkey.zig");
 const event_mod = @import("event.zig");
@@ -266,10 +268,10 @@ var state_mutex: std.Io.Mutex = .init;
 pub var enumerate_for_test_visits: usize = 0;
 
 pub fn stateLock() void {
-    state_mutex.lockUncancelable(root.io);
+    state_mutex.lockUncancelable(io);
 }
 pub fn stateUnlock() void {
-    state_mutex.unlock(root.io);
+    state_mutex.unlock(io);
 }
 
 pub var g_instances: std.ArrayListUnmanaged(*SoundInstance) = .empty;
@@ -1047,8 +1049,8 @@ fn unmarkEnded(token: i32) void {
 /// cancelled token's entry is the only removal path), and shutdown uses
 /// it so an abandoned builder cannot carry entries into the next session.
 pub fn clearPendingEnqueues() void {
-    g_pending_mutex.lockUncancelable(root.io);
-    defer g_pending_mutex.unlock(root.io);
+    g_pending_mutex.lockUncancelable(io);
+    defer g_pending_mutex.unlock(io);
     g_pending_enqueue.deinit(root.global_allocator);
     g_pending_enqueue = .empty;
     g_ended_enqueue_tokens.deinit(root.global_allocator);
@@ -1065,8 +1067,8 @@ pub fn enqueueEventStart() i32 {
     // fetchAdd: builders on two threads must each get a distinct token;
     // a plain += is a lost-update race that hands out duplicates.
     const token = g_enqueue_token.fetchAdd(1, .acq_rel) + 1;
-    g_pending_mutex.lockUncancelable(root.io);
-    defer g_pending_mutex.unlock(root.io);
+    g_pending_mutex.lockUncancelable(io);
+    defer g_pending_mutex.unlock(io);
     if (g_pending_enqueue.count() >= max_pending_enqueues) {
         log("enqueueEventStart: {d} builder tokens are already pending (the ceiling); token {d} is returned untracked and its builders use the root system\n", .{ max_pending_enqueues, token });
         root.setLastErrorFmt("enqueueEventStart: too many pending builder tokens ({d} live)", .{max_pending_enqueues});
@@ -1079,16 +1081,16 @@ pub fn enqueueEventStart() i32 {
     return token;
 }
 pub fn enqueueEventCancel(token: i32) void {
-    g_pending_mutex.lockUncancelable(root.io);
-    defer g_pending_mutex.unlock(root.io);
+    g_pending_mutex.lockUncancelable(io);
+    defer g_pending_mutex.unlock(io);
     // A cancelled builder is ended for good: a later end of the same token
     // enqueues nothing, instead of falling through to the root enqueue.
     if (g_pending_enqueue.remove(token)) markEnded(token);
 }
 pub fn enqueueEventContext(token: ?*i32, system: ?*anyopaque) i32 {
     const tok = tokenValue(token);
-    g_pending_mutex.lockUncancelable(root.io);
-    defer g_pending_mutex.unlock(root.io);
+    g_pending_mutex.lockUncancelable(io);
+    defer g_pending_mutex.unlock(io);
     if (pendingFor(tok)) |p| p.system = @intFromPtr(system);
     return tok;
 }
@@ -1105,9 +1107,9 @@ pub fn enqueueEventEndNamed(token: i32, name: ?*anyopaque) u64 {
     // 0 instead of enqueueing the event again against the root system.
     // Untracked tokens (past the pending ceiling, or never started) claim
     // the same way, so their first end still enqueues against the root.
-    g_pending_mutex.lockUncancelable(root.io);
+    g_pending_mutex.lockUncancelable(io);
     if (endedBefore(token)) {
-        g_pending_mutex.unlock(root.io);
+        g_pending_mutex.unlock(io);
         return 0;
     }
     var pending: PendingEnqueue = .{};
@@ -1116,15 +1118,15 @@ pub fn enqueueEventEndNamed(token: i32, name: ?*anyopaque) u64 {
         _ = g_pending_enqueue.remove(token);
     }
     markEnded(token);
-    g_pending_mutex.unlock(root.io);
+    g_pending_mutex.unlock(io);
     // Apply any per-event context the same way MilesEnqueueEventContext
     // accepts it: the root system when the context does not resolve.
     const found = soundbank.containerFindEventOwned(event_name) orelse {
         // No event resolved, so nothing was enqueued: release the claim
         // so a retry of this end can succeed once its bank is loaded.
-        g_pending_mutex.lockUncancelable(root.io);
+        g_pending_mutex.lockUncancelable(io);
         unmarkEnded(token);
-        g_pending_mutex.unlock(root.io);
+        g_pending_mutex.unlock(io);
         return 0;
     };
     defer found.bank.deinit();
@@ -1140,14 +1142,14 @@ pub fn enqueueEventFilter(token: ?*i32, _: u64) i32 {
 pub fn enqueueEventVariablef(token: ?*i32, name: ?*anyopaque, value: f32) i32 {
     const tok = tokenValue(token);
     const nm = name orelse return tok;
-    g_pending_mutex.lockUncancelable(root.io);
+    g_pending_mutex.lockUncancelable(io);
     var system: usize = 0;
     var known = false;
     if (pendingFor(tok)) |p| {
         system = p.system;
         known = true;
     }
-    g_pending_mutex.unlock(root.io);
+    g_pending_mutex.unlock(io);
     if (!known) return tok;
     stateLock();
     defer stateUnlock();
@@ -1157,8 +1159,8 @@ pub fn enqueueEventVariablef(token: ?*i32, name: ?*anyopaque, value: f32) i32 {
 }
 pub fn enqueueEventBuffer(token: ?*i32, user_buffer: ?*anyopaque, user_buffer_len: i32, _: i32) i32 {
     const tok = tokenValue(token);
-    g_pending_mutex.lockUncancelable(root.io);
-    defer g_pending_mutex.unlock(root.io);
+    g_pending_mutex.lockUncancelable(io);
+    defer g_pending_mutex.unlock(io);
     if (pendingFor(tok)) |p| {
         p.user_buffer = user_buffer;
         p.user_buffer_len = user_buffer_len;
@@ -1172,8 +1174,8 @@ pub fn enqueueEventVelocity(token: ?*i32, _: f32, _: f32, _: f32, _: f32) i32 {
     return tokenValue(token);
 }
 pub fn eventSystemCommandQueueRemaining() u32 {
-    g_pending_mutex.lockUncancelable(root.io);
-    defer g_pending_mutex.unlock(root.io);
+    g_pending_mutex.lockUncancelable(io);
+    defer g_pending_mutex.unlock(io);
     return @intCast(g_pending_enqueue.count());
 }
 
