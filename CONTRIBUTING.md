@@ -19,7 +19,9 @@ Eleven tools, all version-pinned in the tree:
 | gh | 2.40.0 | `GH_MIN_VERSION` in the `Makefile` (a floor, `>=`); `release.yml` installs the exact `GH_VERSION` (2.45.0) tarball, verified with `sha256sum -c` against `GH_SHA256` in the `Makefile` before unpacking | <https://cli.github.com/> (`release.yml` refuses any older release before it views, deletes, or publishes the release draft; release job only, a local release also needs it on PATH) |
 
 The tree needs `uv` only to install the two hash-pinned linters, locally and
-in CI. `make setup-tools` creates the gitignored `.venv-tools/`
+in CI. Once `uv` (and `zig`, `shellcheck`, Python 3.12) are on PATH,
+`make setup` runs `make check-setup`, `make setup-tools`, then
+`make check-setup` again. `make setup-tools` creates the gitignored `.venv-tools/`
 at the Python minor pinned in `.python-version` (read by pyenv/uv/mise).
 Make adds `.venv-tools/bin` (`.venv-tools/Scripts` on Windows) to its recipes'
 PATH when present, so activation and global installs are unnecessary.
@@ -88,7 +90,8 @@ absent, so a clone can build and pass without it.
 ## The loop
 
 ```bash
-make check-setup        # name every missing/unpinned tool in one run (fresh clone: run first)
+make setup              # fresh clone entry point: check-setup, setup-tools, check-setup again (once uv is on PATH; zig/uv/shellcheck installs stay manual, see Setup above)
+make check-setup        # name every missing/unpinned tool in one run (run first on a fresh clone without uv)
 make setup-tools        # .venv-tools with pinned ruff/yamllint (once, needs uv)
 make build                # zig build (library + mss.h only)
 make compile-all          # compile every artifact in Debug, installing nothing

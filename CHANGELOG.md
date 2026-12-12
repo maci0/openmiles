@@ -53,6 +53,43 @@ OpenMiles records notable changes using
   loaded twice under two spellings, while distinct-case files on a
   case-sensitive filesystem stay distinct.
 
+## [0.14.9] - 2026-12-12
+
+### Fixed
+
+- Caller allocations are now bounded and the error string is read safely:
+  `AIL_mem_alloc_lock`, `AIL_mem_alloc_lock_info` and `MSS_alloc_info` refuse
+  a size past the file-load ceiling instead of asking `malloc` for GiBs on
+  an asset-derived claim (`src/api/memory.zig`, `src/api/v9.zig`);
+  `AIL_mem_free_lock` takes an optional pointer, so freeing a failed
+  allocation's null is a no-op instead of a trap/UB (`src/api/memory.zig`);
+  and `AIL_set_error` bounds its `span` at the error buffer's capacity, so
+  an unterminated caller string cannot over-read (`src/api/digital.zig`).
+- The release-version gate was red on a clean tree: consumer-facing commit
+  `2673d34` landed after `## [0.14.7]` was cut with no CHANGELOG.md entry at
+  or after it before `## [0.14.8]` was cut, and commits after that cut
+  (`11a3b64`, `8e4c1c7`, `9f7206a`, `0160f89`) had no later entry. This
+  section records them in the next version instead of extending a cut
+  section, as the Release process prescribes. `.version` is bumped past
+  `0.14.8` in the same change as this section, with the `TEST_VERSION`
+  fallback and the SBOM regenerated to match (`build.zig.zon`,
+  `tests/test_utils.h`, `SBOM.cdx.json`). The changes recorded are:
+  - Engine I/O and the handle registry are taken from their owners
+    (`2673d34`, `src/engine/asi.zig`, `digital.zig`, `filter.zig`, `midi.zig`,
+    `miles_events.zig`, `timer.zig`); no caller-visible behaviour change.
+  - IMA ADPCM encoding hoists the step terms and skips per-sample bounds
+    tests on full blocks (`src/engine/audio_encoding.zig`); output unchanged.
+    Duplicated helpers in `src/utils/` (`atomic64`, `mss_math`, `textkey`)
+    are collapsed, and the `fitsFolded` double-normalize path is dropped
+    for `writeFoldedIfFits` (`src/engine/miles_events.zig`,
+    `src/utils/textkey.zig`); no caller-visible behaviour change.
+- Stale threat-model anchors are re-aimed: references into
+  `src/api/digital.zig`, `src/api/v9.zig`, `src/api/memory.zig`,
+  `src/engine/audio_encoding.zig` and `src/main_test.zig` had drifted after
+  the edits above, so `make check-threat-model` (in `make lint`) failed on
+  a clean clone. Regenerated with `make update-threat-model`
+  (`docs/THREAT_MODEL.md`); every printed move was a majority shift in its
+  file, and none was left unrewritten.
 
 ## [0.14.8] - 2026-12-12
 
@@ -3964,7 +4001,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.8...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.9...HEAD
+[0.14.9]: https://github.com/maci0/openmiles/compare/v0.14.8...v0.14.9
 [0.14.8]: https://github.com/maci0/openmiles/compare/v0.14.7...v0.14.8
 [0.14.7]: https://github.com/maci0/openmiles/compare/v0.14.6...v0.14.7
 [0.14.6]: https://github.com/maci0/openmiles/compare/v0.14.5...v0.14.6
