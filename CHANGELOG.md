@@ -41,8 +41,56 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.9] - 2026-12-12
+
 ### Fixed
 
+- Bare RIB providers are now bounded (`max_live_providers` in
+  `src/rib/provider.zig`): `RIB_alloc_provider_handle` and static loads
+  via `Provider.init` claim a live slot dense-loaded plugins never need,
+  so an alloc-without-free loop stops at the ceiling instead of growing
+  untracked. Interface entry totals are bounded the same way.
+- Repeated `AIL_play_event` and enqueue-end delivery run once per
+  hand-off (`src/engine/miles_events.zig`, `src/api/quick.zig`): the
+  enqueue-end callback no longer re-fires on a second call.
+- The release-version gate was red on a clean tree: consumer-facing
+  commit `2673d34` landed after `## [0.14.7]` was cut with no
+  CHANGELOG.md entry at or after it before `## [0.14.8]` was cut, and
+  commits after that cut (`11a3b64`, `8e4c1c7`, `9f7206a`, `0160f89`)
+  had no later entry; the WAV marker entry also sat under
+  `## [Unreleased]` above the cut `0.14.8` section. This section
+  records them in the next version instead of extending a cut
+  section, as the Release process prescribes. `.version` is bumped
+  past `0.14.8` in the same change as this section, with the
+  `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`). The
+  changes recorded are:
+  - Engine I/O and the handle registry are now taken from their owners
+    (`src/engine/asi.zig`, `src/engine/digital.zig`,
+    `src/engine/filter.zig`, `src/engine/midi.zig`,
+    `src/engine/miles_events.zig`, `src/engine/timer.zig`) instead of
+    threaded through call sites.
+  - The WAV marker and non-Windows path fold (`efc9d43`): cue marker
+    labels compare with the same case-folded, NFC identity key as bank
+    and event names, so `AIL_WAV_marker_by_name` no longer answers a
+    decomposed (NFD) or differently cased query with not-found where
+    the label in the image was precomposed, and vice versa; off
+    Windows `pathEql` compares paths after NFC normalization (case
+    preserved), so the NFD filename macOS stores and the NFC spelling
+    a bank or config carries are one file, while distinct-case files
+    on a case-sensitive filesystem stay distinct.
+  - The volume-curve, header-scope, and `src/mss.h` corrections
+    (`a233150`): the perceptual curve is named for MSS 6.5 with the
+    pre-6.5 linear table stated, undeclared exports are described as a
+    class the header gate reports rather than a fixed list, and the
+    redist ceiling states its bound.
+  - IMA ADPCM encoding hoists the step terms and skips per-sample bounds
+    tests on full blocks (`src/engine/audio_encoding.zig`); output
+    unchanged. Duplicated helpers in `src/utils/` (`atomic64`,
+    `mss_math`, `textkey`) are collapsed, and the `fitsFolded`
+    double-normalize path is dropped for `writeFoldedIfFits`
+    (`src/engine/miles_events.zig`, `src/utils/textkey.zig`); no
+    caller-visible behaviour change.
 - Compare WAV cue marker labels with the same case-folded, NFC identity
   key as bank and event names: `AIL_WAV_marker_by_name` answered a
   decomposed (NFD) or differently cased query with not-found where the
@@ -59,11 +107,6 @@ OpenMiles records notable changes using
 - `AIL_file_size` refuses a directory: it answered with the directory's own
   stat length instead of 0 with a file error, so a caller sizing a read
   buffer from it read a buffer the read then failed on.
-
-## [0.14.9] - 2026-12-12
-
-### Fixed
-
 - Caller allocations are now bounded and the error string is read safely:
   `AIL_mem_alloc_lock`, `AIL_mem_alloc_lock_info` and `MSS_alloc_info` refuse
   a size past the file-load ceiling instead of asking `malloc` for GiBs on
@@ -72,24 +115,6 @@ OpenMiles records notable changes using
   allocation's null is a no-op instead of a trap/UB (`src/api/memory.zig`);
   and `AIL_set_error` bounds its `span` at the error buffer's capacity, so
   an unterminated caller string cannot over-read (`src/api/digital.zig`).
-- The release-version gate was red on a clean tree: consumer-facing commit
-  `2673d34` landed after `## [0.14.7]` was cut with no CHANGELOG.md entry at
-  or after it before `## [0.14.8]` was cut, and commits after that cut
-  (`11a3b64`, `8e4c1c7`, `9f7206a`, `0160f89`) had no later entry. This
-  section records them in the next version instead of extending a cut
-  section, as the Release process prescribes. `.version` is bumped past
-  `0.14.8` in the same change as this section, with the `TEST_VERSION`
-  fallback and the SBOM regenerated to match (`build.zig.zon`,
-  `tests/test_utils.h`, `SBOM.cdx.json`). The changes recorded are:
-  - Engine I/O and the handle registry are taken from their owners
-    (`2673d34`, `src/engine/asi.zig`, `digital.zig`, `filter.zig`, `midi.zig`,
-    `miles_events.zig`, `timer.zig`); no caller-visible behaviour change.
-  - IMA ADPCM encoding hoists the step terms and skips per-sample bounds
-    tests on full blocks (`src/engine/audio_encoding.zig`); output unchanged.
-    Duplicated helpers in `src/utils/` (`atomic64`, `mss_math`, `textkey`)
-    are collapsed, and the `fitsFolded` double-normalize path is dropped
-    for `writeFoldedIfFits` (`src/engine/miles_events.zig`,
-    `src/utils/textkey.zig`); no caller-visible behaviour change.
 - Stale threat-model anchors are re-aimed: references into
   `src/api/digital.zig`, `src/api/v9.zig`, `src/api/memory.zig`,
   `src/engine/audio_encoding.zig` and `src/main_test.zig` had drifted after
