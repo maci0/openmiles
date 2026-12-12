@@ -86,6 +86,11 @@ export PYTHONHASHSEED=0
 # build.zig now refuses outright: a direct run must not build the sweep
 # against a redirected cache or a substituted stdlib either.
 unset ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR ZIG_LIBC
+# Ambient C-steering variables reach `zig cc` in the sweep builds
+# (CPATH/C_INCLUDE_PATH add include dirs, LIBRARY_PATH lib dirs,
+# CFLAGS-family flags); drop the same set the Makefile unexports and
+# gate_common drops for gate subprocesses.
+unset CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_CFLAGS_LINK NIX_LDFLAGS SOURCE_DATE_EPOCH_LOCAL
 STRICT=""
 seen_dashdash=""
 for arg in "$@"; do

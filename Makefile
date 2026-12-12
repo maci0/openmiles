@@ -85,6 +85,13 @@ endif
 # libc include/lib paths the compiled C sees.
 unexport ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR ZIG_LIBC
 
+# Ambient C-steering variables reach `zig cc` (CPATH/C_INCLUDE_PATH add
+# include dirs, LIBRARY_PATH lib dirs, CFLAGS-family flags) and so can
+# change what a build compiles against, while `zig version` still reports
+# the pin; gate_common drops the same set for gate subprocesses. Unexport
+# them so a make-driven build compiles identically on every host.
+unexport CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_CFLAGS_LINK NIX_LDFLAGS SOURCE_DATE_EPOCH_LOCAL
+
 # Ambient git location overrides would redirect every gate's `git` (the
 # SOURCE_DATE_EPOCH default below, status and history in the release
 # checks) at another repository or a nonexistent one, naming a false repo

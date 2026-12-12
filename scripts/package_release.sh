@@ -202,6 +202,11 @@ unset ZIPOPT ZIP
 # packager asserts the zig pin itself, so drop the ambient overrides a
 # host could use to bypass it.
 unset GZIP ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR ZIG_LIBC
+# Ambient C-steering variables reach `zig cc` (CPATH/C_INCLUDE_PATH add
+# include dirs, LIBRARY_PATH lib dirs, CFLAGS-family flags) and can change
+# what the shipped DLL compiles against; the Makefile unexports them and
+# gate_common drops them for gate subprocesses, so drop them here too.
+unset CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_CFLAGS_LINK NIX_LDFLAGS SOURCE_DATE_EPOCH_LOCAL
 
 command -v zip >/dev/null 2>&1 || {
   echo "error: zip not found on PATH (needed to build the release archive)" >&2

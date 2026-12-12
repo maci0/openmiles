@@ -576,9 +576,9 @@ pub fn build(b: *std.Build) void {
     // under a cache or stdlib nobody verified; the compiler already read
     // ZIG_LIB_DIR to load this script, so refusal is defense in depth for
     // the objects this build links, not a sandbox.
-    for ([_][]const u8{ "ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR", "ZIG_LOCAL_PKG_DIR", "ZIG_LIB_DIR", "ZIG_LIBC" }) |name| {
+    for ([_][]const u8{ "ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR", "ZIG_LOCAL_PKG_DIR", "ZIG_LIB_DIR", "ZIG_LIBC", "CFLAGS", "CPPFLAGS", "LDFLAGS", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "LIBRARY_PATH", "NIX_CFLAGS_COMPILE", "NIX_CFLAGS_LINK", "NIX_LDFLAGS", "SOURCE_DATE_EPOCH_LOCAL" }) |name| {
         if (b.graph.environ_map.get(name) != null) {
-            std.debug.print("error: {s} is set in the environment; unset it so the pinned toolchain builds without redirected caches or a substituted stdlib/libc (the Makefile and gates drop it for the same reason)\n", .{name});
+            std.debug.print("error: {s} is set in the environment; unset it so the pinned toolchain builds without redirected caches, a substituted stdlib/libc, or ambient C-steering (the Makefile and gates drop the same set for the same reason)\n", .{name});
             std.process.exit(1);
         }
     }

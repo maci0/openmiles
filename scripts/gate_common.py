@@ -124,6 +124,8 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
         "GIT_COMMON_DIR",
         "GIT_NAMESPACE",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM",
     ):
         env.pop(var, None)
     if extra:
