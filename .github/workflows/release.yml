@@ -82,6 +82,11 @@ jobs:
       - name: Install gh
         run: |
           set -euo pipefail
+          # Ambient tar steering (TAR_OPTIONS, and GZIP/XZ_DEFAULTS/XZ_OPT in
+          # tar's gzip/xz children) must not reach extraction: GNU tar parses
+          # TAR_OPTIONS before the command line. The Makefile unexports the
+          # same set; unset here so extraction runs the reviewed flags only.
+          unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
           version=$(sed -n 's/^GH_VERSION := //p' Makefile)
           [ -n "${version}" ] || { echo "no GH_VERSION in the Makefile" >&2; exit 1; }
           sha256=$(sed -n 's/^GH_SHA256 := //p' Makefile)
@@ -201,6 +206,7 @@ jobs:
           ZIG_VERSION: ${{ steps.zig.outputs.version }}
         run: |
           set -euo pipefail
+          unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
           version="${ZIG_VERSION}"
           [ -n "${version}" ] || { echo "no Zig version from build.zig.zon" >&2; exit 1; }
           sha256=$(sed -n 's/^ZIG_LINUX_SHA256 := //p' Makefile)
@@ -280,6 +286,7 @@ jobs:
       - name: Install uv
         run: |
           set -euo pipefail
+          unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
           # Empty-check as in ci.yml: a sed that matched nothing would yield
           # a download URL error naming neither the Makefile nor the field.
           version=$(sed -n 's/^UV_VERSION := //p' Makefile)
@@ -345,6 +352,7 @@ jobs:
         # refuses any other version.
         run: |
           set -euo pipefail
+          unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
           version=$(sed -n 's/^SHELLCHECK_VERSION := //p' Makefile)
           [ -n "${version}" ] || { echo "no SHELLCHECK_VERSION in the Makefile" >&2; exit 1; }
           sha256=$(sed -n 's/^SHELLCHECK_SHA256 := //p' Makefile)
@@ -441,7 +449,8 @@ jobs:
           [ -n "${objdump_version}" ] || { echo "no OBJDUMP_VERSION in the Makefile" >&2; exit 1; }
           objdump_version_line=$(objdump --version | head -1)
           have=$(printf '%s\n' "${objdump_version_line}" | grep -oE '[0-9]+\.[0-9]+' | head -1)
-          [ "${have}" = "${objdump_version}" ] || { echo "objdump ${objdump_version} required, found ${have}" >&2; exit 1; }
+          [ "${have}" = "${objdump_version}" ] \
+            || { echo "objdump ${objdump_version} required, found ${have}" >&2; exit 1; }
           hdr=$(objdump -f "${dll}")
           grep -q 'pei-i386' <<<"${hdr}" || { echo "not a 32-bit PE:"; echo "${hdr}"; exit 1; }
           exports=$(objdump -p "${dll}")
@@ -503,6 +512,7 @@ jobs:
       - name: Verify the DLL rebuilds identically
         run: |
           set -euo pipefail
+          unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
           mirror="${RUNNER_TEMP}/rebuild"
           rm -rf "${mirror}"; mkdir -p "${mirror}"
           # git archive, not cp: keeps zig-out/ and .zig-cache/ out, and

@@ -41,6 +41,8 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.5] - 2026-12-12
+
 ### Fixed
 
 - v7 sample-stage attributes now route filter stages (1-8) to the sample's
@@ -51,6 +53,11 @@ OpenMiles records notable changes using
   3D, interface, and sample-stage attribute walks) now start a walk seeded
   with `MSS_FIRST` (-1) instead of returning an empty walk, matching the
   v8 and `Miles*` walks and the shared `HMSSENUM` cursor type.
+- Release tar extraction ignores ambient tar steering (`TAR_OPTIONS`,
+  `GZIP`, `XZ_DEFAULTS`, `XZ_OPT`): the `Makefile` unexports and the
+  workflows unset them before extracting pinned tool tarballs, so host
+  environment cannot steer extraction of the hash-verified archives.
+- The ELF hardening gate also rejects a `TEXTREL` dynamic relocation.
 
 ## [0.14.4] - 2026-12-12
 
@@ -3717,7 +3724,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.4...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.5...HEAD
+[0.14.5]: https://github.com/maci0/openmiles/compare/v0.14.4...v0.14.5
 [0.14.4]: https://github.com/maci0/openmiles/compare/v0.14.3...v0.14.4
 [0.14.3]: https://github.com/maci0/openmiles/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/maci0/openmiles/compare/v0.14.1...v0.14.2

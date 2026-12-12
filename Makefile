@@ -98,6 +98,15 @@ unexport ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR 
 # identically on every host.
 unexport CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_CFLAGS_LINK NIX_LDFLAGS SOURCE_DATE_EPOCH_LOCAL PKG_CONFIG PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSTEM_LIBRARY_PATH PKG_CONFIG_SYSTEM_INCLUDE_PATH PKG_CONFIG_ALLOW_SYSTEM_CFLAGS PKG_CONFIG_ALLOW_SYSTEM_LIBS
 
+# Ambient tar steering reaches every `tar` the build runs (check-repro's
+# `git archive | tar -xf` mirror): GNU tar parses TAR_OPTIONS before the
+# command line (verified: an invalid value fails the extraction, a valid
+# one such as --absolute-names steers it), and its gzip/xz children read
+# GZIP/XZ_DEFAULTS/XZ_OPT the same way (`tar -xzf`/`-xJf` in CI extraction
+# run those children). Unexport them so extraction runs the reviewed flags
+# only; the workflows unset the same set before their tar extractions.
+unexport TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
+
 # Ambient git location overrides would redirect every gate's `git` (the
 # SOURCE_DATE_EPOCH default below, status and history in the release
 # checks) at another repository or a nonexistent one, naming a false repo
@@ -496,7 +505,7 @@ check-tests-collected: check-interpreter
 # `find` under such a shell prints MSYS paths a native prefix would
 # not strip. `zig-out` must exist for the relative template, so the
 # recipe creates it. The shipped ReleaseFast ELF is asserted too
-# (GNU_RELRO, BIND_NOW, RW GNU_STACK): build.zig states those flags, but
+# (GNU_RELRO, BIND_NOW, RW GNU_STACK, no TEXTREL): build.zig states those flags, but
 # a named opt-out or a Zig bump that dropped them would ship silently
 # where `make check-install-set` is the only ELF gate (release.yml
 # asserts the PE bits, not these). readelf is probed at the Makefile's
@@ -533,8 +542,9 @@ check-install-set: check-toolchain
 	      *RWE*) echo "error: $$lib GNU_STACK is executable (RWE)" >&2; exit 1 ;; \
 	    esac; \
 	    readelf -dW "$$elf" | grep -q 'BIND_NOW' || { echo "error: $$lib lacks BIND_NOW (full RELRO lost)" >&2; exit 1; }; \
-	    echo "ELF hardening exact: GNU_RELRO, BIND_NOW, non-executable GNU_STACK on $$lib" ;; \
-	  *) echo "note: $$lib is not an ELF shared object; ELF hardening (GNU_RELRO, BIND_NOW, GNU_STACK) skipped here (asserted only on a .so install, e.g. the Ubuntu CI leg)" ;; \
+	    if readelf -dW "$$elf" | grep -q 'TEXTREL'; then echo "error: $$lib has TEXTREL dynamic relocations (text segment must stay read-only)" >&2; exit 1; fi; \
+	    echo "ELF hardening exact: GNU_RELRO, BIND_NOW, non-executable GNU_STACK, no TEXTREL on $$lib" ;; \
+	  *) echo "note: $$lib is not an ELF shared object; ELF hardening (GNU_RELRO, BIND_NOW, GNU_STACK, TEXTREL) skipped here (asserted only on a .so install, e.g. the Ubuntu CI leg)" ;; \
 	esac
 
 # With neither python3 nor python, $(PYTHON) is empty and a gate recipe would

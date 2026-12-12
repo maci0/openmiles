@@ -31,6 +31,7 @@ release pages, and on Windows install `shellcheck.exe` from its release
 page: neither digest above covers those platforms):
 
 ```bash
+unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT  # ambient tar steering must not reach extraction (see Makefile)
 version=$(sed -n 's/^UV_VERSION := //p' Makefile)
 sha256=$(sed -n 's/^UV_SHA256 := //p' Makefile)
 curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 --proto '=https' --proto-redir '=https' -o /tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
