@@ -377,7 +377,7 @@ pub const MidiDriver = struct {
         const resolved = fs_compat.maybeResolveCaseInsensitivePath(filename, &resolved_buf) orelse filename;
         // A match keeps the bank: the earlier load's handle is still live.
         const p = self.soundfont_path orelse return null;
-        if (!std.mem.eql(u8, p, resolved)) return null;
+        if (!fs_compat.pathEql(p, resolved)) return null;
         return self.currentSoundfont();
     }
 
@@ -641,7 +641,7 @@ pub const MidiDriver = struct {
 
     pub fn loadSoundfont(self: *MidiDriver, filename: []const u8) !void {
         const path_z = try fs_compat.dupeResolvedPathZ(self.allocator, filename);
-        const already = if (self.soundfont_path) |p| std.mem.eql(u8, p, path_z) and self.currentSoundfont() != null else false;
+        const already = if (self.soundfont_path) |p| fs_compat.pathEql(p, path_z) and self.currentSoundfont() != null else false;
         if (already) {
             // Already loaded: keep the bank. Replacing it would close the
             // handle the game holds, costing one dangling handle and a second

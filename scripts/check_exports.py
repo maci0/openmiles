@@ -93,7 +93,10 @@ def exports(path):
         if hasattr(pe, "DIRECTORY_ENTRY_EXPORT"):
             for e in pe.DIRECTORY_ENTRY_EXPORT.symbols:
                 if e.name:
-                    out.add(e.name.decode())
+                    # PE export names are ASCII by specification; decode
+                    # explicitly so a stray byte fails here by name, not
+                    # by the locale default.
+                    out.add(e.name.decode("utf-8", errors="strict"))
         return out
     finally:
         pe.close()

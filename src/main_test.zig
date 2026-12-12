@@ -460,7 +460,23 @@ test "MidiDriver loading the same soundfont file twice keeps one bank" {
     try testing.expectError(error.SoundFontLoadFailed, driver.loadSoundfont("level1.sf2"));
 }
 
-// The same for an image load, keyed on the buffer: a retry that hands the same
+test "MidiDriver repeat soundfont load matches the path a case-insensitive filesystem folds" {
+    if (@import("builtin").os.tag != .windows) return error.SkipZigTest;
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+    // Recorded resolved form in another case: the repeat load resolves to
+    // the same file, so byte equality missed it and reloaded the bank.
+    const sentinel: *openmiles.tsf.tsf = @ptrFromInt(0x1000);
+    driver.soundfont = sentinel;
+    driver.owns_soundfont = false;
+    driver.soundfont_path = try allocator.dupeSentinel(u8, "LEVEL1.SF2", 0);
+    driver.soundfont_refs = 1;
+    try driver.loadSoundfont("level1.sf2");
+    try testing.expectEqual(sentinel, driver.soundfont.?);
+}
+
+// The same for an image load, keyed on the buffer: a retry passing the same
 // image back is still the same bank.
 test "MidiDriver loading the same soundfont image twice keeps one bank" {
     const allocator = testing.allocator;

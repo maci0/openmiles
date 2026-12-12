@@ -171,11 +171,21 @@ fn applyLogPath(value: []const u8) void {
 /// Copy `text` into `dest` scrubbed like a log record (control, bidi, and
 /// zero-width characters neutralized to '.'), returning the bytes written.
 /// For `AIL_last_error`/`AIL_file_error` strings, which name paths a caller
-/// (or a level string) supplied and a log or UI may render verbatim.
+/// (or a level string) supplied and a log or UI may render verbatim. The
+/// cut backs off a split multi-byte sequence: a lead byte at the end names
+/// no character and would print as invalid UTF-8.
 pub fn scrubErrorCopy(dest: []u8, text: []const u8) []const u8 {
     const n = @min(text.len, dest.len);
     @memcpy(dest[0..n], text[0..n]);
-    return dest[0..sanitizeText(dest[0..n])];
+    var cut = dest[0..sanitizeText(dest[0..n])];
+    if (cut.len > 0) {
+        var start = cut.len - 1;
+        while (start > 0 and (cut[start] & 0xC0) == 0x80) : (start -= 1) {}
+        if (std.unicode.utf8ByteSequenceLength(cut[start]) catch 1 > cut.len - start) {
+            cut = cut[0..start];
+        }
+    }
+    return cut;
 }
 
 /// Copy `text` into `buf` scrubbed like a log record, returning the slice to
@@ -1187,6 +1197,18 @@ test "non-ascii text in a name survives the scrub" {
     var name = "Juegos/Aventura Épica 🎮.asi".*;
     const out = &name;
     try testing.expectEqualStrings("Juegos/Aventura Épica 🎮.asi", out[0..sanitizeText(&name)]);
+}
+
+test "scrubErrorCopy cuts on a character boundary" {
+    // 15 ASCII bytes then U+00E9 (2 bytes): a 16-byte dest would keep the
+    // lead byte alone, which is not a character.
+    var buf: [16]u8 = undefined;
+    const out = scrubErrorCopy(&buf, "0123456789abcde\u{00E9}XYZ");
+    try testing.expectEqualStrings("0123456789abcde", out);
+    try testing.expect(std.unicode.Utf8View.init(out) catch null != null);
+    // A complete sequence at the cut stays whole.
+    var buf2: [17]u8 = undefined;
+    try testing.expectEqualStrings("0123456789abcde\u{00E9}", scrubErrorCopy(&buf2, "0123456789abcde\u{00E9}XYZ"));
 }
 
 test "stderr diagnostics scrub control characters like log records" {
