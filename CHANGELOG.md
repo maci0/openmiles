@@ -68,6 +68,105 @@ OpenMiles records notable changes using
   `.version` is bumped past `0.14.5` in the same commit as this section,
   with the `TEST_VERSION` fallback and the SBOM regenerated to match
   (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`).
+- `AIL_strnicmp` and the Miles label glob now compare by Unicode identity
+  key, like the name-key paths recorded under `## [0.14.3]`: full case
+  folding plus NFC normalization (`src/api/v8.zig`,
+  `src/engine/miles_events.zig`, `src/utils/textkey.zig`), so an accented
+  uppercase letter, a decomposed spelling, and the Kelvin sign match
+  their folded precomposed forms (`CAFÉ` matches `café`,
+  `caf` + U+0301 matches `café`, `KICK` with U+212A matches `kick`).
+  `AIL_strnicmp` now applies its byte budget `n` to the folded form, not
+  to the raw bytes, so callers sizing `n` to raw uppercase bytes still
+  compare; invalid UTF-8 keeps its legacy byte compare. ASCII names key
+  exactly as before.
+- Log records and error strings now neutralize invalid UTF-8 bytes and
+  truncated sequences to `.`, so every sink reports valid UTF-8
+  (`src/utils/logger.zig`): previously a broken byte passed through as
+  it came in. The write-path gate now also refuses an interior `.`
+  component and an empty component (`sub/./out.bin`, `a//b.bin` read
+  differently from the name a reviewer sees); a leading empty component
+  of a POSIX absolute path stays accepted (`src/utils/path_safety.zig`).
+  A caller that relied on either spelling gets the gate's refusal
+  instead of a write.
+- Prescribed `uv` installs in `CONTRIBUTING.md`, the requirements
+  headers, `scripts/check_exports.py` hints, the `Makefile` parity error,
+  and the workflows now also clear the ambient `UV_DEFAULT_INDEX`, like
+  the `UV_INDEX` family already cleared, and
+  `scripts/check_toolchain_pins.py` holds every prescribed install to
+  it. Hash pins bound the bytes either way; an ambient default index
+  could still widen resolution past the named PyPI `--default-index`
+  before the hash check.
+- `Sample3D.setAutoUpdate` repeat-enables now recheck under the registry
+  lock (`src/engine/digital.zig`): two concurrent enables claim one
+  auto entry instead of appending twice and orphaning the first slot.
+  A single-threaded enable or disable is unchanged.
+- Identity-name folding no longer pays two page-allocator round trips
+  per short key (`src/utils/textkey.zig`, `src/engine/miles_events.zig`,
+  `src/engine/soundbank.zig`): a short key with the page allocator now
+  folds in a fixed stack buffer and spills to the heap only past 512
+  codepoints, with the same folded result. No exported behaviour change.
+- The resolved log configuration line names the resolved file as
+  appended to only on a run that opened it (logging on); a logging-off
+  or failed-open run now reads `would append to '<path>'`
+  (`src/utils/logger.zig`, `README.md`), and the stderr echo renders
+  the longest accepted log path instead of dropping past the
+  per-record budget. A failed `RIB_register_interface` now also sets
+  `AIL_last_error`, and unreadable `OPENMILES_DEBUG` /
+  `OPENMILES_LOG_PATH` values on Windows are reported on stderr
+  instead of silently keeping the defaults (`src/api/rib.zig`,
+  `src/utils/logger.zig`). Returned values are unchanged.
+- MIDI render hoists its prefix, trigger, sequence, and driver callback
+  loads to one per buffer (`src/engine/midi.zig`): a callback
+  re-registered mid-buffer is now picked up next buffer, as the beat
+  callback already was, instead of mid-buffer. Existing registrations
+  are unchanged.
+- The dynlib double-close test now opens the mock plugin the test step
+  installs instead of the host glibc soname `libc.so.6`
+  (`src/utils/dynlib.zig`), so it runs on musl test targets instead of
+  skipping; an absent mock still skips. No exported behaviour change.
+
+### Breaking
+
+- Zig API only (no exported C symbol changes; `make check-header` and
+  `make check-versions` still pass): `openmiles.claimSlot` and
+  `openmiles.releaseSlot` were removed in `d36a16a` with no replacement
+  under those spellings, and `openmiles.pref_dig_mixer_channels_v9` was
+  removed in the same commit. C and DLL consumers are unaffected.
+  Migrate: `openmiles.claimSlot(&live, cap)` becomes
+  `openmiles.ceilings.claimSlot(&live, cap)`, and
+  `openmiles.releaseSlot(&n)` becomes
+  `openmiles.ceilings.releaseSlot(&n)`; a reader of
+  `pref_dig_mixer_channels_v9` (value 3) uses the literal `3` on
+  MSS 9.x or `openmiles.digMixerChannelsSlot()` in build-gated code.
+  This release carries the break because the removal already shipped
+  in `d36a16a` between the `## [0.14.4]` and `## [0.14.5]` cuts with no
+  entry at the time; while `0.x` SemVer promises nothing (see Release
+  process), the break is named here rather than inferred from the
+  patch digit.
+
+### Changed
+
+- The pending-enqueue queue moved from the v9 API file to the engine
+  (`src/api/v9.zig`, `src/engine/miles_events.zig`):
+  `AIL_enqueue_event_*` wrappers now delegate to the engine enqueue
+  helpers in `miles_events`, and `MilesShutdownEventSystem` clears
+  the queue through the engine (`ev.clearPendingEnqueues()`) instead
+  of importing its sibling. The 256-token ceiling, untracked-token
+  behaviour, and returned ids are unchanged. Internal Zig-API only;
+  no exported behaviour change.
+- `.version` is bumped past `0.14.5` in the same commit as this
+  section, with the `TEST_VERSION` fallback and the SBOM regenerated
+  to match (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`):
+  consumer-facing commits `eb9e806`, `9209669`, `6ae2a05`, `8323f64`,
+  `d36a16a`, `a83859f`, `77b7d32`, `c6fdf0e`, `d8b2048`, `1d53264` and
+  `33dc604` landed after the `## [0.14.4]` cut (`809a535`) with no
+  CHANGELOG.md entry at or after them before the `## [0.14.5]` cut
+  (`e411812`), so the pre-cut check fails on `0.14.5`; `33dc604`
+  also landed after the `## [0.14.5]` cut with no later entry
+  (`eb22292`, `4af70ab` touch no consumer path), so the post-cut
+  check fails too. Entries for `d36a16a` (Breaking above) and the
+  other unrecorded commits are folded into this section instead of
+  amending the frozen `## [0.14.5]` section.
 
 ## [0.14.5] - 2026-12-12
 
