@@ -104,7 +104,13 @@ grown/short-read refusal, is the mitigation to test).
 - `AIL_file_size` / `AIL_file_size_info` answering past the 256 MiB read
   bound, or a VFS size callback driving an allocation past it: both the
   VFS and direct branches refuse past-cap files (0 with an oversized-file
-  error), so a size/read desync is in scope.
+  error), and the direct branch refuses a non-regular file (directory,
+  device, FIFO) whose POSIX stat length a caller would size a buffer
+  from, so a size/read desync is in scope. A caller-allocation claim
+  (`AIL_mem_alloc_lock` / `AIL_mem_alloc_lock_info` / `MSS_alloc_info`)
+  past the same 256 MiB bound is refused whole rather than reaching
+  `malloc`; an unterminated `AIL_set_error` string is bounded at the
+  error buffer instead of scanning past its allocation.
 - Growth of the v9 pending-enqueue token map past its 256-live-token cap
   (`AIL_enqueue_event_start` entries removed only by end or cancel; past
   the ceiling a start returns its token untracked, with an error and no
