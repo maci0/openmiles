@@ -556,142 +556,43 @@ pub fn AIL_set_sample_3D_position_segments(s_opt: ?*Sample, segments: ?*anyopaqu
 }
 
 // --- Event command queue (audition/remote-control build API) ---
-// Builders accumulate per-token state (system context, user buffer) and
-// apply variable settings immediately; AIL_enqueue_event_end_named resolves
-// the event name through the bank container and enqueues it, returning the
-// queued id (MilesEnqueueEventByName's). A token with no system context
-// enqueues against the root system. Unmatched builder calls (null token
-// pointer or unknown token) return 0 and change nothing.
-const PendingEnqueue = struct {
-    system: usize = 0,
-    user_buffer: ?*anyopaque = null,
-    user_buffer_len: i32 = 0,
-};
-var g_enqueue_token: std.atomic.Value(i32) = .init(1);
-var g_pending_mutex: std.Io.Mutex = .init;
-var g_pending_enqueue: std.AutoHashMapUnmanaged(i32, PendingEnqueue) = .empty;
-
-/// Most builder tokens awaiting their end/cancel at once. A token leaves
-/// only via end_named/cancel, so a start-without-end loop (or a dropped
-/// token) would grow this map one entry per call forever. Past the
-/// ceiling the token is returned untracked (like a failed put): its
-/// builders no-op and its end enqueues against the root system, with no
-/// entry retained. `pub` so tests can prove the ceiling.
-pub const max_pending_enqueues: usize = 256;
-
-/// Drop every pending builder token and release the map's backing store.
-/// Tests drain leftovers between cases (they run in one process, and a
-/// cancelled token's entry is the only removal path), and shutdown uses
-/// it so an abandoned builder cannot carry entries into the next session.
-pub fn clearPendingEnqueues() void {
-    g_pending_mutex.lockUncancelable(openmiles.io);
-    defer g_pending_mutex.unlock(openmiles.io);
-    g_pending_enqueue.deinit(openmiles.global_allocator);
-    g_pending_enqueue = .empty;
-}
-
-fn pendingFor(token: i32) ?*PendingEnqueue {
-    return g_pending_enqueue.getPtr(token);
-}
-fn tokenValue(token: ?*i32) i32 {
-    return if (token) |t| t.* else 0;
-}
+// State lives in engine/miles_events.zig (the enqueueEvent* functions,
+// max_pending_enqueues, clearPendingEnqueues); these AIL_* wrappers are
+// the ABI only, exactly as api/miles.zig wraps the same module. Keeping
+// the queue there lets MilesShutdownEventSystem clear it through
+// openmiles.miles_events instead of importing this sibling api file.
 pub fn AIL_enqueue_event_start() callconv(.winapi) i32 {
-    // fetchAdd: builders on two threads must each get a distinct token;
-    // a plain += is a lost-update race that hands out duplicates.
-    const token = g_enqueue_token.fetchAdd(1, .acq_rel) + 1;
-    g_pending_mutex.lockUncancelable(openmiles.io);
-    defer g_pending_mutex.unlock(openmiles.io);
-    if (g_pending_enqueue.count() >= max_pending_enqueues) {
-        log("AIL_enqueue_event_start: {d} builder tokens are already pending (the ceiling); token {d} is returned untracked and its builders use the root system\n", .{ max_pending_enqueues, token });
-        openmiles.setLastErrorFmt("AIL_enqueue_event_start: too many pending builder tokens ({d} live)", .{max_pending_enqueues});
-        return token;
-    }
-    g_pending_enqueue.put(openmiles.global_allocator, token, .{}) catch |err| {
-        log("AIL_enqueue_event_start: cannot record token {d} ({any}); the event will use the root system\n", .{ token, err });
-        openmiles.setLastErrorFmt("AIL_enqueue_event_start: cannot record token {d} ({any})", .{ token, err });
-    };
-    return token;
+    return openmiles.miles_events.enqueueEventStart();
 }
 pub fn AIL_enqueue_event_cancel(token: i32) callconv(.winapi) void {
-    g_pending_mutex.lockUncancelable(openmiles.io);
-    defer g_pending_mutex.unlock(openmiles.io);
-    _ = g_pending_enqueue.remove(token);
+    openmiles.miles_events.enqueueEventCancel(token);
 }
 pub fn AIL_enqueue_event_context(token: ?*i32, system: ?*anyopaque) callconv(.winapi) i32 {
-    const tok = tokenValue(token);
-    g_pending_mutex.lockUncancelable(openmiles.io);
-    defer g_pending_mutex.unlock(openmiles.io);
-    if (pendingFor(tok)) |p| p.system = @intFromPtr(system);
-    return tok;
+    return openmiles.miles_events.enqueueEventContext(token, system);
 }
 pub fn AIL_enqueue_event_end_named(token: i32, name: ?*anyopaque) callconv(.winapi) u64 {
-    // A null name ends the builder too: leaving the token pending would
-    // retain one map entry per abandoned end forever.
-    const nm = name orelse {
-        AIL_enqueue_event_cancel(token);
-        return 0;
-    };
-    const event_name = std.mem.span(@as([*:0]const u8, @ptrCast(nm)));
-    g_pending_mutex.lockUncancelable(openmiles.io);
-    var pending: PendingEnqueue = .{};
-    if (pendingFor(token)) |p| {
-        pending = p.*;
-        _ = g_pending_enqueue.remove(token);
-    }
-    g_pending_mutex.unlock(openmiles.io);
-    // Apply any per-event context the same way MilesEnqueueEventContext
-    // accepts it: the root system when the context does not resolve.
-    const found = openmiles.soundbank.containerFindEventOwned(event_name) orelse return 0;
-    defer found.bank.deinit();
-    _ = pending.system;
-    return openmiles.miles_events.enqueueParse(found.data, pending.user_buffer, pending.user_buffer_len, 0);
+    return openmiles.miles_events.enqueueEventEndNamed(token, name);
 }
-pub fn AIL_enqueue_event_selection(token: ?*i32, _: u32) callconv(.winapi) i32 {
-    return tokenValue(token);
+pub fn AIL_enqueue_event_selection(token: ?*i32, selection: u32) callconv(.winapi) i32 {
+    return openmiles.miles_events.enqueueEventSelection(token, selection);
 }
-pub fn AIL_enqueue_event_filter(token: ?*i32, _: u64) callconv(.winapi) i32 {
-    return tokenValue(token);
+pub fn AIL_enqueue_event_filter(token: ?*i32, filter: u64) callconv(.winapi) i32 {
+    return openmiles.miles_events.enqueueEventFilter(token, filter);
 }
 pub fn AIL_enqueue_event_variablef(token: ?*i32, name: ?*anyopaque, value: f32) callconv(.winapi) i32 {
-    const tok = tokenValue(token);
-    const nm = name orelse return tok;
-    g_pending_mutex.lockUncancelable(openmiles.io);
-    var system: usize = 0;
-    var known = false;
-    if (pendingFor(tok)) |p| {
-        system = p.system;
-        known = true;
-    }
-    g_pending_mutex.unlock(openmiles.io);
-    if (!known) return tok;
-    const ev = openmiles.miles_events;
-    ev.stateLock();
-    defer ev.stateUnlock();
-    const sys = ev.resolveSystem(system) orelse return tok;
-    ev.setVar(sys, @ptrCast(@alignCast(nm)), true, 0, value);
-    return tok;
+    return openmiles.miles_events.enqueueEventVariablef(token, name, value);
 }
-pub fn AIL_enqueue_event_buffer(token: ?*i32, user_buffer: ?*anyopaque, user_buffer_len: i32, _: i32) callconv(.winapi) i32 {
-    const tok = tokenValue(token);
-    g_pending_mutex.lockUncancelable(openmiles.io);
-    defer g_pending_mutex.unlock(openmiles.io);
-    if (pendingFor(tok)) |p| {
-        p.user_buffer = user_buffer;
-        p.user_buffer_len = user_buffer_len;
-    }
-    return tok;
+pub fn AIL_enqueue_event_buffer(token: ?*i32, user_buffer: ?*anyopaque, user_buffer_len: i32, unused: i32) callconv(.winapi) i32 {
+    return openmiles.miles_events.enqueueEventBuffer(token, user_buffer, user_buffer_len, unused);
 }
-pub fn AIL_enqueue_event_position(token: ?*i32, _: f32, _: f32, _: f32) callconv(.winapi) i32 {
-    return tokenValue(token);
+pub fn AIL_enqueue_event_position(token: ?*i32, x: f32, y: f32, z: f32) callconv(.winapi) i32 {
+    return openmiles.miles_events.enqueueEventPosition(token, x, y, z);
 }
-pub fn AIL_enqueue_event_velocity(token: ?*i32, _: f32, _: f32, _: f32, _: f32) callconv(.winapi) i32 {
-    return tokenValue(token);
+pub fn AIL_enqueue_event_velocity(token: ?*i32, x: f32, y: f32, z: f32, w: f32) callconv(.winapi) i32 {
+    return openmiles.miles_events.enqueueEventVelocity(token, x, y, z, w);
 }
 pub fn AIL_event_system_command_queue_remaining() callconv(.winapi) u32 {
-    g_pending_mutex.lockUncancelable(openmiles.io);
-    defer g_pending_mutex.unlock(openmiles.io);
-    return @intCast(g_pending_enqueue.count());
+    return openmiles.miles_events.eventSystemCommandQueueRemaining();
 }
 pub fn AIL_set_event_settings(_: i32) callconv(.winapi) void {}
 pub fn AIL_set_event_sample_functions(_: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) void {}

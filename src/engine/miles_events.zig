@@ -5,8 +5,10 @@
 //! tracked sound instances, and the cache / persist / per-label limit
 //! registries the `cache_sounds`, `purge_sounds`, `persist` and `set_limits`
 //! event steps maintain. `engine/event.zig` decodes an event string into
-//! steps; this module walks them and keeps the state they mutate. The AIL_*
-//! ABI reaches the decoder directly, the Miles* ABI through `enqueueParse`.
+//! steps; this module walks them and keeps the state they mutate, including
+//! the pending-enqueue builder tokens the AIL_* command-queue ABI in
+//! api/v9.zig delegates here. The AIL_* ABI reaches the decoder directly,
+//! the Miles* ABI through `enqueueParse`.
 
 const std = @import("std");
 const root = @import("../root.zig");
@@ -931,6 +933,147 @@ pub fn matchFilter(inst: *const SoundInstance, labels: ?[*:0]const u8, filter: u
     const status_ok = filter == 0 or (@as(u64, @intCast(inst.status)) & filter) != 0;
     return status_ok and labelMatch(inst.labels, labels);
 }
+// --- Event command queue (audition/remote-control build API) ---
+// Builders accumulate per-token state (system context, user buffer) and
+// apply variable settings immediately; enqueueEventEndNamed resolves the
+// event name through the bank container and enqueues it, returning the
+// queued id (MilesEnqueueEventByName's). A token with no system context
+// enqueues against the root system. Unmatched builder calls (null token
+// pointer or unknown token) return 0 and change nothing. The AIL_*
+// wrappers in api/v9.zig delegate here (the miles_events pattern:
+// api holds the ABI, this module the behavior), so api/miles.zig reaches
+// the clear through openmiles.miles_events instead of a sibling import.
+const PendingEnqueue = struct {
+    system: usize = 0,
+    user_buffer: ?*anyopaque = null,
+    user_buffer_len: i32 = 0,
+};
+var g_enqueue_token: std.atomic.Value(i32) = .init(1);
+var g_pending_mutex: std.Io.Mutex = .init;
+var g_pending_enqueue: std.AutoHashMapUnmanaged(i32, PendingEnqueue) = .empty;
+
+/// Most builder tokens awaiting their end/cancel at once. A token leaves
+/// only via end_named/cancel, so a start-without-end loop (or a dropped
+/// token) would grow this map one entry per call forever. Past the
+/// ceiling the token is returned untracked (like a failed put): its
+/// builders no-op and its end enqueues against the root system, with no
+/// entry retained. `pub` so tests can prove the ceiling.
+pub const max_pending_enqueues: usize = 256;
+
+/// Drop every pending builder token and release the map's backing store.
+/// Tests drain leftovers between cases (they run in one process, and a
+/// cancelled token's entry is the only removal path), and shutdown uses
+/// it so an abandoned builder cannot carry entries into the next session.
+pub fn clearPendingEnqueues() void {
+    g_pending_mutex.lockUncancelable(root.io);
+    defer g_pending_mutex.unlock(root.io);
+    g_pending_enqueue.deinit(root.global_allocator);
+    g_pending_enqueue = .empty;
+}
+
+fn pendingFor(token: i32) ?*PendingEnqueue {
+    return g_pending_enqueue.getPtr(token);
+}
+fn tokenValue(token: ?*i32) i32 {
+    return if (token) |t| t.* else 0;
+}
+pub fn enqueueEventStart() i32 {
+    // fetchAdd: builders on two threads must each get a distinct token;
+    // a plain += is a lost-update race that hands out duplicates.
+    const token = g_enqueue_token.fetchAdd(1, .acq_rel) + 1;
+    g_pending_mutex.lockUncancelable(root.io);
+    defer g_pending_mutex.unlock(root.io);
+    if (g_pending_enqueue.count() >= max_pending_enqueues) {
+        log("enqueueEventStart: {d} builder tokens are already pending (the ceiling); token {d} is returned untracked and its builders use the root system\n", .{ max_pending_enqueues, token });
+        root.setLastErrorFmt("enqueueEventStart: too many pending builder tokens ({d} live)", .{max_pending_enqueues});
+        return token;
+    }
+    g_pending_enqueue.put(root.global_allocator, token, .{}) catch |err| {
+        log("enqueueEventStart: cannot record token {d} ({any}); the event will use the root system\n", .{ token, err });
+        root.setLastErrorFmt("enqueueEventStart: cannot record token {d} ({any})", .{ token, err });
+    };
+    return token;
+}
+pub fn enqueueEventCancel(token: i32) void {
+    g_pending_mutex.lockUncancelable(root.io);
+    defer g_pending_mutex.unlock(root.io);
+    _ = g_pending_enqueue.remove(token);
+}
+pub fn enqueueEventContext(token: ?*i32, system: ?*anyopaque) i32 {
+    const tok = tokenValue(token);
+    g_pending_mutex.lockUncancelable(root.io);
+    defer g_pending_mutex.unlock(root.io);
+    if (pendingFor(tok)) |p| p.system = @intFromPtr(system);
+    return tok;
+}
+pub fn enqueueEventEndNamed(token: i32, name: ?*anyopaque) u64 {
+    // A null name ends the builder too: leaving the token pending would
+    // retain one map entry per abandoned end forever.
+    const nm = name orelse {
+        enqueueEventCancel(token);
+        return 0;
+    };
+    const event_name = std.mem.span(@as([*:0]const u8, @ptrCast(nm)));
+    g_pending_mutex.lockUncancelable(root.io);
+    var pending: PendingEnqueue = .{};
+    if (pendingFor(token)) |p| {
+        pending = p.*;
+        _ = g_pending_enqueue.remove(token);
+    }
+    g_pending_mutex.unlock(root.io);
+    // Apply any per-event context the same way MilesEnqueueEventContext
+    // accepts it: the root system when the context does not resolve.
+    const found = soundbank.containerFindEventOwned(event_name) orelse return 0;
+    defer found.bank.deinit();
+    _ = pending.system;
+    return enqueueParse(found.data, pending.user_buffer, pending.user_buffer_len, 0);
+}
+pub fn enqueueEventSelection(token: ?*i32, _: u32) i32 {
+    return tokenValue(token);
+}
+pub fn enqueueEventFilter(token: ?*i32, _: u64) i32 {
+    return tokenValue(token);
+}
+pub fn enqueueEventVariablef(token: ?*i32, name: ?*anyopaque, value: f32) i32 {
+    const tok = tokenValue(token);
+    const nm = name orelse return tok;
+    g_pending_mutex.lockUncancelable(root.io);
+    var system: usize = 0;
+    var known = false;
+    if (pendingFor(tok)) |p| {
+        system = p.system;
+        known = true;
+    }
+    g_pending_mutex.unlock(root.io);
+    if (!known) return tok;
+    stateLock();
+    defer stateUnlock();
+    const sys = resolveSystem(system) orelse return tok;
+    setVar(sys, @ptrCast(@alignCast(nm)), true, 0, value);
+    return tok;
+}
+pub fn enqueueEventBuffer(token: ?*i32, user_buffer: ?*anyopaque, user_buffer_len: i32, _: i32) i32 {
+    const tok = tokenValue(token);
+    g_pending_mutex.lockUncancelable(root.io);
+    defer g_pending_mutex.unlock(root.io);
+    if (pendingFor(tok)) |p| {
+        p.user_buffer = user_buffer;
+        p.user_buffer_len = user_buffer_len;
+    }
+    return tok;
+}
+pub fn enqueueEventPosition(token: ?*i32, _: f32, _: f32, _: f32) i32 {
+    return tokenValue(token);
+}
+pub fn enqueueEventVelocity(token: ?*i32, _: f32, _: f32, _: f32, _: f32) i32 {
+    return tokenValue(token);
+}
+pub fn eventSystemCommandQueueRemaining() u32 {
+    g_pending_mutex.lockUncancelable(root.io);
+    defer g_pending_mutex.unlock(root.io);
+    return @intCast(g_pending_enqueue.count());
+}
+
 const testing = std.testing;
 
 test "event name registries stay bounded past their caps" {

@@ -3,11 +3,12 @@
 //! AIL_* / RIB_* surface uses to enumerate and dispatch into plugins.
 
 const std = @import("std");
-// Hub import kept for the handle registry only: `load` never tracks, so a
-// test/current allocator here would mix registry storage allocators; the
-// hub wrapper keeps one allocator for every provider. All other needs are
-// leaves taken directly.
-const root = @import("../root.zig");
+// Leaf imports, not the root hub: this file needs only the logger, fs,
+// dynlib, math and handle-registry leaves, and root imports it back, so
+// the edge stays one-way (the limits.zig/speaker.zig pattern in root.zig;
+// the registry's own storage allocator is process-stable, see
+// utils/handle_registry.zig, so no caller allocator is mixed in).
+const handle_registry = @import("../utils/handle_registry.zig");
 const log = @import("../utils/logger.zig").log;
 const fs_compat = @import("../utils/fs_compat.zig");
 const DynLib = @import("../utils/dynlib.zig").DynLib;
@@ -160,7 +161,7 @@ pub const Provider = struct {
             .allocator = allocator,
             .interfaces = .empty,
         };
-        root.trackLiveHandle(.provider, @intFromPtr(self));
+        handle_registry.trackLiveHandle(.provider, @intFromPtr(self));
         return self;
     }
 
@@ -252,14 +253,14 @@ pub const Provider = struct {
 
         // As in init: without a live entry, a released record left at this
         // address by an earlier provider makes deinit a no-op.
-        root.trackLiveHandle(.provider, @intFromPtr(self));
+        handle_registry.trackLiveHandle(.provider, @intFromPtr(self));
         return self;
     }
 
     pub fn deinit(self: *Provider) void {
         // Claim by address first, touching no field, as Sample.deinit
         // does: a repeat release names freed memory.
-        if (!root.claimHandleRelease(.provider, @intFromPtr(self))) {
+        if (!handle_registry.claimHandleRelease(.provider, @intFromPtr(self))) {
             log("Provider.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }
@@ -497,7 +498,7 @@ pub const Provider = struct {
     pub fn releaseImage(self: *Provider) bool {
         g_image_mutex.lockUncancelable(io);
         defer g_image_mutex.unlock(io);
-        if (root.isHandleReleased(.provider, @intFromPtr(self))) return false;
+        if (handle_registry.isHandleReleased(.provider, @intFromPtr(self))) return false;
         if (self.image_refs == 0) return true;
         if (self.image_key == null) return true;
         if (self.image_refs > 1) {

@@ -142,7 +142,7 @@ pub fn MilesShutdownEventSystem() callconv(.winapi) void {
     ev.cacheClear();
     ev.persistClear();
     ev.limitsClear();
-    @import("v9.zig").clearPendingEnqueues();
+    ev.clearPendingEnqueues();
     var s = ev.g_root;
     while (s) |sys| {
         const nxt = sys.next;
