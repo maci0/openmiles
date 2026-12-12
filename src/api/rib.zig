@@ -998,15 +998,21 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
         openmiles.setLastError("AIL_decompress_ASI: cannot build the output WAV");
         return 0;
     }
-    const buf = mallocPcmWavOut(all_pcm.items.len, "AIL_decompress_ASI: out of memory") orelse return 0;
-    if (!openmiles.writePcmWavHeaderIfValid(buf[0 .. all_pcm.items.len + 44], channels, rate, 16, all_pcm.items.len)) {
-        _ = std.c.free(buf);
-        openmiles.setLastError("AIL_decompress_ASI: cannot build the output WAV");
-        return 0;
+    // A size-only query (wav_out null, wavsize set) just reports the size:
+    // no buffer is allocated, so there is nothing for a caller that never
+    // receives a pointer to free. Allocating here leaked the whole decoded
+    // WAV on every such call.
+    if (wav_out) |pp| {
+        const buf = mallocPcmWavOut(all_pcm.items.len, "AIL_decompress_ASI: out of memory") orelse return 0;
+        if (!openmiles.writePcmWavHeaderIfValid(buf[0 .. all_pcm.items.len + 44], channels, rate, 16, all_pcm.items.len)) {
+            _ = std.c.free(buf);
+            openmiles.setLastError("AIL_decompress_ASI: cannot build the output WAV");
+            return 0;
+        }
+        @memcpy(buf[44..][0..all_pcm.items.len], all_pcm.items);
+        pp.* = buf;
     }
-    if (wav_out) |pp| pp.* = buf;
     if (wavsize) |p| p.* = @intCast(all_pcm.items.len + 44);
-    @memcpy(buf[44..][0..all_pcm.items.len], all_pcm.items);
     return 1;
 }
 

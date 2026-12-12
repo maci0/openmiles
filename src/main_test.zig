@@ -9952,6 +9952,25 @@ test "AIL_decompress_ASI decodes a mono 22050 Hz MP3 as mono 22050 Hz" {
     try testing.expectEqual(@as(u32, 44), out_size - info.data_len);
 }
 
+test "AIL_decompress_ASI size-only query reports the size and leaks nothing" {
+    const api_rib = @import("api/rib.zig");
+    const pcm: [512]u8 = @splat(0);
+    const wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 22050, 16);
+    defer testing.allocator.free(wav);
+    // Size-only: no out pointer, so no buffer owns an owner. The report must
+    // match the allocated form's size (the previous call's value).
+    var out_ptr: ?*anyopaque = null;
+    var out_size: u32 = 0;
+    try testing.expectEqual(@as(i32, 1), api_rib.AIL_decompress_ASI(wav.ptr, @intCast(wav.len), null, &out_ptr, &out_size, null));
+    defer std.c.free(out_ptr);
+    const allocated_size = out_size;
+    var size_only: u32 = 0;
+    try testing.expectEqual(@as(i32, 1), api_rib.AIL_decompress_ASI(wav.ptr, @intCast(wav.len), null, null, &size_only, null));
+    try testing.expectEqual(allocated_size, size_only);
+    // Both out-params null is still a successful decode probe.
+    try testing.expectEqual(@as(i32, 1), api_rib.AIL_decompress_ASI(wav.ptr, @intCast(wav.len), null, null, null, null));
+}
+
 test "AIL_MIDI_to_XMI allocates the output and returns it via XMIDI** (SDK)" {
     const smf = [_]u8{ 'M', 'T', 'h', 'd', 1, 2, 3, 4, 5, 6, 7, 8 };
     // Size query: null output pointer, just reports the size.
