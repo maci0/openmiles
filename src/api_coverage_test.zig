@@ -32,7 +32,7 @@ fn dummyTimerCb(_: u32) callconv(.winapi) void {}
 
 // Variadic C exports (defined in src/bindings/c_impl.c).
 extern fn AIL_debug_printf(fmt: [*:0]const u8, ...) callconv(.c) void;
-extern fn AIL_sprintf(buf: [*:0]u8, fmt: [*:0]const u8, ...) callconv(.c) [*:0]u8;
+extern fn AIL_sprintf(buf: ?[*:0]u8, fmt: ?[*:0]const u8, ...) callconv(.c) ?[*:0]u8;
 
 // Crash-verification smoke test: plain allocator (no leak abort). fuzz_test.zig
 // leak-checks the parsing paths with testing.allocator.
@@ -320,13 +320,15 @@ test "coverage: digital.zig exports" {
     info = .{ .format = 1, .data_ptr = @ptrCast(&pcm), .data_len = pcm.len, .rate = 8000, .bits = 16, .channels = 1, .samples = 32, .block_size = 0, .initial_ptr = null };
     // This PCM is a valid compress source (format 1, 16-bit mono, 32 frames),
     // so success is required: `if (call != 0) free` passed either answer,
-    // including an always-fail encoder. The output must be a non-empty WAV
-    // image (RIFF header), not a stale size.
+    // including an always-fail encoder. The output size is exact, not just
+    // non-empty: 32 mono frames fit in one 256-byte block at 8000 Hz (base
+    // alignment, no rate scaling), behind the 60-byte ADPCM WAV header; a
+    // wrong block size or header length changes it.
     var outp: *anyopaque = undefined;
     u32o = 0;
     try testing.expectEqual(@as(i32, 1), dg.AIL_compress_ADPCM(&info, &outp, &u32o));
     defer mem.AIL_mem_free_lock(outp);
-    try testing.expect(u32o > 44);
+    try testing.expectEqual(@as(u32, 316), u32o); // 60-byte header + one 256-byte block
     try testing.expectEqualStrings("RIFF", @as([*]const u8, @ptrCast(outp))[0..4]);
     // Decompress refuses this PCM source (not IMA ADPCM): 0 with outputs
     // untouched, never a bogus success handing back stale storage.
@@ -1321,15 +1323,24 @@ test "coverage: lifecycle / driver open-close exports" {
     try testing.expectEqual(std.os.windows.BOOL.TRUE, @import("main.zig").DllMain(@ptrCast(&hinst), 1, null));
     try testing.expectEqual(std.os.windows.BOOL.TRUE, @import("main.zig").DllMain(@ptrCast(&hinst), 0, null));
 
-    // Variadic C exports.
-    AIL_debug_printf("coverage %d", @as(c_int, 1));
     // AIL_sprintf takes no length (SDK signature); the C implementation
     // formats into its own 4096-byte buffer and refuses output that does not
     // fit a documented 4096-byte caller buffer whole, writing nothing past
     // the NUL. The destination here is that large, as documented.
     var sbuf: [4096]u8 = undefined;
+    AIL_debug_printf("coverage %d", @as(c_int, 1));
+    // Variadic C exports. Assert the return: an ignored result let a
+    // discarded-pointer refactor of the success path pass unnoticed.
+    try testing.expectEqual(@as([*:0]u8, @ptrCast(&sbuf)), AIL_sprintf(@ptrCast(&sbuf), "coverage %d", @as(c_int, 1)));
+    try testing.expectEqualStrings("coverage 1", std.mem.span(@as([*:0]u8, @ptrCast(&sbuf))));
+    // Null buffer or format returns the buffer itself (null for a null
+    // buffer), writing nothing, rather than crashing through either.
+    try testing.expectEqual(@as(?[*:0]u8, null), AIL_sprintf(null, "x"));
+    @memset(&sbuf, 'y');
+    try testing.expectEqual(@as(?[*:0]u8, @ptrCast(&sbuf)), AIL_sprintf(@ptrCast(&sbuf), null));
+    try testing.expectEqual(@as(u8, 'y'), sbuf[0]); // untouched
     const formatted = AIL_sprintf(@ptrCast(&sbuf), "v=%d", @as(c_int, 7));
-    try testing.expectEqualStrings("v=7", std.mem.span(formatted));
+    try testing.expectEqualStrings("v=7", std.mem.span(formatted.?));
     // An over-long format (4096+ bytes) is refused whole: empty result, and
     // the byte past the written string is untouched (no partial copy).
     @memset(&sbuf, 'x');
@@ -1338,7 +1349,7 @@ test "coverage: lifecycle / driver open-close exports" {
     const refused = AIL_sprintf(@ptrCast(&sbuf), "%s", @as([*:0]const u8, @ptrCast(&big_fmt)));
     try testing.expectEqual(@as(u8, 0), sbuf[0]);
     try testing.expectEqual(@as(u8, 'x'), sbuf[1]);
-    try testing.expectEqualStrings("", std.mem.span(refused));
+    try testing.expectEqualStrings("", std.mem.span(refused.?));
 
     // Global teardown last.
     dg.AIL_shutdown();
@@ -1597,6 +1608,12 @@ test "coverage: v7.zig unified exports" {
     // null-driver sentinel leaves the count untouched.
     try testing.expect(v7.AIL_listener_relative_receiver_array(drv, &i32o) != null);
     const recv_before = i32o;
+    // The count is a real count of installed specs, not a sentinel or a
+    // clamped ceiling: a getter returning -777, 999, or the 32-cap
+    // regardless of state would pass a range check.
+    i32o = -777;
+    try testing.expect(v7.AIL_listener_relative_receiver_array(drv, &i32o) != null);
+    try testing.expectEqual(recv_before, i32o);
     try testing.expect(recv_before >= 0 and recv_before <= 32);
     var recv_spec = [_]v7.MSS_RECEIVER_LIST{.{ .direction = .{ .x = 0.25, .y = 0, .z = 0 }, .n_speakers_affected = 5 }};
     v7.AIL_set_listener_relative_receiver_array(drv, &recv_spec, 1);

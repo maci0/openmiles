@@ -1482,6 +1482,7 @@ test "Sequence initial status is done when uninitialized" {
 
 test "setLastError and clearLastError" {
     openmiles.setLastError("test error message");
+    defer openmiles.clearLastError();
     try testing.expectEqualStrings("test error message", std.mem.sliceTo(&openmiles.last_error_buf, 0));
 
     openmiles.clearLastError();
@@ -1501,6 +1502,7 @@ test "AIL_set_error bounds an unterminated caller string" {
 
 test "setFileError and clearFileError" {
     openmiles.setFileError("file not found");
+    defer openmiles.clearFileError();
     try testing.expectEqualStrings("file not found", std.mem.sliceTo(&openmiles.last_file_error_buf, 0));
 
     openmiles.clearFileError();
