@@ -90,23 +90,23 @@ usage() {
 # from any position: `package_release.sh out.zip --help` prints help instead of
 # using --help as the checksum path.
 for arg in "$@"; do
-  case "$arg" in
+  case "${arg}" in
     --) break ;;
     -h | --help)
       set +e
       usage
       rc=$?
       set -e
-      [ "$rc" -eq 0 ] || exit 1
+      [ "${rc}" -eq 0 ] || exit 1
       exit 0
       ;;
     *) ;;
   esac
 done
-if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
+if [ "$#" -eq 1 ] && [ "${1}" = "--version" ]; then
   # The project version, from build.zig.zon as on the scripts/*.py gates.
   v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon) || exit 1
-  printf '%s %s\n' "${0##*/}" "$v" || exit 1
+  printf '%s %s\n' "${0##*/}" "${v}" || exit 1
   exit 0
 fi
 if [ -z "${BASH_VERSION:-}" ]; then
@@ -115,7 +115,7 @@ if [ -z "${BASH_VERSION:-}" ]; then
   usage >&2
   rc=$?
   set -e
-  [ "$rc" -eq 0 ] || exit 1
+  [ "${rc}" -eq 0 ] || exit 1
   exit 2
 fi
 set -euo pipefail
@@ -125,11 +125,11 @@ set -euo pipefail
 positional=()
 seen_dashdash=""
 for arg in "$@"; do
-  if [ -n "$seen_dashdash" ]; then
-    positional+=("$arg")
+  if [ -n "${seen_dashdash}" ]; then
+    positional+=("${arg}")
     continue
   fi
-  case "$arg" in
+  case "${arg}" in
     --) seen_dashdash=1 ;;
     --version)
       printf '%s: --version takes no other arguments\n' "${0##*/}" >&2 || exit 1
@@ -137,19 +137,19 @@ for arg in "$@"; do
       usage >&2
       rc=$?
       set -e
-      [ "$rc" -eq 0 ] || exit 1
+      [ "${rc}" -eq 0 ] || exit 1
       exit 2
       ;;
     -?*)
-      printf '%s: unknown option: %s\n' "${0##*/}" "$arg" >&2 || exit 1
+      printf '%s: unknown option: %s\n' "${0##*/}" "${arg}" >&2 || exit 1
       set +e
       usage >&2
       rc=$?
       set -e
-      [ "$rc" -eq 0 ] || exit 1
+      [ "${rc}" -eq 0 ] || exit 1
       exit 2
       ;;
-    *) positional+=("$arg") ;;
+    *) positional+=("${arg}") ;;
   esac
 done
 if [ "${#positional[@]}" -gt 0 ]; then
@@ -164,7 +164,7 @@ if [ "$#" -eq 0 ]; then
   usage >&2
   rc=$?
   set -e
-  [ "$rc" -eq 0 ] || exit 1
+  [ "${rc}" -eq 0 ] || exit 1
   exit 2
 fi
 
@@ -174,7 +174,7 @@ if [ "$#" -gt 2 ]; then
   usage >&2
   rc=$?
   set -e
-  [ "$rc" -eq 0 ] || exit 1
+  [ "${rc}" -eq 0 ] || exit 1
   exit 2
 fi
 
@@ -188,28 +188,28 @@ max_epoch=4354819198  # 2107-12-31T23:59:58Z
 # the Makefile refuses it at parse time: SOURCE_DATE_EPOCH= would otherwise
 # silently stamp a different time than the caller named. Only unset falls
 # back, so the empty case is refused before the default below applies.
-if [ "${SOURCE_DATE_EPOCH+x}" = x ] && [ -z "$SOURCE_DATE_EPOCH" ]; then
+if [ "${SOURCE_DATE_EPOCH+x}" = x ] && [ -z "${SOURCE_DATE_EPOCH}" ]; then
   echo "error: SOURCE_DATE_EPOCH is set but empty; run without SOURCE_DATE_EPOCH= to use the HEAD commit time, or set it to a non-negative integer epoch" >&2
   exit 2
 fi
 epoch=${SOURCE_DATE_EPOCH:-$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE -u GIT_CEILING_DIRECTORIES -u GIT_DISCOVERY_ACROSS_FILESYSTEM git log -1 --format=%ct 2>/dev/null || true)}
-if [ -z "$epoch" ]; then
+if [ -z "${epoch}" ]; then
   echo "error: no commit time available; set SOURCE_DATE_EPOCH" >&2
   exit 1
 fi
 # Validated here: touch -d "@<n>" reports a bad value only as "invalid date",
 # without naming the variable, and a pre-1980 integer stamps fine but zip
 # clamps it.
-case $epoch in
+case ${epoch} in
   *[!0-9]*)
-    echo "error: SOURCE_DATE_EPOCH='$epoch' is not a non-negative integer" >&2
+    echo "error: SOURCE_DATE_EPOCH='${epoch}' is not a non-negative integer" >&2
     echo "  expected seconds since the Unix epoch, e.g. SOURCE_DATE_EPOCH=1750000000" >&2
     exit 2
     ;;
   *) ;;
 esac
-if [ "${#epoch}" -gt 12 ] || [ "$((10#$epoch))" -lt "$min_epoch" ] || [ "$((10#$epoch))" -gt "$max_epoch" ]; then
-  echo "error: SOURCE_DATE_EPOCH=$epoch is outside $min_epoch..$max_epoch (1980-01-01..2107-12-31)" >&2
+if [ "${#epoch}" -gt 12 ] || [ "$((10#${epoch}))" -lt "${min_epoch}" ] || [ "$((10#${epoch}))" -gt "${max_epoch}" ]; then
+  echo "error: SOURCE_DATE_EPOCH=${epoch} is outside ${min_epoch}..${max_epoch} (1980-01-01..2107-12-31)" >&2
   echo "  a zip entry cannot record it: older stamps are clamped to 1980-01-01" >&2
   echo "  and a later one wraps to a year between 1980 and 2064" >&2
   exit 2
@@ -248,11 +248,11 @@ command -v zip >/dev/null 2>&1 || {
 # `make check-pins` holds it). `zip -v` prints "This is Zip 3.0 (July 5th
 # 2008)...": the version is the field after "Zip".
 zip_version=$(sed -n 's/^ZIP_VERSION := //p' Makefile)
-[ -n "$zip_version" ] || { echo "error: no ZIP_VERSION in the Makefile" >&2; exit 1; }
+[ -n "${zip_version}" ] || { echo "error: no ZIP_VERSION in the Makefile" >&2; exit 1; }
 have_zip=$(zip -v 2>/dev/null | sed -n 's/^This is Zip \([^ ]*\).*/\1/p' | head -1)
-[ -n "$have_zip" ] || { echo "error: could not read zip version from 'zip -v'" >&2; exit 1; }
-[ "$have_zip" = "$zip_version" ] || {
-  echo "error: zip $zip_version required, found $have_zip (see ZIP_VERSION in the Makefile)" >&2
+[ -n "${have_zip}" ] || { echo "error: could not read zip version from 'zip -v'" >&2; exit 1; }
+[ "${have_zip}" = "${zip_version}" ] || {
+  echo "error: zip ${zip_version} required, found ${have_zip} (see ZIP_VERSION in the Makefile)" >&2
   exit 1
 }
 
@@ -264,10 +264,10 @@ command -v zig >/dev/null 2>&1 || {
   exit 1
 }
 want_zig=$(sed -n 's/^[[:space:]]*\.minimum_zig_version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
-[ -n "$want_zig" ] || { echo "error: no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
+[ -n "${want_zig}" ] || { echo "error: no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
 have_zig=$(zig version)
-[ "$have_zig" = "$want_zig" ] || {
-  echo "error: zig $want_zig required, found $have_zig (see .minimum_zig_version in build.zig.zon)" >&2
+[ "${have_zig}" = "${want_zig}" ] || {
+  echo "error: zig ${want_zig} required, found ${have_zig} (see .minimum_zig_version in build.zig.zon)" >&2
   exit 1
 }
 
@@ -295,17 +295,17 @@ command -v od >/dev/null 2>&1 || {
 # 4354819198 +%y` gives 07 and `touch -t 0712312359.58` stamps 1999, so epochs
 # past 2068 would differ between the BSD and GNU paths.
 stamp_mtime() {
-  local file=$1 stamp
-  if touch -d "@$epoch" "$file" 2>/dev/null; then return 0; fi
-  stamp=$(date -u -r "$epoch" +%Y%m%d%H%M.%S 2>/dev/null) ||
-    stamp=$(date -u -d "@$epoch" +%Y%m%d%H%M.%S 2>/dev/null) || {
-      echo "error: cannot read SOURCE_DATE_EPOCH=$epoch as a date (need 'date -r' or 'date -d @')" >&2
+  local file=${1} stamp
+  if touch -d "@${epoch}" "${file}" 2>/dev/null; then return 0; fi
+  stamp=$(date -u -r "${epoch}" +%Y%m%d%H%M.%S 2>/dev/null) ||
+    stamp=$(date -u -d "@${epoch}" +%Y%m%d%H%M.%S 2>/dev/null) || {
+      echo "error: cannot read SOURCE_DATE_EPOCH=${epoch} as a date (need 'date -r' or 'date -d @')" >&2
       return 1
     }
-  touch -t "$stamp" "$file"
+  touch -t "${stamp}" "${file}"
 }
 
-OUT=$1
+OUT=${1}
 SUMS=${2:-}
 
 # The archive directory must already exist; checked before staging so the error
@@ -313,8 +313,8 @@ SUMS=${2:-}
 # checksums file for an archive never produced. The checksums directory is
 # created below, so `release/SHA256SUMS` works on a fresh checkout (the release
 # workflow relies on it). Exit 1, not 2: the invocation was well formed.
-if [ ! -d "$(dirname -- "$OUT")" ]; then
-  echo "error: output archive directory does not exist: $(dirname -- "$OUT")" >&2
+if [ ! -d "$(dirname -- "${OUT}")" ]; then
+  echo "error: output archive directory does not exist: $(dirname -- "${OUT}")" >&2
   echo "  create it, or pass a path under an existing directory" >&2
   exit 1
 fi
@@ -324,10 +324,10 @@ fi
 # digest below would hash a missing file. Refuse such names here, before
 # staging, the checksums file, or the `rm -f` below can destroy an existing
 # file at that path for an archive that will never be produced.
-case "$(basename -- "$OUT")" in
+case "$(basename -- "${OUT}")" in
   *.zip) ;;
   *)
-    echo "error: output archive must end in .zip: $OUT" >&2
+    echo "error: output archive must end in .zip: ${OUT}" >&2
     echo "  zip appends .zip to a name without it; rename the output, e.g. ${OUT}.zip" >&2
     exit 2
     ;;
@@ -382,10 +382,10 @@ entries=(
 )
 for e in "${entries[@]}"; do
   src=${e#*:}
-  if [ ! -f "$src" ]; then
+  if [ ! -f "${src}" ]; then
     here=$(pwd)
-    echo "error: $src not found in $here" >&2
-    if [ "$src" = "zig-out/bin/mss32.dll" ]; then
+    echo "error: ${src} not found in ${here}" >&2
+    if [ "${src}" = "zig-out/bin/mss32.dll" ]; then
       echo "  run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast" >&2
     fi
     exit 1
@@ -400,40 +400,40 @@ done
 # od, not `file` (output varies by locale and version); multi-byte fields are
 # assembled from hex by hand so big-endian hosts read the same values.
 require_i386_pe() {
-  local f=$1 size sig_raw sig lfanew_raw lfanew_hex off pe_raw pe machine_raw machine opt_magic_raw opt_magic chars_raw chars_hex chars bit
-  size=$(wc -c < "$f")
+  local f=${1} size sig_raw sig lfanew_raw lfanew_hex off pe_raw pe machine_raw machine opt_magic_raw opt_magic chars_raw chars_hex chars bit
+  size=$(wc -c < "${f}")
   # DOS stub, then the little-endian 4-byte offset of the PE header at 0x3c.
   # Each od read is its own assignment so a failed read is not masked by the
   # whitespace strip after it.
-  sig_raw=$(od -An -tx1 -N2 "$f" 2>/dev/null) || return 1
+  sig_raw=$(od -An -tx1 -N2 "${f}" 2>/dev/null) || return 1
   sig=${sig_raw//[[:space:]]/}
-  if [ "$sig" != "4d5a" ]; then
-    echo "error: $f is not a PE image (no MZ signature at offset 0)" >&2
+  if [ "${sig}" != "4d5a" ]; then
+    echo "error: ${f} is not a PE image (no MZ signature at offset 0)" >&2
     return 1
   fi
-  lfanew_raw=$(od -An -tx1 -j60 -N4 "$f" 2>/dev/null) || return 1
+  lfanew_raw=$(od -An -tx1 -j60 -N4 "${f}" 2>/dev/null) || return 1
   lfanew_hex=${lfanew_raw//[[:space:]]/}
   if [ "${#lfanew_hex}" -ne 8 ]; then
-    echo "error: $f is $size bytes, too short to hold a PE header" >&2
+    echo "error: ${f} is ${size} bytes, too short to hold a PE header" >&2
     return 1
   fi
   off=$((16#${lfanew_hex:6:2} * 16777216 + 16#${lfanew_hex:4:2} * 65536 +
     16#${lfanew_hex:2:2} * 256 + 16#${lfanew_hex:0:2}))
-  if [ "$off" -le 0 ] || [ $((off + 6)) -gt "$size" ]; then
-    echo "error: $f has no PE header where its own header points (offset $off)" >&2
+  if [ "${off}" -le 0 ] || [ $((off + 6)) -gt "${size}" ]; then
+    echo "error: ${f} has no PE header where its own header points (offset ${off})" >&2
     return 1
   fi
-  pe_raw=$(od -An -tx1 -j "$off" -N4 "$f" 2>/dev/null) || return 1
+  pe_raw=$(od -An -tx1 -j "${off}" -N4 "${f}" 2>/dev/null) || return 1
   pe=${pe_raw//[[:space:]]/}
-  if [ "$pe" != "50450000" ]; then
-    echo "error: $f has no PE signature at offset $off" >&2
+  if [ "${pe}" != "50450000" ]; then
+    echo "error: ${f} has no PE signature at offset ${off}" >&2
     return 1
   fi
   # IMAGE_FILE_MACHINE_I386, 0x014c, little-endian on disk.
-  machine_raw=$(od -An -tx1 -j $((off + 4)) -N2 "$f" 2>/dev/null) || return 1
+  machine_raw=$(od -An -tx1 -j $((off + 4)) -N2 "${f}" 2>/dev/null) || return 1
   machine=${machine_raw//[[:space:]]/}
-  if [ "$machine" != "4c01" ]; then
-    echo "error: $f is a PE image but not 32-bit x86 (machine 0x$machine)" >&2
+  if [ "${machine}" != "4c01" ]; then
+    echo "error: ${f} is a PE image but not 32-bit x86 (machine 0x${machine})" >&2
     return 1
   fi
   # A 32-bit optional header is PE32 (magic 0x010b, on disk 0b01);
@@ -441,16 +441,16 @@ require_i386_pe() {
   # ASLR) and NX_COMPAT (0x0100, DEP) by default and the release workflow
   # asserts both with objdump; assert them here too so a linker bump that drops
   # them cannot ship through the local path.
-  opt_magic_raw=$(od -An -tx1 -j $((off + 24)) -N2 "$f" 2>/dev/null) || return 1
+  opt_magic_raw=$(od -An -tx1 -j $((off + 24)) -N2 "${f}" 2>/dev/null) || return 1
   opt_magic=${opt_magic_raw//[[:space:]]/}
-  if [ "$opt_magic" != "0b01" ]; then
-    echo "error: $f is not a PE32 image (optional-header magic 0x$opt_magic)" >&2
+  if [ "${opt_magic}" != "0b01" ]; then
+    echo "error: ${f} is not a PE32 image (optional-header magic 0x${opt_magic})" >&2
     return 1
   fi
-  chars_raw=$(od -An -tx1 -j $((off + 24 + 70)) -N2 "$f" 2>/dev/null) || return 1
+  chars_raw=$(od -An -tx1 -j $((off + 24 + 70)) -N2 "${f}" 2>/dev/null) || return 1
   chars_hex=${chars_raw//[[:space:]]/}
   if [ "${#chars_hex}" -ne 4 ]; then
-    echo "error: $f is $size bytes, too short to hold DllCharacteristics" >&2
+    echo "error: ${f} is ${size} bytes, too short to hold DllCharacteristics" >&2
     return 1
   fi
   chars=$((16#${chars_hex:2:2} * 256 + 16#${chars_hex:0:2}))
@@ -460,60 +460,60 @@ require_i386_pe() {
   # (28 bytes, zero except the content-hash timestamp) with no CodeView record
   # (type 2) and no PDB path. So read the record and reject a CodeView type
   # instead of requiring a zero entry, which the shipped DLL never has.
-  dbg_rva_raw=$(od -An -tx1 -j $((off + 24 + 144)) -N4 "$f" 2>/dev/null) || return 1
+  dbg_rva_raw=$(od -An -tx1 -j $((off + 24 + 144)) -N4 "${f}" 2>/dev/null) || return 1
   dbg_rva_hex=${dbg_rva_raw//[[:space:]]/}
-  dbg_sz_raw=$(od -An -tx1 -j $((off + 24 + 148)) -N4 "$f" 2>/dev/null) || return 1
+  dbg_sz_raw=$(od -An -tx1 -j $((off + 24 + 148)) -N4 "${f}" 2>/dev/null) || return 1
   dbg_sz_hex=${dbg_sz_raw//[[:space:]]/}
   dbg_rva=$((16#${dbg_rva_hex:6:2} * 16777216 + 16#${dbg_rva_hex:4:2} * 65536 + 16#${dbg_rva_hex:2:2} * 256 + 16#${dbg_rva_hex:0:2}))
   dbg_sz=$((16#${dbg_sz_hex:6:2} * 16777216 + 16#${dbg_sz_hex:4:2} * 65536 + 16#${dbg_sz_hex:2:2} * 256 + 16#${dbg_sz_hex:0:2}))
-  if [ "$dbg_sz" -ne 0 ]; then
-    if [ "$dbg_sz" -lt 28 ] || [ $((dbg_rva + dbg_sz)) -le "$dbg_rva" ]; then
-      echo "error: $f has a malformed Debug Directory (RVA $dbg_rva size $dbg_sz)" >&2
+  if [ "${dbg_sz}" -ne 0 ]; then
+    if [ "${dbg_sz}" -lt 28 ] || [ $((dbg_rva + dbg_sz)) -le "${dbg_rva}" ]; then
+      echo "error: ${f} has a malformed Debug Directory (RVA ${dbg_rva} size ${dbg_sz})" >&2
       return 1
     fi
     # Map the RVA through the section table (after the optional header) to
     # the record on disk; IMAGE_DEBUG_TYPE_CODEVIEW = 2 is at byte 12 of the
     # 28-byte IMAGE_DEBUG_DIRECTORY.
-    nsec_raw=$(od -An -tx1 -j $((off + 6)) -N2 "$f" 2>/dev/null) || return 1
+    nsec_raw=$(od -An -tx1 -j $((off + 6)) -N2 "${f}" 2>/dev/null) || return 1
     nsec_hex=${nsec_raw//[[:space:]]/}
-    optsz_raw=$(od -An -tx1 -j $((off + 20)) -N2 "$f" 2>/dev/null) || return 1
+    optsz_raw=$(od -An -tx1 -j $((off + 20)) -N2 "${f}" 2>/dev/null) || return 1
     optsz_hex=${optsz_raw//[[:space:]]/}
     nsec=$((16#${nsec_hex:2:2} * 256 + 16#${nsec_hex:0:2}))
     optsz=$((16#${optsz_hex:2:2} * 256 + 16#${optsz_hex:0:2}))
     dbg_off=-1
     i=0
-    while [ "$i" -lt "$nsec" ]; do
+    while [ "${i}" -lt "${nsec}" ]; do
       sbase=$((off + 24 + optsz + i * 40))
-      va_raw=$(od -An -tx1 -j $((sbase + 12)) -N4 "$f" 2>/dev/null) || return 1
+      va_raw=$(od -An -tx1 -j $((sbase + 12)) -N4 "${f}" 2>/dev/null) || return 1
       va_hex=${va_raw//[[:space:]]/}
-      vs_raw=$(od -An -tx1 -j $((sbase + 8)) -N4 "$f" 2>/dev/null) || return 1
+      vs_raw=$(od -An -tx1 -j $((sbase + 8)) -N4 "${f}" 2>/dev/null) || return 1
       vs_hex=${vs_raw//[[:space:]]/}
-      rp_raw=$(od -An -tx1 -j $((sbase + 20)) -N4 "$f" 2>/dev/null) || return 1
+      rp_raw=$(od -An -tx1 -j $((sbase + 20)) -N4 "${f}" 2>/dev/null) || return 1
       rp_hex=${rp_raw//[[:space:]]/}
       va=$((16#${va_hex:6:2} * 16777216 + 16#${va_hex:4:2} * 65536 + 16#${va_hex:2:2} * 256 + 16#${va_hex:0:2}))
       vs=$((16#${vs_hex:6:2} * 16777216 + 16#${vs_hex:4:2} * 65536 + 16#${vs_hex:2:2} * 256 + 16#${vs_hex:0:2}))
       rp=$((16#${rp_hex:6:2} * 16777216 + 16#${rp_hex:4:2} * 65536 + 16#${rp_hex:2:2} * 256 + 16#${rp_hex:0:2}))
-      if [ "$dbg_rva" -ge "$va" ] && [ "$dbg_rva" -lt $((va + vs)) ]; then
+      if [ "${dbg_rva}" -ge "${va}" ] && [ "${dbg_rva}" -lt $((va + vs)) ]; then
         dbg_off=$((rp + dbg_rva - va))
         break
       fi
       i=$((i + 1))
     done
-    if [ "$dbg_off" -lt 0 ]; then
-      echo "error: $f Debug Directory RVA $dbg_rva maps to no section" >&2
+    if [ "${dbg_off}" -lt 0 ]; then
+      echo "error: ${f} Debug Directory RVA ${dbg_rva} maps to no section" >&2
       return 1
     fi
-    typ_raw=$(od -An -tx1 -j $((dbg_off + 12)) -N4 "$f" 2>/dev/null) || return 1
+    typ_raw=$(od -An -tx1 -j $((dbg_off + 12)) -N4 "${f}" 2>/dev/null) || return 1
     typ_hex=${typ_raw//[[:space:]]/}
     typ=$((16#${typ_hex:6:2} * 16777216 + 16#${typ_hex:4:2} * 65536 + 16#${typ_hex:2:2} * 256 + 16#${typ_hex:0:2}))
-    if [ "$typ" -eq 2 ]; then
-      echo "error: $f is not stripped (Debug Directory carries a CodeView record)" >&2
+    if [ "${typ}" -eq 2 ]; then
+      echo "error: ${f} is not stripped (Debug Directory carries a CodeView record)" >&2
       return 1
     fi
   fi
   for bit in 64 256; do   # DYNAMIC_BASE, NX_COMPAT
     if [ $((chars & bit)) -eq 0 ]; then
-      printf 'error: %s DllCharacteristics %#06x is missing bit %#x (DYNAMIC_BASE/NX_COMPAT)\n' "$f" "$chars" "$bit" >&2
+      printf 'error: %s DllCharacteristics %#06x is missing bit %#x (DYNAMIC_BASE/NX_COMPAT)\n' "${f}" "${chars}" "${bit}" >&2
       return 1
     fi
   done
@@ -521,7 +521,7 @@ require_i386_pe() {
   # bit must be clear; a toolchain bump that sets it fails here for review.
   # Matches the release workflow's smoke step; see build.zig.
   if [ $((chars & 16384)) -ne 0 ]; then
-    printf 'error: %s DllCharacteristics %#06x has GUARD_CF set; Zig 0.17.1 cannot enable it, so this is unexpected\n' "$f" "$chars" >&2
+    printf 'error: %s DllCharacteristics %#06x has GUARD_CF set; Zig 0.17.1 cannot enable it, so this is unexpected\n' "${f}" "${chars}" >&2
     return 1
   fi
 }
@@ -531,7 +531,7 @@ set +e
 require_i386_pe zig-out/bin/mss32.dll
 pe_rc=$?
 set -e
-if [ "$pe_rc" -ne 0 ]; then
+if [ "${pe_rc}" -ne 0 ]; then
   echo "  run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast" >&2
   exit 1
 fi
@@ -548,23 +548,23 @@ for e in "${entries[@]}"; do
   name=${e%%:*}
   # Names may carry a directory (deps/, docs/); for flat names this is the
   # staging root, a no-op.
-  mkdir -p "$(dirname "$stage/$name")"
-  cp "${e#*:}" "$stage/$name"
+  mkdir -p "$(dirname "${stage}/${name}")"
+  cp "${e#*:}" "${stage}/${name}"
   # zip records the mode (build outputs are usually 0755, checked-in files
   # 0644), so every entry gets one mode.
-  chmod 0644 "$stage/$name"
-  stamp_mtime "$stage/$name"
-  names+=("$name")
+  chmod 0644 "${stage}/${name}"
+  stamp_mtime "${stage}/${name}"
+  names+=("${name}")
 done
 # zip stores only the named files, but staging directories get the same epoch
 # and one mode anyway, so a future `zip -r` or a listing carries no host clock
 # or umask.
-stage_dirs=$(find "$stage" -type d)
+stage_dirs=$(find "${stage}" -type d)
 while IFS= read -r d; do
-  chmod 0755 "$d"
-  stamp_mtime "$d"
+  chmod 0755 "${d}"
+  stamp_mtime "${d}"
 done <<EOF_DIRS
-$stage_dirs
+${stage_dirs}
 EOF_DIRS
 
 # The build environment: SBOM.cdx.json and deps/SHA256SUMS do not name the
@@ -578,7 +578,7 @@ pkg_version=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\
 pkg_zig=$(sed -n 's/^[[:space:]]*\.minimum_zig_version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
 # A buildinfo naming no version records an unidentifiable build; fail before
 # writing the archive.
-if [ -z "$pkg_version" ] || [ -z "$pkg_zig" ]; then
+if [ -z "${pkg_version}" ] || [ -z "${pkg_zig}" ]; then
   echo "error: no .version or .minimum_zig_version in build.zig.zon; cannot record the build environment" >&2
   exit 1
 fi
@@ -597,21 +597,21 @@ else
   echo "error: zig-out/lib/mss32.lib not found; run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast" >&2
   exit 1
 fi
-cat >"$stage/BUILDINFO.txt" <<EOF
-openmiles $pkg_version release build information
+cat >"${stage}/BUILDINFO.txt" <<EOF
+openmiles ${pkg_version} release build information
 
-package:     openmiles $pkg_version
-compiler:    zig $pkg_zig (pinned in build.zig.zon)
+package:     openmiles ${pkg_version}
+compiler:    zig ${pkg_zig} (pinned in build.zig.zon)
 target:      x86-windows
 optimize:    ReleaseFast
-archiver:    zip $zip_version (pinned in Makefile ZIP_VERSION)
-source date: $epoch (UTC)
+archiver:    zip ${zip_version} (pinned in Makefile ZIP_VERSION)
+source date: ${epoch} (UTC)
 mss32.dll sha256:
-  $dll_digest
+  ${dll_digest}
 mss32.lib sha256 (import library, not shipped):
-  $importlib_digest
+  ${importlib_digest}
 
-Rebuild the DLL with zig $pkg_zig:
+Rebuild the DLL with zig ${pkg_zig}:
 
     zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
 
@@ -622,38 +622,38 @@ above, so unzipping and rezipping it in the entry order recorded by
 SHA256SUMS reproduces this file too.
 EOF
 # Same mode and mtime normalization as the copied entries.
-chmod 0644 "$stage/BUILDINFO.txt"
-stamp_mtime "$stage/BUILDINFO.txt"
+chmod 0644 "${stage}/BUILDINFO.txt"
+stamp_mtime "${stage}/BUILDINFO.txt"
 names+=("BUILDINFO.txt")
 
-if [ -n "$SUMS" ]; then
-  mkdir -p "$(dirname -- "$SUMS")"
+if [ -n "${SUMS}" ]; then
+  mkdir -p "$(dirname -- "${SUMS}")"
   # Absolute before the cd below, which is relative to the staging directory.
-  sums_dir=$(dirname -- "$SUMS")
-  sums_abs_dir=$(cd "$sums_dir" && pwd)
-  sums_base=$(basename -- "$SUMS")
-  sums_abs="$sums_abs_dir/$sums_base"
+  sums_dir=$(dirname -- "${SUMS}")
+  sums_abs_dir=$(cd "${sums_dir}" && pwd)
+  sums_base=$(basename -- "${SUMS}")
+  sums_abs="${sums_abs_dir}/${sums_base}"
   # Digests of the staged copies, which are byte-for-byte the archive entries.
-  (cd "$stage" && sha256 "${names[@]}" > "$sums_abs")
-  sums_count=$(wc -l < "$sums_abs")
-  echo "wrote $sums_abs ($sums_count entries)"
+  (cd "${stage}" && sha256 "${names[@]}" > "${sums_abs}")
+  sums_count=$(wc -l < "${sums_abs}")
+  echo "wrote ${sums_abs} (${sums_count} entries)"
 fi
 
-rm -f -- "$OUT"
+rm -f -- "${OUT}"
 # -X: no extra file attributes. -9: max compression, deterministic for a given
 # zlib. Entry order comes from ${names[@]}, not from a directory read.
-out_dir=$(dirname -- "$OUT")
-out_abs_dir=$(cd "$out_dir" && pwd)
-out_base=$(basename -- "$OUT")
-out_abs="$out_abs_dir/$out_base"
-(cd "$stage" && zip -X -9 -q "$out_abs" "${names[@]}")
+out_dir=$(dirname -- "${OUT}")
+out_abs_dir=$(cd "${out_dir}" && pwd)
+out_base=$(basename -- "${OUT}")
+out_abs="${out_abs_dir}/${out_base}"
+(cd "${stage}" && zip -X -9 -q "${out_abs}" "${names[@]}")
 
 # The archive's own digest, written on every run: SHA256SUMS covers only the
 # entries *inside* the zip, and this is the only record of the downloaded
 # bytes. It names the base name so `sha256sum -c` runs in the download
 # directory.
-(cd "$(dirname -- "$out_abs")" && sha256 -- "$(basename -- "$out_abs")" > "$(basename -- "$out_abs").sha256")
-echo "wrote $out_abs.sha256"
+(cd "$(dirname -- "${out_abs}")" && sha256 -- "$(basename -- "${out_abs}")" > "$(basename -- "${out_abs}").sha256")
+echo "wrote ${out_abs}.sha256"
 
-out_bytes=$(wc -c < "$out_abs")
-echo "wrote $out_abs ($out_bytes bytes, epoch $epoch)"
+out_bytes=$(wc -c < "${out_abs}")
+echo "wrote ${out_abs} (${out_bytes} bytes, epoch ${epoch})"

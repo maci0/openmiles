@@ -62,23 +62,23 @@ usage() {
 # as the sole argument; anything beside it is a bad invocation (the second
 # parse loop below names it).
 for arg in "$@"; do
-  case "$arg" in
+  case "${arg}" in
     --) break ;;
     -h | --help)
       set +e
       usage
       rc=$?
       set -e
-      [ "$rc" -eq 0 ] || exit 1
+      [ "${rc}" -eq 0 ] || exit 1
       exit 0
       ;;
     *) ;;
   esac
 done
-if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
+if [ "$#" -eq 1 ] && [ "${1}" = "--version" ]; then
   # The project version, from build.zig.zon as on the scripts/*.py gates.
   v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon) || exit 1
-  printf '%s %s\n' "${0##*/}" "$v" || exit 1
+  printf '%s %s\n' "${0##*/}" "${v}" || exit 1
   exit 0
 fi
 if [ -z "${BASH_VERSION:-}" ]; then
@@ -87,7 +87,7 @@ if [ -z "${BASH_VERSION:-}" ]; then
   usage >&2
   rc=$?
   set -e
-  [ "$rc" -eq 0 ] || exit 1
+  [ "${rc}" -eq 0 ] || exit 1
   exit 2
 fi
 set -euo pipefail
@@ -110,25 +110,25 @@ unset CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJ
 STRICT=""
 seen_dashdash=""
 for arg in "$@"; do
-  case "$arg" in
+  case "${arg}" in
     --)
       seen_dashdash=1
       ;;
     --strict)
-      if [ -n "$seen_dashdash" ]; then
-        printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2 || exit 1
+      if [ -n "${seen_dashdash}" ]; then
+        printf '%s: unknown argument: %s\n' "${0##*/}" "${arg}" >&2 || exit 1
         set +e
         usage >&2
         rc=$?
         set -e
-        [ "$rc" -eq 0 ] || exit 1
+        [ "${rc}" -eq 0 ] || exit 1
         exit 2
       fi
       STRICT="--strict"
       ;;
     --version)
-      if [ -n "$seen_dashdash" ]; then
-        printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2 || exit 1
+      if [ -n "${seen_dashdash}" ]; then
+        printf '%s: unknown argument: %s\n' "${0##*/}" "${arg}" >&2 || exit 1
       else
         printf '%s: --version takes no other arguments\n' "${0##*/}" >&2 || exit 1
       fi
@@ -136,16 +136,16 @@ for arg in "$@"; do
       usage >&2
       rc=$?
       set -e
-      [ "$rc" -eq 0 ] || exit 1
+      [ "${rc}" -eq 0 ] || exit 1
       exit 2
       ;;
     *)
-      printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2 || exit 1
+      printf '%s: unknown argument: %s\n' "${0##*/}" "${arg}" >&2 || exit 1
       set +e
       usage >&2
       rc=$?
       set -e
-      [ "$rc" -eq 0 ] || exit 1
+      [ "${rc}" -eq 0 ] || exit 1
       exit 2
       ;;
   esac
@@ -156,14 +156,14 @@ command -v zig >/dev/null || { echo "error: zig not found on PATH" >&2; exit 1; 
 # Resolved like the Makefile's PYTHON: `python3` on Linux and macOS, `python`
 # on Windows, and CI may run this from Git Bash.
 PYTHON=$(command -v python3 2>/dev/null || command -v python 2>/dev/null)
-[ -n "$PYTHON" ] || { echo "error: neither python3 nor python found on PATH" >&2; exit 1; }
+[ -n "${PYTHON}" ] || { echo "error: neither python3 nor python found on PATH" >&2; exit 1; }
 
 # A stray zig on PATH would give an unaudited verdict. The sweep calls zig
 # directly, so it repeats the Makefile check-toolchain pin check.
 zig_version=$(sed -n 's/^[[:space:]]*\.minimum_zig_version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
-[ -n "$zig_version" ] || { echo "error: no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
+[ -n "${zig_version}" ] || { echo "error: no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
 have=$(zig version)
-[ "$have" = "$zig_version" ] || { echo "error: zig $zig_version required, found $have" >&2; exit 1; }
+[ "${have}" = "${zig_version}" ] || { echo "error: zig ${zig_version} required, found ${have}" >&2; exit 1; }
 
 # version -> canonical reference DLL, one KEY|VALUE entry per line.
 # scripts/check_versions.py parses these arrays as KEY|VALUE; no entry may
@@ -193,11 +193,11 @@ UNSWEPT_ENTRIES=(
 # entry_for KEY ENTRY...: print the VALUE of the first matching KEY|VALUE
 # entry, or nothing. The tables have eight and three entries, so a scan.
 entry_for() {
-  local want="$1" entry key
+  local want="${1}" entry key
   shift
   for entry in "$@"; do
     key="${entry%%|*}"
-    if [ "$key" = "$want" ]; then
+    if [ "${key}" = "${want}" ]; then
       printf '%s\n' "${entry#*|}"
       return 0
     fi
@@ -216,35 +216,35 @@ skipped=()
 trap 'rm -f "${errfile:-}"; rm -rf "${out_prefix:-}"' EXIT
 mkdir -p zig-out/parity || exit 1
 out_prefix=$(mktemp -d zig-out/parity/sweep.XXXXXX) || exit 1
-dll="$out_prefix/bin/mss32.dll"
+dll="${out_prefix}/bin/mss32.dll"
 # The checker's stderr, cleared per version so no message lands on the next.
 errfile=$(mktemp zig-out/parity/err.XXXXXX) || exit 1
 for ver in "${VERSIONS[@]}"; do
-  ref=$(entry_for "$ver" "${REF_ENTRIES[@]}")
+  ref=$(entry_for "${ver}" "${REF_ENTRIES[@]}")
   # Reference DLLs were named on Windows; their on-disk case varies
   # (`3.6a-mss32.dll` vs `5.0b-mss32.DLL`). Fall back to a case-insensitive
   # basename match in the same directory so a case-sensitive checkout
   # (Linux/macOS) sweeps the file it already has instead of skipping it.
-  if [ ! -f "$ref" ]; then
-    ref_dir=$(dirname -- "$ref")
-    ref_base=$(basename -- "$ref")
-    if [ -d "$ref_dir" ]; then
-      ref_found=$(find "$ref_dir" -maxdepth 1 -type f -iname "$ref_base" | LC_ALL=C sort | head -n 1)
-      if [ -n "$ref_found" ]; then ref=$ref_found; fi
+  if [ ! -f "${ref}" ]; then
+    ref_dir=$(dirname -- "${ref}")
+    ref_base=$(basename -- "${ref}")
+    if [ -d "${ref_dir}" ]; then
+      ref_found=$(find "${ref_dir}" -maxdepth 1 -type f -iname "${ref_base}" | LC_ALL=C sort | head -n 1)
+      if [ -n "${ref_found}" ]; then ref=${ref_found}; fi
     fi
   fi
-  if [ ! -f "$ref" ]; then
+  if [ ! -f "${ref}" ]; then
     # stderr: a sentence in stdout breaks the table.
-    echo "v$ver: reference missing ($ref) -- skipped" >&2
-    skipped+=("$ver")
+    echo "v${ver}: reference missing (${ref}) -- skipped" >&2
+    skipped+=("${ver}")
     continue
   fi
   # Build output goes to stderr: a "Build Summary:" block in stdout breaks the
   # table. ReleaseFast is the shipped mode (Makefile cross, README,
   # release.yml); safety checks and comptime folding differ by mode, so a
   # Debug export set may not match the shipped DLL.
-  if ! zig build --prefix "$out_prefix" -Dmss-version="$ver" -Dtarget=x86-windows -Doptimize=ReleaseFast >&2; then
-    echo "v$ver: BUILD FAILED" >&2
+  if ! zig build --prefix "${out_prefix}" -Dmss-version="${ver}" -Dtarget=x86-windows -Doptimize=ReleaseFast >&2; then
+    echo "v${ver}: BUILD FAILED" >&2
     fail=1
     continue
   fi
@@ -254,15 +254,15 @@ for ver in "${VERSIONS[@]}"; do
   # to the DLL"). Assert the whole set, not a name pattern, so a new
   # installArtifact or installFile on the default step cannot slip into
   # consumer prefixes unnoticed.
-  installed=$(find "$out_prefix" -type f | sed "s|^$out_prefix/||" | LC_ALL=C sort)
+  installed=$(find "${out_prefix}" -type f | sed "s|^${out_prefix}/||" | LC_ALL=C sort)
   want_installed=$(printf 'bin/mss32.dll\ninclude/mss.h\nlib/mss32.lib\n')
-  if [ "$installed" != "$want_installed" ]; then
-    echo "v$ver: INSTALL SET MISMATCH (expected: bin/mss32.dll, include/mss.h, lib/mss32.lib)" >&2
-    installed_flat=$(printf '%s' "$installed" | tr '\n' ' ')
-    printf '  installed: %s\n' "$installed_flat" >&2
+  if [ "${installed}" != "${want_installed}" ]; then
+    echo "v${ver}: INSTALL SET MISMATCH (expected: bin/mss32.dll, include/mss.h, lib/mss32.lib)" >&2
+    installed_flat=$(printf '%s' "${installed}" | tr '\n' ' ')
+    printf '  installed: %s\n' "${installed_flat}" >&2
     fail=1
     status="FAIL"
-    printf "v%-4s MISSING=--- DECORATION=--- EXTRA=---  %s\n" "$ver" "$status"
+    printf "v%-4s MISSING=--- DECORATION=--- EXTRA=---  %s\n" "${ver}" "${status}"
     continue
   fi
   # check_exports.py exits 0/1 for a verdict, 2 for a bad invocation, so
@@ -270,21 +270,21 @@ for ver in "${VERSIONS[@]}"; do
   # not run (unreadable or non-PE DLL), is kept and shown so a crashed
   # checker's "?" row is distinguishable from a parity failure.
   rc=0
-  : >"$errfile"
-  out=$("$PYTHON" scripts/check_exports.py "$dll" "$ref" --names-only ${STRICT:+"$STRICT"} 2>"$errfile") || rc=$?
-  m=$(printf '%s\n' "$out" | grep '^MISSING'    | grep -oE '[0-9]+$' || true)
-  d=$(printf '%s\n' "$out" | grep '^DECORATION' | grep -oE '[0-9]+$' || true)
-  e=$(printf '%s\n' "$out" | grep '^EXTRA'      | grep -oE '[0-9]+$' || true)
+  : >"${errfile}"
+  out=$("${PYTHON}" scripts/check_exports.py "${dll}" "${ref}" --names-only ${STRICT:+"${STRICT}"} 2>"${errfile}") || rc=$?
+  m=$(printf '%s\n' "${out}" | grep '^MISSING'    | grep -oE '[0-9]+$' || true)
+  d=$(printf '%s\n' "${out}" | grep '^DECORATION' | grep -oE '[0-9]+$' || true)
+  e=$(printf '%s\n' "${out}" | grep '^EXTRA'      | grep -oE '[0-9]+$' || true)
   status="ok"
   # An unparsable report is a broken checker run, not a pass.
-  if [ "$rc" -ne 0 ] || [ -z "$m" ] || [ -z "$d" ] || [ -z "$e" ]; then
+  if [ "${rc}" -ne 0 ] || [ -z "${m}" ] || [ -z "${d}" ] || [ -z "${e}" ]; then
     status="FAIL"
     fail=1
   fi
-  if [ -s "$errfile" ]; then
-    sed 's/^/    /' "$errfile" >&2
+  if [ -s "${errfile}" ]; then
+    sed 's/^/    /' "${errfile}" >&2
   fi
-  printf "v%-4s MISSING=%-3s DECORATION=%-3s EXTRA=%-3s  %s\n" "$ver" "${m:-?}" "${d:-?}" "${e:-?}" "$status"
+  printf "v%-4s MISSING=%-3s DECORATION=%-3s EXTRA=%-3s  %s\n" "${ver}" "${m:-?}" "${d:-?}" "${e:-?}" "${status}"
 done
 
 # Name the values skipped by declaration: a green sweep says nothing about
@@ -295,22 +295,22 @@ done
 # key is MAJOR or MAJOR.MINOR; a zero-padded prefix field orders 6, 6.0 and
 # 6.6 as versions, not strings, and is cut off afterwards.
 unswept_keys=$(printf '%s\n' "${UNSWEPT_ENTRIES[@]}" | cut -d'|' -f1)
-unswept_sorted=$(printf '%s\n' "$unswept_keys" |
+unswept_sorted=$(printf '%s\n' "${unswept_keys}" |
   awk -F. '{ printf "%04d.%04d %s\n", $1, ($2 == "" ? 0 : $2), $0 }' |
   LC_ALL=C sort |
   cut -d' ' -f2-)
 while IFS= read -r ver; do
-  [ -n "$ver" ] || continue
-  reason=$(entry_for "$ver" "${UNSWEPT_ENTRIES[@]}")
-  printf 'v%-4s not swept: %s\n' "$ver" "$reason"
-done <<<"$unswept_sorted"
+  [ -n "${ver}" ] || continue
+  reason=$(entry_for "${ver}" "${UNSWEPT_ENTRIES[@]}")
+  printf 'v%-4s not swept: %s\n' "${ver}" "${reason}"
+done <<<"${unswept_sorted}"
 
 if [ "${#skipped[@]}" -ne 0 ]; then
   echo "RESULT: FAIL (no reference DLL for: ${skipped[*]})"
   exit 1
 fi
 
-if [ "$fail" -ne 0 ]; then
+if [ "${fail}" -ne 0 ]; then
   echo "RESULT: FAIL"
   exit 1
 fi

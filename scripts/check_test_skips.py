@@ -101,13 +101,13 @@ def reloc_arch_problems(notes: str) -> list[str]:
         for head in RELOC_ARM_RE.findall(match.group(1))
         for arch in RELOC_ARCH_RE.findall(head)
     ]
-    # Check the probe's first `case "$machine"` pattern line, not the whole
+    # Check the probe's first `case "${machine}"` pattern line, not the whole
     # script: a spelling only in a comment or note string is not accepted
     # by the probe, and a whole-text check passed exactly that drift.
     pattern = ""
     lines = notes.splitlines()
     for i, line in enumerate(lines):
-        if 'case "$machine" in' in line:
+        if 'case "${machine}" in' in line:
             pattern = next((ln for ln in lines[i + 1 :] if ln.rstrip().endswith(")")), "")
             break
     if not pattern:

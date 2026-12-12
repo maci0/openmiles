@@ -35,6 +35,7 @@ inventory fails `make lint` instead of publishing a stale one.
 import json
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -207,7 +208,7 @@ ACTION_RE = re.compile(
 USES_RE = re.compile(r"^\s*-?\s*uses:\s*(\S+)", re.MULTILINE)
 
 
-def pip_records(text):
+def pip_records(text: str) -> Iterator[tuple[int, str]]:
     """Yield (lineno, logical record) for every non-comment line in the file.
 
     A trailing backslash continues a record (pip's hash list under one pin).
@@ -239,7 +240,7 @@ def pip_records(text):
         yield start, pending
 
 
-def spdx_ids(declared, where):
+def spdx_ids(declared: str, where: str) -> list[str]:
     """Return the SPDX ids in a license field, or fail naming the field.
 
     A dual grant keeps every SPDX id it lists, so a consumer can pick. A
@@ -261,7 +262,7 @@ def spdx_ids(declared, where):
     return ids
 
 
-def check_redistributable(ids, where):
+def check_redistributable(ids: list[str], where: str) -> None:
     """Fail unless every grant is one the project can redistribute under PROJECT_LICENSE.
 
     spdx_ids only checks the id resolves; this checks it can be passed on. A
@@ -277,7 +278,7 @@ def check_redistributable(ids, where):
             )
 
 
-def vendored_components(sums):
+def vendored_components(sums: dict[str, str]) -> list[dict[str, object]]:
     """One CycloneDX component per third-party header in deps/, README order.
 
     First-party files (tsf_tml.h, windows_stub.h) are not components; their
@@ -326,7 +327,9 @@ def vendored_components(sums):
     return components
 
 
-def pip_components_from(path, licenses, label):
+def pip_components_from(
+    path: Path, licenses: dict[str, str], label: str
+) -> list[dict[str, object]]:
     """One component per exactly pinned, hash-pinned package in one file."""
     components = []
     for lineno, line in pip_records(path.read_text(encoding="utf-8")):
@@ -368,14 +371,14 @@ def pip_components_from(path, licenses, label):
     return components
 
 
-def pip_components():
+def pip_components() -> list[dict[str, object]]:
     """One component per exactly pinned, hash-pinned package in both files."""
     return pip_components_from(REQUIREMENTS, PIP_LICENSES, "PIP_LICENSES") + pip_components_from(
         TOOLS_REQUIREMENTS, TOOL_LICENSES, "TOOL_LICENSES"
     )
 
 
-def action_components():
+def action_components() -> list[dict[str, object]]:
     """One component per distinct SHA-pinned GitHub Action in the workflows.
 
     Actions run at release time (one publishes it), so they are supply-chain
@@ -472,7 +475,8 @@ TARBALL_TOOLS = (
 )
 
 
-def makefile_pins():
+def makefile_pins() -> dict[str, str]:
+    """Read every Makefile version and digest pin by name."""
     text = MAKEFILE.read_text(encoding="utf-8")
     pins = {}
     for name in (
@@ -497,7 +501,7 @@ def makefile_pins():
     return pins
 
 
-def tarball_components():
+def tarball_components() -> list[dict[str, object]]:
     """One component per bare-tarball tool, with the digest CI verifies."""
     pins = makefile_pins()
     components = []
@@ -523,7 +527,7 @@ def tarball_components():
     return components
 
 
-def system_tool_components():
+def system_tool_components() -> list[dict[str, object]]:
     """One component per version-pinned system tool, with no digest.
 
     objdump, zip and the Python interpreter (pinned to a minor) come from
@@ -564,7 +568,8 @@ def system_tool_components():
     return components
 
 
-def project_version():
+def project_version() -> str:
+    """Read the project version from build.zig.zon."""
     match = ZON_VERSION_RE.search(ZON.read_text(encoding="utf-8"))
     if not match:
         sys.exit(f"error: no .version in {ZON.relative_to(ROOT)}")
@@ -574,7 +579,7 @@ def project_version():
 ZON_ZIG_VERSION_RE = re.compile(r'^\s*\.minimum_zig_version\s*=\s*"([^"]*)"', re.MULTILINE)
 
 
-def zig_component():
+def zig_component() -> dict[str, object]:
     """One component for the pinned Zig toolchain, with the CI digests.
 
     The version is the build.zig.zon pin every workflow reads; the digests
@@ -660,7 +665,7 @@ NESTED_IN_MINIAUDIO = (
 )
 
 
-def nested_components():
+def nested_components() -> list[dict[str, object]]:
     """One component per dr_* decoder bundled inside deps/miniaudio.h."""
     text = (DEPS / "miniaudio.h").read_text(encoding="utf-8", errors="replace")
     recorded, _malformed = read_sums()
@@ -712,7 +717,9 @@ def nested_components():
     return components
 
 
-def dependency_graph(root_ref, components):
+def dependency_graph(
+    root_ref: str, components: list[dict[str, object]]
+) -> list[dict[str, object]]:
     """The CycloneDX `dependencies` array: the root, then every component.
 
     Depth-first order is the fixed component registration order, so bytes are
@@ -741,7 +748,7 @@ def dependency_graph(root_ref, components):
     return graph
 
 
-def document():
+def document() -> dict[str, object]:
     """The CycloneDX document, in a fixed key order so the bytes are stable."""
     version = project_version()
     if PROJECT_LICENSE_BANNER not in LICENSE.read_text(encoding="utf-8"):
@@ -778,7 +785,8 @@ def document():
     }
 
 
-def main():
+def main() -> int:
+    """Write the SBOM, or with --check fail unless the committed copy matches."""
     parser = gate_parser(
         PROG,
         "Exit status: 0 SBOM written or current, 1 out of date, 2 bad invocation.",

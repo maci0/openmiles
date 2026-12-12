@@ -131,46 +131,46 @@ usage() {
 # harnesses' test_utils.h), so it is scanned first. --version works only as
 # the sole argument; anything beside it is a bad invocation.
 for arg in "$@"; do
-  case "$arg" in
+  case "${arg}" in
     --) break ;;
     -h | --help)
       set +e
       usage
       rc=$?
       set -e
-      [ "$rc" -eq 0 ] || exit 1
+      [ "${rc}" -eq 0 ] || exit 1
       exit 0
       ;;
     *) ;;
   esac
 done
-if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
+if [ "$#" -eq 1 ] && [ "${1}" = "--version" ]; then
   # The project version, from build.zig.zon as on scripts/*.py gates.
   v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon) || exit 1
-  printf '%s %s\n' "${0##*/}" "$v" || exit 1
+  printf '%s %s\n' "${0##*/}" "${v}" || exit 1
   exit 0
 fi
 seen_dashdash=""
 for arg in "$@"; do
-  if [ "$arg" = "--" ] && [ -z "$seen_dashdash" ]; then
+  if [ "${arg}" = "--" ] && [ -z "${seen_dashdash}" ]; then
     seen_dashdash=1
     continue
   fi
-  if [ "$arg" = "--version" ] && [ -z "$seen_dashdash" ]; then
+  if [ "${arg}" = "--version" ] && [ -z "${seen_dashdash}" ]; then
     printf '%s: --version takes no other arguments\n' "${0##*/}" >&2 || exit 1
     set +e
     usage >&2
     rc=$?
     set -e
-    [ "$rc" -eq 0 ] || exit 1
+    [ "${rc}" -eq 0 ] || exit 1
     exit 2
   fi
-  printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2 || exit 1
+  printf '%s: unknown argument: %s\n' "${0##*/}" "${arg}" >&2 || exit 1
   set +e
   usage >&2
   rc=$?
   set -e
-  [ "$rc" -eq 0 ] || exit 1
+  [ "${rc}" -eq 0 ] || exit 1
   exit 2
 done
 
@@ -188,7 +188,7 @@ printf '%s\n' "note: 'fresh 3D sample starts at DIG_DEFAULT_VOLUME' skipped: mss
 
 host_os=$(uname -s 2>/dev/null || echo unknown)
 # Git Bash / MSYS2 / Cygwin on Windows report MINGW*, MSYS* or CYGWIN*.
-case "$host_os" in
+case "${host_os}" in
   MINGW*|MSYS*|CYGWIN*|Windows*)
     is_windows=1
     ;;
@@ -197,12 +197,12 @@ case "$host_os" in
     ;;
 esac
 
-if [ "$is_windows" -eq 0 ]; then
+if [ "${is_windows}" -eq 0 ]; then
 printf '%s\n' "note: 'AIL_open_stream reads a RIFF file at an open handle's position (Windows)' skipped: test target OS is not Windows (runs on the Windows CI leg)"
 printf '%s\n' "note: 'MidiDriver repeat soundfont load matches the path a case-insensitive filesystem folds' skipped: test target OS is not Windows (runs on the Windows CI leg)"
 fi
 
-if [ "$is_windows" -eq 1 ]; then
+if [ "${is_windows}" -eq 1 ]; then
 printf '%s\n' "note: 'openLog refuses a pre-planted symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 printf '%s\n' "note: 'openLogFile exclusive refuses a link where the log name was absent' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 printf '%s\n' "note: 'load refuses a path whose final component is a symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
@@ -213,8 +213,8 @@ fi
 # glibc host probe for the musl test_target double-close test above:
 # `ldd --version` names glibc only on a glibc host; absent ldd errs
 # toward naming the skip (conservative, as the CPU probes below).
-if [ "$is_windows" -eq 0 ]; then
-  case "$host_os" in
+if [ "${is_windows}" -eq 0 ]; then
+  case "${host_os}" in
     Linux*)
       if ! ldd --version 2>/dev/null | grep -qi musl; then
         echo "note: 'closing a loaded library twice closes it once' skipped: musl test target cannot open libc.so.6 on this glibc Linux host"
@@ -223,7 +223,7 @@ if [ "$is_windows" -eq 0 ]; then
     *) ;;
   esac
 fi
-case "$host_os" in
+case "${host_os}" in
   Linux*)
     ;;
   *)
@@ -233,7 +233,7 @@ case "$host_os" in
     ;;
 esac
 # dynlib.zig segment-read test also runs on macOS (uname Darwin); every other host skips.
-case "$host_os" in
+case "${host_os}" in
   Linux*|Darwin*)
     ;;
   *)
@@ -252,7 +252,7 @@ machine=$(uname -m 2>/dev/null || echo unknown)
 # 32-bit arch with a named relocation runs the RELATIVE tests but skips
 # the phoff overflow test. check_test_skips.py fails if the two lists
 # drift apart.
-case "$machine" in
+case "${machine}" in
   x86_64|amd64|i386|i486|i586|i686|x86|aarch64|arm64|armv5*|armv6*|armv7*|armv8*|arm|armhf|armeb|thumb|thumbv7l|thumbeb|riscv64|riscv32|ppc64|powerpc64|ppc64le|powerpc64le|ppc|powerpc|loongarch64|sparc64|sparc)
     ;;
   *)
@@ -262,7 +262,7 @@ case "$machine" in
     ;;
 esac
 
-case "$machine" in
+case "${machine}" in
   x86_64|amd64|aarch64|arm64|riscv64|ppc64|powerpc64|ppc64le|powerpc64le|loongarch64|sparc64)
     # Known 64-bit CPU: phoff is 64 bits, the overflow test runs.
     ;;

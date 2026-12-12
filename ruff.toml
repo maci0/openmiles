@@ -204,7 +204,7 @@ max-complexity = 10
 "scripts/check_build_modes.py" = []
 "scripts/check_config_docs.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood", "too-many-locals"]
 "scripts/check_examples.py" = ["suspicious-subprocess-import"]
-"scripts/check_exports.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function"]
+"scripts/check_exports.py" = []
 "scripts/check_header.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood", "suspicious-subprocess-import"]
 "scripts/check_release_archive.py" = []
 "scripts/check_release_version.py" = ["suspicious-subprocess-import"]
@@ -216,7 +216,7 @@ max-complexity = 10
 "scripts/check_workflow_shell.py" = ["non-imperative-mood", "suspicious-subprocess-import"]
 "scripts/filter_roots.py" = ["non-imperative-mood"]
 "scripts/gate_common.py" = ["non-imperative-mood", "suspicious-subprocess-import"]
-"scripts/gen_sbom.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood"]
+"scripts/gen_sbom.py" = []
 
 [format]
 docstring-code-format = true

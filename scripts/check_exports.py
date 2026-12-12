@@ -70,7 +70,7 @@ def dep_problem() -> str | None:
     return None
 
 
-def exports(path):
+def exports(path: str) -> set[str]:
     """Export names of a PE image, or raise ValueError naming the bad input."""
     problem = dep_problem()
     if problem is not None:
@@ -100,12 +100,15 @@ def exports(path):
         pe.close()
 
 
-def norm(n):
+def norm(n: str) -> str:
     """Strip leading underscore and trailing @N, ignoring stdcall decoration."""
     return re.sub(r"@\d+$", "", n.lstrip("_"))
 
 
-def main(argv=None):  # ruff: ignore[complex-structure, too-many-branches]
+def main(  # ruff: ignore[complex-structure, too-many-branches]
+    argv: list[str] | None = None,
+) -> int:
+    """Diff two export tables, or report whether pefile is importable."""
     # Before argparse: the preflight passes no DLLs and only asks whether the
     # third-party import resolved.
     if argv is None:

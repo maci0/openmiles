@@ -83,19 +83,19 @@ jobs:
         run: |
           set -euo pipefail
           version=$(sed -n 's/^GH_VERSION := //p' Makefile)
-          [ -n "$version" ] || { echo "no GH_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${version}" ] || { echo "no GH_VERSION in the Makefile" >&2; exit 1; }
           sha256=$(sed -n 's/^GH_SHA256 := //p' Makefile)
-          [ -n "$sha256" ] || { echo "no GH_SHA256 in the Makefile" >&2; exit 1; }
-          mkdir -p "$RUNNER_TEMP/gh-bin" "$HOME/.local/bin"
+          [ -n "${sha256}" ] || { echo "no GH_SHA256 in the Makefile" >&2; exit 1; }
+          mkdir -p "${RUNNER_TEMP}/gh-bin" "${HOME}/.local/bin"
           url="https://github.com/cli/cli/releases/download/v${version}/gh_${version}_linux_amd64.tar.gz"
           curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
             --proto '=https' --proto-redir '=https' \
-            -o "$RUNNER_TEMP/gh.tar.gz" "$url"
-          printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/gh.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/gh.tar.gz" -C "$RUNNER_TEMP/gh-bin" --strip-components=2 \
+            -o "${RUNNER_TEMP}/gh.tar.gz" "${url}"
+          printf '%s  %s\n' "${sha256}" "${RUNNER_TEMP}/gh.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/gh.tar.gz" -C "${RUNNER_TEMP}/gh-bin" --strip-components=2 \
             "gh_${version}_linux_amd64/bin/gh"
-          install -m 0755 "$RUNNER_TEMP/gh-bin/gh" "$HOME/.local/bin/gh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          install -m 0755 "${RUNNER_TEMP}/gh-bin/gh" "${HOME}/.local/bin/gh"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
 
       # package_release.sh defaults to the same value; pinning it keeps both
       # packaging runs (and a local repackage of the tag) identical even if
@@ -104,7 +104,7 @@ jobs:
         run: |
           set -euo pipefail
           epoch=$(git log -1 --format=%ct)
-          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
+          echo "SOURCE_DATE_EPOCH=${epoch}" >> "${GITHUB_ENV}"
 
       # The tag must equal build.zig.zon's .version (the single source of
       # truth), and CHANGELOG.md must have its section.
@@ -113,10 +113,10 @@ jobs:
           set -euo pipefail
           declared=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
           tag="${TAG#v}"
-          if [ -z "$declared" ]; then
+          if [ -z "${declared}" ]; then
             echo "no .version found in build.zig.zon"; exit 1
           fi
-          if [ "$declared" != "$tag" ]; then
+          if [ "${declared}" != "${tag}" ]; then
             echo "tag ${TAG} does not match build.zig.zon version ${declared}"
             echo "set .version = \"${tag}\" in build.zig.zon and re-tag"
             exit 1
@@ -148,13 +148,13 @@ jobs:
           # enforces the read): the view/delete/edit verbs below run under
           # a write token, so an older gh refuses here, before any call.
           gh_min_version=$(sed -n 's/^GH_MIN_VERSION := //p' Makefile)
-          [ -n "$gh_min_version" ] || { echo "no GH_MIN_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${gh_min_version}" ] || { echo "no GH_MIN_VERSION in the Makefile" >&2; exit 1; }
           have=$(gh --version | sed -n 's/^gh version //p' | cut -d' ' -f1)
-          awk -v have="$have" -v want="$gh_min_version" \
+          awk -v have="${have}" -v want="${gh_min_version}" \
             'BEGIN{split(have,h,"."); split(want,w,"."); \
              for(i=1;i<=3;i++){hi=h[i]+0; wi=w[i]+0; \
              if(hi<wi) exit 1; if(hi>wi) exit 0} exit 0}' \
-            || { echo "gh $gh_min_version or newer required, found $have" >&2; exit 1; }
+            || { echo "gh ${gh_min_version} or newer required, found ${have}" >&2; exit 1; }
           # gh exits non-zero for "no such release" and for API, auth and
           # network failures alike; only the not-found wording means no
           # release exists, any other failure refuses the run.
@@ -164,8 +164,8 @@ jobs:
             # refuse on any unparseable answer (API change, truncated
             # reply): guessing "draft" would delete a published release.
             json=$(gh release view "${TAG}" --json isDraft)
-            is_draft=$(printf '%s' "$json" | sed -n 's/.*"isDraft":[[:space:]]*\(true\|false\).*/\1/p')
-            if [ "$is_draft" != "true" ]; then
+            is_draft=$(printf '%s' "${json}" | sed -n 's/.*"isDraft":[[:space:]]*\(true\|false\).*/\1/p')
+            if [ "${is_draft}" != "true" ]; then
               echo "release ${TAG} already exists and is published" \
                 "(isDraft=${is_draft:-unreadable}); a published version is not republished"
               echo "bump .version in build.zig.zon and tag the new version"
@@ -187,8 +187,8 @@ jobs:
         run: |
           set -euo pipefail
           v=$(sed -n 's/^[[:space:]]*\.minimum_zig_version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
-          [ -n "$v" ] || { echo "no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
-          echo "version=$v" >> "$GITHUB_OUTPUT"
+          [ -n "${v}" ] || { echo "no .minimum_zig_version in build.zig.zon" >&2; exit 1; }
+          echo "version=${v}" >> "${GITHUB_OUTPUT}"
 
       # Hash-verified download, not a resolver action: the compiler is
       # checked (sha256sum -c) against the Makefile's ZIG_LINUX_SHA256
@@ -201,20 +201,20 @@ jobs:
           ZIG_VERSION: ${{ steps.zig.outputs.version }}
         run: |
           set -euo pipefail
-          version="$ZIG_VERSION"
-          [ -n "$version" ] || { echo "no Zig version from build.zig.zon" >&2; exit 1; }
+          version="${ZIG_VERSION}"
+          [ -n "${version}" ] || { echo "no Zig version from build.zig.zon" >&2; exit 1; }
           sha256=$(sed -n 's/^ZIG_LINUX_SHA256 := //p' Makefile)
-          [ -n "$sha256" ] || { echo "no ZIG_LINUX_SHA256 in the Makefile" >&2; exit 1; }
+          [ -n "${sha256}" ] || { echo "no ZIG_LINUX_SHA256 in the Makefile" >&2; exit 1; }
           url="https://ziglang.org/download/${version}/zig-x86_64-linux-${version}.tar.xz"
           curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
             --proto '=https' --proto-redir '=https' \
-            -o "$RUNNER_TEMP/zig.tar.xz" "$url"
-          printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
-          rm -rf "$RUNNER_TEMP/zig-dist"
-          mkdir -p "$RUNNER_TEMP/zig-dist"
-          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig-dist" \
+            -o "${RUNNER_TEMP}/zig.tar.xz" "${url}"
+          printf '%s  %s\n' "${sha256}" "${RUNNER_TEMP}/zig.tar.xz" | sha256sum -c -
+          rm -rf "${RUNNER_TEMP}/zig-dist"
+          mkdir -p "${RUNNER_TEMP}/zig-dist"
+          tar -xJf "${RUNNER_TEMP}/zig.tar.xz" -C "${RUNNER_TEMP}/zig-dist" \
             --strip-components=1 --no-same-owner --no-same-permissions
-          echo "$RUNNER_TEMP/zig-dist" >> "$GITHUB_PATH"
+          echo "${RUNNER_TEMP}/zig-dist" >> "${GITHUB_PATH}"
 
       - name: Cache Zig global cache
         id: cache-zig
@@ -258,12 +258,12 @@ jobs:
           UV_WHEEL_CACHE_HIT: ${{ steps.cache-uv.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          if [ "$ZIG_CACHE_HIT" = "true" ]; then
+          if [ "${ZIG_CACHE_HIT}" = "true" ]; then
             echo "cache reuse: Zig global cache exact-key hit"
           else
             echo "cache reuse: Zig global cache miss (exact key); no restore-keys prefix configured, nothing restored"
           fi
-          if [ "$UV_WHEEL_CACHE_HIT" = "true" ]; then
+          if [ "${UV_WHEEL_CACHE_HIT}" = "true" ]; then
             echo "cache reuse: uv wheel cache exact-key hit"
           else
             echo "cache reuse: uv wheel cache miss (exact key); no restore-keys prefix configured, nothing restored"
@@ -283,19 +283,19 @@ jobs:
           # Empty-check as in ci.yml: a sed that matched nothing would yield
           # a download URL error naming neither the Makefile nor the field.
           version=$(sed -n 's/^UV_VERSION := //p' Makefile)
-          [ -n "$version" ] || { echo "no UV_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${version}" ] || { echo "no UV_VERSION in the Makefile" >&2; exit 1; }
           sha256=$(sed -n 's/^UV_SHA256 := //p' Makefile)
-          [ -n "$sha256" ] || { echo "no UV_SHA256 in the Makefile" >&2; exit 1; }
-          mkdir -p "$RUNNER_TEMP/uv-bin" "$HOME/.local/bin"
+          [ -n "${sha256}" ] || { echo "no UV_SHA256 in the Makefile" >&2; exit 1; }
+          mkdir -p "${RUNNER_TEMP}/uv-bin" "${HOME}/.local/bin"
           url="https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
           curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
             --proto '=https' --proto-redir '=https' \
-            -o "$RUNNER_TEMP/uv.tar.gz" "$url"
-          printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/uv.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/uv.tar.gz" -C "$RUNNER_TEMP/uv-bin" \
+            -o "${RUNNER_TEMP}/uv.tar.gz" "${url}"
+          printf '%s  %s\n' "${sha256}" "${RUNNER_TEMP}/uv.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/uv.tar.gz" -C "${RUNNER_TEMP}/uv-bin" \
             --strip-components=1 --no-same-owner --no-same-permissions
-          install -m 0755 "$RUNNER_TEMP/uv-bin/uv" "$HOME/.local/bin/uv"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          install -m 0755 "${RUNNER_TEMP}/uv-bin/uv" "${HOME}/.local/bin/uv"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
 
       - name: Install the pinned linters
         run: |
@@ -305,40 +305,40 @@ jobs:
           # (uv's too) come from the Makefile, never typed per workflow.
           ruff_version=$(sed -n 's/^RUFF_VERSION := //p' Makefile)
           yamllint_version=$(sed -n 's/^YAMLLINT_VERSION := //p' Makefile)
-          [ -n "$ruff_version" ] || { echo "no RUFF_VERSION in the Makefile" >&2; exit 1; }
-          [ -n "$yamllint_version" ] || { echo "no YAMLLINT_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${ruff_version}" ] || { echo "no RUFF_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${yamllint_version}" ] || { echo "no YAMLLINT_VERSION in the Makefile" >&2; exit 1; }
           grep -q "^ruff==${ruff_version} " scripts/requirements-tools.txt \
-            || { echo "requirements-tools.txt does not pin ruff $ruff_version" >&2; exit 1; }
+            || { echo "requirements-tools.txt does not pin ruff ${ruff_version}" >&2; exit 1; }
           grep -q "^yamllint==${yamllint_version} " scripts/requirements-tools.txt \
-            || { echo "requirements-tools.txt does not pin yamllint $yamllint_version" >&2; exit 1; }
+            || { echo "requirements-tools.txt does not pin yamllint ${yamllint_version}" >&2; exit 1; }
           tools_sha256=$(sed -n 's/^TOOLS_REQUIREMENTS_SHA256 := //p' Makefile)
-          [ -n "$tools_sha256" ] || { echo "no TOOLS_REQUIREMENTS_SHA256 in the Makefile" >&2; exit 1; }
-          printf '%s  %s\n' "$tools_sha256" scripts/requirements-tools.txt | sha256sum -c -
+          [ -n "${tools_sha256}" ] || { echo "no TOOLS_REQUIREMENTS_SHA256 in the Makefile" >&2; exit 1; }
+          printf '%s  %s\n' "${tools_sha256}" scripts/requirements-tools.txt | sha256sum -c -
           # No shellcheck-py: that PyPI wrapper ships a stale 2023 binary,
           # and the next step installs the hash-verified upstream binary.
           # A venv plus `uv pip --require-hashes`, not `uv tool install`,
           # which verifies no hashes in a --with-requirements file; uv pip
           # refuses a mismatch.
           python_version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
-          [ -n "$python_version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${python_version}" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
           # Wheel cache under RUNNER_TEMP, restored by the Cache uv step.
           # Only UV_CACHE_DIR is exported: an exported VIRTUAL_ENV would
           # leak into later steps' python3 choice. The UV_INDEX* clears do
           # the same here as `make setup-tools`: `--default-index` alone does
           # not close an ambient extra index, so resolution stays on PyPI.
-          export UV_CACHE_DIR="$RUNNER_TEMP/uv-cache"
+          export UV_CACHE_DIR="${RUNNER_TEMP}/uv-cache"
           export UV_INDEX=
           export UV_INDEX_URL=
           export UV_EXTRA_INDEX_URL=
           export UV_FIND_LINKS=
-          env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS uv venv --python "$python_version" \
-            --no-config "$RUNNER_TEMP/tools-venv" --no-python-downloads
+          env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS uv venv --python "${python_version}" \
+            --no-config "${RUNNER_TEMP}/tools-venv" --no-python-downloads
           env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS uv pip install \
-            --no-config --require-hashes --python "$RUNNER_TEMP/tools-venv/bin/python" \
+            --no-config --require-hashes --python "${RUNNER_TEMP}/tools-venv/bin/python" \
             --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
-          mkdir -p "$HOME/.local/bin"
-          ln -sf "$RUNNER_TEMP/tools-venv/bin/ruff" "$HOME/.local/bin/ruff"
-          ln -sf "$RUNNER_TEMP/tools-venv/bin/yamllint" "$HOME/.local/bin/yamllint"
+          mkdir -p "${HOME}/.local/bin"
+          ln -sf "${RUNNER_TEMP}/tools-venv/bin/ruff" "${HOME}/.local/bin/ruff"
+          ln -sf "${RUNNER_TEMP}/tools-venv/bin/yamllint" "${HOME}/.local/bin/yamllint"
 
       - name: Install shellcheck
         # The Makefile pin, not the image's floating binary: check-host-tools
@@ -346,20 +346,20 @@ jobs:
         run: |
           set -euo pipefail
           version=$(sed -n 's/^SHELLCHECK_VERSION := //p' Makefile)
-          [ -n "$version" ] || { echo "no SHELLCHECK_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${version}" ] || { echo "no SHELLCHECK_VERSION in the Makefile" >&2; exit 1; }
           sha256=$(sed -n 's/^SHELLCHECK_SHA256 := //p' Makefile)
-          [ -n "$sha256" ] || { echo "no SHELLCHECK_SHA256 in the Makefile" >&2; exit 1; }
-          mkdir -p "$RUNNER_TEMP/shellcheck"
+          [ -n "${sha256}" ] || { echo "no SHELLCHECK_SHA256 in the Makefile" >&2; exit 1; }
+          mkdir -p "${RUNNER_TEMP}/shellcheck"
           base=https://github.com/koalaman/shellcheck/releases/download
-          url="$base/v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
+          url="${base}/v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
           curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
             --proto '=https' --proto-redir '=https' \
-            -o "$RUNNER_TEMP/shellcheck.tar.xz" "$url"
-          printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c -
-          tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP/shellcheck" \
+            -o "${RUNNER_TEMP}/shellcheck.tar.xz" "${url}"
+          printf '%s  %s\n' "${sha256}" "${RUNNER_TEMP}/shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf "${RUNNER_TEMP}/shellcheck.tar.xz" -C "${RUNNER_TEMP}/shellcheck" \
             --strip-components=1 --no-same-owner --no-same-permissions
-          install -m 0755 "$RUNNER_TEMP/shellcheck/shellcheck" "$HOME/.local/bin/shellcheck"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          install -m 0755 "${RUNNER_TEMP}/shellcheck/shellcheck" "${HOME}/.local/bin/shellcheck"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
 
       - name: Verify pinned Python
         # `make lint` refuses any Python minor but the Makefile's
@@ -367,13 +367,13 @@ jobs:
         run: |
           set -euo pipefail
           version=$(sed -n 's/^PYTHON_VERSION := //p' Makefile)
-          [ -n "$version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${version}" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
           have=$(python3 --version 2>&1 | sed 's/^Python //' | cut -d. -f1-2)
-          [ "$have" = "$version" ] || { echo "python $version required, found $have" >&2; exit 1; }
+          [ "${have}" = "${version}" ] || { echo "python ${version} required, found ${have}" >&2; exit 1; }
 
       - name: Lint (zig fmt, ruff, shellcheck, yamllint, gate parity, pins)
         run: |
-          _t0=$SECONDS
+          _t0=${SECONDS}
           trap 'echo "timing: lint $((SECONDS - _t0))s"' EXIT
           make lint
 
@@ -385,7 +385,7 @@ jobs:
         # soundfont fixture, the Miles 6.0/6.1 measurements the default
         # build skips, the Windows-only stream test), not just a count.
         run: |
-          _t0=$SECONDS
+          _t0=${SECONDS}
           trap 'echo "timing: test $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           sh scripts/print_test_skips.sh
@@ -410,18 +410,18 @@ jobs:
         # No merge gate before publish, so the suite runs in the shipped
         # mode too: Debug keeps safety checks the shipped DLL lacks.
         run: |
-          _t0=$SECONDS
+          _t0=${SECONDS}
           trap 'echo "timing: test-shipped $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           # Capture first: `|| true` on a bare pipeline would mask a failing
           # probe.
           notes=$(sh scripts/print_test_skips.sh)
-          printf '%s\n' "$notes"
+          printf '%s\n' "${notes}"
           zig build test -Doptimize=ReleaseFast --summary all
 
       - name: Cross-compile Windows DLL
         run: |
-          _t0=$SECONDS
+          _t0=${SECONDS}
           trap 'echo "timing: cross $((SECONDS - _t0))s"' EXIT
           zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
 
@@ -433,41 +433,41 @@ jobs:
         run: |
           set -euo pipefail
           dll=zig-out/bin/mss32.dll
-          test -s "$dll" || { echo "missing or empty $dll"; exit 1; }
+          test -s "${dll}" || { echo "missing or empty ${dll}"; exit 1; }
           # objdump's version is part of the verification: another binutils
           # could read the header differently. Pinned to the image's current
           # build via the Makefile's OBJDUMP_VERSION (check-pins enforces).
           objdump_version=$(sed -n 's/^OBJDUMP_VERSION := //p' Makefile)
-          [ -n "$objdump_version" ] || { echo "no OBJDUMP_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${objdump_version}" ] || { echo "no OBJDUMP_VERSION in the Makefile" >&2; exit 1; }
           objdump_version_line=$(objdump --version | head -1)
-          have=$(printf '%s\n' "$objdump_version_line" | grep -oE '[0-9]+\.[0-9]+' | head -1)
-          [ "$have" = "$objdump_version" ] || { echo "objdump $objdump_version required, found $have" >&2; exit 1; }
-          hdr=$(objdump -f "$dll")
-          grep -q 'pei-i386' <<<"$hdr" || { echo "not a 32-bit PE:"; echo "$hdr"; exit 1; }
-          exports=$(objdump -p "$dll")
+          have=$(printf '%s\n' "${objdump_version_line}" | grep -oE '[0-9]+\.[0-9]+' | head -1)
+          [ "${have}" = "${objdump_version}" ] || { echo "objdump ${objdump_version} required, found ${have}" >&2; exit 1; }
+          hdr=$(objdump -f "${dll}")
+          grep -q 'pei-i386' <<<"${hdr}" || { echo "not a 32-bit PE:"; echo "${hdr}"; exit 1; }
+          exports=$(objdump -p "${dll}")
           for sym in AIL_startup AIL_shutdown AIL_open_stream AIL_set_sample_position AIL_start_sample; do
-            if ! grep -Eq "(^|[[:space:]_])${sym}@" <<<"$exports"; then
-              echo "missing required export: $sym"; exit 1
+            if ! grep -Eq "(^|[[:space:]_])${sym}@" <<<"${exports}"; then
+              echo "missing required export: ${sym}"; exit 1
             fi
           done
           # ASLR and DEP live in DllCharacteristics; LLD sets both unasked, so
           # a Zig or LLD bump that stopped would ship silently. Parse the
           # field, not the whole dump (SizeOfStackReserve shares its line).
-          chars=$(objdump -p "$dll" | sed -n 's/^[[:space:]]*DllCharacteristics[[:space:]]*\([0-9a-fA-F]*\).*/\1/p')
-          [ -n "$chars" ] || { echo "no DllCharacteristics in $dll"; exit 1; }
-          flags=$((16#$chars))
+          chars=$(objdump -p "${dll}" | sed -n 's/^[[:space:]]*DllCharacteristics[[:space:]]*\([0-9a-fA-F]*\).*/\1/p')
+          [ -n "${chars}" ] || { echo "no DllCharacteristics in ${dll}"; exit 1; }
+          flags=$((16#${chars}))
           for bit in 0x40 0x100; do   # DYNAMIC_BASE, NX_COMPAT
             if [ $((flags & bit)) -eq 0 ]; then
-              printf 'DllCharacteristics %s is missing bit %#x\n' "$chars" "$bit" >&2
+              printf 'DllCharacteristics %s is missing bit %#x\n' "${chars}" "${bit}" >&2
               exit 1
             fi
           done
-          echo "DllCharacteristics $chars: DYNAMIC_BASE, NX_COMPAT"
+          echo "DllCharacteristics ${chars}: DYNAMIC_BASE, NX_COMPAT"
           # Zig 0.17.1 has no option for Control Flow Guard (GUARD_CF,
           # 0x4000), so assert its absence: a toolchain bump that starts
           # setting it fails here for review. See build.zig.
           if [ $((flags & 0x4000)) -ne 0 ]; then
-            printf 'DllCharacteristics %s has GUARD_CF set (unexpected: no build option)\n' "$chars" >&2
+            printf 'DllCharacteristics %s has GUARD_CF set (unexpected: no build option)\n' "${chars}" >&2
             exit 1
           fi
           echo "no GUARD_CF (Zig 0.17.1 has no build option for it)"
@@ -477,20 +477,20 @@ jobs:
           # the content-hash timestamp). Require no CodeView (type 2) record:
           # refuse a debug section or a missing .buildid (objdump -h).
           # package_release.sh asserts the same from the bytes.
-          dbg=$(printf '%s\n' "$exports" | grep -E '^Entry 6 ' || true)
-          [ -n "$dbg" ] || { echo "no Debug Directory entry in $dll"; exit 1; }
-          dbg_rva=$(printf '%s\n' "$dbg" | awk '{print $2}')
-          dbg_sz=$(printf '%s\n' "$dbg" | awk '{print $3}')
-          if [ "$dbg_rva" != "00000000" ] && [ "$dbg_sz" != "00000000" ]; then
+          dbg=$(printf '%s\n' "${exports}" | grep -E '^Entry 6 ' || true)
+          [ -n "${dbg}" ] || { echo "no Debug Directory entry in ${dll}"; exit 1; }
+          dbg_rva=$(printf '%s\n' "${dbg}" | awk '{print $2}')
+          dbg_sz=$(printf '%s\n' "${dbg}" | awk '{print $3}')
+          if [ "${dbg_rva}" != "00000000" ] && [ "${dbg_sz}" != "00000000" ]; then
             # A CodeView record would add a .debug section; section names
             # print the same across binutils. Here-strings, not pipes: grep
             # -q exits early, and under pipefail SIGPIPE inverts the test.
-            sections=$(objdump -h "$dll")
-            if grep -qE 'debug' <<<"$sections"; then
+            sections=$(objdump -h "${dll}")
+            if grep -qE 'debug' <<<"${sections}"; then
               echo "DLL carries a debug section; not stripped"
               exit 1
             fi
-            if ! grep -q '\.buildid' <<<"$sections"; then
+            if ! grep -q '\.buildid' <<<"${sections}"; then
               echo "no .buildid section; Debug Directory does not match the stripped layout"
               exit 1
             fi
@@ -503,19 +503,19 @@ jobs:
       - name: Verify the DLL rebuilds identically
         run: |
           set -euo pipefail
-          mirror="$RUNNER_TEMP/rebuild"
-          rm -rf "$mirror"; mkdir -p "$mirror"
+          mirror="${RUNNER_TEMP}/rebuild"
+          rm -rf "${mirror}"; mkdir -p "${mirror}"
           # git archive, not cp: keeps zig-out/ and .zig-cache/ out, and
           # avoids GNU tar --null which BSD tar rejects.
-          git archive HEAD | tar -xf - -C "$mirror" --no-same-owner --no-same-permissions
+          git archive HEAD | tar -xf - -C "${mirror}" --no-same-owner --no-same-permissions
           # The global cache stays warm: it is content addressed, and a cold
           # one would spend the job's timeout rebuilding libc. The mirror has
           # no local cache.
-          cd "$mirror"
+          cd "${mirror}"
           TZ=Asia/Tokyo LC_ALL=C.UTF-8 zig build \
             -Dtarget=x86-windows -Doptimize=ReleaseFast
-          cmp "$mirror/zig-out/bin/mss32.dll" "$GITHUB_WORKSPACE/zig-out/bin/mss32.dll"
-          cmp "$mirror/zig-out/lib/mss32.lib" "$GITHUB_WORKSPACE/zig-out/lib/mss32.lib"
+          cmp "${mirror}/zig-out/bin/mss32.dll" "${GITHUB_WORKSPACE}/zig-out/bin/mss32.dll"
+          cmp "${mirror}/zig-out/lib/mss32.lib" "${GITHUB_WORKSPACE}/zig-out/lib/mss32.lib"
           echo "mss32.dll and mss32.lib are byte-identical from a second path, timezone and locale"
 
       # deps/README.md, deps/SHA256SUMS and SBOM.cdx.json ship with the DLL so
@@ -531,10 +531,10 @@ jobs:
         run: |
           set -euo pipefail
           version=$(sed -n 's/^ZIP_VERSION := //p' Makefile)
-          [ -n "$version" ] || { echo "no ZIP_VERSION in the Makefile" >&2; exit 1; }
+          [ -n "${version}" ] || { echo "no ZIP_VERSION in the Makefile" >&2; exit 1; }
           have=$(zip -v 2>/dev/null | sed -n 's/^This is Zip \([^ ]*\).*/\1/p' | head -1)
-          [ -n "$have" ] || { echo "could not read zip version from 'zip -v'" >&2; exit 1; }
-          [ "$have" = "$version" ] || { echo "zip $version required, found $have" >&2; exit 1; }
+          [ -n "${have}" ] || { echo "could not read zip version from 'zip -v'" >&2; exit 1; }
+          [ "${have}" = "${version}" ] || { echo "zip ${version} required, found ${have}" >&2; exit 1; }
 
       - name: Package release
         run: ./scripts/package_release.sh "openmiles-${TAG}-win32.zip" release/SHA256SUMS
@@ -550,14 +550,14 @@ jobs:
           # callers cannot override them; the rebuild above varies TZ and
           # locale for zig build. The script cd's to the repository root, so
           # the output path must be absolute to land outside the tree.
-          ./scripts/package_release.sh "$RUNNER_TEMP/repeat.zip"
-          cmp "openmiles-${TAG}-win32.zip" "$RUNNER_TEMP/repeat.zip"
+          ./scripts/package_release.sh "${RUNNER_TEMP}/repeat.zip"
+          cmp "openmiles-${TAG}-win32.zip" "${RUNNER_TEMP}/repeat.zip"
           # Same digest proves the packaged .sha256 describes the archive.
           # Only the digest field is compared; the file names differ.
           digest1=$(cut -d' ' -f1 "openmiles-${TAG}-win32.zip.sha256")
-          digest2=$(cut -d' ' -f1 "$RUNNER_TEMP/repeat.zip.sha256")
-          test "$digest1" = "$digest2"
-          rm "$RUNNER_TEMP/repeat.zip" "$RUNNER_TEMP/repeat.zip.sha256"
+          digest2=$(cut -d' ' -f1 "${RUNNER_TEMP}/repeat.zip.sha256")
+          test "${digest1}" = "${digest2}"
+          rm "${RUNNER_TEMP}/repeat.zip" "${RUNNER_TEMP}/repeat.zip.sha256"
 
       # The release body is the curated `## [<version>]` section the tag
       # check required, not GitHub's generated commit list, which never says
@@ -633,8 +633,8 @@ jobs:
         run: |
           set -euo pipefail
           json=$(gh release view "${TAG}" --json isDraft 2>/dev/null || true)
-          is_draft=$(printf '%s' "$json" | sed -n 's/.*"isDraft":[[:space:]]*\(true\|false\).*/\1/p')
-          if [ "$is_draft" = "true" ]; then
+          is_draft=$(printf '%s' "${json}" | sed -n 's/.*"isDraft":[[:space:]]*\(true\|false\).*/\1/p')
+          if [ "${is_draft}" = "true" ]; then
             echo "removing unpublished draft release ${TAG} left by this failed run"
             gh release delete "${TAG}" --yes || \
               echo "warning: could not delete draft release ${TAG}; a re-run will retire it" >&2

@@ -614,7 +614,12 @@ SHELLCHECK_VERSION := 0.9.0
 # The optional shellcheck checks `make lint` enables, declared once: the lint
 # recipe and scripts/check_workflow_shell.py (which reads this line) must hold
 # scripts/*.sh and the workflow run blocks to the same set.
-SHELLCHECK_ENABLE := avoid-nullary-conditions,check-unassigned-uppercase,deprecate-which,quote-safe-variables,add-default-case,check-set-e-suppressed,check-extra-masked-returns
+# require-variable-braces is the last style check off `shellcheck --enable=all`
+# that the tree can pass; require-double-brackets stays off because the bash
+# scripts' pre-guard sections must parse under POSIX sh (`sh script --help`
+# answers before bash is required), where `[[ ]]` is a syntax error. Braces
+# are POSIX, so that guard keeps working with the braces on.
+SHELLCHECK_ENABLE := avoid-nullary-conditions,check-unassigned-uppercase,deprecate-which,quote-safe-variables,add-default-case,check-set-e-suppressed,check-extra-masked-returns,require-variable-braces
 
 # The gate interpreter's minor version: a host resolving a different minor
 # runs a gate nobody else ran. Minor, not patch: a patch bump does not change
