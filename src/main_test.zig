@@ -9035,6 +9035,15 @@ test "AIL_ftoa never emits non-finite text" {
     // Finite values are untouched.
     const fin_p = api_v8.AIL_ftoa(1.5, &buf) orelse return error.TestUnexpectedResult;
     try testing.expectEqualStrings("1.5", std.mem.span(@as([*:0]u8, @ptrCast(fin_p))));
+    // "{d}" needs 39 chars for floatMax(f32) (47 for the smallest
+    // subnormal), past this 32-byte buffer: the scientific retry must
+    // still produce the value's text, not "".
+    const max_p = api_v8.AIL_ftoa(std.math.floatMax(f32), &buf) orelse return error.TestUnexpectedResult;
+    const max_s = std.mem.span(@as([*:0]u8, @ptrCast(max_p)));
+    try testing.expect(max_s.len > 0);
+    try testing.expectApproxEqAbs(@as(f32, std.math.floatMax(f32)), std.fmt.parseFloat(f32, max_s) catch return error.TestUnexpectedResult, 1e30);
+    const tiny_p = api_v8.AIL_ftoa(std.math.floatTrueMin(f32), &buf) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(@as(f32, std.math.floatTrueMin(f32)), std.fmt.parseFloat(f32, std.mem.span(@as([*:0]u8, @ptrCast(tiny_p)))) catch return error.TestUnexpectedResult);
 }
 
 test "AIL_3D_sample_distances round-trips max/min in header param order" {

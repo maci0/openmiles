@@ -41,6 +41,8 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.16] - 2026-12-12
+
 ### Fixed
 
 - Ambient tar steering (`TAR_OPTIONS`, `GZIP`, `XZ_DEFAULTS`, `XZ_OPT`)
@@ -52,6 +54,10 @@ OpenMiles records notable changes using
   did; `check_all_versions.sh` now does on a direct run, not only under
   `make`). A tar variable added to one copy only fails `make check-pins`
   instead of silently steering one path's extraction.
+- `AIL_ftoa` returned an empty string for finite values whose decimal
+  expansion exceeds 32 bytes (`floatMax(f32)` needs 39, the smallest
+  subnormal 47): it now retries in scientific form, as the SDK's `%g`
+  emits for such magnitudes, before reporting the buffer too small.
 
 ## [0.14.15] - 2026-12-12
 
@@ -4338,7 +4344,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.15...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.16...HEAD
+[0.14.16]: https://github.com/maci0/openmiles/compare/v0.14.15...v0.14.16
 [0.14.15]: https://github.com/maci0/openmiles/compare/v0.14.14...v0.14.15
 [0.14.14]: https://github.com/maci0/openmiles/compare/v0.14.13...v0.14.14
 [0.14.13]: https://github.com/maci0/openmiles/compare/v0.14.12...v0.14.13

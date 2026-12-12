@@ -480,7 +480,11 @@ pub fn AIL_ftoa(v: f32, buf: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     // formatting of a float from finite engine state; Inf/NaN input gets the
     // parseable "0".
     const fv: f32 = if (std.math.isFinite(v)) v else 0.0;
-    _ = std.fmt.bufPrint(out[0..32], "{d}\x00", .{fv}) catch |err| {
+    // "{d}" expands floatMax(f32) to 39 digits (and the smallest subnormal
+    // to 47), past a 32-byte caller buffer: retry in scientific form, which
+    // the SDK's %g also emits for such magnitudes, instead of returning "".
+    _ = std.fmt.bufPrint(out[0..32], "{d}\x00", .{fv}) catch
+        std.fmt.bufPrint(out[0..32], "{e}\x00", .{fv}) catch |err| {
         // A silent empty buffer reads as 0 with no reason anywhere: name the
         // value that did not fit and set the API's last error.
         log("AIL_ftoa: cannot format {d} ({any}); output buffer is too small\n", .{ v, err });
