@@ -465,7 +465,9 @@ pub fn AIL_register_ICA_array(seq_opt: ?*Sequence, arr: *anyopaque) callconv(.wi
         while (cc < 128) : (cc += 1) {
             const val = data[@intCast(ch * 128 + cc)];
             if (val != 0) {
-                _ = openmiles.tsf.tsf_channel_midi_control(sf, seq.getPhysicalChannel(ch), cc, val);
+                const phys = seq.getPhysicalChannel(ch);
+                seq.recordController(phys, @intCast(cc), val);
+                _ = openmiles.tsf.tsf_channel_midi_control(sf, phys, cc, val);
             }
         }
     }

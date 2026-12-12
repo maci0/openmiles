@@ -123,6 +123,12 @@ OpenMiles records notable changes using
 - `AIL_file_size` refuses a directory: it answered with the directory's own
   stat length instead of 0 with a file error, so a caller sizing a read
   buffer from it read a buffer the read then failed on.
+- A reused sequence handle no longer reports the predecessor file's
+  controller state: `AIL_load_sequence`-family loads clear the bank select
+  and controller shadow `AIL_controller_value` and the timbre callback
+  read, `AIL_register_ICA_array` records its controllers like every other
+  CC entry point, and a seek past a bank select updates the reported bank
+  (`src/engine/midi.zig`, `src/api/midi.zig`).
 - Caller allocations are now bounded and the error string is read safely:
   `AIL_mem_alloc_lock`, `AIL_mem_alloc_lock_info` and `MSS_alloc_info` refuse
   a size past the file-load ceiling instead of asking `malloc` for GiBs on

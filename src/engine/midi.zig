@@ -1687,6 +1687,16 @@ pub const Sequence = struct {
         self.tempo_fade_elapsed_ms = 0;
         self.tempo_fade_duration_ms = 0;
         self.xmidi_loop_depth = 0;
+        // File state from the predecessor, like the tempo above: the bank
+        // select the timbre callback reports and the controller shadow
+        // AIL_controller_value reads are what the old file's events set, so
+        // a reused handle must not report them for the new file. Channel
+        // mapping is kept: it is the caller's routing preference (set via
+        // AIL_map_sequence_channel), not file content.
+        self.channel_bank = @splat(0);
+        for (&self.controller_values) |*chan| {
+            for (chan) |*slot| slot.store(0, .release);
+        }
         self.resyncBeatClockAt(0);
     }
 
@@ -1899,6 +1909,10 @@ pub const Sequence = struct {
                         const val = tmlSecondByte(msg);
                         // Skip XMIDI reserved controls (112=prefix, 116=FOR, 117=NEXT, 119=trigger)
                         if (ctrl != 112 and ctrl != 116 and ctrl != 117 and ctrl != 119) {
+                            // CC0 also feeds channel_bank for the timbre
+                            // callback, as the live arm does; a seek past a
+                            // bank select must not leave the old bank reported.
+                            if (ctrl == 0) self.channel_bank[@intCast(phys_ch)] = @intCast(val);
                             self.recordController(phys_ch, ctrl, val);
                             if (tsf.tsf_channel_midi_control(sf, phys_ch, ctrl, val) == 0) {
                                 log("Sequence.setMsPosition: control {d}={d} on channel {d} was rejected during seek to {d} ms\n", .{ ctrl, val, phys_ch, ms });
