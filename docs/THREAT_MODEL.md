@@ -673,12 +673,12 @@ Gaps:
   redist search at, executes with game privileges.
 - `Provider.load` refuses any non-regular final component (symlink, FIFO,
   device, directory) by no-follow stat before the loader sees the path
-  (`src/rib/provider.zig:189 statFile`), so a link in a scanned directory
+  (`src/rib/provider.zig:206 statFile`), so a link in a scanned directory
   cannot redirect execution outside it; a missing file falls through to the
   loader's named error, and a stat failure other than not-found refuses
   the load.
 - `Provider.load` resolves the path case-insensitively before loading
-  (`src/rib/provider.zig:182 maybeResolveCaseInsensitivePath`), so an
+  (`src/rib/provider.zig:199 maybeResolveCaseInsensitivePath`), so an
   alternate-case name reaches whatever the resolver finds.
 - Residual search-order surface: the restricted flags still search system32,
   the application directory, and the plugin's own directory (added per load),
@@ -784,8 +784,8 @@ game-supplied path:
 `Provider.load` itself validates no path components. It takes the basename
 as the display name, resolves the path case-insensitively, refuses a
 non-regular final component by no-follow stat
-(`src/rib/provider.zig:189 statFile`), and opens it
-(`src/rib/provider.zig:168 load`). That file-kind refusal is its only
+(`src/rib/provider.zig:206 statFile`), and opens it
+(`src/rib/provider.zig:185 load`). That file-kind refusal is its only
 validation: extension, traversal, stream, and device checks live at the two
 scans and this gate, not in the shared choke point, so a future caller of
 `Provider.load` inherits none of them.
@@ -828,7 +828,7 @@ Controls present:
 - The file is created with `.exclusive = true` (`src/api/rib.zig:462 exclusive`),
   so a planted name cannot be opened for overwrite and a racing replacement
   loses.
-- The file is deleted after the module unloads (`src/rib/provider.zig:260 deinit`).
+- The file is deleted after the module unloads (`src/rib/provider.zig:277 deinit`).
   Removal goes through the file I/O fault seam
   (`src/utils/fs_compat.zig:431 deleteFile`), so the locked-image case, where
   the file stays on disk for the life of the process, is reproducible by replay
@@ -855,7 +855,7 @@ Gaps:
   loaded (`src/api/rib.zig:408 raw`); no further validation is possible, since
   the caller wants arbitrary code to run.
 - A repeated open of the same image is answered from the open-image registry
-  (`src/rib/provider.zig:454 publishImage`) with the already-loaded module, and
+  (`src/rib/provider.zig:472 publishImage`) with the already-loaded module, and
   the copy built for the repeat is unloaded before the open returns, so a retry
   leaves one module and one temp image, not one per attempt. The key is the
   image content, so it holds whatever the caller supplies; the registry is
@@ -902,7 +902,7 @@ Gaps:
 | Plugin scan name ceiling, 256 retained names | `src/root.zig:814 max_scanned_plugin_names`, `src/root.zig:841 max_scanned_plugin_names` | A plugin directory with millions of plugin-named files allocating without bound in `sortedPluginNames` before the adoption cap is ever consulted; scan stops logged at the ceiling, plugins past it not loaded |
 | Mixer callback block count saturated; zero-rate seek refused | `src/engine/digital.zig:1029 total`, `src/engine/digital.zig:318 effective` | An unchecked frame_count-times-channels multiply panicking (safe builds) or wrapping (ReleaseFast) before the narrowing cast on the audio thread; a decoder reporting rate 0 with no target rate rewinding to frame 0 on seek as if the caller asked for 0 ms |
 | Console log sink gated when logging off | `src/utils/logger.zig:999 debug_enabled` | A staged record reaching stderr with logging off, flooding the console and adding a spurious failure line; gated on debug_enabled, except the no-file-sink pre-init case where the record has nowhere else to go; the Windows debug-stream sink stays ungated |
-| RIB registration failure sets `AIL_last_error` | `src/api/rib.zig:39 setLastErrorFmt` | A plugin `RIB_Main` reporting success after `registerInterface` refused (`src/rib/provider.zig:340 registerInterface`), so the game trusts an interface that was never registered; the wrapper keeps logging and now records the failure in the last-error string a caller can read |
+| RIB registration failure sets `AIL_last_error` | `src/api/rib.zig:39 setLastErrorFmt` | A plugin `RIB_Main` reporting success after `registerInterface` refused (`src/rib/provider.zig:358 registerInterface`), so the game trusts an interface that was never registered; the wrapper keeps logging and now records the failure in the last-error string a caller can read |
 | Windows logger init failures report on stderr, defaults kept | `src/utils/logger.zig:367 reportDebugIgnored`, `src/utils/logger.zig:322 stat` | An unconvertible `OPENMILES_LOG_PATH` name or an un-stattable opened log reading as unset or silently dropping records; the failure is named on stderr, the build default still decides, and a failed opened-log stat closes the file and logs console-only |
 | Pre-v7 `HMSSENUM` walks start at first entry for `MSS_FIRST` | `src/root.zig:431 enumCursorIndex`, `src/root.zig:429 mss_first` | A pre-v7 caller seeding `next` with `MSS_FIRST` (-1) getting an empty walk and missing every provider/filter/interface; the shared helper maps the sentinel to index 0 and is used by the shared walks in `src/api/rib.zig:60 RIB_enumerate_providers`, `src/api/filter.zig:59 AIL_enumerate_filters`, `src/api/3d.zig:9 AIL_enumerate_3D_providers`, and the v7 stage-attribute walk `src/api/v7.zig:515 AIL_enumerate_sample_stage_attributes`. It does not bound a caller cursor past the table end; each walk still checks `idx < len` before indexing |
 | MIDI callbacks snapshotted once per buffer | `src/engine/midi.zig:1319 prefix_callback_raw`, `src/engine/midi.zig:1323 timbre_callback_raw`, `src/engine/midi.zig:1353 timbre_raw`, `src/engine/midi.zig:1402 prefix_raw` | A mid-buffer re-registration changing which callback fires for later events in the same buffer, or a torn read of the slot; the audio thread loads each slot once into a raw snapshot and dispatches from it, so a re-registration applies next buffer. Registration writes are atomic stores without `state_mutex` (`src/api/midi.zig:429 AIL_register_prefix_callback`, `src/api/midi.zig:442 AIL_register_timbre_callback`), so the snapshot, not that lock, is the freeze |
@@ -910,7 +910,7 @@ Gaps:
 | Whole-file read cap, 256 MiB | `src/utils/limits.zig:15 max_file_load_bytes` | Oversized allocation on every whole-file read path: VFS branch at `src/root.zig:499 max_file_load_bytes`, direct branch at `src/root.zig:589 max_file_load_bytes`, `AIL_file_read` before its `malloc` at `src/root.zig:654 max_file_load_bytes` |
 | File-size query cap, 256 MiB (both branches) | `src/root.zig:727 max_file_load_bytes`, `src/root.zig:747 max_file_load_bytes` | `AIL_file_size` answering past the read bound (`AIL_file_size` at `src/api/file.zig:17 AIL_file_size`, core `ailFileSize` at `src/root.zig:704 ailFileSize`) so a caller sizes a buffer from the answer and copies past the bound the read refuses; past-cap returns 0 with an oversized-file error on the VFS and direct branches alike |
 | Windows plugin load restricted search, fail closed | `src/utils/dynlib.zig:354 LoadLibraryExW`, `src/utils/dynlib.zig:350 LoadLibraryW` | A dependency plant in cwd or on PATH satisfying an import of an already-vetted plugin; the plugin directory is added per load only (`src/utils/dynlib.zig:342 AddDllDirectory`) and a failed hardened load returns an error instead of falling back to plain search |
-| Plugin final-component regular-file refusal | `src/rib/provider.zig:189 statFile` | A symlink, FIFO, device, or directory at the final component redirecting execution outside the vetted directory; a missing file falls through to the loader error, any other stat failure refuses the load (section 4) |
+| Plugin final-component regular-file refusal | `src/rib/provider.zig:206 statFile` | A symlink, FIFO, device, or directory at the final component redirecting execution outside the vetted directory; a missing file falls through to the loader error, any other stat failure refuses the load (section 4) |
 | Resampled mixer point count ceilinged, dest-bounded | `src/api/digital.zig:897 pts128`, `src/api/digital.zig:1020 scaled` | Downsampling truncating a 1-point source to zero points in `AIL_process_digital_audio` (`src/api/digital.zig:821 AIL_process_digital_audio`) and its size query `AIL_size_processed_digital_audio` (`src/api/digital.zig:993 AIL_size_processed_digital_audio`); output frames are `ceil(points*dest/rate)` in u128, saturated, and still capped by `dest_size` |
 | Minimum sample buffer scaled, floored | `src/api/digital.zig:429 AIL_minimum_sample_buffer_size` | A constant minimum letting a high-rate/multichannel format under-allocate; about 46 ms at the caller's rate/format, floored at 2048 bytes (`src/api/digital.zig:446 maxInt`), 0 for a null driver |
 | Text copies cut on UTF-8 boundaries | `src/utils/logger.zig:237 scrubErrorCopy`, `src/utils/logger.zig:980 utf8PrefixValid` | A multi-byte character split at a fixed-buffer edge emitting invalid UTF-8 to a log, error string, or the Windows debug stream; the stream sink emits the valid prefix plus a truncation marker instead (`src/utils/logger.zig:981 marker`) |
@@ -952,8 +952,8 @@ Gaps:
 | Bank registry returns the loaded bank for a repeated path | `src/engine/soundbank.zig:110 registryAcquireBySource` | Duplicate copies of one bank accumulating on reload |
 | Stream ring depth clamped to the SDK range | `src/engine/stream_buffer.zig:122 clamped` | Caller-supplied buffer count turning into an oversized ring |
 | Mixer bus count capped per driver, 64 | `src/engine/digital.zig:801 max_mixer_buses`, `src/engine/digital.zig:1081 max_mixer_buses` | `AIL_allocate_bus` loop holding one node-graph sound group per call for the driver's life (no per-bus release, only `freeAllBusses` at `src/engine/digital.zig:1116 freeAllBusses`) |
-| Registry count caps, per driver/list/process (not byte caps) | samples 1024 (`src/engine/digital.zig:806 max_digital_samples`), 3D samples 4096 (`src/engine/digital.zig:812 max_3d_samples`), timers 256 (`src/root.zig:1113 max_registered_timers`), sequences 256 (`src/root.zig:1119 max_tracked_sequences`), providers 256 per list (`src/root.zig:1125 max_tracked_providers`), drivers 64 per table (`src/root.zig:1131 max_tracked_drivers`), MIDI drivers 64 (`src/root.zig:1132 max_tracked_midi_drivers`), interfaces 256 per provider (`src/rib/provider.zig:48 max_registered_interfaces`), interface entries 65536 per interface (`src/rib/provider.zig:35 max_interface_entries`), interface-name bytes 1024 (`src/rib/provider.zig:41 max_interface_name_bytes`), open in-memory images 64 (`src/rib/provider.zig:54 max_open_images`), open filters 64 (`src/engine/filter.zig:17 max_open_filters`), pending bank closes 16 (`src/engine/midi.zig:85 max_pending_bank_closes`), Miles instances 4096 (`src/engine/miles_events.zig:36 max_tracked_instances`), Miles event systems 64 (`src/engine/miles_events.zig:42 max_event_systems`), Miles cached sounds 65536 (`src/engine/miles_events.zig:338 max_cached_sounds`), Miles persisted names 65536 (`src/engine/miles_events.zig:339 max_persisted_count`), Miles label limits 65536 (`src/engine/miles_events.zig:340 max_label_limits`), Miles event variables 65536 (`src/engine/miles_events.zig:341 max_event_variables`), capture devices 16 (`src/engine/input.zig:18 max_open_inputs`), Redbook handles 16 (`src/engine/redbook.zig:19 max_open_redbooks`), ASI streams 256 (`src/engine/asi.zig:24 max_open_asi_streams`), memory streams 256 (`src/api/v8.zig:18 max_open_mem_streams`), event constructs 256 (`src/api/v8.zig:19 max_open_event_constructs`), pending enqueue tokens 256 (`src/engine/miles_events.zig:1005 max_pending_enqueues`) | Register/load-without-release loops growing one registry without bound; each cap bounds slots, not retained bytes, and provider/image/driver caps are per list/table as named |
-| Repeat-close handle registry, live 8192 / released 8192 (evict-oldest) | `src/utils/handle_registry.zig:49 max_tracked_handles`, `src/utils/handle_registry.zig:50 max_released_handles`, `src/utils/handle_registry.zig:192 claimHandleRelease` | A repeat close freeing freed memory again: the first close claims by address (`claimHandleRelease`), repeats are refused; past the live cap a handle is untracked and claims once by absence, so repeat-close forgiveness, not the close itself, is what the cap bounds; `Provider.load` registers as live before returning (`src/rib/provider.zig:256 trackLiveHandle`), so a provider loaded at a released provider's reused address still unloads instead of inheriting the stale release record |
+| Registry count caps, per driver/list/process (not byte caps) | samples 1024 (`src/engine/digital.zig:806 max_digital_samples`), 3D samples 4096 (`src/engine/digital.zig:812 max_3d_samples`), timers 256 (`src/root.zig:1113 max_registered_timers`), sequences 256 (`src/root.zig:1119 max_tracked_sequences`), providers 256 per list (`src/root.zig:1125 max_tracked_providers`), bare providers 8192 (`src/rib/provider.zig:61 max_live_providers`), drivers 64 per table (`src/root.zig:1131 max_tracked_drivers`), MIDI drivers 64 (`src/root.zig:1132 max_tracked_midi_drivers`), interfaces 256 per provider (`src/rib/provider.zig:49 max_registered_interfaces`), interface entries 65536 per interface (`src/rib/provider.zig:36 max_interface_entries`), interface-name bytes 1024 (`src/rib/provider.zig:42 max_interface_name_bytes`), open in-memory images 64 (`src/rib/provider.zig:55 max_open_images`), open filters 64 (`src/engine/filter.zig:17 max_open_filters`), pending bank closes 16 (`src/engine/midi.zig:85 max_pending_bank_closes`), Miles instances 4096 (`src/engine/miles_events.zig:36 max_tracked_instances`), Miles event systems 64 (`src/engine/miles_events.zig:42 max_event_systems`), Miles cached sounds 65536 (`src/engine/miles_events.zig:338 max_cached_sounds`), Miles persisted names 65536 (`src/engine/miles_events.zig:339 max_persisted_count`), Miles label limits 65536 (`src/engine/miles_events.zig:340 max_label_limits`), Miles event variables 65536 (`src/engine/miles_events.zig:341 max_event_variables`), capture devices 16 (`src/engine/input.zig:18 max_open_inputs`), Redbook handles 16 (`src/engine/redbook.zig:19 max_open_redbooks`), ASI streams 256 (`src/engine/asi.zig:24 max_open_asi_streams`), memory streams 256 (`src/api/v8.zig:18 max_open_mem_streams`), event constructs 256 (`src/api/v8.zig:19 max_open_event_constructs`), pending enqueue tokens 256 (`src/engine/miles_events.zig:1005 max_pending_enqueues`) | Register/load-without-release loops growing one registry without bound; each cap bounds slots, not retained bytes, and provider/image/driver caps are per list/table as named |
+| Repeat-close handle registry, live 8192 / released 8192 (evict-oldest) | `src/utils/handle_registry.zig:49 max_tracked_handles`, `src/utils/handle_registry.zig:50 max_released_handles`, `src/utils/handle_registry.zig:192 claimHandleRelease` | A repeat close freeing freed memory again: the first close claims by address (`claimHandleRelease`), repeats are refused; past the live cap a handle is untracked and claims once by absence, so repeat-close forgiveness, not the close itself, is what the cap bounds; `Provider.load` registers as live before returning (`src/rib/provider.zig:273 trackLiveHandle`), so a provider loaded at a released provider's reused address still unloads instead of inheriting the stale release record |
 | 256 MiB bounds single-sourced, comptime equality assert | `src/utils/limits.zig:15 max_file_load_bytes`, `src/root.zig:166 max_declared_image_size` | Declared/pointer/converted caps drifting apart as independent literals |
 | Plugin extension allowlist and separator rejection | `src/utils/path_safety.zig:13 isPluginExtension` | Directory traversal in the CWD plugin scan |
 | Direct provider-load path gate: anchored `.asi`/`.m3d`/`.flt`, no `..`/forbidden codepoint/NTFS stream in any component/DOS device/UNC/`.`-or-empty-or-trailing-dot-or-space component, already-loaded dedup | `src/utils/path_safety.zig:143 isSafeProviderLibraryPath`, `src/api/rib.zig:595 isSafeProviderLibraryPath`, `src/root.zig:1000 findLoadedProviderByPath` | A data-built path reaching `RIB_load_provider_library` as an arbitrary extension, a search-order-relative or UNC name, a traversal/codepoint/stream/device name, or a second copy of a held module |
@@ -994,10 +994,10 @@ Single points of failure:
   what to re-verify: a cap added only to `readWholeFile` would leave the VFS
   boundary open, and a new whole-file read path that skips this function
   inherits no cap.
-- `Provider.load` (`src/rib/provider.zig:168 load`) is the single choke point
+- `Provider.load` (`src/rib/provider.zig:185 load`) is the single choke point
   for every code-execution path, whether the module came from disk or the temp
   file; it validates only the final component's file kind
-  (`src/rib/provider.zig:189 statFile`), so each caller-side gate (scan,
+  (`src/rib/provider.zig:206 statFile`), so each caller-side gate (scan,
   direct-load path gate, temp-image write) is what stands in front of it for
   path safety. The pending-enqueue map (`src/engine/miles_events.zig:997 g_pending_enqueue`)
   follows the section 7 pattern: capped at 256 live tokens
@@ -1266,7 +1266,7 @@ entry point in the code makes it applicable.
   unsigned plugin code runs as the game user (threats 2, 3). Tampering:
   temp-image write, sweep deletes by name shape. Spoofing: case-insensitive
   resolution in Provider.load can reach another file; the final component
-  itself must be a regular file (`src/rib/provider.zig:189 statFile`).
+  itself must be a regular file (`src/rib/provider.zig:206 statFile`).
   Tampering (build): ambient C-steering including the `PKG_CONFIG` family,
   uv-index, and git-location env steering a build or gate (section 4).
   DoS: blocking
@@ -1304,9 +1304,9 @@ Fixed classes likely to recur where the same shape survives:
   bound the upfront reservation.
 - Temp/plugin path validation arriving after the loader. Exclusive owner-only
   temp creation, the sweep, and `isSafeProviderLibraryPath` post-date
-  `Provider.load` `src/rib/provider.zig:168 load`, which then validated
+  `Provider.load` `src/rib/provider.zig:185 load`, which then validated
   nothing itself (section 4a) and now refuses only a non-regular final
-  component (`src/rib/provider.zig:189 statFile`); the gate later widened to whole-path
+  component (`src/rib/provider.zig:206 statFile`); the gate later widened to whole-path
   codepoint/colon/UNC/component checks
   (`src/utils/path_safety.zig:22 hasForbiddenCodepoint`, `src/utils/path_safety.zig:52 hasNtfsStreamColon`, `src/utils/path_safety.zig:46 isUncPath`, `src/utils/path_safety.zig:168 component`).
 - Discarded-argument setters. `MilesRegisterRand`
@@ -1362,9 +1362,9 @@ Fixed classes likely to recur where the same shape survives:
   (`src/main_test.zig:4031 test`). A new size-less hint that copies a fixed head
   reopens it.
 - Stale release record at a reused address. `Provider.load`
-  (`src/rib/provider.zig:168 load`) returned without registering live, so a
+  (`src/rib/provider.zig:185 load`) returned without registering live, so a
   provider allocated at a released provider's address was never unloaded
-  (`src/rib/provider.zig:256 trackLiveHandle`); a new load path that skips the
+  (`src/rib/provider.zig:273 trackLiveHandle`); a new load path that skips the
   live registration reopens the leak.
 - Repeat close of a loaded library. std's close undefines the handle, so a
   second `DynLib.close` munmaps/dlcloses poisoned state; the `closed` flag

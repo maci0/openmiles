@@ -9,6 +9,7 @@ const std = @import("std");
 // the registry's own storage allocator is process-stable, see
 // utils/handle_registry.zig, so no caller allocator is mixed in).
 const handle_registry = @import("../utils/handle_registry.zig");
+const ceilings = @import("../utils/ceilings.zig");
 const log = @import("../utils/logger.zig").log;
 const fs_compat = @import("../utils/fs_compat.zig");
 const DynLib = @import("../utils/dynlib.zig").DynLib;
@@ -52,6 +53,13 @@ pub const max_registered_interfaces: usize = 256;
 /// loop opening distinct bytes must stop here. Repeat opens of one image
 /// dedup on the key and never reach this count.
 pub const max_open_images: usize = 64;
+
+/// Most live bare providers from `Provider.init` (`RIB_alloc_provider_handle`,
+/// static loads). Loaded providers are already bounded by the tracked lists
+/// and the open-image registry; a bare handle is in neither, so an
+/// alloc-without-free loop must stop here. Real plugins hold one per load.
+pub const max_live_providers: usize = 8192;
+var live_providers: std.atomic.Value(usize) = .init(0);
 
 pub const RIB_alloc_provider_handle_ptr = *const fn (i32) callconv(.c) HPROVIDER;
 
@@ -147,9 +155,17 @@ pub const Provider = struct {
     // and the pointer-width token a plugin passes to unregister; a u64 does
     // not fit that on a 32-bit target.
     next_handle: usize = 1,
+    // True when init claimed a live_providers slot, released in deinit.
+    // Loaded providers never claim: their lists bound them instead.
+    live_counted: bool = false,
 
     pub fn init(allocator: std.mem.Allocator) !*Provider {
         log("Provider.init called\n", .{});
+        if (!ceilings.claimSlot(&live_providers, max_live_providers)) {
+            log("Provider.init: refusing a handle: {d} bare providers are already live (the ceiling); free one before allocating another\n", .{max_live_providers});
+            return error.TooManyProviders;
+        }
+        errdefer ceilings.releaseSlot(&live_providers);
         const name = try allocator.dupeSentinel(u8, "unknown", 0);
         errdefer allocator.free(name);
         const self = try allocator.create(Provider);
@@ -160,6 +176,7 @@ pub const Provider = struct {
             .name = name,
             .allocator = allocator,
             .interfaces = .empty,
+            .live_counted = true,
         };
         handle_registry.trackLiveHandle(.provider, @intFromPtr(self));
         return self;
@@ -264,6 +281,7 @@ pub const Provider = struct {
             log("Provider.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }
+        if (self.live_counted) ceilings.releaseSlot(&live_providers);
         // Leave the open-image registry first so a later open of the same
         // bytes is never answered with this provider. AIL_close_ASI_provider
         // has already dropped the last reference; this covers every other
@@ -573,6 +591,13 @@ pub const Interface = struct {
             self.order.items[existing].subtype = subtype;
             return;
         }
+        // The per-call ceiling in registerInterface bounds one call, not
+        // the total: re-registering this interface with fresh names must
+        // stop at the same bound instead of growing without limit.
+        if (self.order.items.len >= @as(usize, @intCast(max_interface_entries))) {
+            log("Interface.add: '{s}' already holds {d} entries (the ceiling); the registration is refused\n", .{ self.name, self.order.items.len });
+            return error.TooManyInterfaceEntries;
+        }
         const duped = try self.allocator.dupeSentinel(u8, name, 0);
         errdefer self.allocator.free(duped);
         try self.order.append(self.allocator, .{
@@ -684,6 +709,18 @@ test "load refuses a path whose final component is a symlink" {
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const planted = try std.fmt.bufPrint(&path_buf, "{s}{c}planted.asi", .{ dir_path, std.fs.path.sep });
     try std.testing.expectError(error.PathAlreadyExists, Provider.load(std.testing.allocator, planted));
+}
+
+test "init stops at the live-provider ceiling" {
+    const held = try testing.allocator.alloc(*Provider, max_live_providers);
+    defer testing.allocator.free(held);
+    var n: usize = 0;
+    while (n < max_live_providers) : (n += 1) held[n] = try Provider.init(testing.allocator);
+    try testing.expectError(error.TooManyProviders, Provider.init(testing.allocator));
+    held[0].deinit();
+    const again = try Provider.init(testing.allocator);
+    again.deinit();
+    for (held[1..]) |p| p.deinit();
 }
 
 test "registerInterface stops at the interface ceiling" {
