@@ -349,7 +349,13 @@ pub fn writeWholeFile(io: std.Io, path: []const u8, bytes: []const u8) !usize {
             return err;
         },
     }
-    std.Io.Dir.cwd().rename(tmp, std.Io.Dir.cwd(), path, io) catch |err| {
+    // Route an absolute destination through renameAbsolute: joining an
+    // absolute sub-path onto the cwd handle is what every other verb here
+    // avoids with its Absolute twin, and a rooted Windows spelling under
+    // a cwd-relative rename is the case those twins exist for. The
+    // staging neighbour shares the destination's directory, so both
+    // paths are absolute together or relative together.
+    (if (std.fs.path.isAbsolute(path)) std.Io.Dir.renameAbsolute(tmp, path, io) else std.Io.Dir.cwd().rename(tmp, std.Io.Dir.cwd(), path, io)) catch |err| {
         deleteFile(io, tmp) catch |del_err| {
             log("fs_compat: cannot remove staged neighbour '{s}' after a failed rename onto '{s}' ({any}); it stays on disk\n", .{ tmp, path, del_err });
         };
@@ -417,18 +423,19 @@ pub fn openDir(io: std.Io, path: []const u8, options: std.Io.Dir.OpenOptions) !s
 
 pub fn createFile(io: std.Io, path: []const u8, flags: std.Io.Dir.CreateFileOptions) !std.Io.File {
     if (fault) |f| if (f.open) |hook| if (hook(path)) |err| return err;
-    if (std.fs.path.isAbsolute(path)) {
-        return std.Io.Dir.createFileAbsolute(io, path, flags);
-    }
-    // Same case-insensitive retry as the opens: MSS resolves names
-    // case-insensitively on Windows, so a game writing "C:\Juegos\x.wav" into a
-    // directory spelled "juegos" creates the file, and AIL_file_read of that
-    // name must find it. Without this the read succeeds and the identical
-    // write fails.
-    return std.Io.Dir.cwd().createFile(io, path, flags) catch |err| {
+    const absolute = std.fs.path.isAbsolute(path);
+    // Same case-insensitive retry as the opens, on either route: MSS
+    // resolves names case-insensitively on Windows, so a game writing
+    // "C:\Juegos\x.wav" into a directory spelled "juegos" creates the
+    // file, and AIL_file_read of that name must find it. Without this the
+    // read succeeds and the identical write fails. The absolute route
+    // skipped the retry while its relative sibling and createFileAbsolute
+    // carried it, so an absolute game path written through this seam
+    // failed where the same relative spelling succeeded.
+    return (if (absolute) std.Io.Dir.createFileAbsolute(io, path, flags) else std.Io.Dir.cwd().createFile(io, path, flags)) catch |err| {
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved = retryPath(path, &resolved_buf) orelse return err;
-        return std.Io.Dir.cwd().createFile(io, resolved, flags) catch |retry_err| {
+        return (if (absolute) std.Io.Dir.createFileAbsolute(io, resolved, flags) else std.Io.Dir.cwd().createFile(io, resolved, flags)) catch |retry_err| {
             reportRetryFailure(path, err, resolved, retry_err);
             return retry_err;
         };

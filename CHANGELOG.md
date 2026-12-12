@@ -58,6 +58,15 @@ OpenMiles records notable changes using
   `tests/test_utils.h`, `SBOM.cdx.json`), as the Release process above
   prescribes.
 
+- Whole-file writes and creates through an absolute path now take the
+  same routes as their siblings: `createFile` retries the on-disk
+  spelling on an absolute path as it already did on a relative one, and
+  `writeWholeFile` renames through the absolute route instead of
+  joining a rooted destination onto the current-directory handle. On
+  Windows an absolute game path (`C:\Juegos\x.wav`) written at a
+  differently-cased directory failed where the same relative spelling
+  succeeded.
+
 ## [0.14.16] - 2026-12-12
 
 ### Fixed
