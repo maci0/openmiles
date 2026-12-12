@@ -8,8 +8,6 @@ const std = @import("std");
 // hub wrapper keeps one allocator for every provider. All other needs are
 // leaves taken directly.
 const root = @import("../root.zig");
-const ma = @import("ma_c");
-const tsf = @import("tsf_c");
 const log = @import("../utils/logger.zig").log;
 const fs_compat = @import("../utils/fs_compat.zig");
 const DynLib = @import("../utils/dynlib.zig").DynLib;

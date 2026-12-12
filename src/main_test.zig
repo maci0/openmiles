@@ -75,6 +75,21 @@ fn zeroWav(allocator: std.mem.Allocator) ![]u8 {
     return openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 8);
 }
 
+// Per-test copy of the mock plugin under its own path, so no other test in
+// this process registered its identity. The copy needs a directory
+// component: the loader resolves a bare file name as a system library.
+// Per-test tmp dir: a killed run's leftover under a fixed cwd name would be
+// reused, and its stale module copy could change the identity under test.
+// The caller owns the tmp dir (cleanup deferred by the caller) and buffers.
+fn mockPluginCopy(tmp: *testing.TmpDir, dir_buf: *[256]u8, copy_buf: *[512]u8) !struct { dir_name: []const u8, copy_path: []const u8 } {
+    tmp.* = testing.tmpDir(.{});
+    errdefer tmp.cleanup();
+    const dir_name = try std.fmt.bufPrint(dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
+    const copy_path = try std.fmt.bufPrint(copy_buf, "{s}{c}mock.asi", .{ dir_name, std.fs.path.sep });
+    try std.Io.Dir.cwd().copyFile(mock_plugin_path, std.Io.Dir.cwd(), copy_path, openmiles.io, .{});
+    return .{ .dir_name = dir_name, .copy_path = copy_path };
+}
+
 // Poll-step sleep: a swallowed refusal must not fail a poll, only a stalled
 // clock may (see the header conventions).
 fn pollSleep() void {
@@ -3090,16 +3105,12 @@ test "an application scan of a directory the driver already scanned loads no sec
     // to its own path so no other test in this process registered its identity.
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
-    // Per-test tmp dir: a killed run's leftover under a fixed cwd name would be
-    // reused, and its stale module copy could change the identity under test.
-    var tmp = testing.tmpDir(.{});
+    var tmp: testing.TmpDir = undefined;
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
-    const dir_name = try std.fmt.bufPrint(&dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
-    const cwd = std.Io.Dir.cwd();
     var copy_buf: [512]u8 = undefined;
-    const copy_path = try std.fmt.bufPrint(&copy_buf, "{s}{c}mock.asi", .{ dir_name, std.fs.path.sep });
-    try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
+    const copied = try mockPluginCopy(&tmp, &dir_buf, &copy_buf);
+    const dir_name = copied.dir_name;
 
     defer {
         if (openmiles.lastDigitalDriver()) |d| openmiles.closeDigitalDriver(d);
@@ -3141,19 +3152,12 @@ test "adopting a module already in the plugin list unloads the second copy" {
     // broken wiring; returning quietly would report adoptPlugin as tested.
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
-    // A copy under its own path, so no other test in this process registered
-    // its identity. The copy needs a directory component: the loader resolves
-    // a bare file name as a system library. Per-test tmp dir: a killed run's
-    // fixed-name leftover would be reused, and its stale module copy could
-    // change the identity under test.
-    var tmp = testing.tmpDir(.{});
+    var tmp: testing.TmpDir = undefined;
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
-    const dir_name = try std.fmt.bufPrint(&dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
-    const cwd = std.Io.Dir.cwd();
     var copy_buf: [512]u8 = undefined;
-    const copy_path = try std.fmt.bufPrint(&copy_buf, "{s}{c}mock.asi", .{ dir_name, std.fs.path.sep });
-    try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
+    const copied = try mockPluginCopy(&tmp, &dir_buf, &copy_buf);
+    const copy_path = copied.copy_path;
 
     var owned: std.ArrayList(*openmiles.Provider) = .empty;
     defer {
@@ -3224,16 +3228,12 @@ test "a freed provider handle is not handed out again" {
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
     // A copy under a path of its own, so this provider is one no other test in
     // the binary registered; adopting the shared one is refused as a duplicate.
-    // Per-test tmp dir: a killed run's leftover under a fixed cwd name would be
-    // reused, and its stale module copy could change the identity under test.
-    var tmp = testing.tmpDir(.{});
+    var tmp: testing.TmpDir = undefined;
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
-    const dir_name = try std.fmt.bufPrint(&dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
-    const cwd = std.Io.Dir.cwd();
     var copy_buf: [512]u8 = undefined;
-    const copy_path = try std.fmt.bufPrint(&copy_buf, "{s}{c}mock.asi", .{ dir_name, std.fs.path.sep });
-    try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
+    const copied = try mockPluginCopy(&tmp, &dir_buf, &copy_buf);
+    const copy_path = copied.copy_path;
 
     const p = try openmiles.Provider.load(testing.allocator, copy_path);
     try testing.expect(openmiles.adoptPlugin(p, null));
@@ -3256,16 +3256,12 @@ test "a freed driver-listed provider handle is not handed out again" {
     const api_rib = @import("api/rib.zig");
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
-    // Per-test tmp dir: a killed run's leftover under a fixed cwd name would be
-    // reused, and its stale module copy could change the identity under test.
-    var tmp = testing.tmpDir(.{});
+    var tmp: testing.TmpDir = undefined;
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
-    const dir_name = try std.fmt.bufPrint(&dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
-    const cwd = std.Io.Dir.cwd();
     var copy_buf: [512]u8 = undefined;
-    const copy_path = try std.fmt.bufPrint(&copy_buf, "{s}{c}mock.asi", .{ dir_name, std.fs.path.sep });
-    try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
+    const copied = try mockPluginCopy(&tmp, &dir_buf, &copy_buf);
+    const copy_path = copied.copy_path;
 
     const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     // init publishes the driver as the last one, which the unlink reads.
@@ -3289,16 +3285,12 @@ test "a freed provider handle is unlinked from a non-last driver's list" {
     const api_rib = @import("api/rib.zig");
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
-    // Per-test tmp dir: a killed run's leftover under a fixed cwd name would be
-    // reused, and its stale module copy could change the identity under test.
-    var tmp = testing.tmpDir(.{});
+    var tmp: testing.TmpDir = undefined;
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
-    const dir_name = try std.fmt.bufPrint(&dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
-    const cwd = std.Io.Dir.cwd();
     var copy_buf: [512]u8 = undefined;
-    const copy_path = try std.fmt.bufPrint(&copy_buf, "{s}{c}mock.asi", .{ dir_name, std.fs.path.sep });
-    try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
+    const copied = try mockPluginCopy(&tmp, &dir_buf, &copy_buf);
+    const copy_path = copied.copy_path;
 
     const first_driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer first_driver.deinit();
@@ -11319,12 +11311,12 @@ test "Miles label limits take a repeated label once and leak no name" {
     // second start evicts the first; a map that kept both counts (2 and 1) or
     // the earlier one would leave two instances alive.
     try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, "music 2:music 1"));
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("dup1"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("dup2"), 0, 0, cstr2("music"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "dup1", 0, 0, "music", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "dup2", 0, 0, "music", null, 0, 0);
     var info: api_miles.MILESEVENTSOUNDINFO = undefined;
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
     var count: i32 = 0;
-    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)) == 1) count += 1;
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "music", 0, @ptrCast(&info)) == 1) count += 1;
     try testing.expectEqual(@as(i32, 1), count);
 
     // The same repeat written in a different case collapses the same way, and a
@@ -11332,11 +11324,11 @@ test "Miles label limits take a repeated label once and leak no name" {
     // before the new one is added, so the survivor is the new sound alone. A
     // map that kept the earlier count (2) would have left dup2 alive beside it.
     try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, "MUSIC 2:music 0"));
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("dup3"), 0, 0, cstr2("music"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "dup3", 0, 0, "music", null, 0, 0);
     nx = @ptrFromInt(std.math.maxInt(usize));
     count = 0;
     var seen_dup2 = false;
-    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)) == 1) {
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "music", 0, @ptrCast(&info)) == 1) {
         count += 1;
         if (std.mem.eql(u8, std.mem.span(info.UsedSound.?), "dup2")) seen_dup2 = true;
     }
@@ -11453,7 +11445,7 @@ test "Miles event system frees all systems and variables (no leaks)" {
     // Sound instances live in a list that grows its own backing array, so
     // starting one makes the list an allocation shutdown must free; otherwise
     // the leak check below never sees it.
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("leakcheck"), 0, 0, cstr2("sfx"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "leakcheck", 0, 0, "sfx", null, 0, 0);
     // Shutdown must free every system, its variable list, and the instance
     // list's storage; if it leaks, the test allocator flags it at teardown.
     api_miles.MilesShutdownEventSystem();
@@ -11876,6 +11868,25 @@ test "AIL_sound_asset_filename formats *<bank><sound> and returns DataLen" {
     try testing.expectEqual(@as(i32, -1), api_v8.AIL_sound_asset_filename_v8(@ptrCast(bank), cstr("nope"), @ptrCast(&out)));
 }
 
+// One-sound bank image (200 bytes, meta_size 120) shared by the Miles
+// soundbank tests: header + the directory/record pointing at the sound
+// struct at 80, name "boom" at 76. Callers patch the fields under test
+// (duration, data offset, filename info) before loading.
+fn boomBankImage() [200]u8 {
+    var img: [200]u8 = undefined;
+    @memset(&img, 0);
+    const sb = openmiles.soundbank;
+    std.mem.writeInt(u32, img[0..4], sb.BANK_TAG, .little);
+    std.mem.writeInt(i32, img[4..8], 8, .little);
+    std.mem.writeInt(u32, img[32..36], 60, .little);
+    std.mem.writeInt(u32, img[52..56], 1, .little);
+    std.mem.writeInt(u32, img[60..64], 76, .little);
+    std.mem.writeInt(u32, img[64..68], 80, .little);
+    @memcpy(img[76..81], "boom\x00");
+    std.mem.writeInt(i32, img[8..12], 120, .little);
+    return img;
+}
+
 test "AIL_sound_asset_info copies MILESBANKSOUNDINFO and returns buffer requirement" {
     var img: [200]u8 = undefined;
     @memset(&img, 0);
@@ -11944,30 +11955,16 @@ test "MilesGetEventLength resolves first start-sound duration via the container"
 
     const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "fx.mbnk", img[0..344]);
     defer bank.deinit();
-    try testing.expectEqual(@as(i32, 4500), api_miles.MilesGetEventLength(cstr2("evt")));
-    try testing.expectEqual(@as(i32, 0), api_miles.MilesGetEventLength(cstr2("missing")));
-}
-
-fn cstr2(s: [*:0]const u8) [*:0]const u8 {
-    return s;
+    try testing.expectEqual(@as(i32, 4500), api_miles.MilesGetEventLength("evt"));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesGetEventLength("missing"));
 }
 
 test "Miles sound instance lifecycle: enqueue, enumerate, process, stop" {
     _ = api_miles.MilesStopSoundInstances(null, 0); // clear any leftover
 
     // Bank with sound "boom" of 4500 ms.
-    var img: [200]u8 = undefined;
-    @memset(&img, 0);
-    const sb = openmiles.soundbank;
-    std.mem.writeInt(u32, img[0..4], sb.BANK_TAG, .little);
-    std.mem.writeInt(i32, img[4..8], 8, .little);
-    std.mem.writeInt(u32, img[32..36], 60, .little); // sounds table @60
-    std.mem.writeInt(u32, img[52..56], 1, .little); // sound count
-    std.mem.writeInt(u32, img[60..64], 76, .little); // Sounds[0].NameOffset
-    std.mem.writeInt(u32, img[64..68], 80, .little); // Sounds[0].DataOffset -> Sound @80
-    @memcpy(img[76..81], "boom\x00");
+    var img = boomBankImage();
     std.mem.writeInt(u32, img[116..120], 4500, .little); // DurationMs at Sound+36
-    std.mem.writeInt(i32, img[8..12], 120, .little);
     const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "fx.mbnk", img[0..120]);
     defer bank.deinit();
 
@@ -12004,27 +12001,17 @@ test "Miles stop by label stops only matching instances" {
     _ = api_miles.MilesStopSoundInstances(null, 0);
     api_miles.MilesClearEventQueue();
 
-    var img: [200]u8 = undefined;
-    @memset(&img, 0);
-    const sb = openmiles.soundbank;
-    std.mem.writeInt(u32, img[0..4], sb.BANK_TAG, .little);
-    std.mem.writeInt(i32, img[4..8], 8, .little);
-    std.mem.writeInt(u32, img[32..36], 60, .little);
-    std.mem.writeInt(u32, img[52..56], 1, .little);
-    std.mem.writeInt(u32, img[60..64], 76, .little);
-    std.mem.writeInt(u32, img[64..68], 80, .little);
-    @memcpy(img[76..81], "boom\x00");
+    var img = boomBankImage();
     std.mem.writeInt(u32, img[116..120], 4500, .little);
-    std.mem.writeInt(i32, img[8..12], 120, .little);
     const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "fx2.mbnk", img[0..120]);
     defer bank.deinit();
 
     // Instances carry the label they were started with; the stop query below
     // is matched against labels, so both instances share the label "grp"
     // and a third carries a different one that must survive.
-    try testing.expect(api_miles.MilesStartSoundInstance(null, cstr2("boom"), 0, 0, cstr2("grp"), null, 0, 0) != 0);
-    try testing.expect(api_miles.MilesStartSoundInstance(null, cstr2("boom"), 0, 0, cstr2("grp"), null, 0, 0) != 0);
-    try testing.expect(api_miles.MilesStartSoundInstance(null, cstr2("boom"), 0, 0, cstr2("other"), null, 0, 0) != 0);
+    try testing.expect(api_miles.MilesStartSoundInstance(null, "boom", 0, 0, "grp", null, 0, 0) != 0);
+    try testing.expect(api_miles.MilesStartSoundInstance(null, "boom", 0, 0, "grp", null, 0, 0) != 0);
+    try testing.expect(api_miles.MilesStartSoundInstance(null, "boom", 0, 0, "other", null, 0, 0) != 0);
     defer _ = api_miles.MilesStopSoundInstances(null, 0);
 
     // Stop by the first instance's label: the snapshot keeps the query text
@@ -12032,10 +12019,10 @@ test "Miles stop by label stops only matching instances" {
     // matches while "other" survives. Without it the first destroy zeroed the
     // caller's query buffer, and every later instance matched the empty query
     // and was stopped too.
-    try testing.expectEqual(@as(u64, 2), api_miles.MilesStopSoundInstances(cstr2("grp"), 0));
+    try testing.expectEqual(@as(u64, 2), api_miles.MilesStopSoundInstances("grp", 0));
     // Pause/resume by label report the touched count on the survivor.
-    try testing.expectEqual(@as(u64, 1), api_miles.MilesPauseSoundInstances(cstr2("other"), 0));
-    try testing.expectEqual(@as(u64, 1), api_miles.MilesResumeSoundInstances(cstr2("other"), 0));
+    try testing.expectEqual(@as(u64, 1), api_miles.MilesPauseSoundInstances("other", 0));
+    try testing.expectEqual(@as(u64, 1), api_miles.MilesResumeSoundInstances("other", 0));
     try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances(null, 0));
 }
 
@@ -12144,9 +12131,9 @@ test "Miles enumerate resumes past the cursor after the handed-out instance is s
     api_miles.MilesShutdownEventSystem();
     defer api_miles.MilesShutdownEventSystem();
 
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("e_a"), 0, 0, cstr2("walkA"), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("e_b"), 0, 0, cstr2("walkB"), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("e_c"), 0, 0, cstr2("walkB"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "e_a", 0, 0, "walkA", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "e_b", 0, 0, "walkB", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "e_c", 0, 0, "walkB", null, 0, 0);
 
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize)); // MSS_FIRST
     var info: api_miles.MILESEVENTSOUNDINFO = undefined;
@@ -12154,7 +12141,7 @@ test "Miles enumerate resumes past the cursor after the handed-out instance is s
     try testing.expectEqualStrings("e_a", std.mem.span(info.UsedSound.?));
 
     // Stop the entry just handed out, then resume from its cursor.
-    try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances(cstr2("walkA"), 0));
+    try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances("walkA", 0));
     try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
     try testing.expectEqualStrings("e_b", std.mem.span(info.UsedSound.?));
     try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
@@ -12169,23 +12156,23 @@ test "Miles enumerate resumes past the cursor after the handed-out instance is s
 test "Miles sound instances filter by label query" {
     api_miles.MilesShutdownEventSystem();
     // Two start-sound instances with different labels.
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("music_a"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("sfx_a"), 0, 0, cstr2("sfx,gun"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "music_a", 0, 0, "music", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "sfx_a", 0, 0, "sfx,gun", null, 0, 0);
     defer api_miles.MilesShutdownEventSystem();
 
     // Enumerate by label "music" -> only the music instance.
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
     var info: api_miles.MILESEVENTSOUNDINFO = undefined;
-    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "music", 0, @ptrCast(&info)));
     try testing.expectEqualStrings("music_a", std.mem.span(info.UsedSound.?));
-    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "music", 0, @ptrCast(&info)));
 
     // Glob: "gu*" matches the "gun" label.
     nx = @ptrFromInt(std.math.maxInt(usize));
-    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("gu*"), 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "gu*", 0, @ptrCast(&info)));
 
     // Stop only "sfx" -> one removed, music remains.
-    try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances(cstr2("sfx"), 0));
+    try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances("sfx", 0));
     nx = @ptrFromInt(std.math.maxInt(usize));
     try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, null, 0, @ptrCast(&info)));
     try testing.expectEqualStrings("music_a", std.mem.span(info.UsedSound.?));
@@ -12197,33 +12184,33 @@ test "Miles label query past the stack-cache cap matches the ninth label" {
 
     // Nine labels overflow labelMatch's 8-span stack cache; the per-term
     // fallback must still find the ninth label and reject a miss.
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("many_a"), 0, 0, cstr2("l1,l2,l3,l4,l5,l6,l7,l8,l9"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "many_a", 0, 0, "l1,l2,l3,l4,l5,l6,l7,l8,l9", null, 0, 0);
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
     var info: api_miles.MILESEVENTSOUNDINFO = undefined;
-    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("l9"), 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "l9", 0, @ptrCast(&info)));
     try testing.expectEqualStrings("many_a", std.mem.span(info.UsedSound.?));
     nx = @ptrFromInt(std.math.maxInt(usize));
-    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("nope"), 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "nope", 0, @ptrCast(&info)));
     // Multi-term query: a late term matching the ninth label still hits.
     nx = @ptrFromInt(std.math.maxInt(usize));
-    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("nope l9"), 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "nope l9", 0, @ptrCast(&info)));
 }
 
 test "MilesSetSoundLabelLimits caps concurrent sounds per label (evicts oldest)" {
     api_miles.MilesShutdownEventSystem();
     defer api_miles.MilesShutdownEventSystem();
-    try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, cstr2("music 2:sfx 4")));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, "music 2:sfx 4"));
 
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("m1"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("m2"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("m3"), 0, 0, cstr2("music"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "m1", 0, 0, "music", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "m2", 0, 0, "music", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "m3", 0, 0, "music", null, 0, 0);
 
     // Only 2 "music" instances survive; the oldest (m1) was evicted.
     var count: i32 = 0;
     var seen_m1 = false;
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
     var info: api_miles.MILESEVENTSOUNDINFO = undefined;
-    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)) == 1) {
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "music", 0, @ptrCast(&info)) == 1) {
         count += 1;
         if (std.mem.eql(u8, std.mem.span(info.UsedSound.?), "m1")) seen_m1 = true;
     }
@@ -12231,10 +12218,10 @@ test "MilesSetSoundLabelLimits caps concurrent sounds per label (evicts oldest)"
     try testing.expect(!seen_m1);
 
     // sfx limit of 4 leaves a single sfx untouched.
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("s1"), 0, 0, cstr2("sfx"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "s1", 0, 0, "sfx", null, 0, 0);
     nx = @ptrFromInt(std.math.maxInt(usize));
     var sfx: i32 = 0;
-    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("sfx"), 0, @ptrCast(&info)) == 1) sfx += 1;
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "sfx", 0, @ptrCast(&info)) == 1) sfx += 1;
     try testing.expectEqual(@as(i32, 1), sfx);
 }
 
@@ -12244,28 +12231,28 @@ test "label wildcard '?' spans a whole multi-byte character" {
 
     // "caf\u{00E9}" is five bytes and four characters. A '?' is one character, so
     // "caf?" must match it and "caf" alone must not.
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("m1"), 0, 0, cstr2("caf\u{00E9}"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "m1", 0, 0, "caf\u{00E9}", null, 0, 0);
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
     var info: api_miles.MILESEVENTSOUNDINFO = undefined;
-    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("caf?"), 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "caf?", 0, @ptrCast(&info)));
     nx = @ptrFromInt(std.math.maxInt(usize));
-    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("caf"), 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "caf", 0, @ptrCast(&info)));
 }
 
 test "label limits evict the oldest instances by id after the list is shuffled" {
     api_miles.MilesShutdownEventSystem();
     defer api_miles.MilesShutdownEventSystem();
-    try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, cstr2("music 2")));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, "music 2"));
 
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("m1"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("m2"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("x1"), 0, 0, cstr2("other"), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("m3"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("m4"), 0, 0, cstr2("music"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "m1", 0, 0, "music", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "m2", 0, 0, "music", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "x1", 0, 0, "other", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "m3", 0, 0, "music", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "m4", 0, 0, "music", null, 0, 0);
     // Stopping the middle entry moves the last one into its slot, so the list
     // order no longer tracks instance_id.
-    try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances(cstr2("other"), 0));
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("m5"), 0, 0, cstr2("music"), null, 0, 0);
+    try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances("other", 0));
+    _ = api_miles.MilesStartSoundInstance(null, "m5", 0, 0, "music", null, 0, 0);
 
     // Cap 2 over 4 music instances: the three oldest by id (m1, m2, m3) go.
     var seen_m1 = false;
@@ -12276,7 +12263,7 @@ test "label limits evict the oldest instances by id after the list is shuffled" 
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
     var info: api_miles.MILESEVENTSOUNDINFO = undefined;
     var count: i32 = 0;
-    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)) == 1) {
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "music", 0, @ptrCast(&info)) == 1) {
         count += 1;
         const used = std.mem.span(info.UsedSound.?);
         if (std.mem.eql(u8, used, "m1")) seen_m1 = true;
@@ -12294,24 +12281,24 @@ test "label limits evict the oldest instances by id after the list is shuffled" 
 
     // A cap of 0 evicts every existing instance carrying the label before the new
     // one is added, so only the sound just started survives.
-    try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, cstr2("music 0")));
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("m6"), 0, 0, cstr2("music"), null, 0, 0);
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, "music 0"));
+    _ = api_miles.MilesStartSoundInstance(null, "m6", 0, 0, "music", null, 0, 0);
     nx = @ptrFromInt(std.math.maxInt(usize));
-    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "music", 0, @ptrCast(&info)));
     try testing.expectEqualStrings("m6", std.mem.span(info.UsedSound.?));
 }
 
 test "label limits with two labels on one sound evict under both caps in one pass" {
     api_miles.MilesShutdownEventSystem();
     defer api_miles.MilesShutdownEventSystem();
-    try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, cstr2("music 2:sfx 1")));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesSetSoundLabelLimits(null, "music 2:sfx 1"));
 
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("m1"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("m2"), 0, 0, cstr2("music"), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("s1"), 0, 0, cstr2("sfx"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "m1", 0, 0, "music", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "m2", 0, 0, "music", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "s1", 0, 0, "sfx", null, 0, 0);
     // One sound under both labels: evicts the oldest music (cap 2) and the
     // only sfx (cap 1) before it is added.
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("both"), 0, 0, cstr2("music,sfx"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "both", 0, 0, "music,sfx", null, 0, 0);
 
     var info: api_miles.MILESEVENTSOUNDINFO = undefined;
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
@@ -12319,7 +12306,7 @@ test "label limits with two labels on one sound evict under both caps in one pas
     var seen_m2 = false;
     var seen_both_music = false;
     var music_count: i32 = 0;
-    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("music"), 0, @ptrCast(&info)) == 1) {
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "music", 0, @ptrCast(&info)) == 1) {
         const used = std.mem.span(info.UsedSound.?);
         if (std.mem.eql(u8, used, "m1")) seen_m1 = true;
         if (std.mem.eql(u8, used, "m2")) seen_m2 = true;
@@ -12334,7 +12321,7 @@ test "label limits with two labels on one sound evict under both caps in one pas
     nx = @ptrFromInt(std.math.maxInt(usize));
     var sfx_count: i32 = 0;
     var sfx_is_both = false;
-    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("sfx"), 0, @ptrCast(&info)) == 1) {
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "sfx", 0, @ptrCast(&info)) == 1) {
         if (std.mem.eql(u8, std.mem.span(info.UsedSound.?), "both")) sfx_is_both = true;
         sfx_count += 1;
     }
@@ -12349,8 +12336,8 @@ test "zero-duration instances complete on processing instead of accumulating" {
     // No bank is loaded, so both sounds resolve to duration 0. Before queue
     // processing they are tracked (PENDING); Begin+Complete must reap them
     // rather than leave them PLAYING forever (unbounded per-event growth).
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("unknown_a"), 0, 0, cstr2(""), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("unknown_b"), 0, 0, cstr2(""), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "unknown_a", 0, 0, "", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "unknown_b", 0, 0, "", null, 0, 0);
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
     var info: api_miles.MILESEVENTSOUNDINFO = undefined;
     var pending: i32 = 0;
@@ -12370,9 +12357,9 @@ test "zero-duration instances complete on processing instead of accumulating" {
 test "completing the queue keeps survivors in id order" {
     api_miles.MilesShutdownEventSystem();
     defer api_miles.MilesShutdownEventSystem();
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("keep_a"), 0, 0, cstr2(""), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("drop_b"), 0, 0, cstr2(""), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("keep_c"), 0, 0, cstr2(""), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "keep_a", 0, 0, "", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "drop_b", 0, 0, "", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "keep_c", 0, 0, "", null, 0, 0);
     _ = api_miles.MilesBeginEventQueueProcessing();
     // Expire only the middle instance (zero duration: elapsed 0 >= 0 completes
     // it on the next expiry visit); survivors keep long durations. The
@@ -12399,7 +12386,7 @@ test "pending instances are bounded and finished ones are reaped on poll" {
     var buf: [32]u8 = undefined;
     var i: usize = 0;
     while (i < cap + 16) : (i += 1) {
-        _ = api_miles.MilesStartSoundInstance(null, zprint(&buf, "bound{d}", .{i}), 0, 0, cstr2(""), null, 0, 0);
+        _ = api_miles.MilesStartSoundInstance(null, zprint(&buf, "bound{d}", .{i}), 0, 0, "", null, 0, 0);
     }
     try testing.expectEqual(cap, openmiles.miles_events.g_instances.items.len);
 
@@ -12416,10 +12403,10 @@ test "an instance enumeration walk survives stopping instances mid-walk" {
     api_miles.MilesShutdownEventSystem();
     defer api_miles.MilesShutdownEventSystem();
 
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("a"), 0, 0, cstr2("grp,a"), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("b"), 0, 0, cstr2("grp,b"), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("c"), 0, 0, cstr2("grp,c"), null, 0, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("d"), 0, 0, cstr2("grp,d"), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "a", 0, 0, "grp,a", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "b", 0, 0, "grp,b", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "c", 0, 0, "grp,c", null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "d", 0, 0, "grp,d", null, 0, 0);
 
     // The documented MSS pattern: enumerate, act on what came back, keep
     // walking. Stopping an entry compacts the list under the cursor, so a
@@ -12430,32 +12417,22 @@ test "an instance enumeration walk survives stopping instances mid-walk" {
     var seen_c = false;
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
     var info: api_miles.MILESEVENTSOUNDINFO = undefined;
-    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("grp"), 0, @ptrCast(&info)) == 1) {
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "grp", 0, @ptrCast(&info)) == 1) {
         seen += 1;
-        const used = std.mem.span(info.UsedSound.?);
-        if (std.mem.eql(u8, used, "c")) seen_c = true;
-        try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances(cstr2(used), 0));
+        const used = info.UsedSound.?;
+        if (std.mem.eql(u8, std.mem.span(used), "c")) seen_c = true;
+        try testing.expectEqual(@as(u64, 1), api_miles.MilesStopSoundInstances(used, 0));
     }
     try testing.expectEqual(@as(usize, 4), seen);
     try testing.expect(seen_c);
 
     // Everything the walk acted on is gone.
-    try testing.expectEqual(@as(u64, 0), api_miles.MilesStopSoundInstances(cstr2("grp"), 0));
+    try testing.expectEqual(@as(u64, 0), api_miles.MilesStopSoundInstances("grp", 0));
 }
 
 test "container resolves bank-prefixed sound names (Container_GetSound)" {
-    var img: [200]u8 = undefined;
-    @memset(&img, 0);
-    const sb = openmiles.soundbank;
-    std.mem.writeInt(u32, img[0..4], sb.BANK_TAG, .little);
-    std.mem.writeInt(i32, img[4..8], 8, .little);
-    std.mem.writeInt(u32, img[32..36], 60, .little);
-    std.mem.writeInt(u32, img[52..56], 1, .little);
-    std.mem.writeInt(u32, img[60..64], 76, .little);
-    std.mem.writeInt(u32, img[64..68], 80, .little);
-    @memcpy(img[76..81], "boom\x00");
+    var img = boomBankImage();
     std.mem.writeInt(u32, img[116..120], 4500, .little); // DurationMs at Sound+36
-    std.mem.writeInt(i32, img[8..12], 120, .little);
     const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "fx.mbnk", img[0..120]);
     defer bank.deinit();
     // "<bank>/<sound>" and the bare name both resolve; an unknown name does not.
@@ -12467,21 +12444,12 @@ test "container resolves bank-prefixed sound names (Container_GetSound)" {
 }
 
 test "soundbank rejects lying u32 sound offsets without overflowing" {
-    var img: [200]u8 = undefined;
-    @memset(&img, 0);
-    const sb = openmiles.soundbank;
-    std.mem.writeInt(u32, img[0..4], sb.BANK_TAG, .little);
-    std.mem.writeInt(i32, img[4..8], 8, .little);
-    std.mem.writeInt(u32, img[32..36], 60, .little);
-    std.mem.writeInt(u32, img[52..56], 1, .little);
-    std.mem.writeInt(u32, img[60..64], 76, .little);
+    var img = boomBankImage();
     // DataOffset = maxInt(u32): every offset computation on this record must
     // widen/saturate instead of overflowing a u32 addition (panic in safe
     // builds, wrap -> bogus reads in release).
     std.mem.writeInt(u32, img[64..68], std.math.maxInt(u32), .little);
-    @memcpy(img[76..81], "boom\x00");
-    std.mem.writeInt(i32, img[8..12], 120, .little);
-    const bank = try sb.loadFromMemory(testing.allocator, "evil.mbnk", img[0..120]);
+    const bank = try openmiles.soundbank.loadFromMemory(testing.allocator, "evil.mbnk", img[0..120]);
     defer bank.deinit();
 
     var fname: [64]u8 = undefined;
@@ -12490,14 +12458,14 @@ test "soundbank rejects lying u32 sound offsets without overflowing" {
     try testing.expectEqual(@as(i32, 0), bank.soundAssetInfo("boom", &fname, null));
     try testing.expectEqual(@as(u8, 0), fname[0]);
     // Found by name but its record lies past the metadata: duration reports 0.
-    try testing.expectEqual(@as(?u32, 0), sb.containerSoundDurationMs("boom"));
+    try testing.expectEqual(@as(?u32, 0), openmiles.soundbank.containerSoundDurationMs("boom"));
 }
 
 test "MilesTextDumpEventSystem reports system/instance/persist counts" {
     api_miles.MilesShutdownEventSystem();
     defer api_miles.MilesShutdownEventSystem();
     _ = api_miles.MilesStartupEventSystem(null, 0, null, 0);
-    _ = api_miles.MilesStartSoundInstance(null, cstr2("a"), 0, 0, cstr2(""), null, 0, 0);
+    _ = api_miles.MilesStartSoundInstance(null, "a", 0, 0, "", null, 0, 0);
     const dump = api_miles.MilesTextDumpEventSystem() orelse return error.NoDump;
     defer std.c.free(dump);
     const text = std.mem.span(@as([*:0]const u8, @ptrCast(dump)));
@@ -12539,12 +12507,12 @@ test "MilesEnqueueEventByName resolves the event from the container and enqueues
     defer bank.deinit();
 
     // Enqueue by name -> creates a "boom" instance with the event's labels.
-    try testing.expect(api_miles.MilesEnqueueEventByName(cstr2("evt")) != 0);
-    try testing.expectEqual(@as(u64, 0), api_miles.MilesEnqueueEventByName(cstr2("nope")));
+    try testing.expect(api_miles.MilesEnqueueEventByName("evt") != 0);
+    try testing.expectEqual(@as(u64, 0), api_miles.MilesEnqueueEventByName("nope"));
 
     var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
     var info: api_miles.MILESEVENTSOUNDINFO = undefined;
-    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("ambient"), 0, @ptrCast(&info)));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "ambient", 0, @ptrCast(&info)));
     try testing.expectEqualStrings("boom", std.mem.span(info.UsedSound.?));
 }
 
@@ -13362,7 +13330,7 @@ test "perf: enumerating instances is linear, not quadratic" {
     ev.enumerate_for_test_visits = 0;
     var nx2: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
     var seen2: usize = 0;
-    while (api_miles.MilesEnumerateSoundInstances(null, &nx2, 0, cstr2("w299"), 0, @ptrCast(&info)) == 1) {
+    while (api_miles.MilesEnumerateSoundInstances(null, &nx2, 0, "w299", 0, @ptrCast(&info)) == 1) {
         seen2 += 1;
         if (seen2 > N) return error.TooMany;
     }
@@ -13386,7 +13354,7 @@ test "perf: enumerating instances is linear, not quadratic" {
     // Bound the terminating call alone: no scans past the cursor, only
     // its binary-search probes.
     ev.enumerate_for_test_visits = 0;
-    _ = api_miles.MilesEnumerateSoundInstances(null, &nx2, 0, cstr2("w299"), 0, @ptrCast(&info));
+    _ = api_miles.MilesEnumerateSoundInstances(null, &nx2, 0, "w299", 0, @ptrCast(&info));
     try testing.expect(ev.enumerate_for_test_visits <= log_steps);
 
     // One long-label entry against a star query that cannot match it:
@@ -14063,16 +14031,12 @@ test "a repeat direct load answers with the loaded module and one free keeps it"
     // no other test in this process registered its identity.
     const img_path = mock_plugin_path;
     std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
-    // Per-test tmp dir: a killed run's leftover under a fixed cwd name would be
-    // reused, and its stale module copy could change the identity under test.
-    var tmp = testing.tmpDir(.{});
+    var tmp: testing.TmpDir = undefined;
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
-    const dir_name = try std.fmt.bufPrint(&dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
-    const cwd = std.Io.Dir.cwd();
     var copy_buf: [512]u8 = undefined;
-    const copy_path = try std.fmt.bufPrint(&copy_buf, "{s}{c}mock.asi", .{ dir_name, std.fs.path.sep });
-    try cwd.copyFile(img_path, cwd, copy_path, openmiles.io, .{});
+    const copied = try mockPluginCopy(&tmp, &dir_buf, &copy_buf);
+    const copy_path = copied.copy_path;
 
     const api_rib = @import("api/rib.zig");
     const path_z = try testing.allocator.dupeSentinel(u8, copy_path, 0);

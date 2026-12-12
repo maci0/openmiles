@@ -347,6 +347,30 @@ fn freshTempImageId() !u64 {
     return std.mem.readInt(u64, &id_bytes, .little);
 }
 
+/// Redraw `id`: false (and the error surfaced) on entropy failure, so the
+/// caller fails closed instead of naming the image predictably.
+fn redrawTempImageId(id: *u64) bool {
+    id.* = freshTempImageId() catch |err| {
+        log("AIL_open_ASI_provider: no entropy for temp file name: {any}\n", .{err});
+        openmiles.setLastError("No entropy available for ASI temp file name");
+        return false;
+    };
+    return true;
+}
+
+/// Format the temp-image path, or fail closed.
+fn formatTempPath(path_buf: []u8, in_tmp_dir: bool, tmp_dir: ?[]const u8, id: u64) ?[:0]const u8 {
+    return if (in_tmp_dir) std.fmt.bufPrintSentinel(path_buf, "{s}om_asi_{x:016}.dll", .{ tmp_dir.?, id }, 0) catch |err| {
+        log("AIL_open_ASI_provider: cannot format temp path: {any}\n", .{err});
+        openmiles.setLastError("Failed to format temp path for ASI provider");
+        return null;
+    } else std.fmt.bufPrintSentinel(path_buf, ".{c}om_asi_{x:016}.dll", .{ std.fs.path.sep, id }, 0) catch |err| {
+        log("AIL_open_ASI_provider: cannot format temp path: {any}\n", .{err});
+        openmiles.setLastError("Failed to format temp path for ASI provider");
+        return null;
+    };
+}
+
 /// Whether `name` is one this module writes, so the sweep never takes a
 /// game's own file for an orphan.
 pub fn isTempImageName(name: []const u8) bool {
@@ -416,28 +440,18 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
     var created: ?std.Io.File = null;
     // No entropy, no unpredictable name: fail closed. Under simulation the
     // draw comes from the run's seed, so the name replays with the run.
-    var id_bytes: [8]u8 = undefined;
-    openmiles.randomNameBytes(&id_bytes) catch |err| {
+    var id: u64 = freshTempImageId() catch |err| {
         log("AIL_open_ASI_provider: no entropy for temp file name: {any}\n", .{err});
         openmiles.setLastError("No entropy available for ASI temp file name");
         return null;
     };
-    var id = std.mem.readInt(u64, &id_bytes, .little);
     const name_attempts = 4;
     for (0..name_attempts) |_| {
         // Bounded: a directory where every candidate is taken (pre-created
         // files, a stub filesystem) must reach the "no free temp name" report.
         var occupied: u32 = 0;
         while (true) {
-            path = if (in_tmp_dir) std.fmt.bufPrintSentinel(&path_buf, "{s}om_asi_{x:016}.dll", .{ tmp_dir.?, id }, 0) catch |err| {
-                log("AIL_open_ASI_provider: cannot format temp path: {any}\n", .{err});
-                openmiles.setLastError("Failed to format temp path for ASI provider");
-                return null;
-            } else std.fmt.bufPrintSentinel(&path_buf, ".{c}om_asi_{x:016}.dll", .{ std.fs.path.sep, id }, 0) catch |err| {
-                log("AIL_open_ASI_provider: cannot format temp path: {any}\n", .{err});
-                openmiles.setLastError("Failed to format temp path for ASI provider");
-                return null;
-            };
+            path = formatTempPath(&path_buf, in_tmp_dir, tmp_dir, id) orelse return null;
             if (!in_tmp_dir) break;
             if (openmiles.fs_compat.createFileAbsolute(io, path, .{ .exclusive = true, .permissions = temp_image_permissions })) |f| {
                 created = f;
@@ -452,18 +466,10 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
                         in_tmp_dir = false;
                         // The fallback create uses `path` as-is; a stale temp
                         // path would land back in the exhausted directory.
-                        path = std.fmt.bufPrintSentinel(&path_buf, ".{c}om_asi_{x:016}.dll", .{ std.fs.path.sep, id }, 0) catch |err| {
-                            log("AIL_open_ASI_provider: cannot format temp path: {any}\n", .{err});
-                            openmiles.setLastError("Failed to format temp path for ASI provider");
-                            return null;
-                        };
+                        path = formatTempPath(&path_buf, false, null, id) orelse return null;
                         break;
                     }
-                    id = freshTempImageId() catch |err| {
-                        log("AIL_open_ASI_provider: no entropy for temp file name: {any}\n", .{err});
-                        openmiles.setLastError("No entropy available for ASI temp file name");
-                        return null;
-                    };
+                    if (!redrawTempImageId(&id)) return null;
                     continue;
                 },
                 else => {
@@ -483,11 +489,7 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
             break;
         } else |cwd_err| switch (cwd_err) {
             error.PathAlreadyExists => {
-                id = freshTempImageId() catch |err| {
-                    log("AIL_open_ASI_provider: no entropy for temp file name: {any}\n", .{err});
-                    openmiles.setLastError("No entropy available for ASI temp file name");
-                    return null;
-                };
+                if (!redrawTempImageId(&id)) return null;
                 continue;
             },
             else => {

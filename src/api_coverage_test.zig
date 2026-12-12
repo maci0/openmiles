@@ -46,7 +46,6 @@ var scratch: [512]u8 align(64) = @splat(0);
 var u32o: u32 = 0;
 var i32o: i32 = 0;
 var f32o: f32 = 0;
-var pp: ?*anyopaque = null;
 var next: ?*anyopaque = null;
 var prov: ?*openmiles.Provider = null;
 var namep: [*:0]const u8 = "x";
