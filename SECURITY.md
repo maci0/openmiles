@@ -11,8 +11,9 @@ game-opened audio (built-in MP3/WAV/FLAC decode; Ogg Vorbis has no decoder
 compiled in and stays with an external `.asi` plugin), MIDI/XMIDI, DLS and
 MSS soundbanks, plus `.asi`/`.m3d`/`.flt` plugin DLLs loaded from the game
 directory. The built-in ASI stream decoder also opens a named audio file by
-path through the startup provider's RIB interface; its path-stat size cap is
-modelled with the other file decoders.
+path through the startup provider's RIB interface; its bounded
+whole-file read (256 MiB cap, grown-file refusal) is modelled with
+the other file decoders.
 
 [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) ranks current risks and cites
 each claimed control as a `file:line anchor`. `make check-threat-model` (also
@@ -38,7 +39,8 @@ This project defines no disclosure deadline or embargo policy yet.
   event bytecode, XMIDI/MIDI, MP3, WAV, FLAC, DLS), including the
   handle-named stream form of `AIL_open_stream`, the in-memory decode in
   `AIL_decompress_ASI`, and the built-in ASI stream decoder's by-path open
-  (MP3/WAV/FLAC only; its 256 MiB path-stat cap is the mitigation to test).
+  (MP3/WAV/FLAC only; its bounded whole-file read, 256 MiB cap with
+grown/short-read refusal, is the mitigation to test).
 - The temporary-file handling in `AIL_open_ASI_provider`, which writes a
   caller-supplied PE image to a temporary file before loading it. This symbol
   is in `never_export`: no shipped build exports it, so only in-process
