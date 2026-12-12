@@ -438,8 +438,8 @@ directory scan.
 2. `AIL_set_redist_directory` (`src/api/digital.zig:72 AIL_set_redist_directory`)
    records a game-supplied directory, and `loadAllAsi` scans it
    (`src/engine/digital.zig:1178 loadAllAsi`) on a directory change
-   (`src/root.zig:1535 loadAllAsi`) and when a digital driver opens
-   (`src/root.zig:1994 loadAllAsi`). The game may name any path, so a redist
+   (`src/root.zig:1592 loadAllAsi`) and when a digital driver opens
+   (`src/root.zig:2051 loadAllAsi`). The game may name any path, so a redist
    directory pointing at a download or per-user shared folder extends plugin
    execution to every plugin extension found there.
 3. `RIB_load_provider_library` (`src/api/rib.zig:578 RIB_load_provider_library`,
@@ -607,7 +607,7 @@ Controls present:
   `openmiles.randomNameBytes`, which draws from the run's seeded PRNG under a
   simulation and otherwise from `io.randomSecure`; failure to obtain entropy
   fails closed, never falling back to a guessable name
-  (`src/root.zig:1779 randomNameBytes`, called from
+  (`src/root.zig:1836 randomNameBytes`, called from
   `src/api/rib.zig:418 randomNameBytes`).
 - The file is created with `.exclusive = true` (`src/api/rib.zig:440 exclusive`),
   so a planted name cannot be opened for overwrite and a racing replacement
@@ -715,8 +715,8 @@ Gaps:
 | Release ELF hardening asserted (Linux `.so`) | `build.zig:892 link_z_relro`, `Makefile:479 check-install-set`, `Makefile:503 GNU_RELRO`, `Makefile:509 BIND_NOW` | Memory-corruption exploitability in the shipped Linux ReleaseFast library: full RELRO (`GNU_RELRO` + `BIND_NOW`) and a non-executable `GNU_STACK` asserted with a pinned `readelf` (`OBJDUMP_VERSION`) before the install set is accepted; stated in `build.zig` so a Zig bump flipping the linker default fails review instead of shipping unhardened. `readelf` is declared in the SBOM and setup gates (`scripts/gen_sbom.py:781 main`) |
 | Release attested pre-publish, draft, fail-on-unmatched | `.github/workflows/release.yml:580 provenance`, `.github/workflows/release.yml:602 draft` | Substituted/stale zip unverifiable; SHA256SUMS proves consistency, not origin |
 | Token minimization, tag validation | `.github/workflows/release.yml:22 permissions`, `.github/workflows/release.yml:59 TAG` | Build job gaining write scopes; dispatch tag steering publish |
-| Redist rescan only on an actual path change | `src/root.zig:1521 unchanged` | Repeated directory walks and double plugin loads from a game that re-sets the same redist path |
-| Redist path length refusal, MAX_PATH (260 UTF-16 units, 780 bytes UTF-8) | `src/root.zig:1493 redistPathFits` | An overlong redist path stored as its byte prefix, moving the plugin search to a parent directory the game never named; refusal keeps the previous directory and loads nothing |
+| Redist rescan only on an actual path change | `src/root.zig:1578 unchanged` | Repeated directory walks and double plugin loads from a game that re-sets the same redist path |
+| Redist path length refusal, MAX_PATH (260 UTF-16 units, 780 bytes UTF-8) | `src/root.zig:1550 redistPathFits` | An overlong redist path stored as its byte prefix, moving the plugin search to a parent directory the game never named; refusal keeps the previous directory and loads nothing |
 | Bank registry returns the loaded bank for a repeated path | `src/engine/soundbank.zig:109 registryAcquireBySource` | Duplicate copies of one bank accumulating on reload |
 | Stream ring depth clamped to the SDK range | `src/engine/stream_buffer.zig:122 clamped` | Caller-supplied buffer count turning into an oversized ring |
 | Mixer bus count capped per driver, 64 | `src/engine/digital.zig:793 max_mixer_buses`, `src/engine/digital.zig:1069 max_mixer_buses` | `AIL_allocate_bus` loop holding one node-graph sound group per call for the driver's life (no per-bus release, only `freeAllBusses` at `src/engine/digital.zig:1104 freeAllBusses`) |
@@ -804,7 +804,7 @@ and the registry caps in section 7) bound individual registries, not the process
   (`src/engine/digital.zig:1178 loadAllAsi`) loads every plugin extension
   there. The game is not restricted to its own directory, so a game honouring a
   per-user or downloaded content path opens a plugin execution path the user
-  did not install. The rescan-on-change check (`src/root.zig:1521 unchanged`)
+  did not install. The rescan-on-change check (`src/root.zig:1578 unchanged`)
   skips re-walking a re-set identical path, but a game alternating between two
   paths re-walks both.
 - **Write-path abuse through `AIL_WAV_file_write`.** The export creates or

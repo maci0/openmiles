@@ -1217,6 +1217,18 @@ var driver_create_mutex: std.Io.Mutex = .init;
 /// point calls isKnownDriver.
 var known_drivers: std.ArrayList(*DigitalDriver) = .empty;
 
+/// Lock-free mirror of `known_drivers` for per-frame 3D dispatch and the
+/// AIL_serve sole-driver check: slot i holds known_drivers.items[i] as an
+/// address (0 = none), and the count is the table length. Both move only
+/// under driver_table_mutex, swapped in the same order as the table's
+/// swapRemove (last into the hole), so readers bounded by the count see a
+/// consistent prefix. Fixed-size at the registration ceiling: no allocation,
+/// no growth, nothing to free on shutdown (the drain clears the table; the
+/// slots go stale but are never dereferenced, and the count reset below
+/// stops new readers from scanning them).
+var known_driver_slots: [max_tracked_drivers]std.atomic.Value(usize) = @splat(.init(0));
+var known_driver_count: std.atomic.Value(usize) = .init(0);
+
 /// Handles of every live MIDI driver, the digital table's counterpart. Every
 /// MidiDriver.init takes the single last_midi_driver slot, so a second device
 /// (AIL_DLS_open, AIL_create_wave_synthesizer) displaces the first; this table
@@ -1238,13 +1250,39 @@ pub fn registerDriver(driver: *DigitalDriver) bool {
         log("registerDriver: driver table allocation failed ({any}); this handle cannot be tracked\n", .{err});
         return false;
     };
+    // Publish into the lock-free dispatch slots after the table append, so
+    // isKnownDriver readers see a driver only once it is tracked for good.
+    known_driver_slots[known_drivers.items.len - 1].store(@intFromPtr(driver), .release);
+    known_driver_count.store(known_drivers.items.len, .release);
     return true;
 }
 
 pub fn unregisterDriver(driver: *DigitalDriver) void {
     driver_table_mutex.lockUncancelable(io);
     defer driver_table_mutex.unlock(io);
-    removeFirst(&known_drivers, driver);
+    // Unpublish from the lock-free slots before the table edit, so a racing
+    // isKnownDriver cannot see a member the table no longer holds. The count
+    // drops first: readers bound their scan by it, so the slot a swapRemove
+    // overwrites is never scanned with the old count. A driver the drain in
+    // closeAllDrivers already took whole is no longer in the table (its slot
+    // address is stale): removeFirst is then a no-op and the slots must not
+    // move, so membership is checked against the table, not the slots.
+    var table_index: ?usize = null;
+    for (known_drivers.items, 0..) |d, i| {
+        if (d == driver) {
+            table_index = i;
+            break;
+        }
+    }
+    if (table_index) |i| {
+        known_driver_count.store(known_drivers.items.len - 1, .release);
+        if (i + 1 < known_drivers.items.len) {
+            const moved = known_driver_slots[known_drivers.items.len - 1].load(.acquire);
+            known_driver_slots[i].store(moved, .release);
+        }
+        known_driver_slots[known_drivers.items.len - 1].store(0, .release);
+        removeFirst(&known_drivers, driver);
+    }
 }
 
 /// Remove `driver` from the MIDI table; true if it was there. The entry is a
@@ -1310,6 +1348,12 @@ pub fn closeAllDrivers() void {
     known_midi_drivers = .empty;
     var digital_drivers = known_drivers;
     known_drivers = .empty;
+    // Drain publishes no members: the count goes to zero under the lock, so a
+    // racing isKnownDriver sees no driver instead of a freed one. Slots are
+    // cleared in the same locked section: a driver re-registered later fills
+    // slot 0 first, and a stale address beyond the new count is never scanned.
+    for (&known_driver_slots) |*slot| slot.store(0, .release);
+    known_driver_count.store(0, .release);
     driver_table_mutex.unlock(io);
     // MIDI first: sequence voices attach to the digital engine and must stop
     // before it is torn down. Teardown is direct: the tables are drained, so a
@@ -1338,10 +1382,14 @@ pub fn serveAllDrivers() void {
     // is served from the next frame, as a walk just before its registration
     // would have missed it. No driver, or several: the locked table walk.
     if (lastDigitalDriver()) |only| {
-        driver_table_mutex.lockUncancelable(io);
-        const sole = known_drivers.items.len == 1 and known_drivers.items[0] == only;
-        driver_table_mutex.unlock(io);
-        if (sole) {
+        // Lock-free sole check: the slot count is the table length (both move
+        // only under driver_table_mutex, count stored last), and slot 0 is
+        // the sole member when the table holds one. Membership is an address
+        // compare, so a racing unregister cannot fault; a stale read just
+        // falls through to the locked walk, which serves from the table.
+        if (known_driver_count.load(.acquire) == 1 and
+            known_driver_slots[0].load(.acquire) == @intFromPtr(@as(*anyopaque, @ptrCast(only))))
+        {
             only.serve();
             return;
         }
@@ -1382,16 +1430,25 @@ pub fn filterForProvider(prov: *Provider) ?*Filter {
 }
 
 pub fn isKnownDriver(ptr: *anyopaque) bool {
-    // Fast path: the current driver is always in the table (registered before
-    // publication, unregistered after clearLastDigitalDriver), so per-frame 3D
-    // setters dispatch on an atomic load instead of a locked walk.
+    // Lock-free dispatch: the 3D setters run per frame on the game thread
+    // (api/3d.zig) while driver open/close on any thread take
+    // driver_table_mutex; a Sample3D handle misses the current-driver fast
+    // path below, so locking here made every 3D position/velocity/orientation
+    // call pay a mutex the open/close walk could contend. The slot array
+    // mirrors known_drivers under that lock (register/unregister only), and
+    // the count store is ordered last on both writes, so a reader bounded by
+    // the count sees a prefix of members: it may briefly miss a driver being
+    // registered (the caller then treats it as a Sample3D only inside that
+    // window, before DigitalDriver.init publishes it) and never sees a
+    // driver the table has dropped. Membership compares addresses only, never
+    // dereferences, so a stale slot after drain cannot fault.
+    const want = @intFromPtr(ptr);
     if (lastDigitalDriver()) |d| {
-        if (@as(*anyopaque, @ptrCast(d)) == ptr) return true;
+        if (@as(usize, @intFromPtr(@as(*anyopaque, @ptrCast(d)))) == want) return true;
     }
-    driver_table_mutex.lockUncancelable(io);
-    defer driver_table_mutex.unlock(io);
-    for (known_drivers.items) |d| {
-        if (@as(*anyopaque, @ptrCast(d)) == ptr) return true;
+    const count = known_driver_count.load(.acquire);
+    for (known_driver_slots[0..count]) |*slot| {
+        if (slot.load(.acquire) == want) return true;
     }
     return false;
 }

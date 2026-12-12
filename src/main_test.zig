@@ -7706,6 +7706,43 @@ test "a driver handle stays classifiable within the table ceiling" {
     for (drivers) |d| try testing.expect(!openmiles.isKnownDriver(@ptrCast(d)));
 }
 
+test "isKnownDriver stays exact across unregister, drain, and re-register" {
+    // The lock-free slot mirror must track the table through every order:
+    // middle unregister (swapRemove moves the last driver into the hole),
+    // a repeat unregister (the drain in closeAllDrivers already took the
+    // table whole, so deinit's unregister finds no member), and a fresh
+    // registration after a drain. A stale slot would misclassify a driver
+    // handle as a Sample3D (or the reverse) in the 3D setters.
+    const allocator = testing.allocator;
+    const d1 = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    const d2 = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    const d3 = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    try testing.expect(openmiles.isKnownDriver(@ptrCast(d1)));
+    try testing.expect(openmiles.isKnownDriver(@ptrCast(d2)));
+    try testing.expect(openmiles.isKnownDriver(@ptrCast(d3)));
+
+    // Middle out: d3 moves into d2's slot; both neighbours stay known.
+    d2.deinit();
+    try testing.expect(!openmiles.isKnownDriver(@ptrCast(d2)));
+    try testing.expect(openmiles.isKnownDriver(@ptrCast(d1)));
+    try testing.expect(openmiles.isKnownDriver(@ptrCast(d3)));
+
+    // Drain takes the table whole and frees every drained driver itself
+    // (closeAllDrivers calls destroyDigitalDriver), plus any driver another
+    // test left open; the slot mirror must read empty for the drained bases
+    // and exact again for a fresh registration. A second deinit of a drained
+    // handle would double-free, so the drained pointers are only compared.
+    openmiles.closeAllDrivers();
+    try testing.expect(!openmiles.isKnownDriver(@ptrCast(d1)));
+    try testing.expect(!openmiles.isKnownDriver(@ptrCast(d3)));
+
+    const d4 = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer d4.deinit();
+    try testing.expect(openmiles.isKnownDriver(@ptrCast(d4)));
+    // A Sample3D-like foreign address never matches a slot.
+    try testing.expect(!openmiles.isKnownDriver(@ptrCast(@as([*]u8, @ptrCast(d4)) + 1)));
+}
+
 test "Sample setPlaybackRate ignores rate <= 0 (SDK behavior)" {
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
