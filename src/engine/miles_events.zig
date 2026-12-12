@@ -261,8 +261,8 @@ const NameKey = struct {
 
     fn init(self: *NameKey, name: []const u8) void {
         self.* = .{};
-        if (textkey.fitsFolded(self.buf.len, name)) {
-            self.key = textkey.writeFolded(&self.buf, name);
+        if (textkey.writeFoldedIfFits(&self.buf, name)) |key| {
+            self.key = key;
             return;
         }
         // Too long for the stack. A failed copy leaves the key empty, so the

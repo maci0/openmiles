@@ -389,8 +389,8 @@ pub const Bank = struct {
         // the scan would find. A probe whose key exceeds the stack buffer
         // (or an allocation failure) reads as unavailable and scans instead.
         var buf: [512]u8 = undefined;
-        if (textkey.fitsFolded(buf.len, target)) {
-            return if (ix.map.get(textkey.writeFolded(&buf, target))) |e| .{ .entry = e } else .absent;
+        if (textkey.writeFoldedIfFits(&buf, target)) |key| {
+            return if (ix.map.get(key)) |e| .{ .entry = e } else .absent;
         }
         const heap = textkey.allocFolded(self.allocator, target) catch |err| {
             log("soundbank: cannot copy lookup name '{s}' ({any}); the entry reads as unavailable\n", .{ target, err });

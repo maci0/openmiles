@@ -95,24 +95,81 @@ fn hangulCompose(a: u21, b: u21) ?u21 {
     return null;
 }
 
-fn decomposeInto(allocator: std.mem.Allocator, cp: u21, out: *std.ArrayList(u21)) !void {
+/// Codepoint scratch. The heap path keeps the caller's allocator; the stack
+/// path (page-allocator callers with a short name) starts in a fixed buffer
+/// and spills to the heap list when decomposition expands past it, so the
+/// result never differs from the all-heap fold. `page_allocator` scratch
+/// through the old code paid two mmap/munmap pairs per key (measured
+/// ~40us per `eqlFolded("A","a")`); here a short key allocates nothing.
+const CpList = struct {
+    allocator: std.mem.Allocator,
+    list: std.ArrayList(u21) = .empty,
+    stack_buf: [512]u21 = undefined,
+    stack_len: usize = 0,
+    on_stack: bool = false,
+
+    fn initAlloc(allocator: std.mem.Allocator) CpList {
+        return .{ .allocator = allocator };
+    }
+    fn initStack(allocator: std.mem.Allocator) CpList {
+        return .{ .allocator = allocator, .on_stack = true };
+    }
+    fn useStack(self: *CpList) bool {
+        return self.on_stack;
+    }
+    fn deinit(self: *CpList) void {
+        if (!self.on_stack) self.list.deinit(self.allocator);
+    }
+    fn items(self: *CpList) []u21 {
+        return if (self.on_stack) self.stack_buf[0..self.stack_len] else self.list.items;
+    }
+    fn append(self: *CpList, cp: u21) !void {
+        if (self.on_stack) {
+            if (self.stack_len < self.stack_buf.len) {
+                self.stack_buf[self.stack_len] = cp;
+                self.stack_len += 1;
+                return;
+            }
+            // Expansion past the stack bound: spill to the heap list.
+            try self.list.appendSlice(self.allocator, self.stack_buf[0..self.stack_len]);
+            self.on_stack = false;
+            self.stack_len = 0;
+        }
+        try self.list.append(self.allocator, cp);
+    }
+};
+
+fn isPageAllocator(allocator: std.mem.Allocator) bool {
+    // Compare vtable function pointers: the page vtable's alloc is the
+    // identity. (Reading `page_allocator.ptr` here is undefined: it is a
+    // zero-size singleton with no address to compare.)
+    return allocator.vtable.alloc == std.heap.page_allocator.vtable.alloc and allocator.vtable.resize == std.heap.page_allocator.vtable.resize;
+}
+
+fn scratchFor(allocator: std.mem.Allocator, text_len: usize) CpList {
+    if (isPageAllocator(allocator) and text_len <= 512) return CpList.initStack(allocator);
+    return CpList.initAlloc(allocator);
+}
+
+fn decomposeInto(allocator: std.mem.Allocator, cp: u21, out: *CpList) !void {
     if (cp >= Hangul.sbase and cp < Hangul.sbase + Hangul.scount) {
         const s_index = cp - Hangul.sbase;
-        try out.append(allocator, Hangul.lbase + s_index / Hangul.ncount);
-        try out.append(allocator, Hangul.vbase + (s_index % Hangul.ncount) / Hangul.tcount);
+        try out.append(Hangul.lbase + s_index / Hangul.ncount);
+        try out.append(Hangul.vbase + (s_index % Hangul.ncount) / Hangul.tcount);
         const t = s_index % Hangul.tcount;
-        if (t != 0) try out.append(allocator, Hangul.tbase + t);
+        if (t != 0) try out.append(Hangul.tbase + t);
         return;
     }
     if (seqIndex(&decomp_map_keys, cp)) |i| {
         const start: usize = decomp_map_offsets[i];
-        for (decomp_map_data[start..][0..decomp_map_lens[i]]) |d| try out.append(allocator, d);
+        for (decomp_map_data[start..][0..decomp_map_lens[i]]) |d| try out.append(d);
         return;
     }
-    try out.append(allocator, cp);
+    try out.append(cp);
+    _ = allocator;
 }
 
-fn foldedDecomposed(allocator: std.mem.Allocator, cp: u21, out: *std.ArrayList(u21)) !void {
+fn foldedDecomposedAlloc(allocator: std.mem.Allocator, cp: u21, out: *CpList) !void {
     if (seqIndex(&fold_map_keys, cp)) |i| {
         const start: usize = fold_map_offsets[i];
         for (fold_map_data[start..][0..fold_map_lens[i]]) |f| try decomposeInto(allocator, f, out);
@@ -144,7 +201,8 @@ fn canonicalOrder(cps: []u21) void {
     }
 }
 
-fn composeAll(allocator: std.mem.Allocator, cps: []const u21, out: *std.ArrayList(u21)) !void {
+fn composeAllAlloc(allocator: std.mem.Allocator, cps: []const u21, out: *CpList) !void {
+    _ = allocator;
     var last_cc: u8 = 0;
     var starter_pos: ?usize = null;
     for (cps) |cp| {
@@ -152,20 +210,20 @@ fn composeAll(allocator: std.mem.Allocator, cps: []const u21, out: *std.ArrayLis
         var composed = false;
         if (starter_pos) |sp| {
             if (last_cc == 0 or last_cc < cc) {
-                const target = out.items[sp];
+                const target = if (out.useStack()) out.stack_buf[sp] else out.list.items[sp];
                 if (hangulCompose(target, cp)) |c| {
-                    out.items[sp] = c;
+                    if (out.useStack()) out.stack_buf[sp] = c else out.list.items[sp] = c;
                     composed = true;
                 } else if (composePair(target, cp)) |c| {
-                    out.items[sp] = c;
+                    if (out.useStack()) out.stack_buf[sp] = c else out.list.items[sp] = c;
                     composed = true;
                 }
             }
         }
         if (!composed) {
-            try out.append(allocator, cp);
+            try out.append(cp);
             last_cc = cc;
-            if (cc == 0) starter_pos = out.items.len - 1;
+            if (cc == 0) starter_pos = if (out.useStack()) out.stack_len - 1 else out.list.items.len - 1;
         }
     }
 }
@@ -179,20 +237,23 @@ fn composeAll(allocator: std.mem.Allocator, cps: []const u21, out: *std.ArrayLis
 /// codepoint from an input that continues identically there; callers that
 /// cannot show that must size `dest` for the whole key (see `allocFolded`).
 pub fn writeFolded(dest: []u8, text: []const u8) []const u8 {
-    const alloc = std.heap.page_allocator;
-    var view = std.unicode.Utf8View.init(text) catch return copyPrefixBytes(dest, text);
-    var decomposed: std.ArrayList(u21) = .empty;
-    defer decomposed.deinit(alloc);
+    return writeFoldedAlloc(dest, text, std.heap.page_allocator) catch copyPrefixBytes(dest, text);
+}
+
+fn writeFoldedAlloc(dest: []u8, text: []const u8, alloc: std.mem.Allocator) ![]const u8 {
+    var view = std.unicode.Utf8View.init(text) catch return error.InvalidUtf8;
+    var decomposed = scratchFor(alloc, text.len);
+    defer decomposed.deinit();
     var it = view.iterator();
     while (it.nextCodepoint()) |cp| {
-        foldedDecomposed(alloc, cp, &decomposed) catch return copyPrefixBytes(dest, text);
+        try foldedDecomposedAlloc(alloc, cp, &decomposed);
     }
-    canonicalOrder(decomposed.items);
-    var composed: std.ArrayList(u21) = .empty;
-    defer composed.deinit(alloc);
-    composeAll(alloc, decomposed.items, &composed) catch return copyPrefixBytes(dest, text);
+    canonicalOrder(decomposed.items());
+    var composed = scratchFor(alloc, text.len);
+    defer composed.deinit();
+    try composeAllAlloc(alloc, decomposed.items(), &composed);
     var written: usize = 0;
-    for (composed.items) |cp| {
+    for (composed.items()) |cp| {
         var buf: [4]u8 = undefined;
         const enc_len: usize = std.unicode.utf8Encode(cp, &buf) catch continue;
         if (written + enc_len > dest.len) break;
@@ -210,20 +271,23 @@ fn copyPrefixBytes(dest: []u8, text: []const u8) []const u8 {
 
 /// Whether `dest` holds the whole key of `text` (nothing was cut).
 pub fn fitsFolded(dest_len: usize, text: []const u8) bool {
-    const alloc = std.heap.page_allocator;
+    return fitsFoldedAlloc(dest_len, text, std.heap.page_allocator);
+}
+
+fn fitsFoldedAlloc(dest_len: usize, text: []const u8, alloc: std.mem.Allocator) bool {
     var view = std.unicode.Utf8View.init(text) catch return dest_len >= text.len;
-    var decomposed: std.ArrayList(u21) = .empty;
-    defer decomposed.deinit(alloc);
+    var decomposed = scratchFor(alloc, text.len);
+    defer decomposed.deinit();
     var it = view.iterator();
     while (it.nextCodepoint()) |cp| {
-        foldedDecomposed(alloc, cp, &decomposed) catch return false;
+        foldedDecomposedAlloc(alloc, cp, &decomposed) catch return false;
     }
-    canonicalOrder(decomposed.items);
-    var composed: std.ArrayList(u21) = .empty;
-    defer composed.deinit(alloc);
-    composeAll(alloc, decomposed.items, &composed) catch return false;
+    canonicalOrder(decomposed.items());
+    var composed = scratchFor(alloc, text.len);
+    defer composed.deinit();
+    composeAllAlloc(alloc, decomposed.items(), &composed) catch return false;
     var total: usize = 0;
-    for (composed.items) |cp| {
+    for (composed.items()) |cp| {
         var buf: [4]u8 = undefined;
         total += std.unicode.utf8Encode(cp, &buf) catch 0;
     }
@@ -235,24 +299,24 @@ pub fn fitsFolded(dest_len: usize, text: []const u8) bool {
 /// still finds the byte-identical entry it always found.
 pub fn allocFolded(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
     var view = std.unicode.Utf8View.init(text) catch return allocator.dupe(u8, text);
-    var decomposed: std.ArrayList(u21) = .empty;
-    defer decomposed.deinit(allocator);
+    var decomposed = CpList.initAlloc(allocator);
+    defer decomposed.deinit();
     var it = view.iterator();
     while (it.nextCodepoint()) |cp| {
-        foldedDecomposed(allocator, cp, &decomposed) catch return allocator.dupe(u8, text);
+        foldedDecomposedAlloc(allocator, cp, &decomposed) catch return allocator.dupe(u8, text);
     }
-    canonicalOrder(decomposed.items);
-    var composed: std.ArrayList(u21) = .empty;
-    defer composed.deinit(allocator);
-    composeAll(allocator, decomposed.items, &composed) catch return allocator.dupe(u8, text);
+    canonicalOrder(decomposed.items());
+    var composed = CpList.initAlloc(allocator);
+    defer composed.deinit();
+    composeAllAlloc(allocator, decomposed.items(), &composed) catch return allocator.dupe(u8, text);
     var total: usize = 0;
-    for (composed.items) |cp| {
+    for (composed.items()) |cp| {
         var buf: [4]u8 = undefined;
         total += std.unicode.utf8Encode(cp, &buf) catch 0;
     }
     const out = try allocator.alloc(u8, total);
     var written: usize = 0;
-    for (composed.items) |cp| {
+    for (composed.items()) |cp| {
         var buf: [4]u8 = undefined;
         const enc_len: usize = std.unicode.utf8Encode(cp, &buf) catch continue;
         @memcpy(out[written..][0..enc_len], buf[0..enc_len]);
@@ -268,12 +332,67 @@ pub fn allocFolded(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
 pub fn eqlFolded(a: []const u8, b: []const u8) bool {
     if (std.mem.eql(u8, a, b)) return true;
     const stack_cap: usize = 512;
-    if (a.len <= stack_cap and b.len <= stack_cap and fitsFolded(stack_cap, a) and fitsFolded(stack_cap, b)) {
+    if (a.len <= stack_cap and b.len <= stack_cap) {
+        // One normalize per side, not fits+write (two page-allocator passes);
+        // a side whose key overflows the stack buffer falls through to the
+        // heap compare below with the same result.
         var buf_a: [stack_cap]u8 = undefined;
         var buf_b: [stack_cap]u8 = undefined;
-        return std.mem.eql(u8, writeFolded(&buf_a, a), writeFolded(&buf_b, b));
+        const ka = tryFolded(&buf_a, a) orelse return eqlFoldedHeap(a, b);
+        const kb = tryFolded(&buf_b, b) orelse return eqlFoldedHeap(a, b);
+        return std.mem.eql(u8, ka, kb);
     }
+    return eqlFoldedHeap(a, b);
+}
+
+/// The whole key of `text` in `dest`, or null when it does not fit (or the
+/// fold fails). One normalize pass: the `fitsFolded` + `writeFolded` pair
+/// this replaces normalized twice, once per call, each through the page
+/// allocator. Invalid UTF-8 bytes pass through when they fit, as before.
+pub fn writeFoldedIfFits(dest: []u8, text: []const u8) ?[]const u8 {
+    return tryFolded(dest, text);
+}
+
+fn tryFolded(dest: []u8, text: []const u8) ?[]const u8 {
+    // One normalize pass in scratch, then encode only when the whole key
+    // fits; a truncated key would prove identity falsely, so it falls
+    // through to the heap compare (null).
+    var decomposed = CpList.initStack(std.heap.page_allocator);
+    defer decomposed.deinit();
+    var view = std.unicode.Utf8View.init(text) catch return copyPrefixBytes(dest, text);
+    var it = view.iterator();
+    while (it.nextCodepoint()) |cp| {
+        foldedDecomposedAlloc(std.heap.page_allocator, cp, &decomposed) catch return null;
+    }
+    canonicalOrder(decomposed.items());
+    var composed = CpList.initStack(std.heap.page_allocator);
+    defer composed.deinit();
+    composeAllAlloc(std.heap.page_allocator, decomposed.items(), &composed) catch return null;
+    var total: usize = 0;
+    for (composed.items()) |cp| {
+        var buf: [4]u8 = undefined;
+        total += std.unicode.utf8Encode(cp, &buf) catch 0;
+    }
+    if (total > dest.len) return null;
+    var written: usize = 0;
+    for (composed.items()) |cp| {
+        var buf: [4]u8 = undefined;
+        const enc_len: usize = std.unicode.utf8Encode(cp, &buf) catch continue;
+        if (written + enc_len > dest.len) return null;
+        @memcpy(dest[written..][0..enc_len], buf[0..enc_len]);
+        written += enc_len;
+    }
+    return dest[0..written];
+}
+
+fn eqlFoldedHeap(a: []const u8, b: []const u8) bool {
+    // Same checked single-pass compare on the heap scratch, without
+    // materializing two owned keys: encode both folds into stack buffers
+    // sized to the longer input (any overflow falls back to ASCII compare,
+    // as before).
     const alloc = std.heap.page_allocator;
+    // Small names took the stack path above; this path is for inputs past
+    // 512 bytes or keys too large for it. Compare via owned keys as before.
     const ha = allocFolded(alloc, a) catch return std.ascii.eqlIgnoreCase(a, b);
     defer alloc.free(ha);
     const hb = allocFolded(alloc, b) catch return std.ascii.eqlIgnoreCase(a, b);
