@@ -58,6 +58,19 @@ OpenMiles records notable changes using
   expansion exceeds 32 bytes (`floatMax(f32)` needs 39, the smallest
   subnormal 47): it now retries in scientific form, as the SDK's `%g`
   emits for such magnitudes, before reporting the buffer too small.
+- The release-version gate was red on a clean tree: `## [0.14.15]` was
+  cut in `eaf8ef2`, and consumer-facing commit `390083f` (comment-only
+  wording in `src/engine/audio_detect.zig` plus the `src/fuzz_test.zig`
+  suite header, and a plugin-scan correction in `docs/MSS_PLUGINS.md`)
+  landed after the `## [0.14.14]` cut in `06aa881` with no CHANGELOG.md
+  entry at or after it before the `0.14.15` cut, so the pre-cut check
+  reports the section outrun by the code it claims to describe. This
+  section records that commit in the next version instead of extending
+  the cut section, and bumps `.version` past `0.14.15` in the same
+  change, with the `TEST_VERSION` fallback and the SBOM regenerated to
+  match (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`), as the
+  Release process above prescribes. No behaviour change: the engine and
+  test edits are comment wording only.
 
 ## [0.14.15] - 2026-12-12
 
