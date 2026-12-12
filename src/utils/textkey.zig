@@ -360,6 +360,34 @@ fn compareBytesN(a: []const u8, b: []const u8, n: usize) i32 {
 /// stack buffers. Invalid UTF-8 compares as bytes, as it always has.
 pub fn eqlFolded(a: []const u8, b: []const u8) bool {
     if (std.mem.eql(u8, a, b)) return true;
+    // ASCII fast path: ASCII is its own NFC, and ASCII case folding is
+    // `toLower`, so two all-ASCII inputs compare without normalizing either
+    // side. Every scan loop that calls this per entry (sound names, event
+    // labels) pays two full folds per compare on the slow path; a non-ASCII
+    // byte on either side falls through to the full fold below unchanged.
+    {
+        var ascii = true;
+        const n = @min(a.len, b.len);
+        for (a[0..n], b[0..n]) |ca, cb| {
+            if (ca >= 0x80 or cb >= 0x80) {
+                ascii = false;
+                break;
+            }
+            if (std.ascii.toLower(ca) != std.ascii.toLower(cb)) return false;
+        }
+        if (ascii) {
+            // Both sides ASCII so far: keys differ in length, hence differ.
+            // A non-ASCII byte past the prefix falls through to the fold.
+            if (a.len == b.len) return true;
+            for (a[n..]) |c| if (c >= 0x80) {
+                ascii = false;
+            };
+            for (b[n..]) |c| if (c >= 0x80) {
+                ascii = false;
+            };
+            if (ascii) return false;
+        }
+    }
     const stack_cap: usize = 512;
     if (a.len <= stack_cap and b.len <= stack_cap) {
         // One normalize per side, not fits+write (two page-allocator passes);

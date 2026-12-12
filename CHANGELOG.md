@@ -58,6 +58,23 @@ OpenMiles records notable changes using
   workflows unset them before extracting pinned tool tarballs, so host
   environment cannot steer extraction of the hash-verified archives.
 - The ELF hardening gate also rejects a `TEXTREL` dynamic relocation.
+- `.version` is bumped past `0.14.4` in the same commit as this section,
+  with the `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`):
+  consumer-facing commits after the `## [0.14.4]` cut (`809a535`) also
+  landed after the `## [0.14.3]` cut with no CHANGELOG.md entry at or
+  after them before the `0.14.4` cut, so the release gate read both as
+  unrecorded (the pre-cut check on `2ca893e`, the post-cut check on
+  `d36a16a`).
+- Name and label comparisons skip the full Unicode fold for all-ASCII
+  inputs (`src/utils/textkey.zig`, `src/engine/miles_events.zig`,
+  `src/api/miles.zig`): `eqlFolded` compared two ASCII names by folding
+  and NFC-normalizing both sides on every call, and the Miles label
+  filters re-scanned the query to its NUL for every instance passed.
+  ASCII is its own NFC and ASCII folding is lowercasing, so both paths
+  now answer without normalizing or re-spanning; a non-ASCII byte on
+  either side still takes the full fold, and no exported behaviour
+  changes.
 
 ## [0.14.4] - 2026-12-12
 

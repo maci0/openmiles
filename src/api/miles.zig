@@ -284,7 +284,7 @@ pub fn MilesStopSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.wi
         return 0;
     }) else null;
     defer if (owned) |q| openmiles.global_allocator.free(q);
-    const query: ?[*:0]const u8 = if (owned) |q| q.ptr else labels;
+    const query: []const u8 = if (owned) |q| q else if (labels) |p| std.mem.span(p) else "";
     // One forward compaction: survivors shift down in place (id-ordered, as
     // in expireAndReapInstances) and the tail shrinks once, not
     // O(removed * live) orderedRemove memmoves. Destroys run in the same
@@ -292,7 +292,7 @@ pub fn MilesStopSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.wi
     var n: u64 = 0;
     var w: usize = 0;
     for (ev.g_instances.items) |inst| {
-        if (ev.matchFilter(inst, query, filter)) {
+        if (ev.matchFilterSpan(inst, query, filter)) {
             ev.destroyInstance(inst);
             n += 1;
         } else {
@@ -307,10 +307,11 @@ pub fn MilesPauseSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.w
     ev.stateLock();
     defer ev.stateUnlock();
     const now = openmiles.getMsCount64();
+    const query: []const u8 = if (labels) |p| std.mem.span(p) else "";
     var n: u64 = 0;
     for (ev.g_instances.items) |inst| {
         if (inst.paused) continue;
-        if (!ev.matchFilter(inst, labels, filter)) continue;
+        if (!ev.matchFilterSpan(inst, query, filter)) continue;
         inst.paused = true;
         inst.paused_at_ms = now;
         n += 1;
@@ -321,10 +322,11 @@ pub fn MilesResumeSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.
     ev.stateLock();
     defer ev.stateUnlock();
     const now = openmiles.getMsCount64();
+    const query: []const u8 = if (labels) |p| std.mem.span(p) else "";
     var n: u64 = 0;
     for (ev.g_instances.items) |inst| {
         if (!inst.paused) continue;
-        if (!ev.matchFilter(inst, labels, filter)) continue;
+        if (!ev.matchFilterSpan(inst, query, filter)) continue;
         inst.paused = false;
         if (now > inst.paused_at_ms) inst.start_ms += now - inst.paused_at_ms;
         n += 1;
@@ -378,10 +380,11 @@ pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque,
         }
         start = lo;
     }
+    const query: []const u8 = if (labels) |p| std.mem.span(p) else "";
     for (ev.g_instances.items[start..]) |inst| {
         ev.enumerate_for_test_visits += 1;
         ev.expireInstanceAt(inst, now);
-        if (!ev.matchFilter(inst, labels, filter)) continue;
+        if (!ev.matchFilterSpan(inst, query, filter)) continue;
         found = inst;
         break;
     }

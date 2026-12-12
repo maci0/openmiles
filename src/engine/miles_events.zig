@@ -166,7 +166,10 @@ fn globMatchBytes(pat: []const u8, text: []const u8) bool {
 // token-glob covers the common stop/enumerate-by-label case and beats
 // ignoring labels.)
 fn labelMatch(labels: []const u8, query: ?[*:0]const u8) bool {
-    const q = if (query) |p| std.mem.span(p) else "";
+    return labelMatchSpan(labels, if (query) |p| std.mem.span(p) else "");
+}
+
+fn labelMatchSpan(labels: []const u8, q: []const u8) bool {
     if (q.len == 0) return true;
     if (labels.len == 0) return false;
     // Charge this entry's tokenize scans (query span plus labels scan):
@@ -964,8 +967,15 @@ pub fn freeSystem(sys: *EventSystem) void {
 // An instance matches a stop/pause/resume filter when its status bit is in the
 // filter (filter 0 = all) and its labels match the query (null/empty = all).
 pub fn matchFilter(inst: *const SoundInstance, labels: ?[*:0]const u8, filter: u64) bool {
+    return matchFilterSpan(inst, if (labels) |p| std.mem.span(p) else "", filter);
+}
+
+/// `matchFilter` with the query already spanned. Callers that filter a list
+/// of instances against one query span it once here instead of re-scanning
+/// the query to its NUL for every instance.
+pub fn matchFilterSpan(inst: *const SoundInstance, query: []const u8, filter: u64) bool {
     const status_ok = filter == 0 or (@as(u64, @intCast(inst.status)) & filter) != 0;
-    return status_ok and labelMatch(inst.labels, labels);
+    return status_ok and labelMatchSpan(inst.labels, query);
 }
 // --- Event command queue (audition/remote-control build API) ---
 // Builders accumulate per-token state (system context, user buffer) and
