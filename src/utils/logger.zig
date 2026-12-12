@@ -471,6 +471,12 @@ fn writeConfigLine(buf: []u8) []const u8 {
 /// build, and nothing in the loaded image confirms the two agree. The log is
 /// where a mismatch becomes visible.
 fn logConfigOnce() void {
+    // Fast path: once claimed, every later record skips the lock. The claim
+    // is stored before the render starts, so a reader that sees it true
+    // needs nothing the render produces; the lock below still serializes
+    // the one claiming render. Without this, every log() call (161 sites,
+    // audio thread included) blocks on `mutex` behind an emit() flush.
+    if (@atomicLoad(bool, &config_logged, .acquire)) return;
     // Claim under `mutex`: the claim check, the render (which reads the path
     // buffer and debug_source init() writes under the same lock), and the
     // flag store must be one step, or two racing log() calls both render
@@ -531,6 +537,21 @@ fn sanitizeText(text: []u8) usize {
     var read: usize = 0;
     var write: usize = 0;
     while (read < text.len) {
+        // ASCII fast path: the byte is its own codepoint, so the decode
+        // below would only re-derive it. Neutralization for ASCII is
+        // exactly tab-and-printable passes, C0/DEL becomes '.', matching
+        // neutralizeCodepoint (its C1/bidi sets start at 0x80).
+        const b = text[read];
+        if (b < 0x80) {
+            if (b == '\t' or (b >= 0x20 and b != 0x7f)) {
+                text[write] = b;
+            } else {
+                text[write] = '.';
+            }
+            read += 1;
+            write += 1;
+            continue;
+        }
         const width = std.unicode.utf8ByteSequenceLength(text[read]) catch 1;
         const end = @min(read + width, text.len);
         const cp = std.unicode.utf8Decode(text[read..end]) catch {
