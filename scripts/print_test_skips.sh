@@ -137,23 +137,16 @@ usage() {
 
 # Parsed before any probe, so answers do not depend on fixtures and a
 # mistyped argument is a usage error, not a run that prints the notes.
-# -h/--help wins from any position, even after a stray token (as in the C
-# harnesses' test_utils.h), so it is scanned first. --version works only as
-# the sole argument; anything beside it is a bad invocation.
-for arg in "$@"; do
-  case "${arg}" in
-    --) break ;;
-    -h | --help)
-      set +e
-      usage
-      rc=$?
-      set -e
-      [ "${rc}" -eq 0 ] || exit 1
-      exit 0
-      ;;
-    *) ;;
-  esac
-done
+# -h/--help and --version work only as the sole argument; anything beside
+# them is a bad invocation, as in the Python gates.
+if [ "$#" -eq 1 ] && { [ "${1}" = "-h" ] || [ "${1}" = "--help" ]; }; then
+  set +e
+  usage
+  rc=$?
+  set -e
+  [ "${rc}" -eq 0 ] || exit 1
+  exit 0
+fi
 if [ "$#" -eq 1 ] && [ "${1}" = "--version" ]; then
   # The project version, from build.zig.zon as on scripts/*.py gates.
   v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon) || exit 1
@@ -165,6 +158,15 @@ for arg in "$@"; do
   if [ "${arg}" = "--" ] && [ -z "${seen_dashdash}" ]; then
     seen_dashdash=1
     continue
+  fi
+  if { [ "${arg}" = "-h" ] || [ "${arg}" = "--help" ]; } && [ -z "${seen_dashdash}" ]; then
+    printf '%s: --help takes no other arguments\n' "${0##*/}" >&2 || exit 1
+    set +e
+    usage >&2
+    rc=$?
+    set -e
+    [ "${rc}" -eq 0 ] || exit 1
+    exit 2
   fi
   if [ "${arg}" = "--version" ] && [ -z "${seen_dashdash}" ]; then
     printf '%s: --version takes no other arguments\n' "${0##*/}" >&2 || exit 1

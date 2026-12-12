@@ -86,23 +86,17 @@ usage() {
 
 # Positionals only. A leading-dash argument before "--" is a mistyped flag, not
 # a file name (passed through it would create a file named after it or fail
-# inside dirname), so it is a usage error naming the mistake. -h/--help work
-# from any position: `package_release.sh out.zip --help` prints help instead of
-# using --help as the checksum path.
-for arg in "$@"; do
-  case "${arg}" in
-    --) break ;;
-    -h | --help)
-      set +e
-      usage
-      rc=$?
-      set -e
-      [ "${rc}" -eq 0 ] || exit 1
-      exit 0
-      ;;
-    *) ;;
-  esac
-done
+# inside dirname), so it is a usage error naming the mistake. -h/--help and
+# --version work only as the sole argument; beside a file name they are a
+# bad invocation, as in the Python gates.
+if [ "$#" -eq 1 ] && { [ "${1}" = "-h" ] || [ "${1}" = "--help" ]; }; then
+  set +e
+  usage
+  rc=$?
+  set -e
+  [ "${rc}" -eq 0 ] || exit 1
+  exit 0
+fi
 if [ "$#" -eq 1 ] && [ "${1}" = "--version" ]; then
   # The project version, from build.zig.zon as on the scripts/*.py gates.
   v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon) || exit 1
@@ -133,6 +127,15 @@ for arg in "$@"; do
     --) seen_dashdash=1 ;;
     --version)
       printf '%s: --version takes no other arguments\n' "${0##*/}" >&2 || exit 1
+      set +e
+      usage >&2
+      rc=$?
+      set -e
+      [ "${rc}" -eq 0 ] || exit 1
+      exit 2
+      ;;
+    -h | --help)
+      printf '%s: --help takes no other arguments\n' "${0##*/}" >&2 || exit 1
       set +e
       usage >&2
       rc=$?

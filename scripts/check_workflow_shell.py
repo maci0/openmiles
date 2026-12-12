@@ -472,6 +472,7 @@ def main() -> int:
 
     total = 0
     problems: list[str] = []
+    clean: list[str] = []
     for path in workflow_files():
         script, blocks = parse(path)
         total += len(blocks)
@@ -480,13 +481,20 @@ def main() -> int:
         if findings:
             problems.extend(findings)
             continue
-        print(f"{path.relative_to(ROOT)}: {len(blocks)} run block(s) clean")
+        clean.append(f"{path.relative_to(ROOT)}: {len(blocks)} run block(s) clean")
 
     if problems:
+        # stdout stays the clean passing report; buffered per-file lines
+        # join the findings on stderr.
+        for line in clean:
+            print(line, file=sys.stderr)
         print(f"{len(problems)} shellcheck finding(s) in the workflow run blocks:", file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
         return 1
+
+    for line in clean:
+        print(line)
 
     print(f"workflow shell: {total} run block(s) shellcheck clean")
     return 0

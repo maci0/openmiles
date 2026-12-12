@@ -56,25 +56,17 @@ usage() {
 }
 
 # Parsed before the toolchain preflight and the bash guard, so --help and
-# --version answer the same with or without zig and in any sh. -h/--help
-# wins from any position, even after --strict or an unknown token (as in the
-# C harnesses' test_utils.h), so it is scanned first. --version works only
-# as the sole argument; anything beside it is a bad invocation (the second
-# parse loop below names it).
-for arg in "$@"; do
-  case "${arg}" in
-    --) break ;;
-    -h | --help)
-      set +e
-      usage
-      rc=$?
-      set -e
-      [ "${rc}" -eq 0 ] || exit 1
-      exit 0
-      ;;
-    *) ;;
-  esac
-done
+# --version answer the same with or without zig and in any sh. Both work
+# only as the sole argument; anything beside them is a bad invocation
+# (the parse loop below names it), as in the Python gates.
+if [ "$#" -eq 1 ] && { [ "${1}" = "-h" ] || [ "${1}" = "--help" ]; }; then
+  set +e
+  usage
+  rc=$?
+  set -e
+  [ "${rc}" -eq 0 ] || exit 1
+  exit 0
+fi
 if [ "$#" -eq 1 ] && [ "${1}" = "--version" ]; then
   # The project version, from build.zig.zon as on the scripts/*.py gates.
   v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon) || exit 1
@@ -125,6 +117,19 @@ for arg in "$@"; do
         exit 2
       fi
       STRICT="--strict"
+      ;;
+    -h | --help)
+      if [ -n "${seen_dashdash}" ]; then
+        printf '%s: unknown argument: %s\n' "${0##*/}" "${arg}" >&2 || exit 1
+      else
+        printf '%s: --help takes no other arguments\n' "${0##*/}" >&2 || exit 1
+      fi
+      set +e
+      usage >&2
+      rc=$?
+      set -e
+      [ "${rc}" -eq 0 ] || exit 1
+      exit 2
       ;;
     --version)
       if [ -n "${seen_dashdash}" ]; then

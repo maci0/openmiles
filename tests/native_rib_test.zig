@@ -65,15 +65,13 @@ pub fn main(init: std.process.Init) !u8 {
     const args = init.minimal.args.toSlice(init.arena.allocator()) catch |err| {
         return fail("error: cannot read arguments ({t})\n", .{err});
     };
-    // -h/--help wins from any position (as in test_utils.h), so it runs
-    // before the positional check. `--version` answers only as the sole
-    // argument; a stray beside it is a bad invocation.
-    for (args[1..]) |arg| {
-        if (std.mem.eql(u8, arg, "--")) break;
-        if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
-            usage(std.Io.File.stdout(), args[0]);
-            return finish(0);
-        }
+    // -h/--help and --version answer only as the sole argument (as in
+    // test_utils.h); beside any other token they are a bad invocation.
+    if (args.len == 2 and
+        (std.mem.eql(u8, args[1], "-h") or std.mem.eql(u8, args[1], "--help")))
+    {
+        usage(std.Io.File.stdout(), args[0]);
+        return finish(0);
     }
     if (args.len == 2 and std.mem.eql(u8, args[1], "--version")) {
         // build.zig.zon's .version via build_options, as in scripts/*.py:
@@ -89,6 +87,10 @@ pub fn main(init: std.process.Init) !u8 {
         }
         if (!seen_dashdash and std.mem.eql(u8, arg, "--version")) {
             printTo(std.Io.File.stderr(), "error: --version takes no other arguments\n", .{});
+        } else if (!seen_dashdash and
+            (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")))
+        {
+            printTo(std.Io.File.stderr(), "error: --help takes no other arguments\n", .{});
         } else {
             printTo(std.Io.File.stderr(), "error: unexpected argument: {s}\n", .{arg});
         }

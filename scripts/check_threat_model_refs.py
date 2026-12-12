@@ -197,6 +197,7 @@ def main() -> int:  # ruff: ignore[complex-structure]
         checked += 1
         scan(match, args, problems, stale)
 
+    moves: list[str] = []
     for path, refs in stale.items():
         shift = file_shift(refs)
         for ref in refs:
@@ -208,7 +209,7 @@ def main() -> int:  # ruff: ignore[complex-structure]
                     f"(it is on {where})"
                 )
                 continue
-            print(f"{path}:{ref.line} -> {moved}  {ref.anchor}")
+            moves.append(f"{path}:{ref.line} -> {moved}  {ref.anchor}")
             rewrites.append((*ref.span, str(moved)))
 
     if rewrites:
@@ -221,10 +222,17 @@ def main() -> int:  # ruff: ignore[complex-structure]
     # Findings are errors, not data: stderr, so stdout stays the clean
     # passing report. Hard errors (the check never ran) already use it.
     if problems:
+        # stdout stays the clean passing report; buffered moves join the
+        # findings on stderr, so a failed --update writes nothing to stdout.
+        for move in moves:
+            print(move, file=sys.stderr)
         print(f"{len(problems)} threat model reference problem(s):", file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
         return 1
+
+    for move in moves:
+        print(move)
 
     print(f"threat model: {checked} file:line reference(s) resolve")
     return 0

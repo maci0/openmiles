@@ -47,30 +47,25 @@ _USAGE = (
 
 def _refuse_as_cli() -> None:
     # Shared module, never a command: silence here read as a passing gate.
-    # -h/--help still answers like every gate's (stdout, exit 0); any other
-    # invocation is a bad invocation (stderr, exit 2). Tokens after -- are
-    # positionals, not flags, and -h/--help wins from any position before
-    # them, as in the C harnesses (tests/test_utils.h). A failed write
-    # exits 1, never the interpreter's 120.
+    # A lone -h/--help still answers like every gate's (stdout, exit 0);
+    # any other invocation, --help beside another token included, is a bad
+    # invocation (stderr, exit 2), as in the C harnesses
+    # (tests/test_utils.h). A failed write exits 1, never 120.
     if __name__ == "__main__":
         code = 2
-        for arg in sys.argv[1:]:
-            if arg == "--":
-                break
-            if arg in {"-h", "--help"}:
-                # The print itself can raise on an unbuffered full sink,
-                # before any flush: exit 1 here, never 120.
-                try:
-                    print(_USAGE)
-                except BrokenPipeError:
-                    sys.stdout = None  # type: ignore[assignment]
-                    sys.exit(141)
-                except OSError:
-                    sys.stdout = None  # type: ignore[assignment]
-                    sys.stderr = None  # type: ignore[assignment]
-                    os._exit(1)
-                code = 0
-                break
+        if len(sys.argv) == 2 and sys.argv[1] in {"-h", "--help"}:
+            # The print itself can raise on an unbuffered full sink,
+            # before any flush: exit 1 here, never 120.
+            try:
+                print(_USAGE)
+            except BrokenPipeError:
+                sys.stdout = None  # type: ignore[assignment]
+                sys.exit(141)
+            except OSError:
+                sys.stdout = None  # type: ignore[assignment]
+                sys.stderr = None  # type: ignore[assignment]
+                os._exit(1)
+            code = 0
         if code != 0:
             try:
                 print(_USAGE, file=sys.stderr)
