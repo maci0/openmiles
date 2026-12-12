@@ -588,7 +588,9 @@ fn addOpenmilesModule(
     // Same unused-surface defines as c_impl.c, the only TU compiling the
     // miniaudio implementation; without them this declaration view keeps
     // ma_encoder/ma_waveform/ma_resource_manager symbols it no longer provides.
-    for ([_][]const u8{ "MA_NO_ENCODING", "MA_NO_GENERATION", "MA_NO_RESOURCE_MANAGER" }) |def| tma.defineCMacro(def, "");
+    // MA_NO_AVX2 mirrors c_impl.c too: without it the view declares the
+    // AVX2 forms and probe the implementation TU no longer provides.
+    for ([_][]const u8{ "MA_NO_ENCODING", "MA_NO_GENERATION", "MA_NO_RESOURCE_MANAGER", "MA_NO_AVX2" }) |def| tma.defineCMacro(def, "");
     tma.addIncludePath(b.path("deps"));
     const ma = tma.createModule();
 
@@ -873,7 +875,7 @@ pub fn build(b: *std.Build) void {
     });
     translate_ma.addIncludePath(b.path("deps"));
     // Same unused-surface defines as c_impl.c (see addOpenmilesModule).
-    for ([_][]const u8{ "MA_NO_ENCODING", "MA_NO_GENERATION", "MA_NO_RESOURCE_MANAGER" }) |def| translate_ma.defineCMacro(def, "");
+    for ([_][]const u8{ "MA_NO_ENCODING", "MA_NO_GENERATION", "MA_NO_RESOURCE_MANAGER", "MA_NO_AVX2" }) |def| translate_ma.defineCMacro(def, "");
     const ma_mod = translate_ma.createModule();
 
     const translate_tsf = b.addTranslateC(.{
