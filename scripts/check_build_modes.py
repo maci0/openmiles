@@ -21,14 +21,33 @@ names it), or a split `-Doptimize=` would dodge the gate; the
 unoptimized exemptions bind only on an untimed command and only for
 the exemptions' own mode (`-Doptimize=Debug` on the edit loop;
 `-Doptimize=ReleaseSafe` there is a timed-figure mode, not the loop's,
-and is a finding).
+and is a finding). A `timing:` word inside quotes still times the
+line: quoted text is stripped only to find commands, never to judge
+flags or timing, so `echo "timing: ..."` beside a bare build cannot
+hide it. An indirect step loop (`zig build "$$s" ...`, the filtered
+`make test` recipes) names no step literally, so the gate judges its
+flags on the raw line instead: an explicit non-shipped
+`-Doptimize=` there is a finding, while a bare loop stays audited at
+its members' literal lines (the shipped and unoptimized recipes name
+ReleaseFast, sanitize, or mss-version 4 themselves). In a workflow
+`run:` block an EXIT trap whose `timing:` label names a `zig build`
+command times every later command in the block, so a non-shipped
+mode after it is a timed figure even though the trap line itself
+runs no build. A trap label naming only a step (`timing: test`,
+`timing: test-v4`) is that named use's own step log, as in
+`make check`'s subtarget timing lines; the step's command line is
+judged on its mode alone.
 
 The gate scans the command lines that produce figures or run shipped
 code: Makefile recipes (lines under a target, plus the timed `zig build`
-lines in `check`), workflow `run:` blocks, and scripts/*.sh. Comments
-are not commands. `zig build` with no `-Doptimize=` and no named
-unoptimized step is a finding; so is a `timing:` line naming a bare
-`zig build`.
+lines in `check`), workflow `run:` blocks, scripts/*.sh, and Python
+subprocess argv lists in scripts/*.py (an argv list whose zig element
+precedes its build element names a step the shell scan would miss).
+Comments are not commands; docstrings and prose naming `zig build`
+are not commands either, so a Python
+file is scanned only at lines that build an argv list. `zig
+build` with no `-Doptimize=` and no named unoptimized step is a
+finding; so is a `timing:` line naming a bare `zig build`.
 
 Usage: scripts/check_build_modes.py [file ...]
   With arguments, audit those files instead of the tree.
@@ -51,8 +70,10 @@ ZIG_BUILD_RE = re.compile(r"\bzig\s+build\b(?:\s+[^\s|;&]+)*")
 OPTIMIZE_RE = re.compile(r"-Doptimize=([A-Za-z]+)")
 STEP_RE = re.compile(r"\bzig\s+build\s+(?:-D\S+\s+)*([A-Za-z][\w-]*)")
 # An indirect step (`zig build "$$s"`, from filter_roots.py) names no step
-# literally; audited at its members' own lines, not at the loop. Read on
-# the raw line: _strip_quoted removes the quoted variable itself.
+# literally; its members are audited at their own literal lines. Read on
+# the raw line: _strip_quoted removes the quoted variable itself. The loop
+# itself is still judged on its flags: an explicit non-shipped
+# `-Doptimize=` there would silently re-mode every member it runs.
 _VARIABLE_STEP_RE = re.compile(r'zig\s+build\s+"\$')
 TIMING_RE = re.compile(r"timing:\s*(.*)")
 # Steps whose Debug (or sanitized, or baseline-ISA) run is the point:
@@ -106,7 +127,15 @@ def _join_continuations(commands: list[tuple[int, str]]) -> list[tuple[int, str]
 
 
 def line_commands(text: str, path: Path) -> list[tuple[int, str]]:
-    """Command lines of `path`: recipes, workflow runs, shell scripts."""
+    """Command lines of `path`: recipes, workflow runs, shell scripts.
+
+    A Python file contributes only the physical lines of an argv list
+    that builds `zig build`: the current Python gates pass a fixed
+    list to subprocess, so a build element following a zig
+    element is the command; docstrings and prose naming the words are
+    not. Lists split across lines join like shell continuations, so
+    a step or flag on the next physical line is still judged.
+    """
     if path.suffix == ".sh":
         return _join_continuations(
             [(n, ln) for n, ln in enumerate(text.splitlines(), 1) if not ln.lstrip().startswith("#")]
@@ -141,7 +170,47 @@ def line_commands(text: str, path: Path) -> list[tuple[int, str]]:
                 elif n not in comment_lines:
                     out.append((n, ln))
         return _join_continuations(out)
+    if path.suffix == ".py":
+        return _join_continuations(_python_argv_lines(text))
     return _join_continuations([(n, ln) for n, ln in enumerate(text.splitlines(), 1)])
+
+
+def _python_argv_lines(text: str) -> list[tuple[int, str]]:
+    """Physical lines of Python argv lists that run `zig build`.
+
+    A bracketed list whose zig element precedes its build element is
+    a subprocess command; its lines join into one logical line (first
+    line numbers it) so a split step or flag is judged together, and
+    the step/flag tokens are rewritten to the shell forms the shared
+    checks read. A list naming neither is prose or data, not a command.
+    """
+    lines = text.splitlines()
+    groups: list[tuple[int, str]] = []
+    start = 0
+    depth = 0
+    buffer: list[str] = []
+    for n, ln in enumerate(lines, 1):
+        if depth == 0:
+            start = n
+            buffer = []
+        buffer.append(ln)
+        depth += ln.count("[") - ln.count("]")
+        if depth <= 0 and buffer:
+            joined = " ".join(part.strip() for part in buffer)
+            if re.search(r'\bzig\b[^\[]*"build"', joined):
+                step = ""
+                opt = ""
+                mode = re.search(r'"-Doptimize=([A-Za-z]+)"', joined)
+                if mode:
+                    opt = f" -Doptimize={mode.group(1)}"
+                tail = joined.split('"build"', 1)[1]
+                step_m = re.search(r'"([A-Za-z][\w-]*)"', tail)
+                if step_m:
+                    step = step_m.group(1)
+                groups.append((start, f"zig build {step}{opt}"))
+            buffer = []
+            depth = 0
+    return groups
 
 
 def _strip_quoted(line: str) -> str:
@@ -187,60 +256,83 @@ def display_path(path: Path) -> str:
         return str(path)
 
 
+def _judge(
+    shown: str, lineno: int, raw: str, cmd: str, timed: bool, variable: bool
+) -> list[str]:
+    """Judge one `zig build` invocation against the shipped mode.
+
+    `cmd` is the stripped command text; flags are read from the raw
+    line as well, because quoting hides neither a `-Doptimize=` nor
+    the `timing:` word that times it. A variable-step loop is judged
+    on an explicit mode only: its members are audited at their own
+    literal lines, so a bare loop (`test`, sanitize, mss-version 4)
+    adds no finding here, but `-Doptimize=Debug` on the loop would
+    silently re-mode every member it runs.
+    """
+    opt = OPTIMIZE_RE.search(cmd) or OPTIMIZE_RE.search(raw)
+    step_m = STEP_RE.search(cmd)
+    step = step_m.group(1) if step_m else ""
+    if opt is not None:
+        exempt = not timed and (
+            "-Dsanitize" in raw
+            or (opt.group(1) == "Debug" and step in {"test", "test-main", "test-engine", "compile-all"})
+        )
+        if opt.group(1) != SHIPPED and not exempt:
+            return [
+                f"MODE     {shown}:{lineno}: zig build {step} selects "
+                f"-Doptimize={opt.group(1)}, not the shipped {SHIPPED}: {raw.strip()}"
+            ]
+        return []
+    if variable:
+        return []
+    if "-Dsanitize" in raw and not timed:
+        return []
+    if f"-Dmss-version={UNOPTIMIZED_VERSION}" in raw and not timed:
+        return []
+    if step == UNOPTIMIZED_COLLECTION_STEP and not timed:
+        return []
+    if step in UNOPTIMIZED_OK and not timed:
+        return []
+    if step in SHIPPED_RUN_STEPS:
+        return [
+            f"MODE     {shown}:{lineno}: zig build {step} names no "
+            f"mode; the shipped steps select {SHIPPED}; "
+            f"Debug stays in compile-all: {raw.strip()}"
+        ]
+    return [
+        f"MODE     {shown}:{lineno}: zig build {step} "
+        f"names no mode; a figure or run taken from it reads as shipped "
+        f"evidence: add -Doptimize={SHIPPED}: {raw.strip()}"
+    ]
+
+
 def problems_for(path: Path, text: str) -> list[str]:
     """Return every shipped-mode violation in one file's command lines."""
     problems = []
     shown = display_path(path)
+    # An EXIT trap in a workflow run block whose `timing:` label names
+    # a `zig build` command times every later command in that block:
+    # the trap prints the figure for the step, so a non-shipped mode
+    # after it is timed even though quoting hides its `timing:` word.
+    # A label naming only a step (`timing: test`) is that named use's
+    # own log; the step's line is judged on its mode alone.
+    trap_timed = False
     for lineno, raw in line_commands(text, path):
         line = _strip_quoted(raw)
-        # A `timing:` echo names the command it just ran; that command is
-        # on the same recipe line, so the bare-command check below covers
-        # it. A timed bare build is a figure: shipped mode only.
-        timed = bool(TIMING_RE.search(line)) or bool(re.search(r"\btime\s+zig\s+build\b", line))
+        # Timing is judged on the raw line: a quoted `timing:` echo
+        # beside the command still produces the figure for it.
+        timed = (
+            bool(TIMING_RE.search(raw))
+            or bool(re.search(r"\btime\s+zig\s+build\b", raw))
+            or trap_timed
+        )
+        if "trap" in raw and TIMING_RE.search(raw) and "zig build" in raw:
+            trap_timed = True
+        variable = bool(_VARIABLE_STEP_RE.search(raw))
         for m in ZIG_BUILD_RE.finditer(line):
-            if _VARIABLE_STEP_RE.search(raw):
-                continue
-            cmd = m.group(0)
-            opt = OPTIMIZE_RE.search(cmd)
-            step_m = STEP_RE.search(cmd)
-            step = step_m.group(1) if step_m else ""
-            if opt is not None:
-                # An exemption names a mode, not any non-shipped mode: the
-                # edit loop's explicit form is Debug, untimed. A timed
-                # `-Doptimize=Debug`/`ReleaseSafe` test run produces a
-                # figure in a non-shipped mode, so it cannot hide there;
-                # `-Dsanitize` likewise exempts only untimed (its own
-                # gate, never a figure).
-                exempt = not timed and (
-                    "-Dsanitize" in cmd
-                    or (opt.group(1) == "Debug" and step in {"test", "test-main", "test-engine", "compile-all"})
-                )
-                if opt.group(1) != SHIPPED and not exempt:
-                    problems.append(
-                        f"MODE     {shown}:{lineno}: zig build {step} selects "
-                        f"-Doptimize={opt.group(1)}, not the shipped {SHIPPED}: {raw.strip()}"
-                    )
-                continue
-            if "-Dsanitize" in cmd and not timed:
-                continue
-            if f"-Dmss-version={UNOPTIMIZED_VERSION}" in cmd and not timed:
-                continue
-            if step == UNOPTIMIZED_COLLECTION_STEP and not timed:
-                continue
-            if step in UNOPTIMIZED_OK and not timed:
-                continue
-            if step in SHIPPED_RUN_STEPS:
-                problems.append(
-                    f"MODE     {shown}:{lineno}: zig build {step} names no "
-                    f"mode; the shipped steps select {SHIPPED}; "
-                    f"Debug stays in compile-all: {raw.strip()}"
-                )
-                continue
-            problems.append(
-                f"MODE     {shown}:{lineno}: zig build {step} "
-                f"names no mode; a figure or run taken from it reads as shipped "
-                f"evidence: add -Doptimize={SHIPPED}: {raw.strip()}"
-            )
+            problems += _judge(shown, lineno, raw, m.group(0), timed, variable)
+        if variable and not ZIG_BUILD_RE.search(line):
+            problems += _judge(shown, lineno, raw, "zig build", timed, True)
     return problems
 
 
@@ -249,6 +341,7 @@ def default_files() -> list[Path]:
     files = [ROOT / "Makefile"]
     files += sorted((ROOT / ".github" / "workflows").glob("*.yml"))
     files += sorted((ROOT / "scripts").glob("*.sh"))
+    files += sorted((ROOT / "scripts").glob("*.py"))
     return files
 
 
