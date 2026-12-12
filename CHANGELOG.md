@@ -84,6 +84,11 @@ OpenMiles records notable changes using
   it left on disk (`src/engine/digital.zig`, `src/engine/midi.zig`,
   `src/engine/audio_encoding.zig`, `src/utils/fs_compat.zig`).
   Returned errors unchanged.
+- Sample re-initialisation clears the v9 playback delay, schedule time
+  and scheduled start with the voice, so the delay/schedule getters no
+  longer report a stale start on the re-initialized handle, and
+  `Playback rate` joins the enumerated 3D sample attributes
+  (`src/engine/digital.zig`, `src/root.zig`).
 - The `mss.h` filter-property note names the `RIB_NOERR`/`RIB_NOT_FOUND`
   values (`0`/`2`) instead of the bare names (`src/mss.h`).
   Documentation only; no exported behaviour change.

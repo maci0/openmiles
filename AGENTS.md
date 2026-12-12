@@ -20,7 +20,9 @@ Every Markdown file and comment you touch:
 - A `path:line anchor` reference in `docs/THREAT_MODEL.md` names the line
   holding `anchor`. After an edit shifts lines in a referenced file, run
   `make update-threat-model` and review each printed move; it handles no
-  reference the majority shift cannot explain. `make lint` re-checks them.
+  reference the majority shift cannot explain, reports those untouched,
+  and exits nonzero until they are re-aimed by hand. `make lint`
+  re-checks them.
 - Comment-only edits: run `make lint` only. `make test` cannot see
   comments; comment text can shift anchors, and `zig fmt --check` (in
   `make lint`) checks comment indentation.
@@ -31,4 +33,6 @@ Every Markdown file and comment you touch:
   with footer compare links, `TEST_VERSION` bump in `tests/test_utils.h`,
   `make update-sbom`; never extend a cut section (a post-cut change goes
   under `## [Unreleased]` of the next version, cut the same way).
-  `make check-release-version` (in `make lint`) enforces it.
+  `make check-release-version` (in `make lint`) enforces the bump,
+  section, links, `TEST_VERSION` and SBOM agreement, and the post-cut
+  freeze.
