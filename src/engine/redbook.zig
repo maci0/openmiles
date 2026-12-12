@@ -77,6 +77,16 @@ pub const Redbook = struct {
     }
 
     pub fn play(self: *Redbook, start_ms: u32, end_ms: u32) void {
+        // A repeat of the same play while playing (or paused on it) is the
+        // same logical operation: restart the clock and position would
+        // rewind a running CD track a second time. A different range is a
+        // new play and restarts.
+        if (self.status != .stopped and
+            self.start_offset_ms == start_ms and
+            self.track_end == end_ms)
+        {
+            return;
+        }
         self.current_track = 0;
         self.start_offset_ms = start_ms;
         self.track_end = end_ms;

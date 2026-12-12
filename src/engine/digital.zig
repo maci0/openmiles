@@ -2513,6 +2513,13 @@ pub const Sample = struct {
 
     pub fn resumePlayback(self: *Sample) void {
         log("Sample.resume: s={*}\n", .{self});
+        // A resume of a voice already started is a repeat of the same
+        // operation: re-starting would clear is_done over a live play and
+        // risk a second ma_sound_start on a running sound. is_started
+        // covers a scheduled-but-not-yet-audible start, which status()
+        // would miss. Paused, stopped and fresh/done voices have it clear
+        // and still start here (legacy resume starts a newly loaded sample).
+        if (self.is_started.load(.acquire) and !self.is_paused.load(.acquire)) return;
         if (self.is_initialized) {
             // Legacy MSS AIL_resume_sample also starts a newly loaded sample,
             // without resetting loop state. A failed start keeps the flags.

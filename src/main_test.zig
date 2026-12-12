@@ -6683,6 +6683,28 @@ test "Redbook stop resets state" {
     try testing.expectEqual(@as(u32, 0), rb.getPosition());
 }
 
+test "Redbook double play with same range does not rewind (retry safety)" {
+    // A retried AIL_redbook_play with the range already playing is the
+    // same logical operation: the position must keep advancing from the
+    // first start, not snap back to the offset a second time.
+    openmiles.useVirtualClock(0);
+    defer openmiles.useRealClock();
+    const allocator = testing.allocator;
+    const rb = try openmiles.Redbook.init(allocator);
+    defer rb.deinit();
+
+    rb.play(1_000, 5_000);
+    openmiles.clock.advance(500 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(u32, 1_500), rb.getPosition());
+    rb.play(1_000, 5_000);
+    try testing.expectEqual(@as(u32, 1_500), rb.getPosition());
+    openmiles.clock.advance(100 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(u32, 1_600), rb.getPosition());
+    // A different range is a new play and does restart.
+    rb.play(2_000, 5_000);
+    try testing.expectEqual(@as(u32, 2_000), rb.getPosition());
+}
+
 test "Redbook pause and resume lifecycle" {
     const allocator = testing.allocator;
     const rb = try openmiles.Redbook.init(allocator);
