@@ -413,6 +413,7 @@ jobs:
           set -euo pipefail
           if [ "$MATRIX_OS" = "windows-2025" ]; then
             test -s zig-out/bin/mss32.dll || { echo "missing zig-out/bin/mss32.dll" >&2; exit 1; }
+            test -s zig-out/lib/mss32.lib || { echo "missing zig-out/lib/mss32.lib" >&2; exit 1; }
             test -s zig-out/include/mss.h || { echo "missing zig-out/include/mss.h" >&2; exit 1; }
           else
             test -s zig-out/lib/libmss32.so || { echo "missing zig-out/lib/libmss32.so" >&2; exit 1; }
@@ -420,23 +421,6 @@ jobs:
             test -s zig-out/lib/mss32.lib || { echo "missing zig-out/lib/mss32.lib" >&2; exit 1; }
             test -s zig-out/include/mss.h || { echo "missing zig-out/include/mss.h" >&2; exit 1; }
           fi
-
-      - name: Upload Artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: openmiles-artifacts-${{ matrix.os }}
-          # zig-out/include holds src/mss.h (b.installFile in build.zig),
-          # which the release packager stages as the archive's mss.h.
-          path: |
-            zig-out/lib/
-            zig-out/bin/mss32.dll
-            zig-out/include/
-          retention-days: 7
-          # A build that produced nothing must not pass as a green upload.
-          if-no-files-found: error
-          # A re-run re-uploads under the same name; v4+ artifacts are
-          # immutable, so without this it fails with a 409.
-          overwrite: true
 
       - name: Run Tests (shipped baseline ISA)
         if: matrix.os == 'windows-2025'
@@ -455,6 +439,26 @@ jobs:
           echo "note: filter 'vendored PCM conversion' matched no test in test_engine (0 run there)"
           echo "note: baseline run is test-baseline-main only; summary count is that binary only"
           zig build test-baseline-main -Doptimize=ReleaseFast -Dtest-filter="vendored PCM conversion" --summary all
+
+      # Upload last, after the baseline test above: a failing baseline must
+      # not leave an uploaded artifact from a red leg. The Verify step
+      # above already checked every uploaded path.
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: openmiles-artifacts-${{ matrix.os }}
+          # zig-out/include holds src/mss.h (b.installFile in build.zig),
+          # which the release packager stages as the archive's mss.h.
+          path: |
+            zig-out/lib/
+            zig-out/bin/mss32.dll
+            zig-out/include/
+          retention-days: 7
+          # A build that produced nothing must not pass as a green upload.
+          if-no-files-found: error
+          # A re-run re-uploads under the same name; v4+ artifacts are
+          # immutable, so without this it fails with a 409.
+          overwrite: true
 
       # Log the Ubuntu-only steps (no make/uv/shellcheck on Windows) so a
       # green Windows leg does not read as the full gate.
