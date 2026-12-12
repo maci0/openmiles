@@ -1852,6 +1852,17 @@ pub const Pref = enum(u32) {
     DIG_DECODE_BUFFER_SIZE = 32,
 };
 
+/// DIG_MIXER_CHANNELS slot in the MSS 9.x numbering (mss.h renumbered it
+/// 1 -> 3 at 9.0; see `preferences` below). Named once so a caller reading
+/// the live cap cannot drift onto a neighbouring slot by spelling the
+/// number again; the v9 seeding below stays the literal `p[3]` the header
+/// gate parses.
+pub const pref_dig_mixer_channels_v9: u32 = 3;
+
+pub fn digMixerChannelsSlot() u32 {
+    return if (mss_version >= 90) pref_dig_mixer_channels_v9 else @backingInt(Pref.DIG_MIXER_CHANNELS);
+}
+
 // Preference *numbers* are ABI (games pass the mss.h constant as an integer
 // to AIL_set/get_preference), and MSS 9.0 renumbered the table: 3.x..8.x
 // (DIG_MIXER_CHANNELS=1, MDI_DEFAULT_VOLUME=5, N_PREFS=46) vs 9.x

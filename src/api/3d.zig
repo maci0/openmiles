@@ -619,7 +619,7 @@ pub fn AIL_3D_provider_attribute(provider: *anyopaque, name: [*:0]const u8, val:
         // preference, so a game that raised it sizes its pool to the mixer
         // it got.
         const v: *i32 = @ptrCast(@alignCast(val));
-        v.* = openmiles.getPreference(if (openmiles.mss_version >= 90) 3 else @backingInt(openmiles.Pref.DIG_MIXER_CHANNELS));
+        v.* = openmiles.getPreference(openmiles.digMixerChannelsSlot());
     } else if (std.mem.eql(u8, n, "EAX environment selection")) {
         // -1: no EAX (games test the attribute against -1 to detect EAX).
         const v: *i32 = @ptrCast(@alignCast(val));

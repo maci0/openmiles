@@ -413,7 +413,7 @@ test "coverage: 3d.zig exports" {
     try testing.expectEqual(@as(i32, 64), max_samples);
     // Single source: setting DIG_MIXER_CHANNELS moves the reported cap.
     {
-        const pref_num: u32 = if (openmiles.mss_version >= 90) 3 else @backingInt(openmiles.Pref.DIG_MIXER_CHANNELS);
+        const pref_num: u32 = openmiles.digMixerChannelsSlot();
         _ = openmiles.setPreference(pref_num, 17);
         defer _ = openmiles.setPreference(pref_num, 64);
         var v2: i32 = -1;
