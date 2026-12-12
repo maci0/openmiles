@@ -39,6 +39,7 @@ sha256=$(sed -n 's/^UV_SHA256 := //p' Makefile)
 curl -q -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 --proto '=https' --proto-redir '=https' -o /tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
 printf '%s  %s\n' "$sha256" /tmp/uv.tar.gz | sha256sum -c -
 tar -xzf /tmp/uv.tar.gz -C /tmp --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+mkdir -p ~/.local/bin   # a clean machine may not have it yet; `install` fails without it
 install -m 0755 /tmp/uv ~/.local/bin/uv   # any dir already on PATH
 
 version=$(sed -n 's/^SHELLCHECK_VERSION := //p' Makefile)
@@ -46,6 +47,7 @@ sha256=$(sed -n 's/^SHELLCHECK_SHA256 := //p' Makefile)
 curl -q -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 --proto '=https' --proto-redir '=https' -o /tmp/shellcheck.tar.xz "https://github.com/koalaman/shellcheck/releases/download/v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
 printf '%s  %s\n' "$sha256" /tmp/shellcheck.tar.xz | sha256sum -c -
 tar -xJf /tmp/shellcheck.tar.xz -C /tmp --strip-components=1 "shellcheck-v${version}/shellcheck"
+mkdir -p ~/.local/bin   # a clean machine may not have it yet; `install` fails without it
 install -m 0755 /tmp/shellcheck ~/.local/bin/shellcheck
 ```
 
@@ -70,7 +72,7 @@ one. Activate it so `make parity` and `scripts/check_all_versions.sh` find
 its `python3` (`python.exe` on Windows) on PATH.
 
 ```bash
-UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= uv venv --no-config --python 3.12 --no-python-downloads
+UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= uv venv --no-config .venv --python 3.12 --no-python-downloads --clear
 source .venv/bin/activate        # POSIX shells (Linux/macOS/MSYS2/Git Bash)
 # .venv\Scripts\activate.bat    # Windows cmd; .venv/Scripts/Activate.ps1 in PowerShell
 UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt

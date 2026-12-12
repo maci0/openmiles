@@ -900,10 +900,16 @@ setup-tools: check-interpreter
 
 # Fresh-clone entry point: name every missing host tool (check-setup),
 # install the two Python linters (setup-tools, needs uv), then name any
-# remaining host tool. Adding setup above the check-setup/setup-tools line
-# numbers below would stale the threat-model anchors into this file, so it
-# sits after them; `make help` lists it in the setup group regardless.
-setup: check-setup setup-tools
+# remaining host tool. The first check-setup is informational only (`|| true`):
+# as a prerequisite it failed on every fresh clone (ruff/yamllint missing
+# until setup-tools creates them), aborting before the install that fixes it.
+# The strict check-setup runs again after the install. Adding setup above the
+# check-setup/setup-tools line numbers below would stale the threat-model
+# anchors into this file, so it sits after them; `make help` lists it in the
+# setup group regardless.
+setup:
+	@$(MAKE) --no-print-directory check-setup || true
+	@$(MAKE) --no-print-directory setup-tools
 	@$(MAKE) --no-print-directory check-setup
 
 # No `git clean`: it would also delete uncommitted work. The global zig
