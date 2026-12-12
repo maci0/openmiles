@@ -11,7 +11,13 @@ uses that stay are the named list below: the Debug edit loop (`make test`,
 `zig build test`), the Debug compile of every artifact (`compile-all`),
 and the sanitizer and baseline-ISA runs, each of which tests a mode
 Debug cannot. A future bare run named here fails this gate instead of
-passing green in the wrong mode.
+passing green in the wrong mode. Physical lines joined by a trailing
+`\\` are audited as one logical line (the first physical line's number
+names it), or a split `-Doptimize=` would dodge the gate; the
+unoptimized exemptions bind only on an untimed command and only for
+the exemptions' own mode (`-Doptimize=Debug` on the edit loop;
+`-Doptimize=ReleaseSafe` there is a timed-figure mode, not the loop's,
+and is a finding).
 
 The gate scans the command lines that produce figures or run shipped
 code: Makefile recipes (lines under a target, plus the timed `zig build`
@@ -46,7 +52,12 @@ TIMING_RE = re.compile(r"timing:\s*(.*)")
 # and the baseline-ISA conversion run. `test` alone is the edit loop;
 # `test-shipped` and `test-baseline*` select ReleaseFast themselves and
 # are held to it below, not to this list.
-UNOPTIMIZED_OK = frozenset({"test", "test-main", "test-engine", "compile-all", "harnesses-compile"})
+UNOPTIMIZED_OK = frozenset({"test", "test-main", "test-engine", "compile-all"})
+# build.zig `b.step("...")` names, read by missing_unoptimized_steps below:
+# a name here that build.zig never declares exempts nothing, so it is a
+# finding itself rather than a standing hole for a future bare run.
+BUILD_STEP_RE = re.compile(r'b\.step\("([^"]+)"')
+_missing_steps: list[str] | None = None
 # `make harnesses` runs native_rib_test, the dlopen path no other run
 # reaches: it selects ReleaseFast in its recipe (held below), so the
 # make-level name is never read as an unoptimized use.
@@ -61,12 +72,34 @@ SHIPPED_RUN_STEPS = frozenset({"harnesses", "install-harness"})
 TIMED_RE = re.compile(r"\btime\b|timing:")
 
 
+def _join_continuations(commands: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """One logical line per trailing-backslash run, named by its first line.
+
+    A recipe or `run:` block split across physical lines (`zig build \\`
+    then `-Doptimize=...`) is one command; auditing the pieces separately
+    reads the first as bare and misses the flag on the second, or the
+    reverse for a timed bare build.
+    """
+    joined: list[tuple[int, str]] = []
+    for lineno, line in commands:
+        if joined and joined[-1][1].endswith("\\"):
+            first, prev = joined[-1]
+            joined[-1] = (first, prev[:-1] + line)
+        else:
+            joined.append((lineno, line))
+    return joined
+
+
 def line_commands(text: str, path: Path) -> list[tuple[int, str]]:
     """Command lines of `path`: recipes, workflow runs, shell scripts."""
     if path.suffix == ".sh":
-        return [(n, ln) for n, ln in enumerate(text.splitlines(), 1) if not ln.lstrip().startswith("#")]
+        return _join_continuations(
+            [(n, ln) for n, ln in enumerate(text.splitlines(), 1) if not ln.lstrip().startswith("#")]
+        )
     if path.name == "Makefile":
-        return [(n, ln) for n, ln in enumerate(text.splitlines(), 1) if ln.startswith("\t")]
+        return _join_continuations(
+            [(n, ln) for n, ln in enumerate(text.splitlines(), 1) if ln.startswith("\t")]
+        )
     if path.suffix in {".yml", ".yaml"}:
         out: list[tuple[int, str]] = []
         in_run = False
@@ -87,8 +120,8 @@ def line_commands(text: str, path: Path) -> list[tuple[int, str]]:
                     in_run = False
                 else:
                     out.append((n, ln))
-        return out
-    return [(n, ln) for n, ln in enumerate(text.splitlines(), 1)]
+        return _join_continuations(out)
+    return _join_continuations([(n, ln) for n, ln in enumerate(text.splitlines(), 1)])
 
 
 def _strip_quoted(line: str) -> str:
@@ -109,6 +142,23 @@ def _strip_quoted(line: str) -> str:
     return line
 
 
+def missing_unoptimized_steps() -> list[str]:
+    """UNOPTIMIZED_OK names build.zig never declares; the exemption is dead.
+
+    Read once per process: a name with no b.step declaration exempts
+    nothing, so the gate fails naming it instead of listing a step that
+    build.zig does not have.
+    """
+    global _missing_steps
+    if _missing_steps is None:
+        try:
+            declared = set(BUILD_STEP_RE.findall((ROOT / "build.zig").read_text(encoding="utf-8", errors="replace")))
+        except OSError:
+            declared = set()
+        _missing_steps = sorted(UNOPTIMIZED_OK - declared)
+    return list(_missing_steps)
+
+
 def display_path(path: Path) -> str:
     """Return `path` relative to the tree root, or the path itself."""
     try:
@@ -126,22 +176,30 @@ def problems_for(path: Path, text: str) -> list[str]:
         # A `timing:` echo names the command it just ran; that command is
         # on the same recipe line, so the bare-command check below covers
         # it. A timed bare build is a figure: shipped mode only.
-        timed = bool(TIMING_RE.search(line)) or bool(re.search(r"(^|[;&|]\s*)time\s+zig\s+build\b", line))
+        timed = bool(TIMING_RE.search(line)) or bool(re.search(r"\btime\s+zig\s+build\b", line))
         for m in ZIG_BUILD_RE.finditer(line):
             cmd = m.group(0)
             opt = OPTIMIZE_RE.search(cmd)
             step_m = STEP_RE.search(cmd)
             step = step_m.group(1) if step_m else ""
             if opt is not None:
-                if opt.group(1) != SHIPPED and not (
-                    step in {"test", "test-main", "test-engine"} or "-Dsanitize" in cmd
-                ):
+                # An exemption names a mode, not any non-shipped mode: the
+                # edit loop's explicit form is Debug, untimed. A timed
+                # `-Doptimize=Debug`/`ReleaseSafe` test run produces a
+                # figure in a non-shipped mode, so it cannot hide there;
+                # `-Dsanitize` likewise exempts only untimed (its own
+                # gate, never a figure).
+                exempt = not timed and (
+                    "-Dsanitize" in cmd
+                    or (opt.group(1) == "Debug" and step in {"test", "test-main", "test-engine", "compile-all"})
+                )
+                if opt.group(1) != SHIPPED and not exempt:
                     problems.append(
                         f"MODE     {shown}:{lineno}: zig build {step} selects "
                         f"-Doptimize={opt.group(1)}, not the shipped {SHIPPED}: {raw.strip()}"
                     )
                 continue
-            if "-Dsanitize" in cmd:
+            if "-Dsanitize" in cmd and not timed:
                 continue
             if step in UNOPTIMIZED_OK and not timed:
                 continue
@@ -185,6 +243,11 @@ def main(argv: list[str] | None = None) -> int:
 
     paths = [Path(a) for a in args.files] or default_files()
     problems: list[str] = []
+    for step in missing_unoptimized_steps():
+        problems.append(
+            f"MODE     scripts/check_build_modes.py: UNOPTIMIZED_OK names {step!r} "
+            "but build.zig declares no such step; the exemption is dead"
+        )
     for path in paths:
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
