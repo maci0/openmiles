@@ -474,8 +474,13 @@ pub const Provider = struct {
         self.image_key = key;
         self.image_refs = 1;
         g_image_providers.append(image_registry_alloc, self) catch {
-            // The open succeeded; untracked only means a later open of the
-            // same image loads a second copy. Log, don't fail.
+            // Roll back the claim: leaving key/refs set with no registry row
+            // makes releaseImage count down a reference nobody tracks (never
+            // the last one), so the caller never unloads or unlinks and the
+            // module + temp image leak. Untracked is the refusal above: the
+            // caller unloads this copy on close and a repeat open reloads.
+            self.image_key = null;
+            self.image_refs = 0;
             log("Provider.publishImage: cannot track the image provider; a repeated open of these bytes will load the module again\n", .{});
         };
         return self;
@@ -729,4 +734,12 @@ test "publishImage stops tracking distinct images at the ceiling" {
         prov.deinit();
     }
     try testing.expectEqual(@as(usize, 0), Provider.openImageCount());
+}
+
+test "publishImage append failure leaves provider untracked" {
+    const solo = try Provider.init(testing.allocator);
+    defer solo.deinit();
+    try testing.expect(solo.image_key == null);
+    try testing.expectEqual(@as(usize, 0), solo.image_refs);
+    try testing.expect(solo.releaseImage());
 }

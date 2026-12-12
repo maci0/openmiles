@@ -571,6 +571,25 @@ var g_enqueue_token: std.atomic.Value(i32) = .init(1);
 var g_pending_mutex: std.Io.Mutex = .init;
 var g_pending_enqueue: std.AutoHashMapUnmanaged(i32, PendingEnqueue) = .empty;
 
+/// Most builder tokens awaiting their end/cancel at once. A token leaves
+/// only via end_named/cancel, so a start-without-end loop (or a dropped
+/// token) would grow this map one entry per call forever. Past the
+/// ceiling the token is returned untracked (like a failed put): its
+/// builders no-op and its end enqueues against the root system, with no
+/// entry retained. `pub` so tests can prove the ceiling.
+pub const max_pending_enqueues: usize = 256;
+
+/// Drop every pending builder token and release the map's backing store.
+/// Tests drain leftovers between cases (they run in one process, and a
+/// cancelled token's entry is the only removal path), and shutdown uses
+/// it so an abandoned builder cannot carry entries into the next session.
+pub fn clearPendingEnqueues() void {
+    g_pending_mutex.lockUncancelable(openmiles.io);
+    defer g_pending_mutex.unlock(openmiles.io);
+    g_pending_enqueue.deinit(openmiles.global_allocator);
+    g_pending_enqueue = .empty;
+}
+
 fn pendingFor(token: i32) ?*PendingEnqueue {
     return g_pending_enqueue.getPtr(token);
 }
@@ -583,6 +602,11 @@ pub fn AIL_enqueue_event_start() callconv(.winapi) i32 {
     const token = g_enqueue_token.fetchAdd(1, .acq_rel) + 1;
     g_pending_mutex.lockUncancelable(openmiles.io);
     defer g_pending_mutex.unlock(openmiles.io);
+    if (g_pending_enqueue.count() >= max_pending_enqueues) {
+        log("AIL_enqueue_event_start: {d} builder tokens are already pending (the ceiling); token {d} is returned untracked and its builders use the root system\n", .{ max_pending_enqueues, token });
+        openmiles.setLastErrorFmt("AIL_enqueue_event_start: too many pending builder tokens ({d} live)", .{max_pending_enqueues});
+        return token;
+    }
     g_pending_enqueue.put(openmiles.global_allocator, token, .{}) catch |err| {
         log("AIL_enqueue_event_start: cannot record token {d} ({any}); the event will use the root system\n", .{ token, err });
         openmiles.setLastErrorFmt("AIL_enqueue_event_start: cannot record token {d} ({any})", .{ token, err });
@@ -602,7 +626,12 @@ pub fn AIL_enqueue_event_context(token: ?*i32, system: ?*anyopaque) callconv(.wi
     return tok;
 }
 pub fn AIL_enqueue_event_end_named(token: i32, name: ?*anyopaque) callconv(.winapi) u64 {
-    const nm = name orelse return 0;
+    // A null name ends the builder too: leaving the token pending would
+    // retain one map entry per abandoned end forever.
+    const nm = name orelse {
+        AIL_enqueue_event_cancel(token);
+        return 0;
+    };
     const event_name = std.mem.span(@as([*:0]const u8, @ptrCast(nm)));
     g_pending_mutex.lockUncancelable(openmiles.io);
     var pending: PendingEnqueue = .{};

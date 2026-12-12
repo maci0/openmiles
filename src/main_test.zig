@@ -11033,6 +11033,25 @@ test "timer registry refuses registration past its ceiling" {
     try testing.expectEqual(openmiles.max_registered_timers, openmiles.global_timers.items.len);
 }
 
+test "v9 pending enqueue ceiling and null-name end" {
+    api_v9.clearPendingEnqueues();
+    defer api_v9.clearPendingEnqueues();
+    var tokens: std.ArrayListUnmanaged(i32) = .empty;
+    defer tokens.deinit(testing.allocator);
+    while (tokens.items.len < api_v9.max_pending_enqueues) {
+        try tokens.append(testing.allocator, api_v9.AIL_enqueue_event_start());
+    }
+    try testing.expectEqual(@as(u32, api_v9.max_pending_enqueues), api_v9.AIL_event_system_command_queue_remaining());
+    const over = api_v9.AIL_enqueue_event_start();
+    try testing.expectEqual(@as(u32, api_v9.max_pending_enqueues), api_v9.AIL_event_system_command_queue_remaining());
+    _ = api_v9.AIL_enqueue_event_end_named(over, null);
+    const tracked = tokens.items[0];
+    _ = api_v9.AIL_enqueue_event_end_named(tracked, null);
+    try testing.expectEqual(@as(u32, api_v9.max_pending_enqueues - 1), api_v9.AIL_event_system_command_queue_remaining());
+    for (tokens.items[1..]) |tok| api_v9.AIL_enqueue_event_cancel(tok);
+    try testing.expectEqual(@as(u32, 0), api_v9.AIL_event_system_command_queue_remaining());
+}
+
 test "Miles event-system variables roundtrip on default and named systems" {
     const sys = api_miles.MilesStartupEventSystem(null, 0, null, 0);
     defer api_miles.MilesShutdownEventSystem();
