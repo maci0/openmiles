@@ -480,6 +480,8 @@ export UV_DEFAULT_INDEX=
         env:
           MATRIX_OS: ${{ matrix.os }}
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: verify-artifacts $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           if [ "${MATRIX_OS}" = "windows-2025" ]; then
             test -s zig-out/bin/mss32.dll || { echo "missing zig-out/bin/mss32.dll" >&2; exit 1; }
@@ -543,6 +545,7 @@ export UV_DEFAULT_INDEX=
           echo "skipped on windows-2025: collected-test check, install-set check, sanitizer,"
           echo "skipped on windows-2025: native harness, Windows cross-compile,"
           echo "skipped on windows-2025: claimed-target cross-compile, reproducibility check,"
-          echo "skipped on windows-2025: harness compile, compile every artifact (Debug)"
+          echo "skipped on windows-2025: harness compile, compile every artifact (Debug),"
+          echo "skipped on windows-2025: uv wheel cache, install uv/linters/shellcheck, pinned-Python check"
           echo "skipped on windows-2025: (Ubuntu leg only; no make/uv/shellcheck here;"
           echo "skipped on windows-2025: the shipped-baseline step above does run here)"

@@ -403,17 +403,26 @@ export UV_DEFAULT_INDEX=
       # deps/ is vendored upstream source with no package manager recording
       # its bytes; a header edited after review would ship unnoticed.
       - name: Verify vendored dependencies
-        run: ./scripts/check_vendored.py
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: check-vendored $((SECONDS - _t0))s"' EXIT
+          ./scripts/check_vendored.py
 
       # The SBOM ships in the archive, so it must describe the tagged tree,
       # not an earlier set of headers.
       - name: Verify the SBOM matches the tree
-        run: ./scripts/gen_sbom.py --check
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: check-sbom $((SECONDS - _t0))s"' EXIT
+          ./scripts/gen_sbom.py --check
 
       # The DLL is a drop-in for src/mss.h's C surface; recheck the export
       # table against it at release, not only at merge.
       - name: Verify C header matches the export table
-        run: ./scripts/check_header.py
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: check-header $((SECONDS - _t0))s"' EXIT
+          ./scripts/check_header.py
 
       - name: Run Tests (shipped mode)
         # No merge gate before publish, so the suite runs in the shipped
@@ -440,6 +449,8 @@ export UV_DEFAULT_INDEX=
       # linker sets unasked.
       - name: Smoke-test the built DLL
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: smoke-test $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           dll=zig-out/bin/mss32.dll
           test -s "${dll}" || { echo "missing or empty ${dll}"; exit 1; }
@@ -529,6 +540,8 @@ export UV_DEFAULT_INDEX=
       # path, timezone and locale; the DLLs must match byte for byte.
       - name: Verify the DLL rebuilds identically
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: check-repro-release $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
           mirror="${RUNNER_TEMP}/rebuild"
@@ -565,10 +578,15 @@ export UV_DEFAULT_INDEX=
           [ "${have}" = "${version}" ] || { echo "zip ${version} required, found ${have}" >&2; exit 1; }
 
       - name: Package release
-        run: ./scripts/package_release.sh "openmiles-${TAG}-win32.zip" release/SHA256SUMS
+        run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: package-release $((SECONDS - _t0))s"' EXIT
+          ./scripts/package_release.sh "openmiles-${TAG}-win32.zip" release/SHA256SUMS
 
       - name: Verify the archive is reproducible
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: check-archive-repro $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           # Package again and compare byte for byte: the archive must depend
           # only on the staged entries and their epoch, so host input (a

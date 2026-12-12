@@ -170,6 +170,83 @@ FILTERED_ZERO_MATCH_LINE = "matched no conditional-skip note"
 FILTERED_NOTES_FLAG = "--targets --notes"
 FILTERED_TARGETS = ("test:", "test-shipped:", "test-baseline:", "sanitize:", "test-v4:")
 FILTERED_SOURCES = (ROOT / "Makefile",)
+# The Windows CI leg runs only the always steps; every Ubuntu-only step
+# it skips must be named by its Report skipped steps block, or a green
+# Windows leg reads as the full gate. Needles are substrings the step
+# prints; dropping the block or a needle fails here instead of only on
+# the runner log nobody reads.
+WINDOWS_SKIP_SOURCES = (V4_WORKFLOW,)
+WINDOWS_SKIP_NEEDLES = (
+    "uv wheel cache",
+    "install uv/linters/shellcheck, pinned-Python check",
+)
+# Substantive gate steps in the workflows keep the timing line the other
+# gate steps print (EXIT trap, so a failed step still times), or a log
+# excerpt keeps no step time for them. Keyed by step name so a new step
+# is checked by adding its name here, not by remembering the trap.
+TIMED_STEP_SOURCES = (
+    ROOT / ".github/workflows/ci.yml",
+    ROOT / ".github/workflows/release.yml",
+)
+TIMED_STEP_NAMES = (
+    "Verify expected artifacts exist",
+    "Verify vendored dependencies",
+    "Verify the SBOM matches the tree",
+    "Verify C header matches the export table",
+    "Smoke-test the built DLL",
+    "Verify the DLL rebuilds identically",
+    "Package release",
+    "Verify the archive is reproducible",
+)
+
+
+def windows_skip_problems() -> list[str]:
+    """MODE problems when the Windows skip report omits an Ubuntu-only step."""
+    problems = []
+    for source in WINDOWS_SKIP_SOURCES:
+        try:
+            text = source.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            problems.append(f"MODE     cannot read {source.relative_to(ROOT)}: {exc}")
+            continue
+        where = str(source.relative_to(ROOT))
+        if "Report skipped steps" not in text:
+            problems.append(
+                f"MODE     {where} lost the Report skipped steps block; a green "
+                "Windows leg would read as the full gate"
+            )
+            continue
+        problems.extend(
+            f"MODE     the Report skipped steps block in {where} never names "
+            f"'{needle}'; those steps skip on windows-2025 unnamed and a "
+            "green Windows leg reads as the full gate"
+            for needle in WINDOWS_SKIP_NEEDLES
+            if needle not in text
+        )
+    return problems
+
+
+def timed_step_problems() -> list[str]:
+    """MODE problems when a named gate step drops its timing line."""
+    problems = []
+    for source in TIMED_STEP_SOURCES:
+        try:
+            text = source.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            problems.append(f"MODE     cannot read {source.relative_to(ROOT)}: {exc}")
+            continue
+        where = str(source.relative_to(ROOT))
+        chunks = re.split(r"(?m)^\s*- name: ", text)[1:]
+        for name in TIMED_STEP_NAMES:
+            chunk = next((c for c in chunks if c.splitlines()[0].strip() == name), None)
+            if chunk is None:
+                continue
+            if "timing:" not in chunk:
+                problems.append(
+                    f"MODE     step '{name}' in {where} prints no timing line; "
+                    "a failed or slow run of it keeps no step time in the log"
+                )
+    return problems
 
 
 def filtered_problems() -> list[str]:
@@ -430,6 +507,8 @@ def main(argv: list[str] | None = None) -> int:
         problems += v4_mode_problems()
         problems += baseline_main_problems()
         problems += filtered_problems()
+        problems += windows_skip_problems()
+        problems += timed_step_problems()
 
     for problem in problems:
         print(problem, file=sys.stderr)
