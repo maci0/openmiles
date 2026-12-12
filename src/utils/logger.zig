@@ -779,6 +779,14 @@ fn writeFileLocked(f: std.Io.File, bytes: []const u8) !void {
 fn flushStageLocked() void {
     if (log_file) |f| {
         if (log_stage_len == 0) return;
+        // The cap is checked at emit, but staged bytes drain here after
+        // log_offset may have advanced to the cap: writing them whole
+        // would grow the file past max_log_bytes. Over-cap bytes drop
+        // whole (no split record), as a spill overflow does.
+        if (log_offset >= max_log_bytes or @as(u64, log_stage_len) > max_log_bytes - log_offset) {
+            log_stage_len = 0;
+            return;
+        }
         writeFileLocked(f, log_stage[0..log_stage_len]) catch return;
         log_offset += log_stage_len;
         log_stage_len = 0;
@@ -805,6 +813,12 @@ fn flushAllLocked() void {
     const f = log_file orelse return;
     if (log_stage_len > 0) flushStageLocked();
     if (log_spill_len > 0) {
+        // Same cap as flushStageLocked: spill bytes staged while under
+        // the cap must not write past it when drained.
+        if (log_offset >= max_log_bytes or @as(u64, log_spill_len) > max_log_bytes - log_offset) {
+            log_spill_len = 0;
+            return;
+        }
         writeFileLocked(f, log_spill[0..log_spill_len]) catch return;
         log_offset += log_spill_len;
         log_spill_len = 0;

@@ -291,6 +291,27 @@ pub fn writeWholeFile(io: std.Io, path: []const u8, bytes: []const u8) !usize {
         };
         return error.ShortWrite;
     }
+    // Re-check the final component just before the rename: a symlink
+    // swapped in while the staging neighbour was written would otherwise
+    // be replaced by the rename, defeating the refuse-a-link check above.
+    // The window shrinks to the rename itself; rename replaces a link
+    // itself, never its target, so the residual is a replaced link entry.
+    if (std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false })) |st| {
+        if (!limits.isRegularKind(st.kind)) {
+            deleteFile(io, tmp) catch |del_err| {
+                log("fs_compat: cannot remove staged neighbour '{s}' after refusing a link at '{s}' ({any}); it stays on disk\n", .{ tmp, path, del_err });
+            };
+            return error.PathAlreadyExists;
+        }
+    } else |err| switch (err) {
+        error.FileNotFound => {},
+        else => {
+            deleteFile(io, tmp) catch |del_err| {
+                log("fs_compat: cannot remove staged neighbour '{s}' after a failed stat of '{s}' ({any}); it stays on disk\n", .{ tmp, path, del_err });
+            };
+            return err;
+        },
+    }
     std.Io.Dir.cwd().rename(tmp, std.Io.Dir.cwd(), path, io) catch |err| {
         deleteFile(io, tmp) catch |del_err| {
             log("fs_compat: cannot remove staged neighbour '{s}' after a failed rename onto '{s}' ({any}); it stays on disk\n", .{ tmp, path, del_err });
