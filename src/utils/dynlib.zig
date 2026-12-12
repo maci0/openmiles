@@ -25,8 +25,9 @@ const needs_elf_fixup = native_os == .linux and
     (!builtin.link_libc or (builtin.abi == .musl and builtin.link_mode == .static));
 
 /// The relocation that rebases a pointer against the load base, or null for an
-/// architecture whose RELATIVE value this build cannot name (the pass below
-/// then does not apply). std.elf has relocation enums only for the six 64-bit
+/// architecture whose RELATIVE value this build cannot name (fixupImage then
+/// refuses a dynamic image instead of loading it half-repaired). std.elf has
+/// relocation enums only for the six 64-bit
 /// architectures below; the 32-bit values are ABI constants (R_386_RELATIVE =
 /// 8, R_ARM_RELATIVE = 23) given numerically, identical on every i386/arm ABI
 /// variant targeted. The writable-segment recopy before this pass is
@@ -181,6 +182,12 @@ fn fixupImage(img: []align(@alignOf(std.elf.ElfN.Ehdr)) u8, seg: SegmentSource) 
         }
     }
 
+    // An arch with no named RELATIVE value cannot rebase a dynamic image:
+    // loading it half-repaired (writable segments recopied, pointers still at
+    // link-time addresses) crashes on first dereference instead of refusing
+    // the load. Refuse when a DYNAMIC segment needs the pass; an image with
+    // none has nothing to rebase and loads as std mapped it.
+    if (relative_reloc_type == null and dynamic_vaddr != null) return error.ImageFixupFailed;
     const rel_type = relative_reloc_type orelse return;
     const dyn_vaddr = dynamic_vaddr orelse return error.ImageFixupFailed;
     if (dyn_vaddr >= img.len) return error.ImageFixupFailed;

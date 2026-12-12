@@ -47,6 +47,17 @@ OpenMiles records notable changes using
   `OPENMILES_DEBUG` is, instead of being refused as not absolute and
   sending the ASI image to the game directory.
 
+## [0.14.10] - 2026-12-12
+
+### Fixed
+
+- The Linux plugin loader (`src/utils/dynlib.zig`) refutes a dynamic
+  plugin image on an architecture with no named RELATIVE relocation
+  (for example s390x) instead of loading it half-repaired: writable
+  segments are recopied but pointers stayed at link-time addresses, so
+  the first dereference crashed. An image with no DYNAMIC segment has
+  nothing to rebase and still loads.
+
 ## [0.14.9] - 2026-12-12
 
 ### Removed
@@ -4061,7 +4072,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.9...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.10...HEAD
+[0.14.10]: https://github.com/maci0/openmiles/compare/v0.14.9...v0.14.10
 [0.14.9]: https://github.com/maci0/openmiles/compare/v0.14.8...v0.14.9
 [0.14.8]: https://github.com/maci0/openmiles/compare/v0.14.7...v0.14.8
 [0.14.7]: https://github.com/maci0/openmiles/compare/v0.14.6...v0.14.7
