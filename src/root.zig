@@ -794,6 +794,14 @@ pub const isSafeWritePath = @import("utils/path_safety.zig").isSafeWritePath;
 pub const isSafeProviderLibraryPath = @import("utils/path_safety.zig").isSafeProviderLibraryPath;
 pub const isSafePluginFilename = @import("utils/path_safety.zig").isSafePluginFilename;
 
+/// Most plugin names one scan retains. `adoptPlugin` refuses past
+/// `max_tracked_providers` per list, so names beyond it can never be
+/// adopted by either caller (`loadApplicationProviders`, `loadAllAsi`);
+/// retaining every plugin-named entry in a directory with millions of
+/// such files would allocate without bound before that ceiling is ever
+/// consulted. Scan stops (logged) at the cap.
+pub const max_scanned_plugin_names: usize = 256;
+
 /// Owned copies of the plugin file names in `dir_path`, in ascending name
 /// order. Directory read order varies between machines and runs, so read
 /// order would make the provider list depend on the filesystem, not the
@@ -819,6 +827,10 @@ pub fn sortedPluginNames(allocator: std.mem.Allocator, dir_path: []const u8) !st
         const name = entry.name;
         if (!isPluginExtension(name)) continue;
         if (!isSafePluginFilename(name)) continue;
+        if (names.items.len >= max_scanned_plugin_names) {
+            log("sortedPluginNames: scan of '{s}' stopped at {d} plugin names (the ceiling); further plugins in this directory are not loaded\n", .{ dir_path, max_scanned_plugin_names });
+            break;
+        }
         // The entry name borrows the iterator's buffer, gone after the scan.
         try names.append(allocator, try allocator.dupe(u8, name));
     }

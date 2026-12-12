@@ -2602,6 +2602,26 @@ test "sortedPluginNames returns the directory's plugins in name order" {
     for (expected, names.items) |want, got| try testing.expectEqualStrings(want, got);
 }
 
+test "sortedPluginNames stops at the scan ceiling" {
+    // A directory with more plugin-named files than providers can ever be
+    // adopted must not allocate without bound before adoptPlugin refuses:
+    // the scan stops (logged) at max_scanned_plugin_names.
+    const io = openmiles.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [256]u8 = undefined;
+    const dirname = try std.fmt.bufPrint(&dir_buf, ".zig-cache{c}tmp{c}{s}", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path });
+    var name_buf: [64]u8 = undefined;
+    var n: usize = 0;
+    while (n <= openmiles.max_scanned_plugin_names) : (n += 1) {
+        const name = try std.fmt.bufPrint(&name_buf, "p{d:0>4}.asi", .{n});
+        try tmp.dir.writeFile(io, .{ .sub_path = name, .data = "x" });
+    }
+    const names = try openmiles.sortedPluginNames(testing.allocator, dirname);
+    defer openmiles.freePluginNames(testing.allocator, &names);
+    try testing.expectEqual(openmiles.max_scanned_plugin_names, names.items.len);
+}
+
 test "re-registering the same interface is a repeat, not a second copy" {
     // A retried plugin load (or RIB_Main running its registration chunk
     // twice) re-registers the identical interface. The repeat keeps the
