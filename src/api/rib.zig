@@ -262,7 +262,9 @@ fn tempDir(buf: []u8) ?[]const u8 {
 /// separator, or report the rejection and return null. Separate from tempDir
 /// so tests need not write the shared process environment.
 fn configuredTempDir(dir: []const u8, buf: []u8) ?[]const u8 {
-    if (dir.len == 0) {
+    // Whitespace-only is the same broken export as empty (a launcher padding
+    // `TMPDIR=`), reported, not a relative path to refuse below.
+    if (dir.len == 0 or std.mem.trim(u8, dir, " \t\r\n").len == 0) {
         reportTempDir("TMPDIR", "is empty");
         return null;
     }
@@ -1078,6 +1080,9 @@ test "a rejected TMPDIR returns null instead of a partial path" {
     var buf: [16]u8 = undefined;
     // Set but empty (TMPDIR=): a broken launcher environment, reported.
     try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("", &buf));
+    // Whitespace-only is the same broken export, not a relative path.
+    try testing.expectEqual(@as(?[]const u8, null), configuredTempDir(" ", &buf));
+    try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("\t", &buf));
     // Relative: resolves against the cwd, the fallback anyway.
     try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("tmp", &buf));
     try testing.expectEqual(@as(?[]const u8, null), configuredTempDir(".", &buf));

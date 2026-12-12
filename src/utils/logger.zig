@@ -207,6 +207,20 @@ fn isDeviceLogPath(value: []const u8) bool {
 /// refusal, unlike empty/oversized, is reported with the scrubbed path.
 fn applyLogPath(value: []const u8) void {
     log_path_from_env = true;
+    // Whitespace-only is the same broken export as empty (a launcher padding
+    // `OPENMILES_LOG_PATH=`), not a file named " ": the DEBUG sibling trims
+    // and refuses it, and a spaces-only name would create that file instead
+    // of reporting the misconfiguration. Surrounding padding on a real path
+    // is kept: a leading space can start a legitimate POSIX file name.
+    const trimmed = std.mem.trim(u8, value, " \t\r\n");
+    if (trimmed.len == 0 and value.len != 0) {
+        std.debug.print(
+            "openmiles: ignoring OPENMILES_LOG_PATH (empty); using {s} in the current directory\n",
+            .{default_log_name},
+        );
+        setDefaultLogPath();
+        return;
+    }
     if (value.len != 0 and value.len < max_log_path_bytes and isDeviceLogPath(value)) {
         var buf: [max_log_path_bytes]u8 = undefined;
         std.debug.print(
@@ -1060,6 +1074,12 @@ test "OPENMILES_LOG_PATH selects the file and rejects an empty or oversized valu
     try testing.expectEqualStrings("traces/om.log", logPath());
     applyLogPath("");
     try testing.expectEqualStrings(default_log_name, logPath());
+    // Whitespace-only reads as the same broken export as empty, as for
+    // OPENMILES_DEBUG: a file named " " is not what a padded empty export meant.
+    for ([_][]const u8{ " ", "  ", "\t", " \r\n" }) |blank| {
+        applyLogPath(blank);
+        try testing.expectEqualStrings(default_log_name, logPath());
+    }
     applyLogPath(&@as([max_log_path_bytes]u8, @splat('p')));
     try testing.expectEqualStrings(default_log_name, logPath());
     applyLogPath("/var/tmp/openmiles.log");

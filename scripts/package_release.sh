@@ -227,13 +227,14 @@ export LC_ALL=C
 # ZIPOPT=-0 changes compression, and one conflicting with -9 makes zip exit 16.
 # Unset these so the host env cannot change the bytes or fail the run.
 unset ZIPOPT ZIP
-# GZIP reads compressor options (e.g. GZIP=-9) on every gzip-class run, and
-# ZIG_GLOBAL_CACHE_DIR / ZIG_LOCAL_CACHE_DIR would silently reuse objects
-# built under another zig or path, and ZIG_LIB_DIR / ZIG_LIBC would
-# substitute the stdlib or libc the pinned `zig version` cannot see. The
-# packager asserts the zig pin itself, so drop the ambient overrides a
-# host could use to bypass it.
-unset GZIP ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR ZIG_LIBC
+# TAR_OPTIONS steers tar before the command line (e.g. --absolute-names)
+# and GZIP/XZ_DEFAULTS/XZ_OPT steer its gzip/xz children, as in the
+# Makefile/CI extraction sets. ZIG_GLOBAL_CACHE_DIR /
+# ZIG_LOCAL_CACHE_DIR would silently reuse objects built under another
+# zig or path, and ZIG_LIB_DIR / ZIG_LIBC would substitute the stdlib or
+# libc the pinned `zig version` cannot see. The packager asserts the zig
+# pin itself, so drop the ambient overrides a host could use to bypass it.
+unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR ZIG_LIBC
 # Ambient C-steering variables reach `zig cc` (CPATH/C_INCLUDE_PATH add
 # include dirs, LIBRARY_PATH lib dirs, CFLAGS-family flags) and can change
 # what the shipped DLL compiles against; the Makefile unexports them and
