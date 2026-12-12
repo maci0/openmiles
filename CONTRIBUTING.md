@@ -97,7 +97,7 @@ absent, so a clone can build and pass without it.
 make setup              # fresh clone entry point: check-setup, setup-tools, check-setup again (once uv is on PATH; zig/uv/shellcheck installs stay manual, see Setup above)
 make check-setup        # name every missing/unpinned tool in one run (run first on a fresh clone without uv)
 make setup-tools        # .venv-tools with pinned ruff/yamllint (once, needs uv)
-make build                # zig build (library + mss.h only)
+make build                # zig build -Doptimize=ReleaseFast (library + mss.h only)
 make compile-all          # compile every artifact in Debug, installing nothing
 make list-tests           # every declared test name (pick a FILTER substring from it)
 make test FILTER=redbook  # one test, by substring of its name

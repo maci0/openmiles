@@ -63,7 +63,7 @@ including on the raw `zig build` commands below.
 # and it installs native_rib_test plus plugins/mock.asi (and
 # test_media/ when present).
 zig build -Doptimize=ReleaseFast
-zig build test
+zig build test --summary all
 
 # Cross-compile for Windows (game deployment)
 zig build -Dtarget=x86-windows -Doptimize=ReleaseFast

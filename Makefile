@@ -910,7 +910,7 @@ setup-tools: check-interpreter
 # setup group regardless.
 setup:
 	@$(MAKE) --no-print-directory check-setup || true
-	@$(MAKE) --no-print-directory setup-tools
+	@if ! command -v uv >/dev/null 2>&1 || [ "`uv --version | cut -d' ' -f2`" != "$(UV_VERSION)" ]; then echo "error: uv $(UV_VERSION) is required before 'make setup-tools' can run; install it first (CONTRIBUTING.md Setup), then re-run 'make setup'" >&2; exit 1; fi; $(MAKE) --no-print-directory setup-tools
 	@$(MAKE) --no-print-directory check-setup
 
 # Create .venv (make parity's pefile) at the pinned Python minor and
