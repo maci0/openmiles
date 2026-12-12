@@ -5,7 +5,50 @@ executable, the C exports in `src/api/`, the engine in `src/engine/`, the RIB
 plugin loader in `src/rib/`, the vendored headers in `deps/`, and the tagged
 release workflow `.github/workflows/release.yml` that produces the shipped zip.
 
-This pass (2026-12-12) recorded two controls landed after the pass below it
+This pass (2026-12-12) recorded controls landed after the pass below it
+that the model did not name, and one false claim it carried: the v7-only
+`AIL_sample_stage_attribute*` / `AIL_set_sample_stage_preference*` /
+`AIL_enumerate_sample_stage_attributes*` spellings are gated by stage index
+(`src/api/v7.zig:983 isFilterStage`,
+`src/api/v7.zig:986 AIL_sample_stage_attribute_v7`): filter stages 1-8
+(`src/api/v7.zig:981 sp_filter_first`) route to the sample's attached filter,
+decoder (0) and merge (9) stages are no-ops (the property spelling reports
+not-found). They are not "stored but never invoked" stubs; only in-process
+callers reach them, because no exported call attaches a filter
+(`AIL_set_sample_filter` is `never_export` at `src/main.zig:866 never_export`),
+so an external game caller still reads 0 through them. The pass also records:
+`RIB_register_interface` failures now set `AIL_last_error` instead of reading
+as success (`src/api/rib.zig:39 setLastErrorFmt`); Windows logger init
+failures (env-name conversion, opened-log `stat`) now report on stderr and
+keep the build default / console-only rather than reading as unset or
+silently dropping. The `OPENMILES_LOG_PATH` conversion failures report on
+stderr directly (their own line, not `reportDebugIgnored`, which is the
+`OPENMILES_DEBUG` path) and fall back to the default name in the current
+directory; the opened-log `stat` failure closes the file and logs
+console-only (`src/utils/logger.zig:355 reportDebugIgnored`,
+`src/utils/logger.zig:320 stat`); pre-v7 `HMSSENUM` walks seeded with
+`MSS_FIRST` (-1) now start at the first entry through the shared
+`enumCursorIndex` (`src/root.zig:431 enumCursorIndex`,
+`src/root.zig:429 mss_first`) instead of returning an empty walk, matching
+the v8 and Miles walks; MIDI prefix/trigger/sequence/event/timbre callbacks
+are snapshotted once per render buffer, so a mid-buffer re-registration
+takes effect next buffer (`src/engine/midi.zig:1319 prefix_callback_raw`,
+`src/engine/midi.zig:1323 timbre_callback_raw`), registration writes those
+atomics without `state_mutex`, unlike `setChannelMap`; contributor tool
+downloads in `CONTRIBUTING.md` are held to the same transport bar as the
+workflows (https-only proto, total `--max-time`, no `-k`/`http://`) by
+`download_transport_problems` (`scripts/check_toolchain_pins.py:1069 download_transport_problems`,
+`CONTRIBUTING.md:36 curl`); and the dynlib double-close test now opens the
+installed mock plugin on POSIX, so it runs on musl targets instead of
+skipping on a fixed glibc soname (`src/utils/dynlib.zig:381 test`,
+`src/utils/dynlib.zig:395 mock`).
+
+This pass also corrected the "stored but never invoked" claim for the
+stage-attribute spellings to match the code above; the other stored-but-
+never-invoked setters named in section 1 are unchanged. Each new control is
+recorded at its boundary below (sections 1, 3, 4, 7, 9).
+
+The prior pass (2026-12-12) recorded two controls landed after the pass below it
 that the model did not name: concurrent `Sample3D.setAutoUpdate` enables claim
 one auto-list entry, the repeat check now under `registry_mutex`
 (`src/engine/digital.zig:3254 setAutoUpdate`,
@@ -232,6 +275,18 @@ above. Stored and later invoked, several on the audio thread:
 and `AIL_register_EOF_callback` (`src/api/stream.zig:365 AIL_register_EOF_callback`),
 the stream spelling that swaps the same `eos_callback` slot.
 
+The MIDI prefix, trigger, sequence, event, and timbre callbacks are
+snapshotted once per render buffer (`src/engine/midi.zig:1319 prefix_callback_raw`,
+`src/engine/midi.zig:1323 timbre_callback_raw`, used at
+`src/engine/midi.zig:1353 timbre_raw` and `src/engine/midi.zig:1402 prefix_raw`):
+registration writes those atomics without `state_mutex`
+(`src/api/midi.zig:432 prefix_callback`, `src/api/midi.zig:445 timbre_callback`),
+so that lock alone does not freeze them mid-callback. A callback
+re-registered by another thread (or from an earlier callback in the same
+buffer) is picked up next buffer, the one-buffer delay already documented
+for `beat_callback`; `setChannelMap` does take `state_mutex` (held via
+`tryLock` for the whole callback), so channel slots stay frozen.
+
 Stored but never called back: the processor setters `AIL_set_stream_processor`
 (`src/api/stream.zig:369 AIL_set_stream_processor`), `AIL_set_digital_driver_processor`
 (`src/api/digital.zig:699 AIL_set_digital_driver_processor`), and
@@ -246,7 +301,19 @@ discards all seven arguments. `AIL_configure_logging`
 `falloff_cb`, and `AIL_register_trace_callback`
 (`src/api/v8.zig:755 AIL_register_trace_callback`) discards its argument; a
 game registering any of these three is not handed the callback the SDK
-contract implies. The Miles setters are the same shape: `MilesRegisterRand`
+contract implies. The v7 sample-stage attribute spellings are not in this
+group: `AIL_sample_stage_attribute` (`src/api/v7.zig:500 AIL_sample_stage_attribute`)
+reads the sample's attached filter (0.0 with none attached),
+`AIL_set_sample_stage_preference` (`src/api/v7.zig:508 AIL_set_sample_stage_preference`)
+writes it, and the v7 stage-indexed forms gate on the stage
+(`src/api/v7.zig:983 isFilterStage`, `src/api/v7.zig:986 AIL_sample_stage_attribute_v7`):
+filter stages 1-8 (`src/api/v7.zig:981 sp_filter_first`) route to the
+attached filter, decoder (0) and merge (9) stages leave the filter and the
+caller's read slot untouched, matching the v8 stage-property spelling's
+not-found answer. In-process caller trust (threat 10) still applies, and
+no exported call attaches a filter (`AIL_set_sample_filter` is
+`never_export`), so an external caller reads 0 through these spellings.
+The Miles setters are the same shape: `MilesRegisterRand`
 (`src/api/miles.zig:559 MilesRegisterRand`), `MilesSetEventErrorCallback`
 (`src/api/miles.zig:560 MilesSetEventErrorCallback`),
 `MilesEventSetAuditionFunctions` (`src/api/miles.zig:561 MilesEventSetAuditionFunctions`),
@@ -400,6 +467,7 @@ download, or mod pack reaches.
 | Legacy stream open | `AIL_open_stream_ex` (`src/api/stream.zig:13 AIL_open_stream_ex`) | v3-only spelling (in `never_export` at `src/main.zig:887 AIL_open_stream_ex`); forwards to `AIL_open_stream`, so same caps as the Audio file row. `AIL_open_stream_by_sample` is likewise never exported and is a null stub. |
 | Redbook (CD) device | `AIL_redbook_open` (`src/api/redbook.zig:6 AIL_redbook_open`), `AIL_redbook_eject` (`src/api/redbook.zig:57 AIL_redbook_eject`) | Software emulation only: no drive is opened, `AIL_redbook_tracks` is always 0 (`src/api/redbook.zig:52 AIL_redbook_tracks`), eject/retract are no-ops. No file, device, or network surface; the `drive` index is only logged. Handle count capped at 16 (`src/engine/redbook.zig:19 max_open_redbooks`). |
 | MP3 frame walk | `AIL_inspect_MP3` (`src/api/v7.zig:868 AIL_inspect_MP3`), `AIL_enumerate_MP3_frames` (`src/api/v7.zig:887 AIL_enumerate_MP3_frames`) | Frame walk bounded by image, not frame count (`src/engine/mp3.zig:190 enumerateFrames`). |
+| Provider/filter/3D enumeration walks | `RIB_enumerate_providers` (`src/api/rib.zig:60 RIB_enumerate_providers`), `AIL_enumerate_filters` (`src/api/filter.zig:59 AIL_enumerate_filters`), `AIL_enumerate_3D_providers` (`src/api/3d.zig:9 AIL_enumerate_3D_providers`), `RIB_enumerate_interface` (`src/api/rib.zig:645 RIB_enumerate_interface`) | Pre-v7 callers seed `next` with `MSS_FIRST` (-1); the shared `enumCursorIndex` (`src/root.zig:431 enumCursorIndex`, sentinel `src/root.zig:429 mss_first`) maps it to index 0 so the walk starts instead of ending empty. A cursor past the table end still ends the walk (`idx < len` checked before indexing in each walk); a caller-supplied cursor is never trusted as a pointer into module tables beyond that index check. |
 
 Amplification and quotas: the module has no rate limit, process quota, or
 frame-count cap; the per-allocation caps here and in section 7 are the only
@@ -438,6 +506,15 @@ use, and a rejected one is reported on stderr with the reason; the Windows temp
 path is the platform call's own result, checked for length and UTF-8
 convertibility at `src/api/rib.zig:193 GetTempPathW`.
 
+- Windows env-name conversion failures keep the build default and are
+  reported on stderr (`src/utils/logger.zig:355 reportDebugIgnored`): an
+  `OPENMILES_LOG_PATH` the platform call cannot convert no longer reads as
+  unset (the default `openmiles.log` in the current directory is used and
+  the refusal is named), and an opened log that cannot be stat-verified is
+  closed and logged console-only with the reason on stderr
+  (`src/utils/logger.zig:320 stat`, `src/utils/logger.zig:295 stat` for the pre-open stat, which returns
+  null and leaves the process console-only). The echo below states the
+  resolved sink; these init reports are separate direct stderr lines.
 - `OPENMILES_DEBUG` (`src/utils/logger.zig:387 GetEnvironmentVariableW`):
   enables verbose logging, capped at 64 MiB (`src/utils/logger.zig:16 max_log_bytes`).
   Debug builds enable it by default (`src/utils/logger.zig:84 builtin.mode`),
@@ -598,7 +675,12 @@ Gaps:
 - A loaded plugin registers RIB interfaces the module then calls back with data
   files: a privilege transition. A plugin's codec entry points run with the
   game's full authority, and the module hands them pointers derived from
-  untrusted files.
+  untrusted files. A registration refusal inside `RIB_Main` is no longer
+  silent success: `RIB_register_interface` (`src/api/rib.zig:30 RIB_register_interface`)
+  logs it and sets `AIL_last_error` (`src/api/rib.zig:39 setLastErrorFmt`), so a
+  plugin reporting success after a refused registration does not read as
+  registered to a caller that checks. The void return cannot signal the
+  plugin itself; it may still hand out the unregistered pointer.
 - Release emergence (build to user): the tagged workflow attests the zip before
   draft publish (`.github/workflows/release.yml:600 provenance`,
   `.github/workflows/release.yml:622 draft`), with no inherited write token
@@ -645,7 +727,14 @@ Gaps:
   so a job-level index variable cannot widen resolution past the pinned
   PyPI default. `make check` runs each step under `set -o pipefail` semantics
   in its recipes (`Makefile:335 check`), so a piped step failure is not masked
-  by a trailing echo.
+  by a trailing echo. The contributor setup copy in `CONTRIBUTING.md` is held
+  to the same download transport bar as the workflows: https-only proto
+  (including redirects), a total `--max-time` beside `--connect-timeout`,
+  and no `-k`/`http://`, enforced by `download_transport_problems`
+  (`scripts/check_toolchain_pins.py:1069 download_transport_problems`) over
+  both workflows and `CONTRIBUTING.md` (`CONTRIBUTING.md:36 curl`,
+  `CONTRIBUTING.md:43 curl`). A fetch added outside those three files is
+  outside this gate.
 
 ## 4a. Plugin load without a scan
 
@@ -784,6 +873,11 @@ Gaps:
 | Plugin scan name ceiling, 256 retained names | `src/root.zig:814 max_scanned_plugin_names`, `src/root.zig:841 max_scanned_plugin_names` | A plugin directory with millions of plugin-named files allocating without bound in `sortedPluginNames` before the adoption cap is ever consulted; scan stops logged at the ceiling, plugins past it not loaded |
 | Mixer callback block count saturated; zero-rate seek refused | `src/engine/digital.zig:1025 total`, `src/engine/digital.zig:318 effective` | An unchecked frame_count-times-channels multiply panicking (safe builds) or wrapping (ReleaseFast) before the narrowing cast on the audio thread; a decoder reporting rate 0 with no target rate rewinding to frame 0 on seek as if the caller asked for 0 ms |
 | Console log sink gated when logging off | `src/utils/logger.zig:978 debug_enabled` | A staged record reaching stderr with logging off, flooding the console and adding a spurious failure line; gated on debug_enabled, except the no-file-sink pre-init case where the record has nowhere else to go; the Windows debug-stream sink stays ungated |
+| RIB registration failure sets `AIL_last_error` | `src/api/rib.zig:39 setLastErrorFmt` | A plugin `RIB_Main` reporting success after `registerInterface` refused (`src/rib/provider.zig:340 registerInterface`), so the game trusts an interface that was never registered; the wrapper keeps logging and now records the failure in the last-error string a caller can read |
+| Windows logger init failures report on stderr, defaults kept | `src/utils/logger.zig:355 reportDebugIgnored`, `src/utils/logger.zig:320 stat` | An unconvertible `OPENMILES_LOG_PATH` name or an un-stattable opened log reading as unset or silently dropping records; the failure is named on stderr, the build default still decides, and a failed opened-log stat closes the file and logs console-only |
+| Pre-v7 `HMSSENUM` walks start at first entry for `MSS_FIRST` | `src/root.zig:431 enumCursorIndex`, `src/root.zig:429 mss_first` | A pre-v7 caller seeding `next` with `MSS_FIRST` (-1) getting an empty walk and missing every provider/filter/interface; the shared helper maps the sentinel to index 0 and is used by the shared walks in `src/api/rib.zig:60 RIB_enumerate_providers`, `src/api/filter.zig:59 AIL_enumerate_filters`, `src/api/3d.zig:9 AIL_enumerate_3D_providers`, and the v7 stage-attribute walk `src/api/v7.zig:515 AIL_enumerate_sample_stage_attributes`. It does not bound a caller cursor past the table end; each walk still checks `idx < len` before indexing |
+| MIDI callbacks snapshotted once per buffer | `src/engine/midi.zig:1319 prefix_callback_raw`, `src/engine/midi.zig:1323 timbre_callback_raw`, `src/engine/midi.zig:1353 timbre_raw`, `src/engine/midi.zig:1402 prefix_raw` | A mid-buffer re-registration changing which callback fires for later events in the same buffer, or a torn read of the slot; the audio thread loads each slot once into a raw snapshot and dispatches from it, so a re-registration applies next buffer. Registration writes are atomic stores without `state_mutex` (`src/api/midi.zig:429 AIL_register_prefix_callback`, `src/api/midi.zig:442 AIL_register_timbre_callback`), so the snapshot, not that lock, is the freeze |
+| Contributor tool downloads held to https + total `--max-time` | `scripts/check_toolchain_pins.py:1069 download_transport_problems`, `CONTRIBUTING.md:36 curl`, `CONTRIBUTING.md:43 curl` | A retyped setup curl without `--proto '=https'` (redirect downgrade), with `-k`/`http://`, or with only `--connect-timeout` (peer accepts then stalls to the job timeout); the same bar as the workflow downloads, now including the copy a contributor runs verbatim |
 | Whole-file read cap, 256 MiB | `src/utils/limits.zig:15 max_file_load_bytes` | Oversized allocation on every whole-file read path: VFS branch at `src/root.zig:499 max_file_load_bytes`, direct branch at `src/root.zig:589 max_file_load_bytes`, `AIL_file_read` before its `malloc` at `src/root.zig:654 max_file_load_bytes` |
 | File-size query cap, 256 MiB (both branches) | `src/root.zig:727 max_file_load_bytes`, `src/root.zig:747 max_file_load_bytes` | `AIL_file_size` answering past the read bound (`AIL_file_size` at `src/api/file.zig:17 AIL_file_size`, core `ailFileSize` at `src/root.zig:704 ailFileSize`) so a caller sizes a buffer from the answer and copies past the bound the read refuses; past-cap returns 0 with an oversized-file error on the VFS and direct branches alike |
 | Windows plugin load restricted search, fail closed | `src/utils/dynlib.zig:354 LoadLibraryExW`, `src/utils/dynlib.zig:350 LoadLibraryW` | A dependency plant in cwd or on PATH satisfying an import of an already-vetted plugin; the plugin directory is added per load only (`src/utils/dynlib.zig:342 AddDllDirectory`) and a failed hardened load returns an error instead of falling back to plain search |
@@ -1037,6 +1131,14 @@ and the registry caps in section 7) bound individual registries, not the process
   disk, plus stderr and, on Windows, the debug stream), off by default in
   release builds. No audit record names which bank, soundbank, or
   plugin image was loaded, and a failed load leaves only a log line.
+  Startup failures that used to vanish now say so on stderr even with
+  logging off: a `RIB_register_interface` refusal sets `AIL_last_error`
+  (`src/api/rib.zig:39 setLastErrorFmt`), and a Windows log-init failure
+  (unconvertible `OPENMILES_LOG_PATH` name, un-stattable opened log) reports
+  on stderr (`src/utils/logger.zig:355 reportDebugIgnored` for the debug
+  flag; the log-path failures print their own direct line and fall back to
+  the default name) instead of reading as unset. With logging off there is still no persisted
+  record to investigate from; stderr is the only trace.
 - [SECURITY.md](../SECURITY.md) defines intake via private GitHub security
   advisory, required report contents, supported versions and scope.
   `CONTRIBUTING.md` requires landed changes to carry a changelog entry, tests
@@ -1195,6 +1297,32 @@ Fixed classes likely to recur where the same shape survives:
   that checks only at enqueue reopens either shape.
 - Silent failure modes. Swallowed startup/temp/load errors recur; controls
   now report on stderr `src/api/rib.zig:276 reportTempDir` or AIL_last_error.
+  `RIB_register_interface` logged its refusal but returned as if registered;
+  it now also sets `AIL_last_error` (`src/api/rib.zig:39 setLastErrorFmt`), and
+  Windows logger init failures (env-name conversion, opened-log `stat` at
+  `src/utils/logger.zig:320 stat`) report on stderr (`reportDebugIgnored` at
+  `src/utils/logger.zig:355 reportDebugIgnored` for `OPENMILES_DEBUG`; direct
+  lines for `OPENMILES_LOG_PATH`) and keep the build default, the default
+  log name, or the console-only sink. A new init path that swallows its error return
+  reopens it.
+- Enumeration cursor seeded past the table. Pre-v7 walks took the caller's
+  `HMSSENUM` verbatim as an index, so `MSS_FIRST` (-1) read as a huge index
+  and returned an empty walk; the shared `enumCursorIndex`
+  (`src/root.zig:431 enumCursorIndex`) maps the sentinel
+  (`src/root.zig:429 mss_first`) to 0. A new walk that indexes with the raw
+  cursor reopens it.
+- Callback slot re-read per event on the audio thread. MIDI prefix/trigger/
+  sequence/event/timbre slots were loaded per event; they now snapshot once
+  per render buffer (`src/engine/midi.zig:1319 prefix_callback_raw`,
+  `src/engine/midi.zig:1353 timbre_raw`), so a mid-buffer re-registration
+  applies next buffer. A new audio-thread callback read inside the event
+  loop without a buffer snapshot reopens it.
+- Transport check that covered workflows but not the setup copy. Curl
+  `--proto`/insecure/`--max-time` hardening held the workflow downloads;
+  `CONTRIBUTING.md`'s verbatim setup block was outside it. It is now in
+  `download_transport_problems` (`scripts/check_toolchain_pins.py:1069 download_transport_problems`),
+  so a bare `curl -fsSL` in the setup copy fails lint like a bare workflow
+  curl. A new fetch placed outside the scanned files reopens it.
 - Header-declared extent copied whole past a bare pointer. The WAV hint on the
   bounded-pointer load copied a fixed head from a size-less pointer whose RIFF
   size the allocation did not back (`src/engine/digital.zig:2085 wavSourceFormat`);
@@ -1206,6 +1334,13 @@ Fixed classes likely to recur where the same shape survives:
   provider allocated at a released provider's address was never unloaded
   (`src/rib/provider.zig:256 trackLiveHandle`); a new load path that skips the
   live registration reopens the leak.
+- Repeat close of a loaded library. std's close undefines the handle, so a
+  second `DynLib.close` munmaps/dlcloses poisoned state; the `closed` flag
+  (`src/utils/dynlib.zig:60 closed`) makes a repeat close a no-op. Its
+  POSIX test pinned a fixed glibc soname and skipped on musl targets; it now opens
+  the installed mock plugin (`src/utils/dynlib.zig:381 test`,
+  `src/utils/dynlib.zig:395 mock`), so the double-close runs on musl too.
+  A filtered binary without the install still skips rather than failing.
 - Check-then-act outside the lock guarding the list it mutates. Concurrent
   `Sample3D.setAutoUpdate` enables checked the flag before `registry_mutex`,
   so both appended, the second `auto_list_index` orphaned the first slot, and
