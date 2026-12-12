@@ -2268,6 +2268,11 @@ pub const Sample = struct {
         self.speaker_levels = @splat(1.0);
         self.user_channel_levels_set = false;
         self.falloff_count = @splat(0);
+        // Cleared with the voice, or the delay/schedule getters report a
+        // stale start on the re-initialized handle.
+        self.v9_playback_delay = 0;
+        self.v9_schedule_time = 0;
+        self.scheduled_start_frames = 0;
         self.s3d_face = .{ 1, 0, 0 };
         self.s3d_up = .{ 0, 1, 0 };
         self.is_3D = 0; // AIL_init_sample clears 3D state (wavefile.cpp)

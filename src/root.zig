@@ -332,6 +332,7 @@ pub const sample_3d_attr_names = [_][*:0]const u8{
     "Effects level",
     "Exclusion",
     "Frequency",
+    "Playback rate",
     "Volume",
     "Status",
     "Loop count",
