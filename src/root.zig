@@ -48,6 +48,7 @@ pub const trackLiveHandle = handle_registry.trackLiveHandle;
 pub const claimHandleRelease = handle_registry.claimHandleRelease;
 pub const isHandleReleased = handle_registry.isHandleReleased;
 pub const fs_compat = @import("utils/fs_compat.zig");
+pub const textkey = @import("utils/textkey.zig");
 pub const wide = @import("utils/wide.zig");
 pub const removeFirst = @import("utils/list.zig").removeFirst;
 pub const removeAt = @import("utils/list.zig").removeAt;

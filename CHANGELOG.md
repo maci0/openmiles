@@ -52,6 +52,14 @@ OpenMiles records notable changes using
   test writes its size field little-endian instead of `std.mem.toBytes`
   (native order named a different body size on a big-endian host). No
   exported behaviour change.
+- Identity text (bank event and sound names, Miles event-system variable,
+  cache, persist, and label-limit names, labels, the Windows bank-registry
+  path fold, and the bank-name check in `AIL_open_soundbank`) now compares
+  by a Unicode identity key: full case folding plus NFC normalization
+  (`src/utils/textkey.zig`). Previously ASCII-only folding made the NFC and
+  NFD spellings of one accented name, and upper-case accented letters,
+  read as different names, so a lookup missed an entry that was present.
+  ASCII names key exactly as before; invalid UTF-8 keeps its bytes.
 
 ### Changed
 

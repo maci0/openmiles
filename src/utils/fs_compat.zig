@@ -4,6 +4,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const logger = @import("logger.zig");
+const textkey = @import("textkey.zig");
 const wide = @import("wide.zig");
 const name_random = @import("name_random.zig");
 const limits = @import("limits.zig");
@@ -142,8 +143,31 @@ pub fn maybeResolveCaseInsensitivePath(path: []const u8, out_buf: []u8) ?[]const
 /// spelling, and an exact compare would treat one module as two. So Windows
 /// compares separator- and case-insensitively; elsewhere a path is its bytes
 /// (`A.asi` and `a.asi` differ).
+///
+/// The case fold is the identity key fold (textkey.zig: full case folding
+/// plus NFC), not ASCII bytes: a non-ASCII directory letter folds the same
+/// way bank and event names fold, and the NFD and NFC spellings of one
+/// directory agree. Separators are unified before folding, on copies, so
+/// neither input is mutated.
 pub fn pathEql(a: []const u8, b: []const u8) bool {
     if (!is_windows) return std.mem.eql(u8, a, b);
+    const alloc = std.heap.page_allocator;
+    const na = unifiedSeparators(alloc, a) catch return asciiPathEql(a, b);
+    defer alloc.free(na);
+    const nb = unifiedSeparators(alloc, b) catch return asciiPathEql(a, b);
+    defer alloc.free(nb);
+    return textkey.eqlFolded(na, nb);
+}
+
+fn unifiedSeparators(alloc: std.mem.Allocator, path: []const u8) ![]u8 {
+    const out = try alloc.dupe(u8, path);
+    for (out) |*c| {
+        if (c.* == '\\') c.* = '/';
+    }
+    return out;
+}
+
+fn asciiPathEql(a: []const u8, b: []const u8) bool {
     if (a.len != b.len) return false;
     for (a, b) |ca, cb| {
         if (ca == '/' or ca == '\\') {

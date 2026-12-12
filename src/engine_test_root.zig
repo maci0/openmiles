@@ -44,5 +44,6 @@ comptime {
     _ = @import("utils/saturate.zig");
     _ = @import("utils/soundinfo.zig");
     _ = @import("utils/speaker.zig");
+    _ = @import("utils/textkey.zig");
     _ = @import("utils/wide.zig");
 }

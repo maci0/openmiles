@@ -12,6 +12,7 @@ const std = @import("std");
 const root = @import("../root.zig");
 // Logger leaf taken by path, not through the hub (asi.zig/filter.zig pattern).
 const log = @import("../utils/logger.zig").log;
+const textkey = @import("../utils/textkey.zig");
 const event_mod = @import("event.zig");
 const soundbank = @import("soundbank.zig");
 
@@ -260,19 +261,19 @@ const NameKey = struct {
 
     fn init(self: *NameKey, name: []const u8) void {
         self.* = .{};
-        if (name.len < self.buf.len) {
-            self.key = std.ascii.lowerString(&self.buf, name);
+        if (textkey.fitsFolded(self.buf.len, name)) {
+            self.key = textkey.writeFolded(&self.buf, name);
             return;
         }
         // Too long for the stack. A failed copy leaves the key empty, so the
         // name reads as absent (as after a failed insert). Log it: otherwise
         // an OOM miss is indistinguishable from a name never registered.
-        const dup = root.global_allocator.alloc(u8, name.len) catch |err| {
+        const dup = textkey.allocFolded(root.global_allocator, name) catch |err| {
             log("MilesEvents: cannot copy the probe key for a {d}-byte name ({any}); it reads as absent\n", .{ name.len, err });
             return;
         };
         self.heap = dup;
-        self.key = std.ascii.lowerString(dup, name);
+        self.key = dup;
     }
 
     fn deinit(self: *NameKey) void {
@@ -280,9 +281,9 @@ const NameKey = struct {
     }
 };
 
-/// An owned lowercased copy of `name`, for a registry key.
+/// An owned folded copy of `name`, for a registry key.
 fn lowerDupe(name: []const u8) ?[]u8 {
-    return std.ascii.allocLowerString(root.global_allocator, name) catch |err| {
+    return textkey.allocFolded(root.global_allocator, name) catch |err| {
         log("MilesEvents: cannot copy registry key '{s}' ({any}); the entry is not stored\n", .{ name, err });
         return null;
     };
@@ -467,7 +468,7 @@ fn limitFor(label: []const u8) ?u32 {
 fn instanceHasLabel(inst: *const SoundInstance, label: []const u8) bool {
     var lit = std.mem.tokenizeAny(u8, inst.labels, ", ");
     while (lit.next()) |lbl| {
-        if (std.ascii.eqlIgnoreCase(lbl, label)) return true;
+        if (textkey.eqlFolded(lbl, label)) return true;
     }
     return false;
 }
@@ -565,7 +566,7 @@ fn enforceLimits(labels_in: []const u8) void {
     while (lit.next()) |lbl| {
         const lim = limitFor(lbl) orelse continue;
         for (caps[0..ncaps]) |c| {
-            if (std.ascii.eqlIgnoreCase(c.label, lbl)) break;
+            if (textkey.eqlFolded(c.label, lbl)) break;
         } else {
             if (ncaps < caps.len) {
                 caps[ncaps] = .{ .label = lbl, .lim = lim };
@@ -601,7 +602,7 @@ fn enforceLimits(labels_in: []const u8) void {
         var ilit = std.mem.tokenizeAny(u8, inst.labels, ", ");
         while (ilit.next()) |ilbl| {
             for (caps[0..ncaps], 0..) |c, ci| {
-                if (!std.ascii.eqlIgnoreCase(ilbl, c.label)) continue;
+                if (!textkey.eqlFolded(ilbl, c.label)) continue;
                 matched[ci] += 1;
                 if (c.lim <= 1) {
                     inst.evict_mark = true;

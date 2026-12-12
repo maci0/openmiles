@@ -724,7 +724,7 @@ pub fn AIL_open_soundbank(filename: ?*anyopaque, name: ?*anyopaque) callconv(.wi
         // a multi-byte character. Comparing over the shorter alone would
         // open a "TST" bank for "TSTX".
         const past_field = !bank.name_field_full and want_s.len > have_s.len;
-        if (have_s.len == 0 or n != have_s.len or past_field or !std.ascii.eqlIgnoreCase(have_s[0..n], want_s[0..n])) {
+        if (have_s.len == 0 or n != have_s.len or past_field or !openmiles.textkey.eqlFolded(have_s[0..n], want_s[0..n])) {
             bank.deinit();
             openmiles.setLastError("Bank name mismatch");
             return null;

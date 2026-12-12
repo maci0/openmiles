@@ -11360,6 +11360,21 @@ test "Miles event variables hold a long name and many entries" {
     }
 }
 
+test "Miles event variable names fold Unicode case and normalization" {
+    // One variable under three spellings of one name: NFC upper, NFD lower.
+    // ASCII folding missed the accented letter in both directions.
+    const sys = api_miles.MilesStartupEventSystem(null, 0, null, 0);
+    defer api_miles.MilesShutdownEventSystem();
+    try testing.expect(sys != null);
+    api_miles.MilesSetVarI(0, "CAF\u{c9}", 9);
+    var iv: i32 = 0;
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesGetVarI(0, "cafe\u{301}", &iv));
+    try testing.expectEqual(@as(i32, 9), iv);
+    api_miles.MilesSetVarI(0, "stra\u{df}e", 3);
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesGetVarI(0, "STRASSE", &iv));
+    try testing.expectEqual(@as(i32, 3), iv);
+}
+
 test "Miles empty-state queries return documented empty values" {
     const sys = api_miles.MilesStartupEventSystem(null, 256, null, 0);
     try testing.expect(sys != null);
