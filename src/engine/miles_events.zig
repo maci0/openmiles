@@ -167,10 +167,6 @@ fn globMatchBytes(pat: []const u8, text: []const u8) bool {
 // comma-list wildcard grammar in mileseventsupport.cpp is richer; this
 // token-glob covers the common stop/enumerate-by-label case and beats
 // ignoring labels.)
-fn labelMatch(labels: []const u8, query: ?[*:0]const u8) bool {
-    return labelMatchSpan(labels, if (query) |p| std.mem.span(p) else "");
-}
-
 fn labelMatchSpan(labels: []const u8, q: []const u8) bool {
     if (q.len == 0) return true;
     if (labels.len == 0) return false;
@@ -1173,13 +1169,8 @@ pub fn shutdownAllSystems() void {
 
 // An instance matches a stop/pause/resume filter when its status bit is in the
 // filter (filter 0 = all) and its labels match the query (null/empty = all).
-pub fn matchFilter(inst: *const SoundInstance, labels: ?[*:0]const u8, filter: u64) bool {
-    return matchFilterSpan(inst, if (labels) |p| std.mem.span(p) else "", filter);
-}
-
-/// `matchFilter` with the query already spanned. Callers that filter a list
-/// of instances against one query span it once here instead of re-scanning
-/// the query to its NUL for every instance.
+// Callers that filter a list of instances against one query span it once here
+// instead of re-scanning the query to its NUL for every instance.
 pub fn matchFilterSpan(inst: *const SoundInstance, query: []const u8, filter: u64) bool {
     const status_ok = filter == 0 or (@as(u64, @intCast(inst.status)) & filter) != 0;
     return status_ok and labelMatchSpan(inst.labels, query);

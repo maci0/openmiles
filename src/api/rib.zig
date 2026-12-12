@@ -825,20 +825,6 @@ pub fn AIL_request_EOB_ASI_reset(s_opt: ?*Sample, buff_num: u32, new_stream_posi
         s.is_done.store(false, .release);
     }
 }
-/// Hand `bytes` to the caller as a malloc'd buffer (free with
-/// AIL_mem_free_lock). Returns 0 if the allocation fails.
-fn adoptBytesOut(bytes: []const u8, out: ?*?*anyopaque, out_size: ?*u32, err_msg: []const u8) i32 {
-    if (out) |pp| {
-        const buf: [*]u8 = @ptrCast(std.c.malloc(bytes.len) orelse {
-            openmiles.setLastError(err_msg);
-            return 0;
-        });
-        @memcpy(buf[0..bytes.len], bytes);
-        pp.* = buf;
-    }
-    if (out_size) |p| p.* = @intCast(bytes.len);
-    return 1;
-}
 /// Malloc `payload_len + 44` bytes for a PCM WAV the caller fills in place
 /// (header, then payload) so the payload is copied once instead of decoded,
 /// re-wrapped, and malloc-copied. Publishes nothing: the caller sets `out`
@@ -894,7 +880,16 @@ pub fn AIL_compress_ASI(info_opt: ?*const openmiles.AILSOUNDINFO, ext: ?[*:0]con
     };
     defer openmiles.global_allocator.free(wav);
     // C-allocated only for a non-null out-pointer; otherwise no one frees it.
-    return adoptBytesOut(wav, outdata, outsize, "AIL_compress_ASI: out of memory");
+    if (outdata) |pp| {
+        const buf: [*]u8 = @ptrCast(std.c.malloc(wav.len) orelse {
+            openmiles.setLastError("AIL_compress_ASI: out of memory");
+            return 0;
+        });
+        @memcpy(buf[0..wav.len], wav);
+        pp.* = buf;
+    }
+    if (outsize) |p| p.* = @intCast(wav.len);
+    return 1;
 }
 /// AIL_decompress_ASI(indata, insize, ext, wav, wavsize, callback)
 /// Decode an in-memory audio image (any miniaudio format) to a malloc'd PCM
