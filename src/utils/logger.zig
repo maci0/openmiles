@@ -152,10 +152,70 @@ fn applyBuildDefaults() void {
     setDefaultLogPath();
 }
 
+/// Whether `value` names a DOS/Windows device or a POSIX device node the log
+/// must not open: the final component's stem is CON/PRN/AUX/NUL/CLOCK$/
+/// COM1-9/LPT1-9 (case-insensitive, trailing dot/space stripped as Windows
+/// strips them), or the path is exactly a well-known device node
+/// (/dev/null, /dev/zero, /dev/full, /dev/stdout, /dev/stderr, /dev/stdin,
+/// /dev/tty, /dev/console, /dev/ptmx, /dev/random, /dev/urandom, a
+/// /dev/ttyN terminal, or under /dev/pts/ or /dev/fd/). Checked lexically,
+/// before any stat: `openLog` re-verifies a regular file by inode, but a
+/// device node stats as its kind and a FIFO as a pipe, both refused there
+/// only after an open that can block. A bare `null.log` is a regular file
+/// name, not the device, so only the exact node and stem forms refuse.
+fn isDeviceLogPath(value: []const u8) bool {
+    if (std.mem.startsWith(u8, value, "/dev/")) {
+        const node = value[5..];
+        if (std.mem.startsWith(u8, node, "pts/") or std.mem.startsWith(u8, node, "fd/")) return true;
+        if (node.len == 0 or std.mem.indexOfAny(u8, node, "/\\") != null) {
+            if (std.mem.eql(u8, node, "pts") or std.mem.eql(u8, node, "fd")) return true;
+        } else {
+            const named = [_][]const u8{ "null", "zero", "full", "stdout", "stderr", "stdin", "tty", "console", "ptmx", "random", "urandom" };
+            for (named) |n| {
+                if (std.mem.eql(u8, node, n)) return true;
+            }
+            if (node.len > 3 and std.ascii.startsWithIgnoreCase(node, "tty")) {
+                var all_digits = true;
+                for (node[3..]) |c| {
+                    if (c < '0' or c > '9') all_digits = false;
+                }
+                if (all_digits) return true;
+            }
+        }
+    }
+    const base = if (std.mem.lastIndexOfAny(u8, value, "/\\")) |sep| value[sep + 1 ..] else value;
+    if (base.len == 0) return false;
+    var stem_end = std.mem.indexOfScalar(u8, base, '.') orelse base.len;
+    while (stem_end > 0 and (base[stem_end - 1] == ' ' or base[stem_end - 1] == '.')) stem_end -= 1;
+    const stem = base[0..stem_end];
+    const fixed = [_][]const u8{ "CON", "PRN", "AUX", "NUL", "CLOCK$" };
+    for (fixed) |d| {
+        if (std.ascii.eqlIgnoreCase(stem, d)) return true;
+    }
+    if (stem.len != 4) return false;
+    if (!std.ascii.startsWithIgnoreCase(stem, "COM") and !std.ascii.startsWithIgnoreCase(stem, "LPT")) return false;
+    return stem[3] >= '1' and stem[3] <= '9';
+}
+
 /// Install `value` as the log path, or keep the default and say why. Empty
 /// and oversized values are misconfiguration, not a request to write nowhere.
+/// A value resolving to a device or pipe (CON, NUL, /dev/null, a FIFO) is
+/// refused too: logging appends to it without following a link check that
+/// cannot tell a device sink from its node, silently discarding the only
+/// trace a failure leaves and, for a FIFO, blocking the caller thread on the
+/// open. The path still names where the operator asked to log, so a device
+/// refusal, unlike empty/oversized, is reported with the scrubbed path.
 fn applyLogPath(value: []const u8) void {
     log_path_from_env = true;
+    if (value.len != 0 and value.len < max_log_path_bytes and isDeviceLogPath(value)) {
+        var buf: [max_log_path_bytes]u8 = undefined;
+        std.debug.print(
+            "openmiles: ignoring OPENMILES_LOG_PATH='{s}': names a device, not a regular file; using {s} in the current directory\n",
+            .{ scrubbedCopy(&buf, value), default_log_name },
+        );
+        setDefaultLogPath();
+        return;
+    }
     if (value.len == 0 or value.len >= max_log_path_bytes) {
         std.debug.print(
             "openmiles: ignoring OPENMILES_LOG_PATH ({s}); using {s} in the current directory\n",
@@ -942,6 +1002,20 @@ test "OPENMILES_LOG_PATH selects the file and rejects an empty or oversized valu
     try testing.expectEqual(max_log_path_bytes - 1, logPath().len);
     applyLogPath(&@as([max_log_path_bytes]u8, @splat('p')));
     try testing.expectEqualStrings(default_log_name, logPath());
+}
+
+test "OPENMILES_LOG_PATH naming a device keeps the default log path" {
+    setDefaultLogPath();
+    for ([_][]const u8{ "NUL", "nul", "CON", "aux.log", "nul.log", "COM1", "lpt9.txt", "/dev/null", "/dev/zero", "/dev/stdout", "/dev/tty1", "/dev/pts/3", "con .log", "nul." }) |v| {
+        applyLogPath(v);
+        try testing.expectEqualStrings(default_log_name, logPath());
+    }
+    // A regular file whose stem merely begins a device name is not a device.
+    for ([_][]const u8{ "console.log", "/dev/null.log", "null.log", "/var/tmp/openmiles.log", "traces/om.log" }) |v| {
+        applyLogPath(v);
+        try testing.expectEqualStrings(v, logPath());
+    }
+    setDefaultLogPath();
 }
 
 test "the configuration line fits behind the stamp it is written with" {

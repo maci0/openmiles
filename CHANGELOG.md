@@ -41,6 +41,13 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+### Fixed
+
+- `OPENMILES_LOG_PATH` naming a device (`NUL`, `CON`, `/dev/null`, a
+  terminal) keeps the default log file instead of appending to the device
+  (`src/utils/logger.zig`): the regular-file check runs only after an open
+  that can block on a FIFO or silently discard records on a null device.
+
 ## [0.14.1] - 2026-12-12
 
 ### Fixed
