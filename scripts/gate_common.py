@@ -185,6 +185,15 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "PYTHONEXECUTABLE",
         "BUILD_PATH_PREFIX_MAP",
         "ZERO_AR_DATE",
+        # Ambient tar steering: GNU tar parses TAR_OPTIONS before the
+        # command line (e.g. --absolute-names) and its gzip/xz children
+        # read GZIP/XZ_DEFAULTS/XZ_OPT, so a gate subprocess extraction
+        # must not inherit them; the Makefile unexports and the shell
+        # paths unset the same set.
+        "TAR_OPTIONS",
+        "GZIP",
+        "XZ_DEFAULTS",
+        "XZ_OPT",
         # SHELLCHECK_OPTS steers every shellcheck invocation the same way
         # CFLAGS steers a compile (verified: `--severity=error` suppresses
         # findings wholesale), so a gate subprocess must not inherit it;

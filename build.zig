@@ -707,12 +707,21 @@ pub fn build(b: *std.Build) void {
         // pins verified; verified inert on zig 0.17.1 (both leave the
         // shipped images byte-identical), refused as CFLAGS above is.
         "BUILD_PATH_PREFIX_MAP",        "ZERO_AR_DATE",
+        // Ambient tar steering: GNU tar parses TAR_OPTIONS before the
+        // command line (e.g. --absolute-names) and its gzip/xz children
+        // read GZIP/XZ_DEFAULTS/XZ_OPT, so a raw `zig build` must not
+        // inherit them for any extraction it stages; the Makefile
+        // unexports and gate_common drops the same set. Refused here
+        // (not dropped) as every name above: naming it fails the build
+        // instead of silently changing it.
+               "TAR_OPTIONS",                    "GZIP",                           "XZ_DEFAULTS",
+        "XZ_OPT",
         // Analyzer steering: SHELLCHECK_OPTS reaches every shellcheck the
         // gates run (the Makefile unexports it and gate_common drops it,
         // and both invocations pass --norc for the rc-file half), so an
         // ambient value must not silently loosen a verdict a raw
         // `zig build` path would then disagree with.
-               "SHELLCHECK_OPTS",
+                              "SHELLCHECK_OPTS",
     }) |name| {
         if (b.graph.environ_map.get(name) != null) {
             std.debug.print("error: {s} is set in the environment; unset it so the pinned toolchain builds without redirected caches, a substituted stdlib/libc, or ambient C-steering (the Makefile and gates drop the same set for the same reason)\n", .{name});

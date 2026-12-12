@@ -96,16 +96,17 @@ unexport ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR 
 # `zig build` agrees with make, and gate_common drops the same set for
 # gate subprocesses; unexport them so a make-driven build compiles
 # identically on every host.
-unexport CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_CFLAGS_LINK NIX_LDFLAGS SOURCE_DATE_EPOCH_LOCAL PKG_CONFIG PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSTEM_LIBRARY_PATH PKG_CONFIG_SYSTEM_INCLUDE_PATH PKG_CONFIG_ALLOW_SYSTEM_CFLAGS PKG_CONFIG_ALLOW_SYSTEM_LIBS PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONEXECUTABLE BUILD_PATH_PREFIX_MAP ZERO_AR_DATE SHELLCHECK_OPTS
+unexport CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_CFLAGS_LINK NIX_LDFLAGS SOURCE_DATE_EPOCH_LOCAL PKG_CONFIG PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSTEM_LIBRARY_PATH PKG_CONFIG_SYSTEM_INCLUDE_PATH PKG_CONFIG_ALLOW_SYSTEM_CFLAGS PKG_CONFIG_ALLOW_SYSTEM_LIBS PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONEXECUTABLE BUILD_PATH_PREFIX_MAP ZERO_AR_DATE SHELLCHECK_OPTS TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
 
 # Ambient tar steering reaches every `tar` the build runs (check-repro's
 # `git archive | tar -xf` mirror): GNU tar parses TAR_OPTIONS before the
 # command line (verified: an invalid value fails the extraction, a valid
 # one such as --absolute-names steers it), and its gzip/xz children read
 # GZIP/XZ_DEFAULTS/XZ_OPT the same way (`tar -xzf`/`-xJf` in CI extraction
-# run those children). Unexport them so extraction runs the reviewed flags
-# only; the workflows unset the same set before their tar extractions.
-unexport TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
+# run those children). They sit on the C-steering unexport line above so
+# the five-copy drift check holds this set to the same list; unexport so
+# extraction runs the reviewed flags only, and the workflows unset the
+# same set before their tar extractions.
 
 # Ambient git location overrides would redirect every gate's `git` (the
 # SOURCE_DATE_EPOCH default below, status and history in the release

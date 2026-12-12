@@ -164,9 +164,13 @@ QUOTED_RE = re.compile(r'"(-W[A-Za-z0-9=-]+|-std=[A-Za-z0-9]+|-D_FORTIFY_SOURCE=
 
 # The ambient C-steering variables build.zig refuses outright, gate_common
 # drops for gate subprocesses, the Makefile unexports, and both shell
-# rebuild paths unset. All named literals in five files; held to the same
-# set here so an addition in one place cannot silently widen the others'
-# surface (a make-driven, direct and gate build must compile identically).
+# rebuild paths unset, plus the ambient tar-steering set (TAR_OPTIONS and
+# the GZIP/XZ_DEFAULTS/XZ_OPT its gzip/xz children read; GNU tar parses
+# TAR_OPTIONS before the command line). All named literals in five files;
+# held to the same set here so an addition in one place cannot silently
+# widen the others' surface (a make-driven, direct and gate build must
+# compile and extract identically; the tar names ride the same lists so a
+# tar variable added to one copy only fails here too).
 AMBIENT_STEERING = (
     "CFLAGS",
     "CPPFLAGS",
@@ -195,6 +199,10 @@ AMBIENT_STEERING = (
     "PYTHONEXECUTABLE",
     "BUILD_PATH_PREFIX_MAP",
     "ZERO_AR_DATE",
+    "TAR_OPTIONS",
+    "GZIP",
+    "XZ_DEFAULTS",
+    "XZ_OPT",
     "SHELLCHECK_OPTS",
 )
 AMBIENT_BUILD_ZIG_RE = re.compile(

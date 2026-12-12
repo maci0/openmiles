@@ -41,6 +41,18 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+### Fixed
+
+- Ambient tar steering (`TAR_OPTIONS`, `GZIP`, `XZ_DEFAULTS`, `XZ_OPT`)
+  is now held to the same five-copy drift check as the C-steering set:
+  `AMBIENT_STEERING` in `scripts/check_toolchain_pins.py` names it, the
+  Makefile carries it on the one `unexport` line, `gate_common.py` drops
+  it for gate subprocesses, `build.zig` refuses it on a raw `zig build`,
+  and both shell rebuild paths unset it (`package_release.sh` already
+  did; `check_all_versions.sh` now does on a direct run, not only under
+  `make`). A tar variable added to one copy only fails `make check-pins`
+  instead of silently steering one path's extraction.
+
 ## [0.14.15] - 2026-12-12
 
 ### Breaking
