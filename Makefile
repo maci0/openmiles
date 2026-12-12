@@ -667,14 +667,14 @@ GH_SHA256 := 79e89a14af6fc69163aee00e764e86d5809d0c6c77e6f229aebe7a4ed115ee67
 # file, and both workflows check the file before installing, so a pin edited
 # without its digests (or the reverse) fails before any tool runs. Bump with
 # RUFF_VERSION/YAMLLINT_VERSION, from the regenerated file.
-TOOLS_REQUIREMENTS_SHA256 := 4ef0a1d2895bad0ba6723cb67346557e04c57a27a970b0a8ea7004450bb889a8
+TOOLS_REQUIREMENTS_SHA256 := 1dba91ac44dd74e71c56a7f2bf3585618a2f6e549b23a57de1537ed18f77a4a2
 
 # SHA-256 of scripts/requirements.txt, which pins pefile with every artifact
 # hash. The pins gate holds it to the file, and check-parity-tools checks the
 # file before the parity sweep, so a pin edited without its digests (or the
 # reverse) fails before pefile is imported. Bump with the pefile pin, from the
 # regenerated file.
-REQUIREMENTS_SHA256 := aec39642f13bfd73341f326cfed82160020e6dbbeaf8f1a731a5998c182d9ab2
+REQUIREMENTS_SHA256 := 74e4f66e66daadc40cbf49f326fcd31cd2bf524450fc0c8afc158aaf1651b63b
 
 # The Zig pin lives in build.zig.zon; ruff, yamllint, uv, shellcheck, objdump,
 # zip, gh and the git floor here. ci.yml and release.yml read them, and
@@ -792,7 +792,7 @@ check-host-tools:
 check-parity-tools:
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
 	@if command -v sha256sum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | shasum -a 256 -c - >/dev/null; else echo "error: neither sha256sum nor shasum found on PATH (needed to verify scripts/requirements.txt)" >&2; exit 1; fi || { echo "error: scripts/requirements.txt digest does not match REQUIREMENTS_SHA256; bump it with the pefile pin" >&2; exit 1; }
-	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'uv venv --no-config --python $(PYTHON_VERSION) --no-python-downloads --clear', then activate '.venv' (.venv/Scripts/activate.bat on Windows, '.venv/bin/activate' elsewhere), 'uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt'" >&2; exit 1; }
+	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= uv venv --no-config --python $(PYTHON_VERSION) --no-python-downloads --clear', then activate '.venv' (.venv/Scripts/activate.bat on Windows, '.venv/bin/activate' elsewhere), 'UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt'" >&2; exit 1; }
 
 # Verify the Zig pin before trusting `zig fmt`.
 lint: check-toolchain check-host-tools check-interpreter

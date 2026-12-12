@@ -41,6 +41,19 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-12
+
+### Fixed
+
+- Prescribed `uv` installs in `CONTRIBUTING.md`, the requirements
+  headers, `scripts/check_exports.py` hints, and the `Makefile` parity
+  error now clear the ambient `UV_INDEX` / `UV_INDEX_URL` /
+  `UV_EXTRA_INDEX_URL` / `UV_FIND_LINKS` environment like the workflows
+  already did, and `scripts/check_toolchain_pins.py` holds every
+  prescribed install to it. Hash pins bound the bytes either way; an
+  ambient index could still widen resolution past the named PyPI
+  `--default-index` before the hash check.
+
 ## [0.13.2] - 2026-12-12
 
 ### Fixed
@@ -3497,7 +3510,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.13.2...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/maci0/openmiles/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/maci0/openmiles/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/maci0/openmiles/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/maci0/openmiles/compare/v0.12.0...v0.13.0

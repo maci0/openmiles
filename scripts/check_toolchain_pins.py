@@ -755,10 +755,15 @@ def uv_index_problems(pins):
     reads UV_INDEX / UV_EXTRA_INDEX_URL / UV_FIND_LINKS from the environment
     and uv.toml / pyproject.toml from the working tree, which a bare
     --default-index does not close. So every prescribed install carries
-    --no-config and no file prescribes a non-empty index environment
-    variable. A backticked mention in prose, or a match terminated by a
-    backtick, is not an invocation. An empty `VAR=` assignment clears the
-    ambient value and is the prescribed closing, not a widening.
+    --no-config, clears the ambient index environment (`UV_INDEX=` and
+    friends as an empty assignment on the command's own line), and no file
+    prescribes a non-empty index environment variable. Clearing only the
+    workflows leaves a reader following `CONTRIBUTING.md` (or a Makefile
+    or `check_exports.py` error string) resolving against whatever index
+    their shell exports. A backticked mention in prose, or a match
+    terminated by a backtick, is not an invocation. An empty `VAR=`
+    assignment clears the ambient value and is the prescribed closing,
+    not a widening.
 
     A prescribed `uv venv` must name its interpreter: bare, it resolves the
     host default (or downloads a managed CPython no pin names), so a venv
@@ -794,6 +799,35 @@ def uv_index_problems(pins):
             bad.extend(uv_workflow_ambient_problems(path, text, cmd_re))
         for m in cmd_re.finditer(text):
             cmd = m.group(1)
+            if path not in {CI_YML, RELEASE_YML}:
+                # Every prescribed install must clear the index environment on
+                # its own line (`env -u VAR` in a workflow, or an empty `VAR=`
+                # prefix elsewhere; a Python string wrapped over lines carries
+                # the prefix on the joins before the command): forbidding a
+                # non-empty assignment in the file does not stop an ambient
+                # shell or job env widening resolution past PyPI.
+                line_start = text.rfind("\n", 0, m.start()) + 1
+                line_end = text.find("\n", m.start())
+                line = text[line_start:line_end]
+                # Text from the start of the enclosing statement (bounded at the
+                # previous blank line, and at 400 chars) so a wrapped string's
+                # `VAR= ` prefix on an earlier join line still counts, while an
+                # unrelated earlier command on a distant line does not.
+                stmt_start = max(text.rfind("\n\n", 0, m.start()) + 1, m.start() - 400, 0)
+                context = text[stmt_start : line_end]
+                for needle in ("UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS"):
+                    cleared = (
+                        f"-u {needle}" in line
+                        or re.search(rf"(?:^|[\s\"']){needle}=(?:\s|$|\"|')", context)
+                        or f"{needle}=''" in context
+                    )
+                    if not cleared:
+                        print(
+                            f"{path.relative_to(ROOT)} UNPINNED  {cmd.strip()!r} leaves "
+                            f"{needle} ambient, so an ambient index env widens "
+                            "resolution past the named --default-index"
+                        )
+                        bad.append(f"{path.name} index env ambient")
             window = " ".join(text[m.start(1) :].split("\n", 2)[:2])
             if "--no-config" not in window:
                 print(
