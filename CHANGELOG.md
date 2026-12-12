@@ -63,17 +63,28 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- The release-version gate (`make lint`) was red on every checkout: the
+  post-cut consumer-facing commit landed after `## [0.11.20]` was cut with
+  no later changelog entry, so CI merge and release runs refused before
+  any test ran. `.version` is bumped past the last tag in the same commit
+  as this section, with the `TEST_VERSION` fallback and the SBOM
+  regenerated to match (`build.zig.zon`, `tests/test_utils.h`,
+  `SBOM.cdx.json`).
 - The ELF fixup guard pages use the runtime page size
   (`std.heap.pageSize()`), not the 4 KiB minimum, so a 16 KiB or
   64 KiB kernel page on aarch64 Linux keeps the guard offset and
   `mprotect` length correct (`src/utils/dynlib.zig`).
-- A native macOS target is refused by name in `build.zig`, on any
-  host, instead of failing deep in vendored headers: macOS is
-  untested and needs the macOS SDK for CoreAudio (`build.zig`).
 - Reference DLL lookup in the version sweep falls back to a
   case-insensitive basename match, so a case-sensitive checkout
   finds `5.0b-mss32.DLL` instead of skipping it
   (`scripts/check_all_versions.sh`).
+
+### Changed
+
+- A native macOS target is refused by name at configure time, on any
+  host, instead of failing deep in the vendored CoreAudio headers:
+  the build is untested there and macOS is named only as a Wine host
+  (`build.zig`).
 
 ## [0.11.20] - 2026-12-11
 

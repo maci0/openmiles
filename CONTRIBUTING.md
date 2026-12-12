@@ -155,6 +155,15 @@ release-version, vendored-checksum, SBOM-drift, threat-model-reference,
 configuration-documentation, release-archive, and pin-agreement checks.
 `make format` applies the two formatters.
 
+No host-side setting substitutes for the required status checks on
+`main`: branch protection lives in the GitHub repository settings, not in
+this tree, so a tree that forgets to note it can merge with a red or absent
+`Build and Test (ubuntu-24.04)` / `Build and Test (windows-2025)` check.
+Require both matrix legs (plus a passing `make check` locally) before
+merging; the release workflow re-runs `make lint` and the suites at the
+tag, but it publishes from that tag alone and cannot retroactively reject
+a merge.
+
 An entry belongs under `## [Unreleased]` only until its release is cut: cut
 it in the same commit by bumping `.version` in `build.zig.zon` past the last
 tagged release, moving the notes under `## [<version>] - <date>` with footer

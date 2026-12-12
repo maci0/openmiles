@@ -87,7 +87,7 @@ jobs:
             sha256=$(sed -n 's/^ZIG_WINDOWS_SHA256 := //p' Makefile)
             [ -n "$sha256" ] || { echo "no ZIG_WINDOWS_SHA256 in the Makefile" >&2; exit 1; }
             url="https://ziglang.org/download/${version}/zig-x86_64-windows-${version}.zip"
-            curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 \
+            curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
               --proto '=https' --proto-redir '=https' \
               -o "$RUNNER_TEMP/zig.zip" "$url"
             printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/zig.zip" | sha256sum -c -
@@ -107,7 +107,7 @@ jobs:
             sha256=$(sed -n 's/^ZIG_LINUX_SHA256 := //p' Makefile)
             [ -n "$sha256" ] || { echo "no ZIG_LINUX_SHA256 in the Makefile" >&2; exit 1; }
             url="https://ziglang.org/download/${version}/zig-x86_64-linux-${version}.tar.xz"
-            curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 \
+            curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
               --proto '=https' --proto-redir '=https' \
               -o "$RUNNER_TEMP/zig.tar.xz" "$url"
             printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
@@ -126,11 +126,14 @@ jobs:
             ~/.cache/zig
             ~/.local/share/zig
             ~/AppData/Local/zig
-            ~/Library/Caches/zig
-          # Keyed on the pinned Zig version (from build.zig.zon) via the
-          # setup step's output; a bump misses exactly, with no prefix
-          # restore from another compiler's cache.
-          key: ${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-${{ hashFiles('build.zig.zon') }}
+          # Keyed on the matrix runner image and the pinned Zig version
+          # (from build.zig.zon) via the setup step's output; a bump of
+          # either misses exactly, with no prefix restore from another
+          # compiler's or image's cache. `matrix.os`, not `runner.os`
+          # (Linux/Windows): the two legs share a `runner.os` value only
+          # if a future leg reuses an OS family, and two images under one
+          # key would restore each other's objects unverified.
+          key: ${{ matrix.os }}-zig-${{ steps.zig.outputs.version }}-${{ hashFiles('build.zig.zon') }}
 
       # uv's wheel cache, at the RUNNER_TEMP/uv-cache the linter install
       # step sets UV_CACHE_DIR to. Keyed exactly on the tools file hash, no
@@ -142,7 +145,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ runner.temp }}/uv-cache
-          key: ${{ runner.os }}-uv-${{ hashFiles('scripts/requirements-tools.txt') }}
+          key: ${{ matrix.os }}-uv-${{ hashFiles('scripts/requirements-tools.txt') }}
 
       # The pins below are read from the Makefile, as in release.yml;
       # scripts/check_toolchain_pins.py fails a workflow that repeats one.
@@ -162,7 +165,7 @@ jobs:
           [ -n "$sha256" ] || { echo "no UV_SHA256 in the Makefile" >&2; exit 1; }
           mkdir -p "$RUNNER_TEMP/uv-bin" "$HOME/.local/bin"
           url="https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
-          curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 \
+          curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
             --proto '=https' --proto-redir '=https' \
             -o "$RUNNER_TEMP/uv.tar.gz" "$url"
           printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/uv.tar.gz" | sha256sum -c -
@@ -219,7 +222,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/shellcheck"
           base=https://github.com/koalaman/shellcheck/releases/download
           url="$base/v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
-          curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 \
+          curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
             --proto '=https' --proto-redir '=https' \
             -o "$RUNNER_TEMP/shellcheck.tar.xz" "$url"
           printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c -

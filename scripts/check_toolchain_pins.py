@@ -831,7 +831,11 @@ def download_transport_problems():
     Hash gates judge only order (download, verify, unpack). A curl retyped
     without --proto, or with -k/--insecure, or to an http:// URL passes
     them while a redirect or plaintext fetch serves different bytes.
-    Hold every curl to https-only proto beside the order rule.
+    Hold every curl to https-only proto beside the order rule, and to a
+    total `--max-time` beside the connect timeout: `--connect-timeout`
+    alone bounds only each TCP connect, so a peer that accepts and then
+    trickles (or stalls) bytes holds the job until its 30-minute timeout
+    with no failed step.
     """
     bad = []
     for path in (CI_YML, RELEASE_YML):
@@ -862,6 +866,12 @@ def download_transport_problems():
                     "--proto '=https', so a redirect can downgrade the fetch"
                 )
                 bad.append(f"{path.name} curl proto")
+            if "--max-time" not in line:
+                print(
+                    f"{path.relative_to(ROOT)} UNVERIFIED  {line.strip()!r} omits "
+                    "--max-time, so a stall after connect holds the job to its timeout"
+                )
+                bad.append(f"{path.name} curl max-time")
     return bad
 
 

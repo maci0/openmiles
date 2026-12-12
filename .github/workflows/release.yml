@@ -206,7 +206,7 @@ jobs:
           sha256=$(sed -n 's/^ZIG_LINUX_SHA256 := //p' Makefile)
           [ -n "$sha256" ] || { echo "no ZIG_LINUX_SHA256 in the Makefile" >&2; exit 1; }
           url="https://ziglang.org/download/${version}/zig-x86_64-linux-${version}.tar.xz"
-          curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 \
+          curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
             --proto '=https' --proto-redir '=https' \
             -o "$RUNNER_TEMP/zig.tar.xz" "$url"
           printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
@@ -235,7 +235,7 @@ jobs:
           # this branch) still restores unverified. The attestation proves
           # which workflow and commit built the assets, not that every
           # cache byte was honest.
-          key: release-${{ runner.os }}-zig-${{ steps.zig.outputs.version }}-${{ hashFiles('build.zig.zon') }}
+          key: release-ubuntu-24.04-zig-${{ steps.zig.outputs.version }}-${{ hashFiles('build.zig.zon') }}
 
       # uv's wheel cache, at the RUNNER_TEMP/uv-cache the linter install
       # step sets UV_CACHE_DIR to. Keyed exactly on the tools file hash, no
@@ -246,7 +246,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ runner.temp }}/uv-cache
-          key: release-${{ runner.os }}-uv-${{ hashFiles('scripts/requirements-tools.txt') }}
+          key: release-ubuntu-24.04-uv-${{ hashFiles('scripts/requirements-tools.txt') }}
 
       # Log cache reuse, as in ci.yml: `cache-hit` is true only for the
       # exact key; a miss here is a cold cache (no restore-keys fallback).
@@ -288,7 +288,7 @@ jobs:
           [ -n "$sha256" ] || { echo "no UV_SHA256 in the Makefile" >&2; exit 1; }
           mkdir -p "$RUNNER_TEMP/uv-bin" "$HOME/.local/bin"
           url="https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
-          curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 \
+          curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
             --proto '=https' --proto-redir '=https' \
             -o "$RUNNER_TEMP/uv.tar.gz" "$url"
           printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/uv.tar.gz" | sha256sum -c -
@@ -344,7 +344,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/shellcheck"
           base=https://github.com/koalaman/shellcheck/releases/download
           url="$base/v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
-          curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 \
+          curl -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 \
             --proto '=https' --proto-redir '=https' \
             -o "$RUNNER_TEMP/shellcheck.tar.xz" "$url"
           printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c -
