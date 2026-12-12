@@ -41,6 +41,32 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.23] - 2026-12-12
+
+### Fixed
+
+- The `gh` tarball download in the release workflow now carries
+  `--max-time 300` beside `--connect-timeout 30`, like every other
+  workflow download, so a peer that accepts and then stalls bytes
+  fails the step instead of holding the job to its timeout
+  (`.github/workflows/release.yml`).
+- The release-version gate was red again: consumer-facing commits
+  landed after `## [0.11.22]` was cut with no later changelog entry.
+  `.version` is bumped past it in this commit, with the `TEST_VERSION`
+  fallback and the SBOM regenerated to match (`build.zig.zon`,
+  `tests/test_utils.h`, `SBOM.cdx.json`).
+
+### Changed
+
+- The C harness and header/example gates now also error on
+  float-to-int conversion (`-Wfloat-conversion` in `build.zig`,
+  `scripts/check_header.py`, `scripts/check_examples.py`), and the
+  Python linter runs the docstring codes the tree passes (DOC102,
+  DOC202, DOC402, DOC403, DOC502, D420, D421 in `ruff.toml`).
+- Atomic slot claims and 64-bit seqlock types are shared helpers
+  (`src/utils/atomic64.zig`, `src/utils/list.zig`) instead of copies
+  in the mixer; no exported behaviour change.
+
 ## [0.11.22] - 2026-12-11
 
 ### Changed
@@ -3277,7 +3303,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.22...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.23...HEAD
+[0.11.23]: https://github.com/maci0/openmiles/compare/v0.11.22...v0.11.23
 [0.11.22]: https://github.com/maci0/openmiles/compare/v0.11.21...v0.11.22
 [0.11.21]: https://github.com/maci0/openmiles/compare/v0.11.20...v0.11.21
 [0.11.20]: https://github.com/maci0/openmiles/compare/v0.11.19...v0.11.20
