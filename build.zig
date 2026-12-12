@@ -1353,6 +1353,12 @@ pub fn build(b: *std.Build) void {
     // partial-RELRO unnoticed.
     mock_asi.link_z_relro = true;
     mock_asi.link_z_lazy = false;
+    // Same PE assertions as `lib` and test executables: ASLR (dynamicbase)
+    // and text relocations refused by state, rather than relying on an
+    // LLD/compile-step default a Zig bump could flip for this one
+    // installed library. No-op on ELF (see `lib` above).
+    mock_asi.linker_dynamicbase = true;
+    mock_asi.link_z_notext = false;
     // Installed as mock.asi (dest_sub_path): plugin discovery only probes
     // *.asi/*.m3d/*.flt names (isPluginExtension), never the platform default
     // libmock.so / mock.dll.
