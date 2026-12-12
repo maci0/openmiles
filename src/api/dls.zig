@@ -285,10 +285,10 @@ pub fn AIL_DLS_close(driver_opt: ?*MidiDriver, flags: u32) callconv(.winapi) voi
     // The shared close stops and releases this device's sequences before the
     // driver goes. It clears the "current" MIDI driver, so the displaced one
     // goes back into that slot: AIL_open_midi_driver's next caller gets the
-    // app's own driver, not nothing.
-    const displaced = driver.displaced_driver;
-    openmiles.closeMidiDriver(driver);
-    if (displaced) |d| openmiles.setLastMidiDriver(d);
+    // app's own driver, not nothing. The restore rides the table claim: a
+    // repeat close names freed memory, so reading `displaced_driver` there
+    // would deref the freed device and re-restore over a newer current one.
+    if (openmiles.closeDLSMidiDriver(driver)) |displaced| openmiles.setLastMidiDriver(displaced);
 }
 pub fn AIL_set_DLS_processor(driver_opt: ?*MidiDriver, stage: i32, processor: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     const driver = driver_opt orelse return null;

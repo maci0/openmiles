@@ -2117,11 +2117,21 @@ pub fn openMidiDriver() ?*MidiDriver {
 /// threads, or by both a driver close and a DLS close, tears down once and
 /// reports the repeat.
 pub fn closeMidiDriver(driver: *MidiDriver) void {
+    _ = closeDLSMidiDriver(driver);
+}
+
+/// Close a DLS device, once, and return the driver it displaced as current.
+/// The displaced pointer is read inside the close claim, while the device is
+/// still live: a repeat close finds no table entry and returns null without
+/// touching the freed device - or anything it names - again.
+pub fn closeDLSMidiDriver(driver: *MidiDriver) ?*MidiDriver {
     if (!claimMidiDriverClose(driver)) {
         log("closeMidiDriver: this handle is not an open MIDI driver; the close is ignored\n", .{});
-        return;
+        return null;
     }
+    const displaced = driver.displaced_driver;
     destroyMidiDriver(driver);
+    return displaced;
 }
 
 /// Tear a MIDI driver down unconditionally, for callers holding a driver the

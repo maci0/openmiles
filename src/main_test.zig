@@ -2994,6 +2994,24 @@ test "closing a driver twice closes it once" {
     try testing.expect(openmiles.lastMidiDriver() == null);
 }
 
+test "closing a DLS device twice closes it once and restores the displaced driver once" {
+    const allocator = testing.allocator;
+    const app = try openmiles.MidiDriver.init(allocator);
+    const dls = api_dls.AIL_DLS_open(null, null, null, 0, 0, 0, 0) orelse return error.SkipZigTest;
+    // The DLS device displaced the app driver as current.
+    try testing.expectEqual(@as(?*openmiles.MidiDriver, dls), openmiles.lastMidiDriver());
+    api_dls.AIL_DLS_close(dls, 0);
+    // The first close restores the displaced driver.
+    try testing.expectEqual(@as(?*openmiles.MidiDriver, app), openmiles.lastMidiDriver());
+    // A new current driver, then the repeat close: it names freed memory, so
+    // it must not restore the displaced driver over the new current one.
+    const other = try openmiles.MidiDriver.init(allocator);
+    api_dls.AIL_DLS_close(dls, 0);
+    try testing.expectEqual(@as(?*openmiles.MidiDriver, other), openmiles.lastMidiDriver());
+    openmiles.closeMidiDriver(app);
+    openmiles.closeMidiDriver(other);
+}
+
 // A release handle names freed memory on the second call. The first
 // release frees it; the repeat must end in the state one release left
 // instead of freeing the address again (the test allocator is the leak
