@@ -1049,12 +1049,18 @@ pub fn AIL_set_error(msg: ?[*:0]const u8) callconv(.winapi) void {
         openmiles.clearLastError();
         return;
     };
-    // An unterminated caller string scans past its allocation: bound the
-    // span at the error buffer's capacity. The stored message is cut to
-    // 255 bytes by writeErrorLocked regardless, so a longer input already
-    // reads truncated; bounding here only stops the over-read.
-    const bounded_len = std.mem.indexOfScalar(u8, m[0..openmiles.last_error_buf.len], 0) orelse openmiles.last_error_buf.len;
-    openmiles.setLastError(m[0..bounded_len]);
+    // An unterminated caller string scans past its allocation: copy
+    // byte-wise, stopping at the terminator or the error buffer's
+    // capacity. Forming a 256-byte slice of `m` instead lets the optimizer
+    // read the whole extent (measured: a 64-byte string stored 65 bytes in
+    // ReleaseFast, and the scan can run past the caller's page); the scalar
+    // copy reads at most the 255 bytes it stores, as the SDK's bounded copy
+    // does. The stored message is cut to 255 bytes by writeErrorLocked
+    // regardless.
+    var scratch: [openmiles.last_error_buf.len - 1]u8 = undefined;
+    var n: usize = 0;
+    while (n < scratch.len and m[n] != 0) : (n += 1) scratch[n] = m[n];
+    openmiles.setLastError(scratch[0..n]);
 }
 // AIL_debug_printf, AIL_sprintf and AIL_mem_printf are C (src/bindings/c_impl.c):
 // Zig's LLVM backend refuses C varargs (std.lang.VaList) on x86_64-windows.

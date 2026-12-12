@@ -1724,6 +1724,13 @@ pub const Sequence = struct {
         for (&self.controller_values) |*chan| {
             for (chan) |*slot| slot.store(0, .release);
         }
+        // The CC0 getter reads the soundfont's bank, not the shadow above:
+        // reset it too, or a reused handle reports the predecessor's bank.
+        if (self.driver.claimSoundfont()) |sf| {
+            defer self.driver.releaseSoundfontClaim();
+            var ch: i32 = 0;
+            while (ch < 16) : (ch += 1) _ = tsf.tsf_channel_midi_control(sf, ch, 0, 0);
+        }
         self.resyncBeatClockAt(0);
     }
 
@@ -1916,6 +1923,14 @@ pub const Sequence = struct {
         self.state_mutex.lockUncancelable(io);
         defer self.state_mutex.unlock(io);
         self.allNotesOff();
+        // The replay below rebuilds controller/bank state from events
+        // before the target only, so clear the shadow first (as a load
+        // does): seeking back must not keep reporting controllers set
+        // past the target, by playback or by an earlier seek's replay.
+        self.channel_bank = @splat(0);
+        for (&self.controller_values) |*chan| {
+            for (chan) |*slot| slot.store(0, .release);
+        }
         const target_ms = @as(f64, @floatFromInt(ms));
         self.setTimeMs(target_ms);
         // Replay non-note events before the target (program, control, pitch

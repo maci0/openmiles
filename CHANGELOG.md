@@ -58,6 +58,11 @@ OpenMiles records notable changes using
   expansion exceeds 32 bytes (`floatMax(f32)` needs 39, the smallest
   subnormal 47): it now retries in scientific form, as the SDK's `%g`
   emits for such magnitudes, before reporting the buffer too small.
+- Orphaned samples at driver close release their reverb/low-pass nodes
+  and streaming source; `persistClear` frees its backing array.
+- A reused sequence handle and a seek backward no longer report the
+  predecessor's bank/controller state; `AIL_set_error` copies its
+  message scalar-wise without reading past the stored length.
 - The release-version gate was red on a clean tree: `## [0.14.15]` was
   cut in `eaf8ef2`, and consumer-facing commit `390083f` (comment-only
   wording in `src/engine/audio_detect.zig` plus the `src/fuzz_test.zig`
