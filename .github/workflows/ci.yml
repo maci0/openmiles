@@ -80,6 +80,8 @@ jobs:
           ZIG_VERSION: ${{ steps.zig.outputs.version }}
           MATRIX_OS: ${{ matrix.os }}
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: install-zig $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           # Ambient tar steering (TAR_OPTIONS, and GZIP/XZ_DEFAULTS/XZ_OPT in
           # tar's gzip/xz children) must not reach extraction: GNU tar parses
@@ -164,6 +166,8 @@ jobs:
       - name: Install uv
         if: matrix.os == 'ubuntu-24.04'
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: install-uv $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
           version=$(sed -n 's/^UV_VERSION := //p' Makefile)
@@ -187,6 +191,8 @@ jobs:
         # the Makefile), which pins both versions and every artifact hash,
         # transitives (pyyaml, pathspec) included.
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: install-linters $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           ruff_version=$(sed -n 's/^RUFF_VERSION := //p' Makefile)
           yamllint_version=$(sed -n 's/^YAMLLINT_VERSION := //p' Makefile)
@@ -214,7 +220,7 @@ jobs:
           export UV_INDEX_URL=
           export UV_EXTRA_INDEX_URL=
           export UV_FIND_LINKS=
-export UV_DEFAULT_INDEX=
+          export UV_DEFAULT_INDEX=
           env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_DEFAULT_INDEX uv venv --python "${python_version}" \
             --no-config "${RUNNER_TEMP}/tools-venv" --no-python-downloads
           env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_DEFAULT_INDEX uv pip install \
@@ -230,6 +236,8 @@ export UV_DEFAULT_INDEX=
         # The Makefile pin, not the image's floating binary: check-host-tools
         # refuses any other version.
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: install-shellcheck $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
           version=$(sed -n 's/^SHELLCHECK_VERSION := //p' Makefile)
@@ -546,6 +554,7 @@ export UV_DEFAULT_INDEX=
           echo "skipped on windows-2025: native harness, Windows cross-compile,"
           echo "skipped on windows-2025: claimed-target cross-compile, reproducibility check,"
           echo "skipped on windows-2025: harness compile, compile every artifact (Debug),"
-          echo "skipped on windows-2025: uv wheel cache, install uv/linters/shellcheck, pinned-Python check"
+          echo "skipped on windows-2025: uv wheel cache, Install uv, Install pinned linters,"
+          echo "skipped on windows-2025: Install shellcheck, Verify pinned Python"
           echo "skipped on windows-2025: (Ubuntu leg only; no make/uv/shellcheck here;"
           echo "skipped on windows-2025: the shipped-baseline step above does run here)"

@@ -81,6 +81,8 @@ jobs:
       # step adds to GITHUB_PATH (effective from the next step).
       - name: Install gh
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: install-gh $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           # Ambient tar steering (TAR_OPTIONS, and GZIP/XZ_DEFAULTS/XZ_OPT in
           # tar's gzip/xz children) must not reach extraction: GNU tar parses
@@ -205,6 +207,8 @@ jobs:
         env:
           ZIG_VERSION: ${{ steps.zig.outputs.version }}
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: install-zig $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
           version="${ZIG_VERSION}"
@@ -285,6 +289,8 @@ jobs:
       # is checked against the Makefile's UV_SHA256 before extraction.
       - name: Install uv
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: install-uv $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
           # Empty-check as in ci.yml: a sed that matched nothing would yield
@@ -306,6 +312,8 @@ jobs:
 
       - name: Install the pinned linters
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: install-linters $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           # Hash-pinned through scripts/requirements-tools.txt, whose digest
           # the Makefile records and check-pins holds to the file; versions
@@ -338,7 +346,7 @@ jobs:
           export UV_INDEX_URL=
           export UV_EXTRA_INDEX_URL=
           export UV_FIND_LINKS=
-export UV_DEFAULT_INDEX=
+          export UV_DEFAULT_INDEX=
           env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_DEFAULT_INDEX uv venv --python "${python_version}" \
             --no-config "${RUNNER_TEMP}/tools-venv" --no-python-downloads
           env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_DEFAULT_INDEX uv pip install \
@@ -352,6 +360,8 @@ export UV_DEFAULT_INDEX=
         # The Makefile pin, not the image's floating binary: check-host-tools
         # refuses any other version.
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: install-shellcheck $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT
           version=$(sed -n 's/^SHELLCHECK_VERSION := //p' Makefile)

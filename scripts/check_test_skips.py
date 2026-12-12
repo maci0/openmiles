@@ -178,7 +178,10 @@ FILTERED_SOURCES = (ROOT / "Makefile",)
 WINDOWS_SKIP_SOURCES = (V4_WORKFLOW,)
 WINDOWS_SKIP_NEEDLES = (
     "uv wheel cache",
-    "install uv/linters/shellcheck, pinned-Python check",
+    "Install uv",
+    "Install pinned linters",
+    "Install shellcheck",
+    "Verify pinned Python",
 )
 # Substantive gate steps in the workflows keep the timing line the other
 # gate steps print (EXIT trap, so a failed step still times), or a log
@@ -189,6 +192,12 @@ TIMED_STEP_SOURCES = (
     ROOT / ".github/workflows/release.yml",
 )
 TIMED_STEP_NAMES = (
+    "Install Zig",
+    "Install uv",
+    "Install pinned linters",
+    "Install the pinned linters",
+    "Install shellcheck",
+    "Install gh",
     "Verify expected artifacts exist",
     "Verify vendored dependencies",
     "Verify the SBOM matches the tree",
