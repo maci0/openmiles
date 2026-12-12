@@ -1237,10 +1237,11 @@ pub fn build(b: *std.Build) void {
     // (test-main, and test-baseline-main) run that same plugin-loading test
     // through `make test FILTER=...`, so they depend on the install too:
     // without it a clean tree fails with MissingMockPlugin and names no
-    // step to run first. (test-baseline-main's conversion tests read no
+    // step to run first. (A baseline step's conversion tests read no
     // fixture, but sharing the dep keeps every root step self-sufficient.)
     if (!test_arch_blocked) test_step.dependOn(&install_mock.step);
     if (!test_arch_blocked) test_main_step.dependOn(&install_mock.step);
+    if (!test_arch_blocked) test_baseline_step.dependOn(&install_mock.step);
     if (!test_arch_blocked) test_baseline_main_step.dependOn(&install_mock.step);
 
     // Native RIB test. Reuses the musl-resolved test bundle (tb) to avoid the

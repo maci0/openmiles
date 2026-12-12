@@ -51,6 +51,11 @@ UNOPTIMIZED_OK = frozenset({"test", "test-main", "test-engine", "compile-all", "
 # reaches: it selects ReleaseFast in its recipe (held below), so the
 # make-level name is never read as an unoptimized use.
 RUN_TARGETS = frozenset({"harnesses", "test-shipped"})
+# Steps that run shipped code only, never the edit loop: `harnesses`
+# (compile-check) and `install-harness` (the dlopen run `make harnesses`
+# executes). Bare `install-harness` once ran that path in Debug beside
+# the ReleaseFast recipe, unfired: the gate never named the step.
+SHIPPED_RUN_STEPS = frozenset({"harnesses", "install-harness"})
 # A `zig build` on a line that also times it (a `timing:` echo in
 # `make check`, or a `time` prefix) produces a figure: shipped mode only.
 TIMED_RE = re.compile(r"\btime\b|timing:")
@@ -138,10 +143,10 @@ def problems_for(path: Path, text: str) -> list[str]:
                 continue
             if step in UNOPTIMIZED_OK and not timed:
                 continue
-            if step == "harnesses":
+            if step in SHIPPED_RUN_STEPS:
                 problems.append(
-                    f"MODE     {shown}:{lineno}: zig build harnesses names no "
-                    f"mode; the shipped-compile step above it selects {SHIPPED}; "
+                    f"MODE     {shown}:{lineno}: zig build {step} names no "
+                    f"mode; the shipped steps select {SHIPPED}; "
                     f"Debug stays in compile-all: {raw.strip()}"
                 )
                 continue
