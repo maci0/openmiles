@@ -2,11 +2,22 @@
 
 const std = @import("std");
 const root = @import("../root.zig");
-const ma = root.ma;
-const log = root.log;
-const fs_compat = root.fs_compat;
+const ma = @import("ma_c");
+const log = @import("../utils/logger.zig").log;
 const io = root.io;
-const removeAt = root.removeAt;
+
+// Leaf imports taken by path, not through the root hub (root.zig's
+// limits.zig/speaker.zig pattern): these leaves import only std and their
+// siblings, so naming them directly keeps this file's hub edge to the
+// shared state it genuinely needs (registries, allocator, io).
+const fs_compat = @import("../utils/fs_compat.zig");
+const removeAt = @import("../utils/list.zig").removeAt;
+const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
+const limits = @import("../utils/limits.zig");
+const soundinfo = @import("../utils/soundinfo.zig");
+const atomic64 = @import("../utils/atomic64.zig");
+const clock = @import("../utils/clock.zig");
+const mss_version: u16 = @import("build_options").mss_version;
 
 const mss_math = @import("../utils/mss_math.zig");
 const saturate = @import("../utils/saturate.zig");
@@ -133,13 +144,13 @@ fn restartLoopOnEnd(self: anytype) bool {
     // infinite count would spin this for the life of the process.
     const seek_result = ma.ma_sound_seek_to_pcm_frame(&self.sound, self.loop_start_frame);
     if (seek_result != ma.MA_SUCCESS) {
-        log("restartLoopOnEnd: seek to loop frame {d} failed ({d}: {s}); the sound ends here\n", .{ self.loop_start_frame, seek_result, root.maResultDescription(seek_result) });
+        log("restartLoopOnEnd: seek to loop frame {d} failed ({d}: {s}); the sound ends here\n", .{ self.loop_start_frame, seek_result, maResultDescription(seek_result) });
         self.loops_remaining.store(0, .release);
         return false;
     }
     const start_result = ma.ma_sound_start(&self.sound);
     if (start_result != ma.MA_SUCCESS) {
-        log("restartLoopOnEnd: restarting at loop frame {d} failed ({d}: {s}); the sound ends here\n", .{ self.loop_start_frame, start_result, root.maResultDescription(start_result) });
+        log("restartLoopOnEnd: restarting at loop frame {d} failed ({d}: {s}); the sound ends here\n", .{ self.loop_start_frame, start_result, maResultDescription(start_result) });
         self.loops_remaining.store(0, .release);
         return false;
     }
@@ -189,7 +200,7 @@ fn applyLoopBlock(self: anytype, start_bytes: i32, end_bytes: i32) void {
         // truncating the range cuts the sample at the loop start. Play it
         // through unlooped instead.
         if (end_frame <= self.loop_start_frame) {
-            root.log("Sample: loop block ({d}..{d} bytes) is empty at {d} bytes per frame; the sample plays without a loop\n", .{ start_bytes, end_bytes, bpf });
+            log("Sample: loop block ({d}..{d} bytes) is empty at {d} bytes per frame; the sample plays without a loop\n", .{ start_bytes, end_bytes, bpf });
             self.loop_end_frame = 0;
             clearLoopRange(self);
             return;
@@ -198,14 +209,14 @@ fn applyLoopBlock(self: anytype, start_bytes: i32, end_bytes: i32) void {
         if (self.decoder) |d| {
             const range_result = ma.ma_data_source_set_range_in_pcm_frames(d, 0, self.loop_end_frame);
             if (range_result != ma.MA_SUCCESS) {
-                root.log("Sample: setting the loop range to {d} frames failed ({d}: {s}); the previous range stands\n", .{ self.loop_end_frame, range_result, root.maResultDescription(range_result) });
+                log("Sample: setting the loop range to {d} frames failed ({d}: {s}); the previous range stands\n", .{ self.loop_end_frame, range_result, maResultDescription(range_result) });
             }
             // miniaudio's infinite loop seeks to the data source loop point
             // (default frame 0); without this the pre-roll before
             // loop_start_frame replays every pass.
             const loop_result = ma.ma_data_source_set_loop_point_in_pcm_frames(d, self.loop_start_frame, self.loop_end_frame);
             if (loop_result != ma.MA_SUCCESS) {
-                root.log("Sample: setting the loop point {d}..{d} failed ({d}: {s}); an infinite loop restarts at frame 0\n", .{ self.loop_start_frame, self.loop_end_frame, loop_result, root.maResultDescription(loop_result) });
+                log("Sample: setting the loop point {d}..{d} failed ({d}: {s}); an infinite loop restarts at frame 0\n", .{ self.loop_start_frame, self.loop_end_frame, loop_result, maResultDescription(loop_result) });
             }
         }
     } else {
@@ -220,11 +231,11 @@ fn clearLoopRange(self: anytype) void {
     if (self.decoder) |d| {
         const range_result = ma.ma_data_source_set_range_in_pcm_frames(d, 0, std.math.maxInt(u64));
         if (range_result != ma.MA_SUCCESS) {
-            root.log("Sample: clearing the loop range failed ({d}: {s}); the previous range stands\n", .{ range_result, root.maResultDescription(range_result) });
+            log("Sample: clearing the loop range failed ({d}: {s}); the previous range stands\n", .{ range_result, maResultDescription(range_result) });
         }
         const loop_result = ma.ma_data_source_set_loop_point_in_pcm_frames(d, 0, std.math.maxInt(u64));
         if (loop_result != ma.MA_SUCCESS) {
-            root.log("Sample: clearing the loop point failed ({d}: {s}); the previous loop point stands\n", .{ loop_result, root.maResultDescription(loop_result) });
+            log("Sample: clearing the loop point failed ({d}: {s}); the previous loop point stands\n", .{ loop_result, maResultDescription(loop_result) });
         }
     }
 }
@@ -240,7 +251,7 @@ fn bytePosition(self: anytype) u32 {
     var cursor: u64 = 0;
     const cursor_result = ma.ma_sound_get_cursor_in_pcm_frames(&self.sound, &cursor);
     if (cursor_result != ma.MA_SUCCESS) {
-        log("sample position query failed ({d}: {s}); reporting 0\n", .{ cursor_result, root.maResultDescription(cursor_result) });
+        log("sample position query failed ({d}: {s}); reporting 0\n", .{ cursor_result, maResultDescription(cursor_result) });
         return 0;
     }
     const bpf = self.bytesPerFrame();
@@ -257,7 +268,7 @@ fn seekBytePosition(self: anytype, pos: u32) void {
     const frame: u64 = if (bpf > 0) (@as(u64, pos) + bpf / 2) / bpf else 0;
     const seek_result = ma.ma_sound_seek_to_pcm_frame(&self.sound, frame);
     if (seek_result != ma.MA_SUCCESS) {
-        log("sample seek to byte {d} (frame {d}) failed ({d}: {s}); playback position is unchanged\n", .{ pos, frame, seek_result, root.maResultDescription(seek_result) });
+        log("sample seek to byte {d} (frame {d}) failed ({d}: {s}); playback position is unchanged\n", .{ pos, frame, seek_result, maResultDescription(seek_result) });
     }
 }
 
@@ -273,7 +284,7 @@ fn msPosition(self: anytype, rate_factor: f32) Sample.MsPosition {
             var cursor: u64 = 0;
             const cursor_result = ma.ma_sound_get_cursor_in_pcm_frames(&self.sound, &cursor);
             if (cursor_result != ma.MA_SUCCESS) {
-                log("sample ms position query failed ({d}: {s}); reporting 0\n", .{ cursor_result, root.maResultDescription(cursor_result) });
+                log("sample ms position query failed ({d}: {s}); reporting 0\n", .{ cursor_result, maResultDescription(cursor_result) });
                 return pos;
             }
             const native = @as(f64, @floatFromInt(decoder.outputSampleRate));
@@ -304,7 +315,7 @@ fn seekMsPosition(self: anytype, ms: i32, rate_factor: f32) void {
     const frame = satU64(@round(@as(f64, @floatFromInt(ms)) * effective / 1000.0));
     const seek_result = ma.ma_sound_seek_to_pcm_frame(&self.sound, frame);
     if (seek_result != ma.MA_SUCCESS) {
-        log("sample seek to {d} ms (frame {d}) failed ({d}: {s}); playback position is unchanged\n", .{ ms, frame, seek_result, root.maResultDescription(seek_result) });
+        log("sample seek to {d} ms (frame {d}) failed ({d}: {s}); playback position is unchanged\n", .{ ms, frame, seek_result, maResultDescription(seek_result) });
     }
 }
 
@@ -360,13 +371,13 @@ fn mixTimeMsToFrames(mix_ms: u64, sample_rate: u32) u64 {
 /// clock is read instead, counted from the first reading, so delay frames
 /// depend on the steps alone.
 fn engineTimeFrames(self: *DigitalDriver) u64 {
-    if (!root.clock.isVirtual()) return ma.ma_engine_get_time_in_pcm_frames(&self.engine);
+    if (!clock.clock.isVirtual()) return ma.ma_engine_get_time_in_pcm_frames(&self.engine);
     // A clock at the epoch reads 0, so 0 cannot mean "no base yet";
     // CapturedOnceI64 (utils/atomic64.zig) tracks that in its own state word.
-    const base: i64 = self.virtual_base_ns.read() orelse self.virtual_base_ns.capture(root.nowNs());
+    const base: i64 = self.virtual_base_ns.read() orelse self.virtual_base_ns.capture(clock.nowNs());
     // i128: a clock rebased between capture and now can put the two readings
     // on opposite ends of i64, where the subtraction panics (debug) or wraps.
-    const elapsed_ns: i64 = @intCast(@max(@as(i128, 0), @as(i128, root.nowNs()) - @as(i128, base)));
+    const elapsed_ns: i64 = @intCast(@max(@as(i128, 0), @as(i128, clock.nowNs()) - @as(i128, base)));
     const rate: i96 = self.engine_sample_rate;
     if (rate == 0) return 0;
     const frames: i96 = @divTrunc(@as(i96, elapsed_ns) * rate, std.time.ns_per_s);
@@ -611,7 +622,7 @@ pub const MixBus = struct {
         const init_result = ma.ma_node_init(ma.ma_engine_get_node_graph(eng), &cfg, null, @ptrCast(node));
         if (init_result != ma.MA_SUCCESS) {
             // As above: the slot stays empty, so log the reason.
-            log("MixBus: {s} node init failed with {d} ({s})\n", .{ @typeName(Node), init_result, root.maResultDescription(init_result) });
+            log("MixBus: {s} node init failed with {d} ({s})\n", .{ @typeName(Node), init_result, maResultDescription(init_result) });
             self.driver.allocator.destroy(node);
             return;
         }
@@ -634,7 +645,7 @@ pub const MixBus = struct {
             if (reroute != ma.MA_SUCCESS) {
                 // The slot is refused, but the group is still wired to the
                 // node being freed below; name it instead of silent silence.
-                log("MixBus: {s} node could not return bus {d} to the endpoint ({d}: {s}); the bus stays wired to the node being freed\n", .{ @typeName(Node), self.index, reroute, root.maResultDescription(reroute) });
+                log("MixBus: {s} node could not return bus {d} to the endpoint ({d}: {s}); the bus stays wired to the node being freed\n", .{ @typeName(Node), self.index, reroute, maResultDescription(reroute) });
             }
             ma.ma_node_uninit(@ptrCast(node), null);
             self.driver.allocator.destroy(node);
@@ -651,7 +662,7 @@ pub const MixBus = struct {
         // installed so the bus stays heard; a later removal retries.
         const reattach = ma.ma_node_attach_output_bus(@ptrCast(&self.group.engineNode), 0, ma.ma_engine_get_endpoint(&self.driver.engine), 0);
         if (reattach != ma.MA_SUCCESS) {
-            log("MixBus: {s} node removal failed to reattach the bus to the endpoint ({d}: {s}); the effect stays installed so the bus is not left wired to a freed node\n", .{ @typeName(Node), reattach, root.maResultDescription(reattach) });
+            log("MixBus: {s} node removal failed to reattach the bus to the endpoint ({d}: {s}); the effect stays installed so the bus is not left wired to a freed node\n", .{ @typeName(Node), reattach, maResultDescription(reattach) });
             return;
         }
         ma.ma_node_uninit(@ptrCast(node), null);
@@ -712,7 +723,7 @@ pub const MixBus = struct {
             0,
         );
         if (result != ma.MA_SUCCESS) {
-            log("MixBus.route: attaching sample {*} to bus {d} failed ({d}: {s}); the sample stays on its current output\n", .{ s, self.index, result, root.maResultDescription(result) });
+            log("MixBus.route: attaching sample {*} to bus {d} failed ({d}: {s}); the sample stays on its current output\n", .{ s, self.index, result, maResultDescription(result) });
             return false;
         }
         return true;
@@ -757,7 +768,7 @@ pub fn digFormatCode(channels: u32, is_16bit: bool) i32 {
         DigFormat.mono_16
     else
         DigFormat.mono_8);
-    if (channels > 2 and root.mss_version >= 80) {
+    if (channels > 2 and mss_version >= 80) {
         const word: u32 = (@as(u32, @min(channels, std.math.maxInt(u16))) << 16) | dig_f_multichannel_mask | low;
         return @as(i32, @bitCast(word));
     }
@@ -848,7 +859,7 @@ pub const DigitalDriver = struct {
     // ms delta drops every serve not crossing a ms boundary. Atomic: two
     // AIL_serve callers (game thread, audio thread) exchanging through this
     // pair must not tear the i64 or both integrate the same interval.
-    last_serve_ns: root.atomic64.AtomicI64 = .{},
+    last_serve_ns: atomic64.AtomicI64 = .{},
     // Whether last_serve_ns holds a reading; 0 is a valid reading (virtual
     // clock at 0), so a flag rather than a sentinel.
     serve_started: std.atomic.Value(bool) = .init(false),
@@ -862,7 +873,7 @@ pub const DigitalDriver = struct {
     auto_update_count: std.atomic.Value(u32) = .init(0),
     // Origin of the virtual engine clock (see engineTimeFrames), captured on
     // first use.
-    virtual_base_ns: root.atomic64.CapturedOnceI64 = .{},
+    virtual_base_ns: atomic64.CapturedOnceI64 = .{},
     // Bit-stored atomics: setters write from the game thread while
     // effectiveDoppler/sample init and the getters read from any thread.
     rolloff_factor_bits: std.atomic.Value(u32) = .init(@bitCast(@as(f32, 1.0))),
@@ -941,7 +952,7 @@ pub const DigitalDriver = struct {
         self.engine_sample_rate = config.sampleRate;
         const result = ma.ma_engine_init(&config, &self.engine);
         if (result != ma.MA_SUCCESS) {
-            log("ma_engine_init failed: {d} ({s})\n", .{ result, root.maResultDescription(result) });
+            log("ma_engine_init failed: {d} ({s})\n", .{ result, maResultDescription(result) });
             self.system_state_stack.deinit(allocator);
             allocator.destroy(self);
             return error.EngineInitFailed;
@@ -1050,7 +1061,7 @@ pub const DigitalDriver = struct {
         bus.* = .{ .group = undefined, .index = @intCast(would_be), .driver = self };
         const init_result = ma.ma_sound_group_init(&self.engine, 0, null, &bus.group);
         if (init_result != ma.MA_SUCCESS) {
-            log("allocateBus: bus {d} sound group init failed ({d}: {s})\n", .{ bus.index, init_result, root.maResultDescription(init_result) });
+            log("allocateBus: bus {d} sound group init failed ({d}: {s})\n", .{ bus.index, init_result, maResultDescription(init_result) });
             self.allocator.destroy(bus);
             return null;
         }
@@ -1209,7 +1220,7 @@ pub const DigitalDriver = struct {
         if (!std.math.isFinite(volume)) return;
         const volume_result = ma.ma_engine_set_volume(&self.engine, volume);
         if (volume_result != ma.MA_SUCCESS) {
-            log("DigitalDriver.setMasterVolume: setting master volume {d} failed ({d}: {s})\n", .{ volume, volume_result, root.maResultDescription(volume_result) });
+            log("DigitalDriver.setMasterVolume: setting master volume {d} failed ({d}: {s})\n", .{ volume, volume_result, maResultDescription(volume_result) });
         }
     }
 
@@ -1295,7 +1306,7 @@ pub const DigitalDriver = struct {
     /// previous serve. Sources the app moves by hand (AIL_update_3D_position)
     /// are untouched, so the two never both apply.
     pub fn serve(self: *DigitalDriver) void {
-        const now = root.nowNs();
+        const now = clock.nowNs();
         // The first serve only takes a baseline; integrating process uptime
         // would teleport every moving source by velocity * uptime. The
         // exchange claims the baseline: concurrent first serves return here
@@ -1761,7 +1772,7 @@ pub const Sample = struct {
         if (!self.driver_is_dead) {
             self.driver.registry_mutex.lockUncancelable(io);
             const index = self.list_index;
-            root.removeAt(&self.driver.samples, index, struct {
+            removeAt(&self.driver.samples, index, struct {
                 fn fixup(moved: *Sample, at: usize) void {
                     moved.list_index = at;
                 }
@@ -1883,7 +1894,7 @@ pub const Sample = struct {
         // On failure, report 0 (unknown), not the previous load's count.
         const len_result = ma.ma_sound_get_length_in_pcm_frames(&self.sound, &self.cached_length_frames);
         if (len_result != ma.MA_SUCCESS) {
-            log("Sample: measuring the sample length failed ({d}: {s}); AIL_sample_length reports 0\n", .{ len_result, root.maResultDescription(len_result) });
+            log("Sample: measuring the sample length failed ({d}: {s}); AIL_sample_length reports 0\n", .{ len_result, maResultDescription(len_result) });
             self.cached_length_frames = 0;
         }
 
@@ -1906,14 +1917,14 @@ pub const Sample = struct {
         // repeat nor fire end callbacks, and the sound would hang playing.
         const eos_result = ma.ma_sound_set_end_callback(&self.sound, Sample.eosCallbackBridge, self);
         if (eos_result != ma.MA_SUCCESS) {
-            log("Sample: installing the end-of-sample callback failed ({d}: {s}); finite looping and end callbacks are unavailable\n", .{ eos_result, root.maResultDescription(eos_result) });
+            log("Sample: installing the end-of-sample callback failed ({d}: {s}); finite looping and end callbacks are unavailable\n", .{ eos_result, maResultDescription(eos_result) });
         }
         self.applyS3DState();
         self.applyOutputRouting();
         if (self.loop_end_frame > 0) {
             const range_result = ma.ma_data_source_set_range_in_pcm_frames(decoder, 0, self.loop_end_frame);
             if (range_result != ma.MA_SUCCESS) {
-                log("Sample: setting the loop range to {d} frames on load failed ({d}: {s}); the sample plays its full length\n", .{ self.loop_end_frame, range_result, root.maResultDescription(range_result) });
+                log("Sample: setting the loop range to {d} frames on load failed ({d}: {s}); the sample plays its full length\n", .{ self.loop_end_frame, range_result, maResultDescription(range_result) });
             }
         }
     }
@@ -1922,20 +1933,20 @@ pub const Sample = struct {
         // Owns `data` on both paths: freed here on failure, so callers
         // (loadFromFile, the PCM wrap, quick/stream loads) never free it.
         errdefer self.driver.allocator.free(data);
-        if (@as(u64, @intCast(data.len)) > root.max_file_load_bytes) return error.BadSize;
+        if (@as(u64, @intCast(data.len)) > limits.max_file_load_bytes) return error.BadSize;
         self.cleanupPlaybackState();
 
         const decoder = try self.driver.allocator.create(ma.ma_decoder);
         errdefer self.driver.allocator.destroy(decoder);
         var result = ma.ma_decoder_init_memory(data.ptr, data.len, null, decoder);
         if (result != ma.MA_SUCCESS) {
-            log("Sample.loadFromOwnedMemory: ma_decoder_init_memory failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            log("Sample.loadFromOwnedMemory: ma_decoder_init_memory failed ({d}: {s})\n", .{ result, maResultDescription(result) });
             return error.DecoderInitFailed;
         }
 
         result = ma.ma_sound_init_from_data_source(&self.driver.engine, @ptrCast(decoder), ma.MA_SOUND_FLAG_NO_SPATIALIZATION, null, &self.sound);
         if (result != ma.MA_SUCCESS) {
-            log("Sample.loadFromOwnedMemory: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            log("Sample.loadFromOwnedMemory: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, maResultDescription(result) });
             _ = ma.ma_decoder_uninit(decoder);
             return error.SoundInitFailed;
         }
@@ -2044,14 +2055,14 @@ pub const Sample = struct {
         errdefer self.driver.allocator.destroy(decoder);
         var result = ma.ma_decoder_init(boundedMemRead, boundedMemSeek, @ptrCast(ctx), null, decoder);
         if (result != ma.MA_SUCCESS) {
-            log("Sample.loadFromBoundedPointer: ma_decoder_init failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            log("Sample.loadFromBoundedPointer: ma_decoder_init failed ({d}: {s})\n", .{ result, maResultDescription(result) });
             // ctx/decoder freed by their errdefers.
             return error.DecoderInitFailed;
         }
 
         result = ma.ma_sound_init_from_data_source(&self.driver.engine, @ptrCast(decoder), ma.MA_SOUND_FLAG_NO_SPATIALIZATION, null, &self.sound);
         if (result != ma.MA_SUCCESS) {
-            log("Sample.loadFromBoundedPointer: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            log("Sample.loadFromBoundedPointer: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, maResultDescription(result) });
             _ = ma.ma_decoder_uninit(decoder);
             // decoder allocation and ctx freed by their errdefers.
             return error.SoundInitFailed;
@@ -2064,7 +2075,7 @@ pub const Sample = struct {
         // only the RIFF header and the chunk headers up to `fmt `, the bytes
         // the decoder already read. A streaming format's head is not a WAV,
         // so the hint stays clear.
-        const src_fmt = wavSourceFormat(data_ptr[0..@min(max_size, root.max_file_header_size)]);
+        const src_fmt = wavSourceFormat(data_ptr[0..@min(max_size, soundinfo.max_file_header_size)]);
         self.src_bpf = src_fmt.bpf orelse 0;
         self.setAdpcmBlocks(src_fmt);
         self.finishDecoderLoad(decoder);
@@ -2077,7 +2088,7 @@ pub const Sample = struct {
         // would size: callers slice untrusted extents (Sample.load,
         // setAddress) or wrap caller PCM, so an oversize image must refuse
         // here, not only at those call sites.
-        if (@as(u64, @intCast(data.len)) > root.max_file_load_bytes) return error.BadSize;
+        if (@as(u64, @intCast(data.len)) > limits.max_file_load_bytes) return error.BadSize;
         self.cleanupPlaybackState();
         log("Sample.loadFromMemory mounting buffer of size: {d}\n", .{data.len});
 
@@ -2095,13 +2106,13 @@ pub const Sample = struct {
         errdefer self.driver.allocator.destroy(decoder);
         var result = ma.ma_decoder_init_memory(internal_data.ptr, internal_data.len, null, decoder);
         if (result != ma.MA_SUCCESS) {
-            log("Sample.loadFromMemory: ma_decoder_init_memory failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            log("Sample.loadFromMemory: ma_decoder_init_memory failed ({d}: {s})\n", .{ result, maResultDescription(result) });
             return error.DecoderInitFailed;
         }
 
         result = ma.ma_sound_init_from_data_source(&self.driver.engine, @ptrCast(decoder), ma.MA_SOUND_FLAG_NO_SPATIALIZATION, null, &self.sound);
         if (result != ma.MA_SUCCESS) {
-            log("Sample.loadFromMemory: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            log("Sample.loadFromMemory: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, maResultDescription(result) });
             _ = ma.ma_decoder_uninit(decoder);
             return error.SoundInitFailed;
         }
@@ -2130,7 +2141,7 @@ pub const Sample = struct {
             log("Sample.loadFromFile: cannot stat '{s}' ({any})\n", .{ path, err });
             return error.UnknownSize;
         };
-        if (file_len == 0 or file_len > root.max_file_load_bytes) return error.BadSize;
+        if (file_len == 0 or file_len > limits.max_file_load_bytes) return error.BadSize;
         const size: usize = @intCast(file_len);
         const buf = self.driver.allocator.alloc(u8, size) catch |err| {
             log("Sample.loadFromFile: cannot allocate {d} bytes for '{s}' ({any})\n", .{ size, path, err });
@@ -2149,7 +2160,7 @@ pub const Sample = struct {
             log("Sample.loadFromFile: '{s}' ended after {d} of {d} bytes; refusing the truncated image\n", .{ path, n, size });
             return error.ReadFailed;
         }
-        if (!root.sameLengthAfterRead(file, io, file_len)) {
+        if (!limits.sameLengthAfterRead(file, io, file_len)) {
             log("Sample.loadFromFile: '{s}' changed size during its read; refusing the truncated image\n", .{path});
             return error.ReadFailed;
         }
@@ -2161,7 +2172,7 @@ pub const Sample = struct {
         const raw: [*]const u8 = @ptrCast(data);
         if (size > 0) {
             // Same bound as file loads.
-            if (@as(u64, @intCast(size)) > root.max_file_load_bytes) return error.BadSize;
+            if (@as(u64, @intCast(size)) > limits.max_file_load_bytes) return error.BadSize;
             try self.loadFromMemory(raw[0..@intCast(size)], false);
         } else {
             // Size unknown: detect from header or use a bounded pointer.
@@ -2171,7 +2182,7 @@ pub const Sample = struct {
 
     pub fn setAddress(self: *Sample, data: *anyopaque, size: u32) !void {
         // File-load bound before slicing a pointer of unknown extent.
-        if (@as(u64, size) > root.max_file_load_bytes) return error.BadSize;
+        if (@as(u64, size) > limits.max_file_load_bytes) return error.BadSize;
         const raw: []const u8 = @as([*]const u8, @ptrCast(data))[0..@intCast(size)];
         if (self.pcm_format) |fmt| {
             // Without an app-set rate, wrap at the seed rate
@@ -2207,7 +2218,7 @@ pub const Sample = struct {
     pub fn loadStreamBuffer(self: *Sample, index: usize, data: ?*anyopaque, len: u32) !void {
         // The audio thread reads (pointer, length) back; refuse a length past
         // the file-load bound before submitting anything.
-        if (@as(u64, len) > root.max_file_load_bytes) return error.BadSize;
+        if (@as(u64, len) > limits.max_file_load_bytes) return error.BadSize;
         if (!self.stream_active) {
             // Tear down decoder-based playback before switching modes.
             self.cleanupPlaybackState();
@@ -2229,7 +2240,7 @@ pub const Sample = struct {
                 self.stream_src.deinit();
                 self.stream_active = false;
                 self.is_initialized = false;
-                log("Sample.loadStreamBuffer: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ res, root.maResultDescription(res) });
+                log("Sample.loadStreamBuffer: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ res, maResultDescription(res) });
                 return error.SoundInitFailed;
             }
             self.stream_active = true;
@@ -2241,7 +2252,7 @@ pub const Sample = struct {
             ma.ma_sound_set_looping(&self.sound, 0);
             const eos_result = ma.ma_sound_set_end_callback(&self.sound, Sample.eosCallbackBridge, self);
             if (eos_result != ma.MA_SUCCESS) {
-                log("Sample.loadStreamBuffer: installing the end-of-sample callback failed ({d}: {s}); finite looping and end callbacks are unavailable\n", .{ eos_result, root.maResultDescription(eos_result) });
+                log("Sample.loadStreamBuffer: installing the end-of-sample callback failed ({d}: {s}); finite looping and end callbacks are unavailable\n", .{ eos_result, maResultDescription(eos_result) });
             }
             self.applyS3DState();
             self.applyOutputRouting();
@@ -2261,7 +2272,7 @@ pub const Sample = struct {
         if (self.is_initialized) {
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
-                log("Sample.reset: stopping the sound failed ({d}: {s}); cleanup continues and the voice may keep playing into the next state\n", .{ stop_result, root.maResultDescription(stop_result) });
+                log("Sample.reset: stopping the sound failed ({d}: {s}); cleanup continues and the voice may keep playing into the next state\n", .{ stop_result, maResultDescription(stop_result) });
             }
         }
         self.cleanupPlaybackState();
@@ -2421,11 +2432,11 @@ pub const Sample = struct {
             // resuming in place is AIL_resume_sample (Sample.resumePlayback).
             const seek_result = ma.ma_sound_seek_to_pcm_frame(&self.sound, 0);
             if (seek_result != ma.MA_SUCCESS) {
-                log("Sample.start: rewinding to frame 0 failed ({d}: {s}); the sample starts from its current position\n", .{ seek_result, root.maResultDescription(seek_result) });
+                log("Sample.start: rewinding to frame 0 failed ({d}: {s}); the sample starts from its current position\n", .{ seek_result, maResultDescription(seek_result) });
             }
             const res = ma.ma_sound_start(&self.sound);
             if (res != ma.MA_SUCCESS) {
-                log("Sample.start: ma_sound_start failed ({d}: {s}); the sample stays silent\n", .{ res, root.maResultDescription(res) });
+                log("Sample.start: ma_sound_start failed ({d}: {s}); the sample stays silent\n", .{ res, maResultDescription(res) });
                 self.is_done.store(true, .release);
                 self.has_played.store(false, .release);
                 self.is_started.store(false, .release);
@@ -2453,7 +2464,7 @@ pub const Sample = struct {
             // do not report SMP_STOPPED (as pause()).
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
-                log("Sample.stop: ma_sound_stop failed ({d}: {s}); the sample keeps playing and stays SMP_PLAYING\n", .{ stop_result, root.maResultDescription(stop_result) });
+                log("Sample.stop: ma_sound_stop failed ({d}: {s}); the sample keeps playing and stays SMP_PLAYING\n", .{ stop_result, maResultDescription(stop_result) });
                 return;
             }
         }
@@ -2478,7 +2489,7 @@ pub const Sample = struct {
             // A failed stop leaves the voice audible: not DONE, no EOS.
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
-                log("Sample.end: ma_sound_stop failed ({d}: {s}); the sample is not marked done and keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
+                log("Sample.end: ma_sound_stop failed ({d}: {s}); the sample is not marked done and keeps playing\n", .{ stop_result, maResultDescription(stop_result) });
                 return;
             }
         }
@@ -2493,7 +2504,7 @@ pub const Sample = struct {
             // Record the pause only if the stop succeeded.
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
-                log("Sample.pause: ma_sound_stop failed ({d}: {s}); the sample keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
+                log("Sample.pause: ma_sound_stop failed ({d}: {s}); the sample keeps playing\n", .{ stop_result, maResultDescription(stop_result) });
                 return;
             }
             self.is_paused.store(true, .release);
@@ -2508,7 +2519,7 @@ pub const Sample = struct {
             // without resetting loop state. A failed start keeps the flags.
             const start_result = ma.ma_sound_start(&self.sound);
             if (start_result != ma.MA_SUCCESS) {
-                log("Sample.resumePlayback: ma_sound_start failed ({d}: {s}); the sample state is unchanged\n", .{ start_result, root.maResultDescription(start_result) });
+                log("Sample.resumePlayback: ma_sound_start failed ({d}: {s}); the sample state is unchanged\n", .{ start_result, maResultDescription(start_result) });
                 return;
             }
             self.is_paused.store(false, .release);
@@ -2542,7 +2553,7 @@ pub const Sample = struct {
         // Clamped: AIL_sample_volume / AIL_stream_volume report 0..127.
         self.original_volume = std.math.clamp(volume, 0, 127);
         self.save_vol_f = @as(f32, @floatFromInt(self.original_volume)) / 127.0;
-        if (root.mss_version < 65) {
+        if (mss_version < 65) {
             // Miles 6: (sample * master) >> 7 over 128, in integers (see
             // mss_math.v6Scale128). The engine volume carries master / 128, so the
             // sample gain is the level over that.
@@ -2564,7 +2575,7 @@ pub const Sample = struct {
     pub fn setPan(self: *Sample, pan: i32) void {
         self.original_pan = std.math.clamp(pan, 0, 127);
         self.save_pan_f = @as(f32, @floatFromInt(self.original_pan)) / 127.0;
-        if (root.mss_version < 65) {
+        if (mss_version < 65) {
             // Miles 6.0i, measured: far-side gain is its distance from that
             // edge over 64.5 (right = pan * 2 / 129 left of centre, left =
             // (127 - pan) * 2 / 129 right of it); 64 is full on both. As a
@@ -2782,7 +2793,7 @@ pub const Sample = struct {
             const config = ma.ma_delay_node_config_init(channels, sample_rate, delay_frames, decay);
             const result = ma.ma_delay_node_init(@ptrCast(&self.driver.engine), &config, null, node);
             if (result != ma.MA_SUCCESS) {
-                log("Sample.setReverb: delay node init failed: {d} ({s})\n", .{ result, root.maResultDescription(result) });
+                log("Sample.setReverb: delay node init failed: {d} ({s})\n", .{ result, maResultDescription(result) });
                 self.driver.allocator.destroy(node);
                 return;
             }
@@ -2800,11 +2811,11 @@ pub const Sample = struct {
             else
                 attach_node;
             if (attach_sound != ma.MA_SUCCESS) {
-                log("Sample.setReverb: wiring the delay node failed: {d} ({s}); the sample stays dry\n", .{ attach_sound, root.maResultDescription(attach_sound) });
+                log("Sample.setReverb: wiring the delay node failed: {d} ({s}); the sample stays dry\n", .{ attach_sound, maResultDescription(attach_sound) });
                 if (self.is_initialized) {
                     const reroute = ma.ma_node_attach_output_bus(source, 0, endpoint, 0);
                     if (reroute != ma.MA_SUCCESS) {
-                        log("Sample.setReverb: rerouting sample {*} to the endpoint also failed ({d}: {s}); it stays wired to the delay node being freed\n", .{ self, reroute, root.maResultDescription(reroute) });
+                        log("Sample.setReverb: rerouting sample {*} to the endpoint also failed ({d}: {s}); it stays wired to the delay node being freed\n", .{ self, reroute, maResultDescription(reroute) });
                     }
                 }
                 ma.ma_node_uninit(@ptrCast(node), null);
@@ -2829,7 +2840,7 @@ pub const Sample = struct {
             if (was_playing) {
                 const stop_result = ma.ma_sound_stop(&self.sound);
                 if (stop_result != ma.MA_SUCCESS) {
-                    log("Sample.removeReverb: stopping playback failed ({d}: {s}); the reverb stays installed so the sound is not freed under a playing voice\n", .{ stop_result, root.maResultDescription(stop_result) });
+                    log("Sample.removeReverb: stopping playback failed ({d}: {s}); the reverb stays installed so the sound is not freed under a playing voice\n", .{ stop_result, maResultDescription(stop_result) });
                     return;
                 }
             }
@@ -2851,11 +2862,11 @@ pub const Sample = struct {
                     0,
                 );
                 if (reattach != ma.MA_SUCCESS) {
-                    log("Sample.removeReverb: reattaching the sound to the endpoint failed ({d}: {s}); the reverb stays installed so the sound is not left wired to a freed node\n", .{ reattach, root.maResultDescription(reattach) });
+                    log("Sample.removeReverb: reattaching the sound to the endpoint failed ({d}: {s}); the reverb stays installed so the sound is not left wired to a freed node\n", .{ reattach, maResultDescription(reattach) });
                     if (was_playing) {
                         const start_result = ma.ma_sound_start(&self.sound);
                         if (start_result != ma.MA_SUCCESS) {
-                            log("Sample.removeReverb: restarting playback after the failed reattach also failed ({d}: {s}); the sample stays stopped with the reverb installed\n", .{ start_result, root.maResultDescription(start_result) });
+                            log("Sample.removeReverb: restarting playback after the failed reattach also failed ({d}: {s}); the sample stays stopped with the reverb installed\n", .{ start_result, maResultDescription(start_result) });
                         }
                     }
                     return;
@@ -2868,7 +2879,7 @@ pub const Sample = struct {
             if (was_playing) {
                 const start_result = ma.ma_sound_start(&self.sound);
                 if (start_result != ma.MA_SUCCESS) {
-                    log("Sample.removeReverb: restarting playback after removal failed ({d}: {s}); the sample stays stopped\n", .{ start_result, root.maResultDescription(start_result) });
+                    log("Sample.removeReverb: restarting playback after removal failed ({d}: {s}); the sample stays stopped\n", .{ start_result, maResultDescription(start_result) });
                 }
             }
         }
@@ -2933,7 +2944,7 @@ pub const Sample = struct {
             const config = ma.ma_lpf_config_init(ma.ma_format_f32, self.driver.engine_channels, @intCast(@max(rate, 1)), cutoff_hz, 2);
             const result = ma.ma_lpf_node_reinit(&config, node);
             if (result != ma.MA_SUCCESS) {
-                log("Sample.setLowPassNormalized: the LPF node rejected {d} Hz ({d}: {s}); the cutoff stays at its previous frequency\n", .{ cutoff_hz, result, root.maResultDescription(result) });
+                log("Sample.setLowPassNormalized: the LPF node rejected {d} Hz ({d}: {s}); the cutoff stays at its previous frequency\n", .{ cutoff_hz, result, maResultDescription(result) });
             }
             return;
         }
@@ -2981,7 +2992,7 @@ pub const Sample = struct {
         const config = ma.ma_lpf_node_config_init(self.driver.engine_channels, @intCast(@max(self.driver.engine_sample_rate, 1)), cutoff_hz, 2);
         const result = ma.ma_lpf_node_init(@ptrCast(&self.driver.engine), &config, null, node);
         if (result != ma.MA_SUCCESS) {
-            log("Sample.setLowPassNormalized: low-pass node init failed: {d} ({s})\n", .{ result, root.maResultDescription(result) });
+            log("Sample.setLowPassNormalized: low-pass node init failed: {d} ({s})\n", .{ result, maResultDescription(result) });
             self.driver.allocator.destroy(node);
             return;
         }
@@ -2992,12 +3003,12 @@ pub const Sample = struct {
         else
             attach_node;
         if (attach_sound != ma.MA_SUCCESS) {
-            log("Sample.setLowPassNormalized: wiring the low-pass node failed: {d} ({s}); the sample keeps its current output\n", .{ attach_sound, root.maResultDescription(attach_sound) });
+            log("Sample.setLowPassNormalized: wiring the low-pass node failed: {d} ({s}); the sample keeps its current output\n", .{ attach_sound, maResultDescription(attach_sound) });
             // Restore the sound's previous downstream target if it was moved.
             if (self.is_initialized) {
                 const restore = ma.ma_node_attach_output_bus(@ptrCast(&self.sound.engineNode), 0, target, 0);
                 if (restore != ma.MA_SUCCESS) {
-                    log("Sample.setLowPassNormalized: restoring the sound's previous output also failed ({d}: {s}); the sample stays wired to the low-pass node being freed\n", .{ restore, root.maResultDescription(restore) });
+                    log("Sample.setLowPassNormalized: restoring the sound's previous output also failed ({d}: {s}); the sample stays wired to the low-pass node being freed\n", .{ restore, maResultDescription(restore) });
                 }
             }
             ma.ma_lpf_node_uninit(node, null);
@@ -3017,18 +3028,18 @@ pub const Sample = struct {
         if (was_playing) {
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
-                log("Sample.removeLowPass: stopping playback failed ({d}: {s}); the low-pass node stays installed so the sound is not freed under a playing voice\n", .{ stop_result, root.maResultDescription(stop_result) });
+                log("Sample.removeLowPass: stopping playback failed ({d}: {s}); the low-pass node stays installed so the sound is not freed under a playing voice\n", .{ stop_result, maResultDescription(stop_result) });
                 return;
             }
         }
         if (self.is_initialized) {
             const reattach = ma.ma_node_attach_output_bus(@ptrCast(&self.sound.engineNode), 0, self.outputTarget(), 0);
             if (reattach != ma.MA_SUCCESS) {
-                log("Sample.removeLowPass: reattaching the sound failed ({d}: {s}); the low-pass node stays installed so the sound is not left wired to a freed node\n", .{ reattach, root.maResultDescription(reattach) });
+                log("Sample.removeLowPass: reattaching the sound failed ({d}: {s}); the low-pass node stays installed so the sound is not left wired to a freed node\n", .{ reattach, maResultDescription(reattach) });
                 if (was_playing) {
                     const start_result = ma.ma_sound_start(&self.sound);
                     if (start_result != ma.MA_SUCCESS) {
-                        log("Sample.removeLowPass: restarting playback after the failed reattach also failed ({d}: {s}); the sample stays stopped with the low-pass installed\n", .{ start_result, root.maResultDescription(start_result) });
+                        log("Sample.removeLowPass: restarting playback after the failed reattach also failed ({d}: {s}); the sample stays stopped with the low-pass installed\n", .{ start_result, maResultDescription(start_result) });
                     }
                 }
                 return;
@@ -3041,7 +3052,7 @@ pub const Sample = struct {
         if (was_playing) {
             const start_result = ma.ma_sound_start(&self.sound);
             if (start_result != ma.MA_SUCCESS) {
-                log("Sample.removeLowPass: restarting playback after removal failed ({d}: {s}); the sample stays stopped\n", .{ start_result, root.maResultDescription(start_result) });
+                log("Sample.removeLowPass: restarting playback after removal failed ({d}: {s}); the sample stays stopped\n", .{ start_result, maResultDescription(start_result) });
             }
         }
     }
@@ -3274,7 +3285,7 @@ pub const Sample3D = struct {
                 self.leaveAutoListLocked();
             }
             const index = self.list_index;
-            root.removeAt(&self.driver.samples_3d, index, struct {
+            removeAt(&self.driver.samples_3d, index, struct {
                 fn fixup(moved: *Sample3D, at: usize) void {
                     moved.list_index = at;
                 }
@@ -3304,7 +3315,7 @@ pub const Sample3D = struct {
         // As Sample.finishDecoderLoad: on failure report 0.
         const len_result = ma.ma_sound_get_length_in_pcm_frames(&self.sound, &self.cached_length_frames);
         if (len_result != ma.MA_SUCCESS) {
-            log("Sample3D: measuring the sample length failed ({d}: {s}); AIL_sample_length reports 0\n", .{ len_result, root.maResultDescription(len_result) });
+            log("Sample3D: measuring the sample length failed ({d}: {s}); AIL_sample_length reports 0\n", .{ len_result, maResultDescription(len_result) });
             self.cached_length_frames = 0;
         }
 
@@ -3323,7 +3334,7 @@ pub const Sample3D = struct {
         ma.ma_sound_set_looping(&self.sound, 0);
         const eos_result = ma.ma_sound_set_end_callback(&self.sound, Sample3D.eosCallbackBridge, self);
         if (eos_result != ma.MA_SUCCESS) {
-            log("Sample3D: installing the end-of-sample callback failed ({d}: {s}); finite looping and end callbacks are unavailable\n", .{ eos_result, root.maResultDescription(eos_result) });
+            log("Sample3D: installing the end-of-sample callback failed ({d}: {s}); finite looping and end callbacks are unavailable\n", .{ eos_result, maResultDescription(eos_result) });
         }
         const rolloff = self.driver.rolloffFactor();
         if (rolloff != 1.0) ma.ma_sound_set_rolloff(&self.sound, rolloff);
@@ -3338,7 +3349,7 @@ pub const Sample3D = struct {
         if (self.loop_end_frame > 0) {
             const range_result = ma.ma_data_source_set_range_in_pcm_frames(decoder, 0, self.loop_end_frame);
             if (range_result != ma.MA_SUCCESS) {
-                log("Sample3D: setting the loop range to {d} frames on load failed ({d}: {s}); the sample plays its full length\n", .{ self.loop_end_frame, range_result, root.maResultDescription(range_result) });
+                log("Sample3D: setting the loop range to {d} frames on load failed ({d}: {s}); the sample plays its full length\n", .{ self.loop_end_frame, range_result, maResultDescription(range_result) });
             }
         }
     }
@@ -3346,20 +3357,20 @@ pub const Sample3D = struct {
     pub fn loadFromOwnedMemory(self: *Sample3D, data: []u8) !void {
         // Frees `data` on failure (see Sample.loadFromOwnedMemory).
         errdefer self.driver.allocator.free(data);
-        if (@as(u64, @intCast(data.len)) > root.max_file_load_bytes) return error.BadSize;
+        if (@as(u64, @intCast(data.len)) > limits.max_file_load_bytes) return error.BadSize;
         self.cleanupPlaybackState();
 
         const decoder = try self.driver.allocator.create(ma.ma_decoder);
         errdefer self.driver.allocator.destroy(decoder);
         var result = ma.ma_decoder_init_memory(data.ptr, data.len, null, decoder);
         if (result != ma.MA_SUCCESS) {
-            log("Sample3D.loadFromOwnedMemory: ma_decoder_init_memory failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            log("Sample3D.loadFromOwnedMemory: ma_decoder_init_memory failed ({d}: {s})\n", .{ result, maResultDescription(result) });
             return error.DecoderInitFailed;
         }
 
         result = ma.ma_sound_init_from_data_source(&self.driver.engine, @ptrCast(decoder), 0, null, &self.sound);
         if (result != ma.MA_SUCCESS) {
-            log("Sample3D.loadFromOwnedMemory: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            log("Sample3D.loadFromOwnedMemory: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, maResultDescription(result) });
             _ = ma.ma_decoder_uninit(decoder);
             return error.SoundInitFailed;
         }
@@ -3369,7 +3380,7 @@ pub const Sample3D = struct {
 
     pub fn loadFromMemory(self: *Sample3D, data: []const u8, copy_data: bool) !void {
         // Same bound as Sample.loadFromMemory, before the copy it sizes.
-        if (@as(u64, @intCast(data.len)) > root.max_file_load_bytes) return error.BadSize;
+        if (@as(u64, @intCast(data.len)) > limits.max_file_load_bytes) return error.BadSize;
         self.cleanupPlaybackState();
 
         var internal_data = data;
@@ -3384,14 +3395,14 @@ pub const Sample3D = struct {
         errdefer self.driver.allocator.destroy(decoder);
         var result = ma.ma_decoder_init_memory(internal_data.ptr, internal_data.len, null, decoder);
         if (result != ma.MA_SUCCESS) {
-            log("Sample3D.loadFromMemory: ma_decoder_init_memory failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            log("Sample3D.loadFromMemory: ma_decoder_init_memory failed ({d}: {s})\n", .{ result, maResultDescription(result) });
             return error.DecoderInitFailed;
         }
 
         // Spatialized (no MA_SOUND_FLAG_NO_SPATIALIZATION).
         result = ma.ma_sound_init_from_data_source(&self.driver.engine, @ptrCast(decoder), 0, null, &self.sound);
         if (result != ma.MA_SUCCESS) {
-            log("Sample3D.loadFromMemory: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            log("Sample3D.loadFromMemory: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, maResultDescription(result) });
             _ = ma.ma_decoder_uninit(decoder);
             return error.SoundInitFailed;
         }
@@ -3410,14 +3421,14 @@ pub const Sample3D = struct {
         errdefer self.driver.allocator.destroy(decoder);
         var result = ma.ma_decoder_init(Sample.boundedMemRead, Sample.boundedMemSeek, @ptrCast(ctx), null, decoder);
         if (result != ma.MA_SUCCESS) {
-            log("Sample3D.loadFromBoundedPointer: ma_decoder_init failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            log("Sample3D.loadFromBoundedPointer: ma_decoder_init failed ({d}: {s})\n", .{ result, maResultDescription(result) });
             // ctx/decoder freed by their errdefers.
             return error.DecoderInitFailed;
         }
 
         result = ma.ma_sound_init_from_data_source(&self.driver.engine, @ptrCast(decoder), 0, null, &self.sound);
         if (result != ma.MA_SUCCESS) {
-            log("Sample3D.loadFromBoundedPointer: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            log("Sample3D.loadFromBoundedPointer: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, maResultDescription(result) });
             _ = ma.ma_decoder_uninit(decoder);
             // decoder allocation and ctx freed by their errdefers.
             return error.SoundInitFailed;
@@ -3461,11 +3472,11 @@ pub const Sample3D = struct {
             // tries the start, as the 2D path.
             const seek_result = ma.ma_sound_seek_to_pcm_frame(&self.sound, 0);
             if (seek_result != ma.MA_SUCCESS) {
-                log("Sample3D.start: rewinding to frame 0 failed ({d}: {s}); the sample starts from its current position\n", .{ seek_result, root.maResultDescription(seek_result) });
+                log("Sample3D.start: rewinding to frame 0 failed ({d}: {s}); the sample starts from its current position\n", .{ seek_result, maResultDescription(seek_result) });
             }
             const start_result = ma.ma_sound_start(&self.sound);
             if (start_result != ma.MA_SUCCESS) {
-                log("Sample3D.start: ma_sound_start failed ({d}: {s}); the sample stays silent\n", .{ start_result, root.maResultDescription(start_result) });
+                log("Sample3D.start: ma_sound_start failed ({d}: {s}); the sample stays silent\n", .{ start_result, maResultDescription(start_result) });
                 self.is_done.store(true, .release);
                 self.is_started.store(false, .release);
             }
@@ -3480,7 +3491,7 @@ pub const Sample3D = struct {
         if (self.is_initialized) {
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
-                log("Sample3D.stop: ma_sound_stop failed ({d}: {s}); the sample keeps playing and stays SMP_PLAYING\n", .{ stop_result, root.maResultDescription(stop_result) });
+                log("Sample3D.stop: ma_sound_stop failed ({d}: {s}); the sample keeps playing and stays SMP_PLAYING\n", .{ stop_result, maResultDescription(stop_result) });
                 return;
             }
         }
@@ -3500,7 +3511,7 @@ pub const Sample3D = struct {
         if (self.is_initialized) {
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
-                log("Sample3D.end: ma_sound_stop failed ({d}: {s}); the sample is not marked done and keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
+                log("Sample3D.end: ma_sound_stop failed ({d}: {s}); the sample is not marked done and keeps playing\n", .{ stop_result, maResultDescription(stop_result) });
                 return;
             }
         }
@@ -3514,7 +3525,7 @@ pub const Sample3D = struct {
             // Record the pause (SMP_STOPPED) only if the stop succeeded.
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
-                log("Sample3D.pause: ma_sound_stop failed ({d}: {s}); the sample keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
+                log("Sample3D.pause: ma_sound_stop failed ({d}: {s}); the sample keeps playing\n", .{ stop_result, maResultDescription(stop_result) });
                 return;
             }
             self.is_paused.store(true, .release);
@@ -3527,7 +3538,7 @@ pub const Sample3D = struct {
             // Clear is_paused only if the start succeeded.
             const start_result = ma.ma_sound_start(&self.sound);
             if (start_result != ma.MA_SUCCESS) {
-                log("Sample3D.resumePlayback: ma_sound_start failed ({d}: {s}); the sample stays paused\n", .{ start_result, root.maResultDescription(start_result) });
+                log("Sample3D.resumePlayback: ma_sound_start failed ({d}: {s}); the sample stays paused\n", .{ start_result, maResultDescription(start_result) });
                 return;
             }
             self.is_paused.store(false, .release);
@@ -3565,7 +3576,7 @@ pub const Sample3D = struct {
             // here so the getter returns out-of-range values.
             // clampUnitOr: NaN occlusion would make eff NaN, and the outer
             // @max(0, eff) keeps NaN, silencing the voice on garbage input.
-            const occ = root.clampUnitOr(self.occlusion, 0.0);
+            const occ = mss_math.clampUnitOr(self.occlusion, 0.0);
             const eff = self.volume * (1.0 - occ);
             ma.ma_sound_set_volume(&self.sound, @max(0.0, eff));
         }
@@ -3992,7 +4003,7 @@ test "memory loaders refuse an image past the file-load bound before copying" {
     defer drv.deinit();
     const s = try Sample.init(drv);
     defer s.deinit();
-    const big_len: usize = @as(usize, @intCast(root.max_file_load_bytes)) + 1;
+    const big_len: usize = @as(usize, @intCast(limits.max_file_load_bytes)) + 1;
     const big = try allocator.alloc(u8, big_len);
     defer allocator.free(big);
     @memset(big, 0);

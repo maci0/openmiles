@@ -10,6 +10,8 @@
 
 const std = @import("std");
 const root = @import("../root.zig");
+// Logger leaf taken by path, not through the hub (asi.zig/filter.zig pattern).
+const log = @import("../utils/logger.zig").log;
 const event_mod = @import("event.zig");
 const soundbank = @import("soundbank.zig");
 
@@ -266,7 +268,7 @@ const NameKey = struct {
         // name reads as absent (as after a failed insert). Log it: otherwise
         // an OOM miss is indistinguishable from a name never registered.
         const dup = root.global_allocator.alloc(u8, name.len) catch |err| {
-            root.log("MilesEvents: cannot copy the probe key for a {d}-byte name ({any}); it reads as absent\n", .{ name.len, err });
+            log("MilesEvents: cannot copy the probe key for a {d}-byte name ({any}); it reads as absent\n", .{ name.len, err });
             return;
         };
         self.heap = dup;
@@ -281,7 +283,7 @@ const NameKey = struct {
 /// An owned lowercased copy of `name`, for a registry key.
 fn lowerDupe(name: []const u8) ?[]u8 {
     return std.ascii.allocLowerString(root.global_allocator, name) catch |err| {
-        root.log("MilesEvents: cannot copy registry key '{s}' ({any}); the entry is not stored\n", .{ name, err });
+        log("MilesEvents: cannot copy registry key '{s}' ({any}); the entry is not stored\n", .{ name, err });
         return null;
     };
 }
@@ -316,7 +318,7 @@ fn cacheAdd(name: []const u8) void {
     }
     const key = lowerDupe(name) orelse return;
     g_cached.put(root.global_allocator, key, {}) catch |err| {
-        root.log("MilesEvents: cannot cache name '{s}' ({any}); it is not cached\n", .{ name, err });
+        log("MilesEvents: cannot cache name '{s}' ({any}); it is not cached\n", .{ name, err });
         root.global_allocator.free(key);
     };
 }
@@ -356,14 +358,14 @@ fn persistAdd(name: []const u8) void {
     // Refused, not evicted: MilesEnumeratePresetPersists walks by position,
     // so dropping the head would renumber entries under a walk in progress.
     if (g_persists.items.len >= max_persisted_count) {
-        root.log("MilesEvents: persist cap ({d}) reached; '{s}' is not recorded\n", .{ max_persisted_count, name });
+        log("MilesEvents: persist cap ({d}) reached; '{s}' is not recorded\n", .{ max_persisted_count, name });
         return;
     }
     const key = lowerDupe(probe.key) orelse return;
     // Index first: a failed append rolls the index entry back out, so the two
     // stores never disagree on what is recorded.
     g_persist_index.put(root.global_allocator, key, {}) catch |err| {
-        root.log("MilesEvents: cannot record persist '{s}' ({any}); the persist is not recorded\n", .{ name, err });
+        log("MilesEvents: cannot record persist '{s}' ({any}); the persist is not recorded\n", .{ name, err });
         root.global_allocator.free(key);
         return;
     };
@@ -371,11 +373,11 @@ fn persistAdd(name: []const u8) void {
     // `dup` stays verbatim for enumeration ("SAVE1" enumerates as given,
     // dedups as "save1"); the index key above is the lowercased copy it owns.
     const dup = root.global_allocator.dupeSentinel(u8, name, 0) catch |err| {
-        root.log("MilesEvents: cannot copy persist name '{s}' ({any}); the persist is not recorded\n", .{ name, err });
+        log("MilesEvents: cannot copy persist name '{s}' ({any}); the persist is not recorded\n", .{ name, err });
         return;
     };
     g_persists.append(root.global_allocator, dup) catch |err| {
-        root.log("MilesEvents: cannot record persist '{s}' ({any}); the persist is not recorded\n", .{ name, err });
+        log("MilesEvents: cannot record persist '{s}' ({any}); the persist is not recorded\n", .{ name, err });
         root.global_allocator.free(dup);
     };
 }
@@ -414,17 +416,17 @@ pub fn setLimits(limits_str: []const u8) u32 {
             // An empty segment is a trailing separator, not a malformed entry:
             // nothing is dropped.
             if (entry.len == 0) continue;
-            root.log("MilesSetSoundLabelLimits: entry '{s}' names no label; the cap is not applied\n", .{entry});
+            log("MilesSetSoundLabelLimits: entry '{s}' names no label; the cap is not applied\n", .{entry});
             dropped += 1;
             continue;
         };
         const count_s = pit.next() orelse {
-            root.log("MilesSetSoundLabelLimits: entry '{s}' names no count for label '{s}'; the cap is not applied\n", .{ entry, label });
+            log("MilesSetSoundLabelLimits: entry '{s}' names no count for label '{s}'; the cap is not applied\n", .{ entry, label });
             dropped += 1;
             continue;
         };
         const count = std.fmt.parseInt(u32, count_s, 10) catch |err| {
-            root.log("MilesSetSoundLabelLimits: count '{s}' for label '{s}' is not a number ({any}); the cap is not applied\n", .{ count_s, label, err });
+            log("MilesSetSoundLabelLimits: count '{s}' for label '{s}' is not a number ({any}); the cap is not applied\n", .{ count_s, label, err });
             dropped += 1;
             continue;
         };
@@ -439,18 +441,18 @@ pub fn setLimits(limits_str: []const u8) u32 {
             continue;
         }
         if (g_limits.count() >= max_label_limits) {
-            root.log("MilesSetSoundLabelLimits: label cap ({d}) reached; the cap for label '{s}' is not applied\n", .{ max_label_limits, label });
+            log("MilesSetSoundLabelLimits: label cap ({d}) reached; the cap for label '{s}' is not applied\n", .{ max_label_limits, label });
             dropped += 1;
             continue;
         }
         const key = lowerDupe(probe.key) orelse {
-            root.log("MilesSetSoundLabelLimits: cannot copy the name of label '{s}'; the cap is not applied\n", .{label});
+            log("MilesSetSoundLabelLimits: cannot copy the name of label '{s}'; the cap is not applied\n", .{label});
             dropped += 1;
             continue;
         };
         g_limits.put(root.global_allocator, key, count) catch |err| {
             root.global_allocator.free(key);
-            root.log("MilesSetSoundLabelLimits: cannot store the cap for label '{s}' ({any}); the cap is not applied\n", .{ label, err });
+            log("MilesSetSoundLabelLimits: cannot store the cap for label '{s}' ({any}); the cap is not applied\n", .{ label, err });
             dropped += 1;
         };
     }
@@ -735,18 +737,18 @@ pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []c
     const sound = soundname_full[0..cut];
     const dur: u32 = soundbank.containerSoundDurationMs(sound) orelse 0;
     const name = root.global_allocator.dupeSentinel(u8, sound, 0) catch |err| {
-        root.log("MilesEvents: cannot copy sound name '{s}' ({any}); the instance is not created\n", .{ sound, err });
+        log("MilesEvents: cannot copy sound name '{s}' ({any}); the instance is not created\n", .{ sound, err });
         root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
         return 0;
     };
     const labels = root.global_allocator.dupeSentinel(u8, labels_in, 0) catch |err| {
-        root.log("MilesEvents: cannot copy labels for '{s}' ({any}); the instance is not created\n", .{ sound, err });
+        log("MilesEvents: cannot copy labels for '{s}' ({any}); the instance is not created\n", .{ sound, err });
         root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
         root.global_allocator.free(name);
         return 0;
     };
     const inst = root.global_allocator.create(SoundInstance) catch |err| {
-        root.log("MilesEvents: cannot allocate an instance for '{s}' ({any}); the instance is not created\n", .{ sound, err });
+        log("MilesEvents: cannot allocate an instance for '{s}' ({any}); the instance is not created\n", .{ sound, err });
         root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
         root.global_allocator.free(name);
         root.global_allocator.free(labels);
@@ -764,7 +766,7 @@ pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []c
         .user_buffer_len = ubl,
     };
     g_instances.append(root.global_allocator, inst) catch |err| {
-        root.log("MilesEvents: cannot track instance for '{s}' ({any}); the instance is not created\n", .{ sound, err });
+        log("MilesEvents: cannot track instance for '{s}' ({any}); the instance is not created\n", .{ sound, err });
         root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
         destroyInstance(inst);
         return 0;
@@ -878,7 +880,7 @@ pub fn setVar(sys: *EventSystem, name: [*:0]const u8, is_float: bool, ival: i32,
         return;
     }
     if (sys.vars.count() >= max_vars_per_system) {
-        root.log("MilesEvents: variable table holds {d} names (the ceiling); refusing new variable '{s}'\n", .{ sys.vars.count(), name });
+        log("MilesEvents: variable table holds {d} names (the ceiling); refusing new variable '{s}'\n", .{ sys.vars.count(), name });
         root.setLastErrorFmt("MilesEvents: variable table holds {d} names (the ceiling); variable '{s}' is not set", .{ sys.vars.count(), name });
         return;
     }
@@ -886,13 +888,13 @@ pub fn setVar(sys: *EventSystem, name: [*:0]const u8, is_float: bool, ival: i32,
     // copy. Past the cap it is refused like an allocation failure; updates
     // to stored variables (above) are unaffected.
     if (sys.vars.count() >= max_event_variables) {
-        root.log("MilesEvents: variable cap ({d}) reached; '{s}' is not set\n", .{ max_event_variables, name });
+        log("MilesEvents: variable cap ({d}) reached; '{s}' is not set\n", .{ max_event_variables, name });
         root.setLastErrorFmt("MilesEvents: variable cap ({d}) reached; '{s}' is not set", .{ max_event_variables, name });
         return;
     }
     const key = lowerDupe(probe.key) orelse return;
     sys.vars.put(root.global_allocator, key, value) catch |err| {
-        root.log("MilesEvents: cannot store variable '{s}' ({any}); the variable is not set\n", .{ name, err });
+        log("MilesEvents: cannot store variable '{s}' ({any}); the variable is not set\n", .{ name, err });
         root.setLastErrorFmt("MilesEvents: cannot store variable '{s}' ({any})", .{ name, err });
         root.global_allocator.free(key);
     };

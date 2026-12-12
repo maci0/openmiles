@@ -5,6 +5,7 @@ const std = @import("std");
 // leaves are taken directly so this file does not reach them via the hub.
 const root = @import("../root.zig");
 const io = root.io;
+const log = @import("../utils/logger.zig").log;
 const clock_mod = @import("../utils/clock.zig");
 const removeFirst = @import("../utils/list.zig").removeFirst;
 
@@ -55,7 +56,7 @@ pub const Timer = struct {
         root.global_timers_mutex.lockUncancelable(io);
         defer root.global_timers_mutex.unlock(io);
         if (root.global_timers.items.len >= root.max_registered_timers) {
-            root.log("Timer.init: {d} timers are already registered (the ceiling); no timer was created\n", .{root.global_timers.items.len});
+            log("Timer.init: {d} timers are already registered (the ceiling); no timer was created\n", .{root.global_timers.items.len});
             return error.TooManyTimers;
         }
         try root.global_timers.append(root.global_allocator, self);
@@ -68,7 +69,7 @@ pub const Timer = struct {
         // freed memory, and dereferencing it to lock `state_mutex` would
         // touch that memory again. See `claimHandleRelease` in root.zig.
         if (!root.claimHandleRelease(.timer, @intFromPtr(self))) {
-            root.log("Timer.deinit: this handle has already been released; the release is ignored\n", .{});
+            log("Timer.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }
         // Hold state_mutex across the whole teardown. Releasing it between
@@ -142,7 +143,7 @@ pub const Timer = struct {
             @atomicStore(bool, &self.is_running, false, .release);
             // A dead timer thread means callbacks never fire; games polling
             // via timer callbacks would hang, so this must not fail silently.
-            root.log("Timer.start: thread spawn failed ({any}); timer callbacks will not run\n", .{err});
+            log("Timer.start: thread spawn failed ({any}); timer callbacks will not run\n", .{err});
             return;
         };
     }

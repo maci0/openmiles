@@ -4,15 +4,20 @@
 
 const std = @import("std");
 const root = @import("../root.zig");
-const ma = root.ma;
-const tsf = root.tsf;
-const log = root.log;
-const fs_compat = root.fs_compat;
+const ma = @import("ma_c");
+const tsf = @import("tsf_c");
+const log = @import("../utils/logger.zig").log;
 const io = root.io;
 const testing = std.testing;
 const xmidi = @import("xmidi.zig");
 const mss_math = @import("../utils/mss_math.zig");
 const saturate = @import("../utils/saturate.zig");
+// Leaf imports taken by path, not through the root hub (root.zig's
+// limits.zig pattern): these leaves import only std and their siblings.
+const fs_compat = @import("../utils/fs_compat.zig");
+const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
+const limits = @import("../utils/limits.zig");
+const atomic64 = @import("../utils/atomic64.zig");
 
 // tml_message lays its parameter union out as two bytes at offsets 6 and 7
 // (key/control/program over velocity/control_value, pitch_bend the u16 over
@@ -714,8 +719,8 @@ pub const MidiDriver = struct {
         // The file path is bounded by readWholeFile's cap; the memory path
         // took a bare size with no cap, so a caller-sized image of any
         // length reached tsf. Same bound, checked before tsf reads it.
-        if (@as(u64, size) > root.max_file_load_bytes) {
-            log("loadSoundfontImage: image is {d} bytes, past the {d}-byte image cap\n", .{ size, root.max_file_load_bytes });
+        if (@as(u64, size) > limits.max_file_load_bytes) {
+            log("loadSoundfontImage: image is {d} bytes, past the {d}-byte image cap\n", .{ size, limits.max_file_load_bytes });
             return error.SoundFontLoadFailed;
         }
         if (!validateSf2Hydra(data[0..size])) {
@@ -915,8 +920,8 @@ pub const Sequence = struct {
     // with the audio thread's advances too.
     // Split-halves atomics, not std.atomic.Value(u64): the latter does not
     // compile for x86-windows (see utils/atomic64.zig).
-    time_ms_bits: root.atomic64.AtomicU64 = .{},
-    total_ms_bits: root.atomic64.AtomicU64 = .{},
+    time_ms_bits: atomic64.AtomicU64 = .{},
+    total_ms_bits: atomic64.AtomicU64 = .{},
 
     // Playback flags are written under state_mutex but read without it (by
     // status() on the caller's thread and the root registry's active-sequence
@@ -1052,7 +1057,7 @@ pub const Sequence = struct {
     }
 
     /// Fold an unsigned slot index into `0..user_data_slots`, the clamp
-    /// `root.userDataIndex` applies to the signed ABI value, so both land on
+    /// `mss_math.userDataIndex` applies to the signed ABI value, so both land on
     /// the same slot. `u32` because `userDataIndex` already folds the C ABI
     /// index; the clamp guards other callers.
     fn userDataSlotIndex(index: u32) usize {
@@ -1727,7 +1732,7 @@ pub const Sequence = struct {
             // As in pause/resume: a failed start is not playing, or status()
             // reports SEQ_PLAYING for a silent sequence and the game waits
             // forever for its end callback.
-            log("Sequence.start: ma_sound_start failed ({d}: {s}); the sequence stays stopped\n", .{ start_result, root.maResultDescription(start_result) });
+            log("Sequence.start: ma_sound_start failed ({d}: {s}); the sequence stays stopped\n", .{ start_result, maResultDescription(start_result) });
             self.is_playing.store(false, .release);
             self.is_done.store(false, .release);
             self.was_stopped.store(true, .release);
@@ -1749,7 +1754,7 @@ pub const Sequence = struct {
             // stop/pause siblings log.
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
-                log("Sequence.stopAndUninit: ma_sound_stop failed ({d}: {s}); the sound is uninitialized anyway\n", .{ stop_result, root.maResultDescription(stop_result) });
+                log("Sequence.stopAndUninit: ma_sound_stop failed ({d}: {s}); the sound is uninitialized anyway\n", .{ stop_result, maResultDescription(stop_result) });
             }
             ma.ma_sound_uninit(&self.sound);
             self.is_initialized = false;
@@ -1765,7 +1770,7 @@ pub const Sequence = struct {
             // refuses the same).
             const stop_result = ma.ma_sound_stop(&self.sound);
             if (stop_result != ma.MA_SUCCESS) {
-                log("Sequence.stop: ma_sound_stop failed ({d}: {s}); the sequence keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
+                log("Sequence.stop: ma_sound_stop failed ({d}: {s}); the sequence keeps playing\n", .{ stop_result, maResultDescription(stop_result) });
                 return;
             }
         }
@@ -1785,7 +1790,7 @@ pub const Sequence = struct {
                 // sequence reports paused.
                 const stop_result = ma.ma_sound_stop(&self.sound);
                 if (stop_result != ma.MA_SUCCESS) {
-                    log("Sequence.pause: ma_sound_stop failed ({d}: {s}); the sequence keeps playing\n", .{ stop_result, root.maResultDescription(stop_result) });
+                    log("Sequence.pause: ma_sound_stop failed ({d}: {s}); the sequence keeps playing\n", .{ stop_result, maResultDescription(stop_result) });
                     return;
                 }
             }
@@ -1802,7 +1807,7 @@ pub const Sequence = struct {
                 // sequence reports playing.
                 const start_result = ma.ma_sound_start(&self.sound);
                 if (start_result != ma.MA_SUCCESS) {
-                    log("Sequence.resumePlayback: ma_sound_start failed ({d}: {s}); the sequence stays paused\n", .{ start_result, root.maResultDescription(start_result) });
+                    log("Sequence.resumePlayback: ma_sound_start failed ({d}: {s}); the sequence stays paused\n", .{ start_result, maResultDescription(start_result) });
                     return;
                 }
             }
@@ -1934,7 +1939,7 @@ pub const Sequence = struct {
         // bound is a lie that would slice (and feed the MIDI parser) far past
         // the allocation.
         if (size <= 0) return error.InvalidParam;
-        if (@as(u64, @intCast(size)) > root.max_file_load_bytes) return error.InvalidParam;
+        if (@as(u64, @intCast(size)) > limits.max_file_load_bytes) return error.InvalidParam;
         try self.loadMidi(@as([*]const u8, @ptrCast(data))[0..@intCast(size)], 0);
     }
 
@@ -1949,7 +1954,7 @@ pub const Sequence = struct {
         if (root.lastDigitalDriver()) |driver| {
             const result = ma.ma_sound_init_from_data_source(&driver.engine, @ptrCast(&self.data_source), ma.MA_SOUND_FLAG_NO_SPATIALIZATION, null, &self.sound);
             if (result != ma.MA_SUCCESS) {
-                log("Sequence.ensureSoundInitialized: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+                log("Sequence.ensureSoundInitialized: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, maResultDescription(result) });
                 return error.SoundInitFailed;
             }
             self.is_initialized = true;
