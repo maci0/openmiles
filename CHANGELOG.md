@@ -55,6 +55,29 @@ OpenMiles records notable changes using
   `.version` is bumped past it in this commit, with the `TEST_VERSION`
   fallback and the SBOM regenerated to match (`build.zig.zon`,
   `tests/test_utils.h`, `SBOM.cdx.json`).
+- `buildWavFromPcm` refuses a sample rate whose byte rate overflows the
+  WAV header's 32-bit field instead of saturating the field to a value
+  that disagrees with rate, channels and bytes per sample
+  (`src/engine/audio_encoding.zig`); the v9 millisecond sample lookup
+  keeps its effective rate in `f64`, so long positions no longer drop
+  whole bytes at `f32` spacing (the large-factor saturation was already
+  recorded under [0.11.20]) (`src/api/v9.zig`).
+- `AIL_end_sample`, the 3D end and the v9 sample-group end are no-ops on
+  an already-stopped sample: end fires only on the live-to-done
+  transition, so a retried end after stop no longer fires the EOS
+  callback or marks the sample done (`src/engine/digital.zig`,
+  `src/api/v9.zig`).
+- Decoder and sound-init failures in the sample, 3D-sample, sequence and
+  WAV-decode load paths now log the miniaudio result and its description
+  instead of returning a bare error the caller cannot diagnose, and a
+  staged whole-file write that fails to remove its neighbour after a
+  failed write, sync or short write logs the neighbour and destination
+  it left on disk (`src/engine/digital.zig`, `src/engine/midi.zig`,
+  `src/engine/audio_encoding.zig`, `src/utils/fs_compat.zig`).
+  Returned errors unchanged.
+- The `mss.h` filter-property note names the `RIB_NOERR`/`RIB_NOT_FOUND`
+  values (`0`/`2`) instead of the bare names (`src/mss.h`).
+  Documentation only; no exported behaviour change.
 
 ### Changed
 
@@ -63,9 +86,21 @@ OpenMiles records notable changes using
   `scripts/check_header.py`, `scripts/check_examples.py`), and the
   Python linter runs the docstring codes the tree passes (DOC102,
   DOC202, DOC402, DOC403, DOC502, D420, D421 in `ruff.toml`).
-- Atomic slot claims and 64-bit seqlock types are shared helpers
-  (`src/utils/atomic64.zig`, `src/utils/list.zig`) instead of copies
-  in the mixer; no exported behaviour change.
+- MIDI rendering snapshots the channel map once per buffer instead of
+  loading a slot per event; the map cannot change mid-callback, so
+  every event resolves as before (`src/engine/midi.zig`). No exported
+  behaviour change.
+- The atomic slot claims, the regular-file kind check and the error
+  snapshot copies are shared helpers (`ceilings.claimSlot`/
+  `releaseSlot`, `limits.isRegularKind`, `snapshotError`) instead of
+  per-file copies, and the 64-bit seqlock types move to
+  `src/utils/atomic64.zig` (`src/utils/ceilings.zig`,
+  `src/utils/limits.zig`, `src/utils/atomic64.zig`, `src/utils/list.zig`,
+  `src/root.zig`, `src/api/v8.zig`, `src/engine/asi.zig`,
+  `src/engine/input.zig`, `src/engine/redbook.zig`,
+  `src/engine/digital.zig`, `src/utils/fs_compat.zig`,
+  `src/utils/logger.zig`). No exported
+  behaviour change.
 
 ## [0.11.22] - 2026-12-11
 
