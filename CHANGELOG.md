@@ -46,6 +46,11 @@ OpenMiles records notable changes using
 - A `TMPDIR` with surrounding whitespace is trimmed before use, as
   `OPENMILES_DEBUG` is, instead of being refused as not absolute and
   sending the ASI image to the game directory.
+- Internal dependency direction: `src/engine/filter.zig` names
+  `DigitalDriver`/`Sample`/`Provider` from their owning modules instead
+  of through the `root.zig` hub it is imported back by, and
+  `src/engine/midi.zig` takes `satI32` from `utils/saturate.zig` directly.
+  No caller-visible behaviour change.
 
 ## [0.14.10] - 2026-12-12
 

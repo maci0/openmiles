@@ -691,7 +691,7 @@ pub const MidiDriver = struct {
         self.adoptOutputRate();
         // Configure before publishing: a render the moment the swap lands
         // reads the output format, so setting it afterwards races that render.
-        tsf.tsf_set_output(loaded, tsf.TSF_STEREO_INTERLEAVED, root.satI32(@floatFromInt(self.sample_rate.load(.acquire))), 0);
+        tsf.tsf_set_output(loaded, tsf.TSF_STEREO_INTERLEAVED, saturate.satI32(@floatFromInt(self.sample_rate.load(.acquire))), 0);
         self.swapSoundfont(loaded, true);
         self.clearSoundfontSource();
         self.soundfont_path = path_z;
@@ -734,7 +734,7 @@ pub const MidiDriver = struct {
         // at self.sample_rate, so a fixed 44100 played a 22050 Hz device at
         // half speed. Set before publishing, as in the file path.
         self.adoptOutputRate();
-        tsf.tsf_set_output(bank, tsf.TSF_STEREO_INTERLEAVED, root.satI32(@floatFromInt(self.sample_rate.load(.acquire))), 0);
+        tsf.tsf_set_output(bank, tsf.TSF_STEREO_INTERLEAVED, saturate.satI32(@floatFromInt(self.sample_rate.load(.acquire))), 0);
         self.swapSoundfont(bank, true);
         self.clearSoundfontSource();
         self.adoptSoundfontImage(data, size);

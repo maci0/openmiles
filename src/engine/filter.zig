@@ -1,10 +1,10 @@
 //! Low-pass filter node attached to digital samples and drivers.
 
 const std = @import("std");
-// Hub import kept for Provider/DigitalDriver/Sample types; leaf-only needs
-// (ma, log, result text, list removal, handle registry) come from their
-// owners directly, and io is the single-threaded global, as in input.zig.
-const root = @import("../root.zig");
+// Sibling types taken from their owners, not the root hub: root
+// re-exports them and imports this file back, so hub names are the cycle.
+const digital = @import("digital.zig");
+const provider_mod = @import("../rib/provider.zig");
 const ma = @import("ma_c");
 const log = @import("../utils/logger.zig").log;
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
@@ -27,7 +27,7 @@ pub const builtin_filter_name: [*:0]const u8 = "OpenMiles Low-Pass Filter";
 /// The sample downstream target with its filter back-reference cleared,
 /// so outputTarget skips the (dying or detaching) filter; the reference
 /// is restored before returning. Callers hold attached_mutex.
-fn targetExcludingFilter(sample: *root.Sample) ?*ma.ma_node {
+fn targetExcludingFilter(sample: *digital.Sample) ?*ma.ma_node {
     const saved = sample.attached_filter;
     sample.attached_filter = null;
     defer sample.attached_filter = saved;
@@ -39,14 +39,14 @@ fn targetExcludingFilter(sample: *root.Sample) ?*ma.ma_node {
 /// see never_export in main.zig). An attached sample routes through the
 /// filter node before the engine endpoint.
 pub const Filter = struct {
-    provider: *root.Provider,
-    driver: *root.DigitalDriver,
+    provider: *provider_mod.Provider,
+    driver: *digital.DigitalDriver,
     allocator: std.mem.Allocator,
     lpf_node: ma.ma_lpf_node,
     lpf_initialized: bool = false,
     cutoff_frequency: f64 = DEFAULT_CUTOFF_HZ, // Hz; initLpfNode replaces this with the driver Nyquist
     order: u32 = 2, // 2nd-order = 12dB/octave rolloff
-    attached_samples: std.ArrayListUnmanaged(*root.Sample),
+    attached_samples: std.ArrayListUnmanaged(*digital.Sample),
     // Guards attached_samples and every Sample.attached_filter write: attach
     // and detach run on game/timer threads (AIL_set_sample_filter,
     // Sample.deinit) while deinit walks and frees the list, so an unlocked
@@ -70,7 +70,7 @@ pub const Filter = struct {
     /// list (being cleared) and the engine (already uninit'd).
     driver_is_dead: bool = false,
 
-    pub fn init(provider: *root.Provider, driver: *root.DigitalDriver) !*Filter {
+    pub fn init(provider: *provider_mod.Provider, driver: *digital.DigitalDriver) !*Filter {
         // Ceiling pre-check under the lock: an unlocked len read races a
         // concurrent append reallocating the list.
         driver.registry_mutex.lockUncancelable(io);
@@ -199,7 +199,7 @@ pub const Filter = struct {
     }
 
     /// Attach a sample's audio output to route through this filter.
-    pub fn attachSample(self: *Filter, sample: *root.Sample) void {
+    pub fn attachSample(self: *Filter, sample: *digital.Sample) void {
         if (!self.lpf_initialized or !sample.is_initialized) return;
         if (sample.attached_filter == self) return;
         // Detach from a different filter first so attached_samples lists stay
@@ -259,7 +259,7 @@ pub const Filter = struct {
 
     /// Detach a sample from this filter, routing its source (the built-in
     /// low-pass when installed, else the sound) to its next target.
-    pub fn detachSample(self: *Filter, sample: *root.Sample) bool {
+    pub fn detachSample(self: *Filter, sample: *digital.Sample) bool {
         self.attached_mutex.lockUncancelable(io);
         defer self.attached_mutex.unlock(io);
         // Not tracked here: already detached, or since moved to another
