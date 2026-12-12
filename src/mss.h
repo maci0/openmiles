@@ -888,7 +888,9 @@ void        MSS_CALLBACK MilesSetBankFunctions(void const* functions);
 #if MSS_AT_LEAST(90)
 /* The SDK audition loader's function table (opaque); ignored. */
 void        MSS_CDECL    MilesEventSetAuditionFunctions(void const* functions);
-/* The bank loader's function table; this build has none and returns NULL. */
+/* The bank loader's function table last given to MilesSetBankFunctions, or
+ * NULL before any set. This build stores and returns it for the caller but
+ * never calls through it: it has no loader callbacks to bind it to. */
 void const* MSS_CALLBACK MilesGetBankFunctions(void);
 /* Opt into telemetry and the lightweight timer; both take the owning context
  * or NULL and are accepted and ignored. */

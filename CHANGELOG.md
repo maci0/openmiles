@@ -50,6 +50,23 @@ OpenMiles records notable changes using
   `unpublishProvider` is a stack copy capped at `max_tracked_drivers`, not
   a heap dupe whose failure left the freed pointer in older drivers'
   lists (a second free at that driver's deinit).
+- The release-version gate was red on a clean tree: consumer-facing commits
+  `08380c6` and `8020f5e` landed after `## [0.14.7]` was cut with no later
+  CHANGELOG.md entry, so the post-cut check failed. This section records
+  them in the next version instead of extending the cut section, as the
+  Release process prescribes. `.version` is bumped past `0.14.7` in the
+  same change as this section, with the `TEST_VERSION` fallback and the
+  SBOM regenerated to match (`build.zig.zon`, `tests/test_utils.h`,
+  `SBOM.cdx.json`). The changes recorded are:
+  - A repeated DLS driver close now restores the displaced driver once
+    (`src/api/dls.zig`, `src/root.zig`); the second close no longer
+    re-registers the driver a later open displaced.
+  - Virtual-clock spans past the i64 range now saturate instead of
+    wrapping (`src/utils/clock.zig`, `src/engine/digital.zig`).
+  - `MilesGetBankFunctions` (`src/mss.h`) now documents the stored table
+    the setter keeps: it returns the last pointer given to
+    `MilesSetBankFunctions`, or NULL before any set, instead of claiming
+    it always returns NULL. No invocation site calls the table either way.
 
 ## [0.14.7] - 2026-12-12
 
