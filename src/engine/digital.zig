@@ -1110,9 +1110,8 @@ pub const DigitalDriver = struct {
         self.registry_mutex.unlock(io);
         self.freeBusses(&drained);
         drained.deinit(self.allocator);
-        self.registry_mutex.lockUncancelable(io);
-        defer self.registry_mutex.unlock(io);
-        self.buses.clearRetainingCapacity();
+        // No trailing clear on self.buses: the drain left it empty, and a
+        // bus allocated during the unlocked teardown above is live in it.
     }
 
     /// Unconditional teardown, ignoring outstanding opens; shutdown uses it so

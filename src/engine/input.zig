@@ -125,10 +125,15 @@ pub const Input = struct {
 
     pub fn stop(self: *Input) void {
         if (!self.is_initialized) return;
-        if (ma.ma_device_stop(&self.device) != ma.MA_SUCCESS) {
-            log("Input.stop: ma_device_stop failed\n", .{});
+        // Store stopped only if the device stopped, as start() does in
+        // mirror: a failed stop leaves capture running, and reporting 0
+        // would wedge AIL_set_input_state's already-in-state no-op so the
+        // stop is never retried.
+        if (ma.ma_device_stop(&self.device) == ma.MA_SUCCESS) {
+            @atomicStore(i32, &self.state, 0, .release);
+        } else {
+            log("Input.stop: ma_device_stop failed; capture stays recording\n", .{});
         }
-        @atomicStore(i32, &self.state, 0, .release);
     }
 
     fn captureCallback(pDevice: ?*ma.ma_device, pOutput: ?*anyopaque, pInput: ?*const anyopaque, frameCount: ma.ma_uint32) callconv(.c) void {
