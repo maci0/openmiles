@@ -52,15 +52,23 @@ pub const DynLib = if (native_os == .windows) WindowsDynLib else StdDynLib;
 /// needs (open / close / lookup).
 const StdDynLib = struct {
     inner: std.DynLib,
+    // std's close undefines the inner handle (munmap of the image, or
+    // dlclose), so a repeat close unmaps/frees undefined memory: ElfDynLib
+    // munmaps a poisoned slice, DlDynLib dlcloses a poisoned handle and
+    // hits unreachable. The flag makes a repeat close a no-op, as every
+    // other handle release in the tree is.
+    closed: bool = false,
 
     pub fn open(path: []const u8) !DynLib {
         var self: DynLib = .{ .inner = try std.DynLib.open(path) };
-        errdefer self.inner.close();
+        errdefer self.close();
         if (comptime needs_elf_fixup) try applyElfFixups(&self.inner, path);
         return self;
     }
 
     pub fn close(self: *DynLib) void {
+        if (self.closed) return;
+        self.closed = true;
         self.inner.close();
     }
 
@@ -334,8 +342,13 @@ const WindowsDynLib = struct {
     }
 
     pub fn close(self: *DynLib) void {
+        // A repeat close frees an undefined handle: FreeLibrary fails on a
+        // bogus module, and the undefined value is itself UB to pass. A zero
+        // handle is the closed marker (HMODULE is non-optional), as the
+        // StdDynLib flag is.
+        if (@intFromPtr(self.module) == 0) return;
         _ = FreeLibrary(self.module);
-        self.module = undefined;
+        self.module = @ptrFromInt(0);
     }
 
     pub fn lookup(self: *DynLib, comptime T: type, name: [:0]const u8) ?T {
@@ -345,6 +358,16 @@ const WindowsDynLib = struct {
 };
 
 const testing = std.testing;
+
+test "closing a loaded library twice closes it once" {
+    // A repeat close must be a no-op: std's close undefines the handle, so
+    // the second close munmaps/dlcloses undefined memory. Open the C library
+    // every process links; on Windows it is always present.
+    const path = if (native_os == .windows) "kernel32.dll" else "libc.so.6";
+    var lib = DynLib.open(path) catch return error.SkipZigTest;
+    lib.close();
+    lib.close();
+}
 
 test "an ELF image of the other class or byte order is refused before any walk" {
     if (native_os != .linux) return error.SkipZigTest;
