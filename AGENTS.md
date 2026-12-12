@@ -15,8 +15,8 @@ Every Markdown file and comment you touch:
   information. Prefer compact structure.
 - Preserve behavior. State only what the code or a run shows. Omit em
   dashes, filler and marketing language.
-- Do not touch functional code, shell or code examples, or machine-read
-  text (including parsed tables and markers).
+- On a docs/comment edit, do not change functional code, shell or code
+  examples, or machine-read text (including parsed tables and markers).
 - A `path:line anchor` reference in `docs/THREAT_MODEL.md` names the line
   holding `anchor`. After an edit shifts lines in a referenced file, run
   `make update-threat-model` and review each printed move; it handles no
@@ -25,7 +25,8 @@ Every Markdown file and comment you touch:
   re-checks them.
 - Comment-only edits: run `make lint` only. `make test` cannot see
   comments; comment text can shift anchors, and `zig fmt --check` (in
-  `make lint`) checks comment indentation.
+  `make lint`) reflows comments in `.zig` files (`zig fmt .` does,
+  beyond `make format`'s ruff pass over `.py`).
 - Published `CHANGELOG.md` sections are immutable. Cut a release only
   as [CONTRIBUTING.md](CONTRIBUTING.md) "Before you push" and
   [CHANGELOG.md](CHANGELOG.md) "Release process" prescribe: same-commit
@@ -33,6 +34,8 @@ Every Markdown file and comment you touch:
   with footer compare links, `TEST_VERSION` bump in `tests/test_utils.h`,
   `make update-sbom`; never extend a cut section (a post-cut change goes
   under `## [Unreleased]` of the next version, cut the same way).
-  `make check-release-version` (in `make lint`) enforces the bump,
-  section, links, `TEST_VERSION` and SBOM agreement, and the post-cut
-  freeze.
+  `make check-release-version` (in `make lint`) enforces section,
+  links, `TEST_VERSION` and SBOM agreement, `.version` past the last
+  tag once `## [Unreleased]` has entries, and the post-cut freeze (no
+  consumer-facing change after its section was cut without a later
+  changelog entry).

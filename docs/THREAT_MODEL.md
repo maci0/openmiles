@@ -727,7 +727,7 @@ and the registry caps in section 7) bound individual registries, not the process
   not apply. `stream_background` (the undocumented MSS 6.1/6.5/6.6 export,
   `src/main.zig:967 stream_background`) is inert rather than trusted: it
   resolves to `mss_stream_background_stub`
-  (`src/bindings/c_impl.c:77 mss_stream_background_stub`), an empty function no
+  (`src/bindings/c_impl.c:95 mss_stream_background_stub`), an empty function no
   game references, so calling it changes no state. The nearest equivalent is
   the game trusting the module's own validation, which is why the parser bounds in
   [Mitigation map](#7-mitigation-map) are the whole file-input defence.

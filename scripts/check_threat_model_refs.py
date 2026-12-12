@@ -39,12 +39,12 @@ from gate_common import ROOT, gate_parser, main_guard
 # identifier. Ranges are rejected: "138-176" cannot be checked against one
 # anchor, and that form is what went stale originally.
 REF_RE = re.compile(
-    r"`(?P<path>[\w./-]+\.(?:zig|py|sh|h|yml|yaml|zon)):(?P<line>\d+)\s+"
+    r"`(?P<path>[\w./-]+\.(?:zig|py|sh|h|c|yml|yaml|zon)):(?P<line>\d+)\s+"
     r"(?P<anchor>[A-Za-z_][\w.]*)`"
 )
 # Any backticked `path:digits...` token, anchor missing or malformed included.
 # Each must match REF_RE, so a half-written reference is reported, not skipped.
-CANDIDATE_RE = re.compile(r"`(?P<path>[\w./-]+\.(?:zig|py|sh|h|yml|yaml|zon)):\d[^`]*`")
+CANDIDATE_RE = re.compile(r"`(?P<path>[\w./-]+\.(?:zig|py|sh|h|c|yml|yaml|zon)):\d[^`]*`")
 
 PROG = "check_threat_model_refs.py"
 
