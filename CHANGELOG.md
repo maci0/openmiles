@@ -62,6 +62,10 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- The shipped library's root module and the C test harnesses now carry
+  the `-Dsanitize` C sanitizer flag (`sanitize_c`), as `c_impl` already
+  did, so an instrumented build covers every C translation unit instead
+  of only the bindings object (`build.zig`).
 - The `gh` tarball download in the release workflow now carries
   `--max-time 300` beside `--connect-timeout 30`, like every other
   workflow download, so a peer that accepts and then stalls bytes

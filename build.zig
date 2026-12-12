@@ -828,6 +828,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "build_options", .module = build_opts_mod },
             },
             .link_libc = true,
+            .sanitize_c = sanitize_c,
             .stack_protector = stackCanariesFor(build_optimize),
             // Even in ReleaseFast, the CodeView directory's PDB GUID derives
             // from the compile directory; stripping makes the bytes
@@ -879,6 +880,9 @@ pub fn build(b: *std.Build) void {
     // bump changing the default fails review of this comment instead of
     // silently shipping an RWE stack.
     lib.link_z_relro = true;
+    // (No lib.pie: Zig 0.17.1 refuses -fPIE on a dynamic library outright:
+    // "dynamic libraries cannot be position independent executables". The
+    // DYN type plus module pic=true on c_impl carries the guarantee.)
     b.installArtifact(lib);
     // The header is all a consumer compiles against, so it ships with the
     // build instead of being copied out of the source tree by hand.
@@ -1154,6 +1158,7 @@ pub fn build(b: *std.Build) void {
                 .optimize = build_optimize,
                 .link_libc = true,
                 .pic = true,
+                .sanitize_c = sanitize_c,
                 .stack_protector = stackCanariesFor(build_optimize),
                 .strip = strip_installed,
             }),
