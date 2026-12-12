@@ -61,6 +61,9 @@
 #         settles where the first one did" and "an ELF image of the
 #         other class or byte order is refused before any walk" unless
 #         the test target OS is Linux;
+#       - "a segment read past the file end or at an unrepresentable
+#         offset is refused" unless the test target OS is Linux or
+#         macOS (uname Linux or Darwin below);
 #       - "closing a loaded library twice closes it once" skips when the
 #         C library (libc.so.6, kernel32.dll on Windows) cannot be opened
 #         at all, which no supported CI leg does.
@@ -225,6 +228,14 @@ case "$host_os" in
     echo "note: 'fuzz: a crafted ELF image is refused or repaired inside its own bytes' skipped: test target OS is not Linux"
     echo "note: 'fuzz: a second pass over a crafted image settles where the first one did' skipped: test target OS is not Linux"
     echo "note: 'an ELF image of the other class or byte order is refused before any walk' skipped: test target OS is not Linux"
+    ;;
+esac
+# dynlib.zig segment-read test also runs on macOS (uname Darwin); every other host skips.
+case "$host_os" in
+  Linux*|Darwin*)
+    ;;
+  *)
+    echo "note: 'a segment read past the file end or at an unrepresentable offset is refused' skipped: test target OS is not Linux or macOS"
     ;;
 esac
 

@@ -277,15 +277,25 @@ jobs:
             fi
           fi
 
+      # Timing lines: hosted CI already records step durations; these mirror
+      # `make check`'s timing lines in the log itself. An EXIT trap prints
+      # the step time on failure as well as success, so a log excerpt
+      # keeps step times without CI records, and no step is skipped.
       - name: Lint (zig fmt + ruff + shellcheck + yamllint + C header parity, same rules as `make lint`)
         if: matrix.os == 'ubuntu-24.04'
-        run: make lint
+        run: |
+          _t0=$SECONDS
+          trap 'echo "timing: lint $((SECONDS - _t0))s"' EXIT
+          make lint
 
       - name: Build
         # bash on both legs: windows-2025 defaults to pwsh, and the step
         # must run in the shell the gate shellchecks it as.
         shell: bash
-        run: zig build
+        run: |
+          _t0=$SECONDS
+          trap 'echo "timing: build $((SECONDS - _t0))s"' EXIT
+          zig build
 
       - name: Run Tests
         # bash on both legs: windows-2025 defaults to pwsh, which cannot
@@ -302,6 +312,8 @@ jobs:
         # Windows-only stream test off Windows, the dynlib engine tests),
         # so the log names each gap, not just a count.
         run: |
+          _t0=$SECONDS
+          trap 'echo "timing: test $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           sh scripts/print_test_skips.sh
           zig build test --summary all
@@ -314,7 +326,11 @@ jobs:
         # ReleaseSafe covers neither (it keeps the checks, drops only the
         # optimization). FILTER is unset, so the recipe's unfiltered branch
         # prints the skip notes.
-        run: make test-shipped
+        run: |
+          _t0=$SECONDS
+          trap 'echo "timing: test-shipped $((SECONDS - _t0))s"' EXIT
+          set -euo pipefail
+          make test-shipped
 
       - name: Run Tests (mss-version 4)
         if: matrix.os == 'ubuntu-24.04'
@@ -328,6 +344,8 @@ jobs:
         # Print exactly those, failing if the probe does.
         shell: bash
         run: |
+          _t0=$SECONDS
+          trap 'echo "timing: test-v4 $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           notes=$(sh scripts/print_test_skips.sh)
           printf '%s\n' "$notes" \
@@ -343,7 +361,10 @@ jobs:
         # imports runs nowhere while the suite stays green. The gate reads
         # the test names embedded in the binaries built above instead of
         # rerunning the suite; its own step so a failure names itself.
-        run: make check-tests-collected
+        run: |
+          _t0=$SECONDS
+          trap 'echo "timing: check-tests-collected $((SECONDS - _t0))s"' EXIT
+          make check-tests-collected
 
       - name: Assert native install set
         if: matrix.os == 'ubuntu-24.04'
@@ -351,31 +372,46 @@ jobs:
         # include/mss.h, so a new default artifact cannot reach consumers
         # unnoticed. Own step so a failure names itself. Ubuntu only: the
         # set is the native ELF layout, and the Windows leg has no make.
-        run: make check-install-set
+        run: |
+          _t0=$SECONDS
+          trap 'echo "timing: check-install-set $((SECONDS - _t0))s"' EXIT
+          make check-install-set
 
       - name: Run Tests (C undefined-behaviour sanitizer)
         if: matrix.os == 'ubuntu-24.04'
         # -Dsanitize instruments every C translation unit (a rebuild, minutes
         # slower), so it is a separate Linux-only step, off the plain test
         # path. Any UB report fails the run; nothing is suppressed.
-        run: make sanitize
+        run: |
+          _t0=$SECONDS
+          trap 'echo "timing: sanitize $((SECONDS - _t0))s"' EXIT
+          make sanitize
 
       - name: Run native plugin harness
         if: matrix.os == 'ubuntu-24.04'
         # native_rib_test reaches the dlopen path the test bundle cannot (it
         # links musl statically, where dlopen is a stub); mirrors its
         # `make check` step. Ubuntu only: the Windows runner has no `make`.
-        run: make harnesses
+        run: |
+          _t0=$SECONDS
+          trap 'echo "timing: harnesses $((SECONDS - _t0))s"' EXIT
+          make harnesses
 
       - name: Cross-compile Windows DLL
         if: matrix.os == 'ubuntu-24.04'
-        run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
+        run: |
+          _t0=$SECONDS
+          trap 'echo "timing: cross $((SECONDS - _t0))s"' EXIT
+          zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
 
       - name: Cross-compile claimed library targets
         if: matrix.os == 'ubuntu-24.04'
         # `make cross-targets`: the same target list and failure replay
         # locally, so this step needs no copy of either in the workflow.
-        run: make cross-targets
+        run: |
+          _t0=$SECONDS
+          trap 'echo "timing: cross-targets $((SECONDS - _t0))s"' EXIT
+          make cross-targets
 
       - name: Verify the DLL rebuilds identically
         if: matrix.os == 'ubuntu-24.04'
@@ -384,7 +420,10 @@ jobs:
         # for byte, so a nondeterminism regression fails on merge, not only
         # at release time. The global cache stays warm (content addressed);
         # the mirror has no local cache.
-        run: make check-repro
+        run: |
+          _t0=$SECONDS
+          trap 'echo "timing: check-repro $((SECONDS - _t0))s"' EXIT
+          make check-repro
 
       - name: Compile every harness
         if: matrix.os == 'ubuntu-24.04'
@@ -394,14 +433,20 @@ jobs:
         # the shipped mode the cross-compile step above selects: a Debug
         # compile here proved nothing about the shipped bits. The Debug
         # compile of every artifact stays in the step below.
-        run: zig build harnesses -Doptimize=ReleaseFast
+        run: |
+          _t0=$SECONDS
+          trap 'echo "timing: zig build harnesses -Doptimize=ReleaseFast $((SECONDS - _t0))s"' EXIT
+          zig build harnesses -Doptimize=ReleaseFast
 
       - name: Compile every artifact (Debug)
         if: matrix.os == 'ubuntu-24.04'
         # Every artifact from the build graph at the edit loop's mode,
         # installing nothing: a Debug-only error reaches here, not the
         # next person's single-test run. Mirrors `make check`'s compile-all.
-        run: make compile-all
+        run: |
+          _t0=$SECONDS
+          trap 'echo "timing: compile-all $((SECONDS - _t0))s"' EXIT
+          make compile-all
 
       # Rebuild the native library in the shipped mode immediately before
       # the artifact check: zig-out/lib otherwise holds whatever the last
@@ -414,6 +459,8 @@ jobs:
       - name: Rebuild native library (shipped mode)
         shell: bash
         run: |
+          _t0=$SECONDS
+          trap 'echo "timing: rebuild-native-shipped $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           zig build -Doptimize=ReleaseFast
 
@@ -449,6 +496,8 @@ jobs:
         # shipped-mode step cannot.
         shell: bash
         run: |
+          _t0=$SECONDS
+          trap 'echo "timing: test-baseline $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           echo "note: filter 'vendored PCM conversion' matched no test in test_engine (0 run there)"
           echo "note: baseline run is test-baseline-main only; summary count is that binary only"

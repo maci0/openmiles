@@ -372,7 +372,10 @@ jobs:
           [ "$have" = "$version" ] || { echo "python $version required, found $have" >&2; exit 1; }
 
       - name: Lint (zig fmt, ruff, shellcheck, yamllint, gate parity, pins)
-        run: make lint
+        run: |
+          _t0=$SECONDS
+          trap 'echo "timing: lint $((SECONDS - _t0))s"' EXIT
+          make lint
 
       - name: Run Tests
         # --summary all as in `make test` (reason in the Makefile: zig
@@ -382,6 +385,8 @@ jobs:
         # soundfont fixture, the Miles 6.0/6.1 measurements the default
         # build skips, the Windows-only stream test), not just a count.
         run: |
+          _t0=$SECONDS
+          trap 'echo "timing: test $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           sh scripts/print_test_skips.sh
           zig build test --summary all
@@ -405,6 +410,8 @@ jobs:
         # No merge gate before publish, so the suite runs in the shipped
         # mode too: Debug keeps safety checks the shipped DLL lacks.
         run: |
+          _t0=$SECONDS
+          trap 'echo "timing: test-shipped $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           # Capture first: `|| true` on a bare pipeline would mask a failing
           # probe.
@@ -413,7 +420,10 @@ jobs:
           zig build test -Doptimize=ReleaseFast --summary all
 
       - name: Cross-compile Windows DLL
-        run: zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
+        run: |
+          _t0=$SECONDS
+          trap 'echo "timing: cross $((SECONDS - _t0))s"' EXIT
+          zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
 
       # A game that cannot resolve an import fails to start. Before publish,
       # check the built DLL itself (not the source table) is 32-bit PE,
