@@ -147,6 +147,24 @@ fn writePcmWavHeader(
     return o;
 }
 
+/// Block alignment for a PCM header, or null when no header represents the
+/// parameters exactly: zero channels or a non-multiple-of-8 bit depth
+/// understate block_align/byte_rate (bits/8 floors), a frame size
+/// overflowing the u16 block_align saturates there, and byte_rate past
+/// u32 saturates at u32, so the fields disagree. Overflowing inputs are
+/// refused instead of emitting an inconsistent WAV.
+fn pcmBlockAlign(channels: u16, sample_rate: u32, bits: u16) ?u16 {
+    if (channels == 0 or bits == 0 or bits % 8 != 0) return null;
+    const bytes_per_sample: u32 = @as(u32, bits) / 8;
+    if (@as(u32, channels) *| bytes_per_sample > std.math.maxInt(u16)) return null;
+    // byte_rate must also fit its u32 field exactly: 2e9 Hz stereo 16-bit
+    // is 8e9 B/s, and saturating the field would disagree with
+    // rate*channels*bytes_per_sample.
+    const byte_rate_wide: u64 = @as(u64, sample_rate) * @as(u64, channels) * @as(u64, bytes_per_sample);
+    if (byte_rate_wide > std.math.maxInt(u32)) return null;
+    return @intCast(@as(u32, channels) * bytes_per_sample);
+}
+
 /// Write a 44-byte PCM WAV header for `data_size` payload bytes into `buf`
 /// (at least 44 long), leaving the payload area untouched. Returns false
 /// when no header represents the parameters exactly (the checks
@@ -161,16 +179,7 @@ pub fn writePcmWavHeaderIfValid(
     if (buf.len < 44) return false;
     if (data_size + 44 > limits.max_file_load_bytes) return false;
     if (data_size > std.math.maxInt(u32) - 44) return false;
-    // Reject parameters no whole-byte PCM header represents exactly: zero
-    // channels or a non-multiple-of-8 bit depth understate block_align/
-    // byte_rate (bits/8 floors), and a frame size overflowing the u16
-    // block_align saturates there while byte_rate saturates at u32, so the
-    // fields disagree. Overflowing inputs error instead of emitting an
-    // inconsistent WAV.
-    if (channels == 0 or bits == 0 or bits % 8 != 0) return false;
-    const bytes_per_sample: u32 = @as(u32, bits) / 8;
-    if (@as(u32, channels) *| bytes_per_sample > std.math.maxInt(u16)) return false;
-    const block_align: u16 = @intCast(@as(u32, channels) * bytes_per_sample);
+    const block_align = pcmBlockAlign(channels, sample_rate, bits) orelse return false;
     _ = writePcmWavHeader(buf, channels, sample_rate, bits, block_align, @intCast(data_size));
     return true;
 }
@@ -179,21 +188,7 @@ pub fn buildWavFromPcm(allocator: std.mem.Allocator, pcm_data: []const u8, chann
     // Bound before allocating (+44 header fits inside the same ceiling).
     if (@as(u64, @intCast(pcm_data.len)) + 44 > limits.max_file_load_bytes) return error.InvalidParam;
     if (pcm_data.len > std.math.maxInt(u32) - 44) return error.InvalidParam;
-    // Reject parameters no whole-byte PCM header represents exactly: zero
-    // channels or a non-multiple-of-8 bit depth understate block_align/
-    // byte_rate (bits/8 floors), and a frame size overflowing the u16
-    // block_align saturates there while byte_rate saturates at u32, so the
-    // fields disagree. Overflowing inputs error instead of emitting an
-    // inconsistent WAV.
-    if (channels == 0 or bits == 0 or bits % 8 != 0) return error.InvalidParam;
-    const bytes_per_sample: u32 = @as(u32, bits) / 8;
-    if (@as(u32, channels) *| bytes_per_sample > std.math.maxInt(u16)) return error.InvalidParam;
-    // byte_rate must also fit its u32 field exactly: 2e9 Hz stereo 16-bit is
-    // 8e9 B/s, and saturating the field to u32max would write a header whose
-    // byte_rate disagrees with rate*channels*bytes_per_sample.
-    const byte_rate_wide: u64 = @as(u64, sample_rate) * @as(u64, channels) * @as(u64, bytes_per_sample);
-    if (byte_rate_wide > std.math.maxInt(u32)) return error.InvalidParam;
-    const block_align: u16 = @intCast(@as(u32, channels) * bytes_per_sample);
+    const block_align = pcmBlockAlign(channels, sample_rate, bits) orelse return error.InvalidParam;
     const buf = try allocator.alloc(u8, pcm_data.len + 44);
     const o = writePcmWavHeader(buf, channels, sample_rate, bits, block_align, @intCast(pcm_data.len));
     @memcpy(buf[o..], pcm_data);
