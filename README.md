@@ -608,7 +608,9 @@ temporary directory that proves unusable (the platform resolves none, it leaves
 no room for the image name under the path limit, or the image cannot be
 written there) is also reported on stderr: each case ends with the image
 unpacked into the game directory, and an operator whose `TMPDIR` is wrong
-would otherwise never learn why. On Windows the report names the cause it
+would otherwise never learn why. An unset `TMPDIR` on other platforms is
+the same fallback silently: POSIX names no second variable to fall through
+to. On Windows the report names the cause it
 found, distinguishing a `%TEMP%` that does not fit `MAX_PATH`, one that will
 not convert to a path this build can use, and no temporary directory at all.
 
@@ -628,7 +630,9 @@ existing directory, for example `set OPENMILES_LOG_PATH=C:\Games\openmiles.log` 
 `cmd`, or `$env:OPENMILES_LOG_PATH = 'C:\Games\openmiles.log'` in PowerShell.
 
 The first log line reports whether `OPENMILES_DEBUG` or the build default
-set logging, the append path, and the loaded DLL's `-Dmss-version`. Compare
+set logging, the resolved log path, and the loaded DLL's `-Dmss-version`.
+The path is named as appended to only when the run opened it (logging on);
+otherwise it is named as the file that would be appended to. Compare
 that version with the game's `OPENMILES_MSS_VERSION` to spot a mismatch.
 Exporting `OPENMILES_DEBUG` or `OPENMILES_LOG_PATH` also prints that line to
 stderr once, even when logging is off and there is no log file.

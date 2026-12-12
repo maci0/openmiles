@@ -478,13 +478,21 @@ pub fn deinit() void {
 }
 
 /// The effective configuration in one line: debug log on/off, what decided it,
-/// the build mode, the build version and mss_version, the file appended to,
-/// and its cap. The version joins mss_version because two builds at the same
-/// -Dmss-version are otherwise indistinguishable in the log: a support report
-/// naming only the ABI version still leaves which build ran to guesswork.
+/// the build mode, the build version and mss_version, whether the resolved
+/// file is actually appended to, and its cap. The version joins mss_version
+/// because two builds at the same -Dmss-version are otherwise indistinguishable
+/// in the log: a support report naming only the ABI version still leaves which
+/// build ran to guesswork.
 ///
 /// One formatter for both sinks, so the log record and stderr echo cannot drift.
-const config_line_fmt = "openmiles: debug log {s}, enabled by {s} ({s} build, default {s}), version {s}, mss_version {d}, appending to '{s}', cap {d} bytes, stamps are UTC ISO 8601 with milliseconds\n";
+const config_line_fmt = "openmiles: debug log {s}, enabled by {s} ({s} build, default {s}), version {s}, mss_version {d}, {s} '{s}', cap {d} bytes, stamps are UTC ISO 8601 with milliseconds\n";
+
+/// Buffer for the stderr echo of the configuration line. The echo is not a
+/// log record, so it is not bound by max_log_body_bytes: the longest accepted
+/// log path renders past that budget, and the echo is the only place the
+/// resolved configuration of a logging-off run can be read. Sized for the
+/// longest path plus the line's fixed text, source, mode, and version.
+const max_config_echo_bytes = max_log_path_bytes + 512;
 
 /// Whether a configuration-line render failure was already reported on
 /// stderr. The line renders before every requested record (and once per
@@ -506,6 +514,10 @@ fn writeConfigLine(buf: []u8) []const u8 {
         if (build_default_debug) "on" else "off",
         build_options.version,
         build_options.mss_version,
+        // Name the resolved file only when this run appends to it (logging on
+        // and openLog left a handle): logging off appends nowhere, and a
+        // failed open is console-only (its refusal already named the path).
+        if (@atomicLoad(bool, &debug_enabled, .acquire) and log_file != null) "appending to" else "would append to",
         logPath(),
         max_log_bytes,
     }) catch |err| {
@@ -571,7 +583,10 @@ fn echoConfigOnce() void {
     // so the flag check and the render cannot interleave with init's writes.
     if (@atomicLoad(bool, &config_echoed, .acquire)) return;
     @atomicStore(bool, &config_echoed, true, .release);
-    var line_buf: [max_log_body_bytes]u8 = undefined;
+    // The echo is outside the record budget (see max_config_echo_bytes): a
+    // logging-off run has no log to read this from, so the longest accepted
+    // path must still render here rather than drop to the render-failure line.
+    var line_buf: [max_config_echo_bytes]u8 = undefined;
     const line = writeConfigLine(&line_buf);
     if (line.len == 0) return;
     std.debug.print("{s}", .{line});
@@ -1133,6 +1148,9 @@ test "the effective configuration names the source, the version and the file" {
     try testing.expect(std.mem.indexOf(u8, line, build_options.version) != null);
     try testing.expect(std.mem.indexOf(u8, line, "mss_version") != null);
     try testing.expect(std.mem.indexOf(u8, line, "traces/config.log") != null);
+    // Logging off appends nowhere: the line must not claim it does, or an
+    // operator diffing runs reads a file this run never wrote.
+    try testing.expect(std.mem.indexOf(u8, line, "would append to 'traces/config.log'") != null);
 
     // Set by the environment, the line says so instead of leaving the reader
     // to guess whether the export or the build default decided.
@@ -1201,6 +1219,20 @@ test "a log path from the environment owes a configuration echo" {
     applyLogPath("");
     try testing.expect(log_path_from_env);
     try testing.expectEqualStrings(default_log_name, logPath());
+}
+
+test "the longest accepted log path still renders on the stderr echo" {
+    // The echo is the only resolved-configuration record a logging-off run
+    // gets. Rendering it into the per-record budget drops the longest paths
+    // applyLogPath accepts, leaving that run with no echo at all.
+    defer setDefaultLogPath();
+    const longest = &@as([max_log_path_bytes - 1]u8, @splat('p'));
+    applyLogPath(longest);
+    try testing.expectEqual(max_log_path_bytes - 1, logPath().len);
+    var echo_buf: [max_config_echo_bytes]u8 = undefined;
+    const line = writeConfigLine(&echo_buf);
+    try testing.expect(line.len != 0);
+    try testing.expect(std.mem.indexOf(u8, line, longest) != null);
 }
 
 test "the stated build default is the default init applies" {

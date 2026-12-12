@@ -216,7 +216,9 @@ fn tempDir(buf: []u8) ?[]const u8 {
     }
     // TMPDIR per POSIX; the caller falls back to the game directory (the cwd
     // under Wine). A set but unusable TMPDIR is reported, or the operator
-    // never learns why the image landed in the game directory.
+    // never learns why the image landed in the game directory. Unset is the
+    // same fallback silently: POSIX names no second variable to fall through
+    // to (as Windows does), so there is nothing misconfigured to report.
     const tmp = std.c.getenv("TMPDIR") orelse return null;
     return configuredTempDir(std.mem.span(@as([*:0]const u8, tmp)), buf);
 }
