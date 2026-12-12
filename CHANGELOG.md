@@ -67,6 +67,10 @@ OpenMiles records notable changes using
   of through the `root.zig` hub it is imported back by, and
   `src/engine/midi.zig` takes `satI32` from `utils/saturate.zig` directly.
   No caller-visible behaviour change.
+- A balanced `RIB_load_provider_library` and
+  `RIB_free_provider_library` pair on a scan-loaded plugin no longer
+  unloads the scan's copy: adoption by a provider list now counts as
+  one file reference, so the direct load's free drops only its own.
 
 ## [0.14.10] - 2026-12-12
 

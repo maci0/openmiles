@@ -934,6 +934,13 @@ pub fn loadApplicationProviders(dir: []const u8) i32 {
 ///
 /// Appends happen under the lock because a concurrent RIB_enumerate_providers
 /// indexes global_providers.
+///
+/// Adoption by a list is itself one open: a provider a scan adopted carries
+/// `file_refs` 1 for that ownership, so a direct load answered from the list
+/// (which takes one more) and its matching free leave the scan copy loaded.
+/// A direct load stamps its own reference before adopting, so only a zero
+/// count gains the list's. Shutdown and driver teardown free listed
+/// providers outright and never read the count.
 pub fn adoptPlugin(p: *Provider, owned: ?*std.ArrayList(*Provider)) bool {
     provider_mutex.lockUncancelable(io);
     defer provider_mutex.unlock(io);
@@ -956,6 +963,7 @@ pub fn adoptPlugin(p: *Provider, owned: ?*std.ArrayList(*Provider)) bool {
             p.deinit();
             return false;
         };
+        if (p.file_refs == 0) p.file_refs = 1;
         return true;
     }
     if (global_providers.items.len >= max_tracked_providers) {
@@ -968,6 +976,7 @@ pub fn adoptPlugin(p: *Provider, owned: ?*std.ArrayList(*Provider)) bool {
         p.deinit();
         return false;
     };
+    if (p.file_refs == 0) p.file_refs = 1;
     return true;
 }
 

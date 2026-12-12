@@ -14551,6 +14551,48 @@ test "a repeat direct load answers with the loaded module and one free keeps it"
     try testing.expect(openmiles.findLoadedProviderByPath(copied.copy_path) == null);
 }
 
+test "a balanced load and free of a scan-loaded provider keeps the scan copy" {
+    // A scan (startup or RIB_load_application_providers) owns its provider
+    // for the process: the lists hold it until shutdown regardless of any
+    // direct load. A game that then direct-loads the same path and frees
+    // its own answer once has balanced its pair, so the scan copy must
+    // stay loaded and listed, not unload under the scan that still owns it.
+    try requireMockPlugin();
+    var tmp: testing.TmpDir = undefined;
+    defer tmp.cleanup();
+    var dir_buf: [256]u8 = undefined;
+    var copy_buf: [512]u8 = undefined;
+    const copied = try mockPluginCopy(&tmp, &dir_buf, &copy_buf);
+
+    const api_rib = @import("api/rib.zig");
+    const path_z = try testing.allocator.dupeSentinel(u8, copied.copy_path, 0);
+    defer testing.allocator.free(path_z);
+
+    // The scan's load and adoption, as loadApplicationProviders does it.
+    const scanned = try openmiles.Provider.load(testing.allocator, copied.copy_path);
+    try testing.expect(openmiles.adoptPlugin(scanned, null));
+    defer {
+        // Shutdown's shape: unpublish and free the scan's copy whatever the
+        // counts say, so a failed assertion cannot leak it into later tests.
+        if (!openmiles.isHandleReleased(.provider, @intFromPtr(scanned))) {
+            openmiles.unpublishProvider(scanned);
+            scanned.deinit();
+        }
+    }
+
+    const loaded = api_rib.RIB_load_provider_library(path_z) orelse return error.DirectLoadRefused;
+    try testing.expectEqual(scanned, loaded);
+    api_rib.RIB_free_provider_library(loaded);
+    // The balanced pair is spent; the scan's own reference remains, so the
+    // module is still the loaded answer for the path. That lookup takes a
+    // reference of its own: still the scan base plus that one.
+    const again = openmiles.findLoadedProviderByPath(copied.copy_path) orelse return error.ScanCopyFreed;
+    try testing.expectEqual(scanned, again);
+    try testing.expectEqual(@as(u32, 2), again.file_refs);
+    api_rib.RIB_free_provider_library(again);
+    try testing.expectEqual(@as(u32, 1), again.file_refs);
+}
+
 test "releasing an image provider twice releases it once" {
     // The untracked-copy case: never published, so the first release reads
     // `image_refs` 0 and unloads, and a repeat must not claim last again.
