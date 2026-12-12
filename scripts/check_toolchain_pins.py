@@ -30,8 +30,10 @@ This reads the pins back out of each file and compares them, reporting:
   UNPINNED  a file that must name a version does not
   TOO OLD   the interpreter is below the floor ruff.toml declares
   UNVERIFIED  a workflow installs a downloaded tarball without hashing it
-              against the Makefile's SHELLCHECK_SHA256 first, or fetches
-              Zig without hashing it against the Makefile's ZIG_*_SHA256
+              against the Makefile's SHELLCHECK_SHA256 first, fetches
+              Zig without hashing it against the Makefile's ZIG_*_SHA256,
+              or a download (workflow or CONTRIBUTING.md setup block)
+              leaves transport verification open
   UNPINNED  a workflow step references a GitHub Action at a mutable ref
               (@v4, @main) rather than a 40-hex commit SHA with its
               '# vX.Y.Z' tag comment, or pins one action inconsistently
@@ -1065,7 +1067,7 @@ def venv_pin_problems(path, cmd, window, python_version):
 
 
 def download_transport_problems():
-    """Report a workflow download that leaves transport verification open.
+    """Report a download that leaves transport verification open.
 
     Hash gates judge only order (download, verify, unpack). A curl retyped
     without --proto, or with -k/--insecure, or to an http:// URL passes
@@ -1074,10 +1076,12 @@ def download_transport_problems():
     total `--max-time` beside the connect timeout: `--connect-timeout`
     alone bounds only each TCP connect, so a peer that accepts and then
     trickles (or stalls) bytes holds the job until its 30-minute timeout
-    with no failed step.
+    with no failed step. CONTRIBUTING.md's setup block is held to the same
+    bar: a reader runs it verbatim, so a bare `curl -fsSL` there is a
+    prescribed fetch, not prose.
     """
     bad = []
-    for path in (CI_YML, RELEASE_YML):
+    for path in (CI_YML, RELEASE_YML, CONTRIBUTING):
         text = read(path)
         if text is None:
             bad.append(f"{path.name} missing")
