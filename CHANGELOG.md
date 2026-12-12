@@ -75,6 +75,19 @@ OpenMiles records notable changes using
   `RIB_free_provider_library` pair on a scan-loaded plugin no longer
   unloads the scan's copy: adoption by a provider list now counts as
   one file reference, so the direct load's free drops only its own.
+- Gate scripts spell the paths they report with forward slashes on
+  Windows, so a reported path matches the path a caller passes back in.
+- The mock ASI plugin states its ASLR and text-relocation flags
+  explicitly; `make setup-parity` creates the parity venv (`pefile`)
+  with the same hash pins as `make setup-tools`.
+
+### Changed
+
+- Documentation corrections: the logger comment no longer states a
+  stale call-site count, the export-parity note states the v9 total as
+  the table names plus the two variadic `/EXPORT:` directives, and the
+  API status table lists the 6.5-6.6 stream volume/pan and
+  reverb-level functions.
 
 ## [0.14.10] - 2026-12-12
 

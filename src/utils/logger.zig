@@ -45,7 +45,7 @@ const max_log_body_bytes = max_log_record_bytes - stamp_bytes;
 var log_file: ?std.Io.File = null;
 var log_offset: u64 = 0;
 // Staged file writes, flushed when full or at deinit. emit() runs on game
-// and audio threads (161 call sites, diagnostics from the render path
+// and audio threads (hundreds of call sites, diagnostics from the render path
 // included); a synchronous writePositionalAll per record put a disk wait
 // on those threads. Records are still formatted and sanitized on the
 // caller, so only the write moves off the per-record path; the flush the
@@ -959,7 +959,7 @@ fn flushAllLocked() void {
 }
 
 fn emit(out: []const u8) void {
-    // Render path and audio callbacks log through here (161 call sites).
+    // Render path and audio callbacks log through here (hundreds of call sites).
     // Blocking on the mutex behind a flushStageLocked disk write waits the
     // audio thread for a journal record, so a contended emit drops: the
     // record is diagnostics, the deadline is not. Counted once on stderr

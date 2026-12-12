@@ -192,6 +192,9 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_start_stream` | 🟢 Implemented | |
 | `AIL_pause_stream` | 🟢 Implemented | |
 | `AIL_set_stream_volume` | 🟢 Implemented | |
+| `AIL_set_stream_volume_pan` / `AIL_stream_volume_pan` | 🟢 Implemented | Combined F32 volume/pan (6.5-6.6 only); stores verbatim for the getter, like the sample form |
+| `AIL_set_stream_volume_levels` / `AIL_stream_volume_levels` | 🟢 Implemented | Verbatim left/right levels (6.5-6.6 only) |
+| `AIL_set_stream_reverb_levels` / `AIL_stream_reverb_levels` | 🟢 Implemented | Dry/wet reverb levels, stored independently (6.5-6.6 only) |
 | `AIL_set_stream_pan` | 🟢 Implemented | |
 | `AIL_set_stream_playback_rate` | 🟢 Implemented | |
 | `AIL_set_stream_loop_count` | 🟢 Implemented | Same mechanism as sample loop count |
