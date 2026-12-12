@@ -408,10 +408,13 @@ pub fn deinit() void {
 }
 
 /// The effective configuration in one line: debug log on/off, what decided it,
-/// the build mode, the mss_version, the file appended to, and its cap.
+/// the build mode, the build version and mss_version, the file appended to,
+/// and its cap. The version joins mss_version because two builds at the same
+/// -Dmss-version are otherwise indistinguishable in the log: a support report
+/// naming only the ABI version still leaves which build ran to guesswork.
 ///
 /// One formatter for both sinks, so the log record and stderr echo cannot drift.
-const config_line_fmt = "openmiles: debug log {s}, enabled by {s} ({s} build, default {s}), mss_version {d}, appending to '{s}', cap {d} bytes, stamps are UTC ISO 8601 with milliseconds\n";
+const config_line_fmt = "openmiles: debug log {s}, enabled by {s} ({s} build, default {s}), version {s}, mss_version {d}, appending to '{s}', cap {d} bytes, stamps are UTC ISO 8601 with milliseconds\n";
 
 /// Whether a configuration-line render failure was already reported on
 /// stderr. The line renders before every requested record (and once per
@@ -431,6 +434,7 @@ fn writeConfigLine(buf: []u8) []const u8 {
         debug_source,
         @tagName(builtin.mode),
         if (build_default_debug) "on" else "off",
+        build_options.version,
         build_options.mss_version,
         logPath(),
         max_log_bytes,
@@ -985,6 +989,10 @@ test "the effective configuration names the source, the version and the file" {
     // The mode is named so a figure or log read from this run cannot be
     // mistaken for the shipped ReleaseFast build.
     try testing.expect(std.mem.indexOf(u8, line, @tagName(builtin.mode)) != null);
+    // The build version is named beside mss_version: it is the only field
+    // that separates two builds at the same -Dmss-version, so dropping it
+    // would leave a log unable to say which build produced it.
+    try testing.expect(std.mem.indexOf(u8, line, build_options.version) != null);
     try testing.expect(std.mem.indexOf(u8, line, "mss_version") != null);
     try testing.expect(std.mem.indexOf(u8, line, "traces/config.log") != null);
 

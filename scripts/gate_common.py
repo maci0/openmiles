@@ -75,10 +75,28 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env = dict(os.environ)
     env.update({"LC_ALL": "C", "TZ": "UTC", "PYTHONHASHSEED": "0", "PYTHONUTF8": "1"})
     # An exported epoch is a deliberate choice, like the Makefile's: keep a
-    # valid integer, replace a missing, empty, or malformed one with 0
-    # rather than passing a value the subprocess reads as another stamp.
-    epoch = env.get("SOURCE_DATE_EPOCH", "")
-    env["SOURCE_DATE_EPOCH"] = epoch if epoch.isdigit() else "0"
+    # valid integer and pin an unset one to 0 (gate objects are throwaway;
+    # -Wdate-time rejects __DATE__ anyway). A set-but-empty or malformed one
+    # is refused, not silently replaced with 0: the caller named a stamp, and
+    # stamping gate objects at the epoch while `make` refuses the same export
+    # would let a direct gate run pass over a misconfiguration `make lint`
+    # rejects at parse time.
+    if "SOURCE_DATE_EPOCH" in env:
+        epoch = env["SOURCE_DATE_EPOCH"]
+        if epoch == "":
+            raise ValueError(
+                "SOURCE_DATE_EPOCH is set but empty; run without SOURCE_DATE_EPOCH= "
+                "to use 0 for gate subprocesses, or set it to a non-negative integer epoch"
+            )
+        if not epoch.isdigit():
+            raise ValueError(
+                f"SOURCE_DATE_EPOCH={epoch!r} is not a non-negative integer; "
+                "set it to seconds since the Unix epoch, e.g. SOURCE_DATE_EPOCH=1750000000, "
+                "or unset it"
+            )
+    else:
+        epoch = "0"
+    env["SOURCE_DATE_EPOCH"] = epoch
     for var in (
         "CFLAGS",
         "CPPFLAGS",
