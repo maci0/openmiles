@@ -1945,7 +1945,10 @@ pub const Sequence = struct {
         _ = root.openDigitalDriver(44100, 16, 2);
         if (root.lastDigitalDriver()) |driver| {
             const result = ma.ma_sound_init_from_data_source(&driver.engine, @ptrCast(&self.data_source), ma.MA_SOUND_FLAG_NO_SPATIALIZATION, null, &self.sound);
-            if (result != ma.MA_SUCCESS) return error.SoundInitFailed;
+            if (result != ma.MA_SUCCESS) {
+                log("Sequence.ensureSoundInitialized: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+                return error.SoundInitFailed;
+            }
             self.is_initialized = true;
             ma.ma_sound_set_volume(&self.sound, self.gain());
         } else {

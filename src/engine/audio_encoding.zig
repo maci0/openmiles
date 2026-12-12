@@ -291,7 +291,9 @@ pub const DecodedPcm = struct {
 pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm {
     var decoder: ma.ma_decoder = undefined;
     var cfg = ma.ma_decoder_config_init(ma.ma_format_s16, 0, 0);
-    if (ma.ma_decoder_init_memory(wav.ptr, wav.len, &cfg, &decoder) != ma.MA_SUCCESS) {
+    const init_result = ma.ma_decoder_init_memory(wav.ptr, wav.len, &cfg, &decoder);
+    if (init_result != ma.MA_SUCCESS) {
+        log("decodeWavToPcm: ma_decoder_init_memory failed ({d}: {s})\n", .{ init_result, maResultDescription(init_result) });
         return error.DecoderInitFailed;
     }
     defer _ = ma.ma_decoder_uninit(&decoder);

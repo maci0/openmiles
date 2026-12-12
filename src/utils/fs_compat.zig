@@ -272,17 +272,23 @@ pub fn writeWholeFile(io: std.Io, path: []const u8, bytes: []const u8) !usize {
     const len = writeLength(path, bytes.len);
     tmpf.writeStreamingAll(io, bytes[0..len]) catch |err| {
         tmpf.close(io);
-        deleteFile(io, tmp) catch {};
+        deleteFile(io, tmp) catch |del_err| {
+            log("fs_compat: cannot remove staged neighbour '{s}' after a failed write onto '{s}' ({any}: {any}); it stays on disk\n", .{ tmp, path, err, del_err });
+        };
         return err;
     };
     tmpf.sync(io) catch |err| {
         tmpf.close(io);
-        deleteFile(io, tmp) catch {};
+        deleteFile(io, tmp) catch |del_err| {
+            log("fs_compat: cannot remove staged neighbour '{s}' after a failed sync onto '{s}' ({any}: {any}); it stays on disk\n", .{ tmp, path, err, del_err });
+        };
         return err;
     };
     tmpf.close(io);
     if (len != bytes.len) {
-        deleteFile(io, tmp) catch {};
+        deleteFile(io, tmp) catch |del_err| {
+            log("fs_compat: cannot remove staged neighbour '{s}' after a short write onto '{s}' ({any}); it stays on disk\n", .{ tmp, path, del_err });
+        };
         return error.ShortWrite;
     }
     std.Io.Dir.cwd().rename(tmp, std.Io.Dir.cwd(), path, io) catch |err| {

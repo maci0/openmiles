@@ -1914,10 +1914,14 @@ pub const Sample = struct {
         const decoder = try self.driver.allocator.create(ma.ma_decoder);
         errdefer self.driver.allocator.destroy(decoder);
         var result = ma.ma_decoder_init_memory(data.ptr, data.len, null, decoder);
-        if (result != ma.MA_SUCCESS) return error.DecoderInitFailed;
+        if (result != ma.MA_SUCCESS) {
+            log("Sample.loadFromOwnedMemory: ma_decoder_init_memory failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            return error.DecoderInitFailed;
+        }
 
         result = ma.ma_sound_init_from_data_source(&self.driver.engine, @ptrCast(decoder), ma.MA_SOUND_FLAG_NO_SPATIALIZATION, null, &self.sound);
         if (result != ma.MA_SUCCESS) {
+            log("Sample.loadFromOwnedMemory: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
             _ = ma.ma_decoder_uninit(decoder);
             return error.SoundInitFailed;
         }
@@ -2026,12 +2030,14 @@ pub const Sample = struct {
         errdefer self.driver.allocator.destroy(decoder);
         var result = ma.ma_decoder_init(boundedMemRead, boundedMemSeek, @ptrCast(ctx), null, decoder);
         if (result != ma.MA_SUCCESS) {
+            log("Sample.loadFromBoundedPointer: ma_decoder_init failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
             // ctx/decoder freed by their errdefers.
             return error.DecoderInitFailed;
         }
 
         result = ma.ma_sound_init_from_data_source(&self.driver.engine, @ptrCast(decoder), ma.MA_SOUND_FLAG_NO_SPATIALIZATION, null, &self.sound);
         if (result != ma.MA_SUCCESS) {
+            log("Sample.loadFromBoundedPointer: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
             _ = ma.ma_decoder_uninit(decoder);
             // decoder allocation and ctx freed by their errdefers.
             return error.SoundInitFailed;
@@ -2071,10 +2077,14 @@ pub const Sample = struct {
         const decoder = try self.driver.allocator.create(ma.ma_decoder);
         errdefer self.driver.allocator.destroy(decoder);
         var result = ma.ma_decoder_init_memory(internal_data.ptr, internal_data.len, null, decoder);
-        if (result != ma.MA_SUCCESS) return error.DecoderInitFailed;
+        if (result != ma.MA_SUCCESS) {
+            log("Sample.loadFromMemory: ma_decoder_init_memory failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            return error.DecoderInitFailed;
+        }
 
         result = ma.ma_sound_init_from_data_source(&self.driver.engine, @ptrCast(decoder), ma.MA_SOUND_FLAG_NO_SPATIALIZATION, null, &self.sound);
         if (result != ma.MA_SUCCESS) {
+            log("Sample.loadFromMemory: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
             _ = ma.ma_decoder_uninit(decoder);
             return error.SoundInitFailed;
         }
@@ -3266,10 +3276,14 @@ pub const Sample3D = struct {
         const decoder = try self.driver.allocator.create(ma.ma_decoder);
         errdefer self.driver.allocator.destroy(decoder);
         var result = ma.ma_decoder_init_memory(data.ptr, data.len, null, decoder);
-        if (result != ma.MA_SUCCESS) return error.DecoderInitFailed;
+        if (result != ma.MA_SUCCESS) {
+            log("Sample3D.loadFromOwnedMemory: ma_decoder_init_memory failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            return error.DecoderInitFailed;
+        }
 
         result = ma.ma_sound_init_from_data_source(&self.driver.engine, @ptrCast(decoder), 0, null, &self.sound);
         if (result != ma.MA_SUCCESS) {
+            log("Sample3D.loadFromOwnedMemory: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
             _ = ma.ma_decoder_uninit(decoder);
             return error.SoundInitFailed;
         }
@@ -3291,11 +3305,15 @@ pub const Sample3D = struct {
         const decoder = try self.driver.allocator.create(ma.ma_decoder);
         errdefer self.driver.allocator.destroy(decoder);
         var result = ma.ma_decoder_init_memory(internal_data.ptr, internal_data.len, null, decoder);
-        if (result != ma.MA_SUCCESS) return error.DecoderInitFailed;
+        if (result != ma.MA_SUCCESS) {
+            log("Sample3D.loadFromMemory: ma_decoder_init_memory failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
+            return error.DecoderInitFailed;
+        }
 
         // Spatialized (no MA_SOUND_FLAG_NO_SPATIALIZATION).
         result = ma.ma_sound_init_from_data_source(&self.driver.engine, @ptrCast(decoder), 0, null, &self.sound);
         if (result != ma.MA_SUCCESS) {
+            log("Sample3D.loadFromMemory: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
             _ = ma.ma_decoder_uninit(decoder);
             return error.SoundInitFailed;
         }
@@ -3314,12 +3332,14 @@ pub const Sample3D = struct {
         errdefer self.driver.allocator.destroy(decoder);
         var result = ma.ma_decoder_init(Sample.boundedMemRead, Sample.boundedMemSeek, @ptrCast(ctx), null, decoder);
         if (result != ma.MA_SUCCESS) {
+            log("Sample3D.loadFromBoundedPointer: ma_decoder_init failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
             // ctx/decoder freed by their errdefers.
             return error.DecoderInitFailed;
         }
 
         result = ma.ma_sound_init_from_data_source(&self.driver.engine, @ptrCast(decoder), 0, null, &self.sound);
         if (result != ma.MA_SUCCESS) {
+            log("Sample3D.loadFromBoundedPointer: ma_sound_init_from_data_source failed ({d}: {s})\n", .{ result, root.maResultDescription(result) });
             _ = ma.ma_decoder_uninit(decoder);
             // decoder allocation and ctx freed by their errdefers.
             return error.SoundInitFailed;
