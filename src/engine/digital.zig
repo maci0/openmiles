@@ -399,6 +399,37 @@ fn orphanAtDriverClose(self: anytype) void {
     }
     if (@hasField(@TypeOf(self.*), "is_started")) self.is_started.store(false, .release);
     if (@hasField(@TypeOf(self.*), "is_paused")) self.is_paused.store(false, .release);
+    // Effect nodes wired into the dead engine graph: the sound stop+uninit
+    // above detaches the voice, so uninit+destroy each orphaned node here
+    // (Sample only; Sample3D has neither field). cleanupLoadedSound on
+    // the later release cannot reach them (driver_is_dead skips the
+    // rewire), so leaving them leaks one node allocation per orphaned
+    // sample that had reverb/low-pass installed.
+    if (@hasField(@TypeOf(self.*), "reverb_node")) {
+        if (self.reverb_node) |node| {
+            ma.ma_delay_node_uninit(node, null);
+            self.allocator.destroy(node);
+            self.reverb_node = null;
+        }
+    }
+    if (@hasField(@TypeOf(self.*), "low_pass_node")) {
+        if (self.low_pass_node) |node| {
+            ma.ma_lpf_node_uninit(node, null);
+            self.allocator.destroy(node);
+            self.low_pass_node = null;
+        }
+    }
+    // A streaming sample's ma_sound wraps its StreamSource; the uninit
+    // above drops the sound but not the source. Deinit it here, while the
+    // engine still lives, or cleanupLoadedSound on the later release
+    // deinits a base whose sound is gone (and, when the game never
+    // releases, leaks the source for the process life).
+    if (@hasField(@TypeOf(self.*), "stream_active")) {
+        if (self.stream_active) {
+            self.stream_src.deinit();
+            self.stream_active = false;
+        }
+    }
     self.driver_is_dead = true;
 }
 

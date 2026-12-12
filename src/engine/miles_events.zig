@@ -430,7 +430,12 @@ fn persistAdd(name: []const u8) void {
 }
 pub fn persistClear() void {
     for (g_persists.items) |n| root.global_allocator.free(n);
-    g_persists.clearRetainingCapacity();
+    // deinit, not clearRetainingCapacity: the backing array at the 65536
+    // ceiling (512 KiB of pointers) must not outlive the cleared state
+    // until the next persist grows it again; `g_instances` clears the
+    // same way in shutdownAllSystems.
+    g_persists.deinit(root.global_allocator);
+    g_persists = .empty;
     var it = g_persist_index.keyIterator();
     while (it.next()) |k| root.global_allocator.free(k.*);
     g_persist_index.deinit(root.global_allocator);
