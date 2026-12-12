@@ -18,6 +18,9 @@ checked on every `make lint` and a new step is checked by writing it.
   PARSE       a non-blank line dedented to column 0 inside a block scalar:
               YAML ends the scalar there, so the line escapes this gate
               and the workflow may not parse at all
+  DRIFT       an `if:` names a `matrix.os` runner the matrix does not
+              declare, so the step it gates runs on no leg at all while
+              the job still passes on the legs that remain
 """
 
 from __future__ import annotations
@@ -226,6 +229,81 @@ _OS_EQ_RE = re.compile(
 
 def _step_exempt(cond: str) -> bool:
     return bool(_OS_EQ_RE.search(cond)) and not WINDOWS_RUNNER_RE.search(cond)
+
+
+# A runner named in an `if:` against `matrix.os`, either side, quoted.
+_OS_EQ_VALUE_RE = re.compile(
+    r"(?:matrix\.os\s*==\s*['\"]([^'\"]+)['\"]"
+    r"|['\"]([^'\"]+)['\"]\s*==\s*matrix\.os)"
+)
+
+
+def _matrix_os_entries(lines: list[str]) -> list[str]:
+    """List the runners a matrix `os:` declares, in file order.
+
+    Only runner values count, as in `_windows_runners`: an inline list
+    (`os: [ubuntu-24.04, windows-2025]`) or one `- entry` per line. A
+    comment naming a runner is not a declaration.
+    """
+    os_re = re.compile(r"^[ \t]*(?:-[ \t]+)?os:[ \t]*(?P<vals>.*)$")
+    entries: list[str] = []
+    in_os_matrix = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        vals = os_re.match(line)
+        if vals:
+            inline = vals.group("vals").strip()
+            if inline.startswith("["):
+                entries.extend(
+                    value.strip().strip("\"'")
+                    for value in inline.strip("[]").split(",")
+                    if value.strip()
+                )
+                in_os_matrix = False
+            else:
+                in_os_matrix = True
+            continue
+        if in_os_matrix:
+            if re.match(r"^[ \t]*-[ \t]+", line):
+                entries.append(stripped[1:].strip().strip("\"'"))
+                continue
+            if stripped:
+                in_os_matrix = False
+    return entries
+
+
+def matrix_problems(path: Path, lines: list[str]) -> list[str]:
+    """Report `matrix.os` literals no matrix entry declares.
+
+    A step gated `if: matrix.os == 'ubuntu-24.04'` runs nowhere once the
+    matrix line alone is bumped to a newer image: every gated step skips
+    on every leg and the job passes on the steps that remain, so lint (or
+    the shipped-mode tests) can stop running anywhere with no red step.
+    The literals inside `run:` blocks fail loud instead (the wrong branch
+    runs a command that refuses), so only `if:` lines are held here.
+    """
+    declared = _matrix_os_entries(lines)
+    if not declared:
+        return []
+    problems = []
+    for number, line in enumerate(lines, 1):
+        if line.strip().startswith("#"):
+            continue
+        cond = re.match(r"^[ \t]*(?:-[ \t]+)?if:[ \t]*(?P<cond>.*)$", line)
+        if cond is None:
+            continue
+        for match in _OS_EQ_VALUE_RE.finditer(cond.group("cond")):
+            runner = match.group(1) or match.group(2)
+            if runner not in declared:
+                problems.append(
+                    f"{path}:{number}: 'if:' names runner {runner!r}, which the "
+                    f"matrix does not declare ({', '.join(declared)}); the step "
+                    "it gates runs on no leg, so bump the matrix and its "
+                    "'if:' literals together"
+                )
+    return problems
 
 
 def _run_problem(
@@ -508,6 +586,7 @@ def main() -> int:  # ruff: ignore[complex-structure]
         script, blocks = parse(path)
         total += len(blocks)
         findings = shell_problems(path, path.read_text(encoding="utf-8").splitlines())
+        findings += matrix_problems(path, path.read_text(encoding="utf-8").splitlines())
         findings += check(Path(shellcheck), script, blocks)
         if findings:
             problems.extend(findings)

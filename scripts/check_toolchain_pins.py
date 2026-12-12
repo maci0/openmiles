@@ -1369,6 +1369,62 @@ def action_pin_problems():
     return bad
 
 
+def cache_runner_problems():
+    """Report a cache key that does not name the runner image it restores on.
+
+    release.yml runs on one literal image, so its `release-<image>-` cache
+    prefixes repeat that literal by hand; bumping `runs-on:` alone leaves
+    the old image in the key, and the next image restores the previous
+    image's objects under a key that says otherwise (Zig trusts a cache
+    object by its content-hash name without re-verifying). ci.yml keys on
+    `${{ matrix.os }}` instead, derived from the matrix it runs on, so
+    only the derived form is held there. A comment naming an image is not
+    a key: only `key:` lines under a cache step count.
+    """
+    bad = []
+    release = read(RELEASE_YML)
+    if release is None:
+        return [f"{RELEASE_YML.name} missing"]
+    runs_on = re.search(r"(?m)^[ \t]*runs-on:[ \t]*(\S.*?)[ \t]*$", release)
+    image = runs_on.group(1).strip().strip("\"'") if runs_on else ""
+    if not image or "${{" in image:
+        print(
+            f"{rel_display(RELEASE_YML)} DRIFT     no literal runs-on image to "
+            "hold the cache keys to; the release cache prefixes repeat the "
+            "image by hand, so keep runs-on a literal",
+            file=sys.stderr,
+        )
+        return [f"{RELEASE_YML.name} cache runner"]
+    for block in re.split(r"(?m)^      - name: ", release):
+        if not block.startswith("Cache "):
+            continue
+        for key in re.findall(r"(?m)^[ \t]*key:[ \t]*(.*)$", block):
+            if image not in key:
+                print(
+                    f"{rel_display(RELEASE_YML)} DRIFT     cache key {key.strip()!r} "
+                    f"does not name the runs-on image {image!r}; two images "
+                    "under one key restore each other's objects unverified",
+                    file=sys.stderr,
+                )
+                bad.append(f"{RELEASE_YML.name} cache runner")
+    ci = read(CI_YML)
+    if ci is None:
+        return [*bad, f"{CI_YML.name} missing"]
+    for block in re.split(r"(?m)^      - name: ", ci):
+        if not block.startswith("Cache "):
+            continue
+        for key in re.findall(r"(?m)^[ \t]*key:[ \t]*(.*)$", block):
+            if "${{ matrix.os }}" not in key:
+                print(
+                    f"{rel_display(CI_YML)} DRIFT     cache key {key.strip()!r} "
+                    "does not key on ${{ matrix.os }}; a literal image in the "
+                    "key restores across images once the matrix moves",
+                    file=sys.stderr,
+                )
+                bad.append(f"{CI_YML.name} cache runner")
+    return bad
+
+
 def zig_digest_shape_problems(pins):
     """Report a Zig digest pin that is not a SHA-256 hex digest."""
     bad = []
@@ -1431,6 +1487,7 @@ def main():
     problems.extend(readme_zig_problems(floor))
     problems.extend(download_transport_problems())
     problems.extend(action_pin_problems())
+    problems.extend(cache_runner_problems())
     problems.extend(zig_digest_shape_problems(pins))
     problems.extend(readme_lint_problems(pins))
     problems.extend(contributing_problems(floor, pins))
