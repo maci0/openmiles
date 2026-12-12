@@ -32,6 +32,11 @@ pub fn RIB_register_interface(provider_opt: ?*Provider, name: [*:0]const u8, cou
     log("RIB_register_interface(provider={*}, name={s}, count={d}, entries={*})\n", .{ provider, name, count, entries });
     _ = provider.registerInterface(std.mem.span(name), count, entries) catch |err| {
         log("RIB_register_interface: failed: {any}\n", .{err});
+        // The void ABI has no return channel; AIL_last_error is the signal a
+        // plugin that queries it after registering gets, as on its other
+        // failures. Without it a refused registration reads as success and
+        // later enumeration silently misses the interface.
+        openmiles.setLastErrorFmt("RIB_register_interface: failed to register '{s}' ({any})", .{ std.mem.span(name), err });
     };
 }
 pub fn RIB_unregister_interface(provider_opt: ?*Provider, name: [*:0]const u8, count: i32, entries: *anyopaque) callconv(.c) void {

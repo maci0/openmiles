@@ -315,7 +315,9 @@ fn openLog(path: []const u8) ?std.Io.File {
             file.close(io);
             return null;
         }
-    } else |_| {
+    } else |err| {
+        var buf: [max_log_path_bytes]u8 = undefined;
+        std.debug.print("openmiles: cannot stat opened '{s}' for appending ({t}); console only\n", .{ scrubbedCopy(&buf, path), err });
         file.close(io);
         return null;
     }
@@ -396,7 +398,12 @@ pub fn init() void {
                     reportDebugIgnored("not valid UTF-8");
                 },
             }
-        } else |_| {}
+        } else |_| {
+            // The name is ASCII and fits name_wbuf, so a failure here is a
+            // conversion bug, not a bad environment: say the build default
+            // stayed rather than reading a set OPENMILES_DEBUG as unset.
+            reportDebugIgnored("OPENMILES_DEBUG could not be read");
+        }
         if (wide.toWide("OPENMILES_LOG_PATH", &name_wbuf)) |name| {
             var path_w: [max_log_path_bytes]u16 = undefined;
             var path_utf8: [max_log_path_bytes * 3]u8 = undefined;
@@ -416,7 +423,14 @@ pub fn init() void {
                     setDefaultLogPath();
                 },
             }
-        } else |_| {}
+        } else |_| {
+            log_path_from_env = true;
+            std.debug.print(
+                "openmiles: ignoring OPENMILES_LOG_PATH (could not be read); using {s} in the current directory\n",
+                .{default_log_name},
+            );
+            setDefaultLogPath();
+        }
     } else {
         if (std.c.getenv("OPENMILES_DEBUG")) |val_ptr| {
             applyDebugEnvValue(std.mem.span(@as([*:0]const u8, val_ptr)));
