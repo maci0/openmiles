@@ -28,9 +28,11 @@ PATH when present, so activation and global installs are unnecessary.
 
 On Linux x86_64 the two host binaries a fresh clone lacks install in order
 (`UV_SHA256`/`SHELLCHECK_SHA256` from the `Makefile` are the Linux x86_64
-digests; on macOS use that platform's tarball and digest from the same
-release pages, and on Windows install `shellcheck.exe` from its release
-page: neither digest above covers those platforms):
+digests; this snippet is Linux x86_64 only. On macOS, substitute that
+platform's tarball and digest from the same release pages and use
+`shasum -a 256 -c` in place of `sha256sum -c` (BSD `sha256sum` is absent
+there); on Windows install `shellcheck.exe` and `uv.exe` from their
+release pages: neither digest above covers those platforms):
 
 ```bash
 unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT  # ambient tar steering must not reach extraction (see Makefile)

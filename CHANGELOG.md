@@ -80,6 +80,13 @@ OpenMiles records notable changes using
 - The mock ASI plugin states its ASLR and text-relocation flags
   explicitly; `make setup-parity` creates the parity venv (`pefile`)
   with the same hash pins as `make setup-tools`.
+- The regular-file check refuses an unclassified stat kind on every
+  target: `std.Io` classifies a plain file `.file` on Windows too, so
+  accepting `.unknown` there admitted a junction through the
+  symlink-safe write and log-append gates.
+- One path identity key folds case on macOS as on Windows, matching
+  default APFS, instead of treating a case-folded respelling of one
+  bank or plugin as a second file.
 
 ### Changed
 

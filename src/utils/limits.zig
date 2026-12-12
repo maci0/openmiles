@@ -25,14 +25,20 @@ pub fn sameLengthAfterRead(file: anytype, io: anytype, size_at_open: u64) bool {
     return now == size_at_open;
 }
 
-/// Whether a stat `kind` proves a regular file. `.unknown` proves nothing,
-/// so it is accepted only where std.Io cannot classify entries (Windows,
-/// UEFI); on POSIX a plain file stats as `.file` and `.unknown` is a
-/// directory, FIFO, or device the check must refuse.
+/// Whether a stat `kind` proves a regular file. `.unknown` proves nothing
+/// and is refused everywhere: on POSIX a plain file stats as `.file`, and
+/// on Windows std.Io classifies a plain file as `.file` too (see
+/// windowsFileInformation in std.Io.Threaded), while a junction or other
+/// non-surrogate reparse point stats as `.unknown`. Accepting `.unknown`
+/// where std.Io cannot classify therefore admitted a junction through
+/// checks whose point is refusing a link the rename would replace
+/// (`writeWholeFile`'s pre-rename stat, the logger's append gate):
+/// on Windows the final component could be a junction and the
+/// staged rename would replace the junction entry itself, writing
+/// where the caller did not name. No platform needs the `.unknown`
+/// acceptance: every supported target classifies plain files.
 pub fn isRegularKind(kind: std.Io.File.Kind) bool {
-    if (kind == .file) return true;
-    if (kind != .unknown) return false;
-    return builtin.os.tag == .windows or builtin.os.tag == .uefi;
+    return kind == .file;
 }
 
 const testing = std.testing;
@@ -54,9 +60,8 @@ test "isRegularKind accepts only a proven regular file" {
     try testing.expect(!isRegularKind(.directory));
     try testing.expect(!isRegularKind(.sym_link));
     try testing.expect(!isRegularKind(.block_device));
-    if (builtin.os.tag == .windows or builtin.os.tag == .uefi) {
-        try testing.expect(isRegularKind(.unknown));
-    } else {
-        try testing.expect(!isRegularKind(.unknown));
-    }
+    // `.unknown` is refused on every target, Windows included: a junction
+    // (non-surrogate reparse point) stats as `.unknown` there, and the
+    // checks built on this predicate must refuse a link.
+    try testing.expect(!isRegularKind(.unknown));
 }

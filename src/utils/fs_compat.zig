@@ -141,19 +141,29 @@ pub fn maybeResolveCaseInsensitivePath(path: []const u8, out_buf: []u8) ?[]const
 /// file there. The case resolver above rewrites only paths it can stat per
 /// component; one through an unresolvable directory keeps the caller's
 /// spelling, and an exact compare would treat one module as two. So Windows
-/// compares separator- and case-insensitively; elsewhere a path is its bytes
-/// (`A.asi` and `a.asi` differ).
+/// compares separator- and case-insensitively. macOS folds case too, though
+/// only in its default APFS configuration: this library cannot probe the
+/// volume's case sensitivity (no such std.Io query), and a case-sensitive
+/// APFS volume would then read two distinct files as one identity here.
+/// That errs toward refusing a second load of a same-spelled bank, the
+/// direction the identity key already chooses on Windows; a game on a
+/// case-sensitive volume that keeps two banks differing only by case
+/// loses the second load (it resolves to the first record). A native
+/// macOS build is refused in build.zig today, so this shapes the Wine
+/// host path and any future native build.
+/// Elsewhere a path is its bytes (`A.asi` and `a.asi` differ).
 ///
 /// The case fold is the identity key fold (textkey.zig: full case folding
 /// plus NFC), not ASCII bytes: a non-ASCII directory letter folds the same
 /// way bank and event names fold, and the NFD and NFC spellings of one
 /// directory agree. Separators are unified before folding, on copies, so
-/// neither input is mutated. Off Windows the filesystem is case-sensitive,
-/// so case still distinguishes files there, but macOS still spells one
-/// filename in NFD while a bank or config may carry NFC: byte equality
-/// would load one file twice, so spellings compare after NFC only.
+/// neither input is mutated. Off Windows and macOS the filesystem is
+/// case-sensitive, so case still distinguishes files there, but macOS
+/// still spells one filename in NFD while a bank or config may carry NFC:
+/// byte equality would load one file twice, so non-folding targets compare
+/// after NFC only.
 pub fn pathEql(a: []const u8, b: []const u8) bool {
-    if (!is_windows) return textkey.eqlNormalized(a, b);
+    if (!is_windows and builtin.os.tag != .macos) return textkey.eqlNormalized(a, b);
     const alloc = std.heap.page_allocator;
     const na = unifiedSeparators(alloc, a) catch return asciiPathEql(a, b);
     defer alloc.free(na);
@@ -540,10 +550,16 @@ test "readLength and writeLength clamp to len and honor per-path hooks" {
 
 test "pathEql folds separator and case on Windows only" {
     try testing.expect(pathEql("zig-out/bin/mock.asi", "zig-out/bin/mock.asi"));
-    if (is_windows) {
-        try testing.expect(pathEql("Plugins\\Mock.ASI", "plugins/mock.asi"));
-        try testing.expect(pathEql("C:\\Games\\mock.asi", "c:/games/MOCK.ASI"));
-        try testing.expect(!pathEql("plugins\\mock.asi", "plugins\\other.asi"));
+    if (is_windows or builtin.os.tag == .macos) {
+        // macOS default APFS folds case like Windows (see pathEql); the
+        // backslash spellings stay Windows-only (POSIX has one separator),
+        // which is why the macOS arm uses forward slashes.
+        try testing.expect(pathEql("Plugins/Mock.ASI", "plugins/mock.asi"));
+        if (is_windows) {
+            try testing.expect(pathEql("Plugins\\Mock.ASI", "plugins/mock.asi"));
+            try testing.expect(pathEql("C:\\Games\\mock.asi", "c:/games/MOCK.ASI"));
+        }
+        try testing.expect(!pathEql("plugins/mock.asi", "plugins/other.asi"));
     } else {
         try testing.expect(!pathEql("Plugins/Mock.asi", "plugins/mock.asi"));
         // Case still distinguishes files here; only the spelling form is
@@ -557,7 +573,10 @@ test "pathEql folds separator and case on Windows only" {
 }
 
 test "writeWholeFile refuses a pre-planted symlink and leaves its target intact" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    // Runs on Windows too: std.Io creates the link there, and the
+    // pre-rename stat (follow_symlinks=false) classifies it `.sym_link`,
+    // so the refusal portability the symlink gate promises is exercised
+    // on the platform where the rename would replace the link entry.
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const io = std.Io.Threaded.global_single_threaded.io();
