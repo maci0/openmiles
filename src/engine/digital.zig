@@ -124,11 +124,29 @@ fn applyLoopCount(sound: *ma.ma_sound, count: i32) void {
     ma.ma_sound_set_looping(sound, if (count == 0) ma.MA_TRUE else ma.MA_FALSE);
 }
 
+/// Claim one end-of-play delivery for Sample and Sample3D. The bridge fires
+/// from miniaudio's processing step, which re-fires on every step while the
+/// sound reports at-end (atEnd clears only in ma_sound_start): a duplicate
+/// delivery of the same end must neither spend a second loop nor re-fire
+/// EOB/EOS. `eos_claim` is the claim token, armed false by start() for each
+/// play; the CAS below is the single winner, taken before any spend, so the
+/// loser returns without touching the count or the sound. Returns false when
+/// an earlier delivery already claimed this end.
+/// The field is touched only by address here, so a fabricated handle in a
+/// test (a bare allocation) cannot fault on an uninitialized field value.
+fn claimEosDelivery(self: anytype) bool {
+    return self.eos_claim.cmpxchgStrong(false, true, .acq_rel, .acquire) == null;
+}
+
 /// End-of-sound loop restart for Sample and Sample3D. Atomic: the audio thread
 /// runs the bridge while a game thread may restart the sample. `loops_remaining`
 /// <= 0 means infinite (0 documented, negative treated the same) and is never
 /// decremented. Returns false on the last iteration; the caller then fires its
-/// end callbacks.
+/// end callbacks. The caller claims the delivery first (claimEosDelivery), so
+/// the loop spend below runs at most once per end: a duplicate delivery that
+/// read the same `remaining` cannot spend a second loop or restart a second
+/// time. Infinite and last-pass ends need the claim too: a restart failure
+/// spends the count, and a retried delivery would restart on it.
 fn restartLoopOnEnd(self: anytype) bool {
     const remaining = self.loops_remaining.load(.acquire);
     // The last pass spends the final count: the getter reads 0 after playback
@@ -1538,6 +1556,9 @@ pub const Sample = struct {
     decoder: ?*ma.ma_decoder = null,
     is_initialized: bool = false,
     is_done: std.atomic.Value(bool) = .init(false), // true when all loops exhausted (avoids false .done from ma_sound_at_end)
+    // Claim token for the current play's end delivery (see claimEosDelivery):
+    // false until the bridge claims it, armed false by start() per play.
+    eos_claim: std.atomic.Value(bool) = .init(false),
     is_paused: std.atomic.Value(bool) = .init(false), // MSS: paused samples still report SMP_PLAYING (4); atomic: status() reads it from any thread
     // SMP_STOPPED (after an explicit AIL_stop_sample) vs SMP_DONE (the SDK's
     // initial state, or finished).
@@ -1714,12 +1735,15 @@ pub const Sample = struct {
         _ = pSound;
         const self: *Sample = @ptrCast(@alignCast(pUserData.?));
         // All looping is handled manually here (miniaudio looping is disabled).
-        // A duplicate delivery after the end was claimed is a no-op: it must
-        // neither restart the loop on the spent count nor re-fire EOB/EOS.
-        // is_done is the claim start() clears for each new play; the load
-        // only spares restartLoopOnEnd on the common repeat, the CAS below
-        // is the single-winner guard.
+        // Claim this end delivery first, before any loop spend: a duplicate
+        // delivery (miniaudio re-fires every step while at-end, and two
+        // deliveries can interleave) finds the claim taken and returns
+        // without spending a second loop, restarting a second time, or
+        // re-firing EOB/EOS. The is_done load spares the claim CAS on the
+        // terminal repeat; the is_done CAS below stays the single-winner
+        // guard on the end callbacks against a racing end().
         if (self.is_done.load(.acquire)) return;
+        if (!claimEosDelivery(self)) return;
         if (restartLoopOnEnd(self)) return;
         if (self.is_done.cmpxchgStrong(false, true, .acq_rel, .acquire) != null) return;
         self.is_started.store(false, .release);
@@ -2414,6 +2438,9 @@ pub const Sample = struct {
         if (self.is_started.load(.acquire)) return;
         self.loops_remaining.store(self.loop_count, .release);
         self.is_done.store(false, .release);
+        // Arm this play's end delivery: a duplicate bridge fire of the same
+        // end finds the claim taken and spends nothing (claimEosDelivery).
+        self.eos_claim.store(false, .release);
         self.is_paused.store(false, .release);
         self.was_stopped.store(false, .release);
         self.has_played.store(true, .release);
@@ -3145,6 +3172,9 @@ pub const Sample3D = struct {
     owned_buffer: ?[]u8 = null,
     is_initialized: bool = false,
     is_done: std.atomic.Value(bool) = .init(false),
+    // Claim token for the current play's end delivery (see claimEosDelivery):
+    // false until the bridge claims it, armed false by start() per play.
+    eos_claim: std.atomic.Value(bool) = .init(false),
     is_paused: std.atomic.Value(bool) = .init(false),
     was_stopped: std.atomic.Value(bool) = .init(false), // SMP_STOPPED only after explicit stop (else SMP_DONE)
     // Audibly started and not yet stopped/paused/ended: a repeat start is
@@ -3193,9 +3223,11 @@ pub const Sample3D = struct {
     fn eosCallbackBridge(pUserData: ?*anyopaque, pSound: ?*ma.ma_sound) callconv(.c) void {
         _ = pSound;
         const self: *Sample3D = @ptrCast(@alignCast(pUserData.?));
-        // As Sample's bridge: a duplicate delivery after the end was
-        // claimed is a no-op, and the CAS is the single-winner guard.
+        // As Sample's bridge: claim the delivery before any loop spend, so a
+        // duplicate delivery spends nothing and restarts nothing; the CAS
+        // below stays the single-winner guard on the end callback.
         if (self.is_done.load(.acquire)) return;
+        if (!claimEosDelivery(self)) return;
         if (restartLoopOnEnd(self)) return;
         if (self.is_done.cmpxchgStrong(false, true, .acq_rel, .acquire) != null) return;
         self.is_started.store(false, .release);
@@ -3482,6 +3514,8 @@ pub const Sample3D = struct {
         if (self.is_started.load(.acquire)) return;
         self.loops_remaining.store(self.loop_count, .release);
         self.is_done.store(false, .release);
+        // Arm this play's end delivery (see Sample.start).
+        self.eos_claim.store(false, .release);
         self.is_paused.store(false, .release);
         self.was_stopped.store(false, .release);
         self.is_started.store(true, .release);
@@ -3955,6 +3989,7 @@ test "EOB/EOS callbacks fire with single HSAMPLE arg" {
     s.* = undefined;
     s.loops_remaining.store(1, .release);
     s.is_done.store(false, .release);
+    s.eos_claim.store(false, .release);
     s.eob_callback = .init(@intFromPtr(&CbProbe.onEob));
     s.eos_callback = .init(@intFromPtr(&CbProbe.onEos));
     s.sob_callback = .init(0);
@@ -4017,9 +4052,11 @@ test "the end-of-sound bridge restarts a looping sample and clears the done flag
     try std.testing.expectEqual(@as(u32, 0), CbProbe.eos_calls);
     try std.testing.expectEqual(@as(i32, 0), s.loops_remaining.load(.acquire));
 
-    // Last finite iteration: count spent, done, end callbacks fire.
+    // Last finite iteration: count spent, done, end callbacks fire. The
+    // manual reset mirrors start(), which also re-arms the end claim.
     s.setLoopCount(1);
     s.is_done.store(false, .release);
+    s.eos_claim.store(false, .release);
     CbProbe.reset();
     Sample.eosCallbackBridge(s, null);
     try std.testing.expect(s.is_done.load(.acquire));
@@ -4029,6 +4066,43 @@ test "the end-of-sound bridge restarts a looping sample and clears the done flag
     Sample.eosCallbackBridge(s, null);
     try std.testing.expectEqual(@as(u32, 1), CbProbe.eob_calls);
     try std.testing.expectEqual(@as(u32, 1), CbProbe.eos_calls);
+}
+
+test "concurrent duplicate end deliveries spend one finite loop" {
+    // Two bridge deliveries of one end are one logical operation: miniaudio
+    // re-fires while at-end, so a duplicate must not spend a second loop or
+    // restart on the spent count. The claim runs before the spend, so the
+    // loser returns untouched however the deliveries interleave.
+    const allocator = std.testing.allocator;
+    const drv = try DigitalDriver.init(allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const s = try Sample.init(drv);
+    defer s.deinit();
+    const pcm = try allocator.alloc(u8, 4410 * 2);
+    defer allocator.free(pcm);
+    @memset(pcm, 0);
+    const wav = try buildWavFromPcm(allocator, pcm, 1, 44100, 16);
+    defer allocator.free(wav);
+    try s.loadFromMemory(wav, true);
+    s.setLoopCount(3);
+    s.eos_claim.store(false, .release);
+    var go = std.atomic.Value(bool).init(false);
+    const worker = struct {
+        fn run(sample: *Sample, start: *std.atomic.Value(bool)) void {
+            while (!start.load(.acquire)) std.atomic.spinLoopHint();
+            for (0..2000) |_| Sample.eosCallbackBridge(sample, null);
+        }
+    }.run;
+    const t1 = try std.Thread.spawn(.{}, worker, .{ s, &go });
+    const t2 = try std.Thread.spawn(.{}, worker, .{ s, &go });
+    go.store(true, .release);
+    t1.join();
+    t2.join();
+    // One delivery claimed the end and spent exactly one loop (3 -> 2); every
+    // duplicate found the claim taken. is_done stays clear: a finite loop
+    // restart is not the terminal end, so no end callback fires here.
+    try std.testing.expectEqual(@as(i32, 2), s.loops_remaining.load(.acquire));
+    try std.testing.expect(!s.is_done.load(.acquire));
 }
 
 test "memory loaders refuse an image past the file-load bound before copying" {
