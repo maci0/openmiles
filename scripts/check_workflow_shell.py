@@ -422,6 +422,7 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
 
 
 def main() -> int:
+    """Run the gate: exit 0 when every run block is clean, 1 when one is not."""
     parser = gate_parser(
         PROG,
         "Exit status: 0 every run block is clean, 1 one is not, 2 bad invocation.",

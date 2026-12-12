@@ -110,6 +110,7 @@ def _strip_quoted(line: str) -> str:
 
 
 def display_path(path: Path) -> str:
+    """Return `path` relative to the tree root, or the path itself."""
     try:
         return str(path.relative_to(ROOT))
     except ValueError:
@@ -117,6 +118,7 @@ def display_path(path: Path) -> str:
 
 
 def problems_for(path: Path, text: str) -> list[str]:
+    """Return every shipped-mode violation in one file's command lines."""
     problems = []
     shown = display_path(path)
     for lineno, raw in line_commands(text, path):
@@ -160,13 +162,15 @@ def problems_for(path: Path, text: str) -> list[str]:
 
 
 def default_files() -> list[Path]:
+    """Return the files audited when no argument names others."""
     files = [ROOT / "Makefile"]
     files += sorted((ROOT / ".github" / "workflows").glob("*.yml"))
     files += sorted((ROOT / "scripts").glob("*.sh"))
     return files
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
+    """Run the gate over the named files, or the tree's commands by default."""
     parser = gate_parser(
         PROG,
         "Exit status: 0 every timed or run command selects the shipped mode "

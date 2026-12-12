@@ -78,6 +78,7 @@ def link_target(raw: str) -> str | None:
 
 
 def main() -> int:  # ruff: ignore[complex-structure]
+    """Run the gate: exit 0 when the archive carries what it names, 1 when not."""
     ap = gate_parser(
         PROG,
         "Exit status: 0 the archive carries what it names, 1 it does not, 2 bad invocation.",

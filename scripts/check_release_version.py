@@ -371,7 +371,7 @@ def _newest_in_range(lo: str, hi: str, *paths: str) -> str | None:
     return _git("log", "-1", "--format=%H", f"{lo}..{hi}", "--", *paths)
 
 
-def pre_cut_problems(version: str, secs) -> list[str]:
+def pre_cut_problems(version: str, secs: list[tuple[str, str | None, str]]) -> list[str]:
     """Consumer-facing commits between the previous cut and this cut.
 
     The past-cut check cannot see them: when the cut commit is the newest
