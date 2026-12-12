@@ -41,6 +41,14 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-12
+
+### Changed
+
+- First tagged release since 0.11.0. It ships every change listed under
+  0.11.1 through 0.11.24, which were cut in `build.zig.zon` but never
+  tagged or published.
+
 ## [0.11.24] - 2026-12-12
 
 ### Fixed
@@ -3376,7 +3384,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.24...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/maci0/openmiles/compare/v0.11.24...v0.12.0
 [0.11.24]: https://github.com/maci0/openmiles/compare/v0.11.23...v0.11.24
 [0.11.23]: https://github.com/maci0/openmiles/compare/v0.11.22...v0.11.23
 [0.11.22]: https://github.com/maci0/openmiles/compare/v0.11.21...v0.11.22
