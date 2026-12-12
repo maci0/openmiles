@@ -19,6 +19,12 @@ const soundinfo = @import("../utils/soundinfo.zig");
 const atomic64 = @import("../utils/atomic64.zig");
 const clock = @import("../utils/clock.zig");
 const mss_version: u16 = @import("build_options").mss_version;
+// Sibling/owner types taken from their owners, not through the root hub
+// (filter.zig pattern): Provider is rib/provider.zig's, Filter is
+// engine/filter.zig's (which already imports this file for the driver
+// it attaches to, so the edge mirrors it and does not widen the hub).
+const rib_provider = @import("../rib/provider.zig");
+const filter_mod = @import("filter.zig");
 
 const mss_math = @import("../utils/mss_math.zig");
 const saturate = @import("../utils/saturate.zig");
@@ -873,7 +879,7 @@ pub const DigitalDriver = struct {
     // Lock order: below driver_table_mutex, above MixBus.effect_mutex,
     // never above either.
     registry_mutex: std.Io.Mutex = .init,
-    providers: std.ArrayListUnmanaged(*root.Provider),
+    providers: std.ArrayListUnmanaged(*rib_provider.Provider),
     // Timers are tracked only in root.global_timers (capped, drained at
     // shutdown); a per-driver list here was never appended to.
     samples: std.ArrayListUnmanaged(*Sample),
@@ -950,7 +956,7 @@ pub const DigitalDriver = struct {
     // set and could return a half pointer).
     driver_processors: [2]std.atomic.Value(usize) = @splat(.init(0)),
     // Filters opened on this driver, freed on driver close.
-    filters: std.ArrayListUnmanaged(*root.Filter) = .empty,
+    filters: std.ArrayListUnmanaged(*filter_mod.Filter) = .empty,
 
     pub fn init(allocator: std.mem.Allocator, frequency: u32, _: i32, channels: u32) !*DigitalDriver {
         log("DigitalDriver.init called: freq={d}, channels={d}\n", .{ frequency, channels });
@@ -1262,7 +1268,7 @@ pub const DigitalDriver = struct {
                 // provider_mutex (the lock adoptPlugin appends under), so
                 // no per-file snapshot allocation is needed.
                 if (root.driverPluginLoaded(self, resolved)) continue;
-                const p = root.Provider.load(alloc, full_path) catch |err| {
+                const p = rib_provider.Provider.load(alloc, full_path) catch |err| {
                     log("loadAllAsi: failed to load plugin '{s}': {any}\n", .{ name, err });
                     continue;
                 };
@@ -1661,7 +1667,7 @@ pub const Sample = struct {
     // deinit).
     bounded_mem_ctx: ?*BoundedMemCtx = null,
     // Set by AIL_set_sample_filter.
-    attached_filter: ?*root.Filter = null,
+    attached_filter: ?*filter_mod.Filter = null,
     // Built-in low-pass installed by AIL_set_sample_low_pass_cut_off /
     // AIL_set_stream_low_pass_cut_off. The exported setters must filter audio
     // themselves: no exported call attaches an AIL_open_filter filter

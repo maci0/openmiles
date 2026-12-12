@@ -72,7 +72,7 @@ pub fn MilesStartupEventSystem(driver: ?*anyopaque, command_buf_len: i32, memory
     // variables) is unreachable from the shutdown walk and never freed.
     ev.stateLock();
     defer ev.stateUnlock();
-    if (ev.g_root) |r| return @ptrCast(r);
+    if (ev.resolveSystem(0)) |r| return @ptrCast(r);
     const sys = openmiles.global_allocator.create(ev.EventSystem) catch |err| {
         openmiles.setLastErrorFmt("MilesStartupEventSystem: cannot allocate the event system ({any})", .{err});
         return null;
@@ -85,7 +85,7 @@ pub fn MilesStartupEventSystem(driver: ?*anyopaque, command_buf_len: i32, memory
     ev.cacheClear();
     ev.persistClear();
     ev.limitsClear();
-    ev.g_root = sys;
+    ev.installSystem(sys);
     log("MilesStartupEventSystem(driver={*}, cmdbuf={d})\n", .{ driver, command_buf_len });
     return @ptrCast(sys);
 }
@@ -96,9 +96,7 @@ pub fn MilesAddEventSystem(driver: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     // Count before allocating: systems are freed only at shutdown, so an
     // add-without-shutdown loop must stop at the ceiling (see
     // max_event_systems).
-    var system_count: usize = 0;
-    var walk = ev.g_root;
-    while (walk) |w| : (walk = w.next) system_count += 1;
+    const system_count: usize = ev.systemCount();
     if (system_count >= ev.max_event_systems) {
         log("MilesAddEventSystem: refusing a system: {d} are already live (the ceiling); shut one down before adding another\n", .{system_count});
         openmiles.setLastErrorFmt("MilesAddEventSystem: too many event systems ({d} live)", .{system_count});
@@ -112,15 +110,10 @@ pub fn MilesAddEventSystem(driver: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     errdefer openmiles.global_allocator.destroy(sys);
     // Fresh start as above: a system added after a shutdown must not inherit
     // the cleared run's registries.
-    if (ev.g_root == null) ev.cacheClear();
-    // append to the tail of the list (root must stay at index 0)
-    if (ev.g_root) |r| {
-        var tail = r;
-        while (tail.next) |n| tail = n;
-        tail.next = sys;
-    } else {
-        ev.g_root = sys;
-    }
+    if (ev.systemCount() == 0) ev.cacheClear();
+    // append to the tail of the list (root must stay at index 0): the owner
+    // walk keeps the tail splice out of this wrapper.
+    ev.appendSystem(sys);
     return @ptrCast(sys);
 }
 
@@ -138,8 +131,8 @@ pub fn MilesGetEventSystemState(system: ?*anyopaque, state: ?*MILESEVENTSTATE) c
     defer ev.stateUnlock();
     o.* = std.mem.zeroes(MILESEVENTSTATE);
     o.LoadedBankCount = @intCast(openmiles.soundbank.loadedCount());
-    o.LoadedSoundCount = @intCast(ev.g_cached.count());
-    o.PersistCount = @intCast(ev.g_persists.items.len);
+    o.LoadedSoundCount = @intCast(ev.countCachedSounds());
+    o.PersistCount = @intCast(ev.countPersists());
     o.PlayingSoundCount = @intCast(ev.expireAndReapInstances(openmiles.getMsCount64()));
     if (ev.resolveSystem(@intFromPtr(system))) |sys| {
         o.CommandBufferSize = sys.command_buffer_size;
@@ -196,44 +189,19 @@ pub fn MilesEnqueueEventByName(name: ?[*:0]const u8) callconv(.winapi) u64 {
 pub fn MilesBeginEventQueueProcessing() callconv(.winapi) i32 {
     ev.stateLock();
     defer ev.stateUnlock();
-    const now = openmiles.getMsCount64();
-    for (ev.g_instances.items) |inst| {
-        if (inst.status == ev.STATUS_PENDING) {
-            inst.status = ev.STATUS_PLAYING;
-            // An instance paused before its queue turn keeps the pause: stamping
-            // start_ms would let it expire while the caller holds it suspended.
-            if (inst.paused) inst.paused_at_ms = now else inst.start_ms = now;
-        }
-    }
+    ev.beginQueueProcessing(openmiles.getMsCount64());
     return 0;
 }
 pub fn MilesCompleteEventQueueProcessing() callconv(.winapi) i32 {
     ev.stateLock();
     defer ev.stateUnlock();
-    // One pass, one clock reading: expire and drop each instance in the same
-    // visit. Survivors compact in place behind the write cursor (which never
-    // passes the read cursor), not by orderedRemove memmoving the tail per
-    // reap; their relative order, which the id-ordered enumerate walk reads,
-    // is unchanged.
-    const now = openmiles.getMsCount64();
-    var w: usize = 0;
-    for (ev.g_instances.items) |inst| {
-        ev.expireInstanceAt(inst, now);
-        if (inst.status == ev.STATUS_COMPLETE) {
-            ev.destroyInstance(inst);
-            continue;
-        }
-        ev.g_instances.items[w] = inst;
-        w += 1;
-    }
-    ev.g_instances.shrinkRetainingCapacity(w);
+    ev.completeQueueProcessing(openmiles.getMsCount64());
     return 0;
 }
 pub fn MilesClearEventQueue() callconv(.winapi) void {
     ev.stateLock();
     defer ev.stateUnlock();
-    for (ev.g_instances.items) |inst| ev.destroyInstance(inst);
-    ev.g_instances.clearRetainingCapacity();
+    ev.clearQueue();
 }
 
 pub fn MilesStartSoundInstance(_: ?*anyopaque, sound_name: ?[*:0]const u8, _: u32, _: i32, labels: ?[*:0]const u8, user_buffer: ?*anyopaque, user_buffer_len: i32, _: i32) callconv(.winapi) u64 {
@@ -265,53 +233,21 @@ pub fn MilesStopSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.wi
     }) else null;
     defer if (owned) |q| openmiles.global_allocator.free(q);
     const query: []const u8 = if (owned) |q| q else if (labels) |p| std.mem.span(p) else "";
-    // One forward compaction: survivors shift down in place (id-ordered, as
-    // in expireAndReapInstances) and the tail shrinks once, not
-    // O(removed * live) orderedRemove memmoves. Destroys run in the same
-    // order; the query is read only from the snapshot above.
-    var n: u64 = 0;
-    var w: usize = 0;
-    for (ev.g_instances.items) |inst| {
-        if (ev.matchFilterSpan(inst, query, filter)) {
-            ev.destroyInstance(inst);
-            n += 1;
-        } else {
-            ev.g_instances.items[w] = inst;
-            w += 1;
-        }
-    }
-    ev.g_instances.shrinkRetainingCapacity(w);
-    return n;
+    // The query is read only from the snapshot above; the compaction
+    // itself is the owner's.
+    return ev.stopInstances(query, filter);
 }
 pub fn MilesPauseSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.winapi) u64 {
     ev.stateLock();
     defer ev.stateUnlock();
-    const now = openmiles.getMsCount64();
     const query: []const u8 = if (labels) |p| std.mem.span(p) else "";
-    var n: u64 = 0;
-    for (ev.g_instances.items) |inst| {
-        if (inst.paused) continue;
-        if (!ev.matchFilterSpan(inst, query, filter)) continue;
-        inst.paused = true;
-        inst.paused_at_ms = now;
-        n += 1;
-    }
-    return n;
+    return ev.pauseInstances(query, filter, openmiles.getMsCount64());
 }
 pub fn MilesResumeSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.winapi) u64 {
     ev.stateLock();
     defer ev.stateUnlock();
-    const now = openmiles.getMsCount64();
     const query: []const u8 = if (labels) |p| std.mem.span(p) else "";
-    var n: u64 = 0;
-    for (ev.g_instances.items) |inst| {
-        if (!inst.paused) continue;
-        if (!ev.matchFilterSpan(inst, query, filter)) continue;
-        inst.paused = false;
-        if (now > inst.paused_at_ms) inst.start_ms += now - inst.paused_at_ms;
-        n += 1;
-    }
-    return n;
+    return ev.resumeInstances(query, filter, openmiles.getMsCount64());
 }
 pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque, status: i32, labels: ?[*:0]const u8, search_for_id: u64, out_info: ?*anyopaque) callconv(.winapi) i32 {
     _ = system;
@@ -341,34 +277,12 @@ pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque,
     // (nextId starts at 1).
     const cursor_raw = @intFromPtr(np.*);
     const after_id: u64 = if (cursor_raw == std.math.maxInt(usize) or cursor_raw == 0) 0 else cursor_raw;
-    var found: ?*ev.SoundInstance = null;
     // Skip by id before matchFilter (tokenize + glob per label): entries at
     // or before the cursor cannot match again on this walk, so each entry
-    // gets one glob attempt per walk, not O(N^2).
-    var start: usize = 0;
-    if (after_id != 0) {
-        var lo: usize = 0;
-        var hi: usize = ev.g_instances.items.len;
-        while (lo < hi) {
-            ev.enumerate_for_test_visits += 1;
-            const mid = lo + (hi - lo) / 2;
-            if (ev.g_instances.items[mid].instance_id <= after_id) {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        start = lo;
-    }
+    // gets one glob attempt per walk, not O(N^2). The suffix scan itself
+    // is the owner's; this wrapper keeps the cursor/id arithmetic.
     const query: []const u8 = if (labels) |p| std.mem.span(p) else "";
-    for (ev.g_instances.items[start..]) |inst| {
-        ev.enumerate_for_test_visits += 1;
-        ev.expireInstanceAt(inst, now);
-        if (!ev.matchFilterSpan(inst, query, filter)) continue;
-        found = inst;
-        break;
-    }
-    const inst = found orelse return 0;
+    const inst = ev.findNextInstance(after_id, query, filter, now) orelse return 0;
     // The cursor is a pointer, so the id travels as usize, not u64:
     // @ptrFromInt on a 64-bit id does not compile for the shipped 32-bit x86
     // DLL. Ids are sequential from 1, one per instance, so they fit for any
@@ -401,33 +315,19 @@ pub fn MilesEnumeratePresetPersists(system: ?*anyopaque, io_next: ?*?*anyopaque,
     defer ev.stateUnlock();
     const first = @intFromPtr(np.*) == std.math.maxInt(usize) or @intFromPtr(np.*) == 0;
     const idx: usize = if (first) 0 else @intFromPtr(np.*);
-    if (idx >= ev.g_persists.items.len) {
+    const found = ev.persistAt(@intCast(idx)) orelse {
         np.* = @ptrFromInt(idx);
         if (out_name) |o| o.* = null;
         return 0;
-    }
-    if (out_name) |o| o.* = ev.g_persists.items[idx].ptr;
+    };
+    if (out_name) |o| o.* = found;
     np.* = @ptrFromInt(idx + 1);
     return 1;
 }
 pub fn MilesSetSoundStartOffset(instance: usize, offset: i32, is_ms: i32) callconv(.winapi) void {
     ev.stateLock();
     defer ev.stateUnlock();
-    // g_instances is id-ordered: exact-id lookup is a binary search.
-    var lo: usize = 0;
-    var hi: usize = ev.g_instances.items.len;
-    while (lo < hi) {
-        const mid = lo + (hi - lo) / 2;
-        const id = ev.g_instances.items[mid].instance_id;
-        if (id < instance) {
-            lo = mid + 1;
-        } else if (id > instance) {
-            hi = mid;
-        } else {
-            ev.setInstanceStartOffsetAt(ev.g_instances.items[mid], openmiles.getMsCount64(), offset, is_ms);
-            return;
-        }
-    }
+    ev.setInstanceStartOffset(instance, openmiles.getMsCount64(), offset, is_ms);
 }
 pub fn MilesSetSoundLabelLimits(system: ?*anyopaque, sound_limits: ?[*:0]const u8) callconv(.winapi) i32 {
     _ = system;
@@ -506,16 +406,14 @@ pub fn MilesGetEventLength(event_name: ?[*:0]const u8) callconv(.winapi) i32 {
 pub fn MilesTextDumpEventSystem() callconv(.winapi) ?[*:0]u8 {
     ev.stateLock();
     defer ev.stateUnlock();
-    var sys_count: i32 = 0;
-    var s = ev.g_root;
-    while (s) |sys| : (s = sys.next) sys_count += 1;
+    const sys_count: i32 = @intCast(ev.systemCount());
     _ = ev.expireAndReapInstances(openmiles.getMsCount64());
     var buf: [512]u8 = undefined;
     const text = std.fmt.bufPrint(&buf, "Event System Count: {d}\nSystem #1\nSound Source Count: {d}\nSound Instance Count: {d}\nPersistent Preset Count: {d}\nLoaded Bank Count: {d}\n", .{
         sys_count,
-        ev.g_cached.count(),
-        ev.g_instances.items.len,
-        ev.g_persists.items.len,
+        ev.countCachedSounds(),
+        ev.countInstances(),
+        ev.countPersists(),
         openmiles.soundbank.loadedCount(),
     }) catch |err| {
         openmiles.setLastErrorFmt("Cannot format the event system status ({any})", .{err});

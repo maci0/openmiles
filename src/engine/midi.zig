@@ -18,6 +18,10 @@ const fs_compat = @import("../utils/fs_compat.zig");
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
 const limits = @import("../utils/limits.zig");
 const atomic64 = @import("../utils/atomic64.zig");
+// MsPosition owner (filter.zig pattern): taken from digital.zig directly,
+// not through the root hub's Sample alias, so the one MsPosition type is
+// shared without routing the sibling import through root.zig.
+const digital = @import("digital.zig");
 
 // tml_message lays its parameter union out as two bytes at offsets 6 and 7
 // (key/control/program over velocity/control_value, pitch_bend the u16 over
@@ -1877,8 +1881,9 @@ pub const Sequence = struct {
 
     // One MsPosition for every getMsPosition(): defined by Sample
     // (engine/digital.zig), aliased by Sample3D and here so copies cannot
-    // drift.
-    pub const MsPosition = root.Sample.MsPosition;
+    // drift. Taken from the owner module directly (filter.zig pattern),
+    // not through the root hub's Sample alias.
+    pub const MsPosition = digital.Sample.MsPosition;
 
     pub fn getMsPosition(self: *Sequence) MsPosition {
         return .{

@@ -1,11 +1,13 @@
 //! ASI plugin stream decoder: decoded plugin output presented as a miniaudio source.
 
 const std = @import("std");
-// Hub import kept for the allocator and RIB_INTERFACE_ENTRY; leaf-only
+// Hub import kept for the allocator and readWholeFile; leaf-only
 // needs (log, fs, ceiling, result text, handle registry) come from their
 // utils owners so this file does not reach them through the hub
-// (root.zig pattern). io is the single-threaded global, as in input.zig.
+// (root.zig pattern), and RIB_INTERFACE_ENTRY from its rib/ owner
+// (filter.zig pattern). io is the single-threaded global, as in input.zig.
 const root = @import("../root.zig");
+const rib_provider = @import("../rib/provider.zig");
 const handle_registry = @import("../utils/handle_registry.zig");
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 const ma = @import("ma_c");
@@ -153,8 +155,8 @@ fn openmiles_ASI_stream_attribute(stream: *ASI_stream, name: [*:0]const u8) call
     return 0;
 }
 
-pub fn get_ASI_INTERFACE() [7]root.RIB_INTERFACE_ENTRY {
-    return [_]root.RIB_INTERFACE_ENTRY{
+pub fn get_ASI_INTERFACE() [7]rib_provider.RIB_INTERFACE_ENTRY {
+    return [_]rib_provider.RIB_INTERFACE_ENTRY{
         .{ .entry_type = .RIB_FUNCTION, .name = "ASI stream open", .token = @intFromPtr(&openmiles_ASI_stream_open), .subtype = 0 },
         .{ .entry_type = .RIB_FUNCTION, .name = "ASI stream close", .token = @intFromPtr(&openmiles_ASI_stream_close), .subtype = 0 },
         .{ .entry_type = .RIB_FUNCTION, .name = "ASI stream process", .token = @intFromPtr(&openmiles_ASI_stream_process), .subtype = 0 },

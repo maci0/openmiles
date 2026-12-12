@@ -757,6 +757,181 @@ pub fn destroyInstance(inst: *SoundInstance) void {
     root.global_allocator.destroy(inst);
 }
 
+// Queue/instance sweeps and counts the Miles* ABI delegates to, so
+// api/miles.zig holds wrappers only and never mutates g_instances
+// storage (its header contract). Semantics match the former inline
+// api bodies exactly. Caller holds state_mutex, as every other
+// g_instances walk here does.
+pub fn beginQueueProcessing(now: u64) void {
+    for (g_instances.items) |inst| {
+        if (inst.status == STATUS_PENDING) {
+            inst.status = STATUS_PLAYING;
+            // An instance paused before its queue turn keeps the pause: stamping
+            // start_ms would let it expire while the caller holds it suspended.
+            if (inst.paused) inst.paused_at_ms = now else inst.start_ms = now;
+        }
+    }
+}
+
+pub fn completeQueueProcessing(now: u64) void {
+    // One pass, one clock reading: expire and drop each instance in the same
+    // visit. Survivors compact in place behind the write cursor (which never
+    // passes the read cursor), not by orderedRemove memmoving the tail per
+    // reap; their relative order, which the id-ordered enumerate walk reads,
+    // is unchanged.
+    var w: usize = 0;
+    for (g_instances.items) |inst| {
+        expireInstanceAt(inst, now);
+        if (inst.status == STATUS_COMPLETE) {
+            destroyInstance(inst);
+            continue;
+        }
+        g_instances.items[w] = inst;
+        w += 1;
+    }
+    g_instances.shrinkRetainingCapacity(w);
+}
+
+pub fn clearQueue() void {
+    for (g_instances.items) |inst| destroyInstance(inst);
+    g_instances.clearRetainingCapacity();
+}
+
+// Stop matching instances with one forward compaction: survivors shift
+// down in place (id-ordered, as in expireAndReapInstances) and the tail
+// shrinks once, not O(removed * live) orderedRemove memmoves. Destroys
+// run in the same order; the query is read only from the caller's
+// snapshot (the api snapshots it because the query may alias a freed
+// sound_name). Returns the count stopped.
+pub fn stopInstances(query: []const u8, filter: u64) u64 {
+    var n: u64 = 0;
+    var w: usize = 0;
+    for (g_instances.items) |inst| {
+        if (matchFilterSpan(inst, query, filter)) {
+            destroyInstance(inst);
+            n += 1;
+        } else {
+            g_instances.items[w] = inst;
+            w += 1;
+        }
+    }
+    g_instances.shrinkRetainingCapacity(w);
+    return n;
+}
+
+pub fn pauseInstances(query: []const u8, filter: u64, now: u64) u64 {
+    var n: u64 = 0;
+    for (g_instances.items) |inst| {
+        if (inst.paused) continue;
+        if (!matchFilterSpan(inst, query, filter)) continue;
+        inst.paused = true;
+        inst.paused_at_ms = now;
+        n += 1;
+    }
+    return n;
+}
+
+pub fn resumeInstances(query: []const u8, filter: u64, now: u64) u64 {
+    var n: u64 = 0;
+    for (g_instances.items) |inst| {
+        if (!inst.paused) continue;
+        if (!matchFilterSpan(inst, query, filter)) continue;
+        inst.paused = false;
+        if (now > inst.paused_at_ms) inst.start_ms += now - inst.paused_at_ms;
+        n += 1;
+    }
+    return n;
+}
+
+// Next matching instance past `after_id` for one enumerate walk step:
+// binary-search to the suffix past the cursor, then one forward pass
+// expiring each visited instance inline (expiry only stamps COMPLETE;
+// reaping stays with the poll sweeps, so the list is not compacted under
+// the enumeration). Caller holds state_mutex.
+pub fn findNextInstance(after_id: u64, query: []const u8, filter: u64, now: u64) ?*SoundInstance {
+    var start: usize = 0;
+    if (after_id != 0) {
+        var lo: usize = 0;
+        var hi: usize = g_instances.items.len;
+        while (lo < hi) {
+            enumerate_for_test_visits += 1;
+            const mid = lo + (hi - lo) / 2;
+            if (g_instances.items[mid].instance_id <= after_id) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        start = lo;
+    }
+    for (g_instances.items[start..]) |inst| {
+        enumerate_for_test_visits += 1;
+        expireInstanceAt(inst, now);
+        if (!matchFilterSpan(inst, query, filter)) continue;
+        return inst;
+    }
+    return null;
+}
+
+// Seek one instance by id: g_instances is id-ordered, so exact-id lookup
+// is a binary search. Caller holds state_mutex.
+pub fn setInstanceStartOffset(instance_id: usize, now: u64, offset: i32, is_ms: i32) void {
+    var lo: usize = 0;
+    var hi: usize = g_instances.items.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        const id = g_instances.items[mid].instance_id;
+        if (id < instance_id) {
+            lo = mid + 1;
+        } else if (id > instance_id) {
+            hi = mid;
+        } else {
+            setInstanceStartOffsetAt(g_instances.items[mid], now, offset, is_ms);
+            return;
+        }
+    }
+}
+
+pub fn countCachedSounds() usize {
+    return g_cached.count();
+}
+
+pub fn countPersists() usize {
+    return g_persists.items.len;
+}
+
+pub fn countInstances() usize {
+    return g_instances.items.len;
+}
+
+pub fn persistAt(idx: u32) ?[*:0]const u8 {
+    if (idx >= g_persists.items.len) return null;
+    return g_persists.items[idx].ptr;
+}
+
+pub fn systemCount() usize {
+    var n: usize = 0;
+    var s = g_root;
+    while (s) |sys| : (s = sys.next) n += 1;
+    return n;
+}
+
+pub fn installSystem(sys: *EventSystem) void {
+    sys.next = g_root;
+    g_root = sys;
+}
+
+// Append at the tail so the root stays at index 0 (MilesAddEventSystem).
+pub fn appendSystem(sys: *EventSystem) void {
+    if (g_root) |r| {
+        var tail = r;
+        while (tail.next) |n| tail = n;
+        tail.next = sys;
+    } else {
+        g_root = sys;
+    }
+}
+
 // Create a tracked instance for a start-sound step. soundname is taken up to the
 // first ':'; its duration is resolved from the loaded-bank container.
 pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []const u8, user_buffer: ?*anyopaque, ubl: i32) u64 {

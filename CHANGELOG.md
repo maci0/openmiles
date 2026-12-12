@@ -54,6 +54,15 @@ OpenMiles records notable changes using
   other argument (exit 2, usage error on stderr) instead of printing help
   and exiting 0, as the shell gates and C/Zig harnesses already did; a
   sole `-h`/`--help` still prints help on stdout, exit 0.
+- Internal dependency direction: `src/engine/asi.zig`,
+  `src/engine/midi.zig` and `src/engine/digital.zig` name
+  `RIB_INTERFACE_ENTRY`, `Sample.MsPosition`, `Provider` and `Filter`
+  from their owning modules instead of through the `root.zig` hub,
+  and the Miles 9.x queue/instance sweeps and counts moved from
+  `src/api/miles.zig` into `src/engine/miles_events.zig`, so the ABI
+  file holds wrappers only and no longer mutates the owner's
+  `g_instances`/`g_root`/`g_cached`/`g_persists` storage. No
+  caller-visible behaviour change.
 
 ## [0.14.11] - 2026-12-12
 
