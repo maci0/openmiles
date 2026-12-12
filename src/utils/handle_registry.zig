@@ -13,10 +13,8 @@
 //! `registry_allocator` below), never a caller's. A per-test
 //! (leak-checked) allocator would report the registries' growth as
 //! that test's leaks and, once that allocator is gone, leave the maps
-//! pointing into freed memory for the next test to dereference. The
-//! caller allocator is therefore unused by the registry; it stays in
-//! the signatures so callers keep naming the allocator their handle
-//! was created with.
+//! pointing into freed memory for the next test to dereference. Callers
+//! therefore pass no allocator.
 
 const std = @import("std");
 const log = @import("logger.zig").log;
@@ -155,8 +153,7 @@ var released_handles: KeySet = .{};
 /// Record `addr` as a live `kind` handle. Called at creation; failure to
 /// record (allocation) only loses repeat-close forgiveness, never the
 /// handle.
-pub fn trackLiveHandle(allocator: std.mem.Allocator, kind: HandleKind, addr: usize) void {
-    _ = allocator;
+pub fn trackLiveHandle(kind: HandleKind, addr: usize) void {
     mutex.lockUncancelable(io);
     defer mutex.unlock(io);
     const key = packKey(kind, addr);
@@ -179,8 +176,7 @@ pub fn trackLiveHandle(allocator: std.mem.Allocator, kind: HandleKind, addr: usi
 /// this is the gate before any field read. An address never tracked (past
 /// the live cap, or never tracked) and still untracked reads false, so
 /// such a caller keeps its old path exactly as before.
-pub fn isHandleReleased(allocator: std.mem.Allocator, kind: HandleKind, addr: usize) bool {
-    _ = allocator;
+pub fn isHandleReleased(kind: HandleKind, addr: usize) bool {
     mutex.lockUncancelable(io);
     defer mutex.unlock(io);
     const key = packKey(kind, addr);
@@ -188,8 +184,12 @@ pub fn isHandleReleased(allocator: std.mem.Allocator, kind: HandleKind, addr: us
     return released_handles.contains(key);
 }
 
-pub fn claimHandleRelease(allocator: std.mem.Allocator, kind: HandleKind, addr: usize) bool {
-    _ = allocator;
+/// Claim one release of `addr`/`kind`: true the first time (the live entry
+/// is removed and the address retained as released), false on every repeat
+/// (live entry gone, released entry present). Address-only: `addr` may
+/// name freed memory and is never dereferenced. A handle that was never
+/// tracked (past the live cap) claims true once, by absence.
+pub fn claimHandleRelease(kind: HandleKind, addr: usize) bool {
     mutex.lockUncancelable(io);
     defer mutex.unlock(io);
     const key = packKey(kind, addr);
@@ -208,26 +208,23 @@ const testing = std.testing;
 
 test "track then claim once; a repeat claim is refused until re-tracked" {
     // The global sets grow through the registry's own process-stable
-    // allocator, never the caller's, so no test allocator reports them.
-    // Addresses are unique to this test. The allocator argument is
-    // ignored (see above), so pass the test allocator, never the root hub.
-    const alloc = testing.allocator;
-    trackLiveHandle(alloc, .sample, 0x5a0001);
+    // allocator, never a test allocator, so no test reports them.
+    // Addresses are unique to this test.
+    trackLiveHandle(.sample, 0x5a0001);
     // Duplicate track is a no-op: one claim still succeeds exactly once.
-    trackLiveHandle(alloc, .sample, 0x5a0001);
-    try testing.expect(claimHandleRelease(alloc, .sample, 0x5a0001));
-    try testing.expect(!claimHandleRelease(alloc, .sample, 0x5a0001));
+    trackLiveHandle(.sample, 0x5a0001);
+    try testing.expect(claimHandleRelease(.sample, 0x5a0001));
+    try testing.expect(!claimHandleRelease(.sample, 0x5a0001));
     // The same address under another kind is a different handle.
-    try testing.expect(claimHandleRelease(alloc, .filter, 0x5a0001));
-    trackLiveHandle(alloc, .sample, 0x5a0001);
-    try testing.expect(claimHandleRelease(alloc, .sample, 0x5a0001));
-    try testing.expect(!claimHandleRelease(alloc, .sample, 0x5a0001));
+    try testing.expect(claimHandleRelease(.filter, 0x5a0001));
+    trackLiveHandle(.sample, 0x5a0001);
+    try testing.expect(claimHandleRelease(.sample, 0x5a0001));
+    try testing.expect(!claimHandleRelease(.sample, 0x5a0001));
 }
 
 test "an untracked address claims true once, by absence" {
-    const alloc = testing.allocator;
-    try testing.expect(claimHandleRelease(alloc, .timer, 0x5a0002));
-    try testing.expect(!claimHandleRelease(alloc, .timer, 0x5a0002));
+    try testing.expect(claimHandleRelease(.timer, 0x5a0002));
+    try testing.expect(!claimHandleRelease(.timer, 0x5a0002));
 }
 
 test "KeySet removes, re-inserts, and evicts oldest first" {

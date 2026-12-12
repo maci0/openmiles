@@ -61,14 +61,14 @@ pub const Redbook = struct {
         errdefer ceilings.releaseSlot(&live_redbooks);
         const self = try allocator.create(Redbook);
         self.* = .{ .allocator = allocator };
-        handle_registry.trackLiveHandle(self.allocator, .redbook, @intFromPtr(self));
+        handle_registry.trackLiveHandle(.redbook, @intFromPtr(self));
         return self;
     }
 
     pub fn deinit(self: *Redbook) void {
         // Claim by address first, touching no field, as Sample.deinit
         // does: a repeat release names freed memory.
-        if (!handle_registry.claimHandleRelease(self.allocator, .redbook, @intFromPtr(self))) {
+        if (!handle_registry.claimHandleRelease(.redbook, @intFromPtr(self))) {
             log("Redbook.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }

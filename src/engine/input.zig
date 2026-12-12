@@ -88,14 +88,14 @@ pub const Input = struct {
             allocator.destroy(self);
             return error.CaptureBufferAllocFailed;
         };
-        handle_registry.trackLiveHandle(self.allocator, .input, @intFromPtr(self));
+        handle_registry.trackLiveHandle(.input, @intFromPtr(self));
         return self;
     }
 
     pub fn deinit(self: *Input) void {
         // Claim by address first, touching no field, as Sample.deinit
         // does: a repeat release names freed memory.
-        if (!handle_registry.claimHandleRelease(self.allocator, .input, @intFromPtr(self))) {
+        if (!handle_registry.claimHandleRelease(.input, @intFromPtr(self))) {
             log("Input.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }

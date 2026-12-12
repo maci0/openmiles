@@ -44,24 +44,9 @@ pub const scrubForStderr = logger.scrubErrorCopy;
 const handle_registry = @import("utils/handle_registry.zig");
 pub const HandleKind = handle_registry.HandleKind;
 
-/// Wrappers over utils/handle_registry.zig passing the current
-/// `global_allocator` (tests swap it per test), so existing
-/// `openmiles.trackLiveHandle` / `.claimHandleRelease` callers keep their
-/// spelling. Leaf files that cannot import this hub call the registry
-/// directly with their own handle allocator.
-pub fn trackLiveHandle(kind: HandleKind, addr: usize) void {
-    handle_registry.trackLiveHandle(global_allocator, kind, addr);
-}
-
-pub fn claimHandleRelease(kind: HandleKind, addr: usize) bool {
-    return handle_registry.claimHandleRelease(global_allocator, kind, addr);
-}
-
-/// See `handle_registry.isHandleReleased`: address-only repeat gate for a
-/// possibly-freed handle, before any field read.
-pub fn isHandleReleased(kind: HandleKind, addr: usize) bool {
-    return handle_registry.isHandleReleased(global_allocator, kind, addr);
-}
+pub const trackLiveHandle = handle_registry.trackLiveHandle;
+pub const claimHandleRelease = handle_registry.claimHandleRelease;
+pub const isHandleReleased = handle_registry.isHandleReleased;
 pub const fs_compat = @import("utils/fs_compat.zig");
 pub const wide = @import("utils/wide.zig");
 pub const removeFirst = @import("utils/list.zig").removeFirst;
