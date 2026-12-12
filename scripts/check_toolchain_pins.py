@@ -533,6 +533,7 @@ def contributing_problems(floor, pins):
         "ruff": pins.get("RUFF_VERSION"),
         "yamllint": pins.get("YAMLLINT_VERSION"),
         "shellcheck": pins.get("SHELLCHECK_VERSION"),
+        "readelf": pins.get("OBJDUMP_VERSION"),
         "Python": pins.get("PYTHON_VERSION"),
         "zip": pins.get("ZIP_VERSION"),
         "git": pins.get("GIT_MIN_VERSION"),

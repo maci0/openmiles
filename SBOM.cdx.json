@@ -934,6 +934,33 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:generic/readelf@2.42",
+      "name": "readelf",
+      "version": "2.42",
+      "scope": "excluded",
+      "purl": "pkg:generic/readelf@2.42",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.gnu.org/software/binutils/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:generic/zip@3.0",
       "name": "zip",
       "version": "3.0",
@@ -1352,6 +1379,10 @@
     },
     {
       "ref": "pkg:generic/objdump@2.42",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:generic/readelf@2.42",
       "dependsOn": []
     },
     {

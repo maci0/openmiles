@@ -160,20 +160,28 @@ ACTION_LICENSES = {
 # (Makefile OBJDUMP_VERSION/ZIP_VERSION/PYTHON_VERSION/GIT_MIN_VERSION/
 # GH_MIN_VERSION). Not downloaded like uv/shellcheck/zig, so no digest, but
 # the pin is part of the verification surface (objdump parses the shipped PE,
-# zip writes the shipped archive, python runs every gate, git reads the
-# history the release-version gate fails closed on, gh views and publishes
-# the release draft under a write token), so scanners must see which
+# readelf asserts the ELF hardening, zip writes the shipped archive, python
+# runs every gate, git reads the history the release-version gate fails
+# closed on, gh views and publishes the release draft under a write token),
+# so scanners must see which
 # versions gated the release. Licenses: binutils GPL-3.0-or-later, Info-ZIP
 # its own BSD-style terms, Python PSF-2.0, git GPL-2.0-only, gh MIT.
 #
 # git and gh are floors (GIT_MIN_VERSION/GH_MIN_VERSION, >=) and python a
 # minor (PYTHON_VERSION, any 3.12.x); recorded as exact versions, a scanner
 # would match advisories for releases that never ran, so they carry an
-# openmiles:version-constraint property. objdump and zip are exact pins.
+# openmiles:version-constraint property. objdump, readelf and zip are exact pins.
 SYSTEM_TOOLS = (
     # name, version var, license id or name, external reference, constraint
     (
         "objdump",
+        "OBJDUMP_VERSION",
+        "GPL-3.0-or-later",
+        "https://www.gnu.org/software/binutils/",
+        None,
+    ),
+    (
+        "readelf",
         "OBJDUMP_VERSION",
         "GPL-3.0-or-later",
         "https://www.gnu.org/software/binutils/",
