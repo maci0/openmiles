@@ -8,7 +8,7 @@ const Provider = openmiles.Provider;
 
 pub fn AIL_enumerate_3D_providers(next: *?*anyopaque, handle: *?*Provider, name: *[*:0]const u8) callconv(.winapi) i32 {
     log("AIL_enumerate_3D_providers(next={*}, handle={*}, name={*})\n", .{ next, handle, name });
-    const idx: usize = if (next.*) |v| @intFromPtr(v) else 0;
+    const idx: usize = openmiles.enumCursorIndex(next.*);
     if (idx == 0 and openmiles.startupProvider() != null) {
         handle.* = openmiles.startupProvider();
         name.* = "OpenMiles Software 3D";
@@ -661,9 +661,9 @@ pub fn AIL_set_3D_provider_preference(provider: *anyopaque, name: [*:0]const u8,
         AIL_set_3D_distance_factor(dig, @as(*const f32, @ptrCast(@alignCast(val))).*);
     }
 }
-// The cursor in `next` is the table index; 0 on the first call.
+// The cursor in `next` is the table index; null or MSS_FIRST starts.
 fn enumerateAttrs(next: *?*anyopaque, name: *[*:0]const u8, table: []const [*:0]const u8) i32 {
-    const idx: usize = if (next.*) |v| @intFromPtr(v) else 0;
+    const idx: usize = openmiles.enumCursorIndex(next.*);
     if (idx < table.len) {
         name.* = table[idx];
         next.* = @ptrFromInt(idx + 1);

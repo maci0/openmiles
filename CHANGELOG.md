@@ -46,6 +46,11 @@ OpenMiles records notable changes using
 - v7 sample-stage attributes now route filter stages (1-8) to the sample's
   attached filter instead of silently doing nothing; decoder/merge stages
   stay no-ops, as the v8 stage-property spelling already behaved.
+- Pre-v7 `HMSSENUM` enumerators (`AIL_enumerate_filters`,
+  `AIL_enumerate_3D_providers`, `RIB_enumerate_providers`, and the filter,
+  3D, interface, and sample-stage attribute walks) now start a walk seeded
+  with `MSS_FIRST` (-1) instead of returning an empty walk, matching the
+  v8 and `Miles*` walks and the shared `HMSSENUM` cursor type.
 
 ## [0.14.4] - 2026-12-12
 

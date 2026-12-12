@@ -57,7 +57,7 @@ pub fn AIL_set_filter_attribute(filter_ptr: *anyopaque, name: [*:0]const u8, val
 }
 // AIL_enumerate_filters(HPROENUM *next, HPROVIDER *dest, C8 **name)
 pub fn AIL_enumerate_filters(next: *?*anyopaque, dest: *?*Provider, name: *[*:0]const u8) callconv(.winapi) i32 {
-    const idx: usize = if (next.*) |v| @intFromPtr(v) else 0;
+    const idx: usize = openmiles.enumCursorIndex(next.*);
     if (idx == 0) {
         dest.* = openmiles.startupProvider();
         name.* = openmiles.builtin_filter_name;
@@ -70,7 +70,7 @@ pub fn AIL_enumerate_filters(next: *?*anyopaque, dest: *?*Provider, name: *[*:0]
 }
 pub fn AIL_enumerate_filter_attributes(filter: *anyopaque, next: *?*anyopaque, name: *[*:0]const u8) callconv(.winapi) i32 {
     _ = filter;
-    const idx: usize = if (next.* == null) 0 else @intFromPtr(next.*);
+    const idx: usize = openmiles.enumCursorIndex(next.*);
     if (idx >= filter_attr_names.len) {
         // MSSENUM contract: the terminal call clears cursor and destination,
         // so a loop following `next` terminates and a caller reading the name

@@ -61,8 +61,9 @@ pub fn RIB_enumerate_providers(name: [*:0]const u8, next: ?*?*anyopaque, handle:
     const iface_name = std.mem.span(name);
     log("RIB_enumerate_providers(name='{s}', next={*}, handle={*})\n", .{ iface_name, next, handle });
 
-    // next.* encodes cursor position: null means start, otherwise (last_returned_index + 1).
-    var cursor: usize = if (next) |n| if (n.*) |v| @intFromPtr(v) else 0 else 0;
+    // next.* encodes cursor position: null or MSS_FIRST means start,
+    // otherwise (last_returned_index + 1).
+    var cursor: usize = if (next) |n| openmiles.enumCursorIndex(n.*) else 0;
 
     // Indexed through the provider lock, not the backing slice, which a
     // concurrent scan's append could realloc mid-walk.
@@ -650,7 +651,7 @@ pub fn RIB_enumerate_interface(provider_opt: ?*Provider, name: [*:0]const u8, en
         // The cursor counts entries of the requested type in registration
         // order. Records carry their registered subtype, which
         // RIB_type_string needs.
-        const start: usize = if (next.*) |v| @intFromPtr(v) else 0;
+        const start: usize = openmiles.enumCursorIndex(next.*);
         var seen: usize = 0;
         for (iface.order.items) |entry| {
             if (entry.entry_type != want) continue;

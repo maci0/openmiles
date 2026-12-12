@@ -525,7 +525,7 @@ pub fn AIL_enumerate_sample_stage_attributes(s_opt: ?*Sample, next: *?*anyopaque
         return 0;
     }
     const names = [_][*:0]const u8{ "Cutoff", "Order" };
-    const idx: usize = if (next.*) |v| @intFromPtr(v) else 0;
+    const idx: usize = openmiles.enumCursorIndex(next.*);
     if (idx < names.len) {
         const out: *[*:0]const u8 = @ptrCast(@alignCast(dest));
         out.* = names[idx];

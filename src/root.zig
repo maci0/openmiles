@@ -422,6 +422,18 @@ pub const SEEK_SET: u32 = 0;
 pub const SEEK_CUR: u32 = 1;
 pub const SEEK_END: u32 = 2;
 
+/// MSS_FIRST (mss.h): the HMSSENUM seed that starts a walk. Every
+/// index-cursor enumerator decodes it (and null) to index 0, as the
+/// Miles* and v8 walks already did; the pre-v7 walks decoded -1 as a
+/// huge index and returned an empty walk on the documented seed.
+pub const mss_first: usize = std.math.maxInt(usize);
+
+pub fn enumCursorIndex(cursor: ?*anyopaque) usize {
+    if (cursor == null) return 0;
+    const raw = @intFromPtr(cursor);
+    return if (raw == mss_first) 0 else raw;
+}
+
 const FileCallbacks = struct {
     open: ?*const fn ([*:0]const u8, *u32) callconv(.winapi) u32 = null,
     close: ?*const fn (u32) callconv(.winapi) void = null,

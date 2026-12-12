@@ -10,7 +10,7 @@ const Sample = openmiles.Sample;
 const ma = openmiles.ma;
 const ceilings = openmiles.ceilings;
 
-const MSS_FIRST: usize = std.math.maxInt(usize);
+const MSS_FIRST: usize = openmiles.mss_first;
 
 /// Most live memory streams / event constructs. Each holds a growable
 /// buffer freed only by its close, so a create-without-close loop must
@@ -66,7 +66,7 @@ fn filterPropertyOn(filter: *openmiles.Filter, name: []const u8, before_value: ?
 /// in the Miles 9.x header.
 fn enumerateFilterProperties(next: *?*anyopaque, entry: *openmiles.RIB_INTERFACE_ENTRY) i32 {
     const names = [_][*:0]const u8{ "Cutoff", "Order" };
-    const idx: usize = if (next.* == null or next.* == @as(?*anyopaque, @ptrFromInt(MSS_FIRST))) 0 else @intFromPtr(next.*);
+    const idx: usize = openmiles.enumCursorIndex(next.*);
     if (idx >= names.len) {
         next.* = null;
         return 0;

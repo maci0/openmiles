@@ -13614,6 +13614,65 @@ test "filter attribute enumeration walks Cutoff and Order then exhausts" {
     try testing.expectEqualStrings("", std.mem.span(name));
 }
 
+test "HMSSENUM walks seeded with MSS_FIRST start at the first entry" {
+    // MSS_FIRST ((HMSSENUM)-1, mss.h) seeds every HMSSENUM walk, as the
+    // v8 filter-properties and Miles walks already decode it; the pre-v7
+    // walks decoded it as a huge index and returned an empty walk.
+    const first: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
+    _ = api_digital.AIL_startup();
+    defer _ = api_digital.AIL_shutdown();
+
+    var next: ?*anyopaque = first;
+    var dest: ?*openmiles.Provider = null;
+    var name: [*:0]const u8 = undefined;
+    try testing.expectEqual(@as(i32, 1), api_filter.AIL_enumerate_filters(&next, &dest, &name));
+    try testing.expectEqualStrings(std.mem.span(openmiles.builtin_filter_name), std.mem.span(name));
+    try testing.expect(dest != null);
+
+    next = first;
+    const handle: *anyopaque = @ptrCast(dest.?);
+    try testing.expectEqual(@as(i32, 1), api_filter.AIL_enumerate_filter_attributes(handle, &next, &name));
+    try testing.expectEqualStrings("Cutoff", std.mem.span(name));
+
+    next = first;
+    var prov: ?*openmiles.Provider = null;
+    try testing.expectEqual(@as(i32, 1), api_3d.AIL_enumerate_3D_providers(&next, &prov, &name));
+    try testing.expectEqualStrings("OpenMiles Software 3D", std.mem.span(name));
+
+    next = first;
+    try testing.expectEqual(@as(i32, 1), api_3d.AIL_enumerate_3D_provider_attributes(handle, &next, &name));
+
+    next = first;
+    var rib_handle: ?*openmiles.Provider = null;
+    const rib = @import("api/rib.zig");
+    try testing.expectEqual(@as(i32, 1), rib.RIB_enumerate_providers("ASI codec", &next, &rib_handle));
+    try testing.expect(rib_handle != null);
+
+    const provider = dest.?;
+    var entry: openmiles.RIB_INTERFACE_ENTRY = undefined;
+    next = first;
+    try testing.expectEqual(@as(i32, 1), rib.RIB_enumerate_interface(provider, "ASI codec", 0, &next, &entry));
+
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const filter = try OwnedFilter.open(allocator, driver);
+    defer filter.close();
+    const s = try openmiles.Sample.init(driver);
+    defer s.deinit();
+    {
+        const pcm: [8]u8 = @splat(0);
+        const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 16);
+        defer allocator.free(wav);
+        try s.loadFromMemory(wav, true);
+    }
+    api_filter.AIL_set_sample_filter(s, filter.handle, 0);
+    try testing.expect(s.attached_filter != null);
+    next = first;
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_enumerate_sample_stage_attributes(s, &next, @ptrCast(&name)));
+    try testing.expectEqualStrings("Cutoff", std.mem.span(name));
+}
+
 test "filter enumeration yields the built-in provider once" {
     var next: ?*anyopaque = null;
     var dest: ?*openmiles.Provider = null;
