@@ -252,10 +252,12 @@ pub fn scrubErrorCopy(dest: []u8, text: []const u8) []const u8 {
 /// print. Copy first: scrubbing in place would corrupt the caller's bytes.
 const scrubbedCopy = scrubErrorCopy;
 
-/// A freshly created log is owner-only (0600, not the umask default), like the
-/// temp ASI image: it records paths a game named, another local user's
-/// information on a shared host. An existing file keeps its permissions:
-/// tightening them is a chmod the owner did not ask for.
+/// A log is owner-only (0600, not the umask default), like the temp ASI
+/// image: it records paths a game named, another local user's information
+/// on a shared host. An existing file is tightened to the same mode on its
+/// opened handle (never by path, so a swapped link cannot retarget the
+/// chmod): a pre-existing 0644 log must not stay world-readable just
+/// because it predates this build.
 const log_file_permissions: std.Io.File.Permissions = if (builtin.os.tag == .windows)
     .default_file
 else
@@ -320,6 +322,16 @@ fn openLog(path: []const u8) ?std.Io.File {
         std.debug.print("openmiles: cannot stat opened '{s}' for appending ({t}); console only\n", .{ scrubbedCopy(&buf, path), err });
         file.close(io);
         return null;
+    }
+    // Tighten a pre-existing file on the verified handle (POSIX only; the
+    // Windows ACL default is already owner-scoped). A failure leaves the
+    // append open: refusing to log would hide the diagnostic it protects,
+    // and the created-file path already applied 0600.
+    if (builtin.os.tag != .windows and builtin.os.tag != .uefi) {
+        file.setPermissions(io, log_file_permissions) catch |err| {
+            var buf: [max_log_path_bytes]u8 = undefined;
+            std.debug.print("openmiles: cannot tighten permissions on '{s}' ({t}); appending anyway\n", .{ scrubbedCopy(&buf, path), err });
+        };
     }
     return file;
 }
@@ -682,6 +694,13 @@ const bidi_format_first: u21 = 0x202a;
 const bidi_format_last: u21 = 0x202e;
 const bidi_isolate_first: u21 = 0x2066;
 const bidi_isolate_last: u21 = 0x2069;
+// Deprecated symmetric-swap / Arabic-shaping / digit-shape controls: same
+// rendering-spoof class, never legitimate in a name or record.
+const bidi_deprecated_first: u21 = 0x206a;
+const bidi_deprecated_last: u21 = 0x206f;
+// Line/paragraph separators break records in readers that split on them.
+const line_separator: u21 = 0x2028;
+const paragraph_separator: u21 = 0x2029;
 
 fn neutralizeCodepoint(cp: u21) bool {
     // Tab is harmless; LF is in the C0 set below. Only a call site's
@@ -692,6 +711,8 @@ fn neutralizeCodepoint(cp: u21) bool {
     if (cp >= c1_first and cp <= c1_last) return true;
     if (cp >= bidi_format_first and cp <= bidi_format_last) return true;
     if (cp >= bidi_isolate_first and cp <= bidi_isolate_last) return true;
+    if (cp >= bidi_deprecated_first and cp <= bidi_deprecated_last) return true;
+    if (cp == line_separator or cp == paragraph_separator) return true;
     // ZERO WIDTH SPACE / NON-JOINER / JOINER, WORD JOINER, BOM.
     if (cp == 0x200b or cp == 0x200c or cp == 0x200d or cp == 0x2060 or cp == 0xfeff) return true;
     // LRM/RLM and Arabic letter mark: bidi controls like the overrides above.
@@ -1338,7 +1359,12 @@ test "log text from an untrusted name cannot forge a record" {
 
 test "a formatted record keeps its own terminator but not a smuggled line" {
     var rec: [max_log_record_bytes]u8 = undefined;
-    // The call site's trailing LF survives; the argument's LF is neutralized.
+    // The call site's trailing LF survives; an argument LF is neutralized.
+    // Line/paragraph separators and deprecated bidi controls (U+206A..U+206F)
+    // carry the same record-splitting/spoofing class as LF and U+202E.
+    var sepname = "a\u{2028}b\u{2029}c\u{206E}d\u{206A}e".*;
+    const sepout = &sepname;
+    try testing.expectEqualStrings("a.b.c.d.e", sepout[0..sanitizeText(&sepname)]);
     const out = formatRecord(&rec, "loaded '{s}'\n", .{"evil.wav\n2026-01-01T00:00:00.000Z openmiles: forged"});
     try testing.expectEqualStrings(
         "loaded 'evil.wav.2026-01-01T00:00:00.000Z openmiles: forged'\n",
@@ -1561,4 +1587,21 @@ test "staged log bytes reach the file on flush and in order" {
     while (i < total) : (i += rec.len) {
         try testing.expectEqualStrings(rec, got[i..][0..rec.len]);
     }
+}
+
+test "openLog tightens a pre-existing world-readable log to owner-only" {
+    if (builtin.os.tag == .windows or builtin.os.tag == .uefi) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const t_io = std.Io.Threaded.global_single_threaded.io();
+    const existing = try tmp.dir.createFile(t_io, "old.log", .{ .permissions = .fromMode(0o644) });
+    existing.close(t_io);
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(t_io, &dir_buf);
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "{s}{c}old.log", .{ dir_buf[0..dir_len], std.fs.path.sep });
+    const f = openLog(path) orelse return error.Unexpected;
+    defer f.close(t_io);
+    const st = try f.stat(t_io);
+    try testing.expectEqual(@as(u32, 0o600), st.permissions.toMode() & 0o777);
 }

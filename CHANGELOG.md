@@ -45,6 +45,10 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- Log records and error strings now neutralize U+2028/U+2029 line separators
+  and deprecated bidi controls (U+206A to U+206F) in untrusted names, and the
+  plugin-name gates refuse them; a pre-existing debug log is tightened to
+  owner-only on its opened handle instead of keeping world-readable modes.
 - v7 sample-stage attributes now route filter stages (1-8) to the sample's
   attached filter instead of silently doing nothing; decoder/merge stages
   stay no-ops, as the v8 stage-property spelling already behaved.

@@ -26,6 +26,8 @@ fn hasForbiddenCodepoint(name: []const u8) bool {
         if (cp < 0x20 or cp == 0x7f or (cp >= 0x80 and cp <= 0x9f)) return true;
         if (cp >= 0x202a and cp <= 0x202e) return true;
         if (cp >= 0x2066 and cp <= 0x2069) return true;
+        if (cp >= 0x206a and cp <= 0x206f) return true;
+        if (cp == 0x2028 or cp == 0x2029) return true;
         if (cp == 0x200e or cp == 0x200f or cp == 0x061c) return true;
         if (cp == 0x200b or cp == 0x200c or cp == 0x200d or cp == 0x2060 or cp == 0xfeff) return true;
     }
@@ -287,4 +289,12 @@ test "provider library path and plugin filename gates refuse spoofed spellings" 
     try testing.expect(!isPluginExtension("decoder.txt"));
     try testing.expect(!isPluginExtension("decoder"));
     try testing.expect(isPluginExtension(".asi")); // extension-only suffix still carries the extension
+}
+
+test "plugin filename gate refuses line-separator and deprecated bidi spellings" {
+    // U+2028 splits log/display lines; U+206E reshapes digits. Same spoof
+    // class as the U+202E case above, so the gate refuses both.
+    try testing.expect(!isSafePluginFilename("sub\u{2028}decoder.asi"));
+    try testing.expect(!isSafePluginFilename("sub\u{206e}decoder.asi"));
+    try testing.expect(!isSafePluginFilename("sub\u{2029}decoder.asi"));
 }
