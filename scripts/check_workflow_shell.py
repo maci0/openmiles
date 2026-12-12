@@ -15,6 +15,9 @@ checked on every `make lint` and a new step is checked by writing it.
   PARSE       a workflow has no readable `run:` block (a step whose shell is
               assembled from an expression shellcheck cannot read), which
               means a step escaped the gate and has to be named here
+  PARSE       a non-blank line dedented to column 0 inside a block scalar:
+              YAML ends the scalar there, so the line escapes this gate
+              and the workflow may not parse at all
 """
 
 from __future__ import annotations
@@ -337,7 +340,11 @@ def read_block(lines: list[str], start: int, indent: int) -> tuple[list[str], in
 
     The first non-blank line sets the block's indentation; lines indented at
     least as far belong to it. A line at or left of the key's indent (e.g. a
-    sibling `name:`) ends it.
+    sibling `name:`) ends it. A non-blank line dedented to column 0 cannot
+    be a sibling key of a step nested under `jobs:` (whose keys sit at
+    column 0 only at the top level, where a bare shell word is not a key):
+    it is a dedented block line, which YAML would end the scalar at and
+    then fail to parse, so report it instead of silently truncating.
     """
     body: list[str] = []
     base: int | None = None
@@ -349,6 +356,14 @@ def read_block(lines: list[str], start: int, indent: int) -> tuple[list[str], in
             index += 1
             continue
         width = len(line) - len(line.lstrip())
+        if width == 0 and base is not None and ":" not in line:
+            message = (
+                f"line {index + 1}: dedented to column 0 inside a 'run:' "
+                f"block scalar: {line.strip()!r}; YAML ends the scalar "
+                "there, so the line escapes this gate and the workflow "
+                "may not parse"
+            )
+            raise ValueError(message)
         if width <= indent:
             break
         if base is None:

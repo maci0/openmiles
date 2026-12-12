@@ -881,6 +881,29 @@ def uv_env_problems(path, text):
     return bad
 
 
+def _logical_line_span(text, pos) -> tuple[int, int]:
+    """Span of the backslash-joined logical line containing `pos`.
+
+    `check_build_modes` joins trailing-backslash runs the same way: a
+    command wrapped for the line-length limit is one logical line, so
+    a clearing prefix on an earlier physical line still belongs to it.
+    """
+    start = text.rfind("\n", 0, pos) + 1
+    while start > 0:
+        prev_end = start - 1
+        prev_start = text.rfind("\n", 0, prev_end) + 1
+        if not text[prev_start:prev_end].endswith("\\"):
+            break
+        start = prev_start
+    end = text.find("\n", pos)
+    if end < 0:
+        end = len(text)
+    while end < len(text) and text[text.rfind("\n", 0, end) + 1 : end].endswith("\\"):
+        nxt = text.find("\n", end + 1)
+        end = len(text) if nxt < 0 else nxt
+    return start, end
+
+
 def uv_workflow_ambient_problems(path, text, cmd_re):
     """Workflow uv commands leaving an index env ambient."""
     bad = []
@@ -890,8 +913,8 @@ def uv_workflow_ambient_problems(path, text, cmd_re):
         # (`env -u VAR`, or an empty `VAR=` prefix as the Makefile
         # uses): forbidding a non-empty assignment in the file does
         # not stop a job-level env widening resolution past PyPI.
-        line_end = text.find("\n", m.start())
-        line = text[text.rfind("\n", 0, m.start()) + 1 : line_end]
+        span_start, span_end = _logical_line_span(text, m.start(1))
+        line = text[span_start:span_end]
         for needle in (
             "UV_INDEX",
             "UV_INDEX_URL",
@@ -923,7 +946,7 @@ def uv_index_problems(pins):
     and uv.toml / pyproject.toml from the working tree, which a bare
     --default-index does not close. So every prescribed install carries
     --no-config, clears the ambient index environment (`UV_INDEX=` and
-    friends as an empty assignment on the command's own line), and no file
+    friends as an empty assignment on the command's own logical line), and no file
     prescribes a non-empty index environment variable. Clearing only the
     workflows leaves a reader following `CONTRIBUTING.md` (or a Makefile
     or `check_exports.py` error string) resolving against whatever index
@@ -967,7 +990,7 @@ def uv_index_problems(pins):
         for m in cmd_re.finditer(text):
             cmd = m.group(1)
             # Every prescribed install must clear the ambient index env on
-            # its own line (`env -u VAR`, or an empty `VAR=` prefix): a
+            # its own logical line (`env -u VAR`, or an empty `VAR=` prefix): a
             # workflow inherits a job-level env, a contributor shell theirs,
             # and forbidding a non-empty assignment does not stop either
             # widening resolution past PyPI. The one exemption is a hint
@@ -1033,19 +1056,19 @@ def ambient_index_problems(path, text, match, cmd):
     """Report a prescribed install that leaves an index variable ambient.
 
     The command must clear each of UV_INDEX, UV_INDEX_URL,
-    UV_EXTRA_INDEX_URL and UV_FIND_LINKS on its own line before it
-    (`env -u VAR`, or an empty `VAR=` prefix). The one exemption is a
+    UV_EXTRA_INDEX_URL and UV_FIND_LINKS on its own logical line
+    before it (`env -u VAR`, or an empty `VAR=` prefix). The one exemption is a
     hint interpolated from check_exports.py's _UV_INSTALL constant,
     which uv_index_problems checks once against the constant; a
     workflow command is never exempt. The command may be the second
     half of an `&&` chain on the line (the CONTRIBUTING ruff row): the
-    clearing prefix sits before the first half, so the whole line up to
-    the command is searched, not only the match's own prefix.
+    clearing prefix sits before the first half, so the whole logical
+    line up to the command is searched, not only the match's own prefix.
     """
     bad = []
     if path == ROOT / "scripts" / "check_exports.py" and "_UV_INSTALL" in text[: match.start(1)]:
         return bad
-    line_start = text.rfind("\n", 0, match.start(1)) + 1
+    line_start, _span_end = _logical_line_span(text, match.start(1))
     before = text[line_start : match.start(1)]
     for needle in (
         "UV_INDEX",
