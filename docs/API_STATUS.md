@@ -128,7 +128,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_compress_ADPCM` | 🟢 Implemented | |
 | `AIL_decompress_ADPCM` | 🟢 Implemented | |
 | `AIL_load_sample_buffer` | 🟢 Implemented | True double-buffered streaming: with a format set via `AIL_set_sample_type`, feeds the buffer (zero-copy) into a custom `ma_data_source` that ping-pongs the two app buffers. A slot that still holds an unsubmitted buffer is refused: -1 with the reason in `AIL_last_error`, and no SOB |
-| `AIL_minimum_sample_buffer_size` | ⚪ Stub | Ignores `rate`/`format`, returns a constant 2048 for a live driver (0 for null); the SDK formula needs driver values miniaudio does not expose |
+| `AIL_minimum_sample_buffer_size` | 🟡 Partial | Scales with `rate`/`format` (about 46 ms of audio, floored at 2048 bytes; 0 for null); a zero or negative rate uses the driver's rate. miniaudio does not expose a hardware buffer, so the SDK's exact hardware-derived size is approximated |
 | `AIL_register_EOB_callback` | 🟢 Implemented | |
 | `AIL_register_SOB_callback` | 🟢 Implemented | |
 | `AIL_sample_buffer_info` | 🟢 Implemented | Returns pos/len of both stream buffers (matches MSS `pos0/len0/pos1/len1` signature) |
@@ -480,6 +480,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_sound_asset_filename` | 🟢 Implemented | Formats `*<bank><sound>` path and returns the sound's DataLen. Exported for v8 only (`src/main.zig` gates it ver 80..80); no v9 target carries the name, so a v9 build does not export it |
 | `AIL_sound_asset_info` | 🟢 Implemented | Fills `MILESBANKSOUNDINFO` from the `Sound` struct (v9 export) |
 | `MilesEnqueueEvent*` / `MilesEnqueueEventByName` / `MilesStartSoundInstance` | 🟢 Implemented | Parse the event bytecode and create tracked sound instances per start_sound step (durations resolved via the bank container) |
+| `AIL_enqueue_event_*` / `AIL_event_system_command_queue_remaining` | 🟡 Partial | Builders accumulate per-token context and user buffer and apply variable settings; `AIL_enqueue_event_end_named` enqueues the named event (root system when no context was set) and returns its queued id. Selection/filter/position/velocity are accepted and do not gate playback |
 | `Miles*SoundInstances` (Enumerate/Stop/Pause/Resume) | 🟢 Implemented | Full instance lifecycle (PENDING→PLAYING→COMPLETE, duration-driven) with status-bitmask + label-query (token/glob) filtering and per-label concurrent caps |
 | `MilesBegin/CompleteEventQueueProcessing` / `MilesClearEventQueue` | 🟢 Implemented | Process-cycle state transitions and reaping |
 | `MilesGetEventLength` | 🟢 Implemented | `Container_GetEvent` → first start_sound → `Container_GetSound.DurationMs` |

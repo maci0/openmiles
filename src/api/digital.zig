@@ -396,14 +396,23 @@ pub fn AIL_sample_granularity(s_opt: ?*Sample) callconv(.winapi) u32 {
     return if (bpf == 0) 1 else bpf;
 }
 pub fn AIL_minimum_sample_buffer_size(driver_opt: ?*DigitalDriver, rate: i32, format: i32) callconv(.winapi) u32 {
-    _ = driver_opt orelse return 0;
-    _ = rate;
-    _ = format;
-    // The SDK derives this from hardware_buffer_size, DMA_rate and
-    // bytes_per_channel (wavefile.cpp), which miniaudio does not expose. It is
-    // a "minimum sufficient" streaming-buffer hint, so a conservative constant
-    // is safe; a guessed formula could under-estimate and glitch playback.
-    return 2048;
+    const driver = driver_opt orelse return 0;
+    // The SDK derives this from hardware buffer duration, rate and frame
+    // size (wavefile.cpp). miniaudio does not expose a hardware buffer, so
+    // keep the SDK's shape over its own values: ~46 ms of audio (2048 bytes
+    // at 44.1 kHz stereo 16-bit) at the caller's rate/format, floored by
+    // that base so no valid format asks for less than before. A zero or
+    // negative rate falls back to the driver's rate (its DMA_rate).
+    const use_rate: u64 = if (rate > 0) @intCast(rate) else @as(u64, driver.engine_sample_rate);
+    const fmt: u32 = @bitCast(@as(i32, format));
+    // DIG_F_MULTICHANNEL_MASK (8.0+): channel count in the high 16 bits.
+    var channels: u64 = if ((fmt & openmiles.dig_f_multichannel_mask) != 0 and openmiles.mss_version >= 80) @as(u64, fmt >> 16) else if ((fmt & openmiles.dig_f_stereo_mask) != 0) 2 else 1;
+    if (channels == 0) channels = 1;
+    if (channels > openmiles.ma.MA_MAX_CHANNELS) channels = openmiles.ma.MA_MAX_CHANNELS;
+    const bytes_per_channel: u64 = if ((fmt & openmiles.dig_f_16bits_mask) != 0) 2 else 1;
+    const frames = (use_rate * 46 + 999) / 1000;
+    const bytes = frames *| channels *| bytes_per_channel;
+    return @intCast(@min(@max(bytes, 2048), @as(u64, std.math.maxInt(u32))));
 }
 pub fn AIL_allocate_file_sample(driver_opt: ?*DigitalDriver, data: *anyopaque, flags: u32) callconv(.winapi) ?*Sample {
     const driver = driver_opt orelse return null;
