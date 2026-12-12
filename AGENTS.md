@@ -1,7 +1,8 @@
 # Agent rules for OpenMiles
 
-`CLAUDE.md` symlinks here. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup
-and the dev loop; [CHANGELOG.md](CHANGELOG.md) covers releases.
+`CLAUDE.md` symlinks here. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup,
+the dev loop, the `tests/` harnesses, and what a change carries;
+[CHANGELOG.md](CHANGELOG.md) covers releases.
 
 ## Docs and comments
 
@@ -23,16 +24,16 @@ Every Markdown file and comment you touch:
   --update`, which re-anchors by the one line shift that accounts for most
   of a file's stale references and prints each move for review. A reference
   that shift does not explain is left untouched and reported with the lines
-  its anchor now sits on; the command exits nonzero until you re-aim those
-  by hand. `make lint` re-checks them via `check-threat-model`.
+  its anchor now sits on, if any; the command exits nonzero until you
+  re-aim those by hand. `make lint` re-checks them via `check-threat-model`.
 - Comment-only edits: run `make lint` only, never `make test` (it cannot
-  see comments). Fresh clone: `make setup` is the entry point (runs
-  `check-setup`, `setup-tools`, `check-setup` again; see
-  CONTRIBUTING.md "Setup"). Clones need full history: `make lint`
-  fails closed on shallow clones, so run `git fetch --unshallow` first.
-  Comment text can shift anchors, and `zig fmt --check` (in `make lint`)
-  checks comment indentation in `.zig` and `.zon` files; `make format`
-  runs `zig fmt .` and `ruff format .`.
+  see comments).
+- Fresh clone: `make setup` is the entry point (runs `check-setup`,
+  `setup-tools`, `check-setup` again; see [CONTRIBUTING.md](CONTRIBUTING.md)
+  "Setup"). `make lint` fails closed on shallow clones, so run
+  `git fetch --unshallow` first if needed.
+- `zig fmt --check` (in `make lint`) checks comment indentation in `.zig`
+  and `.zon` files; `make format` runs `zig fmt .` and `ruff format .`.
 - Published `CHANGELOG.md` sections are immutable. Cut a release only
   as [CONTRIBUTING.md](CONTRIBUTING.md) "Before you push" and
   [CHANGELOG.md](CHANGELOG.md) "Release process" prescribe. Enforced by
