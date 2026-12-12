@@ -613,7 +613,16 @@ fn sanitizeText(text: []u8) usize {
             continue;
         }
         const width = std.unicode.utf8ByteSequenceLength(text[read]) catch 1;
-        const end = @min(read + width, text.len);
+        // A lead byte truncated by the end of the text must not reach
+        // utf8Decode with a short slice: its length dispatch asserts the
+        // lead's shape. Keep the broken byte as it came in.
+        if (width > text.len - read) {
+            text[write] = text[read];
+            read += 1;
+            write += 1;
+            continue;
+        }
+        const end = read + width;
         const cp = std.unicode.utf8Decode(text[read..end]) catch {
             // Not a character: kept as is; the input was already broken and
             // the log is not where to repair it.
@@ -1335,6 +1344,29 @@ test "a byte that is not a character is kept as it came in" {
     var name = [_]u8{ 'a', 0xff, 'b' };
     try testing.expectEqual(@as(usize, 3), sanitizeText(&name));
     try testing.expectEqualSlices(u8, &.{ 'a', 0xff, 'b' }, &name);
+}
+
+test "a truncated multi-byte sequence does not abort the scrub" {
+    // A lead byte whose continuations are missing (next byte is ASCII, or
+    // the text ends) truncated the decode slice and tripped utf8Decode's
+    // lead-shape assert: an abort in Debug, undefined behaviour in shipped
+    // builds. Every high byte, in place and at the end, must come back
+    // whole instead: kept broken, as above.
+    for (0x80..0x100) |bi| {
+        var mid = [_]u8{ 'a', @intCast(bi), 'b' };
+        try testing.expectEqual(@as(usize, 3), sanitizeText(&mid));
+        var tail = [_]u8{ 'a', @intCast(bi) };
+        try testing.expectEqual(@as(usize, 2), sanitizeText(&tail));
+    }
+    var partial = [_]u8{ 'a', 0xf0, 0x9f };
+    try testing.expectEqualSlices(u8, &.{ 'a', 0xf0, '.' }, partial[0..sanitizeText(&partial)]);
+    // The scrubbed-copy and formatted-record paths reach the same pass.
+    var buf: [64]u8 = undefined;
+    const out = scrubErrorCopy(&buf, "a\xe9b");
+    try testing.expect(std.mem.indexOfScalar(u8, out, 0xe9) != null);
+    var rec: [max_log_record_bytes]u8 = undefined;
+    const line = formatRecord(&rec, "loaded '{s}'\n", .{"a\xf0\x9f"});
+    try testing.expect(std.mem.indexOf(u8, line, "loaded 'a") != null);
 }
 
 test "openLog refuses a pre-planted symlink" {
