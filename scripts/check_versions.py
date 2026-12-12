@@ -305,11 +305,14 @@ def main() -> int:
     for problem in problems:
         print(problem, file=sys.stderr)
 
+    # The coverage lines are the passing summary; on failure they join the
+    # findings on stderr, so stdout stays empty when the check fails.
+    stream = sys.stderr if problems else sys.stdout
     covered = sorted(swept & set(build_versions), key=lambda n: (build_versions[n], n))
-    print(f"swept against a reference DLL: {', '.join(covered)}")
+    print(f"swept against a reference DLL: {', '.join(covered)}", file=stream)
     gaps = sorted(set(build_versions) - swept, key=lambda n: (build_versions[n], n))
     if gaps:
-        print(f"no reference DLL: {', '.join(gaps)}")
+        print(f"no reference DLL: {', '.join(gaps)}", file=stream)
 
     return 1 if problems else 0
 

@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-from gate_common import ROOT, main_guard, zig_unescape
+from gate_common import ROOT, gate_parser, main_guard, zig_unescape
 
 PROG = "list_test_names.py"
 
@@ -26,6 +26,16 @@ def declared_names(root: Path) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 the names printed, 1 a source file could not be read, "
+        "2 bad invocation.",
+        description=__doc__,
+        argv=argv,
+    )
+    if isinstance(parser, int):
+        return parser
+    parser.parse_args(argv)
     sys.stdout.write("".join(f"{name}\n" for name in declared_names(ROOT)))
     return 0
 

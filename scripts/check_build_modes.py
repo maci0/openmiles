@@ -258,7 +258,10 @@ def main(argv: list[str] | None = None) -> int:
     for problem in problems:
         print(problem, file=sys.stderr)
     if problems:
-        print(f"{len(problems)} command(s) take a figure or run in a mode other than {SHIPPED}")
+        print(
+            f"{len(problems)} command(s) take a figure or run in a mode other than {SHIPPED}",
+            file=sys.stderr,
+        )
         return 1
     print(
         f"every timed or run command selects {SHIPPED} or is a named unoptimized use "

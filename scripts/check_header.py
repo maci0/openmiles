@@ -846,12 +846,16 @@ def main():
     for p in problems:
         print(p, file=sys.stderr)
 
+    # Coverage is the passing summary; on failure it joins the problems on
+    # stderr, so stdout stays empty when the check fails.
+    stream = sys.stderr if problems else sys.stdout
     for version in SUPPORTED_VERSIONS:
         provided = {name for name in exports if emitted(exports, never_export, name, version)}
         covered = len(provided & declared_by_version[version])
         print(
             f"v{version}: {covered}/{len(provided)} exported symbols declared in mss.h"
-            + (f" ({len(provided) - covered} undeclared)" if args.verbose else "")
+            + (f" ({len(provided) - covered} undeclared)" if args.verbose else ""),
+            file=stream,
         )
 
     return 1 if problems else 0

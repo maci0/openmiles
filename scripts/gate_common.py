@@ -71,7 +71,7 @@ def _refuse_as_cli() -> None:
                     os._exit(1)
                 code = 0
                 break
-        else:
+        if code != 0:
             try:
                 print(_USAGE, file=sys.stderr)
             except BrokenPipeError:

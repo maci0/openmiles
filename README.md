@@ -127,9 +127,10 @@ count, not a failure; their per-symbol status is in
 [docs/API_STATUS.md](docs/API_STATUS.md).
 
 Every gate under `scripts/` follows one contract: `-h`/`--help` prints its
-usage; findings and the summary go to stdout; a missing tool or unreadable file
-goes to stderr as the error that stopped it; exit 0 is a pass, 1 a check
-failure, 2 a bad invocation. `make help` lists each gate and what it asserts.
+usage on stdout; a passing run prints its summary on stdout, while findings
+and any summary on failure go to stderr, as does a missing tool or unreadable
+file (the error that stopped it); exit 0 is a pass, 1 a check failure, 2 a bad
+invocation (usage on stderr). `make help` lists each gate and what it asserts.
 
 ### Running a subset of the tests
 

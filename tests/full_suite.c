@@ -6,11 +6,11 @@
 
 #define SMP_PLAYING 4
 
-/* Check results go to stdout with the report: PASSED and FAILED alike, so a
- * piped run shows every check, not only failures. */
+/* PASSED goes to stdout with the report; FAILED goes to stderr, as in the
+ * sibling harnesses, so a piped run's stdout stays the passing report. */
 #define TEST_ASSERT(cond, msg) \
     if (!(cond)) { \
-        printf("FAILED: %s\n", msg); \
+        fprintf(stderr, "FAILED: %s\n", msg); \
         return 1; \
     } else { \
         printf("PASSED: %s\n", msg); \
