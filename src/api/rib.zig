@@ -770,6 +770,20 @@ fn adoptBytesOut(bytes: []const u8, out: ?*?*anyopaque, out_size: ?*u32, err_msg
     if (out_size) |p| p.* = @intCast(bytes.len);
     return 1;
 }
+/// Malloc `payload_len + 44` bytes for a PCM WAV the caller fills in place
+/// (header, then payload) so the payload is copied once instead of decoded,
+/// re-wrapped, and malloc-copied. Publishes nothing: the caller sets `out`
+/// and `out_size` only once the header is written, so a failure path never
+/// hands out a buffer it then frees. Returns null after setting `err_msg`
+/// on allocation failure. The caller frees with AIL_mem_free_lock.
+fn mallocPcmWavOut(payload_len: usize, err_msg: []const u8) ?[*]u8 {
+    const total = payload_len + 44;
+    const buf: [*]u8 = @ptrCast(std.c.malloc(total) orelse {
+        openmiles.setLastError(err_msg);
+        return null;
+    });
+    return buf;
+}
 /// AIL_compress_ASI(info, ext, outdata, outsize, callback)
 /// Real MSS compresses `info`'s PCM to the ASI codec `ext` implies, returning
 /// a malloc'd buffer in outdata/outsize. OpenMiles decodes MP3/WAV/FLAC
@@ -854,17 +868,30 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
             log("AIL_decompress_ASI: reserving {d} bytes failed ({any}); the decode grows on demand\n", .{ hint, err });
         };
     }
-    // Heap scratch (16-byte aligned): a stack buffer trips a layout-dependent
-    // misaligned ma_int16 write inside miniaudio's decoder under the UBSan build.
-    const chunk_frames: usize = 4096;
-    const chunk_buf = openmiles.global_allocator.alignedAlloc(u8, .@"16", chunk_frames * pcm_bytes_per_frame) catch {
-        openmiles.setLastError("AIL_decompress_ASI: out of memory");
-        return 0;
-    };
-    defer openmiles.global_allocator.free(chunk_buf);
+    // Decode straight into the reserved tail (the decoder-reported length
+    // was reserved above): one read per chunk, no scratch buffer or memcpy.
+    // Unreserved when the length query failed, the loop grows geometrically.
+    const chunk_bytes: usize = 4096 * pcm_bytes_per_frame;
     while (true) {
+        const spare = all_pcm.capacity - all_pcm.items.len;
+        const want: usize = if (spare >= chunk_bytes) chunk_bytes else blk: {
+            if (spare == 0) {
+                const grow: usize = @min(@max(all_pcm.items.len, chunk_bytes), openmiles.max_file_load_bytes -| all_pcm.items.len);
+                all_pcm.ensureTotalCapacity(openmiles.global_allocator, all_pcm.items.len + grow) catch {
+                    openmiles.setLastError("AIL_decompress_ASI: out of memory");
+                    return 0;
+                };
+            }
+            break :blk all_pcm.capacity - all_pcm.items.len;
+        };
+        const tail = all_pcm.allocatedSlice()[all_pcm.items.len..];
+        const frames_want: u64 = @intCast(@min(want, tail.len) / pcm_bytes_per_frame);
+        if (frames_want == 0) {
+            openmiles.setLastError("AIL_decompress_ASI: decode failed mid-stream");
+            return 0;
+        }
         var fr: u64 = 0;
-        const read_result = openmiles.ma.ma_decoder_read_pcm_frames(&decoder, chunk_buf.ptr, chunk_frames, &fr);
+        const read_result = openmiles.ma.ma_decoder_read_pcm_frames(&decoder, tail.ptr, frames_want, &fr);
         // A decoder error also reports 0 frames; fail rather than return a
         // truncated image as success.
         if (read_result != openmiles.ma.MA_SUCCESS and read_result != openmiles.ma.MA_AT_END) {
@@ -880,25 +907,32 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
             openmiles.setLastError("AIL_decompress_ASI: decoded output exceeds the size limit");
             return 0;
         }
-        // A partial decode is a failure, not a complete WAV.
-        all_pcm.appendSlice(openmiles.global_allocator, chunk_buf[0..@intCast(fr * pcm_bytes_per_frame)]) catch {
-            openmiles.setLastError("AIL_decompress_ASI: out of memory");
-            return 0;
-        };
+        all_pcm.items.len += @intCast(fr * pcm_bytes_per_frame);
     }
     if (all_pcm.items.len == 0) {
         openmiles.setLastError("AIL_decompress_ASI: the input decoded to no audio");
         return 0;
     }
 
-    const wav = openmiles.buildWavFromPcm(openmiles.global_allocator, all_pcm.items, channels, rate, 16) catch |err| {
-        log("AIL_decompress_ASI: cannot build the output WAV ({any})\n", .{err});
+    // Header + payload land directly in the caller's malloc'd buffer:
+    // decode, re-wrap, and adopt previously held three full payloads.
+    if (wav_out == null and wavsize == null) return 1;
+    if (all_pcm.items.len + 44 > openmiles.max_file_load_bytes or
+        all_pcm.items.len > std.math.maxInt(u32) - 44 or channels == 0)
+    {
         openmiles.setLastError("AIL_decompress_ASI: cannot build the output WAV");
         return 0;
-    };
-    defer openmiles.global_allocator.free(wav);
-    // C-allocated only for a non-null out-pointer; otherwise no one frees it.
-    return adoptBytesOut(wav, wav_out, wavsize, "AIL_decompress_ASI: out of memory");
+    }
+    const buf = mallocPcmWavOut(all_pcm.items.len, "AIL_decompress_ASI: out of memory") orelse return 0;
+    if (!openmiles.writePcmWavHeaderIfValid(buf[0 .. all_pcm.items.len + 44], channels, rate, 16, all_pcm.items.len)) {
+        _ = std.c.free(buf);
+        openmiles.setLastError("AIL_decompress_ASI: cannot build the output WAV");
+        return 0;
+    }
+    if (wav_out) |pp| pp.* = buf;
+    if (wavsize) |p| p.* = @intCast(all_pcm.items.len + 44);
+    @memcpy(buf[44..][0..all_pcm.items.len], all_pcm.items);
+    return 1;
 }
 
 // --- v8.0j+ / v9 stdcall RIB exports ------------------------------------------

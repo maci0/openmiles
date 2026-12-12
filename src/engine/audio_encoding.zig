@@ -101,6 +101,80 @@ pub fn wrapAdpcmInWav(alloc: std.mem.Allocator, adpcm: []const u8, block_size: u
     return buf;
 }
 
+/// Write the RIFF/WAVE + fmt (PCM) + data header for `data_size` payload
+/// bytes into the front of `buf` (at least 44 long). Returns the payload
+/// offset. `block_align` is the (already validated) frame size.
+fn writePcmWavHeader(
+    buf: []u8,
+    channels: u16,
+    sample_rate: u32,
+    bits: u16,
+    block_align: u16,
+    data_size: u32,
+) usize {
+    const byte_rate: u32 = sample_rate *| @as(u32, channels) *| (@as(u32, bits) / 8);
+    const riff_size: u32 = 36 + data_size;
+    var o: usize = 0;
+    const wr16 = struct {
+        fn f(b: []u8, p: *usize, v: u16) void {
+            std.mem.writeInt(u16, b[p.*..][0..2], v, .little);
+            p.* += 2;
+        }
+    }.f;
+    const wr32 = struct {
+        fn f(b: []u8, p: *usize, v: u32) void {
+            std.mem.writeInt(u32, b[p.*..][0..4], v, .little);
+            p.* += 4;
+        }
+    }.f;
+    @memcpy(buf[o .. o + 4], "RIFF");
+    o += 4;
+    wr32(buf, &o, riff_size);
+    @memcpy(buf[o .. o + 4], "WAVE");
+    o += 4;
+    @memcpy(buf[o .. o + 4], "fmt ");
+    o += 4;
+    wr32(buf, &o, 16); // fmt chunk size
+    wr16(buf, &o, 1); // PCM
+    wr16(buf, &o, channels);
+    wr32(buf, &o, sample_rate);
+    wr32(buf, &o, byte_rate);
+    wr16(buf, &o, block_align);
+    wr16(buf, &o, bits);
+    @memcpy(buf[o .. o + 4], "data");
+    o += 4;
+    wr32(buf, &o, data_size);
+    return o;
+}
+
+/// Write a 44-byte PCM WAV header for `data_size` payload bytes into `buf`
+/// (at least 44 long), leaving the payload area untouched. Returns false
+/// when no header represents the parameters exactly (the checks
+/// `buildWavFromPcm` makes); `buf` is then untouched.
+pub fn writePcmWavHeaderIfValid(
+    buf: []u8,
+    channels: u16,
+    sample_rate: u32,
+    bits: u16,
+    data_size: usize,
+) bool {
+    if (buf.len < 44) return false;
+    if (data_size + 44 > limits.max_file_load_bytes) return false;
+    if (data_size > std.math.maxInt(u32) - 44) return false;
+    // Reject parameters no whole-byte PCM header represents exactly: zero
+    // channels or a non-multiple-of-8 bit depth understate block_align/
+    // byte_rate (bits/8 floors), and a frame size overflowing the u16
+    // block_align saturates there while byte_rate saturates at u32, so the
+    // fields disagree. Overflowing inputs error instead of emitting an
+    // inconsistent WAV.
+    if (channels == 0 or bits == 0 or bits % 8 != 0) return false;
+    const bytes_per_sample: u32 = @as(u32, bits) / 8;
+    if (@as(u32, channels) *| bytes_per_sample > std.math.maxInt(u16)) return false;
+    const block_align: u16 = @intCast(@as(u32, channels) * bytes_per_sample);
+    _ = writePcmWavHeader(buf, channels, sample_rate, bits, block_align, @intCast(data_size));
+    return true;
+}
+
 pub fn buildWavFromPcm(allocator: std.mem.Allocator, pcm_data: []const u8, channels: u16, sample_rate: u32, bits: u16) ![]u8 {
     // Bound before allocating (+44 header fits inside the same ceiling).
     if (@as(u64, @intCast(pcm_data.len)) + 44 > limits.max_file_load_bytes) return error.InvalidParam;
@@ -119,26 +193,10 @@ pub fn buildWavFromPcm(allocator: std.mem.Allocator, pcm_data: []const u8, chann
     // byte_rate disagrees with rate*channels*bytes_per_sample.
     const byte_rate_wide: u64 = @as(u64, sample_rate) * @as(u64, channels) * @as(u64, bytes_per_sample);
     if (byte_rate_wide > std.math.maxInt(u32)) return error.InvalidParam;
-    const byte_rate: u32 = @intCast(byte_rate_wide);
     const block_align: u16 = @intCast(@as(u32, channels) * bytes_per_sample);
-    const data_len: u32 = @intCast(pcm_data.len);
-    const riff_size: u32 = 36 + data_len;
-    const total_size = 8 + riff_size;
-    const buf = try allocator.alloc(u8, total_size);
-    @memcpy(buf[0..4], "RIFF");
-    std.mem.writeInt(u32, buf[4..8], riff_size, .little);
-    @memcpy(buf[8..12], "WAVE");
-    @memcpy(buf[12..16], "fmt ");
-    std.mem.writeInt(u32, buf[16..20], 16, .little); // fmt chunk size
-    std.mem.writeInt(u16, buf[20..22], 1, .little); // PCM
-    std.mem.writeInt(u16, buf[22..24], channels, .little);
-    std.mem.writeInt(u32, buf[24..28], sample_rate, .little);
-    std.mem.writeInt(u32, buf[28..32], byte_rate, .little);
-    std.mem.writeInt(u16, buf[32..34], block_align, .little);
-    std.mem.writeInt(u16, buf[34..36], bits, .little);
-    @memcpy(buf[36..40], "data");
-    std.mem.writeInt(u32, buf[40..44], data_len, .little);
-    @memcpy(buf[44..], pcm_data);
+    const buf = try allocator.alloc(u8, pcm_data.len + 44);
+    const o = writePcmWavHeader(buf, channels, sample_rate, bits, block_align, @intCast(pcm_data.len));
+    @memcpy(buf[o..], pcm_data);
     return buf;
 }
 
@@ -319,14 +377,28 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
         };
     }
 
-    // Heap scratch (16-byte aligned): a stack array did not reliably prevent
-    // a misaligned ma_int16 write inside miniaudio's IMA decoder.
-    const chunk = try allocator.alignedAlloc(i16, .@"16", 4096 * 4);
-    defer allocator.free(chunk);
-    const chunk_frames: u64 = chunk.len / channels;
+    // Decode straight into the reserved tail: one decoder call per chunk
+    // and no memcpy from a scratch buffer. The chunk is the min of the
+    // 16K-frame stride and the reserved tail, so a header-sized image
+    // decodes in one read with zero copies; an unreserved (length-less)
+    // decode grows geometrically and reads into the spanning capacity.
+    // Heap-buffered (16-byte aligned): a stack array did not reliably
+    // prevent a misaligned ma_int16 write inside miniaudio's IMA decoder.
+    const chunk_items: usize = 4096 * 4;
     while (true) {
+        const spare = list.capacity - list.items.len;
+        const want: usize = if (spare >= chunk_items) chunk_items else blk: {
+            if (spare == 0) {
+                const grow: usize = @min(@max(list.items.len, chunk_items), limits.max_file_load_bytes / 2 -| list.items.len);
+                list.ensureTotalCapacity(allocator, list.items.len + grow) catch return error.OutOfMemory;
+            }
+            break :blk list.capacity - list.items.len;
+        };
+        const buf = list.allocatedSlice()[list.items.len..];
+        const chunk_frames: u64 = @intCast(@min(want, buf.len) / channels);
+        if (chunk_frames == 0) return error.DecodeFailed;
         var fr: u64 = 0;
-        const read_result = ma.ma_decoder_read_pcm_frames(&decoder, chunk.ptr, chunk_frames, &fr);
+        const read_result = ma.ma_decoder_read_pcm_frames(&decoder, buf.ptr, chunk_frames, &fr);
         // A decoder error leaves fr at 0 like a clean end of stream. Fail and
         // log the status rather than return a silently truncated image.
         if (read_result != ma.MA_SUCCESS and read_result != ma.MA_AT_END) {
@@ -341,7 +413,7 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
         if (@as(u64, @intCast(list.items.len)) +| fr *| channels > limits.max_file_load_bytes / 2) {
             return error.DecodeFailed;
         }
-        list.appendSlice(allocator, chunk[0..@intCast(fr * channels)]) catch return error.OutOfMemory;
+        list.items.len += @intCast(fr * channels);
     }
     if (list.items.len == 0) return error.EmptyResult;
     // A failed toOwnedSlice leaves the list intact and the catch returns an

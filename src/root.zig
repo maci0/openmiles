@@ -134,6 +134,7 @@ pub const max_registered_interfaces = rib_mod.max_registered_interfaces;
 pub const max_open_images = rib_mod.max_open_images;
 const audio_encoding = @import("engine/audio_encoding.zig");
 pub const buildWavFromPcm = audio_encoding.buildWavFromPcm;
+pub const writePcmWavHeaderIfValid = audio_encoding.writePcmWavHeaderIfValid;
 pub const buildAdpcmWav = audio_encoding.buildAdpcmWav;
 pub const wrapAdpcmInWav = audio_encoding.wrapAdpcmInWav;
 pub const ima_step_table = audio_encoding.ima_step_table;

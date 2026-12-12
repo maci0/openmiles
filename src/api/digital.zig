@@ -1064,6 +1064,27 @@ fn adoptWavOut(wav: []const u8, outdata: **anyopaque, outsize: *u32) i32 {
     return 1;
 }
 
+/// Malloc the caller's buffer for a `payload_len` PCM WAV, write the header
+/// into it, and return it (payload offset 44). The payload is copied in once
+/// instead of being wrapped in a Zig buffer and malloc-copied. Null after
+/// setting the error when the header does not fit or malloc fails. The
+/// caller frees with AIL_mem_free_lock.
+fn mallocPcmWavOut(payload_len: usize, channels: u16, rate: u32, outdata: **anyopaque, outsize: *u32) ?[*]u8 {
+    const total = payload_len + 44;
+    const buf: [*]u8 = @ptrCast(std.c.malloc(total) orelse {
+        openmiles.setLastError("Cannot allocate the output buffer");
+        return null;
+    });
+    if (!openmiles.writePcmWavHeaderIfValid(buf[0..total], channels, rate, 16, payload_len)) {
+        _ = std.c.free(buf);
+        openmiles.setLastError("Cannot allocate the output buffer");
+        return null;
+    }
+    outdata.* = buf;
+    outsize.* = @intCast(total);
+    return buf;
+}
+
 /// Allocates a buffer the caller frees with AIL_mem_free_lock.
 pub fn AIL_compress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, outsize: *u32) callconv(.winapi) i32 {
     if (info.data_ptr == null or info.data_len == 0) return 0;
@@ -1174,13 +1195,15 @@ pub fn AIL_decompress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, out
     }
     const out_pcm: []const u8 = resized orelse decoded[0..kept];
 
-    const wav = openmiles.buildWavFromPcm(openmiles.global_allocator, out_pcm, @intCast(channels), rate, 16) catch |err| {
-        log("AIL_decompress_ADPCM({d} bytes, {d} ch, rate {d}): cannot build the output WAV ({any})\n", .{ out_pcm.len, channels, rate, err });
+    // Header + payload land directly in the caller's malloc'd buffer:
+    // wrap, decode, re-wrap, and adopt previously held two extra payloads.
+    const buf = mallocPcmWavOut(out_pcm.len, @intCast(channels), rate, outdata, outsize) orelse {
+        log("AIL_decompress_ADPCM({d} bytes, {d} ch, rate {d}): cannot build the output WAV\n", .{ out_pcm.len, channels, rate });
         openmiles.setLastError("AIL_decompress_ADPCM: cannot build the output WAV");
         return 0;
     };
-    defer openmiles.global_allocator.free(wav);
-    return adoptWavOut(wav, outdata, outsize);
+    @memcpy(buf[44..][0..out_pcm.len], out_pcm);
+    return 1;
 }
 pub fn AIL_waveOutClose(driver_opt: ?*DigitalDriver) callconv(.winapi) void {
     const driver = driver_opt orelse return;
