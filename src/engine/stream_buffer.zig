@@ -18,6 +18,7 @@ const std = @import("std");
 // limits.zig/speaker.zig pattern in root.zig).
 const ma = @import("ma_c");
 const log = @import("../utils/logger.zig").log;
+const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
 /// Signature of the End-Of-Buffer hook: (ctx, buffer_index, buffer_len, buffer_addr).
@@ -79,7 +80,11 @@ pub const StreamSource = struct {
         };
         var cfg = ma.ma_data_source_config_init();
         cfg.vtable = &vtable;
-        if (ma.ma_data_source_init(&cfg, &self.base) != ma.MA_SUCCESS) return error.StreamInitFailed;
+        const result = ma.ma_data_source_init(&cfg, &self.base);
+        if (result != ma.MA_SUCCESS) {
+            log("StreamSource.init: ma_data_source_init failed ({d}: {s})\n", .{ result, maResultDescription(result) });
+            return error.StreamInitFailed;
+        }
     }
 
     pub fn deinit(self: *StreamSource) void {

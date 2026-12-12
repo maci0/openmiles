@@ -689,6 +689,7 @@ pub const MidiDriver = struct {
         // leaves the driver playing the previous soundfont, not silent.
         const loaded = tsf.tsf_load_memory(image.ptr, @intCast(image.len));
         if (loaded == null) {
+            log("loadSoundfont: tsf_load_memory rejected '{s}' ({d} bytes); the previous bank stays loaded\n", .{ filename, image.len });
             self.allocator.free(path_z);
             return error.SoundFontLoadFailed;
         }
@@ -732,7 +733,10 @@ pub const MidiDriver = struct {
             return error.SoundFontLoadFailed;
         }
         const loaded = tsf.tsf_load_memory(data, @intCast(size));
-        if (loaded == null) return error.SoundFontLoadFailed;
+        if (loaded == null) {
+            log("loadSoundfontImage: tsf_load_memory rejected the {d}-byte image; the previous bank stays loaded\n", .{size});
+            return error.SoundFontLoadFailed;
+        }
         const bank = loaded.?;
         // Adopt the rate as the file path does: the data source hands frames
         // at self.sample_rate, so a fixed 44100 played a 22050 Hz device at
@@ -1236,6 +1240,7 @@ pub const Sequence = struct {
 
         const result = ma.ma_data_source_init(&config, &self.data_source);
         if (result != ma.MA_SUCCESS) {
+            log("Sequence.init: ma_data_source_init failed ({d}: {s})\n", .{ result, maResultDescription(result) });
             driver.allocator.destroy(self);
             return error.DataSourceInitFailed;
         }
@@ -1633,7 +1638,10 @@ pub const Sequence = struct {
             return error.MidiLoadFailed;
         }
         const loaded = tsf.tml_load_memory(smf_data.ptr, @intCast(@min(smf_data.len, @as(usize, std.math.maxInt(c_int)))));
-        if (loaded == null) return error.MidiLoadFailed;
+        if (loaded == null) {
+            log("loadMidi: tml_load_memory rejected the {d}-byte sequence; the previous sequence stays loaded\n", .{smf_data.len});
+            return error.MidiLoadFailed;
+        }
         // Hold state_mutex across the swap and the field rewrites below. onRead
         // holds it per render block, and is_playing clears only at the end of
         // this function, so otherwise the audio thread could follow

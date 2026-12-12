@@ -41,6 +41,15 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+### Fixed
+
+- `AIL_quick_startup` now reports a driver that did not open: the digital
+  and MIDI arms are checked individually, and a failed arm's last-error
+  text survives the other arm instead of being cleared by it.
+- Sequence, stream-source, soundfont and MIDI-sequence load failures now
+  log the miniaudio result or rejected size at the failure point, instead
+  of returning a generic error with no cause.
+
 ## [0.14.12] - 2026-12-12
 
 ### Fixed

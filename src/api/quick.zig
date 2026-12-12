@@ -12,8 +12,19 @@ pub fn AIL_quick_startup(use_dig: i32, use_midi: i32, rate: u32, bits: i32, chan
     // Create the startup provider so plugins can register via
     // RIB_provider_library_handle(); Quick API users may skip AIL_startup.
     openmiles.startup();
-    if (use_dig != 0) _ = openmiles.openDigitalDriver(rate, bits, channels);
-    if (use_midi != 0) _ = openmiles.openMidiDriver();
+    // A failed device open must not read as success, and a second open must
+    // not erase the first's last-error text: open*Driver clears and sets the
+    // shared buffer. Each arm is checked before the next runs its clear, and
+    // the final restatement names whichever arm failed last in this call.
+    if (use_dig != 0 and openmiles.openDigitalDriver(rate, bits, channels) == null) {
+        log("AIL_quick_startup: the digital driver did not open\n", .{});
+        if (use_midi == 0) return;
+        openmiles.setLastError("Failed to initialize digital driver");
+    }
+    if (use_midi != 0 and openmiles.openMidiDriver() == null) {
+        log("AIL_quick_startup: the MIDI driver did not open\n", .{});
+        openmiles.setLastError("Failed to initialize MIDI driver");
+    }
 }
 pub fn AIL_quick_shutdown() callconv(.winapi) void {
     log("AIL_quick_shutdown()\n", .{});
