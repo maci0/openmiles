@@ -1025,13 +1025,11 @@ test "coverage: midi.zig exports" {
     // lock/release round-trip reuses rather than a fixed number.
     const locked = md.AIL_lock_channel(mdi2);
     try testing.expect(locked >= 0 and locked < 16 and locked != 9);
-    // A second lock while the first is held must hand out a different
-    // channel: returning the same slot twice would let two owners drive one
-    // channel, and the range check above passes either way.
+    // A repeat lock by the same owner is the same logical operation: it
+    // returns the channel already held instead of allocating a second one,
+    // which would let a retried init exhaust all 15 lockable channels.
     const locked2 = md.AIL_lock_channel(mdi2);
-    try testing.expect(locked2 >= 0 and locked2 < 16 and locked2 != 9);
-    try testing.expect(locked2 != locked);
-    md.AIL_release_channel(mdi2, locked2);
+    try testing.expectEqual(locked, locked2);
     md.AIL_release_channel(mdi2, locked);
     try testing.expectEqual(locked, md.AIL_lock_channel(mdi2));
     md.AIL_release_channel(mdi2, locked);

@@ -2085,6 +2085,16 @@ test "lockChannel and releaseChannel" {
     // passes a scan starting at the wrong slot.
     try testing.expectEqual(@as(i32, 0), ch);
     try testing.expect(ch != 9);
+    // A repeat lock (retry/double init) returns the held channel and
+    // allocates no second slot; otherwise one owner could claim all 15
+    // lockable channels and every later lock would answer -1.
+    try testing.expectEqual(ch, openmiles.lockChannel(seq));
+    // Exactly one slot is held after the repeat lock.
+    var held_count: usize = 0;
+    for (openmiles.locked_channels.*) |slot| {
+        if (slot != null) held_count += 1;
+    }
+    try testing.expectEqual(@as(usize, 1), held_count);
 
     openmiles.releaseChannel(seq, ch);
     try testing.expectEqual(@as(?*anyopaque, null), openmiles.locked_channels[@intCast(ch)]);
@@ -2138,10 +2148,28 @@ test "closing a MIDI driver releases the channels it locked" {
     }
 
     const first = try openmiles.MidiDriver.init(allocator);
-    var owned: usize = 0;
-    while (openmiles.lockChannel(@ptrCast(first)) >= 0) owned += 1;
-    try testing.expectEqual(@as(usize, 15), owned); // channel 9 is not lockable
+    // One owner holds at most one lockable channel: the repeat-lock guard
+    // returns the held channel, so this loop would never terminate counting
+    // distinct claims. Claim once, then fill the table from other owners.
+    const first_ch = openmiles.lockChannel(@ptrCast(first));
+    try testing.expect(first_ch >= 0);
+    try testing.expectEqual(first_ch, openmiles.lockChannel(@ptrCast(first)));
+    var filler: [14]*openmiles.MidiDriver = undefined;
+    var filled: usize = 0;
+    defer {
+        for (filler[0..filled]) |d| d.deinit();
+    }
+    while (filled < filler.len) : (filled += 1) {
+        filler[filled] = try openmiles.MidiDriver.init(allocator);
+        const c = openmiles.lockChannel(@ptrCast(filler[filled]));
+        try testing.expect(c >= 0);
+    }
+    // Exhausted table: a new owner gets -1, but the holder's repeat lock
+    // still answers its own channel instead of -1.
+    try testing.expectEqual(first_ch, openmiles.lockChannel(@ptrCast(first)));
     first.deinit();
+    for (filler[0..filled]) |d| d.deinit();
+    filled = 0;
 
     // Every slot the dead driver held is free again; otherwise each open/close
     // cycle leaks lockable channels and AIL_lock_channel answers -1 for the

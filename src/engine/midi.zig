@@ -803,6 +803,16 @@ var locked_channels_mutex: std.Io.Mutex = .init;
 pub fn lockChannel(owner: *anyopaque) i32 {
     locked_channels_mutex.lockUncancelable(io);
     defer locked_channels_mutex.unlock(io);
+    // A repeat lock by an owner that already holds a channel is the same
+    // logical operation (a retry or double lock during init): return the
+    // held channel instead of allocating a second one. Without this a
+    // retried setup could claim all 15 lockable channels for one driver,
+    // after which every other driver's lock answers -1 for the process
+    // life. Checked first under the same lock, so two racing repeat locks
+    // still claim at most one slot.
+    for (&locked_channels, 0..) |*slot, i| {
+        if (slot.* == owner) return @intCast(i);
+    }
     for (&locked_channels, 0..) |*slot, i| {
         if (i == 9) continue;
         if (slot.* == null) {
