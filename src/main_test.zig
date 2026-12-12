@@ -5839,6 +5839,9 @@ test "isSafeWritePath refuses device, stream, and stripped spellings the '..' ch
         "C:out.wav",
         "./out.wav",
         "sub/./out.bin",
+        "sub//out.bin",
+        "a//b.bin",
+        "/tmp//out.wav",
     }) |p| {
         try testing.expect(!openmiles.isSafeWritePath(p));
     }

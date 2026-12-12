@@ -632,8 +632,8 @@ fn echoConfigOnce() void {
 /// BOM) are not controls, but a name carrying U+202E renders reversed in
 /// whatever reads the log.
 ///
-/// Returns the scrubbed length: a neutralized multi-byte character becomes
-/// the single byte '.', shortening the text.
+/// Returns the scrubbed length: a neutralized character (or a byte that is
+/// not valid UTF-8) becomes '.', so every sink reports valid UTF-8.
 fn sanitizeText(text: []u8) usize {
     var read: usize = 0;
     var write: usize = 0;
@@ -653,21 +653,21 @@ fn sanitizeText(text: []u8) usize {
             write += 1;
             continue;
         }
-        const width = std.unicode.utf8ByteSequenceLength(text[read]) catch 1;
-        // A lead byte truncated by the end of the text must not reach
-        // utf8Decode with a short slice: its length dispatch asserts the
-        // lead's shape. Keep the broken byte as it came in.
+        const width = std.unicode.utf8ByteSequenceLength(text[read]) catch {
+            text[write] = '.';
+            read += 1;
+            write += 1;
+            continue;
+        };
         if (width > text.len - read) {
-            text[write] = text[read];
+            text[write] = '.';
             read += 1;
             write += 1;
             continue;
         }
         const end = read + width;
         const cp = std.unicode.utf8Decode(text[read..end]) catch {
-            // Not a character: kept as is; the input was already broken and
-            // the log is not where to repair it.
-            text[write] = text[read];
+            text[write] = '.';
             read += 1;
             write += 1;
             continue;
@@ -1400,11 +1400,11 @@ test "non-ascii text in a name survives the scrub" {
 }
 
 test "scrubErrorCopy cuts on a character boundary" {
-    // 15 ASCII bytes then U+00E9 (2 bytes): a 16-byte dest would keep the
-    // lead byte alone, which is not a character.
+    // 15 ASCII bytes then U+00E9 (2 bytes): a 16-byte dest keeps only the
+    // lead, neutralized to '.', still a boundary and valid UTF-8.
     var buf: [16]u8 = undefined;
     const out = scrubErrorCopy(&buf, "0123456789abcde\u{00E9}XYZ");
-    try testing.expectEqualStrings("0123456789abcde", out);
+    try testing.expectEqualStrings("0123456789abcde.", out);
     try testing.expect(std.unicode.Utf8View.init(out) catch null != null);
     // A complete sequence at the cut stays whole.
     var buf2: [17]u8 = undefined;
@@ -1422,33 +1422,37 @@ test "stderr diagnostics scrub control characters like log records" {
     try testing.expectEqualStrings("a\nb", src);
 }
 
-test "a byte that is not a character is kept as it came in" {
+test "a byte that is not a character is neutralized like a control" {
+    // 0xFF names no character: '.' like a control, never invalid UTF-8 out.
     var name = [_]u8{ 'a', 0xff, 'b' };
     try testing.expectEqual(@as(usize, 3), sanitizeText(&name));
-    try testing.expectEqualSlices(u8, &.{ 'a', 0xff, 'b' }, &name);
+    try testing.expectEqualSlices(u8, "a.b", &name);
+    try testing.expect(std.unicode.utf8ValidateSlice(&name));
 }
 
 test "a truncated multi-byte sequence does not abort the scrub" {
-    // A lead byte whose continuations are missing (next byte is ASCII, or
-    // the text ends) truncated the decode slice and tripped utf8Decode's
-    // lead-shape assert: an abort in Debug, undefined behaviour in shipped
-    // builds. Every high byte, in place and at the end, must come back
-    // whole instead: kept broken, as above.
+    // Missing continuations tripped utf8Decode's assert (abort in Debug,
+    // UB shipped); every high byte neutralizes instead, in place or at end.
     for (0x80..0x100) |bi| {
         var mid = [_]u8{ 'a', @intCast(bi), 'b' };
         try testing.expectEqual(@as(usize, 3), sanitizeText(&mid));
+        try testing.expectEqualSlices(u8, "a.b", &mid);
+        try testing.expect(std.unicode.utf8ValidateSlice(&mid));
         var tail = [_]u8{ 'a', @intCast(bi) };
         try testing.expectEqual(@as(usize, 2), sanitizeText(&tail));
+        try testing.expectEqualSlices(u8, "a.", &tail);
     }
     var partial = [_]u8{ 'a', 0xf0, 0x9f };
-    try testing.expectEqualSlices(u8, &.{ 'a', 0xf0, '.' }, partial[0..sanitizeText(&partial)]);
-    // The scrubbed-copy and formatted-record paths reach the same pass.
+    try testing.expectEqualSlices(u8, &.{ 'a', '.', '.' }, partial[0..sanitizeText(&partial)]);
+    // Scrubbed-copy and formatted-record paths reach the same pass.
     var buf: [64]u8 = undefined;
     const out = scrubErrorCopy(&buf, "a\xe9b");
-    try testing.expect(std.mem.indexOfScalar(u8, out, 0xe9) != null);
+    try testing.expectEqualStrings("a.b", out);
+    try testing.expect(std.unicode.utf8ValidateSlice(out));
     var rec: [max_log_record_bytes]u8 = undefined;
     const line = formatRecord(&rec, "loaded '{s}'\n", .{"a\xf0\x9f"});
     try testing.expect(std.mem.indexOf(u8, line, "loaded 'a") != null);
+    try testing.expect(std.unicode.utf8ValidateSlice(line));
 }
 
 test "openLog refuses a pre-planted symlink" {

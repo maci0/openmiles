@@ -73,8 +73,8 @@ fn hasTrailingDotOrSpaceComponent(path: []const u8) bool {
 /// codepoint anywhere, a DOS device final component, an NTFS stream
 /// (`name:stream`) in any component, a component with a trailing dot or
 /// space the filesystem strips before storing or resolving the next one, a
-/// `~` directory component, and a volume- or drive-relative spelling whose
-/// on-disk target depends on the process state rather than the name.
+/// `~` directory component, an interior `.`/empty component, and a
+/// drive-relative spelling depending on process state, not the name.
 /// Absolute paths are accepted: per the SDK the game names where its output
 /// goes, and the threat model records the truncating create as accepted risk;
 /// only a spelling whose on-disk target differs from the name a reviewer
@@ -97,7 +97,12 @@ pub fn isSafeWritePath(path: []const u8) bool {
     {
         var it = std.mem.splitAny(u8, path, "/\\");
         while (it.next()) |component| {
-            if (component.len == 0) continue;
+            // Interior "."/empty names the dir itself ("sub/./out.bin",
+            // "a//b.bin") while reading otherwise; leading "" of a
+            // POSIX-absolute path stays accepted, as provider gate below.
+            if (component.len == 0 and component.ptr == path.ptr) continue;
+            if (component.len == 0) return false;
+            if (std.mem.eql(u8, component, ".")) return false;
             // A "~" component ("sub/~/out.wav", "~root/out.wav") is expanded
             // by shells and some path APIs to a home directory this gate never
             // named; the leading-"~" check above misses it after a separator.
