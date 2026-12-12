@@ -41,6 +41,41 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-12
+
+### Fixed
+
+- Ambient C-steering variables (`CFLAGS`/`CPPFLAGS`/`LDFLAGS`, `CC`/`CXX`,
+  `CPATH` and the `*_INCLUDE_PATH`/`LIBRARY_PATH`/Nix family,
+  `SOURCE_DATE_EPOCH_LOCAL`) no longer reach a build: the Makefile
+  unexports them, `build.zig` refuses them on the raw `zig build` path,
+  and the gate scripts drop the same set, so a make-driven, direct and
+  gate build compile identically on every host (`Makefile`, `build.zig`,
+  `scripts/gate_common.py`, `scripts/check_all_versions.sh`,
+  `scripts/package_release.sh`).
+- `AIL_file_size` refuses a file past the 256 MiB load bound (returns 0
+  with an oversized-file error) like `AIL_file_read`, so a caller cannot
+  size a buffer from its answer and then copy past the bound; and a
+  failed hardened plugin load no longer falls back to plain
+  `LoadLibraryW`, whose cwd/PATH search order would discard the
+  `LoadLibraryExW` search restrictions (`src/root.zig`,
+  `src/utils/dynlib.zig`).
+- `AIL_minimum_sample_buffer_size` scales with `rate`/`format` (about
+  46 ms of audio, floored at 2048 bytes; 0 for a null sample) instead of
+  returning a constant, and the `AIL_enqueue_event_*` builders now
+  accumulate per-token context and apply variable settings, with
+  `AIL_enqueue_event_end_named` enqueueing the named event and returning
+  its queued id (`src/api/digital.zig`, `src/api/v9.zig`).
+- `AIL_process_digital_audio` and `AIL_size_processed_digital_audio`
+  ceiling the resampled point count (`ceil(points*dest/rate)`) instead of
+  truncating, so a downsampled 1-point source reports and emits one
+  point rather than zero (`src/api/digital.zig`).
+- The release-version gate was red again: consumer-facing commits
+  landed after `## [0.13.1]` was cut with no later changelog entry.
+  `.version` is bumped past the last tag in the same commit as this
+  section, with the `TEST_VERSION` fallback and the SBOM regenerated to
+  match (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`).
+
 ## [0.13.1] - 2026-12-12
 
 ### Fixed
@@ -3423,7 +3458,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.13.2...HEAD
+[0.13.2]: https://github.com/maci0/openmiles/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/maci0/openmiles/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/maci0/openmiles/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/maci0/openmiles/compare/v0.11.24...v0.12.0

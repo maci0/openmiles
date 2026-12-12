@@ -85,11 +85,17 @@ endif
 # libc include/lib paths the compiled C sees.
 unexport ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR ZIG_LIBC
 
-# Ambient C-steering variables reach `zig cc` (CPATH/C_INCLUDE_PATH add
-# include dirs, LIBRARY_PATH lib dirs, CFLAGS-family flags) and so can
-# change what a build compiles against, while `zig version` still reports
-# the pin; gate_common drops the same set for gate subprocesses. Unexport
-# them so a make-driven build compiles identically on every host.
+# Ambient C-steering variables reach `zig cc`/translate-C (CPATH/
+# C_INCLUDE_PATH add include dirs, LIBRARY_PATH lib dirs, CFLAGS-family
+# flags; verified: CPATH injects a directory ahead of the target headers,
+# so an ambient stdio.h hijacks the compile) and so can change what a
+# build compiles against, while `zig version` still reports the pin.
+# make's own CFLAGS/CPPFLAGS/LDFLAGS defaults are empty, so `unexport`
+# drops only the environment's: a caller who wants local flags sets them
+# on the command line instead. build.zig refuses the same list, so raw
+# `zig build` agrees with make, and gate_common drops the same set for
+# gate subprocesses; unexport them so a make-driven build compiles
+# identically on every host.
 unexport CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_CFLAGS_LINK NIX_LDFLAGS SOURCE_DATE_EPOCH_LOCAL
 
 # Ambient git location overrides would redirect every gate's `git` (the

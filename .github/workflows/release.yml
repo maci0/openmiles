@@ -382,6 +382,7 @@ jobs:
         # soundfont fixture, the Miles 6.0/6.1 measurements the default
         # build skips, the Windows-only stream test), not just a count.
         run: |
+          set -euo pipefail
           sh scripts/print_test_skips.sh
           zig build test --summary all
 

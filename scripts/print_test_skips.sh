@@ -20,6 +20,9 @@
 #   * AIL_open_stream reads a RIFF file at an open handle's position
 #     (Windows) (src/main_test.zig) - skips unless the test target OS is
 #     Windows (runs on the Windows CI leg).
+#   * MidiDriver repeat soundfont load matches the path a
+#     case-insensitive filesystem folds (src/main_test.zig) - skips
+#     unless the test target OS is Windows (runs on the Windows CI leg).
 #   * openLog refuses a pre-planted symlink and openLogFile exclusive
 #     refuses a link where the log name was absent (src/utils/logger.zig),
 #     load refuses a path whose final component is a symlink
@@ -163,6 +166,7 @@ esac
 
 if [ "$is_windows" -eq 0 ]; then
 printf '%s\n' "note: 'AIL_open_stream reads a RIFF file at an open handle's position (Windows)' skipped: test target OS is not Windows (runs on the Windows CI leg)"
+printf '%s\n' "note: 'MidiDriver repeat soundfont load matches the path a case-insensitive filesystem folds' skipped: test target OS is not Windows (runs on the Windows CI leg)"
 fi
 
 if [ "$is_windows" -eq 1 ]; then

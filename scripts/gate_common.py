@@ -83,17 +83,19 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     # rejects at parse time.
     if "SOURCE_DATE_EPOCH" in env:
         epoch = env["SOURCE_DATE_EPOCH"]
-        if epoch == "":
-            raise ValueError(
+        if not epoch:
+            msg = (
                 "SOURCE_DATE_EPOCH is set but empty; run without SOURCE_DATE_EPOCH= "
                 "to use 0 for gate subprocesses, or set it to a non-negative integer epoch"
             )
+            raise ValueError(msg)
         if not epoch.isdigit():
-            raise ValueError(
+            msg = (
                 f"SOURCE_DATE_EPOCH={epoch!r} is not a non-negative integer; "
                 "set it to seconds since the Unix epoch, e.g. SOURCE_DATE_EPOCH=1750000000, "
                 "or unset it"
             )
+            raise ValueError(msg)
     else:
         epoch = "0"
     env["SOURCE_DATE_EPOCH"] = epoch

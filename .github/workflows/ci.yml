@@ -302,6 +302,7 @@ jobs:
         # Windows-only stream test off Windows, the dynlib engine tests),
         # so the log names each gap, not just a count.
         run: |
+          set -euo pipefail
           sh scripts/print_test_skips.sh
           zig build test --summary all
 

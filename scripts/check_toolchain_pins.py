@@ -704,6 +704,50 @@ def tool_install_problems(pins):
     return bad
 
 
+def uv_env_problems(path, text):
+    """Non-empty index env assignments in one prescribed file."""
+    bad = []
+    for needle in ("UV_INDEX", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS", "UV_INDEX_URL"):
+        # An empty assignment (`VAR=`) clears the ambient value; only a
+        # non-empty value widens resolution.
+        pat = r"(?m)^.*\b" + needle + r"=(?!\s|$).*$"
+        found = re.search(pat, text)
+        if found:
+            print(
+                f"{path.relative_to(ROOT)} UNPINNED  {found.group(0).strip()!r} widens "
+                "uv index resolution past the named --default-index"
+            )
+            bad.append(f"{path.name} index env")
+    return bad
+
+
+def uv_workflow_ambient_problems(path, text, cmd_re):
+    """Workflow uv commands leaving an index env ambient."""
+    bad = []
+    for m in cmd_re.finditer(text):
+        cmd = m.group(1)
+        # A workflow command must clear the index environment itself
+        # (`env -u VAR`, or an empty `VAR=` prefix as the Makefile
+        # uses): forbidding a non-empty assignment in the file does
+        # not stop a job-level env widening resolution past PyPI.
+        line_end = text.find("\n", m.start())
+        line = text[text.rfind("\n", 0, m.start()) + 1 : line_end]
+        for needle in ("UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS"):
+            cleared = (
+                f"-u {needle}" in line
+                or re.search(rf"(?:^|\s){needle}=(?:\s|$)", line)
+                or f"{needle}=''" in line
+            )
+            if not cleared:
+                print(
+                    f"{path.relative_to(ROOT)} UNPINNED  {cmd.strip()!r} leaves "
+                    f"{needle} ambient, so a job-level index env widens "
+                    "resolution past the named --default-index"
+                )
+                bad.append(f"{path.name} index env ambient")
+    return bad
+
+
 def uv_index_problems(pins):
     """Report prescribed uv installs that leave index resolution open.
 
@@ -744,39 +788,12 @@ def uv_index_problems(pins):
         if text is None:
             bad.append(f"{path.name} missing")
             continue
-        for needle in ("UV_INDEX", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS", "UV_INDEX_URL"):
-            # An empty assignment (`VAR=`) clears the ambient value; only a
-            # non-empty value widens resolution.
-            found = re.search(rf"(?m)^.*\b{needle}=(?!\s|$).*$", text)
-            if found:
-                print(
-                    f"{path.relative_to(ROOT)} UNPINNED  {found.group(0).strip()!r} widens "
-                    "uv index resolution past the named --default-index"
-                )
-                bad.append(f"{path.name} index env")
+        bad.extend(uv_env_problems(path, text))
         bad.extend(index_flag_problems(path, text))
+        if path in {CI_YML, RELEASE_YML}:
+            bad.extend(uv_workflow_ambient_problems(path, text, cmd_re))
         for m in cmd_re.finditer(text):
             cmd = m.group(1)
-            if path in (CI_YML, RELEASE_YML):
-                # A workflow command must clear the index environment itself
-                # (`env -u VAR`, or an empty `VAR=` prefix as the Makefile
-                # uses): forbidding a non-empty assignment in the file does
-                # not stop a job-level env widening resolution past PyPI.
-                line_end = text.find("\n", m.start())
-                line = text[text.rfind("\n", 0, m.start()) + 1 : line_end]
-                for needle in ("UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS"):
-                    cleared = (
-                        f"-u {needle}" in line
-                        or re.search(rf"(?:^|\s){needle}=(?:\s|$)", line)
-                        or f"{needle}=''" in line
-                    )
-                    if not cleared:
-                        print(
-                            f"{path.relative_to(ROOT)} UNPINNED  {cmd.strip()!r} leaves "
-                            f"{needle} ambient, so a job-level index env widens "
-                            "resolution past the named --default-index"
-                        )
-                        bad.append(f"{path.name} index env ambient")
             window = " ".join(text[m.start(1) :].split("\n", 2)[:2])
             if "--no-config" not in window:
                 print(
