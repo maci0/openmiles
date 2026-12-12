@@ -98,7 +98,11 @@ stderr. An otherwise empty project with one test that prints a line reproduces i
 `make test-shipped` runs `zig build test -Doptimize=ReleaseFast`, the shipped
 mode. Only this gate sees silent UB from checks Debug would trap (for example
 overflow) and optimize-mode branch differences. Slower compilation makes
-it a separate step.
+it a separate step. `make harnesses` and the `zig build harnesses` step in
+`make check`/CI select ReleaseFast for the same reason (the dlopen path
+`zig build test` cannot reach); `make check-build-modes` fails any timed,
+run or shipped-compile command that names no mode, Debug edit-loop and
+compile-all uses excepted by name.
 
 The shipped DLL builds at Zig's baseline for x86-windows (no `-Dcpu` in any
 release recipe: SSE2, no AVX/FMA), while the native test target resolves
@@ -200,7 +204,7 @@ from `zig-out/bin`, as the recipe does. `make cross` installs a PE plugin at
 that same path, so the target first installs its own native copy
 (`zig build install-harness`); in that order nothing is left over from a
 Windows build. A plain `zig build` does not install the harnesses:
-`zig build harnesses` compiles all four C harnesses plus `native_rib_test`
+`zig build harnesses -Doptimize=ReleaseFast` compiles all four C harnesses plus `native_rib_test`
 and `mock.asi` (so they cannot break unnoticed) and
 `zig build install-harness` installs `native_rib_test` plus `mock.asi`
 (and `test_media/` when present).
@@ -208,8 +212,8 @@ and `mock.asi` (so they cannot break unnoticed) and
 The four Windows C harnesses (`play_test`, `midi_test`, `full_suite`, and
 `rib_test`) use `LoadLibrary` to call exports from the built `mss32.dll`.
 Neither local gates nor CI run them. `make check` compile-checks them with
-`zig build harnesses` after `make cross`, since `make harnesses` only runs
-`zig build install-harness`, which never builds them. No step installs their
+`zig build harnesses -Doptimize=ReleaseFast` after `make cross`, since `make harnesses` only runs
+`zig build install-harness -Doptimize=ReleaseFast`, which never builds them. No step installs their
 executables (for x86-windows, `install-harness` installs
 `native_rib_test.exe` and `plugins/mock.asi`, plus `test_media/` when
 present). To verify changes by hand on Windows, copy the executable from

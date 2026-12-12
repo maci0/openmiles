@@ -1,4 +1,4 @@
-.PHONY: all build compile-all test check clean setup-tools check-setup lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model update-threat-model check-config check-release-archive check-workflow-shell check-tests-collected check-test-skips check-install-set test-shipped test-baseline test-v4 list-tests check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom update-sbom cross cross-targets parity sanitize harnesses check-repro help
+.PHONY: all build compile-all test check clean setup-tools check-setup lint format check-header check-examples check-versions check-release-version check-pins check-python check-yaml check-threat-model update-threat-model check-config check-release-archive check-workflow-shell check-build-modes check-tests-collected check-test-skips check-install-set test-shipped test-baseline test-v4 list-tests check-toolchain check-host-tools check-interpreter check-parity-tools check-vendored check-sbom update-sbom cross cross-targets parity sanitize harnesses check-repro help
 
 # The one toolchain this project builds with, read from build.zig.zon's
 # .minimum_zig_version so it is declared once (CI and the release workflow read
@@ -348,7 +348,7 @@ check:
 	@start=$$(date +%s); $(MAKE) --no-print-directory cross; rc=$$?; echo "timing: cross $$(( $$(date +%s) - start ))s"; exit $$rc
 	@start=$$(date +%s); $(MAKE) --no-print-directory cross-targets; rc=$$?; echo "timing: cross-targets $$(( $$(date +%s) - start ))s"; exit $$rc
 	@start=$$(date +%s); $(MAKE) --no-print-directory check-repro; rc=$$?; echo "timing: check-repro $$(( $$(date +%s) - start ))s"; exit $$rc
-	@start=$$(date +%s); zig build harnesses; rc=$$?; echo "timing: zig build harnesses $$(( $$(date +%s) - start ))s"; exit $$rc
+	@start=$$(date +%s); zig build harnesses -Doptimize=ReleaseFast; rc=$$?; echo "timing: zig build harnesses -Doptimize=ReleaseFast $$(( $$(date +%s) - start ))s"; exit $$rc
 
 # The shipped artifact: a native-only pass can still fail to link as a 32-bit
 # stdcall DLL. Toolchain-gated like `build`, so a stray zig cannot produce the
@@ -436,8 +436,12 @@ check-repro: check-toolchain
 # harnesses, so depending on `build` would run a leftover or fail on a clean
 # tree. The install also restores the native mock.asi: `cross` puts a PE
 # image at that path, which a later run would fail to dlopen.
+# ReleaseFast, the shipped mode (as `cross` and `test-shipped` select above):
+# this is the dlopen path `zig build test` cannot reach, so it must run the
+# shipped bits, not a Debug compile of the same code. The Debug compile of
+# every artifact stays covered by `compile-all`.
 harnesses: check-toolchain
-	zig build install-harness
+	zig build install-harness -Doptimize=ReleaseFast
 	cd zig-out/bin && ./native_rib_test$(EXE_SUFFIX)
 
 # The test binaries collect tests by import (`_ = @import(...)` in
@@ -458,9 +462,9 @@ check-tests-collected: check-interpreter
 # let other additions through. The deliverables are the platform library
 # (libmss32.so under lib/ on Linux, libmss32.dylib on macOS; mss32.dll
 # under bin/ plus its mss32.lib import library under lib/ on Windows)
-# plus include/mss.h,
-# taken from the install the build produced rather than assumed, so the
-# check runs on every claimed host instead of only the ELF one. The
+# plus include/mss.h, named here rather than globbed from the install:
+# a glob would accept a second library under a new name as a deliverable.
+# The
 # prefix is relative to the tree: an MSYS2/Cygwin `mktemp` prefix
 # (/tmp/...) names nothing a native Windows zig.exe can open, and
 # `find` under such a shell prints MSYS paths a native prefix would
@@ -476,8 +480,13 @@ check-install-set: check-toolchain
 	@mkdir -p zig-out && prefix=$$(mktemp -d zig-out/install-set.XXXXXX) || exit 1; trap 'rm -rf "$$prefix"' EXIT; \
 	if ! out=$$(zig build --prefix "$$prefix" 2>&1); then printf '%s\n' "$$out" >&2; echo "error: native install build failed" >&2; exit 1; fi; \
 	installed=$$(find "$$prefix" -type f | sed "s|^$$prefix/||" | LC_ALL=C sort); \
-	lib=$$(find "$$prefix" -type f \( -name '*.so' -o -name '*.dll' -o -name '*.dylib' \) | sed "s|^$$prefix/||"); \
-	[ -n "$$lib" ] || { echo "error: native install carries no shared library" >&2; exit 1; }; \
+	case "`uname -s`" in \
+	  Linux*) lib="lib/libmss32.so" ;; \
+	  Darwin*) lib="lib/libmss32.dylib" ;; \
+	  MINGW*|MSYS*|CYGWIN*|Windows*) lib="bin/mss32.dll" ;; \
+	  *) echo "note: unknown host '`uname -s`'; native install-set skipped (asserted on Linux, macOS and Windows hosts)" >&2; exit 0 ;; \
+	esac; \
+	[ -f "$$prefix/$$lib" ] || { echo "error: native install carries no $$lib" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; }; \
 	import_lib=$$(find "$$prefix/lib" -type f -name '*.lib' 2>/dev/null | sed "s|^$$prefix/||"); \
 	want=$$(printf 'include/mss.h\n%s\n' "$$lib"); \
 	if [ -n "$$import_lib" ]; then want=$$(printf '%s%s\n' "$$want" "$$import_lib"); fi; \
@@ -720,6 +729,15 @@ check-workflow-shell: check-interpreter
 check-test-skips: check-interpreter
 	$(PYTHON) scripts/check_test_skips.py
 
+# A timing, run or shipped-compile command that names no mode defaults to
+# Debug (`zig build`'s default), so it reads as shipped evidence while
+# running unoptimized code. Assert every such command in the Makefile,
+# workflows and scripts selects ReleaseFast or is a named unoptimized use
+# (the Debug edit loop, compile-all, sanitize, baseline). See
+# scripts/check_build_modes.py.
+check-build-modes: check-interpreter
+	$(PYTHON) scripts/check_build_modes.py
+
 check-python:
 	@command -v ruff >/dev/null 2>&1 || { echo "error: ruff $(RUFF_VERSION) not found on PATH; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin (.venv-tools/Scripts on Windows) on PATH" >&2; exit 1; }
 	@v=`ruff --version | cut -d' ' -f2`; [ "$$v" = "$(RUFF_VERSION)" ] || { echo "error: ruff $(RUFF_VERSION) required, found $$v; run 'make setup-tools' (needs uv $(UV_VERSION)) or put .venv-tools/bin (.venv-tools/Scripts on Windows) on PATH" >&2; exit 1; }
@@ -809,6 +827,7 @@ lint: check-toolchain check-host-tools check-interpreter
 	$(PYTHON) scripts/check_release_archive.py
 	$(PYTHON) scripts/check_workflow_shell.py
 	$(PYTHON) scripts/check_test_skips.py
+	$(PYTHON) scripts/check_build_modes.py
 	@$(MAKE) --no-print-directory check-python
 	@$(MAKE) --no-print-directory check-yaml
 	@$(MAKE) --no-print-directory check-pins

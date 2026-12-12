@@ -53,6 +53,15 @@ OpenMiles records notable changes using
   prescribed install to it. Hash pins bound the bytes either way; an
   ambient index could still widen resolution past the named PyPI
   `--default-index` before the hash check.
+- The native plugin harness and the harness compile-check in `make
+  check`/CI now build at ReleaseFast, the shipped mode: a bare `zig build`
+  defaulted both to Debug, so the dlopen path no other run reaches ran
+  unoptimized code and the timed compile-check reported a Debug figure.
+  `make check-build-modes` fails any timed, run or shipped-compile command
+  that names no mode (the Debug edit loop, compile-all, sanitize and
+  baseline runs excepted by name), and `make check-install-set` names the
+  platform library instead of globbing any shared library in the prefix
+  (`Makefile`, `.github/workflows/ci.yml`, `scripts/check_build_modes.py`).
 
 ## [0.13.2] - 2026-12-12
 

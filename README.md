@@ -55,10 +55,13 @@ including on the raw `zig build` commands below.
 
 ```bash
 # Native build (Linux/Windows -- for tests); installs the library and mss.h
-# (plus lib/mss32.lib on Windows). `zig build harnesses` compiles the four
-# C harnesses and native_rib_test (into the cache, installing nothing);
-# only `zig build install-harness` installs anything, and it installs
-# native_rib_test plus plugins/mock.asi (and test_media/ when present).
+# (plus lib/mss32.lib on Windows). `zig build harnesses -Doptimize=ReleaseFast`
+# compiles the four C harnesses and native_rib_test in the shipped mode (into
+# the cache, installing nothing; plain `zig build harnesses` there means
+# Debug, which `make compile-all` already covers);
+# only `zig build install-harness -Doptimize=ReleaseFast` installs anything,
+# and it installs native_rib_test plus plugins/mock.asi (and
+# test_media/ when present).
 zig build
 zig build test
 
@@ -88,12 +91,12 @@ order: `make lint`,
 `make test-baseline`, `make check-tests-collected`, `make check-install-set`,
 `make sanitize`, `make harnesses`, the Windows cross-compile
 (`make cross`), the other claimed targets (`make cross-targets`),
-`make check-repro`, and `zig build harnesses` to compile-check
+`make check-repro`, and `zig build harnesses -Doptimize=ReleaseFast` to compile-check
 the four C harnesses
 under `tests/`. That last step installs nothing. Plain `zig build` installs
 only the library (`mss32.dll` on Windows, `libmss32.so`/`.dylib` elsewhere)
 and `include/mss.h`, plus `lib/mss32.lib` on Windows, skipping unused
-harness links. `make harnesses` runs `zig build install-harness`, which
+harness links. `make harnesses` runs `zig build install-harness -Doptimize=ReleaseFast`, which
 installs `native_rib_test` and `plugins/mock.asi` (and `test_media/` when
 present). `make check-tests-collected`
 verifies each declared `test "name"` appears in one of the two test binaries

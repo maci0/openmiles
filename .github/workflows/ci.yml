@@ -390,8 +390,11 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         # `make check`'s last step: compile-checks the four C harnesses the
         # `harnesses` step never builds (it runs native_rib_test only), so a
-        # broken one fails here rather than on Windows by hand.
-        run: zig build harnesses
+        # broken one fails here rather than on Windows by hand. ReleaseFast,
+        # the shipped mode the cross-compile step above selects: a Debug
+        # compile here proved nothing about the shipped bits. The Debug
+        # compile of every artifact stays in the step below.
+        run: zig build harnesses -Doptimize=ReleaseFast
 
       - name: Compile every artifact (Debug)
         if: matrix.os == 'ubuntu-24.04'
