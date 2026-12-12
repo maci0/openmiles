@@ -444,24 +444,27 @@ const GroupMatches = struct {
     }
 };
 
-fn sampleGroup(dig: ?*DigitalDriver, match_id: i32, set_to_id: i32, op: GroupOp) void {
-    const d = dig orelse return;
-    // Collect matches under registry_mutex, act unlocked: registry
-    // membership must pin while collecting (a concurrent release unlinks
-    // and frees its handle under the same lock), but start() fires the SOB
-    // callback (user code) which may allocate or release a sample and
-    // would deadlock on the lock. A handle released between collect and
-    // act is the caller's own use-after-release, as with any handle API;
-    // the walk itself can no longer tear.
+// Collect matches under registry_mutex, act unlocked: registry membership
+// must pin while collecting (a concurrent release unlinks and frees its
+// handle under the same lock), but the act fires user callbacks (SOB/EOS)
+// which may allocate or release a sample and would deadlock on the lock.
+// A handle released between collect and act is the caller's own
+// use-after-release, as with any handle API; the walk itself cannot tear.
+fn collectGroup(d: *DigitalDriver, match_id: i32, matches: *GroupMatches) void {
     d.registry_mutex.lockUncancelable(openmiles.io);
-    var matches: GroupMatches = .{};
-    defer matches.deinit();
     for (d.samples.items) |s| {
         if (s.v9Id() != match_id) continue;
         matches.append(s);
         if (matches.heap_failed) break;
     }
     d.registry_mutex.unlock(openmiles.io);
+}
+
+fn sampleGroup(dig: ?*DigitalDriver, match_id: i32, set_to_id: i32, op: GroupOp) void {
+    const d = dig orelse return;
+    var matches: GroupMatches = .{};
+    defer matches.deinit();
+    collectGroup(d, match_id, &matches);
     if (matches.heap_failed) {
         log("sampleGroup: cannot collect group {d}; acting on the {d} matches collected so far\n", .{ match_id, matches.items().len });
     }
@@ -485,22 +488,11 @@ pub fn AIL_resume_sample_group(dig: ?*DigitalDriver, resume_id: i32, set_to_id: 
 }
 pub fn AIL_end_sample_group(dig: ?*DigitalDriver, end_id: i32) callconv(.winapi) void {
     const d = dig orelse return;
-    // Collect matches under registry_mutex, act unlocked: end() fires the
-    // EOS callback (user code) and the callback may release a sample or
-    // allocate a new one, which takes the lock. A handle released between
-    // collect and act is the caller's own use-after-release, as with any
-    // other handle API; the walk itself can no longer tear. end()'s status
-    // guard skips already-terminal members, so a repeated group end is a
-    // no-op for them.
-    d.registry_mutex.lockUncancelable(openmiles.io);
+    // end()'s status guard skips already-terminal members, so a repeated
+    // group end is a no-op for them.
     var matches: GroupMatches = .{};
     defer matches.deinit();
-    for (d.samples.items) |s| {
-        if (s.v9Id() != end_id) continue;
-        matches.append(s);
-        if (matches.heap_failed) break;
-    }
-    d.registry_mutex.unlock(openmiles.io);
+    collectGroup(d, end_id, &matches);
     if (matches.heap_failed) {
         log("AIL_end_sample_group: cannot collect group {d}; ending the matches collected so far\n", .{end_id});
     }

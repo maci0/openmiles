@@ -290,7 +290,7 @@ def version_scan(prog: str, root: Path, argv: list[str]) -> int | None:
             sys.exit(141)
         except OSError:
             _die(1)
-        if not _flush_streams(prog, 1):
+        if not _flush_streams():
             _die(1)
         return 0
     if argv in (["-h"], ["--help"]):
@@ -304,7 +304,7 @@ def version_scan(prog: str, root: Path, argv: list[str]) -> int | None:
                 sys.exit(141)
             except OSError:
                 _die(1)
-            if not _flush_streams(prog, 1):
+            if not _flush_streams():
                 _die(1)
             return 2
     return None
@@ -387,11 +387,11 @@ def _die(code: int) -> None:
     os._exit(code)
 
 
-def _flush_streams(prog: str, fail_code: int) -> bool:
-    """Flush stdout and stderr; False means a write failed (exit fail_code).
+def _flush_streams() -> bool:
+    """Flush stdout and stderr; False means a write failed.
 
-    The caller exits with fail_code via _die; this only reports. A broken
-    pipe still exits 141, as before.
+    The caller exits via _die; this only reports. A broken pipe still
+    exits 141, as before.
     """
     failed = False
     for stream in (sys.stdout, sys.stderr):
@@ -429,7 +429,7 @@ def main_guard(prog: str, main: Callable[[], int], fail_code: int = 1) -> None:
     except SystemExit as exc:
         # argparse exits itself (0 for --help, 2 for a bad invocation) from
         # inside main; its text is already written, so flush it here too.
-        if not _flush_streams(prog, fail_code):
+        if not _flush_streams():
             _die(fail_code)
         raise
     except BrokenPipeError:
@@ -443,6 +443,6 @@ def main_guard(prog: str, main: Callable[[], int], fail_code: int = 1) -> None:
         except OSError:
             pass
         _die(fail_code)
-    if not _flush_streams(prog, fail_code):
+    if not _flush_streams():
         _die(fail_code)
     sys.exit(code)

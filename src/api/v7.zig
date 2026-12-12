@@ -503,14 +503,12 @@ pub fn AIL_sample_stage_attribute(s_opt: ?*Sample, name: [*:0]const u8, val: *an
     // api/v8.zig), so this reads exactly like AIL_filter_sample_attribute.
     const s = s_opt orelse return;
     const out: *f32 = @ptrCast(@alignCast(val));
-    out.* = if (s.attached_filter) |filter| filter.getAttribute(std.mem.span(name)) else 0.0;
+    out.* = s.filterAttribute(std.mem.span(name));
 }
 pub fn AIL_set_sample_stage_preference(s_opt: ?*Sample, name: [*:0]const u8, val: *const anyopaque) callconv(.winapi) void {
     const s = s_opt orelse return;
-    if (s.attached_filter) |filter| {
-        const v: *const f32 = @ptrCast(@alignCast(val));
-        filter.setAttribute(std.mem.span(name), v.*);
-    }
+    const v: *const f32 = @ptrCast(@alignCast(val));
+    s.setFilterAttribute(std.mem.span(name), v.*);
 }
 pub fn AIL_enumerate_sample_stage_attributes(s_opt: ?*Sample, next: *?*anyopaque, dest: *anyopaque) callconv(.winapi) i32 {
     // A sample with an attached filter enumerates its Cutoff/Order, as

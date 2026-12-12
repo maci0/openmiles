@@ -865,23 +865,7 @@ pub fn AIL_sample_speaker_scale_factors(s_opt: ?*Sample, dest_speaker_indexes: ?
     const dest = dest_speaker_indexes orelse return;
     const lv = levels orelse return;
     if (n_levels <= 0) return;
-    const row = speakerRow(s);
-    // Cap the walk at spk_count: an uncapped `n_levels` reads dest/levels past
-    // an array sized to the SDK's MSS_SPEAKER range before the per-entry range
-    // check below can skip it.
-    const n_capped: usize = @min(@as(usize, @intCast(n_levels)), speaker_mod.spk_count);
-    var i: usize = 0;
-    while (i < n_capped) : (i += 1) {
-        const spk = dest[i];
-        // Unmapped/invalid speakers read as 0, as in the v7 channel-levels
-        // getter, not the caller's stale slot value.
-        if (spk < 0 or spk > SPK_MAX_INDEX) {
-            lv[i] = 0.0;
-            continue;
-        }
-        const chan = row[@intCast(spk)];
-        lv[i] = if (chan != SPK_X) s.speaker_levels[@intCast(chan)] else 0.0;
-    }
+    walkSpeakerLevels(s, dest, n_levels, lv, .get);
 }
 pub fn AIL_sample_stage_property(sample: ?*anyopaque, stage: i32, name_p: ?*anyopaque, channel: i32, before_value: ?*anyopaque, new_value: ?*anyopaque, after_value: ?*anyopaque) callconv(.winapi) i32 {
     // SDK (mss.h): AIL_sample_stage_property(HSAMPLE S, SAMPLESTAGE
@@ -1104,6 +1088,34 @@ fn speakerRow(s: *Sample) *const [SPK_MAX_INDEX + 1]i8 {
     const logical = @min(@as(usize, s.driver.engine_channels), speaker_mod.max_logical_channels);
     return &speaker_mod.output_speaker_index[logical];
 }
+
+// Shared walk of the speaker scale factors: `.get` reads each mapped
+// speaker's stored level back out (unmapped/invalid read as 0, as in the
+// v7 channel-levels getter, not the caller's stale slot value); `.set`
+// stores the caller's level per mapped speaker, skipping unmapped ones.
+// The walk is capped at spk_count: an uncapped `n_levels` reads dest past
+// an array sized to the SDK's MSS_SPEAKER range before the per-entry
+// range check can skip it.
+const SpeakerWalk = enum { get, set };
+fn walkSpeakerLevels(s: *Sample, dest: [*]const i32, n_levels: i32, levels: [*]f32, walk: SpeakerWalk) void {
+    const row = speakerRow(s);
+    const n_capped: usize = @min(@as(usize, @intCast(n_levels)), speaker_mod.spk_count);
+    var i: usize = 0;
+    while (i < n_capped) : (i += 1) {
+        const spk = dest[i];
+        if (spk < 0 or spk > SPK_MAX_INDEX) {
+            if (walk == .get) levels[i] = 0.0;
+            continue;
+        }
+        const chan = row[@intCast(spk)];
+        switch (walk) {
+            .get => levels[i] = if (chan != SPK_X) s.speaker_levels[@intCast(chan)] else 0.0,
+            .set => {
+                if (chan != SPK_X) s.speaker_levels[@intCast(chan)] = levels[i];
+            },
+        }
+    }
+}
 pub fn AIL_set_sample_speaker_scale_factors(s_opt: ?*Sample, dest_speaker_indexes: ?[*]const i32, levels: ?[*]const f32, n_levels: i32) callconv(.winapi) void {
     // SDK (wavefile.cpp): map each MSS_SPEAKER to a driver channel and store the
     // level there; skip unmapped speakers. Guards on null args / n_levels == 0.
@@ -1111,17 +1123,7 @@ pub fn AIL_set_sample_speaker_scale_factors(s_opt: ?*Sample, dest_speaker_indexe
     const dest = dest_speaker_indexes orelse return;
     const lv = levels orelse return;
     if (n_levels <= 0) return;
-    const row = speakerRow(s);
-    // Cap the walk at spk_count, as the getter above: an uncapped `n_levels`
-    // reads dest/levels past an array sized to the SDK's MSS_SPEAKER range.
-    const n_capped: usize = @min(@as(usize, @intCast(n_levels)), speaker_mod.spk_count);
-    var i: usize = 0;
-    while (i < n_capped) : (i += 1) {
-        const spk = dest[i];
-        if (spk < 0 or spk > SPK_MAX_INDEX) continue;
-        const chan = row[@intCast(spk)];
-        if (chan != SPK_X) s.speaker_levels[@intCast(chan)] = lv[i];
-    }
+    walkSpeakerLevels(s, dest, n_levels, @constCast(lv), .set);
 }
 pub fn AIL_sound_asset_filename(_: ?*anyopaque, _: i32) callconv(.winapi) void {}
 pub fn AIL_stricmp(a: ?*anyopaque, b: ?*anyopaque) callconv(.winapi) i32 {

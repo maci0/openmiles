@@ -3223,6 +3223,17 @@ pub const Sample = struct {
     pub fn setMsPosition(self: *Sample, ms: i32) void {
         seekMsPosition(self, ms, self.v7_rate_factor);
     }
+
+    /// Attached-filter attribute; 0 with no filter attached, as
+    /// Filter.getAttribute does for an unknown attribute.
+    pub fn filterAttribute(self: *const Sample, name: []const u8) f32 {
+        if (self.attached_filter) |f| return f.getAttribute(name);
+        return 0.0;
+    }
+
+    pub fn setFilterAttribute(self: *Sample, name: []const u8, value: f32) void {
+        if (self.attached_filter) |f| f.setAttribute(name, value);
+    }
 };
 
 pub const Sample3D = struct {
