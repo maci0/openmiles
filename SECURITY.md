@@ -56,7 +56,9 @@ grown/short-read refusal, is the mitigation to test).
   a planted file with that exact name shape, or a sweep gone wrong is also in
   scope.
 - Capture-device misuse or missing consent around `AIL_open_input` /
-  `AIL_set_input_state` beyond the OS capture prompt. `AIL_input_info` /
+  `AIL_set_input_state` beyond the OS capture prompt, including a failed
+  stop that leaves capture recording while reporting stopped.
+  `AIL_input_info` /
   `AIL_get_input_info` returns only the captured frame count and exposes no
   PCM accessor. Also in scope: buffer overruns through `AIL_sprintf`
   (fixed 4096-byte ceiling, no destination length in the ABI), the
@@ -65,7 +67,11 @@ grown/short-read refusal, is the mitigation to test).
   2048 bytes; a shorter caller buffer is out of contract).
 - Debug-log disclosure through the Windows debug stream: every enabled record
   also goes through `OutputDebugStringW` to any local process with a debug
-  listener, uncapped by the on-disk 64 MiB limit.
+  listener, uncapped by the on-disk 64 MiB limit. A bypass of the
+  `OPENMILES_LOG_PATH` refusals (device names and `/dev` nodes refused
+  lexically before any open; a pre-planted symlink or non-regular file at
+  the chosen path refused and the opened handle re-checked by inode) is
+  also in scope.
 - Anything reachable from `AIL_startup`'s scan of the game directory for
   plugin files. On Windows the plugin load uses restricted DLL search
   (`LoadLibraryExW` with system32/application/user/plugin directories) and
@@ -98,16 +104,18 @@ grown/short-read refusal, is the mitigation to test).
   bound, or a VFS size callback driving an allocation past it: both the
   VFS and direct branches refuse past-cap files (0 with an oversized-file
   error), so a size/read desync is in scope.
-- Unbounded growth of the v9 pending-enqueue token map
-  (`AIL_enqueue_event_start` entries removed only by end or cancel, no
-  count cap): a start-without-end loop exhausting process memory is in
-  scope as a denial-of-service shape, ranked in the threat model.
+- Growth of the v9 pending-enqueue token map past its 256-live-token cap
+  (`AIL_enqueue_event_start` entries removed only by end or cancel; past
+  the ceiling a start returns its token untracked, with an error and no
+  entry retained): a cap bypass, or a start-without-end loop holding the
+  capped entries for the process life, is in scope as a denial-of-service
+  shape, ranked in the threat model.
 - A substituted, stale, or unattested release archive, or a tagged-release
   build that publishes before attesting. An unpublished draft stranded by
   a cancelled run, and ambient build-environment steering (C compiler
-  variables, Zig cache redirection, git-location variables, uv index
-  variables) changing what a pinned-toolchain build compiles, are also
-  in scope. Tagged releases are attested before
+  variables, the `PKG_CONFIG` family, Zig cache redirection, git-location
+  variables, uv index variables) changing what a pinned-toolchain build
+  compiles, are also in scope. Tagged releases are attested before
   their draft publish; verify a downloaded zip with
   `gh attestation verify <zip> --owner <repo-owner>` before trusting the DLL
   inside it. A zip that does not verify, or a build that never entered that
@@ -131,8 +139,9 @@ grown/short-read refusal, is the mitigation to test).
   has more authority than the library. That includes a caller that ignores
   an `AIL_file_size` 0/oversized refusal and copies past the read bound
   anyway, and enqueue tokens a caller starts but never ends or cancels
-  (the map holds one entry per open token by design; the missing bound is
-  documented as threat 9a in the model, not as a caller contract).
+  (the map holds at most 256 live tokens by design; a start past the
+  ceiling is returned untracked, documented as mitigated threat 9a in
+  the model, not as a caller contract).
 - A callback the module stores but never invokes (`AIL_configure_logging`,
   `AIL_register_falloff_function_callback`, `AIL_register_trace_callback`, the
   processor setters `AIL_set_stream_processor` /

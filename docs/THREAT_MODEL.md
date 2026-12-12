@@ -10,12 +10,16 @@ This pass (2026-12-12) corrected drift from the controls landed after the
 plugin load now fails closed with no plain-`LoadLibraryW` fallback (section
 4), `AIL_file_size` refuses past-cap files on both branches (section 2),
 `Provider.load` refuses a non-regular final component (section 4), ambient
-C-steering, uv-index, and git-location environment variables are stripped
-or refused at the build boundary (section 4), the resampled mixer count
-ceilings rather than truncates (section 7), text copies cut on UTF-8
-boundaries (section 1), and the v9 pending-enqueue token map capped at
-256 live tokens, past which a start returns its token untracked
-(sections 1, 7, 8). Each item is recorded at its boundary below. No owner or review cadence is defined in this repository;
+C-steering including the `PKG_CONFIG` family, uv-index, and git-location
+environment variables are stripped or refused at the build boundary
+(section 4), the resampled mixer count ceilings rather than truncates
+(section 7), text copies cut on UTF-8 boundaries (section 1), the v9
+pending-enqueue token map capped at 256 live tokens, past which a start
+returns its token untracked (sections 1, 7, 8), `OPENMILES_LOG_PATH`
+device refusals, the log-drain cap, and the staged-write rename re-check
+(sections 1, 3, 7), and a failed capture stop leaving capture recording
+rather than reporting stopped (sections 1, 6). Each item is recorded at
+its boundary below. No owner or review cadence is defined in this repository;
 none is invented here.
 
 The prior pass (2026-12-11) closed the registry-cap drift left by bounding the
@@ -149,8 +153,9 @@ contract, not remote attack vectors.
   DOS-device/NTFS-stream/trailing-dot-or-space basename, a leading `~`, or a
   UNC path) are refused (`src/api/digital.zig:1031 max_file_load_bytes`,
   `src/api/digital.zig:1032 isSafeWritePath`, `src/utils/path_safety.zig:80 isSafeWritePath`),
-  and a symlink final component is refused without following it
-  (`writeWholeFile` in `src/utils/fs_compat.zig`); no extension check,
+  and a symlink final component is refused without following it, checked
+  before staging and again just before the rename over it
+  (`src/utils/fs_compat.zig:259 writeWholeFile`); no extension check,
   no prompt, and an absolute or
   other caller-chosen path without `..` still overwrites (staged, so only
   once the write completes). `AIL_file_write`
@@ -271,8 +276,14 @@ Audio capture is a device boundary: `AIL_open_input`
 captured frame count: `getInfo` swaps the ring into an internal snapshot and
 returns `snapshot.items.len / bytes_per_frame`
 (`src/engine/input.zig:174 getInfo`); no export returns the snapshot pointer
-or bytes. The 5.0g..5.0r spellings `AIL_input_open`/`AIL_input_close` are internal
-only (`never_export` at `src/main.zig:866 never_export`), like
+or bytes. Start and stop report the state the device actually reached:
+`start` stores recording only on a successful device start, and `stop`
+stores stopped only on a successful device stop, so a failed stop leaves
+capture recording and reported recording, and `AIL_set_input_state` retries
+it instead of wedging on its already-in-state no-op
+(`src/engine/input.zig:126 stop`). The 5.0g..5.0r spellings
+`AIL_input_open`/`AIL_input_close` are internal only
+(`never_export` at `src/main.zig:866 never_export`), like
 `AIL_open_ASI_provider`.
 
 `AIL_register_timer` (`src/api/timer.zig:6 AIL_register_timer`) spawns a
@@ -321,7 +332,7 @@ download, or mod pack reaches.
 |-------|-------------|-------|
 | Audio file | `AIL_open_stream` / `AIL_quick_load` / `AIL_quick_load_and_play` -> `Sample.loadFromFile` (`src/engine/digital.zig:2127 loadFromFile`) | Rejects zero length and anything above the shared 256 MiB cap (`src/engine/digital.zig:2143 limits.max_file_load_bytes`), then allocates the whole file. That check covers the direct-filesystem branch only: with a VFS installed, the same three entry points read through `fileCallbackReadAll` (`src/root.zig:498 fileCallbackReadAll`), capped there (`src/root.zig:488 max_file_load_bytes`). |
 | File size query | `AIL_file_size` (`src/api/file.zig:17 AIL_file_size`) -> `ailFileSize` (`src/root.zig:693 ailFileSize`) | Refuses empty and past-256-MiB files on both branches: the VFS branch (`src/root.zig:716 max_file_load_bytes`) and the direct branch (`src/root.zig:736 max_file_load_bytes`), returning 0 with an oversized-file error. A caller sizing a buffer from the answer therefore stays within the bound the read enforces. The v9 `AIL_file_size_info` spelling forwards to the same core. |
-| Audio in memory | `Sample.load` (`src/engine/digital.zig:2170 load`) | A positive caller length past the 256 MiB cap is refused before slicing (`src/engine/digital.zig:2174 limits.max_file_load_bytes`); within cap it is trusted as extent. The cap is repeated inside `Sample.loadFromMemory` and `Sample.loadFromOwnedMemory` (and both `Sample3D` forms) before any copy it sizes (`src/engine/digital.zig:2090 limits.max_file_load_bytes`, `src/engine/digital.zig:1935 limits.max_file_load_bytes`, `src/engine/digital.zig:3389 limits.max_file_load_bytes`, `src/engine/digital.zig:3366 limits.max_file_load_bytes`), so a caller that slices first still hits it. A zero or negative length falls to `loadFromUnownedMemoryUnknownSize`, which derives a bounded image from the header; on that bounded-pointer path the WAV source-format hint is parsed in place from the capped head, never copied whole from a header-declared extent the allocation may not back (`src/engine/digital.zig:2077 wavSourceFormat`, guard-page test `src/main_test.zig:3973 test`). `AIL_set_sample_file` passes -1 there; `AIL_set_named_sample_file` (`src/api/digital.zig:119 AIL_set_named_sample_file`) reaches `load`/`setAddress` with caller size. |
+| Audio in memory | `Sample.load` (`src/engine/digital.zig:2170 load`) | A positive caller length past the 256 MiB cap is refused before slicing (`src/engine/digital.zig:2174 limits.max_file_load_bytes`); within cap it is trusted as extent. The cap is repeated inside `Sample.loadFromMemory` and `Sample.loadFromOwnedMemory` (and both `Sample3D` forms) before any copy it sizes (`src/engine/digital.zig:2090 limits.max_file_load_bytes`, `src/engine/digital.zig:1935 limits.max_file_load_bytes`, `src/engine/digital.zig:3389 limits.max_file_load_bytes`, `src/engine/digital.zig:3366 limits.max_file_load_bytes`), so a caller that slices first still hits it. A zero or negative length falls to `loadFromUnownedMemoryUnknownSize`, which derives a bounded image from the header; on that bounded-pointer path the WAV source-format hint is parsed in place from the capped head, never copied whole from a header-declared extent the allocation may not back (`src/engine/digital.zig:2077 wavSourceFormat`, guard-page test `src/main_test.zig:3977 test`). `AIL_set_sample_file` passes -1 there; `AIL_set_named_sample_file` (`src/api/digital.zig:119 AIL_set_named_sample_file`) reaches `load`/`setAddress` with caller size. |
 | Audio in memory, via the ABI | `AIL_set_sample_file` (`src/api/digital.zig:275 AIL_set_sample_file`), `AIL_allocate_file_sample` (`src/api/digital.zig:417 AIL_allocate_file_sample`) | The `Sample.load` row above reached from a bare pointer. `AIL_allocate_file_sample` takes its length from `detectAudioSize`, so a lying header sets the slice end; `AIL_set_sample_file` passes a negative length and lands on the unknown-size path. Neither takes a file name, so neither is reachable from a data file. |
 | XMIDI / MIDI | `AIL_init_sequence` -> `xmidiToSmf` (`src/engine/xmidi.zig:390 xmidiToSmf`) | Declared extents clamped to the buffer with saturating arithmetic; VLQ value saturates past 4 bytes and later continuation bytes are consumed without shifting in, keeping the cursor aligned (`src/engine/xmidi.zig:114 bytes_read`); FOR/NEXT loop stack fixed at 8 with a depth check (`src/engine/midi.zig:983 xmidi_loop_depth`); converted-SMF byte and event counts capped at the shared 256 MiB bound (`src/engine/xmidi.zig:100 max_converted_image_bytes`, `src/engine/xmidi.zig:240 max_events_in_conversion`). `Sequence.load` refuses a non-positive or past-256-MiB caller length before slicing (`src/engine/midi.zig:1942 limits.max_file_load_bytes`). The converted SMF is then parsed by vendored `tml.h` (`src/engine/midi.zig:1621 tml_load_memory`); like miniaudio and TinySoundFont it has no bounds chokepoint in this tree, so a malformed SMF that survives conversion reaches vendored code directly. |
 | BANK soundbank | `AIL_open_soundbank` (`src/api/v8.zig:697 AIL_open_soundbank`), `AIL_open_soundbank_v8` (`src/api/v8.zig:1156 AIL_open_soundbank_v8`), `MilesAddSoundBank` (`src/api/miles.zig:465 MilesAddSoundBank`) -> `loadFromMemory` (`src/engine/soundbank.zig:644 loadFromMemory`) | Tag and version validated before any allocation; every offset read goes through the bounds-checked `rdU32` (`src/engine/soundbank.zig:296 rdU32`); metadata NUL-terminated by an allocated sentinel. `meta_size` is checked after a path dupe and a registry reserve (`src/engine/soundbank.zig:652 dupeResolvedPathZ`, `src/engine/soundbank.zig:59 registryReserve`), so not before the first allocation; both are sized by the caller's path, not file content. The registry lookup folds separator and case on Windows only (`src/utils/fs_compat.zig:145 pathEql`, used at `src/engine/soundbank.zig:96 pathEql`), so an alternate spelling dedups on Windows and is a distinct path elsewhere. |
@@ -388,8 +399,17 @@ convertibility at `src/api/rib.zig:187 GetTempPathW`.
   suppress the only trace a failure leaves (`src/utils/logger.zig:110 parseDebugFlag`).
 - `OPENMILES_LOG_PATH` (`src/utils/logger.zig:403 GetEnvironmentVariableW`):
   chooses the debug log file. Unset, empty, or 1024 bytes or longer keeps
-  `openmiles.log` in the current directory; otherwise any path the process can
-  write is followed, so the log can live outside a shared game directory. A
+  `openmiles.log` in the current directory. A value naming a device is
+  refused lexically, before any open, and keeps the default: a DOS/Windows
+  device stem (`CON`, `PRN`, `AUX`, `NUL`, `CLOCK$`, `COM1`-`COM9`,
+  `LPT1`-`LPT9`) or a `/dev` node (`null`, `zero`, `full`, `stdout`,
+  `stderr`, `stdin`, `tty`, `console`, `ptmx`, `random`, `urandom`,
+  `ttyN`, `pts/`/`fd/` trees), because an open of a FIFO can block the
+  caller and an open of a null device silently discards the only trace a
+  failure leaves (`src/utils/logger.zig:166 isDeviceLogPath`,
+  applied at `src/utils/logger.zig:210 isDeviceLogPath`). Otherwise any
+  regular path the process can write is followed, so the log can live
+  outside a shared game directory. A
   freshly created log is owner-only (0600, not the umask default; Windows uses
   the default file permissions), and an existing file keeps its permissions
   (`src/utils/logger.zig:259 log_file_permissions`). A pre-planted symlink or
@@ -534,12 +554,20 @@ Gaps:
   any file (`scripts/package_release.sh:327 basename`).
 - Build-environment steering (build to user): ambient C-steering variables
   (`CFLAGS`/`CPPFLAGS`/`LDFLAGS`, `CC`/`CXX`, `CPATH` and the
-  `*_INCLUDE_PATH`/`LIBRARY_PATH`/Nix family, `SOURCE_DATE_EPOCH_LOCAL`) and
+  `*_INCLUDE_PATH`/`LIBRARY_PATH`/Nix family, `SOURCE_DATE_EPOCH_LOCAL`,
+  and the `PKG_CONFIG` family: `PKG_CONFIG` names the executable a
+  `linkSystemLibrary` lookup runs, and the `PKG_CONFIG_PATH`/`LIBDIR` and
+  system include/library variables steer which `.pc` files it reads) and
   Zig cache/stdlib redirection variables are refused by a direct
   `zig build` (`build.zig:604 environ_map`), unexported by `make`
   (`Makefile:99 unexport`), and dropped for gate subprocesses
   (`scripts/gate_common.py:101 deterministic_env`,
-  `scripts/gate_common.py:178 env.pop`). Ambient git-location variables
+  `scripts/gate_common.py:178 env.pop`), held to one set across all five
+  copies by `ambient_steering_problems`
+  (`scripts/check_toolchain_pins.py:164 AMBIENT_STEERING`). No module calls
+  `linkSystemLibrary` today (only `link_libc`), so the pkg-config refusal
+  is preventive: a bump adding such a lookup cannot silently inherit
+  ambient steering. Ambient git-location variables
   (`GIT_DIR` family) are unexported by `make` (`Makefile:109 unexport`) so a
   gate cannot be pointed at another repository. Workflow and `make` uv
   installs clear the ambient `UV_INDEX*` environment and pass `--no-config`
@@ -671,7 +699,10 @@ Gaps:
   count; no export hands the snapshot bytes to a caller (section 1). The
   module holds live mic PCM in process memory (an
   earlier revision wrongly claimed it holds no user data). Consent is the OS
-  device prompt only; the module has no indicator.
+  device prompt only; the module has no indicator. A failed stop does not
+  report stopped: capture stays recording and `stop` leaves the state at
+  recording so a repeated `AIL_set_input_state` stop is retried rather than
+  no-oped away (`src/engine/input.zig:126 stop`).
 - **Caller buffers formatted present length (`AIL_sprintf`).** Output past the
   documented 4096-byte caller buffer is refused whole; a smaller caller buffer
   than documented still overruns on fitting output (`src/bindings/c_impl.c:49 AIL_SPRINTF_MAX`).
@@ -690,14 +721,14 @@ Gaps:
 | Text copies cut on UTF-8 boundaries | `src/utils/logger.zig:237 scrubErrorCopy`, `src/utils/logger.zig:930 utf8PrefixValid` | A multi-byte character split at a fixed-buffer edge emitting invalid UTF-8 to a log, error string, or the Windows debug stream; the stream sink emits the valid prefix plus a truncation marker instead (`src/utils/logger.zig:931 marker`) |
 | Bank registry path folding (Windows only) | `src/utils/fs_compat.zig:145 pathEql`, `src/engine/soundbank.zig:96 pathEql` | One bank loaded twice under alternate separator/case spellings accumulating duplicate metadata on Windows; elsewhere byte equality, so alternate spellings stay distinct paths |
 | Release draft cleaned on cancel; packager suffix refusal | `.github/workflows/release.yml:620 always`, `scripts/package_release.sh:327 basename` | An unpublished draft stranded by a cancelled run looking like a release; an output archive name without `.zip` destroying an existing file for an archive Info-ZIP would write elsewhere |
-| Build-environment steering refused or stripped | `build.zig:604 environ_map`, `Makefile:99 unexport`, `Makefile:109 unexport`, `scripts/gate_common.py:101 deterministic_env` | Ambient C-steering (`CPATH`, `*_INCLUDE_PATH`, `LIBRARY_PATH`, Nix family), Zig cache/stdlib redirection, and git-location variables changing what is compiled or which tree gates read while `zig version` still reports the pin; direct `zig build` refuses, `make` unexports, gates drop the same set |
+| Build-environment steering refused or stripped | `build.zig:604 environ_map`, `Makefile:99 unexport`, `Makefile:109 unexport`, `scripts/gate_common.py:101 deterministic_env`, `scripts/check_toolchain_pins.py:164 AMBIENT_STEERING` | Ambient C-steering (`CPATH`, `*_INCLUDE_PATH`, `LIBRARY_PATH`, Nix family, the `PKG_CONFIG` family naming the lookup executable and steering its `.pc` search), Zig cache/stdlib redirection, and git-location variables changing what is compiled or which tree gates read while `zig version` still reports the pin; direct `zig build` refuses, `make` unexports, gates drop the same set, and a drift check holds the five literal copies to one set |
 | uv index environment cleared, config closed | `Makefile:850 uv`, `.github/workflows/ci.yml:210 uv`, `scripts/check_toolchain_pins.py:840 uv_workflow_ambient_problems` | A job-level `UV_INDEX*` variable or stray `uv.toml` widening resolution past the named PyPI `--default-index` despite `--require-hashes` (hashes prove bytes against the pinned file, not the index they came from) |
 | Whole-file read cap on the sample loader | `src/engine/digital.zig:2143 limits.max_file_load_bytes` | Oversized audio file through `AIL_open_stream` / `AIL_quick_load` on the direct-filesystem branch; the VFS branch is covered by the shared cap above |
 | ASI stream whole-file read cap, 256 MiB | `src/engine/asi.zig:58 readWholeFile` | An ASI-stream file past the shared image bound (or empty) reaching miniaudio `ma_decoder_init_memory`, whose header/stat-derived allocation had no cap on this path; the decoder extent is the capped allocation (`src/root.zig:578 max_file_load_bytes`), a short read is refused (`src/root.zig:589 ReadFailed`) and a file grown past its stat during the read is refused (`src/root.zig:591 sameLengthAfterRead`), never decoded truncated |
-| WAV hint parsed in place on the bounded-pointer load | `src/engine/digital.zig:2077 wavSourceFormat`, `src/main_test.zig:3973 test` | A header-declared RIFF extent the caller's allocation does not back driving a fixed-size head copy past an unmapped page; the hint reads only the capped head the decoder already read, in place, and the guard-page test pins a buffer ending at a no-access page |
+| WAV hint parsed in place on the bounded-pointer load | `src/engine/digital.zig:2077 wavSourceFormat`, `src/main_test.zig:3977 test` | A header-declared RIFF extent the caller's allocation does not back driving a fixed-size head copy past an unmapped page; the hint reads only the capped head the decoder already read, in place, and the guard-page test pins a buffer ending at a no-access page |
 | Sample memory/owned-memory loader caps, 256 MiB | `src/engine/digital.zig:2090 limits.max_file_load_bytes`, `src/engine/digital.zig:1935 limits.max_file_load_bytes`, `src/engine/digital.zig:3389 limits.max_file_load_bytes`, `src/engine/digital.zig:3366 limits.max_file_load_bytes` | Oversize caller-sliced extent reaching the copy or decoder before the call-site cap (`Sample.load`/`setAddress`); each loader refuses past the bound itself |
 | Caller-length cap before slicing, 256 MiB | `src/engine/digital.zig:2174 limits.max_file_load_bytes`, `src/engine/digital.zig:2184 limits.max_file_load_bytes`, `src/engine/digital.zig:2220 limits.max_file_load_bytes`, `src/engine/midi.zig:1942 limits.max_file_load_bytes` | Lying `Sample.load`/`setAddress`/`loadStreamBuffer`/`Sequence.load` length past cap driving slice/decoder/audio-thread reads past caller buffer |
-| Write-export length + `isSafeWritePath` refusal | `src/api/digital.zig:1031 max_file_load_bytes`, `src/api/file.zig:39 max_file_load_bytes`, `src/utils/path_safety.zig:80 isSafeWritePath` | Oversized write length reading past caller buffer; `..`, forbidden codepoints, DOS-device/NTFS-stream/trailing-dot-or-space basenames, a leading `~`, and a UNC path refused. Absolute path passing the gate still overwrites, via a staged neighbour renamed over only when complete, so a failed write leaves the previous file intact |
+| Write-export length + `isSafeWritePath` refusal | `src/api/digital.zig:1031 max_file_load_bytes`, `src/api/file.zig:39 max_file_load_bytes`, `src/utils/path_safety.zig:80 isSafeWritePath` | Oversized write length reading past caller buffer; `..`, forbidden codepoints, DOS-device/NTFS-stream/trailing-dot-or-space basenames, a leading `~`, and a UNC path refused. Absolute path passing the gate still overwrites, via a staged neighbour renamed over only when complete, so a failed write leaves the previous file intact; the final component is refused if non-regular both before staging and again just before the rename, so a symlink swapped in while the neighbour was written is not replaced by the rename (residual: the rename itself replaces a link entry, never its target) (`src/utils/fs_compat.zig:259 writeWholeFile`) |
 | Quick-load-mem length cap, 256 MiB | `src/api/quick.zig:88 max_file_load_bytes` | `AIL_quick_load_mem`/`AIL_quick_load_named_mem` copying up to 4 GiB from bare pointer |
 | Declared container size cap, 256 MiB | `src/engine/audio_detect.zig:23 max_declared_image_size` | Lying RIFF/FORM headers |
 | Pointer image cap, 256 MiB | `src/engine/dls_container.zig:89 max_ptr_image_size` | Lying DLS container sizes over bare pointers |
@@ -732,7 +763,7 @@ Gaps:
 | Capture ring bounded, pre-allocated, no allocation on audio thread | `src/engine/input.zig:33 max_buffer_bytes`, `src/engine/input.zig:139 captureCallback` | Unbounded mic retention, callback allocator stall. Does not mitigate consent/privacy. |
 | Handle-stream RIFF size rejection, 256 MiB | `src/api/stream.zig:165 BadRiffSize` | Handle-named stream allocating past cap from lying RIFF body. Handle itself is caller-trusted. |
 | `AIL_sprintf` output ceiling, 4096 | `src/bindings/c_impl.c:49 AIL_SPRINTF_MAX` | Unbounded formatted output length. Over-long output refused whole (empty result); a caller buffer smaller than the documented 4096 still overruns on short output, which the length-less ABI cannot prevent. |
-| Log cap, 64 MiB; staged/spill emit (no per-record disk write) | `src/utils/logger.zig:16 max_log_bytes`, `src/utils/logger.zig:55 log_stage_bytes`, `src/utils/logger.zig:63 log_spill_bytes`, `src/utils/logger.zig:897 emit` | Unbounded debug log growth (capped on disk) and a synchronous disk wait per record on game/audio threads. Records stage (8 KiB), spill in order past a full stage, and drop counted once on stderr when the spill is full or the lock is contended (`src/utils/logger.zig:904 tryLock`); both buffers drain only at `deinit`, so a crash loses staged records. The Windows `OutputDebugStringW` sink (`src/utils/logger.zig:919 OutputDebugStringW`) has no cap; records there go to any local debug listener, sanitized like the file. |
+| Log cap, 64 MiB; staged/spill emit (no per-record disk write) | `src/utils/logger.zig:16 max_log_bytes`, `src/utils/logger.zig:55 log_stage_bytes`, `src/utils/logger.zig:63 log_spill_bytes`, `src/utils/logger.zig:897 emit` | Unbounded debug log growth (capped on disk) and a synchronous disk wait per record on game/audio threads. Records stage (8 KiB), spill in order past a full stage, and drop counted once on stderr when the spill is full or the lock is contended (`src/utils/logger.zig:904 tryLock`); both buffers drain only at `deinit`, so a crash loses staged records, and at drain the cap is re-checked so bytes staged while under it cannot write past `max_log_bytes` (over-cap bytes drop whole, no split record) (`src/utils/logger.zig:848 flushStageLocked`). The Windows `OutputDebugStringW` sink (`src/utils/logger.zig:919 OutputDebugStringW`) has no cap; records there go to any local debug listener, sanitized like the file. |
 | `AIL_mem_write` owned-growth cap, 256 MiB | `src/api/v8.zig:657 max_file_load_bytes` | Owned in-memory stream doubling realloc past the file-load bound; close copy in `AIL_mem_close` then bounded by capped length |
 | ADPCM/ASI compress+decompress declared-size caps, 256 MiB | `src/api/digital.zig:1115 max_file_load_bytes`, `src/api/digital.zig:1168 max_file_load_bytes`, `src/api/rib.zig:800 max_file_load_bytes` | Header-derived `data_len`/`samples` driving slice reads or output allocation past the bound |
 | Decoder length-hint reservation capped at decoded bound | `src/api/rib.zig:866 hint`, `src/engine/audio_encoding.zig:369 hint` | Header claiming hours of PCM in a kilobyte image driving `ensureTotalCapacity` to commit the claimed extent up front; append loop alone never bounded the reservation |
@@ -999,8 +1030,9 @@ entry point in the code makes it applicable.
   temp-image write, sweep deletes by name shape. Spoofing: case-insensitive
   resolution in Provider.load can reach another file; the final component
   itself must be a regular file (`src/rib/provider.zig:190 statFile`).
-  Tampering (build): ambient C-steering, uv-index, and git-location env
-  steering a build or gate (section 4). DoS: blocking
+  Tampering (build): ambient C-steering including the `PKG_CONFIG` family,
+  uv-index, and git-location env steering a build or gate (section 4).
+  DoS: blocking
   DllMain.
 - Build to user (threat 13): tampering/spoofing via substituted zip;
   attestation before draft publish is the control, non-tagged builds have none.
@@ -1046,17 +1078,25 @@ Fixed classes likely to recur where the same shape survives:
   a new setter added the same way inherits the silent no-op.
 - Write-path gates arriving after the create. `writeWholeFile`
   (`src/utils/fs_compat.zig:259 writeWholeFile`) now stages through an
-  entropy-named neighbour and refuses a symlink final component, but
-  `isSafeWritePath` (`src/utils/path_safety.zig:80 isSafeWritePath`)
+  entropy-named neighbour and refuses a symlink final component, re-checked
+  just before the rename so a link swapped in during staging is not
+  replaced, but `isSafeWritePath` (`src/utils/path_safety.zig:80 isSafeWritePath`)
   is still the only name gate in front of the staged write; a new
   write export that skips it reopens the traversal/UNC/`~` refusals.
+- Log-path and log-cap checks arriving after the first open or drain.
+  `OPENMILES_LOG_PATH` device names are now refused lexically before any
+  open (`src/utils/logger.zig:166 isDeviceLogPath`), because the regular-file
+  re-check runs only after an open that can block on a FIFO; staged log
+  bytes now re-check the cap at drain rather than at emit alone
+  (`src/utils/logger.zig:848 flushStageLocked`). A new sink or drain path
+  that checks only at enqueue reopens either shape.
 - Silent failure modes. Swallowed startup/temp/load errors recur; controls
   now report on stderr `src/api/rib.zig:268 reportTempDir` or AIL_last_error.
 - Header-declared extent copied whole past a bare pointer. The WAV hint on the
   bounded-pointer load copied a fixed head from a size-less pointer whose RIFF
   size the allocation did not back (`src/engine/digital.zig:2077 wavSourceFormat`);
   it now parses the capped head in place, pinned by a guard-page test
-  (`src/main_test.zig:3907 test`). A new size-less hint that copies a fixed head
+  (`src/main_test.zig:3911 test`). A new size-less hint that copies a fixed head
   reopens it.
 - Stale release record at a reused address. `Provider.load`
   (`src/rib/provider.zig:169 load`) returned without registering live, so a
