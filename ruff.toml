@@ -202,7 +202,7 @@ max-complexity = 10
 # check_config_docs.main (18 locals). New files get neither for free.
 [lint.per-file-ignores]
 "scripts/check_build_modes.py" = []
-"scripts/check_config_docs.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood", "too-many-locals"]
+"scripts/check_config_docs.py" = ["too-many-locals"]
 "scripts/check_examples.py" = ["suspicious-subprocess-import"]
 "scripts/check_exports.py" = []
 "scripts/check_header.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood", "suspicious-subprocess-import"]

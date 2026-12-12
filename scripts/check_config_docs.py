@@ -27,6 +27,7 @@ Reported per value:
 
 import re
 import sys
+from pathlib import Path
 
 from gate_common import ROOT, gate_parser, main_guard
 
@@ -59,14 +60,15 @@ STRING_ARRAY_RE = re.compile(
 FACTOR_RE = re.compile(r"^\d+(?:\s*\*\s*\d+)*$")
 
 
-def read(path):
+def read(path: Path) -> str:
+    """Read one tree file as UTF-8 text, naming it when absent."""
     if not path.is_file():
         msg = f"{path.relative_to(ROOT)} is absent"
         raise ValueError(msg)
     return path.read_text(encoding="utf-8")
 
 
-def parse_int_constant(text, name, path):
+def parse_int_constant(text: str, name: str, path: Path) -> int:
     """The value of a Zig integer const, e.g. 1024 or 64 * 1024 * 1024."""
     for match in SIZE_RE.finditer(text):
         if match.group("name") != name:
@@ -83,7 +85,7 @@ def parse_int_constant(text, name, path):
     raise ValueError(msg)
 
 
-def parse_string_constant(text, name, path):
+def parse_string_constant(text: str, name: str, path: Path) -> str:
     """The value of a Zig string const, e.g. "openmiles.log"."""
     for match in STRING_RE.finditer(text):
         if match.group("name") == name:
@@ -92,7 +94,7 @@ def parse_string_constant(text, name, path):
     raise ValueError(msg)
 
 
-def parse_string_array(text, name, path):
+def parse_string_array(text: str, name: str, path: Path) -> list[str]:
     """The values of a Zig `[_][]const u8{ "a", "b" }` const."""
     for match in STRING_ARRAY_RE.finditer(text):
         if match.group("name") == name:
@@ -101,7 +103,7 @@ def parse_string_array(text, name, path):
     raise ValueError(msg)
 
 
-def document_problems(path, text, required):
+def document_problems(path: Path, text: str, required: list[tuple[str, str]]) -> list[str]:
     """Report every required string a document does not contain.
 
     Required strings are computed from source constants, never typed here,
@@ -119,7 +121,8 @@ def document_problems(path, text, required):
     return bad
 
 
-def main():
+def main() -> int:
+    """Run the gate: exit 0 when every documented value matches, 1 when not."""
     parser = gate_parser(
         PROG,
         "Exit status: 0 every documented value is the one the code reads, "
