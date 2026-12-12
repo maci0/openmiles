@@ -382,6 +382,18 @@ pub const Provider = struct {
         if (unnamed > 0) {
             log("Provider.registerInterface: '{s}' registered {d} of {d} entries; {d} carried no usable name\n", .{ name, entry_count - unnamed, entry_count, unnamed });
         }
+        // A repeat of the same registration (a retried plugin load, a chunk
+        // of RIB_Main running twice) is one interface, not two: keep the
+        // first and answer with its handle. Same name with different entries
+        // stays a second registration, as before.
+        for (self.interfaces.items) |existing| {
+            if (interfacesEqual(existing, iface)) {
+                log("Provider.registerInterface: '{s}' is already registered with these entries; the first registration is kept\n", .{name});
+                const kept = existing;
+                iface.deinit();
+                return kept;
+            }
+        }
         if (self.interfaces.items.len >= max_registered_interfaces) {
             log("Provider.registerInterface: '{s}' already holds {d} interfaces (the ceiling); the registration is refused\n", .{ name, self.interfaces.items.len });
             return error.TooManyInterfaces;
@@ -392,6 +404,18 @@ pub const Provider = struct {
         self.next_handle += 1;
         try self.interfaces.append(self.allocator, iface);
         return iface;
+    }
+
+    /// True when `a` and `b` name the same interface with the same entries
+    /// in the same order; the dedup key `registerInterface` runs repeats on.
+    fn interfacesEqual(a: *Interface, b: *Interface) bool {
+        if (!std.mem.eql(u8, a.name, b.name)) return false;
+        if (a.order.items.len != b.order.items.len) return false;
+        for (a.order.items, b.order.items) |ea, eb| {
+            if (!std.mem.eql(u8, ea.name, eb.name)) return false;
+            if (ea.token != eb.token or ea.entry_type != eb.entry_type or ea.subtype != eb.subtype) return false;
+        }
+        return true;
     }
 
     /// Number of open images. Not SDK: tests use it to prove a second open of
@@ -652,15 +676,20 @@ test "load refuses a path whose final component is a symlink" {
 
 test "registerInterface stops at the interface ceiling" {
     // Registration appends a live interface freed only by unregister or
-    // teardown, so a plugin registering in a loop must stop at the ceiling,
-    // with the refused registration's interface freed, not appended.
+    // teardown, so a plugin registering distinct interfaces in a loop must
+    // stop at the ceiling, with the refused registration's interface freed,
+    // not appended. Identical repeats dedup instead (names differ here).
     const provider = try Provider.init(testing.allocator);
     defer provider.deinit();
     var n: usize = 0;
     while (n < max_registered_interfaces) : (n += 1) {
-        _ = try provider.registerInterface("test interface", 0, null);
+        var name_buf: [32]u8 = undefined;
+        const name = try std.fmt.bufPrint(&name_buf, "test interface {d}", .{n});
+        _ = try provider.registerInterface(name, 0, null);
     }
-    try testing.expectError(error.TooManyInterfaces, provider.registerInterface("test interface", 0, null));
+    var over_buf: [32]u8 = undefined;
+    const over = try std.fmt.bufPrint(&over_buf, "test interface {d}", .{max_registered_interfaces});
+    try testing.expectError(error.TooManyInterfaces, provider.registerInterface(over, 0, null));
     try testing.expectEqual(max_registered_interfaces, provider.interfaces.items.len);
 }
 

@@ -755,10 +755,19 @@ test "Provider registry allows duplicate interface names" {
         .token = 0x9999,
         .subtype = 0,
     };
+    var other = openmiles.RIB_INTERFACE_ENTRY{
+        .entry_type = .RIB_FUNCTION,
+        .name = "DupFunction",
+        .token = 0x8888,
+        .subtype = 0,
+    };
     _ = try provider.registerInterface("TestIface", 1, &entry);
     const count_before = provider.interfaces.items.len;
-    // A second registration adds a second entry (no dedup) and must not crash.
+    // The identical registration again is a repeat: no second copy, no crash.
     _ = try provider.registerInterface("TestIface", 1, &entry);
+    try testing.expectEqual(count_before, provider.interfaces.items.len);
+    // Same name, different token: a second interface, as before.
+    _ = try provider.registerInterface("TestIface", 1, &other);
     try testing.expectEqual(count_before + 1, provider.interfaces.items.len);
 }
 
@@ -2393,6 +2402,37 @@ test "sortedPluginNames returns the directory's plugins in name order" {
     for (expected, names.items) |want, got| try testing.expectEqualStrings(want, got);
 }
 
+test "re-registering the same interface is a repeat, not a second copy" {
+    // A retried plugin load (or RIB_Main running its registration chunk
+    // twice) re-registers the identical interface. The repeat keeps the
+    // first copy and its handle, so enumeration answers the interface once,
+    // as one run does. A different entry set under the same name is a
+    // genuinely second registration and still appends.
+    const p = try openmiles.Provider.init(testing.allocator);
+    defer p.deinit();
+
+    var cut = [_]openmiles.RIB_INTERFACE_ENTRY{.{
+        .entry_type = .RIB_ATTRIBUTE,
+        .name = "cutoff",
+        .token = 1,
+        .subtype = 0,
+    }};
+    var other = [_]openmiles.RIB_INTERFACE_ENTRY{.{
+        .entry_type = .RIB_ATTRIBUTE,
+        .name = "cutoff",
+        .token = 99,
+        .subtype = 0,
+    }};
+    const first = try p.registerInterface("filter", 1, &cut);
+    const repeat = try p.registerInterface("filter", 1, &cut);
+    try testing.expectEqual(first, repeat);
+    try testing.expectEqual(first.handle, repeat.handle);
+    try testing.expectEqual(@as(usize, 1), p.interfaces.items.len);
+
+    _ = try p.registerInterface("filter", 1, &other);
+    try testing.expectEqual(@as(usize, 2), p.interfaces.items.len);
+}
+
 test "unregistering an interface name removes every registration of it" {
     // A provider can hold two registrations under one name (RIB_Main may
     // register more than once). Unregistering takes both: dropping only the
@@ -2416,7 +2456,7 @@ test "unregistering an interface name removes every registration of it" {
     _ = try p.registerInterface("filter", 1, &cut);
     _ = try p.registerInterface("other", 1, &keep);
     _ = try p.registerInterface("filter", 1, &cut);
-    try testing.expectEqual(@as(usize, 3), p.interfaces.items.len);
+    try testing.expectEqual(@as(usize, 2), p.interfaces.items.len);
 
     p.unregisterInterface("filter");
     try testing.expectEqual(@as(usize, 1), p.interfaces.items.len);
