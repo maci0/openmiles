@@ -5,6 +5,32 @@ executable, the C exports in `src/api/`, the engine in `src/engine/`, the RIB
 plugin loader in `src/rib/`, the vendored headers in `deps/`, and the tagged
 release workflow `.github/workflows/release.yml` that produces the shipped zip.
 
+This pass (2026-12-12) recorded controls landed after the pass below
+it that the model did not name: the ELF fixup refuses a dynamic plugin
+image on an architecture with no named `RELATIVE` relocation instead of
+loading it half-repaired, writable segments recopied with pointers still
+at link-time addresses (`src/utils/dynlib.zig:190 relative_reloc_type`,
+`src/utils/dynlib.zig:191 rel_type`); `make setup-parity` creates the
+parity venv with the same uv-index clearing, `--no-config`,
+`--require-hashes`, and `REQUIREMENTS_SHA256` digest check as
+`setup-tools`, so the pefile tree is not installed from ambient index
+steering on a manual path (`Makefile:922 setup-parity`,
+`Makefile:925 REQUIREMENTS_SHA256`, `Makefile:927 uv`); the installed
+test mock plugin states its PE hardening explicitly (ASLR
+`linker_dynamicbase`, text read-only `link_z_notext`) like the shipped
+library, instead of relying on an LLD default a Zig bump could flip for
+that one installed library (`build.zig:1360 linker_dynamicbase`,
+`build.zig:1361 link_z_notext`); gate diagnostics spell repo-relative
+paths with `/` on Windows (`scripts/gate_common.py:96 rel_display`), so
+a finding matches the `file:line` spelling the docs and threat-model
+pins use; and a reused sequence handle clears the predecessor file's
+bank select and controller shadow on load, a seek past a bank select
+updates the reported bank, and `AIL_register_ICA_array` records its
+controllers like every other CC entry point (`src/engine/midi.zig:1696 channel_bank`,
+`src/engine/midi.zig:1915 channel_bank`, `src/api/midi.zig:469 recordController`).
+Each is recorded at its boundary below (sections 1, 4, 7). No owner or
+review cadence is defined in this repository; none is invented here.
+
 This pass (2026-12-12) recorded controls landed after the passes below
 it that the model did not name or misstated: interface and entry names in
 the RIB registry fold Unicode case plus NFC for registration, dedup,
@@ -224,7 +250,7 @@ security owner must set both.
 | 2 | `.asi`/`.m3d`/`.flt` files in the game directory, or a game-named redist directory, loaded and executed at startup | file to process | Code execution as the game user | Unmitigated by design: the host game's own directory is trusted. See [Deployment](#4-deployment-artifact-boundary) |
 | 3 | `RIB_load_provider_library` loads a game-named path as code | game to DLL | Code execution as the game user, from an anchored plugin path a data-controlled string can name | Partial: path gate and already-loaded dedup (`src/utils/path_safety.zig:143 isSafeProviderLibraryPath`, `src/api/rib.zig:642 isSafeProviderLibraryPath`, `src/root.zig:1015 findLoadedProviderByPath`); plugin still unsigned; a fresh load is adopted into the application list and refcounted, so repeats dedup and one free does not unload a module another answer still names |
 | 3a | `RIB_load_static_provider_library` invokes a caller-supplied `RIB_Main` function pointer as plugin code (`src/api/v7.zig:910 callStaticRibMain`) | game to DLL | Code execution as the game user, from a function pointer a data-controlled call can name; no path gate applies | Partial by ABI: caller is in-process and trusted for memory safety, but bypasses the `RIB_load_provider_library` path gate entirely; adopted as a provider (`src/api/v7.zig:891 RIB_load_static_provider_library`) and then called back like a file-loaded plugin |
-| 4 | Plugin image parsed by the ELF fixup on a Linux build with no libc or static musl (`src/utils/dynlib.zig:24 needs_elf_fixup`, `src/utils/dynlib.zig:138 applyElfFixups`) | file to process | Crash, in-process memory corruption | Partial: wrong-class/wrong-endian images refused before any walk (`src/utils/dynlib.zig:164 native_class`, `src/utils/dynlib.zig:166 native_data`); program header table, dynamic-section walk, and `DT_RELA` slots bounded in `u64`/image space (`src/utils/dynlib.zig:86 programHeaderTableFits`, `src/utils/dynlib.zig:200 dyn_entries`) |
+| 4 | Plugin image parsed by the ELF fixup on a Linux build with no libc or static musl (`src/utils/dynlib.zig:24 needs_elf_fixup`, `src/utils/dynlib.zig:138 applyElfFixups`) | file to process | Crash, in-process memory corruption | Partial: wrong-class/wrong-endian images refused before any walk (`src/utils/dynlib.zig:164 native_class`, `src/utils/dynlib.zig:166 native_data`); program header table, dynamic-section walk, and `DT_RELA` slots bounded in `u64`/image space (`src/utils/dynlib.zig:86 programHeaderTableFits`, `src/utils/dynlib.zig:200 dyn_entries`); a dynamic image on an arch with no named `RELATIVE` value refused instead of loaded half-repaired (`src/utils/dynlib.zig:190 relative_reloc_type`) |
 | 5 | `AIL_WAV_file_write` / `AIL_file_write` create or truncate a game-named path | game to DLL, DLL to disk | Overwrite of any file the game user can write | Partial: oversized length and `isSafeWritePath`-refused names (`..`, forbidden codepoints, DOS-device/NTFS-stream/trailing-dot-or-space basenames, a leading `~`, a UNC path) refused (`src/api/digital.zig:1081 max_file_load_bytes`, `src/api/file.zig:39 max_file_load_bytes`, `src/utils/path_safety.zig:82 isSafeWritePath`), writes staged through an entropy-named neighbour that renames over the destination only when complete, so a failed write stores nothing and leaves any previous file intact, and a symlink final component refused without following it (`src/utils/fs_compat.zig:286 writeWholeFile`); absolute caller path still overwrites, no extension check (`src/api/digital.zig:1067 AIL_WAV_file_write`, `src/api/file.zig:30 AIL_file_write`) |
 | 5a | Audio capture device opened and sampled (`AIL_open_input` -> capture `ma_device_init`); `AIL_input_info` returns only a frame count and exposes no PCM accessor | device/OS to process | Microphone audio captured into process memory; no shipped export returns the PCM bytes to a caller, so export-side disclosure is by count only; privacy boundary | Partial: ~1s ring bounds retention (`src/engine/input.zig:33 max_buffer_bytes`, `src/engine/input.zig:139 captureCallback`), at most 16 live devices (`src/engine/input.zig:18 max_open_inputs`); no consent or indicator control in module, OS prompt only. Internal spellings `AIL_input_open`/`AIL_input_close` are never exported (`src/main.zig:866 never_export`); the exported count spelling is also `AIL_get_input_info` |
 | 5b | Built-in ASI stream decoder opens a game/plugin-named file by path (`ma_decoder_init_memory`) | file to process | Crash, memory exhaustion in vendored miniaudio decode | Partial: one bounded whole-file read at the shared 256 MiB cap, empty or past-cap refused and a grown/short read refused (`src/engine/asi.zig:61 readWholeFile`, `src/root.zig:592 max_file_load_bytes`, `src/root.zig:605 sameLengthAfterRead`), at most 256 live streams (`src/engine/asi.zig:27 max_open_asi_streams`); decode delegated to miniaudio (`src/engine/asi.zig:72 ma_decoder_init_memory`). Formats MP3/WAV/FLAC only (`src/engine/asi.zig:24 ASI`); within bound the decoder extent is the allocation, never a header claim |
@@ -260,7 +286,8 @@ contract, not remote attack vectors.
 - Length-less fixed-grid read: `AIL_register_ICA_array`
   (`src/api/midi.zig:457 AIL_register_ICA_array`) has no length argument; the
   16 x 128-byte grid is the contract, so the walk reads exactly 2048 bytes
-  (`src/api/midi.zig:467 val`) and forwards each
+  (`src/api/midi.zig:467 val`), records it through the controller shadow
+  (`src/api/midi.zig:469 recordController`), and forwards each
   non-zero controller byte to TinySoundFont. A smaller caller buffer is an
   out-of-contract read within threat 10; unlike the SysEx scan below it has no
   scan stop to bound a short buffer. In-process caller trust, not a file entry point.
@@ -790,7 +817,8 @@ Gaps:
   (`GIT_DIR` family) are unexported by `make` (`Makefile:118 unexport`) so a
   gate cannot be pointed at another repository. Workflow and `make` uv
   installs clear the ambient `UV_INDEX*` environment and pass `--no-config`
-  (`Makefile:897 uv`, `.github/workflows/ci.yml:225 uv`), enforced by
+  (`Makefile:897 uv`, `Makefile:927 uv` for `make setup-parity` at
+  `Makefile:922 setup-parity`, `.github/workflows/ci.yml:225 uv`), enforced by
   `uv_workflow_ambient_problems` (`scripts/check_toolchain_pins.py:974 uv_workflow_ambient_problems`),
   so a job-level index variable cannot widen resolution past the pinned
   PyPI default. Ambient tar steering reaches every `tar` the build runs
@@ -970,7 +998,7 @@ Gaps:
 | ELF segment read refuses offset past 2^63 | `src/utils/dynlib.zig:127 at_sum` | A segment offset plus progress at or past 2^63 panicking in Debug under the portable positional read (the kernel answers EINVAL); refused as a truncated image before the read, with no Linux-syscall ABI compiled in |
 | Release draft cleaned on cancel; packager suffix refusal | `.github/workflows/release.yml:688 always`, `scripts/package_release.sh:331 basename` | An unpublished draft stranded by a cancelled run looking like a release; an output archive name without `.zip` destroying an existing file for an archive Info-ZIP would write elsewhere |
 | Build-environment steering refused or stripped | `build.zig:717 environ_map`, `Makefile:99 unexport`, `Makefile:118 unexport`, `scripts/gate_common.py:111 deterministic_env`, `scripts/check_toolchain_pins.py:170 AMBIENT_STEERING` | Ambient C-steering (`CPATH`, `*_INCLUDE_PATH`, `LIBRARY_PATH`, Nix family, the `PKG_CONFIG` family naming the lookup executable and steering its `.pc` search), Zig cache/stdlib redirection, and git-location variables changing what is compiled or which tree gates read while `zig version` still reports the pin; direct `zig build` refuses, `make` unexports, gates drop the same set, and a drift check holds the five literal copies to one set |
-| uv index environment cleared, config closed | `Makefile:897 uv`, `.github/workflows/ci.yml:225 uv`, `scripts/check_toolchain_pins.py:974 uv_workflow_ambient_problems` | A job-level `UV_INDEX*` variable or stray `uv.toml` widening resolution past the named PyPI `--default-index` despite `--require-hashes` (hashes prove bytes against the pinned file, not the index they came from) |
+| uv index environment cleared, config closed | `Makefile:897 uv`, `Makefile:927 uv`, `.github/workflows/ci.yml:225 uv`, `scripts/check_toolchain_pins.py:974 uv_workflow_ambient_problems` | A job-level `UV_INDEX*` variable or stray `uv.toml` widening resolution past the named PyPI `--default-index` despite `--require-hashes` (hashes prove bytes against the pinned file, not the index they came from); `make setup-parity` (`Makefile:922 setup-parity`) installs the pefile tree under the same clearing with a `REQUIREMENTS_SHA256` digest check first (`Makefile:925 REQUIREMENTS_SHA256`), so the manual parity path is not the unguarded copy of `setup-tools` |
 | Whole-file read cap on the sample loader | `src/engine/digital.zig:2180 limits.max_file_load_bytes` | Oversized audio file through `AIL_open_stream` / `AIL_quick_load` on the direct-filesystem branch; the VFS branch is covered by the shared cap above |
 | ASI stream whole-file read cap, 256 MiB | `src/engine/asi.zig:61 readWholeFile` | An ASI-stream file past the shared image bound (or empty) reaching miniaudio `ma_decoder_init_memory`, whose header/stat-derived allocation had no cap on this path; the decoder extent is the capped allocation (`src/root.zig:592 max_file_load_bytes`), a short read is refused (`src/root.zig:603 ReadFailed`) and a file grown past its stat during the read is refused (`src/root.zig:605 sameLengthAfterRead`), never decoded truncated |
 | WAV hint parsed in place on the bounded-pointer load | `src/engine/digital.zig:2110 wavSourceFormat`, `src/main_test.zig:4160 test` | A header-declared RIFF extent the caller's allocation does not back driving a fixed-size head copy past an unmapped page; the hint reads only the capped head the decoder already read, in place, and the guard-page test pins a buffer ending at a no-access page |
@@ -982,11 +1010,13 @@ Gaps:
 | `AIL_set_error` unterminated-string bound | `src/api/digital.zig:1038 AIL_set_error` | An unterminated caller string scanning past its allocation into the stored error message; the span is bounded at the error buffer's capacity, and the stored message is cut to 255 bytes regardless |
 | Group match collection: heap-spill failure acts on collected matches | `src/api/v9.zig:414 GroupMatches`, `src/api/v9.zig:412 heap_failed` | OOM during `AIL_start_sample_group` (and the stop/unpause spellings) match collection stalling the audio path or acting on a torn set; the stack tier holds the first 32 matches with no allocation, a failed heap spill stops collecting, logs the count acted on, and acts on the matches collected so far |
 | Build/CI gates fail closed on unreadable inputs | `scripts/check_exports.py:105 carries`, `scripts/check_header.py:812 _CompileRun`, `scripts/check_test_collection.py:76 _read_src`, `scripts/check_release_version.py:348 _is_ancestor`, `scripts/check_build_modes.py:238 missing_unoptimized_steps` | A shipped-mode gate passing on a swallowed read failure: a missing export-binary read or a non-UTF-8 export name, a failed UML compile probe, an unreadable test source, a missing `git merge-base` answer, or a failed unoptimized-step scan; each now exits nonzero or is refused rather than reading as a pass |
+| Gate diagnostics spell paths with `/` on Windows | `scripts/gate_common.py:96 rel_display` | A Windows gate finding naming `src\engine\asi.zig`, matching neither the docs/`file:line` spelling nor a substring check against it; diagnostics only, filesystem access keeps the native path |
+| Sequence controller/bank state reset on load and seek | `src/engine/midi.zig:1696 channel_bank`, `src/engine/midi.zig:1915 channel_bank`, `src/api/midi.zig:469 recordController` | A reused sequence handle reporting the predecessor file's bank select (the `AIL_controller_value` shadow cleared with it) or a seek past a bank select leaving the old bank reported to the timbre callback; `AIL_register_ICA_array` now records its controllers like every other CC entry point instead of reaching only the synth |
 | Declared container size cap, 256 MiB | `src/engine/audio_detect.zig:23 max_declared_image_size` | Lying RIFF/FORM headers |
 | Pointer image cap, 256 MiB | `src/engine/dls_container.zig:89 max_ptr_image_size` | Lying DLS container sizes over bare pointers |
 | Bounds-checked offset read | `src/engine/soundbank.zig:297 rdU32` | Every BANK offset and count |
 | Bank asset-path cap, MAX_PATH | `src/engine/soundbank.zig:239 max_asset_path_bytes` | A bank naming a sound with an arbitrarily long file name writing past a game buffer sized from the requirement `AIL_sound_asset_info` returned |
-| ELF wrong-class/wrong-endian refusal + dynamic-section walk bounded by the image | `src/utils/dynlib.zig:164 native_class`, `src/utils/dynlib.zig:166 native_data`, `src/utils/dynlib.zig:200 dyn_entries` | A plugin image of the other ELF class/byte order read through native casts into garbage bounds; a plugin image with no `DT_NULL` inside its mapping driving the relocation scan past the end of the map |
+| ELF wrong-class/wrong-endian refusal + dynamic-section walk bounded by the image; unrelocatable-arch dynamic image refused | `src/utils/dynlib.zig:164 native_class`, `src/utils/dynlib.zig:166 native_data`, `src/utils/dynlib.zig:200 dyn_entries`, `src/utils/dynlib.zig:190 relative_reloc_type` | A plugin image of the other ELF class/byte order read through native casts into garbage bounds; a plugin image with no `DT_NULL` inside its mapping driving the relocation scan past the end of the map; a dynamic image on an architecture with no named `RELATIVE` value loading half-repaired (writable segments recopied, pointers still at link-time addresses) and crashing on first dereference, now refused unless it has no `DYNAMIC` segment to rebase (`src/utils/dynlib.zig:191 rel_type`) |
 | Bounded `AIL_list_DLS` scan, 64 KiB | `src/api/dls.zig:417 list_dls_scan_limit` | A lying DLS header size driving a scan past a length-less caller pointer |
 | Saturating cursor arithmetic and clamped chunk ends | `src/engine/xmidi.zig:390 xmidiToSmf` | Lying XMIDI chunk sizes |
 | XMIDI event pre-allocation ceiling, 64K events | `src/engine/xmidi.zig:93 max_preallocated_events` | A file-controlled EVNT chunk sizing a multi-gigabyte reservation |
@@ -995,7 +1025,7 @@ Gaps:
 | Unpredictable exclusive temp file | `src/api/rib.zig:498 exclusive` | Temp-file pre-planting and name race |
 | Orphan temp-image sweep on open, exact shape only | `src/api/rib.zig:349 sweepOrphanTempImages`, `src/api/rib.zig:418 isTempImageName` | Dead-process temp images accumulating; a wider glob would delete game-owned files, and a symlink with the orphan shape would delete its target. Sweep skips non-regular files (`src/api/rib.zig:362 file`), so a symlink with that shape is never unlinked through |
 | Driver-list unlink on provider free, every live driver | `src/root.zig:1111 removeFirst` | Freed scan module handed out again or freed twice from any live driver's list; the driver-table snapshot is a stack copy capped at `max_tracked_drivers`, so it cannot fail |
-| Release PE hardening asserted, stack canaries | `build.zig:573 stackCanariesFor`, `.github/workflows/release.yml:492 DYNAMIC_BASE` | Memory-corruption exploitability in the shipped x86-windows ReleaseFast DLL: ASLR (`DYNAMIC_BASE`) and NX (`NX_COMPAT`) asserted on the built image before publish, stack canaries on non-Debug builds; the shipped-library linker settings are stated explicitly in `build.zig` rather than left to linker defaults (`build.zig:1019 link_z_relro`, `build.zig:1023 link_z_lazy`, `build.zig:1027 linker_dynamicbase`, `build.zig:1030 link_z_notext`), so a Zig bump flipping a default fails review instead of shipping unhardened. GUARD_CF is asserted absent (no Zig 0.17.1 option; `.github/workflows/release.yml:506 GUARD_CF`), so control-flow guard is a named gap on a toolchain bump, not a claimed control |
+| Release PE hardening asserted, stack canaries | `build.zig:573 stackCanariesFor`, `.github/workflows/release.yml:492 DYNAMIC_BASE` | Memory-corruption exploitability in the shipped x86-windows ReleaseFast DLL: ASLR (`DYNAMIC_BASE`) and NX (`NX_COMPAT`) asserted on the built image before publish, stack canaries on non-Debug builds; the shipped-library linker settings are stated explicitly in `build.zig` rather than left to linker defaults (`build.zig:1019 link_z_relro`, `build.zig:1023 link_z_lazy`, `build.zig:1027 linker_dynamicbase`, `build.zig:1030 link_z_notext`), so a Zig bump flipping a default fails review instead of shipping unhardened; the installed test mock plugin states the same PE flags (`build.zig:1360 linker_dynamicbase`, `build.zig:1361 link_z_notext`), so that one installed library does not rely on the LLD default either. GUARD_CF is asserted absent (no Zig 0.17.1 option; `.github/workflows/release.yml:506 GUARD_CF`), so control-flow guard is a named gap on a toolchain bump, not a claimed control |
 | Release ELF hardening asserted (Linux `.so`) | `build.zig:1019 link_z_relro`, `Makefile:520 check-install-set`, `Makefile:544 GNU_RELRO`, `Makefile:550 BIND_NOW`, `Makefile:551 TEXTREL` | Memory-corruption exploitability in the shipped Linux ReleaseFast library: full RELRO (`GNU_RELRO` + `BIND_NOW`) and a non-executable `GNU_STACK` asserted with a pinned `readelf` (`OBJDUMP_VERSION`) before the install set is accepted, and a `TEXTREL` dynamic relocation refused so the text segment stays read-only; stated explicitly in `build.zig` (`build.zig:1019 link_z_relro`, `build.zig:1023 link_z_lazy`, `build.zig:1030 link_z_notext`), so a Zig bump flipping the linker default fails review instead of shipping unhardened. `readelf` is declared in the SBOM and setup gates (`scripts/gen_sbom.py:786 main`) |
 | Ambient tar steering dropped before extraction | `Makefile:108 unexport`, `.github/workflows/ci.yml:90 unset`, `.github/workflows/release.yml:91 unset` | A job-level `TAR_OPTIONS` (for example `--absolute-names`) or `GZIP`/`XZ_DEFAULTS`/`XZ_OPT` steering `tar -xf`/`-xzf`/`-xJf` past the reviewed flags in the repro mirror or a toolchain download extraction; `make` unexports and both workflows unset the same set. Outside `AMBIENT_STEERING` (section 4), so the five-copy drift check does not hold this set to one list |
 | Shipped-mode gate for timed/run compiles | `Makefile:785 check-build-modes`, `scripts/check_build_modes.py:66 SHIPPED` | A timing, benchmark, profile, or run command (`zig build` defaults to Debug) reading as shipped evidence while running unoptimized code, or a shipped-compile command silently losing `-Doptimize=ReleaseFast`; the gate fails it unless the step is a named unoptimized use (`scripts/check_build_modes.py:85 UNOPTIMIZED_OK`: the Debug edit loop, `compile-all`, sanitize, baseline-ISA) |
@@ -1479,3 +1509,28 @@ Fixed classes likely to recur where the same shape survives:
   case preserved (`src/utils/fs_compat.zig:155 pathEql`,
   `src/utils/textkey.zig:402 eqlNormalized`). A new name registry that keys
   on raw bytes reopens it.
+- Sequence state carried across a reused handle. Loading a new file into an
+  existing sequence handle reported the predecessor's bank select and
+  controller shadow, and a seek past a bank select left the old bank
+  reported; load now clears both (`src/engine/midi.zig:1696 channel_bank`),
+  the seek arm feeds `channel_bank` (`src/engine/midi.zig:1915 channel_bank`),
+  and `AIL_register_ICA_array` records controllers through the same shadow
+  (`src/api/midi.zig:469 recordController`). A new load/seek path that
+  skips the reset reopens it.
+- Half-repaired ELF image on an unnamed architecture. The fixup recopied
+  writable segments on every Linux target but silently skipped rebasing
+  where `relative_reloc_type` is null, loading pointers at link-time
+  addresses; it now refuses a dynamic image there
+  (`src/utils/dynlib.zig:190 relative_reloc_type`). A new arch-independent
+  repair pass that skips silently reopens it.
+- Unguarded manual install path beside a guarded one. `setup-tools` cleared
+  uv index steering and checked its requirements digest, while the parity
+  venv had only a manual recipe; `make setup-parity` now carries the same
+  clearing and digest check (`Makefile:922 setup-parity`,
+  `Makefile:925 REQUIREMENTS_SHA256`, `Makefile:927 uv`). A new manual
+  venv/install target without them reopens it.
+- Host-separator path in gate diagnostics. Windows findings spelled
+  `src\\engine\\asi.zig`, matching neither docs nor substring checks; gates
+  now spell repo-relative paths with `/` via `rel_display`
+  (`scripts/gate_common.py:96 rel_display`), filesystem access unchanged.
+  A new diagnostic that formats a `Path` directly reopens it.
