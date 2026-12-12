@@ -966,6 +966,36 @@ pub fn freeSystem(sys: *EventSystem) void {
     root.global_allocator.destroy(sys);
 }
 
+/// Release every Miles event-system allocation: tracked instances, the
+/// cache/persist/limit registries, pending builder tokens, and the
+/// `g_root` system list. The body of `MilesShutdownEventSystem`, shared
+/// with `root.shutdown` so an `AIL_shutdown` of a session that brought up
+/// a Miles system (without a matching `MilesShutdownEventSystem`) frees
+/// the same state instead of leaking it per startup/shutdown cycle.
+/// Caller holds `stateLock`; a repeat call on empty state is a no-op.
+pub fn shutdownAllSystems() void {
+    for (g_instances.items) |inst| destroyInstance(inst);
+    // deinit, not clearRetainingCapacity (which leaks the backing array):
+    // it returns the array to the allocator installed here, the one that
+    // grew it even when a caller swaps allocators around this call.
+    g_instances.deinit(root.global_allocator);
+    // deinit leaves items undefined, and every walk (enumeration, label
+    // eviction) reads it before the next append: those walks need an empty
+    // slice, not the undefined pointer `.empty` carries.
+    g_instances = .empty;
+    cacheClear();
+    persistClear();
+    limitsClear();
+    clearPendingEnqueues();
+    var s = g_root;
+    while (s) |sys| {
+        const nxt = sys.next;
+        freeSystem(sys);
+        s = nxt;
+    }
+    g_root = null;
+}
+
 // An instance matches a stop/pause/resume filter when its status bit is in the
 // filter (filter 0 = all) and its labels match the query (null/empty = all).
 pub fn matchFilter(inst: *const SoundInstance, labels: ?[*:0]const u8, filter: u64) bool {

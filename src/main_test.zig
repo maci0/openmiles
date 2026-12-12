@@ -11723,6 +11723,35 @@ test "Miles event system frees all systems and variables (no leaks)" {
     api_miles.MilesShutdownEventSystem();
 }
 
+test "AIL_shutdown releases Miles event-system state" {
+    // A session that brings up a Miles system and shuts down through
+    // AIL_shutdown alone (no MilesShutdownEventSystem) must free the
+    // systems, their variables, and the instance list; otherwise each
+    // startup/shutdown cycle leaks the whole set. Runs on the default
+    // allocator like the other shutdown tests: swapping in the test
+    // allocator would free driver-table storage grown under the default
+    // one. The state assertions pin the release; the deferred Miles
+    // shutdown is the no-op repeat.
+    defer api_miles.MilesShutdownEventSystem();
+
+    try testing.expect(api_miles.MilesStartupEventSystem(null, 0, null, 0) != null);
+    try testing.expect(api_miles.MilesAddEventSystem(null) != null);
+    api_miles.MilesSetVarI(0, "shutdown_leakcheck", 7);
+    _ = api_miles.MilesStartSoundInstance(null, "shutdownleak", 0, 0, "sfx", null, 0, 0);
+
+    openmiles.shutdown();
+
+    const ev = openmiles.miles_events;
+    try testing.expect(ev.g_root == null);
+    try testing.expectEqual(@as(usize, 0), ev.g_instances.items.len);
+    try testing.expectEqual(@as(usize, 0), ev.g_persists.items.len);
+    try testing.expectEqual(@as(usize, 0), ev.g_cached.count());
+    // A repeat shutdown on empty state is a no-op.
+    openmiles.shutdown();
+    // Leave the engine up for the tests that follow.
+    _ = api_digital.AIL_startup();
+}
+
 test "MilesAddEventSystem refuses systems past its ceiling" {
     // Systems are freed only at shutdown, so an add-without-shutdown loop
     // must stop at max_event_systems instead of growing the list unbounded.

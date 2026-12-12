@@ -2040,6 +2040,14 @@ pub fn shutdown() void {
     // voices attach to the digital engine and must stop before it is torn
     // down), then the drivers.
     releaseAllTimers();
+    // Miles event systems: a session that brought one up and shut down via
+    // AIL_shutdown alone (no MilesShutdownEventSystem) would otherwise leak
+    // every system, instance, and registry entry per cycle. Drain before
+    // the drivers: instances name bank sounds, not driver voices, but the
+    // registries must not outlive the banks either (closed below).
+    miles_events.stateLock();
+    miles_events.shutdownAllSystems();
+    miles_events.stateUnlock();
     closeAllDrivers();
     // Banks outlive drivers in the registry; drain them too or a caller
     // that never released one leaks it per startup/shutdown cycle.

@@ -129,27 +129,7 @@ pub fn MilesShutdownEventSystem() callconv(.winapi) void {
     // into a freed backing array.
     ev.stateLock();
     defer ev.stateUnlock();
-    for (ev.g_instances.items) |inst| ev.destroyInstance(inst);
-    // deinit, not clearRetainingCapacity (which leaks the backing array every
-    // session that started a sound): it returns the array to the allocator
-    // installed here, the one that grew it even when a caller swaps
-    // allocators around this call.
-    ev.g_instances.deinit(openmiles.global_allocator);
-    // deinit leaves items undefined, and every walk (enumeration, label
-    // eviction) reads it before the next append: those walks need an empty
-    // slice, not the undefined pointer `.empty` carries.
-    ev.g_instances = .empty;
-    ev.cacheClear();
-    ev.persistClear();
-    ev.limitsClear();
-    ev.clearPendingEnqueues();
-    var s = ev.g_root;
-    while (s) |sys| {
-        const nxt = sys.next;
-        ev.freeSystem(sys);
-        s = nxt;
-    }
-    ev.g_root = null;
+    ev.shutdownAllSystems();
 }
 
 pub fn MilesGetEventSystemState(system: ?*anyopaque, state: ?*MILESEVENTSTATE) callconv(.winapi) void {
