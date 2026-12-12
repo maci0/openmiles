@@ -608,16 +608,21 @@ pub fn AIL_mem_prints(mem: ?*anyopaque, str: ?*anyopaque) callconv(.winapi) i32 
     const cstr: [*:0]const u8 = @ptrCast(sp);
     const len = std.mem.len(cstr);
     if (len == 0) return 0;
-    return AIL_mem_write(mem, @ptrCast(@constCast(sp)), @intCast(@min(len, @as(usize, std.math.maxInt(i32)))));
+    // A string past the load bound refuses, as AIL_mem_write refuses its
+    // count, rather than truncating to maxInt(i32) and copying toward it.
+    if (@as(u64, @intCast(len)) > openmiles.max_file_load_bytes) return 0;
+    return AIL_mem_write(mem, @ptrCast(@constCast(sp)), @intCast(len));
 }
 pub fn AIL_mem_read(mem: ?*anyopaque, dst: ?*anyopaque, n: i32) callconv(.winapi) i32 {
     const m: *MemStream = @ptrCast(@alignCast(mem orelse return 0));
     const d = dst orelse return 0;
     if (n <= 0) return 0;
-    // The count sizes the destination write: clamp it to the load bound as
-    // AIL_mem_write does, so a lying count writes past the caller's
-    // destination no farther than the stream's valid length already would.
-    const want: usize = @min(@as(usize, @intCast(n)), @as(usize, @intCast(openmiles.max_file_load_bytes)));
+    // The count sizes the destination write: refuse a count past the load
+    // bound, as AIL_mem_write does, rather than copy toward it. A lying
+    // count over a short destination writes past the caller's allocation;
+    // clamping to the bound still exceeds any real destination.
+    if (@as(u64, @intCast(n)) > openmiles.max_file_load_bytes) return 0;
+    const want: usize = @intCast(n);
     const avail = if (m.pos < m.len) m.len - m.pos else 0;
     const take = @min(want, avail);
     @memcpy(@as([*]u8, @ptrCast(d))[0..take], m.buf[m.pos .. m.pos + take]);
@@ -647,17 +652,16 @@ pub fn AIL_mem_write(mem: ?*anyopaque, src: ?*anyopaque, n: i32) callconv(.winap
         m.err = true;
         return 0;
     }
-    const want_capped: usize = want;
     // Owned write streams grow to fit (AIL_mem_create semantics); views over
     // caller memory are fixed and truncate at the buffer end. Capacity grows
     // geometrically so many small AIL_mem_write calls stay amortized O(n), not
     // O(n^2). `m.len` tracks valid bytes; slack past it is never read back.
-    if (m.owns and m.pos +| want_capped > m.buf.len) {
+    if (m.owns and m.pos +| want > m.buf.len) {
         // Cap owned growth at readWholeFile's file-image bound: the count is
         // game-supplied, and unbounded doubling makes one write an arbitrary
         // allocation (input.zig caps its ring the same way). Past the cap the
         // write truncates below and flags the error, as a failed realloc does.
-        const capped_want = @min(m.pos +| want_capped, @as(usize, @intCast(openmiles.max_file_load_bytes)));
+        const capped_want = @min(m.pos +| want, @as(usize, @intCast(openmiles.max_file_load_bytes)));
         const new_cap = @max(capped_want, m.buf.len *| 2);
         const new_cap_capped = @min(new_cap, @as(usize, @intCast(openmiles.max_file_load_bytes)));
         if (new_cap_capped > m.buf.len) {
@@ -671,8 +675,8 @@ pub fn AIL_mem_write(mem: ?*anyopaque, src: ?*anyopaque, n: i32) callconv(.winap
         }
     }
     const room = if (m.pos < m.buf.len) m.buf.len - m.pos else 0;
-    const take = @min(want_capped, room);
-    if (take < want_capped) m.err = true; // truncated write
+    const take = @min(want, room);
+    if (take < want) m.err = true; // truncated write
     @memcpy(m.buf[m.pos .. m.pos + take], @as([*]const u8, @ptrCast(sp))[0..take]);
     m.pos += take;
     if (m.pos > m.len) m.len = m.pos;

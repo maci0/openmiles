@@ -9613,6 +9613,9 @@ test "v8 AIL_mem views and writes refuse counts past the load bound" {
     defer _ = api_v8.AIL_mem_close(m, null, null);
     try testing.expectEqual(@as(i32, 0), api_v8.AIL_mem_write(m, &data, lying));
     try testing.expectEqual(@as(i32, 1), api_v8.AIL_mem_error(m));
+    // An oversized read count transfers nothing, as the write refuses; a
+    // clamped copy would still write past a short destination.
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_mem_read(m, &data, lying));
     // An in-bound count still works after the refusal.
     try testing.expectEqual(@as(i32, 6), api_v8.AIL_mem_write(m, &data, 6));
 }

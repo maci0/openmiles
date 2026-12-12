@@ -49,6 +49,10 @@ OpenMiles records notable changes using
 - Sequence, stream-source, soundfont and MIDI-sequence load failures now
   log the miniaudio result or rejected size at the failure point, instead
   of returning a generic error with no cause.
+- `AIL_mem_read` and `AIL_mem_prints` now refuse a count or string past
+  the file-load bound, as `AIL_mem_write` already did, instead of
+  clamping to the bound and copying toward it (a lying count over a
+  short buffer wrote past the caller's allocation).
 
 ## [0.14.12] - 2026-12-12
 
