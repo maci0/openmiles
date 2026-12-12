@@ -43,13 +43,11 @@ pub fn AIL_sample_level_mask(s_opt: ?*Sample) callconv(.winapi) u8 {
     const s = s_opt orelse return 0;
     return s.v9LevelMask();
 }
-pub fn AIL_set_sample_3D_spread(s_opt: ?*Sample, spread: f32) callconv(.winapi) void {
+pub fn AIL_set_sample_3D_spread(_: ?*Sample, _: f32) callconv(.winapi) void {
     // Nothing observes the value: the SDK's HSAMPLE.S3D.spread has no reader or
     // getter in the v9 surface, and our 3D mix has no per-sample spread term.
     // SDK spread shaping is the AIL_set_sample_3D_spread_falloff graph below,
     // which is stored.
-    _ = s_opt;
-    _ = spread;
 }
 pub fn AIL_add_clear_state_event_step(event: ?*anyopaque) callconv(.winapi) i32 {
     const e: *openmiles.event.EventConstruct = @ptrCast(@alignCast(event orelse return 0));
@@ -71,14 +69,10 @@ pub fn AIL_add_setblend_event_step(a0: ?*anyopaque, a1: ?*anyopaque, a2: i32, a3
     const ok = e.addSetBlend(a1, a2, @ptrCast(@alignCast(a3)), @ptrCast(@alignCast(a4)), @ptrCast(@alignCast(a5)), @ptrCast(@alignCast(a6)), @ptrCast(@alignCast(a7)), @ptrCast(@alignCast(a8)));
     return if (ok) 1 else 0;
 }
-pub fn AIL_apply_raw_environment_preset(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
+pub fn AIL_apply_raw_environment_preset(_: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     return 0;
 }
-pub fn AIL_apply_raw_sound_preset(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
+pub fn AIL_apply_raw_sound_preset(_: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     return 0;
 }
 var g_trace_cb: ?*anyopaque = null;
@@ -235,14 +229,10 @@ pub fn AIL_timer_thread_handle(a0: ?*anyopaque) callconv(.winapi) i32 {
     _ = a0;
     return 0;
 }
-pub fn AIL_unapply_raw_environment_preset(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
+pub fn AIL_unapply_raw_environment_preset(_: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     return 0;
 }
-pub fn AIL_unapply_raw_sound_preset(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.winapi) i32 {
-    _ = a0;
-    _ = a1;
+pub fn AIL_unapply_raw_sound_preset(_: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) i32 {
     return 0;
 }
 pub fn AIL_us_count64() callconv(.winapi) u64 {
@@ -674,13 +664,8 @@ pub fn AIL_event_system_command_queue_remaining() callconv(.winapi) u32 {
     defer g_pending_mutex.unlock(openmiles.io);
     return @intCast(g_pending_enqueue.count());
 }
-pub fn AIL_set_event_settings(a0: i32) callconv(.winapi) void {
-    _ = a0;
-}
-pub fn AIL_set_event_sample_functions(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.winapi) void {
-    _ = a0;
-    _ = a1;
-}
+pub fn AIL_set_event_settings(_: i32) callconv(.winapi) void {}
+pub fn AIL_set_event_sample_functions(_: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) void {}
 
 // --- Event-step builders (event VM bytecode) ---
 pub fn AIL_add_enable_limit_event_step(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.winapi) i32 {

@@ -492,12 +492,9 @@ pub fn AIL_get_event_contents(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque)
     out.* = null;
     return 0;
 }
-pub fn AIL_get_marker_list(bank: ?*anyopaque, sound_name: ?*anyopaque) callconv(.winapi) isize {
-    _ = bank;
-    _ = sound_name;
-    // SDK returns SINTa, a handle to the named sound's marker list, or 0 for
-    // none. The soundbank marker subsystem is not modelled: report 0, the
-    // documented "no markers" result.
+pub fn AIL_get_marker_list(_: ?*anyopaque, _: ?*anyopaque) callconv(.winapi) isize {
+    // SDK returns a handle to the named sound's marker list, or 0 for none.
+    // The soundbank marker subsystem is not modelled.
     return 0;
 }
 pub fn AIL_get_soundbank_filename(bank: ?*anyopaque) callconv(.winapi) ?*anyopaque {
@@ -508,9 +505,7 @@ pub fn AIL_get_soundbank_mem_usage(bank: ?*anyopaque) callconv(.winapi) i32 {
     const b: *openmiles.Bank = @ptrCast(@alignCast(bank orelse return 0));
     return b.metaSize();
 }
-pub fn AIL_indent(a0: i32) callconv(.c) void {
-    _ = a0;
-}
+pub fn AIL_indent(_: i32) callconv(.c) void {}
 // SDK (miscutil.cpp): S32 AIL_mem_close(HMEMDUMP, void** buf, U32* size). Returns
 // 1 on success, 0 only if the output allocation fails; a NULL handle returns 1
 // and writes nothing (body guarded by `if (m)`). `size` is written
@@ -757,9 +752,7 @@ pub fn AIL_register_falloff_function_callback(s_opt: ?*Sample, falloff_cb: ?*any
     s.falloff_cb = falloff_cb;
     return old;
 }
-pub fn AIL_register_trace_callback(a0: ?*anyopaque) callconv(.winapi) void {
-    _ = a0;
-}
+pub fn AIL_register_trace_callback(_: ?*anyopaque) callconv(.winapi) void {}
 // Channel order matches the SDK header: f_left, f_right, b_left, b_right,
 // center, sub. v51_levels is stored in exactly this order.
 pub fn AIL_sample_51_volume_levels(s_opt: ?*Sample, f_left: ?*f32, f_right: ?*f32, b_left: ?*f32, b_right: ?*f32, center: ?*f32, sub: ?*f32) callconv(.winapi) void {
@@ -1086,10 +1079,7 @@ pub fn AIL_set_sample_speaker_scale_factors(s_opt: ?*Sample, dest_speaker_indexe
         if (chan != SPK_X) s.speaker_levels[@intCast(chan)] = lv[i];
     }
 }
-pub fn AIL_sound_asset_filename(a0: ?*anyopaque, a1: i32) callconv(.winapi) void {
-    _ = a0;
-    _ = a1;
-}
+pub fn AIL_sound_asset_filename(_: ?*anyopaque, _: i32) callconv(.winapi) void {}
 pub fn AIL_stricmp(a: ?*anyopaque, b: ?*anyopaque) callconv(.winapi) i32 {
     // Both operands are NUL-terminated: the compare stops well before the bound.
     return AIL_strnicmp(a, b, std.math.maxInt(u32));
@@ -1106,9 +1096,7 @@ pub fn AIL_strnicmp(a: ?*anyopaque, b: ?*anyopaque, n: u32) callconv(.winapi) i3
     }
     return 0;
 }
-pub fn AIL_sys_debug(a0: ?*anyopaque) callconv(.c) void {
-    _ = a0;
-}
+pub fn AIL_sys_debug(_: ?*anyopaque) callconv(.c) void {}
 pub fn AIL_unapply_environment_preset(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque) callconv(.winapi) i32 {
     _ = a0;
     _ = a1;
