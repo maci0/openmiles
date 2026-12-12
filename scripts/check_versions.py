@@ -65,12 +65,12 @@ def array_body(text: str, name: str) -> str:
 
 
 def parse_build_versions(text: str) -> dict[str, int]:
-    """Accepted -Dmss-version values, as {name: encoded}."""
+    """Return accepted -Dmss-version values, as {name: encoded}."""
     return {name: int(encoded) for name, encoded in BUILD_VERSION_RE.findall(text)}
 
 
 def parse_header_versions(text: str) -> set[int]:
-    """The encoded values scripts/check_header.py resolves the header for."""
+    """Return the encoded values scripts/check_header.py resolves the header for."""
     match = HEADER_VERSIONS_RE.search(text)
     if not match:
         msg = "no SUPPORTED_VERSIONS list found in check_header.py"
@@ -102,7 +102,7 @@ def parse_script_entries(text: str, name: str) -> dict[str, str | None]:
 
 
 def parse_header_error_versions(text: str) -> set[int]:
-    """The encoded values src/mss.h's #error names in its rejection message.
+    """Return the encoded values src/mss.h's #error names in its rejection message.
 
     The preprocessor cannot loop, so the #error text is a third copy of the
     accepted set; reading it back reports a version added to the map but not
@@ -116,7 +116,7 @@ def parse_header_error_versions(text: str) -> set[int]:
 
 
 def parse_header_default(text: str) -> int:
-    """The encoded value mss.h falls back to when a consumer defines none."""
+    """Return the encoded value mss.h falls back to when a consumer defines none."""
     match = re.search(r"^#define\s+OPENMILES_MSS_VERSION\s+(\d+)", text, re.MULTILINE)
     if not match:
         msg = "no OPENMILES_MSS_VERSION default in src/mss.h"
@@ -125,7 +125,7 @@ def parse_header_default(text: str) -> int:
 
 
 def parse_build_default(text: str) -> str:
-    """The -Dmss-version value build.zig takes when the caller names none.
+    """Return the -Dmss-version value build.zig takes when the caller names none.
 
     A plain `zig build` ships it, so a consumer compiling against the
     installed header with no -D defines must get the same build.
@@ -140,7 +140,7 @@ def parse_build_default(text: str) -> str:
 
 
 def parse_readme_versions(text: str) -> list[str]:
-    """The accepted set the README spells, in the order it lists it.
+    """Return the accepted set the README spells, in the order it lists it.
 
     Consumers pick a version from the README, not `zig build --help` (same
     set, from build.zig). A version in the build but not the README is
@@ -154,7 +154,7 @@ def parse_readme_versions(text: str) -> list[str]:
 
 
 def parse_readme_default(text: str) -> str:
-    """The default the README names beside that list."""
+    """Return the default the README names beside that list."""
     match = re.search(r"`-Dmss-version=<[^>]+>`\s*\(default `([^`]+)`\)", text)
     if not match:
         msg = "no default named beside the -Dmss-version list in README.md"
@@ -162,7 +162,9 @@ def parse_readme_default(text: str) -> str:
     return match.group(1)
 
 
-def header_problems(build_versions, header_versions, header_error_versions):
+def header_problems(
+    build_versions: dict[str, int], header_versions: set[int], header_error_versions: set[int]
+) -> list[str]:
     """Report every way the header's accepted set differs from the build's.
 
     Comparing the two header lists with each other catches one direction. The
@@ -187,7 +189,12 @@ def header_problems(build_versions, header_versions, header_error_versions):
     return problems
 
 
-def default_problems(build_versions, build_default, header_default, header_error_versions):
+def default_problems(
+    build_versions: dict[str, int],
+    build_default: str,
+    header_default: int,
+    header_error_versions: set[int],
+) -> list[str]:
     """Report the two defaults that have to name the same build.
 
     A consumer defining no version gets the header's default; a build naming
@@ -214,7 +221,7 @@ def default_problems(build_versions, build_default, header_default, header_error
     return problems
 
 
-def readme_problems(build_versions, build_default, readme):
+def readme_problems(build_versions: dict[str, int], build_default: str, readme: str) -> list[str]:
     """Report a README whose version list or default is not the build's.
 
     Consumers pick a version from the README, ahead of `zig build --help`
@@ -241,7 +248,8 @@ def readme_problems(build_versions, build_default, readme):
     return problems
 
 
-def main():
+def main() -> int:
+    """Run the gate: exit 0 when every value is swept or unswept, 1 when not."""
     parser = gate_parser(
         PROG,
         "Exit status: 0 every value is swept or declared unswept, 1 a value is not, "

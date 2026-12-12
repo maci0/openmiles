@@ -133,6 +133,7 @@ CFLAGS = [
     "-Wbad-function-cast",
     "-Wcast-function-type",
     "-Wswitch-enum",
+    "-Wsign-conversion",
     "-D_FORTIFY_SOURCE=2",
 ]
 

@@ -161,7 +161,7 @@ int play_test_main(int argc, char** argv) {
     fseek(fwav, 0, SEEK_END);
     long sz = ftell(fwav);
     fseek(fwav, 0, SEEK_SET);
-    void* wdata = malloc(sz);
+    void* wdata = malloc(sz > 0 ? (size_t)sz : 1);
     TEST_ASSERT(wdata != NULL, "WAV buffer allocated");
     TEST_ASSERT(sz > 0 && fread(wdata, 1, (size_t)sz, fwav) == (size_t)sz, "WAV file read in full");
     fclose(fwav);
@@ -199,7 +199,7 @@ int play_test_main(int argc, char** argv) {
         fseek(fm, 0, SEEK_END);
         long msz = ftell(fm);
         fseek(fm, 0, SEEK_SET);
-        void* mdata = malloc(msz);
+        void* mdata = malloc(msz > 0 ? (size_t)msz : 1);
         TEST_ASSERT(mdata != NULL, "MIDI buffer allocated");
         TEST_ASSERT(msz > 0 && fread(mdata, 1, (size_t)msz, fm) == (size_t)msz, "MIDI file read in full");
         fclose(fm);

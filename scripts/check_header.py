@@ -757,6 +757,7 @@ def compile_header(zig, tu, out_dir):
             "-Wbad-function-cast",
             "-Wcast-function-type",
             "-Wswitch-enum",
+            "-Wsign-conversion",
             "-D_FORTIFY_SOURCE=2",
             # Without prefix maps the DWARF comp_dir names this checkout and
             # temp dir, so bytes differ per machine (see

@@ -111,7 +111,7 @@ int play_test_main(int argc, char** argv) {
     fseek(f, 0, SEEK_END);
     long size = ftell(f);
     fseek(f, 0, SEEK_SET);
-    void* data = malloc(size > 0 ? size : 1);
+    void* data = malloc(size > 0 ? (size_t)size : 1);
     if (!data || size <= 0 || fread(data, 1, (size_t)size, f) != (size_t)size) {
         fprintf(stderr, "Failed to read MIDI file in full: %s\n", pos[0]);
         free(data);

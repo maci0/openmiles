@@ -432,7 +432,7 @@ const c_flags_harness = c_flags ++ [_][]const u8{
     "-Wimplicit-int-conversion", "-Wint-in-bool-context",                "-Wmissing-format-attribute",
     "-Wshorten-64-to-32",        "-Wtautological-unsigned-zero-compare", "-Wuninitialized",
     "-Wcomma",                   "-Wundef",                              "-Wbad-function-cast",
-    "-Wcast-function-type",      "-Wswitch-enum",
+    "-Wcast-function-type",      "-Wswitch-enum",                        "-Wsign-conversion",
 };
 const c_flags_harness_fortify = c_flags_harness ++ [_][]const u8{"-D_FORTIFY_SOURCE=2"};
 const c_flags_tsf = c_flags ++ [_][]const u8{"-Wno-null-pointer-subtraction"};

@@ -91,6 +91,7 @@ CONSUMER_PATHS = (
 
 
 def parse_version(text: str) -> tuple[int, int, int] | None:
+    """Parse `<major>.<minor>.<patch>`, or None when `text` is not one."""
     match = VERSION_RE.match(text)
     if not match:
         return None
@@ -98,6 +99,7 @@ def parse_version(text: str) -> tuple[int, int, int] | None:
 
 
 def declared_version() -> str:
+    """Return the `.version` build.zig.zon declares."""
     match = ZON_VERSION_RE.search(ZON.read_text(encoding="utf-8"))
     if not match:
         msg = f"no .version in {ZON.relative_to(ROOT)}"
@@ -119,6 +121,7 @@ def sections(text: str) -> list[tuple[str, str | None, str]]:
 
 
 def body_has_entries(body: str) -> bool:
+    """Return True when a section body carries an entry line."""
     return any(line.strip() and not line.strip().startswith("<!--") for line in body.splitlines())
 
 
@@ -161,7 +164,8 @@ def last_tagged_version() -> tuple[str | None, bool]:
     return (tag[1:] if tag.startswith("v") else None), True
 
 
-def date_order_problem(released) -> list[str]:
+def date_order_problem(released: list[tuple[str, str | None]]) -> list[str]:
+    """Report a release date newer than the section above it."""
     # Sections are newest-first, so dates must not increase down the file. An
     # older release dated after a newer one (local timezone on one entry, UTC
     # on the next) misleads consumers dating an upgrade or regression window;
@@ -178,7 +182,8 @@ def date_order_problem(released) -> list[str]:
     ]
 
 
-def section_problems(secs, version: str) -> list[str]:
+def section_problems(secs: list[tuple[str, str | None, str]], version: str) -> list[str]:
+    """Report every way the changelog sections disagree with `.version`."""
     problems = []
     names = [name for name, _, _ in secs]
     bodies = {name: body for name, _, body in secs}
@@ -218,7 +223,8 @@ def section_problems(secs, version: str) -> list[str]:
     return problems
 
 
-def link_problems(text: str, secs) -> list[str]:
+def link_problems(text: str, secs: list[tuple[str, str | None, str]]) -> list[str]:
+    """Report every footer compare link missing or pointing past its release."""
     problems = []
     released = [name for name, _, _ in secs if name != "Unreleased"]
     foot = text[text.rfind("\n## [") :]
@@ -253,6 +259,7 @@ def link_problems(text: str, secs) -> list[str]:
 
 
 def sbom_problems(version: str) -> list[str]:
+    """Report every way SBOM.cdx.json disagrees with `.version`."""
     try:
         sbom = json.loads(SBOM.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -277,6 +284,7 @@ def sbom_problems(version: str) -> list[str]:
 
 
 def test_version_problems(version: str) -> list[str]:
+    """Report every way TEST_VERSION disagrees with `.version`."""
     try:
         text = TEST_UTILS.read_text(encoding="utf-8")
     except OSError as exc:
@@ -320,6 +328,7 @@ def _git(*args: str) -> str | None:
 
 
 def post_cut_problems(version: str) -> list[str]:
+    """Report a cut section outrun by consumer-facing changes with no note."""
     cut = _git("log", "--reverse", "--format=%H", "-S", f"## [{version}]", "--", "CHANGELOG.md")
     if cut is None:
         # Fail closed if git is missing, fails or times out. Returning []
@@ -380,7 +389,8 @@ def post_cut_problems(version: str) -> list[str]:
     ]
 
 
-def tagged_problems(version: str, secs) -> list[str]:
+def tagged_problems(version: str, secs: list[tuple[str, str | None, str]]) -> list[str]:
+    """Report a `.version` that is stale against the last tagged release."""
     bodies = {name: body for name, _, body in secs}
     unreleased_filled = "Unreleased" in bodies and body_has_entries(bodies["Unreleased"])
     tagged, history_read = last_tagged_version()
@@ -416,6 +426,7 @@ def tagged_problems(version: str, secs) -> list[str]:
 
 
 def main() -> int:
+    """Run every release-version check and report each finding."""
     parser = gate_parser(
         PROG,
         "Exit status: 0 version, changelog, and SBOM agree, 1 they do not, 2 bad invocation.",
