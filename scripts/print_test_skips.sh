@@ -42,10 +42,11 @@
 #     field (mss_version < 80). The default build (9) has it, so no note
 #     prints; named here so scripts/check_test_skips.py accounts for it.
 #   * closing a loaded library twice closes it once
-#     (src/utils/dynlib.zig) - on a glibc Linux host the musl test
-#     target (build.zig test_target) cannot open libc.so.6, so it
-#     skips there; it runs on the Windows CI leg and non-glibc hosts
-#     where the system library opens.
+#     (src/utils/dynlib.zig) - opens the mock plugin the test step
+#     installs for the test target (kernel32.dll on Windows), so it
+#     runs on every leg whose test step installed the plugin; it skips
+#     only when that open fails (e.g. a test binary run without the
+#     install). No note prints in the default configuration.
 #   * In src/utils/dynlib.zig the engine test binary skips:
 #       - "a program header table whose end overflows u64 is rejected"
 #         when phoff is narrower than 64 bits (a 32-bit test target);
@@ -64,9 +65,10 @@
 #       - "a segment read past the file end or at an unrepresentable
 #         offset is refused" unless the test target OS is Linux or
 #         macOS (uname Linux or Darwin below);
-#       - "closing a loaded library twice closes it once" skips when the
-#         C library (libc.so.6, kernel32.dll on Windows) cannot be opened
-#         at all, which no supported CI leg does;
+#       - "closing a loaded library twice closes it once" skips when
+#         the library it opens (kernel32.dll on Windows, the installed
+#         mock plugin on POSIX) cannot be opened at all, which no
+#         supported CI leg does;
 #       - "a segment read past the file end or at an unrepresentable
 #         offset is refused" unless the test target OS is Linux or macOS.
 #     The test target is the user target, except that a glibc Linux host
@@ -209,20 +211,9 @@ printf '%s\n' "note: 'load refuses a path whose final component is a symlink' sk
 printf '%s\n' "note: 'writeWholeFile refuses a pre-planted symlink and leaves its target intact' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 fi
 
-# Engine-binary skips (src/utils/dynlib.zig).
-# glibc host probe for the musl test_target double-close test above:
-# `ldd --version` names glibc only on a glibc host; absent ldd errs
-# toward naming the skip (conservative, as the CPU probes below).
-if [ "${is_windows}" -eq 0 ]; then
-  case "${host_os}" in
-    Linux*)
-      if ! ldd --version 2>/dev/null | grep -qi musl; then
-        echo "note: 'closing a loaded library twice closes it once' skipped: musl test target cannot open libc.so.6 on this glibc Linux host"
-      fi
-      ;;
-    *) ;;
-  esac
-fi
+# Engine-binary skips (src/utils/dynlib.zig). The double-close test
+# opens the installed mock plugin (see its note above), so no host
+# probe names a skip for it here.
 case "${host_os}" in
   Linux*)
     ;;

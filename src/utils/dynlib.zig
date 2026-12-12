@@ -380,9 +380,19 @@ const testing = std.testing;
 
 test "closing a loaded library twice closes it once" {
     // A repeat close must be a no-op: std's close undefines the handle, so
-    // the second close munmaps/dlcloses undefined memory. Open the C library
-    // every process links; on Windows it is always present.
-    const path = if (native_os == .windows) "kernel32.dll" else "libc.so.6";
+    // the second close munmaps/dlcloses undefined memory. Open a library
+    // this test binary can actually load on every claimed target: on
+    // Windows kernel32.dll; on POSIX the mock plugin the test step
+    // installs for test_target (build.zig). Its dependency is this
+    // binary's own libc (libc.musl-* on a musl target, libc.so.6 on a
+    // glibc one), so naming the host C library by a fixed glibc soname
+    // skipped this test on the musl test target that `zig build test`
+    // uses on a glibc host instead of exercising the double-close. The
+    // mock plugin is dynamically linked against this binary's own libc,
+    // so the open follows the test target's ABI, and an absent install
+    // (a filtered test binary run without the test step's install_mock
+    // dependency) still skips rather than failing.
+    const path = if (native_os == .windows) "kernel32.dll" else "zig-out" ++ [_]u8{std.fs.path.sep} ++ "bin" ++ [_]u8{std.fs.path.sep} ++ "plugins" ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
     var lib = DynLib.open(path) catch return error.SkipZigTest;
     lib.close();
     lib.close();
