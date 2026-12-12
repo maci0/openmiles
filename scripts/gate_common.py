@@ -128,7 +128,7 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
                 "to use 0 for gate subprocesses, or set it to a non-negative integer epoch"
             )
             raise ValueError(msg)
-        if not epoch.isdigit():
+        if not epoch.isascii() or not epoch.isdigit():
             msg = (
                 f"SOURCE_DATE_EPOCH={epoch!r} is not a non-negative integer; "
                 "set it to seconds since the Unix epoch, e.g. SOURCE_DATE_EPOCH=1750000000, "
