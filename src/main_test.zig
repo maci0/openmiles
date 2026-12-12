@@ -14220,6 +14220,70 @@ test "AIL_sample_stage_property routes filter stages to the sample's attached fi
     try testing.expectEqual(@as(i32, 2), api_v8.AIL_sample_stage_property(null, 1, @ptrCast(@constCast("Cutoff")), -1, null, null, null));
 }
 
+test "v7 sample stage attributes route filter stages to the attached filter" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const filter = try OwnedFilter.open(allocator, driver);
+    defer filter.close();
+    const s = try openmiles.Sample.init(driver);
+    defer s.deinit();
+    {
+        const pcm: [8]u8 = @splat(0);
+        const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 16);
+        defer allocator.free(wav);
+        try s.loadFromMemory(wav, true);
+    }
+    // No filter attached yet: a filter-stage read answers 0 (the 6.x
+    // sample reader's no-filter answer), not the sentinel in the slot.
+    var order: f32 = -1;
+    api_v7.AIL_sample_stage_attribute_v7(s, 1, "Order", @ptrCast(&order));
+    try testing.expectEqual(@as(f32, 0.0), order);
+
+    api_filter.AIL_set_sample_filter(s, filter.handle, 0);
+    try testing.expect(s.attached_filter != null);
+
+    // Every filter stage (1..8) sets and reads the one attached filter.
+    for ([_]i32{ 1, 8 }) |stage| {
+        var v: f32 = 3.0;
+        api_v7.AIL_set_sample_stage_preference_v7(s, stage, "Order", @ptrCast(&v));
+        order = -1;
+        api_v7.AIL_sample_stage_attribute_v7(s, stage, "Order", @ptrCast(&order));
+        try testing.expectEqual(@as(f32, 3.0), order);
+        var readback: f32 = 0;
+        api_filter.AIL_filter_sample_attribute(s, "Order", @ptrCast(&readback));
+        try testing.expectEqual(@as(f32, 3.0), readback);
+    }
+
+    // Non-filter stages (decoder 0, merge 9) leave the filter and the
+    // caller's read slot alone.
+    var one: f32 = 1.0;
+    api_v7.AIL_set_sample_stage_preference_v7(s, 0, "Order", @ptrCast(&one));
+    api_v7.AIL_set_sample_stage_preference_v7(s, 9, "Order", @ptrCast(&one));
+    order = -1;
+    api_v7.AIL_sample_stage_attribute_v7(s, 0, "Order", @ptrCast(&order));
+    try testing.expectEqual(@as(f32, -1.0), order);
+    order = -1;
+    api_v7.AIL_sample_stage_attribute_v7(s, 9, "Order", @ptrCast(&order));
+    try testing.expectEqual(@as(f32, -1.0), order);
+    order = -1;
+    api_v7.AIL_sample_stage_attribute_v7(s, 1, "Order", @ptrCast(&order));
+    try testing.expectEqual(@as(f32, 3.0), order);
+
+    // Enumeration walks Cutoff/Order on a filter stage only.
+    var next: ?*anyopaque = null;
+    var namep: ?[*:0]const u8 = null;
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_enumerate_sample_stage_attributes_v7(s, 1, &next, @ptrCast(&namep)));
+    try testing.expectEqualStrings("Cutoff", std.mem.span(namep.?));
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_enumerate_sample_stage_attributes_v7(s, 8, &next, @ptrCast(&namep)));
+    try testing.expectEqualStrings("Order", std.mem.span(namep.?));
+    try testing.expectEqual(@as(i32, 0), api_v7.AIL_enumerate_sample_stage_attributes_v7(s, 1, &next, @ptrCast(&namep)));
+    try testing.expectEqual(@as(?*anyopaque, null), next);
+    next = @ptrCast(s);
+    try testing.expectEqual(@as(i32, 0), api_v7.AIL_enumerate_sample_stage_attributes_v7(s, 0, &next, @ptrCast(&namep)));
+    try testing.expectEqual(@as(?*anyopaque, null), next);
+}
+
 test "filter property enumeration fills RIB entries with name, token, and FLOAT subtype" {
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);

@@ -41,6 +41,12 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+### Fixed
+
+- v7 sample-stage attributes now route filter stages (1-8) to the sample's
+  attached filter instead of silently doing nothing; decoder/merge stages
+  stay no-ops, as the v8 stage-property spelling already behaved.
+
 ## [0.14.4] - 2026-12-12
 
 ### Fixed

@@ -498,18 +498,40 @@ pub fn AIL_digital_driver_processor(dig_opt: ?*DigitalDriver, pipeline_stage: i3
     return @ptrFromInt(driver.driver_processors[idx].load(.acquire));
 }
 pub fn AIL_sample_stage_attribute(s_opt: ?*Sample, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
-    _ = s_opt;
-    _ = name;
-    _ = val;
+    // No stage slot: the attached filter is the only stage with attributes
+    // in this build (see AIL_enumerate_sample_stage_properties in
+    // api/v8.zig), so this reads exactly like AIL_filter_sample_attribute.
+    const s = s_opt orelse return;
+    const out: *f32 = @ptrCast(@alignCast(val));
+    out.* = if (s.attached_filter) |filter| filter.getAttribute(std.mem.span(name)) else 0.0;
 }
 pub fn AIL_set_sample_stage_preference(s_opt: ?*Sample, name: [*:0]const u8, val: *const anyopaque) callconv(.winapi) void {
-    _ = s_opt;
-    _ = name;
-    _ = val;
+    const s = s_opt orelse return;
+    if (s.attached_filter) |filter| {
+        const v: *const f32 = @ptrCast(@alignCast(val));
+        filter.setAttribute(std.mem.span(name), v.*);
+    }
 }
 pub fn AIL_enumerate_sample_stage_attributes(s_opt: ?*Sample, next: *?*anyopaque, dest: *anyopaque) callconv(.winapi) i32 {
-    _ = s_opt;
-    _ = dest;
+    // A sample with an attached filter enumerates its Cutoff/Order, as
+    // AIL_enumerate_filter_sample_attributes does; any other sample (or a
+    // null argument) has no stage attributes and the walk ends cleared.
+    const s = s_opt orelse {
+        next.* = null;
+        return 0;
+    };
+    if (s.attached_filter == null) {
+        next.* = null;
+        return 0;
+    }
+    const names = [_][*:0]const u8{ "Cutoff", "Order" };
+    const idx: usize = if (next.*) |v| @intFromPtr(v) else 0;
+    if (idx < names.len) {
+        const out: *[*:0]const u8 = @ptrCast(@alignCast(dest));
+        out.* = names[idx];
+        next.* = @ptrFromInt(idx + 1);
+        return 1;
+    }
     next.* = null;
     return 0;
 }
@@ -952,16 +974,28 @@ pub fn AIL_quick_set_low_pass_cut_off_v7(audio: ?*Sample, cut_off: f32) callconv
 // are accepted for ABI fidelity; the rest forward to the v8/v9 implementation.
 
 // stage DSP attributes were v7-only and carried a stage index as the second arg.
+// SAMPLESTAGE (mss.h, as in api/v8.zig): SP_ASI_DECODER = 0, SP_FILTER_0..7 =
+// 1..8, SP_MERGE = 9. Only the filter stages route to the attached filter;
+// ASI-decoder and merge stages have no attributes here, so their calls keep
+// the read untouched (the v8 stage-property spelling reports not-found).
+const sp_filter_first: i32 = 1;
+const sp_filter_last: i32 = 8;
+fn isFilterStage(stage_index: i32) bool {
+    return stage_index >= sp_filter_first and stage_index <= sp_filter_last;
+}
 pub fn AIL_sample_stage_attribute_v7(s_opt: ?*Sample, stage_index: i32, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
-    _ = stage_index;
+    if (!isFilterStage(stage_index)) return;
     AIL_sample_stage_attribute(s_opt, name, val);
 }
 pub fn AIL_set_sample_stage_preference_v7(s_opt: ?*Sample, stage_index: i32, name: [*:0]const u8, val: *const anyopaque) callconv(.winapi) void {
-    _ = stage_index;
+    if (!isFilterStage(stage_index)) return;
     AIL_set_sample_stage_preference(s_opt, name, val);
 }
 pub fn AIL_enumerate_sample_stage_attributes_v7(s_opt: ?*Sample, stage_index: i32, next: *?*anyopaque, dest: *anyopaque) callconv(.winapi) i32 {
-    _ = stage_index;
+    if (!isFilterStage(stage_index)) {
+        next.* = null;
+        return 0;
+    }
     return AIL_enumerate_sample_stage_attributes(s_opt, next, dest);
 }
 // channel levels: v7 @8/@12 lacked the src/dst speaker-matrix pointers v8 added.
