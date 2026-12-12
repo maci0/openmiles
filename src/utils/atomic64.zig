@@ -85,12 +85,12 @@ pub const AtomicI64 = struct {
 
     pub fn swap(self: *AtomicI64, v: i64, order: std.builtin.AtomicOrder) i64 {
         _ = order;
-        return @bitCast(swapBits(&self.bits, @bitCast(v)));
+        return @bitCast(updateBits(&self.bits, .swap, @bitCast(v)));
     }
 
     pub fn fetchSub(self: *AtomicI64, v: i64, order: std.builtin.AtomicOrder) i64 {
         _ = order;
-        return @bitCast(subBits(&self.bits, @bitCast(v)));
+        return @bitCast(updateBits(&self.bits, .sub, @bitCast(v)));
     }
 };
 
@@ -178,18 +178,10 @@ pub const AtomicU64 = struct {
     }
 };
 
-fn swapBits(self: *Bits, v: u64) u64 {
+fn updateBits(self: *Bits, op: enum { swap, sub }, v: u64) u64 {
     const gen = self.claimWrite();
     const old = self.readHalves();
-    self.writeHalves(v);
-    self.seq.store(gen + 2, .release);
-    return old;
-}
-
-fn subBits(self: *Bits, v: u64) u64 {
-    const gen = self.claimWrite();
-    const old = self.readHalves();
-    self.writeHalves(old -% v);
+    self.writeHalves(if (op == .swap) v else old -% v);
     self.seq.store(gen + 2, .release);
     return old;
 }
