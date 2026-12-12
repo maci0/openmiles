@@ -1087,14 +1087,11 @@ pub fn AIL_stricmp(a: ?*anyopaque, b: ?*anyopaque) callconv(.winapi) i32 {
 pub fn AIL_strnicmp(a: ?*anyopaque, b: ?*anyopaque, n: u32) callconv(.winapi) i32 {
     const pa: [*:0]const u8 = @ptrCast(a orelse return 0);
     const pb: [*:0]const u8 = @ptrCast(b orelse return 0);
-    var i: usize = 0;
-    while (i < n) : (i += 1) {
-        const ca = std.ascii.toLower(pa[i]);
-        const cb = std.ascii.toLower(pb[i]);
-        if (ca != cb) return @as(i32, ca) - @as(i32, cb);
-        if (ca == 0) return 0;
-    }
-    return 0;
+    // Identity compare per textkey: full case folding plus NFC, so accented
+    // uppercase, decomposed spellings, and Kelvin K agree with their folded
+    // forms. `n` bounds bytes of the folded form. Invalid UTF-8 (legacy
+    // code-page bytes) falls back to a byte compare in textkey.
+    return openmiles.textkey.compareFoldedN(std.mem.span(pa), std.mem.span(pb), @intCast(n));
 }
 pub fn AIL_sys_debug(_: ?*anyopaque) callconv(.c) void {}
 pub fn AIL_unapply_environment_preset(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque) callconv(.winapi) i32 {

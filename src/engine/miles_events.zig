@@ -78,7 +78,41 @@ pub const SoundInstance = struct {
 // `labelMatch`) let a glob body that rescans per retry pass the
 // enumeration perf gate on its short test labels, where the retry cost
 // is invisible whatever its shape on a long label.
+fn isAsciiBytes(s: []const u8) bool {
+    for (s) |c| if (c >= 0x80) return false;
+    return true;
+}
+
+// Case-insensitive glob by identity key: fold pattern and text as whole
+// strings (full case folding plus NFC, via textkey), then run the byte
+// glob over the folded forms, so a decomposed spelling matches the
+// precomposed text and accented capitals match their small forms, as the
+// label dedup and limit paths already agree. Folding whole strings (not
+// code point by code point) is what lets a combining sequence compose
+// before it is matched. '*' and '?' are ASCII and fold to themselves, and
+// no code point folds to either, so folding introduces no wildcards.
+// Pure-ASCII inputs take the byte glob directly, allocation-free and
+// unchanged. Invalid UTF-8 folds to its raw bytes, so the byte glob sees
+// the same legacy bytes as before.
 fn globMatch(pat: []const u8, text: []const u8) bool {
+    if (isAsciiBytes(pat) and isAsciiBytes(text)) return globMatchBytes(pat, text);
+    const stack_cap: usize = 512;
+    if (pat.len <= stack_cap and text.len <= stack_cap) {
+        var pbuf: [stack_cap]u8 = undefined;
+        var tbuf: [stack_cap]u8 = undefined;
+        if (textkey.fitsFolded(pbuf.len, pat) and textkey.fitsFolded(tbuf.len, text)) {
+            return globMatchBytes(textkey.writeFolded(&pbuf, pat), textkey.writeFolded(&tbuf, text));
+        }
+    }
+    const alloc = std.heap.page_allocator;
+    const fp = textkey.allocFolded(alloc, pat) catch return globMatchBytes(pat, text);
+    defer alloc.free(fp);
+    const ft = textkey.allocFolded(alloc, text) catch return globMatchBytes(pat, text);
+    defer alloc.free(ft);
+    return globMatchBytes(fp, ft);
+}
+
+fn globMatchBytes(pat: []const u8, text: []const u8) bool {
     var pi: usize = 0;
     var ti: usize = 0;
     var star: ?usize = null;
@@ -1175,6 +1209,14 @@ test "glob: a retry after '*' restarts on a character boundary" {
     // A continuation byte names no character, so a pattern holding one never
     // matches text holding that character, whatever the wildcards.
     try testing.expect(!globMatch("*?\xA9*", "a\u{00e9}b"));
+}
+
+test "glob: literals fold case and normalization like name keys" {
+    try testing.expect(globMatch("CAF\u{c9}", "caf\u{e9}"));
+    try testing.expect(globMatch("caf\u{e9}", "cafe\u{301}"));
+    try testing.expect(globMatch("\u{212a}ick", "kick"));
+    try testing.expect(!globMatch("caf\u{e9}", "cafe"));
+    try testing.expect(globMatch("*\u{c9}", "xcaf\u{e9}"));
 }
 
 test "glob: trailing stars charge the perf counter" {

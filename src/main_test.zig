@@ -9381,6 +9381,19 @@ test "v8 case-insensitive string compares" {
     var d = "HELxx".*;
     try testing.expectEqual(@as(i32, 0), api_v8.AIL_strnicmp(&a, &d, 3));
     try testing.expect(api_v8.AIL_strnicmp(&a, &d, 4) != 0);
+    // Identity compare folds more than ASCII: accented case, decomposed
+    // spelling, and the Kelvin sign agree with their folded forms, as the
+    // event and bank name registries already treat them.
+    var e_up = "CAF\u{c9}".*;
+    var e_lo = "caf\u{e9}".*;
+    var e_dec = "cafe\u{301}".*;
+    var kelv = "\u{212a}ick".*;
+    var kick = "kick".*;
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_stricmp(&e_up, &e_lo));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_stricmp(&e_dec, &e_lo));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_stricmp(&kelv, &kick));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_strnicmp(&e_up, &e_lo, 5));
+    try testing.expect(api_v8.AIL_stricmp(&e_up, &kick) != 0);
 }
 
 test "v9 64-bit counters are exact under a virtual clock" {

@@ -325,6 +325,35 @@ pub fn allocFolded(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
     return out[0..written];
 }
 
+/// Compare `a` and `b` as identity keys under a byte budget: 0 when the
+/// first `n` bytes of the folded keys agree, else the difference of the
+/// first differing folded byte. `n` counts bytes of the folded (NFC,
+/// case-folded) form, so `n` is applied after folding, not to raw bytes.
+/// Invalid UTF-8 falls back to a byte compare over the raw bytes.
+pub fn compareFoldedN(a: []const u8, b: []const u8, n: usize) i32 {
+    if (n == 0) return 0;
+    const ha = allocFolded(std.heap.page_allocator, a) catch return compareBytesN(a, b, n);
+    defer std.heap.page_allocator.free(ha);
+    const hb = allocFolded(std.heap.page_allocator, b) catch return compareBytesN(a, b, n);
+    defer std.heap.page_allocator.free(hb);
+    return compareBytesN(ha, hb, n);
+}
+
+// Byte-exact compare of already-folded keys (and of raw bytes when the fold
+// fell back): folded keys are already case-folded, and invalid UTF-8 passes
+// through byte for byte, matching `eqlFolded`.
+fn compareBytesN(a: []const u8, b: []const u8, n: usize) i32 {
+    const lim = @min(n, @max(a.len, b.len));
+    var i: usize = 0;
+    while (i < lim) : (i += 1) {
+        const ca: u8 = if (i < a.len) a[i] else 0;
+        const cb: u8 = if (i < b.len) b[i] else 0;
+        if (ca != cb) return @as(i32, ca) - @as(i32, cb);
+        if (ca == 0) return 0;
+    }
+    return 0;
+}
+
 /// Whether `a` and `b` name the same identity: equal identity keys.
 /// Allocation-free for the short names this gates (labels, event and sound
 /// names, property names); falls back to `allocFolded` equality past the
@@ -3566,6 +3595,21 @@ test "writeFolded never splits a character and invalid bytes pass through" {
     // bytes do not fold (no decoder guessed a code page for them).
     try testing.expect(eqlFolded("B\xf6se", "B\xf6se"));
     try testing.expect(!eqlFolded("B\xf6se", "b\xf6se"));
+}
+
+test "compareFoldedN folds case and normalization under a byte budget" {
+    try testing.expectEqual(@as(i32, 0), compareFoldedN("CAF\u{c9}", "caf\u{e9}", 5));
+    try testing.expectEqual(@as(i32, 0), compareFoldedN("cafe\u{301}", "caf\u{e9}", 5));
+    try testing.expectEqual(@as(i32, 0), compareFoldedN("\u{212a}ick", "kick", 4));
+    try testing.expectEqual(@as(i32, 0), compareFoldedN("stra\u{df}e", "STRASSE", 7));
+    // Budget cuts the folded form: "strasse" prefix of 3 agrees, 8 does not
+    // reach the 'e' mismatch on the shorter side ("stra\u{df}e" folds to 7).
+    try testing.expectEqual(@as(i32, 0), compareFoldedN("HELLo", "HELxx", 3));
+    try testing.expect(compareFoldedN("HELLo", "HELxx", 4) != 0);
+    try testing.expectEqual(@as(i32, 0), compareFoldedN("abc", "abd", 0));
+    // Invalid UTF-8 passes through byte for byte, as in `eqlFolded`.
+    try testing.expectEqual(@as(i32, 0), compareFoldedN("B\xf6se", "B\xf6se", 4));
+    try testing.expect(compareFoldedN("B\xf6se", "b\xf6se", 4) != 0);
 }
 
 test "allocFolded keys match writeFolded" {
