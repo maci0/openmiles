@@ -41,6 +41,12 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+### Fixed
+
+- A `TMPDIR` with surrounding whitespace is trimmed before use, as
+  `OPENMILES_DEBUG` is, instead of being refused as not absolute and
+  sending the ASI image to the game directory.
+
 ## [0.14.9] - 2026-12-12
 
 ### Removed

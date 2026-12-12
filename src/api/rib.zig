@@ -262,13 +262,17 @@ fn tempDir(buf: []u8) ?[]const u8 {
 /// separator, or report the rejection and return null. Separate from tempDir
 /// so tests need not write the shared process environment.
 fn configuredTempDir(dir: []const u8, buf: []u8) ?[]const u8 {
-    // Whitespace-only is the same broken export as empty (a launcher padding
-    // `TMPDIR=`), reported, not a relative path to refuse below.
-    if (dir.len == 0 or std.mem.trim(u8, dir, " \t\r\n").len == 0) {
+    // Surrounding whitespace is trimmed, as for OPENMILES_DEBUG: a launcher
+    // that pads its exports must not send the image to the game directory
+    // with an "is not an absolute path" report for a value that is absolute
+    // once trimmed. Whitespace-only is the same broken export as empty
+    // (a launcher padding `TMPDIR=`), reported, not a relative path below.
+    const trimmed = std.mem.trim(u8, dir, " \t\r\n");
+    if (trimmed.len == 0) {
         reportTempDir("TMPDIR", "is empty");
         return null;
     }
-    if (dir.len > buf.len - 2) {
+    if (trimmed.len > buf.len - 2) {
         reportTempDir("TMPDIR", "is too long to use");
         return null;
     }
@@ -277,15 +281,15 @@ fn configuredTempDir(dir: []const u8, buf: []u8) ?[]const u8 {
     // isAbsolute accepts a rooted "/tmp", which names the current drive's
     // root, so only drive-absolute and UNC forms count.
     const anchored = if (builtin.os.tag == .windows) blk: {
-        const kind = std.fs.path.getWin32PathType(u8, dir);
+        const kind = std.fs.path.getWin32PathType(u8, trimmed);
         break :blk kind == .drive_absolute or kind == .unc_absolute;
-    } else std.fs.path.isAbsolute(dir);
+    } else std.fs.path.isAbsolute(trimmed);
     if (!anchored) {
         reportTempDir("TMPDIR", "is not an absolute path");
         return null;
     }
-    @memcpy(buf[0..dir.len], dir);
-    return appendSeparator(buf, buf[0..dir.len]);
+    @memcpy(buf[0..trimmed.len], trimmed);
+    return appendSeparator(buf, buf[0..trimmed.len]);
 }
 
 /// stderr, not log(): the log is off by default, and a misconfigured TMPDIR is
@@ -1074,6 +1078,11 @@ test "a configured TMPDIR is copied with a trailing separator" {
     // An operator's trailing separator is not doubled.
     const kept = configuredTempDir(with_sep, &buf).?;
     try testing.expectEqualStrings(with_sep, kept);
+    // Surrounding whitespace is trimmed, as OPENMILES_DEBUG is trimmed: a
+    // padded export names the same directory, not a relative one.
+    const padded = " \t" ++ base ++ "\r\n";
+    const trimmed_out = configuredTempDir(padded, &buf).?;
+    try testing.expectEqualStrings(with_sep, trimmed_out);
 }
 
 test "a rejected TMPDIR returns null instead of a partial path" {

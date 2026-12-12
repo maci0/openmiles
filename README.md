@@ -607,7 +607,9 @@ meaning off; the resolved-configuration line below is still printed, so the
 default that stayed in place is visible beside the refusal. A rejected
 `TMPDIR` is reported only on the first open that consults it; later opens in
 the same process fall back silently. A `TMPDIR` that is empty, too long, or not absolute is reported the
-same way and the image goes to the game directory instead. An accepted
+same way and the image goes to the game directory instead; surrounding
+whitespace in `TMPDIR` is trimmed first, as for `OPENMILES_DEBUG`, so
+padding does not make an absolute path read as relative. An accepted
 temporary directory that proves unusable (the platform resolves none, it leaves
 no room for the image name under the path limit, or the image cannot be
 written there) is also reported on stderr: each case ends with the image
