@@ -32,7 +32,13 @@ Reported per problem:
              or `.version`'s section was cut (the commit that introduced its
              heading) and a consumer-facing change landed after it with no
              later CHANGELOG.md entry: the section is frozen, so the change
-             belongs under `## [Unreleased]` of the next version
+             belongs under `## [Unreleased]` of the next version; or a
+             consumer-facing change landed after the previous section's cut
+             and before `.version`'s cut, with no CHANGELOG.md commit at or
+             after it before that cut: folding it into `.version`'s section
+             in the cut commit itself would hide it from the post-cut check,
+             so the change belongs under `## [Unreleased]` first and is cut
+             with the bump
 
 The Unreleased-vs-tagged check needs `git`: the last `v*` tag reachable from
 HEAD names the shipped version. Where git reads history and finds no such
@@ -44,8 +50,15 @@ checkout. The post-cut check finds the commit that introduced
 `## [<version>]` and requires a CHANGELOG.md commit at or after the newest
 consumer-facing (driver API/header/bindings) commit past that cut, so a
 section cannot be frozen and then quietly outrun by the code it claims to
-describe. A section that exists only in the working tree (not yet committed)
-has no cut commit and the check passes it by construction.
+describe. It also checks the range before that cut (after the previous
+section's cut): a range whose cut commit is itself the newest CHANGELOG.md
+commit passes the past-cut check by construction, so a consumer-facing
+commit just before the cut, with no notes commit between it and the cut,
+would ship under `.version` unrecorded. A section that exists only in the
+working tree (not yet committed) has no cut commit and the past-cut check
+passes it by construction; the before-cut check still runs against the
+previous section's cut, so uncommitted consumer-facing work past that cut
+needs its notes in the working tree's CHANGELOG.md.
 """
 
 import json
@@ -327,9 +340,105 @@ def _git(*args: str) -> str | None:
     return out.stdout.strip() if out.returncode == 0 else None
 
 
+def _is_ancestor(ancestor: str, descendant: str) -> bool:
+    git = shutil.which("git")
+    if git is None:
+        return False
+    try:
+        return (
+            subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+                [git, "merge-base", "--is-ancestor", ancestor, descendant],
+                cwd=ROOT,
+                env=deterministic_env(),
+                check=False,
+                timeout=30,
+            ).returncode
+            == 0
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _cut_commit(section: str) -> str | None:
+    """Oldest commit introducing `## [section]`; "" if none, None if unread."""
+    out = _git("log", "--reverse", "--format=%H", "-S", f"## [{section}]", "--", "CHANGELOG.md")
+    if out is None:
+        return None
+    return out.splitlines()[0] if out else ""
+
+
+def _newest_in_range(lo: str, hi: str, *paths: str) -> str | None:
+    return _git("log", "-1", "--format=%H", f"{lo}..{hi}", "--", *paths)
+
+
+def pre_cut_problems(version: str, secs) -> list[str]:
+    """Consumer-facing commits between the previous cut and this cut.
+
+    The past-cut check cannot see them: when the cut commit is the newest
+    CHANGELOG.md commit, it covers itself. Without this range, a commit
+    landing just before its section is cut, with no notes commit between
+    it and the cut, ships under `version` with no entry anywhere (the
+    0.14.0 cut folded three such commits into a section naming only its
+    own). The previous cut is the next released section below `version`;
+    with none, there is no range to check. Only a committed cut is
+    checked: an uncommitted section's notes live in the working tree,
+    which the static section checks already hold to `[Unreleased]` being
+    empty above it.
+    """
+    released = [name for name, _, _ in secs if name != "Unreleased"]
+    if version not in released:
+        return []
+    index = released.index(version)
+    if index + 1 >= len(released):
+        return []
+    previous = released[index + 1]
+    prev_cut = _cut_commit(previous)
+    if prev_cut is None:
+        return [
+            (
+                "MISSING    cannot read git history for the pre-cut check "
+                f"(no cut commit found for section [{previous}]); "
+                "refusing to pass on unread history"
+            )
+        ]
+    if not prev_cut:
+        return []  # previous section uncommitted: no committed range yet
+    this_cut = _cut_commit(version)
+    if this_cut is None:
+        return [
+            (
+                "MISSING    cannot read git history for the pre-cut check "
+                f"(no cut commit found for section [{version}]); "
+                "refusing to pass on unread history"
+            )
+        ]
+    if not this_cut:
+        return []  # this section uncommitted: working-tree notes, checked above
+    # The range ends at the cut's parent, not the cut: including the cut
+    # would make its own CHANGELOG.md edit count as the notes commit, which
+    # is the self-covering hole this check exists to close.
+    hi = f"{this_cut}^"
+    consumer = _newest_in_range(prev_cut, hi, *CONSUMER_PATHS)
+    if not consumer:
+        return []
+    notes = _newest_in_range(prev_cut, hi, "CHANGELOG.md")
+    if notes and _is_ancestor(consumer, notes):
+        return []
+    return [
+        (
+            f"STALE      CHANGELOG.md section [{version}] was cut in "
+            f"{this_cut[:12]} but consumer-facing commit {consumer[:12]} landed "
+            f"after section [{previous}] was cut in {prev_cut[:12]} with no "
+            "CHANGELOG.md entry at or after it before the cut; record it under "
+            "## [Unreleased] first, then cut it with the .version bump, so the "
+            "cut commit does not cover itself"
+        )
+    ]
+
+
 def post_cut_problems(version: str) -> list[str]:
     """Report a cut section outrun by consumer-facing changes with no note."""
-    cut = _git("log", "--reverse", "--format=%H", "-S", f"## [{version}]", "--", "CHANGELOG.md")
+    cut = _cut_commit(version)
     if cut is None:
         # Fail closed if git is missing, fails or times out. Returning []
         # could pass a STALE changelog, as ci.yml notes for shallow checkouts.
@@ -356,27 +465,11 @@ def post_cut_problems(version: str) -> list[str]:
         ]
     if not cut:
         return []  # section uncommitted or no history: nothing past a cut yet
-    cut = cut.splitlines()[0]
-    latest_consumer = _git("log", "-1", "--format=%H", f"{cut}..HEAD", "--", *CONSUMER_PATHS)
+    latest_consumer = _newest_in_range(cut, "HEAD", *CONSUMER_PATHS)
     if not latest_consumer:
         return []
-    latest_notes = _git("log", "-1", "--format=%H", f"{cut}..HEAD", "--", "CHANGELOG.md") or cut
-    git = shutil.which("git")
-    covered = False
-    if git is not None:
-        try:
-            covered = (
-                subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
-                    [git, "merge-base", "--is-ancestor", latest_consumer, latest_notes],
-                    cwd=ROOT,
-                    env=deterministic_env(),
-                    check=False,
-                    timeout=30,
-                ).returncode
-                == 0
-            )
-        except (OSError, subprocess.SubprocessError):
-            covered = False
+    latest_notes = _newest_in_range(cut, "HEAD", "CHANGELOG.md") or cut
+    covered = _is_ancestor(latest_consumer, latest_notes)
     if covered:
         return []
     return [
@@ -449,6 +542,7 @@ def main() -> int:
     problems += sbom_problems(version)
     problems += test_version_problems(version)
     problems += tagged_problems(version, secs)
+    problems += pre_cut_problems(version, secs)
     problems += post_cut_problems(version)
 
     for problem in problems:

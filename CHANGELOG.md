@@ -41,6 +41,41 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-12
+
+### Fixed
+
+- Closing a loaded plugin library twice is now a no-op on its second
+  close (`src/utils/dynlib.zig`): std's close undefines the handle, so a
+  repeat close munmapped or `dlclose`d undefined memory, and a repeat
+  Windows close passed an undefined `HMODULE` to `FreeLibrary`. The
+  first close releases the module as before; no exported behaviour
+  change for a single close.
+
+### Changed
+
+- The pure `AILMIXINFO` layout and the path-safety gates
+  (`isSafeWritePath`, `isSafeProviderLibraryPath`, `isSafePluginFilename`,
+  `isPluginExtension`) live in `src/utils/soundinfo.zig` and
+  `src/utils/path_safety.zig` and are re-exported from `src/root.zig`
+  under their existing `openmiles.*` spellings (`src/root.zig`,
+  `src/utils/soundinfo.zig`, `src/utils/path_safety.zig`). Internal
+  only; no exported behaviour change.
+- The token-echo `AIL_*` stubs in the v8/v9 surfaces discard their
+  arguments as unnamed parameters instead of assigning them away; each
+  still returns its previous value (`src/api/v8.zig`, `src/api/v9.zig`).
+  Internal only; no exported behaviour change.
+- The release-version gate was red a different way: `## [0.14.0]` was cut
+  in the same commit as the ambient-`uv` fix below, so the post-cut
+  check found no consumer-facing commit after its cut, while the three
+  consumer-facing commits immediately before that cut (the DynLib
+  double-close fix, the `AILMIXINFO`/path-gate move, and the stub
+  cleanup above) landed after `## [0.13.2]` with no entry under
+  `## [Unreleased]` and were folded into no cut section. `.version` is
+  bumped past `0.14.0` in the same commit as this section, with the
+  `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`).
+
 ## [0.14.0] - 2026-12-12
 
 ### Fixed
@@ -3519,7 +3554,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/maci0/openmiles/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/maci0/openmiles/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/maci0/openmiles/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/maci0/openmiles/compare/v0.13.0...v0.13.1
