@@ -261,7 +261,7 @@ jobs:
           if [ "$ZIG_CACHE_HIT" = "true" ]; then
             echo "cache reuse: Zig global cache exact-key hit"
           else
-            echo "cache reuse: Zig global cache miss (exact key)"
+            echo "cache reuse: Zig global cache miss (exact key); no restore-keys prefix configured, nothing restored"
           fi
           if [ "$UV_WHEEL_CACHE_HIT" = "true" ]; then
             echo "cache reuse: uv wheel cache exact-key hit"

@@ -24,6 +24,13 @@ the test binary of each root, `test-baseline` for both baseline
 binaries. A filter matching in no root prints nothing and exits 0, so
 the caller's build.zig no-match refusal stays the one failure.
 
+With `--targets --notes`, it prints the steps first, then one line per
+binary the filter does NOT match in (the same zero-run notes as without
+`--targets`), so a filtered `make` run names the binary it skips
+instead of letting one summary count read as both binaries. The
+Makefile's filtered recipes pass both flags; a bare `--targets` keeps
+the old steps-only output for any other caller.
+
 """
 
 import re
@@ -195,6 +202,11 @@ def main(argv: list[str] | None = None) -> int:
         default="test",
         help="step stem to print with --targets: 'test' (default) or 'test-baseline'",
     )
+    parser.add_argument(
+        "--notes",
+        action="store_true",
+        help="with --targets, also print the zero-run note per non-matching binary",
+    )
     args = parser.parse_args(argv)
     if args.filter is None:
         parser.error("the following arguments are required: filter")
@@ -218,6 +230,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.targets:
         for step_name in _target_steps(args.step, matches):
             print(step_name)
+        if args.notes:
+            for binary, matched in matches:
+                if not matched:
+                    print(
+                        f"note: filter '{args.filter}' matched no test in {binary} "
+                        "(0 run there); the summary count is the other binary only"
+                    )
         return 0
     for binary, matched in matches:
         if not matched:

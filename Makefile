@@ -217,12 +217,17 @@ list-tests:
 # the symlink tests; dynlib engine tests skip only off their own host OS/CPU.
 # Filtered runs print matching skip notes
 # and the summary, so a test that skips in its body cannot appear to have
-# run when a cached summary omits counts.
+# run when a cached summary omits counts. A filter matching no skip note
+# prints the 0-named line, and filter_roots.py --notes prints the zero-run
+# note for each binary it matches nothing in, so neither skip is silent.
 test: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
-	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
-	  steps=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets ) || exit 1; \
+	  roots=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets --notes ) || exit 1; \
+	  printf '%s\n' "$$roots" | grep '^note:' || true; \
+	  matched=$$(printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true); \
+	  if [ -n "$$matched" ]; then printf '%s\n' "$$matched"; else echo "note: filter '$$FILTER' matched no conditional-skip note (0 skipped tests named for this filter in this configuration)"; fi; \
+	  steps=$$(printf '%s\n' "$$roots" | grep -v '^note:' || true); \
 	  if [ -z "$$steps" ]; then zig build test -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
 	  for s in $$steps; do zig build "$$s" -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \
@@ -240,8 +245,11 @@ test: check-toolchain check-interpreter
 test-shipped: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
-	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
-	  steps=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets ) || exit 1; \
+	  roots=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets --notes ) || exit 1; \
+	  printf '%s\n' "$$roots" | grep '^note:' || true; \
+	  matched=$$(printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true); \
+	  if [ -n "$$matched" ]; then printf '%s\n' "$$matched"; else echo "note: filter '$$FILTER' matched no conditional-skip note (0 skipped tests named for this filter in this configuration)"; fi; \
+	  steps=$$(printf '%s\n' "$$roots" | grep -v '^note:' || true); \
 	  if [ -z "$$steps" ]; then zig build test -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
 	  for s in $$steps; do zig build "$$s" -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \
@@ -263,8 +271,11 @@ test-shipped: check-toolchain check-interpreter
 test-baseline: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
-	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
-	  steps=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets --step test-baseline ) || exit 1; \
+	  roots=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets --step test-baseline --notes ) || exit 1; \
+	  printf '%s\n' "$$roots" | grep '^note:' || true; \
+	  matched=$$(printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true); \
+	  if [ -n "$$matched" ]; then printf '%s\n' "$$matched"; else echo "note: filter '$$FILTER' matched no conditional-skip note (0 skipped tests named for this filter in this configuration)"; fi; \
+	  steps=$$(printf '%s\n' "$$roots" | grep -v '^note:' || true); \
 	  if [ -z "$$steps" ]; then zig build test-baseline -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
 	  for s in $$steps; do zig build "$$s" -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \
@@ -280,8 +291,11 @@ test-baseline: check-toolchain check-interpreter
 sanitize: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
-	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true; \
-	  steps=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets ) || exit 1; \
+	  roots=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets --notes ) || exit 1; \
+	  printf '%s\n' "$$roots" | grep '^note:' || true; \
+	  matched=$$(printf '%s\n' "$$notes" | grep -F -- "$$FILTER" || true); \
+	  if [ -n "$$matched" ]; then printf '%s\n' "$$matched"; else echo "note: filter '$$FILTER' matched no conditional-skip note (0 skipped tests named for this filter in this configuration)"; fi; \
+	  steps=$$(printf '%s\n' "$$roots" | grep -v '^note:' || true); \
 	  if [ -z "$$steps" ]; then zig build test -Dsanitize -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
 	  for s in $$steps; do zig build "$$s" -Dsanitize -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \
@@ -301,9 +315,13 @@ sanitize: check-toolchain check-interpreter
 test-v4: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
-	  printf '%s\n' "$$notes" | grep -F -- "$$FILTER" | grep -v "Miles 6" | grep -v "preference defaults" || true; \
-	  case "AIL_set_sample_info channel_mask round-trips via channel_count" in *"$$FILTER"*) echo "note: 'AIL_set_sample_info channel_mask round-trips via channel_count' skipped: mss_version < 80 in this build (v8+ field only)";; esac; \
-	  steps=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets ) || exit 1; \
+	  roots=$$( $(PYTHON) scripts/filter_roots.py "$$FILTER" --targets --notes ) || exit 1; \
+	  printf '%s\n' "$$roots" | grep '^note:' || true; \
+	  matched=$$(printf '%s\n' "$$notes" | grep -F -- "$$FILTER" | grep -v "Miles 6" | grep -v "preference defaults" || true); \
+	  cm_note="note: 'AIL_set_sample_info channel_mask round-trips via channel_count' skipped: mss_version < 80 in this build (v8+ field only)"; \
+	  case "AIL_set_sample_info channel_mask round-trips via channel_count" in *"$$FILTER"*) if [ -n "$$matched" ]; then matched=$$(printf '%s\n%s\n' "$$matched" "$$cm_note"); else matched="$$cm_note"; fi;; esac; \
+	  if [ -n "$$matched" ]; then printf '%s\n' "$$matched"; else echo "note: filter '$$FILTER' matched no conditional-skip note (0 skipped tests named for this filter in this configuration)"; fi; \
+	  steps=$$(printf '%s\n' "$$roots" | grep -v '^note:' || true); \
 	  if [ -z "$$steps" ]; then zig build test -Dmss-version=4 -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
 	  for s in $$steps; do zig build "$$s" -Dmss-version=4 -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \

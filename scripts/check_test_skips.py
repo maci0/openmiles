@@ -161,6 +161,46 @@ BASELINE_MAIN_RUN = "zig build test-baseline-main"
 BASELINE_FILTER = "vendored PCM conversion"
 BASELINE_ZERO_NOTE = "matched no test in test_engine"
 BASELINE_SOURCES = (V4_WORKFLOW, MAKEFILE)
+# Filtered recipes (test, test-shipped, test-baseline, sanitize, test-v4):
+# each must print the zero-match skip line and the zero-run binary notes,
+# or a filtered run that skips its only matching test, or runs one binary
+# only, reads as a full pass. Held here so dropping a line in a recipe
+# copy fails `make lint` instead of only that recipe.
+FILTERED_ZERO_MATCH_LINE = "matched no conditional-skip note"
+FILTERED_NOTES_FLAG = "--targets --notes"
+FILTERED_TARGETS = ("test:", "test-shipped:", "test-baseline:", "sanitize:", "test-v4:")
+FILTERED_SOURCES = (ROOT / "Makefile",)
+
+
+def filtered_problems() -> list[str]:
+    """MODE problems when a filtered recipe drops its skip lines."""
+    problems = []
+    for source in FILTERED_SOURCES:
+        try:
+            text = source.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            problems.append(f"MODE     cannot read {source.relative_to(ROOT)}: {exc}")
+            continue
+        where = str(source.relative_to(ROOT))
+        # The zero-match line must be printed by a recipe, not only named
+        # in a comment, and the zero-run notes must be requested.
+        if FILTERED_ZERO_MATCH_LINE not in text:
+            problems.append(
+                f"MODE     the filtered tests in {where} never print the "
+                f"'{FILTERED_ZERO_MATCH_LINE}' line; a filter matching no "
+                "skipped test would state no skip count at all"
+            )
+        if FILTERED_NOTES_FLAG not in text:
+            problems.append(
+                f"MODE     the filtered tests in {where} never pass "
+                f"{FILTERED_NOTES_FLAG} to filter_roots.py; the zero-run "
+                "binary note would not print and one summary count would "
+                "read as both binaries"
+            )
+        for target in FILTERED_TARGETS:
+            if target not in text:
+                problems.append(f"MODE     {where} lost the {target} recipe")
+    return problems
 
 
 def shipped_filter_problems() -> list[str]:
@@ -389,6 +429,7 @@ def main(argv: list[str] | None = None) -> int:
         problems += shipped_filter_problems()
         problems += v4_mode_problems()
         problems += baseline_main_problems()
+        problems += filtered_problems()
 
     for problem in problems:
         print(problem, file=sys.stderr)
