@@ -41,6 +41,8 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.13] - 2026-12-12
+
 ### Fixed
 
 - `AIL_quick_startup` now reports a driver that did not open: the digital
@@ -53,6 +55,13 @@ OpenMiles records notable changes using
   the file-load bound, as `AIL_mem_write` already did, instead of
   clamping to the bound and copying toward it (a lying count over a
   short buffer wrote past the caller's allocation).
+- `pathEql` folds Unicode case plus NFC on macOS as on Windows (default
+  APFS assumed; a case-sensitive volume's second case-differing load is
+  refused), and the shared file-open seam's regular-file predicate
+  refuses unclassified stat kinds (`.unknown`, e.g. a Windows junction)
+  on every target, so a junction cannot pass the staged-write rename or
+  log-append gates. No caller-visible behaviour change on supported
+  targets.
 
 ## [0.14.12] - 2026-12-12
 
@@ -4194,7 +4203,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.12...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.13...HEAD
+[0.14.13]: https://github.com/maci0/openmiles/compare/v0.14.12...v0.14.13
 [0.14.12]: https://github.com/maci0/openmiles/compare/v0.14.11...v0.14.12
 [0.14.11]: https://github.com/maci0/openmiles/compare/v0.14.10...v0.14.11
 [0.14.10]: https://github.com/maci0/openmiles/compare/v0.14.9...v0.14.10

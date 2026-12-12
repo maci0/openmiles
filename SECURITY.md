@@ -109,8 +109,10 @@ grown/short-read refusal, is the mitigation to test).
   from, so a size/read desync is in scope. A bypass of the shared
   file-open seam's non-regular refusal (a directory, FIFO, or device at
   a whole-file read path blocking the caller thread or loading a stat
-  length as a file image; an unclassified `.unknown` kind, such as a
-  Windows junction, accepted as regular) is also in scope. A caller-allocation claim
+  length as a file image; the seam refuses by pre-open stat and
+  post-open kind check) is also in scope, as is an unclassified
+  `.unknown` kind, such as a Windows junction, passing the staged-write
+  rename or log-append regular-file gates. A caller-allocation claim
   (`AIL_mem_alloc_lock` / `AIL_mem_alloc_lock_info` / `MSS_alloc_info`)
   past the same 256 MiB bound is refused whole rather than reaching
   `malloc`; an unterminated `AIL_set_error` string is bounded at the
