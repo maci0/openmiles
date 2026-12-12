@@ -252,6 +252,9 @@ pub const Provider = struct {
             log("Provider.load: '{s}' exports no RIB_Main; it is loaded but registers no interface\n", .{name});
         }
 
+        // As in init: without a live entry, a released record left at this
+        // address by an earlier provider makes deinit a no-op.
+        root.trackLiveHandle(.provider, @intFromPtr(self));
         return self;
     }
 

@@ -3067,6 +3067,26 @@ test "RIB plugin loading registers the mock provider's interface end to end" {
     try testing.expect(found_engine);
 }
 
+test "a plugin loaded at a released provider's address still unloads" {
+    // A heap hands a freed Provider's address to the next one; the release
+    // record the first deinit left must not make the second deinit a no-op.
+    // Resetting a fixed buffer forces that reuse here.
+    const img_path = mock_plugin_path;
+    std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    var buf: [64 * 1024]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&buf);
+    var counting = std.testing.FailingAllocator.init(fba.allocator(), .{});
+    const alloc = counting.allocator();
+
+    const first = try openmiles.Provider.load(alloc, img_path);
+    first.deinit();
+    fba.reset();
+    const second = try openmiles.Provider.load(alloc, img_path);
+    try testing.expectEqual(@intFromPtr(first), @intFromPtr(second));
+    second.deinit();
+    try testing.expectEqual(counting.allocated_bytes, counting.freed_bytes);
+}
+
 test "a freed provider handle is not handed out again" {
     // A provider a game frees with RIB_free_provider_handle is unloaded, so
     // leaving it in the application list made the next enumeration (and

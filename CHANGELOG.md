@@ -51,6 +51,11 @@ OpenMiles records notable changes using
   crashed when the buffer ended at an unmapped page (the Windows CI leg).
   The header is now parsed in place, touching only the bytes the decoder
   reads (`src/engine/digital.zig`).
+- A RIB plugin loaded at the address of an earlier, released provider is
+  unloaded on release again. `Provider.load` never registered its handle
+  as live, so the earlier provider's release record made the later
+  `deinit` a no-op, leaking the provider and keeping its module loaded
+  (the Windows CI leak reports) (`src/rib/provider.zig`).
 
 ## [0.12.0] - 2026-12-12
 

@@ -530,7 +530,7 @@ Controls present:
 - The file is created with `.exclusive = true` (`src/api/rib.zig:440 exclusive`),
   so a planted name cannot be opened for overwrite and a racing replacement
   loses.
-- The file is deleted after the module unloads (`src/rib/provider.zig:258 deinit`).
+- The file is deleted after the module unloads (`src/rib/provider.zig:261 deinit`).
   Removal goes through the file I/O fault seam
   (`src/utils/fs_compat.zig:386 deleteFile`), so the locked-image case, where
   the file stays on disk for the life of the process, is reproducible by replay
@@ -557,7 +557,7 @@ Gaps:
   loaded (`src/api/rib.zig:376 raw`); no further validation is possible, since
   the caller wants arbitrary code to run.
 - A repeated open of the same image is answered from the open-image registry
-  (`src/rib/provider.zig:452 publishImage`) with the already-loaded module, and
+  (`src/rib/provider.zig:455 publishImage`) with the already-loaded module, and
   the copy built for the repeat is unloaded before the open returns, so a retry
   leaves one module and one temp image, not one per attempt. The key is the
   image content, so it holds whatever the caller supplies; the registry is
