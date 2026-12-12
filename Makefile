@@ -88,9 +88,16 @@ unexport ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR 
 # SOURCE_DATE_EPOCH defaults to the HEAD commit time, so archives and any
 # toolchain honoring it (__DATE__/__TIME__ in clang) stamp identically here and
 # in CI (ci.yml pins the same value). Outside a git checkout it stays unset
-# rather than fabricated; package_release.sh then refuses to package.
+# rather than fabricated; package_release.sh then refuses to package. The
+# probe goes to a side variable first: assigning an empty shell result to
+# SOURCE_DATE_EPOCH itself makes its origin defined, and the validation
+# below would then refuse the very tree the comment promises to build with
+# a misleading set-but-empty error.
 ifeq ($(origin SOURCE_DATE_EPOCH),undefined)
-SOURCE_DATE_EPOCH := $(shell git log -1 --format=%ct 2>/dev/null)
+_HEAD_EPOCH := $(shell git log -1 --format=%ct 2>/dev/null)
+ifneq ($(_HEAD_EPOCH),)
+SOURCE_DATE_EPOCH := $(_HEAD_EPOCH)
+endif
 endif
 # A set-but-empty or non-integer SOURCE_DATE_EPOCH (environment or command
 # line) is a misconfiguration, not "use the commit time": `SOURCE_DATE_EPOCH=

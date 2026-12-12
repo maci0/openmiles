@@ -87,12 +87,6 @@ OpenMiles records notable changes using
   archive carrying another user's ownership extracts cleanly
   (`.github/workflows/ci.yml`, `.github/workflows/release.yml`,
   `Makefile`).
-- The release build asserts ELF hardening and import-library
-  reproducibility, and `AIL_sprintf` is bounded whole, `stderr` error
-  text is scrubbed, and the DLL loader refuses wrong-class/wrong-endian
-  images before any fixup walk (`build.zig`,
-  `scripts/package_release.sh`, `src/bindings/c_impl.c`, `src/root.zig`,
-  `src/utils/dynlib.zig`).
 - Filtered test runs no longer leak handle registries between
   filtered-out tests (`src/utils/handle_registry.zig`).
 - The v9 millisecond sample lookup computes in `f64` from the start
@@ -100,12 +94,37 @@ OpenMiles records notable changes using
   and saturates, and ordinary positions keep whole bytes), and the
   MIDI render guards a zero effective rate instead of dividing by
   zero (`src/api/v9.zig`, `src/engine/midi.zig`).
+- `AIL_sprintf` formats into a fixed buffer and refuses output that does
+  not fit the documented 4096-byte caller buffer whole, instead of
+  overrunning a smaller buffer or truncating a compliant one
+  (`src/bindings/c_impl.c`).
+- Windows plugin DLLs load through `LoadLibraryExW` with the system,
+  application and plugin directories searched and the current directory
+  and `PATH` excluded, so a dependency plant in the working directory
+  cannot shadow the vetted plugin's own DLL (`src/utils/dynlib.zig`).
+  The ASI temp-directory stderr report scrubs its path and reason like a
+  log record (`src/api/rib.zig`, `src/root.zig`).
+- The Makefile no longer refuses a build with a misleading
+  set-but-empty `SOURCE_DATE_EPOCH` error when `git` is missing or the
+  tree has no history: the HEAD commit time is probed separately and
+  the variable stays unset there, as documented (`Makefile`).
+- The DLL loader refuses wrong-class/wrong-endian ELF images before any
+  fixup walk (`src/utils/dynlib.zig`).
 
 ### Changed
 
-- Shared path gates are factored in `src/root.zig`, with no exported
+- The shared path gates in `src/root.zig` are factored once and reused
+  by the digital, soundbank and RIB provider callers; no exported
   behaviour change (`src/root.zig`, `src/api/digital.zig`,
   `src/engine/soundbank.zig`, `src/rib/provider.zig`).
+- `make check-install-set` asserts ELF hardening (GNU_RELRO, BIND_NOW,
+  non-executable GNU_STACK) on the shipped native library, and
+  `make check-repro` byte-compares the COFF import library beside the
+  DLL (`Makefile`, `build.zig`). `scripts/package_release.sh` records
+  SHA-256 digests of the DLL and import library in `BUILDINFO.txt` and
+  workflow/toolchain archives extract with `--no-same-owner
+  --no-same-permissions` (`scripts/package_release.sh`,
+  `.github/workflows/ci.yml`, `.github/workflows/release.yml`).
 
 ## [0.11.19] - 2026-12-11
 
