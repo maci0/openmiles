@@ -674,7 +674,7 @@ TOOLS_REQUIREMENTS_SHA256 := 1dba91ac44dd74e71c56a7f2bf3585618a2f6e549b23a57de15
 # file before the parity sweep, so a pin edited without its digests (or the
 # reverse) fails before pefile is imported. Bump with the pefile pin, from the
 # regenerated file.
-REQUIREMENTS_SHA256 := 74e4f66e66daadc40cbf49f326fcd31cd2bf524450fc0c8afc158aaf1651b63b
+REQUIREMENTS_SHA256 := 760ffbccf8ff021a7284be61af1c2b8ee805f34e7033bd75c2a6f39d36ad9826
 
 # The Zig pin lives in build.zig.zon; ruff, yamllint, uv, shellcheck, objdump,
 # zip, gh and the git floor here. ci.yml and release.yml read them, and

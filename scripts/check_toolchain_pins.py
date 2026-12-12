@@ -784,7 +784,7 @@ def uv_index_problems(pins):
         RELEASE_YML,
     ]
     cmd_re = re.compile(
-        r"(?:^|[\s\"']|VIRTUAL_ENV=\S+[\s\"]+)"
+        r"(?:^|[\s\"']|(?:UV_\w+=\s*|VIRTUAL_ENV=\S+[\s\"]+)+)"
         r"(uv (?:pip install|venv)[^\n`]*)",
         re.MULTILINE,
     )
@@ -799,35 +799,15 @@ def uv_index_problems(pins):
             bad.extend(uv_workflow_ambient_problems(path, text, cmd_re))
         for m in cmd_re.finditer(text):
             cmd = m.group(1)
-            if path not in {CI_YML, RELEASE_YML}:
-                # Every prescribed install must clear the index environment on
-                # its own line (`env -u VAR` in a workflow, or an empty `VAR=`
-                # prefix elsewhere; a Python string wrapped over lines carries
-                # the prefix on the joins before the command): forbidding a
-                # non-empty assignment in the file does not stop an ambient
-                # shell or job env widening resolution past PyPI.
-                line_start = text.rfind("\n", 0, m.start()) + 1
-                line_end = text.find("\n", m.start())
-                line = text[line_start:line_end]
-                # Text from the start of the enclosing statement (bounded at the
-                # previous blank line, and at 400 chars) so a wrapped string's
-                # `VAR= ` prefix on an earlier join line still counts, while an
-                # unrelated earlier command on a distant line does not.
-                stmt_start = max(text.rfind("\n\n", 0, m.start()) + 1, m.start() - 400, 0)
-                context = text[stmt_start : line_end]
-                for needle in ("UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS"):
-                    cleared = (
-                        f"-u {needle}" in line
-                        or re.search(rf"(?:^|[\s\"']){needle}=(?:\s|$|\"|')", context)
-                        or f"{needle}=''" in context
-                    )
-                    if not cleared:
-                        print(
-                            f"{path.relative_to(ROOT)} UNPINNED  {cmd.strip()!r} leaves "
-                            f"{needle} ambient, so an ambient index env widens "
-                            "resolution past the named --default-index"
-                        )
-                        bad.append(f"{path.name} index env ambient")
+            # Every prescribed install must clear the ambient index env on
+            # its own line (`env -u VAR`, or an empty `VAR=` prefix): a
+            # workflow inherits a job-level env, a contributor shell theirs,
+            # and forbidding a non-empty assignment does not stop either
+            # widening resolution past PyPI. The one exemption is a hint
+            # interpolated from check_exports.py's _UV_INSTALL constant,
+            # checked once against that constant below; a workflow command
+            # is never exempt.
+            bad.extend(ambient_index_problems(path, text, m, cmd))
             window = " ".join(text[m.start(1) :].split("\n", 2)[:2])
             if "--no-config" not in window:
                 print(
@@ -842,6 +822,77 @@ def uv_index_problems(pins):
                 bad.append(f"{path.name} uv hashes")
             if cmd.startswith("uv venv"):
                 bad.extend(venv_pin_problems(path, cmd, window, pins.get("PYTHON_VERSION")))
+    bad.extend(uv_constant_problems())
+    return bad
+
+
+def uv_constant_problems():
+    """Report a _UV_INSTALL constant that leaves an index variable ambient.
+
+    The constant in check_exports.py is the one spelling the error hints
+    interpolate. Held to the same clearing once, here, so the per-match
+    ambient check can exempt every interpolation site: each index
+    variable must appear as an empty assignment in it.
+    """
+    bad = []
+    exports_text = read(ROOT / "scripts" / "check_exports.py")
+    if exports_text is None:
+        return ["check_exports.py missing"]
+    const = re.search(r"_UV_INSTALL\s*=\s*\((.*?)\)\n", exports_text, re.DOTALL)
+    if const is None:
+        print(
+            "scripts/check_exports.py UNPINNED  no _UV_INSTALL constant spells "
+            "the prescribed pefile install"
+        )
+        return ["check_exports.py uv constant"]
+    for needle in ("UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS"):
+        if not re.search(rf"{needle}=(?:\s|$)", const.group(1)):
+            print(
+                f"scripts/check_exports.py UNPINNED  _UV_INSTALL leaves "
+                f"{needle} ambient, so an ambient index env widens "
+                "resolution past the named --default-index"
+            )
+            bad.append("check_exports.py uv constant")
+    return bad
+
+
+def ambient_index_problems(path, text, match, cmd):
+    """Report a prescribed install that leaves an index variable ambient.
+
+    The command must clear each of UV_INDEX, UV_INDEX_URL,
+    UV_EXTRA_INDEX_URL and UV_FIND_LINKS on its own line before it
+    (`env -u VAR`, or an empty `VAR=` prefix). The one exemption is a
+    hint interpolated from check_exports.py's _UV_INSTALL constant,
+    which uv_index_problems checks once against the constant; a
+    workflow command is never exempt. The command may be the second
+    half of an `&&` chain on the line (the CONTRIBUTING ruff row): the
+    clearing prefix sits before the first half, so the whole line up to
+    the command is searched, not only the match's own prefix.
+    """
+    bad = []
+    if path == ROOT / "scripts" / "check_exports.py" and "_UV_INSTALL" in text[: match.start(1)]:
+        return bad
+    line_start = text.rfind("\n", 0, match.start(1)) + 1
+    before = text[line_start : match.start(1)]
+    for needle in ("UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS"):
+        cleared = (
+            f"-u {needle}" in before
+            # Not `(?:^|\s)`: a clearing prefix at the start of the
+            # searched span (after a quote, the regex match start) is
+            # neither. A word boundary still refuses UV_INDEX_URL when
+            # checking UV_INDEX (the char after UV_INDEX is `_`, a word
+            # char, so no boundary).
+            or re.search(rf"(?<![A-Za-z0-9_]){needle}=(?:\s|$)", before)
+            or f"{needle}=''" in before
+            or f'{needle}=""' in before
+        )
+        if not cleared:
+            print(
+                f"{path.relative_to(ROOT)} UNPINNED  {cmd.strip()!r} leaves "
+                f"{needle} ambient, so an ambient index env widens "
+                "resolution past the named --default-index"
+            )
+            bad.append(f"{path.name} index env ambient")
     return bad
 
 

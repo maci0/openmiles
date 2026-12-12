@@ -7,6 +7,10 @@
 #   source .venv/bin/activate    (Windows: .venv\Scripts\activate.bat)
 #   UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt
 #
+# The empty assignments clear an ambient index environment, so resolution
+# cannot fall through past PyPI; `--default-index` alone does not close an
+# extra index.
+#
 # The venv is not optional: `uv pip install` refuses to install outside one, and
 # activating it is what puts its python3 on PATH for the gate that reads this.
 #

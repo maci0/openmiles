@@ -51,6 +51,11 @@ source .venv/bin/activate        # POSIX shells (Linux/macOS/MSYS2/Git Bash)
 UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt
 ```
 
+The empty assignments clear an ambient index environment, so resolution
+cannot fall through past PyPI; `--default-index` alone does not close an
+extra index (PowerShell: clear those variables with
+`Remove-Item Env:UV_INDEX` etc., or set each to an empty string).
+
 Run `deactivate` when done. `.venv/` is gitignored.
 
 The build installs optional `test_media/` (`test.wav`, `test.mid`,

@@ -39,6 +39,11 @@
 #     (src/main_test.zig) - skips when AILSOUNDINFO has no channel_mask
 #     field (mss_version < 80). The default build (9) has it, so no note
 #     prints; named here so scripts/check_test_skips.py accounts for it.
+#   * closing a loaded library twice closes it once
+#     (src/utils/dynlib.zig) - on a glibc Linux host the musl test
+#     target (build.zig test_target) cannot open libc.so.6, so it
+#     skips there; it runs on the Windows CI leg and non-glibc hosts
+#     where the system library opens.
 #   * In src/utils/dynlib.zig the engine test binary skips:
 #       - "a program header table whose end overflows u64 is rejected"
 #         when phoff is narrower than 64 bits (a 32-bit test target);
@@ -177,6 +182,19 @@ printf '%s\n' "note: 'writeWholeFile refuses a pre-planted symlink and leaves it
 fi
 
 # Engine-binary skips (src/utils/dynlib.zig).
+# glibc host probe for the musl test_target double-close test above:
+# `ldd --version` names glibc only on a glibc host; absent ldd errs
+# toward naming the skip (conservative, as the CPU probes below).
+if [ "$is_windows" -eq 0 ]; then
+  case "$host_os" in
+    Linux*)
+      if ! ldd --version 2>/dev/null | grep -qi musl; then
+        echo "note: 'closing a loaded library twice closes it once' skipped: musl test target cannot open libc.so.6 on this glibc Linux host"
+      fi
+      ;;
+    *) ;;
+  esac
+fi
 case "$host_os" in
   Linux*)
     ;;
