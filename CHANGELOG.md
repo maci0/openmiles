@@ -39,10 +39,67 @@ OpenMiles records notable changes using
   `mss.h` declares, are stable from there, and any later change to one is a
   major bump with a Breaking section naming the version it affects.
 
+
 ## [Unreleased]
+
+## [0.14.14] - 2026-12-12
+
+### Breaking
+
+- Zig API only (no exported C symbol changes; `make check-header` and
+  `make check-versions` still pass): `openmiles.ensureStartupTime` was
+  de-published in `9d68c01` (now a private `fn` in `src/root.zig`); it was
+  `pub` at `v0.12.0` with no replacement under that spelling. C and DLL
+  consumers are unaffected. Migrate: startup time is established by
+  `openmiles.startup()` and the clock entry points, which call it
+  internally; drop external `ensureStartupTime()` calls. This break is
+  recorded here rather than inferred from the patch digit (see Release
+  process: while `0.x`, a minor or patch bump may carry a break, and it
+  is named in **Breaking** with a migration).
+- `Sample3D.resumePlayback` (and the C `AIL_resume_3D_sample` over it) no
+  longer requires the paused flag: it starts a paused, stopped, fresh or
+  done 3D sample (any state with `is_started` clear, as 2D
+  `Sample.resumePlayback` does), where the pre-`f5253bd` body started
+  only a paused one. A caller that relied on resume being a no-op for a
+  stopped or done 3D sample now restarts it in place (`ma_sound_start`,
+  no rewind; use `AIL_start_3D_sample` / `Sample3D.start` to rewind).
+  The paired stop change is internal to the C surface:
+  `AIL_stop_3D_sample` now calls `Sample3D.stop` instead of
+  `Sample3D.pause`, but there is no exported `AIL_pause_3D_sample`, 3D
+  paused and stopped both report `SMP_STOPPED`, and resume continued in
+  place under both, so a C caller's status query and continue-after-stop
+  are unchanged; the only C-visible difference is above, that
+  `AIL_resume_3D_sample` also starts a done/fresh 3D sample, exactly as
+  `AIL_resume_sample` starts a done/fresh 2D one. Migration: guard a
+  resume you mean as pause-only with a status check, or (Zig) call
+  `Sample3D.pause` directly (commit `f5253bd`).
 
 ### Fixed
 
+- The release-version gate was red on a clean tree: `## [0.14.13]` was cut
+  in `3f6fe2e`, and consumer-facing commits `f5253bd` (`AIL_stop_3D_sample`
+  stop + bank-asset cursor), `879074c` (dead parameters dropped, duplicated
+  walks collapsed) and `69f8f25` (hot-path copies) landed after that cut
+  and were folded into the `0.14.13` section, so the section was outrun by
+  the code it claims to describe. This section records them in the next
+  version instead of extending the cut section, and bumps `.version` past
+  `0.14.13` in the same change, with the `TEST_VERSION` fallback and the
+  SBOM regenerated to match (`build.zig.zon`, `tests/test_utils.h`,
+  `SBOM.cdx.json`), as the Release process above prescribes. The changes
+  recorded are:
+  - `AIL_stop_3D_sample` stops instead of pausing (see **Breaking** above);
+    the bank asset enumerators also clear the walk cursor on exhaustion,
+    as the filter property walk already did (`f5253bd`).
+  - Internal refactors with no caller-visible behaviour change: dead
+    parameters dropped and duplicated walks collapsed (`879074c`).
+  - Hot-path copies no longer re-scan per sample: the little-endian PCM
+    copy is one memcpy on native-endian targets (byte-wise fold kept
+    unaligned-safe), the capture ring trim is one overlapping memmove,
+    the XMIDI conversion fills its exactly sized SMF by offset instead of
+    nine checked appends out of a second allocation, the ended-token
+    ledger drops its head with one memmove, and `AIL_stricmp` folds short
+    names into stack scratch instead of two page-allocator folds per
+    compare (`69f8f25`).
 - The documented native `zig build` now selects `ReleaseFast`, matching
   `make build`, instead of installing a Debug library into `zig-out/`.
 - `check_build_modes` now judges a step timed by an EXIT trap whose
@@ -55,6 +112,11 @@ OpenMiles records notable changes using
   NFC) like bank/event and RIB names, instead of exact bytes or ASCII-only
   case, so a differently cased or decomposed spelling of an enumerated name
   drives the same attribute instead of silently no-oping.
+- Offline-mixer source omissions are now reported: a 16-bit source that
+  cannot be copied (and a lying-length ADPCM source) logs, sets
+  `AIL_last_error` naming the source, and group-match collection failures
+  log the cause, instead of the omitted source reading as silence from a
+  mix that still reports success.
 
 ## [0.14.13] - 2026-12-12
 
@@ -77,25 +139,7 @@ OpenMiles records notable changes using
   on every target, so a junction cannot pass the staged-write rename or
   log-append gates. No caller-visible behaviour change on supported
   targets.
-- `AIL_stop_3D_sample` now stops the sample (`Sample3D.stop`) instead of
-  pausing it, as `AIL_stop_sample` stops its 2D sibling, and
-  `AIL_resume_3D_sample` continues a stopped sample as 2D resume does;
-  the bank asset enumerators also clear the walk cursor on exhaustion,
-  as the filter property walk already did.
-- Internal refactors with no caller-visible behaviour change: dead
-  parameters dropped and duplicated walks collapsed (`879074c`).
-- Hot-path copies no longer re-scan per sample: the little-endian PCM copy
-  is one memcpy on native-endian targets (byte-wise fold kept
-  unaligned-safe), the capture ring trim is one overlapping memmove, the
-  XMIDI conversion fills its exactly sized SMF by offset instead of nine
-  checked appends out of a second allocation, the ended-token ledger drops
-  its head with one memmove, and `AIL_stricmp` folds short names into
-  stack scratch instead of two page-allocator folds per compare.
-- Offline-mixer source omissions are now reported: a 16-bit source that
-  cannot be copied (and a lying-length ADPCM source) logs, sets
-  `AIL_last_error` naming the source, and group-match collection failures
-  log the cause, instead of the omitted source reading as silence from a
-  mix that still reports success.
+
 
 ## [0.14.12] - 2026-12-12
 
@@ -4237,7 +4281,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.13...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.14...HEAD
+[0.14.14]: https://github.com/maci0/openmiles/compare/v0.14.13...v0.14.14
 [0.14.13]: https://github.com/maci0/openmiles/compare/v0.14.12...v0.14.13
 [0.14.12]: https://github.com/maci0/openmiles/compare/v0.14.11...v0.14.12
 [0.14.11]: https://github.com/maci0/openmiles/compare/v0.14.10...v0.14.11
