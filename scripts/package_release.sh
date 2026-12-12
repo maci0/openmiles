@@ -285,6 +285,20 @@ if [ ! -d "$(dirname -- "$OUT")" ]; then
   exit 1
 fi
 
+# Info-ZIP appends ".zip" to a target lacking it (case-sensitively: out.ZIP
+# gets a second suffix), so the archive would land at an unnamed path and the
+# digest below would hash a missing file. Refuse such names here, before
+# staging, the checksums file, or the `rm -f` below can destroy an existing
+# file at that path for an archive that will never be produced.
+case "$(basename -- "$OUT")" in
+  *.zip) ;;
+  *)
+    echo "error: output archive must end in .zip: $OUT" >&2
+    echo "  zip appends .zip to a name without it; rename the output, e.g. ${OUT}.zip" >&2
+    exit 2
+    ;;
+esac
+
 # archive entry name : path in the build tree, in the order they go into the zip
 entries=(
   "mss32.dll:zig-out/bin/mss32.dll"
@@ -598,17 +612,6 @@ out_dir=$(dirname -- "$OUT")
 out_abs_dir=$(cd "$out_dir" && pwd)
 out_base=$(basename -- "$OUT")
 out_abs="$out_abs_dir/$out_base"
-# Info-ZIP appends ".zip" to a target lacking it (case-sensitively: out.ZIP
-# gets a second suffix), so the archive would land at an unnamed path and the
-# digest below would hash a missing file. Refuse such names before zip runs.
-case "$out_base" in
-  *.zip) ;;
-  *)
-    echo "error: output archive must end in .zip: $OUT" >&2
-    echo "  zip appends .zip to a name without it; rename the output, e.g. ${OUT}.zip" >&2
-    exit 2
-    ;;
-esac
 (cd "$stage" && zip -X -9 -q "$out_abs" "${names[@]}")
 
 # The archive's own digest, written on every run: SHA256SUMS covers only the

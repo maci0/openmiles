@@ -199,8 +199,14 @@ jobs:
           [ -n "$python_version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
           # Wheel cache under RUNNER_TEMP, restored by the Cache uv step.
           # Only UV_CACHE_DIR is exported: an exported VIRTUAL_ENV would
-          # leak into later steps' python3 choice.
+          # leak into later steps' python3 choice. The UV_INDEX* clears do
+          # the same here as `make setup-tools`: `--default-index` alone does
+          # not close an ambient extra index, so resolution stays on PyPI.
           export UV_CACHE_DIR="$RUNNER_TEMP/uv-cache"
+          export UV_INDEX=
+          export UV_INDEX_URL=
+          export UV_EXTRA_INDEX_URL=
+          export UV_FIND_LINKS=
           uv venv --no-config "$RUNNER_TEMP/tools-venv" --python "$python_version" --no-python-downloads
           VIRTUAL_ENV="$RUNNER_TEMP/tools-venv" uv pip install --no-config --require-hashes \
             --default-index https://pypi.org/simple -r scripts/requirements-tools.txt

@@ -323,8 +323,14 @@ jobs:
           [ -n "$python_version" ] || { echo "no PYTHON_VERSION in the Makefile" >&2; exit 1; }
           # Wheel cache under RUNNER_TEMP, restored by the Cache uv step.
           # Only UV_CACHE_DIR is exported: an exported VIRTUAL_ENV would
-          # leak into later steps' python3 choice.
+          # leak into later steps' python3 choice. The UV_INDEX* clears do
+          # the same here as `make setup-tools`: `--default-index` alone does
+          # not close an ambient extra index, so resolution stays on PyPI.
           export UV_CACHE_DIR="$RUNNER_TEMP/uv-cache"
+          export UV_INDEX=
+          export UV_INDEX_URL=
+          export UV_EXTRA_INDEX_URL=
+          export UV_FIND_LINKS=
           uv venv --no-config "$RUNNER_TEMP/tools-venv" --python "$python_version" --no-python-downloads
           VIRTUAL_ENV="$RUNNER_TEMP/tools-venv" uv pip install --no-config --require-hashes \
             --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
@@ -600,12 +606,15 @@ jobs:
           set -euo pipefail
           gh release edit "${TAG}" --draft=false
 
-      # On failure before a successful publish, delete this run's draft so
-      # it does not strand the tag; a landed publish is live and immutable.
-      # A failure to read the flag or delete is reported without masking
-      # the original failure.
+      # On failure or cancellation before a successful publish, delete this
+      # run's draft so it does not strand the tag; a landed publish is live
+      # and immutable. `failure()` alone skips a job cancelled by its
+      # timeout or by hand after the draft was created, stranding it until
+      # the next run's opening check; `always()` runs in both cases and the
+      # publish-outcome guard keeps a landed release. A failure to read the
+      # flag or delete is reported without masking the original failure.
       - name: Remove unpublished draft on failure
-        if: ${{ failure() && steps.publish.outcome != 'success' }}
+        if: ${{ always() && steps.publish.outcome != 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
