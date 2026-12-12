@@ -6512,6 +6512,33 @@ test "AIL_size_processed_digital_audio takes the max over multiple sources (SDK)
     try testing.expectEqual(@as(i32, 4256), dg.AIL_size_processed_digital_audio(8000, 1, 2, &srcs));
 }
 
+test "AIL_size_processed_digital_audio ceilings a downsampled source (points*dest/rate)" {
+    // 1 mono 16-bit point (2 bytes) at 48000 Hz into a 44100 Hz mono dest:
+    // the mix still emits frame 0 (source position 0 exists), so the size
+    // is 1 point * 2 + 256 slop, not 0 points. Truncating points*dest/rate
+    // gave 0, under-reporting by a point on every downsample with remainder.
+    var info: openmiles.AILSOUNDINFO = .{};
+    info.format = 1;
+    info.bits = 16;
+    info.channels = 1;
+    info.rate = 48000;
+    info.data_len = 2;
+    try testing.expectEqual(@as(i32, 258), dg.AIL_size_processed_digital_audio(44100, 1, 1, &info));
+    // 3 points at 44100 -> 22050: frames at source 0 and 2 -> 2 points.
+    info.rate = 44100;
+    info.data_len = 6;
+    try testing.expectEqual(@as(i32, 260), dg.AIL_size_processed_digital_audio(22050, 1, 1, &info));
+    // The mixer agrees: a 1-point 48000 Hz source into a 44100 Hz dest
+    // writes its single frame instead of sizing to zero points.
+    var one = [_]i16{12345};
+    var srcs = [_]openmiles.AILMIXINFO{.{}};
+    srcs[0].Info = .{ .format = 1, .bits = 16, .channels = 1, .rate = 48000, .data_len = 2, .data_ptr = @ptrCast(&one) };
+    var dest: [4]i16 = .{ 0, 0, 0, 0 };
+    const n = dg.AIL_process_digital_audio(@ptrCast(&dest), 8, 44100, 1, 1, @ptrCast(&srcs));
+    try testing.expectEqual(@as(i32, 2), n);
+    try testing.expectEqual(@as(i16, 12345), dest[0]);
+}
+
 test "Redbook init deinit and default state" {
     const allocator = testing.allocator;
     const rb = try openmiles.Redbook.init(allocator);

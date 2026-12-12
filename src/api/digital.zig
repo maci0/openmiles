@@ -829,10 +829,17 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
             mono[nmono] = cursor;
             nmono += 1;
         }
-        // Saturating multiply clamped to usize: a source rate far below
-        // dest_rate pushes pts past 2^32, and @intCast would panic on the
-        // 32-bit target. dest_size caps the real output.
-        const pts: u64 = @min(@as(u64, ms.points) *| dest_rate / ms.rate, std.math.maxInt(usize));
+        // Output frames the source spans at dest_rate: ceil(points * dest /
+        // rate), because frame j reads floor(j * rate / dest) for every j
+        // whose source position exists (points-1 >= j*rate/dest), i.e.
+        // j < points*dest/rate rounded up; truncating gives 0 for a 1-point
+        // source downsampled (48000 -> 44100) and drops the last partial
+        // frame otherwise. u128 keeps points*dest from wrapping before the
+        // division; saturate to usize: a source rate far below dest_rate
+        // pushes pts past 2^32, and @intCast would panic on the 32-bit
+        // target. dest_size caps the real output.
+        const pts128: u128 = (@as(u128, ms.points) * dest_rate + ms.rate - 1) / ms.rate;
+        const pts: u64 = @min(pts128, std.math.maxInt(usize));
         if (pts > max_points) max_points = pts;
     }
 
@@ -950,7 +957,12 @@ pub fn AIL_size_processed_digital_audio(dest_rate: u32, dest_format: u32, num_sr
         }
         if (info.channels == 2) points >>= 1;
         const src_rate: u64 = if (info.rate == 0) dest_rate else info.rate;
-        points = points *| dest_rate / src_rate;
+        // Ceil, as in AIL_process_digital_audio: the mix emits every output
+        // frame whose source position exists, so a 1-point source at
+        // 48000 Hz into a 44100 Hz dest is 1 point, not 0. u128 keeps
+        // points*dest exact before the division; saturate at u64 max.
+        const scaled: u128 = (@as(u128, points) * dest_rate + src_rate - 1) / src_rate;
+        points = @min(scaled, std.math.maxInt(u64));
         if (points > max_points) max_points = points;
     }
     // dest point size = (stereo?2:1) * (16-bit?2:1) -- DIG_F_16BITS_MASK / DIG_F_STEREO_MASK.
