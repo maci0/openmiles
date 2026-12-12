@@ -108,7 +108,11 @@ const SegmentSource = struct {
 fn readSegmentFromFd(fd: ?*const std.posix.fd_t, offset: u64, buf: []u8) anyerror!void {
     var got: usize = 0;
     while (got < buf.len) {
-        const rc = std.os.linux.pread((fd orelse return error.ImageFixupFailed).*, buf[got..].ptr, buf.len - got, @intCast(offset +| @as(u64, got)));
+        // A saturating sum would read at offset -1; an overflowing
+        // segment offset is a truncated image, so fail closed.
+        const at_sum = @addWithOverflow(offset, @as(u64, @intCast(got)));
+        if (at_sum[1] != 0) return error.ImageFixupFailed;
+        const rc = std.os.linux.pread((fd orelse return error.ImageFixupFailed).*, buf[got..].ptr, buf.len - got, @intCast(at_sum[0]));
         switch (std.os.linux.errno(rc)) {
             .SUCCESS => {
                 if (rc == 0) return error.ImageFixupFailed; // truncated file

@@ -197,15 +197,38 @@ def prefix_map_flags(*paths: Path) -> list[str]:
 def zig_unescape(name: str) -> str:
     r"""Fold Zig string escapes the way the test runner prints the name.
 
-    Only simple escapes are read: `\\n` in a test name reads as `n` and
-    reports as missing, not as a pass.
+    Decodes the escapes Zig allows in a string literal (`\n`, `\r`, `\t`,
+    `\\`, `\"`, `\'`, `\xHH`, `\u{...}`); an unknown escape keeps the
+    escaped character, so it reports as missing, not as a pass. Folding
+    every escape to its second character would read `\n` as `n` and a
+    doubled backslash as one backslash only by accident of position.
     """
+    simple = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", '"': '"', "'": "'"}
     out: list[str] = []
     i = 0
     while i < len(name):
         if name[i] == "\\" and i + 1 < len(name):
-            out.append(name[i + 1])
-            i += 2
+            esc = name[i + 1]
+            if esc in simple:
+                out.append(simple[esc])
+                i += 2
+            elif esc == "x" and len(name[i + 2 : i + 4]) == 2 and all(c in "0123456789abcdefABCDEF" for c in name[i + 2 : i + 4]):
+                out.append(chr(int(name[i + 2 : i + 4], 16)))
+                i += 4
+            elif esc == "u" and i + 2 < len(name) and name[i + 2] == "{":
+                end = name.find("}", i + 3)
+                if end != -1:
+                    try:
+                        out.append(chr(int(name[i + 3 : end], 16)))
+                    except ValueError:
+                        out.append(name[i : end + 1])
+                    i = end + 1
+                else:
+                    out.append(esc)
+                    i += 2
+            else:
+                out.append(esc)
+                i += 2
         else:
             out.append(name[i])
             i += 1

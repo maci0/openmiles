@@ -20,9 +20,15 @@ pub fn claimSlot(counter: *std.atomic.Value(usize), ceiling: usize) bool {
 
 /// Give one claimed slot back. Pairs `claimSlot`; the caller guarantees
 /// a claim is held (its own handle is closing, or an open failed past
-/// the claim).
+/// the claim). A release with no claim held is a caller bug, but the
+/// counter saturates at 0 instead of wrapping to maxInt, where every
+/// later claim would refuse until the counter crawled back down.
 pub fn releaseSlot(counter: *std.atomic.Value(usize)) void {
-    _ = counter.fetchSub(1, .acq_rel);
+    while (true) {
+        const cur = counter.load(.acquire);
+        if (cur == 0) return;
+        if (counter.cmpxchgWeak(cur, cur - 1, .acq_rel, .acquire) == null) return;
+    }
 }
 
 test "claimSlot stops at the ceiling and releaseSlot gives the slot back" {
@@ -37,4 +43,9 @@ test "claimSlot stops at the ceiling and releaseSlot gives the slot back" {
     releaseSlot(&live);
     releaseSlot(&live);
     try testing.expectEqual(@as(usize, 0), live.load(.acquire));
+    // A release with no claim held saturates at 0, not maxInt, so the
+    // next claim still succeeds.
+    releaseSlot(&live);
+    try testing.expectEqual(@as(usize, 0), live.load(.acquire));
+    try testing.expect(claimSlot(&live, 2));
 }
