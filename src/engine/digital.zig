@@ -3257,10 +3257,13 @@ pub const Sample3D = struct {
     /// leaves the flag clear (the handle stays manual) rather than ticking
     /// from a list that does not hold it, never a count/list mismatch.
     pub fn setAutoUpdate(self: *Sample3D, on: bool) void {
-        if (self.auto_update == on) return;
         const drv = self.driver;
         drv.registry_mutex.lockUncancelable(io);
         defer drv.registry_mutex.unlock(io);
+        // Repeat check under the lock: two concurrent enables must claim
+        // one auto entry, not append twice (the second auto_list_index
+        // would orphan the first slot, which setAutoUpdate(false) misses).
+        if (self.auto_update == on) return;
         if (on) {
             drv.auto_samples_3d.append(drv.allocator, self) catch |err| {
                 log("Sample3D.setAutoUpdate: tracking the handle failed ({any}); it stays manual\n", .{err});

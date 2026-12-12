@@ -8307,6 +8307,40 @@ test "serve auto list tracks toggles and releases" {
     try testing.expectEqual(b, drv.auto_samples_3d.items[0]);
 }
 
+test "concurrent setAutoUpdate(true) adds one auto entry" {
+    // Two threads enabling auto-update on one handle is the same logical
+    // operation twice: the flag check must be inside registry_mutex, else
+    // both append, auto_list_index keeps only the last slot, and one
+    // duplicate entry outlives setAutoUpdate(false) (serve then walks a
+    // manual handle, and the count never returns to zero).
+    const allocator = testing.allocator;
+    const drv = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const s = try openmiles.Sample3D.init(drv);
+    defer s.deinit();
+    var go = std.atomic.Value(bool).init(false);
+    const worker = struct {
+        fn run(s3: *openmiles.Sample3D, start: *std.atomic.Value(bool)) void {
+            while (!start.load(.acquire)) std.atomic.spinLoopHint();
+            for (0..2000) |_| s3.setAutoUpdate(true);
+        }
+    }.run;
+    const t1 = try std.Thread.spawn(.{}, worker, .{ s, &go });
+    const t2 = try std.Thread.spawn(.{}, worker, .{ s, &go });
+    go.store(true, .release);
+    t1.join();
+    t2.join();
+    try testing.expectEqual(@as(usize, 1), drv.auto_samples_3d.items.len);
+    try testing.expectEqual(@as(u32, 1), drv.auto_update_count.load(.acquire));
+    try testing.expectEqual(s, drv.auto_samples_3d.items[0]);
+    s.setAutoUpdate(false);
+    try testing.expectEqual(@as(usize, 0), drv.auto_samples_3d.items.len);
+    try testing.expectEqual(@as(u32, 0), drv.auto_update_count.load(.acquire));
+    s.setAutoUpdate(false); // repeat off: still no entry, no underflow
+    try testing.expectEqual(@as(usize, 0), drv.auto_samples_3d.items.len);
+    try testing.expectEqual(@as(u32, 0), drv.auto_update_count.load(.acquire));
+}
+
 test "concurrent serve and 3D handle churn do not tear the registry" {
     // AIL_serve walks the 3D registry while another thread allocates and
     // releases handles: before registry_mutex, the walk iterated a list
