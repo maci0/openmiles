@@ -74,7 +74,7 @@ security owner must set both.
 
 | # | Threat | Boundary | Impact | Status |
 |---|--------|----------|--------|--------|
-| 1 | Untrusted plugin image written to the temp directory and `LoadLibrary`'d | file/env to process | Code execution as the game user | Mitigated: unpredictable name, exclusive create (`src/api/rib.zig:418 randomNameBytes`, `src/api/rib.zig:440 exclusive`); Windows load uses restricted search and fails closed, no fallback (`src/utils/dynlib.zig:335 LoadLibraryExW`) |
+| 1 | Untrusted plugin image written to the temp directory and `LoadLibrary`'d | file/env to process | Code execution as the game user | Mitigated: unpredictable name, exclusive create (`src/api/rib.zig:418 randomNameBytes`, `src/api/rib.zig:440 exclusive`); Windows load uses restricted search and fails closed, no fallback (`src/utils/dynlib.zig:339 LoadLibraryExW`) |
 | 2 | `.asi`/`.m3d`/`.flt` files in the game directory, or a game-named redist directory, loaded and executed at startup | file to process | Code execution as the game user | Unmitigated by design: the host game's own directory is trusted. See [Deployment](#4-deployment-artifact-boundary) |
 | 3 | `RIB_load_provider_library` loads a game-named path as code | game to DLL | Code execution as the game user, from an anchored plugin path a data-controlled string can name | Partial: path gate and already-loaded dedup (`src/utils/path_safety.zig:136 isSafeProviderLibraryPath`, `src/api/rib.zig:585 isSafeProviderLibraryPath`, `src/root.zig:986 findLoadedProviderByPath`); plugin still unsigned; a fresh load is adopted into the application list and refcounted, so repeats dedup and one free does not unload a module another answer still names |
 | 3a | `RIB_load_static_provider_library` invokes a caller-supplied `RIB_Main` function pointer as plugin code (`src/api/v7.zig:884 callStaticRibMain`) | game to DLL | Code execution as the game user, from a function pointer a data-controlled call can name; no path gate applies | Partial by ABI: caller is in-process and trusted for memory safety, but bypasses the `RIB_load_provider_library` path gate entirely; adopted as a provider (`src/api/v7.zig:865 RIB_load_static_provider_library`) and then called back like a file-loaded plugin |
@@ -474,12 +474,12 @@ Controls on both scans:
   original MSS design; plugins are unsigned.
 - On Windows the loader uses `LoadLibraryExW` with system32, application-dir,
   and user-dir search only, with the plugin directory added per load via
-  `AddDllDirectory` and removed after (`src/utils/dynlib.zig:323 AddDllDirectory`,
-  flags at `src/utils/dynlib.zig:330 load_library_search_system32`). A failed
+  `AddDllDirectory` and removed after (`src/utils/dynlib.zig:327 AddDllDirectory`,
+  flags at `src/utils/dynlib.zig:334 load_library_search_system32`). A failed
   hardened load fails closed: there is no fallback to plain `LoadLibraryW`,
   whose cwd/PATH search order would let a plant satisfy a dependency name
-  the vetted plugin imports (`src/utils/dynlib.zig:331 LoadLibraryW`,
-  `src/utils/dynlib.zig:335 LoadLibraryExW`). The non-Windows loader is
+  the vetted plugin imports (`src/utils/dynlib.zig:335 LoadLibraryW`,
+  `src/utils/dynlib.zig:339 LoadLibraryExW`). The non-Windows loader is
   `std.DynLib.open` (`src/utils/dynlib.zig:62 open`).
 
 Gaps:
@@ -677,7 +677,7 @@ Gaps:
 |---------|-------|--------|
 | Whole-file read cap, 256 MiB | `src/utils/limits.zig:15 max_file_load_bytes` | Oversized allocation on every whole-file read path: VFS branch at `src/root.zig:497 max_file_load_bytes`, direct branch at `src/root.zig:587 max_file_load_bytes`, `AIL_file_read` before its `malloc` at `src/root.zig:652 max_file_load_bytes` |
 | File-size query cap, 256 MiB (both branches) | `src/root.zig:725 max_file_load_bytes`, `src/root.zig:745 max_file_load_bytes` | `AIL_file_size` answering past the read bound (`AIL_file_size` at `src/api/file.zig:17 AIL_file_size`, core `ailFileSize` at `src/root.zig:702 ailFileSize`) so a caller sizes a buffer from the answer and copies past the bound the read refuses; past-cap returns 0 with an oversized-file error on the VFS and direct branches alike |
-| Windows plugin load restricted search, fail closed | `src/utils/dynlib.zig:335 LoadLibraryExW`, `src/utils/dynlib.zig:331 LoadLibraryW` | A dependency plant in cwd or on PATH satisfying an import of an already-vetted plugin; the plugin directory is added per load only (`src/utils/dynlib.zig:323 AddDllDirectory`) and a failed hardened load returns an error instead of falling back to plain search |
+| Windows plugin load restricted search, fail closed | `src/utils/dynlib.zig:339 LoadLibraryExW`, `src/utils/dynlib.zig:335 LoadLibraryW` | A dependency plant in cwd or on PATH satisfying an import of an already-vetted plugin; the plugin directory is added per load only (`src/utils/dynlib.zig:327 AddDllDirectory`) and a failed hardened load returns an error instead of falling back to plain search |
 | Plugin final-component regular-file refusal | `src/rib/provider.zig:190 statFile` | A symlink, FIFO, device, or directory at the final component redirecting execution outside the vetted directory; a missing file falls through to the loader error, any other stat failure refuses the load (section 4) |
 | Resampled mixer point count ceilinged, dest-bounded | `src/api/digital.zig:841 pts128`, `src/api/digital.zig:964 scaled` | Downsampling truncating a 1-point source to zero points in `AIL_process_digital_audio` (`src/api/digital.zig:769 AIL_process_digital_audio`) and its size query `AIL_size_processed_digital_audio` (`src/api/digital.zig:937 AIL_size_processed_digital_audio`); output frames are `ceil(points*dest/rate)` in u128, saturated, and still capped by `dest_size` |
 | Minimum sample buffer scaled, floored | `src/api/digital.zig:398 AIL_minimum_sample_buffer_size` | A constant minimum letting a high-rate/multichannel format under-allocate; about 46 ms at the caller's rate/format, floored at 2048 bytes (`src/api/digital.zig:415 maxInt`), 0 for a null driver |
@@ -857,8 +857,8 @@ and the registry caps in section 7) bound individual registries, not the process
   forms only because each entry is small.
 - **Three blocking calls can hang the calling thread with no timeout.** Each
   hands control to code outside the module and blocks as long as that code does:
-  - `LoadLibraryExW` (`src/utils/dynlib.zig:335 LoadLibraryExW`, in `open` at
-    `src/utils/dynlib.zig:294 open`). A plugin whose `DllMain`
+  - `LoadLibraryExW` (`src/utils/dynlib.zig:339 LoadLibraryExW`, in `open` at
+    `src/utils/dynlib.zig:298 open`). A plugin whose `DllMain`
     blocks, or that imports a DLL blocking on load, never returns.
   - `ma_device_init` (`src/engine/input.zig:61 init`). A capture device another
     process holds exclusively can leave the open outstanding.
@@ -877,7 +877,7 @@ and the registry caps in section 7) bound individual registries, not the process
 
 - A hardened load falling back to plain search. Fixed: `DynLib.open` on
   Windows now uses restricted `LoadLibraryExW` flags and fails closed
-  (`src/utils/dynlib.zig:335 LoadLibraryExW`); any future fallback reopens
+  (`src/utils/dynlib.zig:339 LoadLibraryExW`); any future fallback reopens
   cwd/PATH dependency planting against an already-vetted plugin.
 - A size query answering past the read bound. Fixed: `AIL_file_size` refuses
   past-cap on both branches (`src/root.zig:725 max_file_load_bytes`,

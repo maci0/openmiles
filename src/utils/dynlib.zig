@@ -278,7 +278,11 @@ const WindowsDynLib = struct {
     const load_library_search_user_dirs: u32 = 0x0000_0400;
     const load_library_search_system32: u32 = 0x0000_0800;
 
-    module: windows.HMODULE,
+    module: ?windows.HMODULE,
+    // Closed marker, mirroring StdDynLib's flag: HMODULE is a non-optional
+    // `*opaque` on x86-windows and admits no zero handle, so "closed" is
+    // null here.
+    closed: bool = false,
 
     /// Why the last Windows load failed, for a caller to log. Threadlocal
     /// because a load is; null on non-Windows.
@@ -343,16 +347,16 @@ const WindowsDynLib = struct {
 
     pub fn close(self: *DynLib) void {
         // A repeat close frees an undefined handle: FreeLibrary fails on a
-        // bogus module, and the undefined value is itself UB to pass. A zero
-        // handle is the closed marker (HMODULE is non-optional), as the
-        // StdDynLib flag is.
-        if (@intFromPtr(self.module) == 0) return;
-        _ = FreeLibrary(self.module);
-        self.module = @ptrFromInt(0);
+        // bogus module, and the undefined value is itself UB to pass.
+        // HMODULE is non-optional, so the flag is the closed marker (as on
+        // StdDynLib), not a null/zero handle.
+        if (self.closed) return;
+        self.closed = true;
+        if (self.module) |module| _ = FreeLibrary(module);
     }
 
     pub fn lookup(self: *DynLib, comptime T: type, name: [:0]const u8) ?T {
-        const addr = GetProcAddress(self.module, name.ptr) orelse return null;
+        const addr = GetProcAddress(self.module orelse return null, name.ptr) orelse return null;
         return @as(T, @ptrCast(@alignCast(addr)));
     }
 };
