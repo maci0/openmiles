@@ -20,7 +20,7 @@ still echoes on a logging-off run (`src/utils/logger.zig:509 max_config_echo_byt
 `src/utils/logger.zig:603 max_config_echo_bytes`).
 Each is recorded at its boundary below (sections 1, 3, 7). It also recorded
 Unicode case-plus-NFC identity folding for bank/event names and Windows bank
-paths (`src/utils/textkey.zig:332 eqlFolded`,
+paths (`src/utils/textkey.zig:344 eqlFolded`,
 `src/engine/soundbank.zig:377 eqlFolded`, `src/utils/fs_compat.zig:152 pathEql`),
 and the ELF segment read refusing an offset at or past 2^63 instead of the
 raw Linux `pread` (`src/utils/dynlib.zig:126 at_sum`), corrected
@@ -124,7 +124,7 @@ security owner must set both.
 | 7 | Malformed XMIDI / MIDI sequence | file to process | Crash, memory exhaustion | Partial: saturating cursor arithmetic, fixed loop stack (`src/engine/xmidi.zig:390 xmidiToSmf`, `src/engine/midi.zig:984 xmidi_loop_stack`), per-buffer jump budget (`src/engine/midi.zig:878 max_xmidi_jumps_per_buffer`); converted SMF parsed by vendored `tml.h` with no in-tree bounds chokepoint (`src/engine/midi.zig:1623 tml_load_memory`) |
 | 8 | Malformed or oversized audio file (MP3/OGG/WAV/FLAC) | file to process | Crash, memory exhaustion | Partial: declared-size caps in `src/engine/audio_detect.zig:23 max_declared_image_size`, whole-file cap in `src/engine/digital.zig:2151 limits.max_file_load_bytes`; decode delegated to miniaudio and TinySoundFont (`src/engine/digital.zig:2135 loadFromFile`); Ogg Vorbis has no decoder compiled in and stays with an external `.asi` plugin (`src/engine/asi.zig:31 Ogg`) |
 | 9 | App VFS callback reports an arbitrary file size, or `AIL_file_size` answers past the read cap | game to DLL | Heap exhaustion in the game process; a caller sizing a buffer from a past-cap answer copies past the bound the read refuses | Mitigated: same 256 MiB cap as the direct path (`src/utils/limits.zig:15 max_file_load_bytes`); `AIL_file_size` refuses past-cap on both the VFS and direct branches (`src/root.zig:727 max_file_load_bytes`, `src/root.zig:747 max_file_load_bytes`) |
-| 9a | `AIL_enqueue_event_start` tokens held in the pending-enqueue map (`src/api/v9.zig:564 AIL_enqueue_event_start`) | game to DLL | Memory exhaustion in the game process from repeated starts never ended or cancelled | Mitigated: at most 256 live tokens (`src/engine/miles_events.zig:961 max_pending_enqueues`), past which the token is returned untracked with an error and no entry retained (`src/engine/miles_events.zig:986 max_pending_enqueues`); entries removed only by end or cancel (`src/engine/miles_events.zig:1000 g_pending_enqueue`), and shutdown clears leftovers (`src/engine/miles_events.zig:967 clearPendingEnqueues`) |
+| 9a | `AIL_enqueue_event_start` tokens held in the pending-enqueue map (`src/api/v9.zig:564 AIL_enqueue_event_start`) | game to DLL | Memory exhaustion in the game process from repeated starts never ended or cancelled | Mitigated: at most 256 live tokens (`src/engine/miles_events.zig:1005 max_pending_enqueues`), past which the token is returned untracked with an error and no entry retained (`src/engine/miles_events.zig:1030 max_pending_enqueues`); entries removed only by end or cancel (`src/engine/miles_events.zig:1044 g_pending_enqueue`), and shutdown clears leftovers (`src/engine/miles_events.zig:1011 clearPendingEnqueues`) |
 | 10 | Caller-supplied pointer/length pairs trusted as extent within cap | game to DLL | Read/write of game memory on a bad call within 256 MiB | Partial: oversized lengths refused on most sample/file paths (section 1); extent unprovable in ABI within cap |
 | 11 | Debug logging enabled by environment variable | environment to process | Verbose internal logging to disk, paths and asset names disclosed; on Windows also via the debug stream to any local debug listener | Partial: opt-in, 64 MiB on-disk cap (`src/utils/logger.zig:16 max_log_bytes`); the `OutputDebugStringW` sink (`src/utils/logger.zig:948 OutputDebugStringW`) is uncapped |
 | 12 | `TMPDIR` (POSIX) redirects the ASI image write; on Windows `GetTempPathW` confines it to the per-user `TEMP` | environment to process | PE image written into an attacker-chosen directory (POSIX) or the per-user temp directory (Windows) | Unmitigated on POSIX (`src/api/rib.zig:228 TMPDIR`); per-user on Windows (`src/api/rib.zig:193 GetTempPathW`). An accepted but absent `TMPDIR` falls through to `./om_asi_*.dll` in the game directory (`src/api/rib.zig:373 om_asi_`); an overlong Windows temp path likewise falls back to the game directory (`src/api/rib.zig:172 pathFitsUnitLimit`) |
@@ -247,14 +247,14 @@ discards all seven arguments. `AIL_configure_logging`
 (`src/api/v8.zig:755 AIL_register_trace_callback`) discards its argument; a
 game registering any of these three is not handed the callback the SDK
 contract implies. The Miles setters are the same shape: `MilesRegisterRand`
-(`src/api/miles.zig:556 MilesRegisterRand`), `MilesSetEventErrorCallback`
-(`src/api/miles.zig:557 MilesSetEventErrorCallback`),
-`MilesEventSetAuditionFunctions` (`src/api/miles.zig:558 MilesEventSetAuditionFunctions`),
-`MilesUseTelemetry` (`src/api/miles.zig:566 MilesUseTelemetry`), and
-`MilesUseTmLite` (`src/api/miles.zig:567 MilesUseTmLite`) discard their
-argument; `MilesSetBankFunctions` (`src/api/miles.zig:563 MilesSetBankFunctions`)
-stores into `stored_bank_functions` (`src/api/miles.zig:559 stored_bank_functions`)
-and `MilesGetBankFunctions` (`src/api/miles.zig:560 MilesGetBankFunctions`)
+(`src/api/miles.zig:559 MilesRegisterRand`), `MilesSetEventErrorCallback`
+(`src/api/miles.zig:560 MilesSetEventErrorCallback`),
+`MilesEventSetAuditionFunctions` (`src/api/miles.zig:561 MilesEventSetAuditionFunctions`),
+`MilesUseTelemetry` (`src/api/miles.zig:569 MilesUseTelemetry`), and
+`MilesUseTmLite` (`src/api/miles.zig:570 MilesUseTmLite`) discard their
+argument; `MilesSetBankFunctions` (`src/api/miles.zig:566 MilesSetBankFunctions`)
+stores into `stored_bank_functions` (`src/api/miles.zig:562 stored_bank_functions`)
+and `MilesGetBankFunctions` (`src/api/miles.zig:563 MilesGetBankFunctions`)
 returns it, but no invocation site calls it. Like the invoked callbacks, these are ABI contract, not
 attack vectors: the module calls back into the game that loaded it, and a
 plugin that has run already holds the game's authority. They are listed for
@@ -265,21 +265,21 @@ previous session's saved event names, and clears them on fresh start.
 
 The v9 enqueue builders are live state, not stubs: `AIL_enqueue_event_start`
 (`src/api/v9.zig:564 AIL_enqueue_event_start`) records one pending entry per
-token (`src/engine/miles_events.zig:953 g_pending_enqueue`); context and buffer setters
+token (`src/engine/miles_events.zig:997 g_pending_enqueue`); context and buffer setters
 mutate that entry, `AIL_enqueue_event_variablef`
 (`src/api/v9.zig:582 AIL_enqueue_event_variablef`) applies the variable to the
 resolved event system, and `AIL_enqueue_event_end_named`
 (`src/api/v9.zig:573 AIL_enqueue_event_end_named`) removes the entry and
-enqueues the named event (`src/engine/miles_events.zig:1029 enqueueParse`), returning its
+enqueues the named event (`src/engine/miles_events.zig:1073 enqueueParse`), returning its
 queued id. The map is capped at 256 live tokens
-(`src/engine/miles_events.zig:961 max_pending_enqueues`): a start past the ceiling returns
+(`src/engine/miles_events.zig:1005 max_pending_enqueues`): a start past the ceiling returns
 its token untracked, with an error set and no entry retained
-(`src/engine/miles_events.zig:986 max_pending_enqueues`), so its builders no-op and its end
+(`src/engine/miles_events.zig:1030 max_pending_enqueues`), so its builders no-op and its end
 enqueues against the root system. Entries leave only on end
-(`src/engine/miles_events.zig:1021 g_pending_enqueue`) or cancel
-(`src/engine/miles_events.zig:1000 g_pending_enqueue`); a null name also ends the builder
+(`src/engine/miles_events.zig:1065 g_pending_enqueue`) or cancel
+(`src/engine/miles_events.zig:1044 g_pending_enqueue`); a null name also ends the builder
 (`src/api/v9.zig:573 AIL_enqueue_event_end_named`), and shutdown clears any
-leftovers (`src/engine/miles_events.zig:967 clearPendingEnqueues`) (section 8). `AIL_minimum_sample_buffer_size`
+leftovers (`src/engine/miles_events.zig:1011 clearPendingEnqueues`) (section 8). `AIL_minimum_sample_buffer_size`
 (`src/api/digital.zig:415 AIL_minimum_sample_buffer_size`) scales with rate
 and format (about 46 ms, floored at 2048 bytes) instead of a constant.
 The 3D auto-update toggles `AIL_auto_update_3D_position`
@@ -309,8 +309,8 @@ every build. Both are exported only from MSS 5.0 on (`src/main.zig:947 AIL_sprin
 The v8 debug helpers are the same shape: `AIL_debug`
 (`src/api/v8.zig:369 AIL_debug`), `AIL_debug_log` (`src/api/v8.zig:370 AIL_debug_log`),
 `AIL_indent` (`src/api/v8.zig:508 AIL_indent`), and `AIL_sys_debug`
-(`src/api/v8.zig:1099 AIL_sys_debug`) each discard their argument and return
-nothing; `MSSDisableThreadLibraryCalls` (`src/api/v8.zig:1172 MSSDisableThreadLibraryCalls`)
+(`src/api/v8.zig:1096 AIL_sys_debug`) each discard their argument and return
+nothing; `MSSDisableThreadLibraryCalls` (`src/api/v8.zig:1169 MSSDisableThreadLibraryCalls`)
 likewise discards its module handle. DllMain (`src/main.zig:13 DllMain`) returns
 TRUE and does nothing else, so loader calls do not invoke module code at load,
 attach, or detach. `AIL_mem_printf` (`src/bindings/c_impl.c:79 AIL_mem_printf`), the third C
@@ -367,7 +367,7 @@ TinySoundFont as controller values. It needs in-process caller misuse, so it
 stays threat 10, but a new length-less export should copy the SysEx hard stop
 shape rather than the fixed-grid shape.
 `MilesAsyncStartup`/`MilesAsyncFileRead` and siblings are no-op stubs
-(`src/api/miles.zig:574 MilesAsyncStartup`, `src/api/miles.zig:580 MilesAsyncFileRead`
+(`src/api/miles.zig:577 MilesAsyncStartup`, `src/api/miles.zig:583 MilesAsyncFileRead`
 returns 0 for every request), so the v9 async file surface reads nothing and
 spawns no thread; a future port reopens it.
 
@@ -383,7 +383,7 @@ download, or mod pack reaches.
 | Audio in memory | `Sample.load` (`src/engine/digital.zig:2178 load`) | A positive caller length past the 256 MiB cap is refused before slicing (`src/engine/digital.zig:2182 limits.max_file_load_bytes`); within cap it is trusted as extent. The cap is repeated inside `Sample.loadFromMemory` and `Sample.loadFromOwnedMemory` (and both `Sample3D` forms) before any copy it sizes (`src/engine/digital.zig:2098 limits.max_file_load_bytes`, `src/engine/digital.zig:1943 limits.max_file_load_bytes`, `src/engine/digital.zig:3398 limits.max_file_load_bytes`, `src/engine/digital.zig:3375 limits.max_file_load_bytes`), so a caller that slices first still hits it. A zero or negative length falls to `loadFromUnownedMemoryUnknownSize`, which derives a bounded image from the header; on that bounded-pointer path the WAV source-format hint is parsed in place from the capped head, never copied whole from a header-declared extent the allocation may not back (`src/engine/digital.zig:2085 wavSourceFormat`, guard-page test `src/main_test.zig:3985 test`). `AIL_set_sample_file` passes -1 there; `AIL_set_named_sample_file` (`src/api/digital.zig:119 AIL_set_named_sample_file`) reaches `load`/`setAddress` with caller size. |
 | Audio in memory, via the ABI | `AIL_set_sample_file` (`src/api/digital.zig:286 AIL_set_sample_file`), `AIL_allocate_file_sample` (`src/api/digital.zig:434 AIL_allocate_file_sample`) | The `Sample.load` row above reached from a bare pointer. `AIL_allocate_file_sample` takes its length from `detectAudioSize`, so a lying header sets the slice end; `AIL_set_sample_file` passes a negative length and lands on the unknown-size path. Neither takes a file name, so neither is reachable from a data file. |
 | XMIDI / MIDI | `AIL_init_sequence` -> `xmidiToSmf` (`src/engine/xmidi.zig:390 xmidiToSmf`) | Declared extents clamped to the buffer with saturating arithmetic; VLQ value saturates past 4 bytes and later continuation bytes are consumed without shifting in, keeping the cursor aligned (`src/engine/xmidi.zig:114 bytes_read`); FOR/NEXT loop stack fixed at 8 with a depth check (`src/engine/midi.zig:983 xmidi_loop_depth`); converted-SMF byte and event counts capped at the shared 256 MiB bound (`src/engine/xmidi.zig:100 max_converted_image_bytes`, `src/engine/xmidi.zig:240 max_events_in_conversion`). `Sequence.load` refuses a non-positive or past-256-MiB caller length before slicing (`src/engine/midi.zig:1951 limits.max_file_load_bytes`). The converted SMF is then parsed by vendored `tml.h` (`src/engine/midi.zig:1623 tml_load_memory`); like miniaudio and TinySoundFont it has no bounds chokepoint in this tree, so a malformed SMF that survives conversion reaches vendored code directly. |
-| BANK soundbank | `AIL_open_soundbank` (`src/api/v8.zig:697 AIL_open_soundbank`), `AIL_open_soundbank_v8` (`src/api/v8.zig:1156 AIL_open_soundbank_v8`), `MilesAddSoundBank` (`src/api/miles.zig:465 MilesAddSoundBank`) -> `loadFromMemory` (`src/engine/soundbank.zig:638 loadFromMemory`) | Tag and version validated before any allocation; every offset read goes through the bounds-checked `rdU32` (`src/engine/soundbank.zig:297 rdU32`); metadata NUL-terminated by an allocated sentinel. `meta_size` is checked after a path dupe and a registry reserve (`src/engine/soundbank.zig:646 dupeResolvedPathZ`, `src/engine/soundbank.zig:60 registryReserve`), so not before the first allocation; both are sized by the caller's path, not file content. The registry lookup folds separator, Unicode case, and NFC on Windows only (`src/utils/fs_compat.zig:152 pathEql`, used at `src/engine/soundbank.zig:97 pathEql`), so an alternate spelling dedups on Windows and is a distinct path elsewhere; bank entry names fold the same way in both index and scan (`src/engine/soundbank.zig:377 eqlFolded`). |
+| BANK soundbank | `AIL_open_soundbank` (`src/api/v8.zig:697 AIL_open_soundbank`), `AIL_open_soundbank_v8` (`src/api/v8.zig:1153 AIL_open_soundbank_v8`), `MilesAddSoundBank` (`src/api/miles.zig:468 MilesAddSoundBank`) -> `loadFromMemory` (`src/engine/soundbank.zig:638 loadFromMemory`) | Tag and version validated before any allocation; every offset read goes through the bounds-checked `rdU32` (`src/engine/soundbank.zig:297 rdU32`); metadata NUL-terminated by an allocated sentinel. `meta_size` is checked after a path dupe and a registry reserve (`src/engine/soundbank.zig:646 dupeResolvedPathZ`, `src/engine/soundbank.zig:60 registryReserve`), so not before the first allocation; both are sized by the caller's path, not file content. The registry lookup folds separator, Unicode case, and NFC on Windows only (`src/utils/fs_compat.zig:152 pathEql`, used at `src/engine/soundbank.zig:97 pathEql`), so an alternate spelling dedups on Windows and is a distinct path elsewhere; bank entry names fold the same way in both index and scan (`src/engine/soundbank.zig:377 eqlFolded`). |
 | Bank asset path | `AIL_sound_asset_info` (`src/api/v9.zig:211 AIL_sound_asset_info`) -> `soundAssetInfo` (`src/engine/soundbank.zig:581 soundAssetInfo`) | Writes `*<bank file name><sound file name>`, two names from the bank file, into a caller buffer the ABI passes no size for. The module bounds it: a pair over `max_asset_path_bytes` is reported unresolved and nothing is written (`src/engine/soundbank.zig:239 max_asset_path_bytes`). `AIL_sound_asset_filename` (`src/api/v8.zig:1082 AIL_sound_asset_filename`) is a no-op stub. |
 | Event bytecode | `AIL_next_event_step` (`src/api/v8.zig:681 AIL_next_event_step`) -> `nextStep` (`src/engine/event.zig:686 nextStep`) | Step type range-checked before the enum conversion, header chain depth-limited, string copies refuse to pass `wlimit` (`src/engine/event.zig:506 copyString`). |
 | DLS container | `AIL_extract_DLS` / `AIL_find_DLS` / `AIL_list_DLS` / `AIL_merge_DLS_with_XMI` / `AIL_filter_DLS_with_XMI` (`src/api/dls.zig:110 AIL_filter_DLS_with_XMI`) | Pointer images capped at 256 MiB (`src/engine/dls_container.zig:89 max_ptr_image_size`); merged image size checked with `std.math.add`. `AIL_list_DLS` takes a pointer with no length and derives one from the header, so a lying RIFF size could drive a scan past the caller's buffer; only a 64 KiB prefix of the declared image is dereferenced (`src/api/dls.zig:417 list_dls_scan_limit`, `src/api/dls.zig:419 AIL_list_DLS`). The `cmemdup` paths read up to the declared 256 MiB from a bare pointer. |
@@ -791,8 +791,8 @@ Gaps:
 | Resampled mixer point count ceilinged, dest-bounded | `src/api/digital.zig:879 pts128`, `src/api/digital.zig:1002 scaled` | Downsampling truncating a 1-point source to zero points in `AIL_process_digital_audio` (`src/api/digital.zig:807 AIL_process_digital_audio`) and its size query `AIL_size_processed_digital_audio` (`src/api/digital.zig:975 AIL_size_processed_digital_audio`); output frames are `ceil(points*dest/rate)` in u128, saturated, and still capped by `dest_size` |
 | Minimum sample buffer scaled, floored | `src/api/digital.zig:415 AIL_minimum_sample_buffer_size` | A constant minimum letting a high-rate/multichannel format under-allocate; about 46 ms at the caller's rate/format, floored at 2048 bytes (`src/api/digital.zig:432 maxInt`), 0 for a null driver |
 | Text copies cut on UTF-8 boundaries | `src/utils/logger.zig:237 scrubErrorCopy`, `src/utils/logger.zig:959 utf8PrefixValid` | A multi-byte character split at a fixed-buffer edge emitting invalid UTF-8 to a log, error string, or the Windows debug stream; the stream sink emits the valid prefix plus a truncation marker instead (`src/utils/logger.zig:960 marker`) |
-| Bank registry path folding (Windows only) | `src/utils/fs_compat.zig:152 pathEql`, `src/engine/soundbank.zig:97 pathEql` | One bank loaded twice under alternate separator/case spellings accumulating duplicate metadata on Windows; elsewhere byte equality, so alternate spellings stay distinct paths. The Windows fold is Unicode case plus NFC via `eqlFolded` (`src/utils/textkey.zig:332 eqlFolded`), so NFD/NFC and accented-case spellings dedup too |
-| Identity-name folding (Unicode case + NFC) | `src/utils/textkey.zig:332 eqlFolded`, `src/engine/soundbank.zig:377 eqlFolded`, `src/engine/miles_events.zig:473 eqlFolded` | One bank/event name spelled precomposed, decomposed, or upper-case with accented letters reading as absent in the scan or as a second name in the index; both paths fold the same way, invalid UTF-8 passes through byte-for-byte |
+| Bank registry path folding (Windows only) | `src/utils/fs_compat.zig:152 pathEql`, `src/engine/soundbank.zig:97 pathEql` | One bank loaded twice under alternate separator/case spellings accumulating duplicate metadata on Windows; elsewhere byte equality, so alternate spellings stay distinct paths. The Windows fold is Unicode case plus NFC via `eqlFolded` (`src/utils/textkey.zig:344 eqlFolded`), so NFD/NFC and accented-case spellings dedup too |
+| Identity-name folding (Unicode case + NFC) | `src/utils/textkey.zig:344 eqlFolded`, `src/engine/soundbank.zig:377 eqlFolded`, `src/engine/miles_events.zig:510 eqlFolded` | One bank/event name spelled precomposed, decomposed, or upper-case with accented letters reading as absent in the scan or as a second name in the index; both paths fold the same way, invalid UTF-8 passes through byte-for-byte |
 | Concurrent auto-update toggle claims one entry | `src/engine/digital.zig:3261 auto_update`, test `src/main_test.zig:8302 test` | Two concurrent `AIL_auto_update_3D_position` enables appending twice outside the lock, orphaning the first `auto_samples_3d` slot so disable never removes it and `serve()` ticks a manual handle; the repeat check runs under `registry_mutex` |
 | ELF segment read refuses offset past 2^63 | `src/utils/dynlib.zig:126 at_sum` | A segment offset plus progress at or past 2^63 panicking in Debug under the portable positional read (the kernel answers EINVAL); refused as a truncated image before the read, with no Linux-syscall ABI compiled in |
 | Release draft cleaned on cancel; packager suffix refusal | `.github/workflows/release.yml:640 always`, `scripts/package_release.sh:327 basename` | An unpublished draft stranded by a cancelled run looking like a release; an output archive name without `.zip` destroying an existing file for an archive Info-ZIP would write elsewhere |
@@ -827,7 +827,7 @@ Gaps:
 | Bank registry returns the loaded bank for a repeated path | `src/engine/soundbank.zig:110 registryAcquireBySource` | Duplicate copies of one bank accumulating on reload |
 | Stream ring depth clamped to the SDK range | `src/engine/stream_buffer.zig:122 clamped` | Caller-supplied buffer count turning into an oversized ring |
 | Mixer bus count capped per driver, 64 | `src/engine/digital.zig:797 max_mixer_buses`, `src/engine/digital.zig:1077 max_mixer_buses` | `AIL_allocate_bus` loop holding one node-graph sound group per call for the driver's life (no per-bus release, only `freeAllBusses` at `src/engine/digital.zig:1112 freeAllBusses`) |
-| Registry count caps, per driver/list/process (not byte caps) | samples 1024 (`src/engine/digital.zig:802 max_digital_samples`), 3D samples 4096 (`src/engine/digital.zig:808 max_3d_samples`), timers 256 (`src/root.zig:1113 max_registered_timers`), sequences 256 (`src/root.zig:1119 max_tracked_sequences`), providers 256 per list (`src/root.zig:1125 max_tracked_providers`), drivers 64 per table (`src/root.zig:1131 max_tracked_drivers`), MIDI drivers 64 (`src/root.zig:1132 max_tracked_midi_drivers`), interfaces 256 per provider (`src/rib/provider.zig:48 max_registered_interfaces`), interface entries 65536 per interface (`src/rib/provider.zig:35 max_interface_entries`), interface-name bytes 1024 (`src/rib/provider.zig:41 max_interface_name_bytes`), open in-memory images 64 (`src/rib/provider.zig:54 max_open_images`), open filters 64 (`src/engine/filter.zig:17 max_open_filters`), pending bank closes 16 (`src/engine/midi.zig:85 max_pending_bank_closes`), Miles instances 4096 (`src/engine/miles_events.zig:36 max_tracked_instances`), Miles event systems 64 (`src/engine/miles_events.zig:42 max_event_systems`), Miles cached sounds 65536 (`src/engine/miles_events.zig:301 max_cached_sounds`), Miles persisted names 65536 (`src/engine/miles_events.zig:302 max_persisted_count`), Miles label limits 65536 (`src/engine/miles_events.zig:303 max_label_limits`), Miles event variables 65536 (`src/engine/miles_events.zig:304 max_event_variables`), capture devices 16 (`src/engine/input.zig:18 max_open_inputs`), Redbook handles 16 (`src/engine/redbook.zig:19 max_open_redbooks`), ASI streams 256 (`src/engine/asi.zig:24 max_open_asi_streams`), memory streams 256 (`src/api/v8.zig:18 max_open_mem_streams`), event constructs 256 (`src/api/v8.zig:19 max_open_event_constructs`), pending enqueue tokens 256 (`src/engine/miles_events.zig:961 max_pending_enqueues`) | Register/load-without-release loops growing one registry without bound; each cap bounds slots, not retained bytes, and provider/image/driver caps are per list/table as named |
+| Registry count caps, per driver/list/process (not byte caps) | samples 1024 (`src/engine/digital.zig:802 max_digital_samples`), 3D samples 4096 (`src/engine/digital.zig:808 max_3d_samples`), timers 256 (`src/root.zig:1113 max_registered_timers`), sequences 256 (`src/root.zig:1119 max_tracked_sequences`), providers 256 per list (`src/root.zig:1125 max_tracked_providers`), drivers 64 per table (`src/root.zig:1131 max_tracked_drivers`), MIDI drivers 64 (`src/root.zig:1132 max_tracked_midi_drivers`), interfaces 256 per provider (`src/rib/provider.zig:48 max_registered_interfaces`), interface entries 65536 per interface (`src/rib/provider.zig:35 max_interface_entries`), interface-name bytes 1024 (`src/rib/provider.zig:41 max_interface_name_bytes`), open in-memory images 64 (`src/rib/provider.zig:54 max_open_images`), open filters 64 (`src/engine/filter.zig:17 max_open_filters`), pending bank closes 16 (`src/engine/midi.zig:85 max_pending_bank_closes`), Miles instances 4096 (`src/engine/miles_events.zig:36 max_tracked_instances`), Miles event systems 64 (`src/engine/miles_events.zig:42 max_event_systems`), Miles cached sounds 65536 (`src/engine/miles_events.zig:338 max_cached_sounds`), Miles persisted names 65536 (`src/engine/miles_events.zig:339 max_persisted_count`), Miles label limits 65536 (`src/engine/miles_events.zig:340 max_label_limits`), Miles event variables 65536 (`src/engine/miles_events.zig:341 max_event_variables`), capture devices 16 (`src/engine/input.zig:18 max_open_inputs`), Redbook handles 16 (`src/engine/redbook.zig:19 max_open_redbooks`), ASI streams 256 (`src/engine/asi.zig:24 max_open_asi_streams`), memory streams 256 (`src/api/v8.zig:18 max_open_mem_streams`), event constructs 256 (`src/api/v8.zig:19 max_open_event_constructs`), pending enqueue tokens 256 (`src/engine/miles_events.zig:1005 max_pending_enqueues`) | Register/load-without-release loops growing one registry without bound; each cap bounds slots, not retained bytes, and provider/image/driver caps are per list/table as named |
 | Repeat-close handle registry, live 8192 / released 8192 (evict-oldest) | `src/utils/handle_registry.zig:49 max_tracked_handles`, `src/utils/handle_registry.zig:50 max_released_handles`, `src/utils/handle_registry.zig:192 claimHandleRelease` | A repeat close freeing freed memory again: the first close claims by address (`claimHandleRelease`), repeats are refused; past the live cap a handle is untracked and claims once by absence, so repeat-close forgiveness, not the close itself, is what the cap bounds; `Provider.load` registers as live before returning (`src/rib/provider.zig:256 trackLiveHandle`), so a provider loaded at a released provider's reused address still unloads instead of inheriting the stale release record |
 | 256 MiB bounds single-sourced, comptime equality assert | `src/utils/limits.zig:15 max_file_load_bytes`, `src/root.zig:166 max_declared_image_size` | Declared/pointer/converted caps drifting apart as independent literals |
 | Plugin extension allowlist and separator rejection | `src/utils/path_safety.zig:13 isPluginExtension` | Directory traversal in the CWD plugin scan |
@@ -842,7 +842,7 @@ Gaps:
 | `AIL_mem_write` owned-growth cap, 256 MiB | `src/api/v8.zig:657 max_file_load_bytes` | Owned in-memory stream doubling realloc past the file-load bound; close copy in `AIL_mem_close` then bounded by capped length |
 | ADPCM/ASI compress+decompress declared-size caps, 256 MiB | `src/api/digital.zig:1163 max_file_load_bytes`, `src/api/digital.zig:1229 max_file_load_bytes`, `src/api/rib.zig:810 max_file_load_bytes` | Header-derived `data_len`/`samples` driving slice reads or output allocation past the bound |
 | Decoder length-hint reservation capped at decoded bound | `src/api/rib.zig:876 hint`, `src/engine/audio_encoding.zig:364 hint` | Header claiming hours of PCM in a kilobyte image driving `ensureTotalCapacity` to commit the claimed extent up front; append loop alone never bounded the reservation |
-| Miles event-variable name caps | `src/engine/miles_events.zig:49 max_vars_per_system`, `src/engine/miles_events.zig:304 max_event_variables` | Distinct game/bank-supplied variable names growing one owned key per name for process life; new names refused past cap, updates to stored names still work |
+| Miles event-variable name caps | `src/engine/miles_events.zig:49 max_vars_per_system`, `src/engine/miles_events.zig:341 max_event_variables` | Distinct game/bank-supplied variable names growing one owned key per name for process life; new names refused past cap, updates to stored names still work |
 | Whole-file write sync before success report | `src/utils/fs_compat.zig:247 writeAll` | `close` is void, so failed flush at close reading as stored bytes for `AIL_file_write`/WAV/temp-image writers reporting through this return |
 | 3D auto-update toggle repeat check under `registry_mutex` | `src/engine/digital.zig:3254 setAutoUpdate`, `src/engine/digital.zig:3261 auto_update`, `src/api/3d.zig:485 AIL_auto_update_3D_position`, `src/api/3d.zig:585 AIL_3D_auto_update_position` | Two concurrent enables appending twice to `auto_samples_3d`: the second `auto_list_index` orphans the first slot, a later disable misses it, `serve()` walks a manual handle, and the count never returns to zero. Repeat off still no-ops; direct flag writes bypass the list by design (`src/engine/digital.zig:860 auto_samples_3d`) |
 | Log configuration echo outside the per-record budget; truthful append claim | `src/utils/logger.zig:509 max_config_echo_bytes`, `src/utils/logger.zig:534 would`, `src/utils/logger.zig:603 max_config_echo_bytes` | The longest accepted `OPENMILES_LOG_PATH` dropping the only resolved-configuration record a logging-off run gets, and a logging-off or open-failed run claiming to append to a file it never wrote, misdirecting support diffs. The in-log record stays inside `max_log_body_bytes` (`src/utils/logger.zig:579 max_log_body_bytes`) |
@@ -874,9 +874,9 @@ Single points of failure:
   file; it validates only the final component's file kind
   (`src/rib/provider.zig:189 statFile`), so each caller-side gate (scan,
   direct-load path gate, temp-image write) is what stands in front of it for
-  path safety. The pending-enqueue map (`src/engine/miles_events.zig:953 g_pending_enqueue`)
+  path safety. The pending-enqueue map (`src/engine/miles_events.zig:997 g_pending_enqueue`)
   follows the section 7 pattern: capped at 256 live tokens
-  (`src/engine/miles_events.zig:961 max_pending_enqueues`), so a start-without-end loop
+  (`src/engine/miles_events.zig:1005 max_pending_enqueues`), so a start-without-end loop
   stops gaining entries at the ceiling.
 - The ELF fixup (`src/utils/dynlib.zig:137 applyElfFixups`) is the only
   in-tree parser that runs on a just-loaded plugin image before the OS
@@ -971,14 +971,14 @@ and the registry caps in section 7) bound individual registries, not the process
 - **Pending enqueue tokens are capped at 256 live.** Each
   `AIL_enqueue_event_start` (`src/api/v9.zig:564 AIL_enqueue_event_start`)
   inserts one entry into `g_pending_enqueue`
-  (`src/engine/miles_events.zig:953 g_pending_enqueue`) until 256 live tokens
-  (`src/engine/miles_events.zig:961 max_pending_enqueues`); past the ceiling the token is
+  (`src/engine/miles_events.zig:997 g_pending_enqueue`) until 256 live tokens
+  (`src/engine/miles_events.zig:1005 max_pending_enqueues`); past the ceiling the token is
   returned untracked, with an error set and no entry retained
-  (`src/engine/miles_events.zig:986 max_pending_enqueues`). Entries leave only via
-  `AIL_enqueue_event_end_named` (`src/engine/miles_events.zig:1021 g_pending_enqueue`) or
+  (`src/engine/miles_events.zig:1030 max_pending_enqueues`). Entries leave only via
+  `AIL_enqueue_event_end_named` (`src/engine/miles_events.zig:1065 g_pending_enqueue`) or
   null-name end, or `AIL_enqueue_event_cancel`
-  (`src/engine/miles_events.zig:1000 g_pending_enqueue`), and shutdown clears leftovers
-  (`src/engine/miles_events.zig:967 clearPendingEnqueues`). A caller that starts and never
+  (`src/engine/miles_events.zig:1044 g_pending_enqueue`), and shutdown clears leftovers
+  (`src/engine/miles_events.zig:1011 clearPendingEnqueues`). A caller that starts and never
   ends/cancels holds at most 256 small entries, not an unbounded map.
 - **Three blocking calls can hang the calling thread with no timeout.** Each
   hands control to code outside the module and blocks as long as that code does:
@@ -1027,7 +1027,7 @@ and the registry caps in section 7) bound individual registries, not the process
   (`src/engine/digital.zig:3261 auto_update`); a new toggle-then-append shape
   needs the repeat check inside the lock, not before it.
 - Identity spelled three ways. Fixed: bank/event names and Windows bank
-  paths fold Unicode case plus NFC (`src/utils/textkey.zig:332 eqlFolded`);
+  paths fold Unicode case plus NFC (`src/utils/textkey.zig:344 eqlFolded`);
   a new identity lookup must fold, not ASCII-lower, or precomposed and
   decomposed spellings diverge between index and scan.
 
@@ -1077,14 +1077,14 @@ and the registry caps in section 7) bound individual registries, not the process
    block is retained while held, and per-read 256 MiB is not a process budget
    for those bytes.
 6. Pending v9 enqueue tokens are capped at 256 live
-   (`src/engine/miles_events.zig:961 max_pending_enqueues`,
+   (`src/engine/miles_events.zig:1005 max_pending_enqueues`,
    `src/api/v9.zig:564 AIL_enqueue_event_start`): one map entry per start
    until the ceiling, past which the token is returned untracked with an
-   error and no entry retained (`src/engine/miles_events.zig:986 max_pending_enqueues`),
-   removed only by end or cancel (`src/engine/miles_events.zig:953 g_pending_enqueue`).
+   error and no entry retained (`src/engine/miles_events.zig:1030 max_pending_enqueues`),
+   removed only by end or cancel (`src/engine/miles_events.zig:997 g_pending_enqueue`).
    Residual: 256 small entries can be held for the process life by a game
    looping starts from data; shutdown clears them
-   (`src/engine/miles_events.zig:967 clearPendingEnqueues`).
+   (`src/engine/miles_events.zig:1011 clearPendingEnqueues`).
 7. No frame-count or duration limit on MP3 enumeration
    (`src/engine/mp3.zig:190 enumerateFrames`): bounded by the caller's loop, not
    the module.
@@ -1158,8 +1158,8 @@ Fixed classes likely to recur where the same shape survives:
   handles 16 (`src/engine/redbook.zig:19 max_open_redbooks`), ASI streams 256
   (`src/engine/asi.zig:24 max_open_asi_streams`); a new open-without-close
   registry without a ceiling reopens it. The v9 pending-enqueue token map
-  (`src/engine/miles_events.zig:953 g_pending_enqueue`) is the capped instance: 256 live
-  tokens (`src/engine/miles_events.zig:961 max_pending_enqueues`), one entry per
+  (`src/engine/miles_events.zig:997 g_pending_enqueue`) is the capped instance: 256 live
+  tokens (`src/engine/miles_events.zig:1005 max_pending_enqueues`), one entry per
   `AIL_enqueue_event_start` until the ceiling. Repeat-close forgiveness is bounded
   separately and evicts oldest-first (`src/utils/handle_registry.zig:49 max_tracked_handles`).
 - Header-declared sizes trusted past a bare pointer. Bounded by type across
@@ -1176,7 +1176,7 @@ Fixed classes likely to recur where the same shape survives:
   codepoint/colon/UNC/component checks
   (`src/utils/path_safety.zig:22 hasForbiddenCodepoint`, `src/utils/path_safety.zig:50 hasNtfsStreamColon`, `src/utils/path_safety.zig:44 isUncPath`, `src/utils/path_safety.zig:161 component`).
 - Discarded-argument setters. `MilesRegisterRand`
-  (`src/api/miles.zig:556 MilesRegisterRand`) and siblings accept a pointer
+  (`src/api/miles.zig:559 MilesRegisterRand`) and siblings accept a pointer
   and drop it, repeating the stored-but-never-invoked callback shape above;
   a new setter added the same way inherits the silent no-op.
 - Write-path gates arriving after the create. `writeWholeFile`
