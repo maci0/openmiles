@@ -99,28 +99,38 @@ fn programHeaderTableFits(eh: *const std.elf.ElfN.Ehdr, img_len: usize) bool {
 const SegmentSource = struct {
     /// The open file a real image is read back from, or null when the image
     /// already holds every byte a segment claims.
-    fd: ?*const std.posix.fd_t,
-    readAt: *const fn (fd: ?*const std.posix.fd_t, offset: u64, buf: []u8) anyerror!void,
+    fd: ?*const std.Io.File,
+    readAt: *const fn (fd: ?*const std.Io.File, offset: u64, buf: []u8) anyerror!void,
 };
 
 /// Fill `buf` from file `fd` at `offset`. A short read is a truncated file
 /// (the segment claims bytes the file lacks), not an error to retry past.
-fn readSegmentFromFd(fd: ?*const std.posix.fd_t, offset: u64, buf: []u8) anyerror!void {
+fn readSegmentFromFd(fd: ?*const std.Io.File, offset: u64, buf: []u8) anyerror!void {
     var got: usize = 0;
     while (got < buf.len) {
+        // `readPositionalAll` is the portable read (every POSIX target the
+        // ElfDynLib backend covers): the raw `std.os.linux.pread` it
+        // replaces would compile the Linux syscall ABI into a non-Linux
+        // binary if `needs_elf_fixup` were ever widened past Linux, the
+        // same silent-wrong-target failure GuardedImage's mprotect note
+        // names. It stops short at EOF, so a short total is the
+        // truncated-file refusal the raw loop returned. EINTR retries live
+        // inside std's read-all now, matching the old .INTR branch.
         // A saturating sum would read at offset -1; an overflowing
         // segment offset is a truncated image, so fail closed.
         const at_sum = @addWithOverflow(offset, @as(u64, @intCast(got)));
         if (at_sum[1] != 0) return error.ImageFixupFailed;
-        const rc = std.os.linux.pread((fd orelse return error.ImageFixupFailed).*, buf[got..].ptr, buf.len - got, @intCast(at_sum[0]));
-        switch (std.os.linux.errno(rc)) {
-            .SUCCESS => {
-                if (rc == 0) return error.ImageFixupFailed; // truncated file
-                got += rc;
-            },
-            .INTR => continue,
-            else => return error.ImageFixupFailed,
-        }
+        // A position at or past 2^63 is no file offset: the kernel answers
+        // EINVAL, which std treats as a programmer bug and panics on in
+        // Debug. Refuse it here as the truncated image it is.
+        if (at_sum[0] >= @as(u64, 1) << 63) return error.ImageFixupFailed;
+        const n = (fd orelse return error.ImageFixupFailed).readPositionalAll(
+            std.Io.Threaded.global_single_threaded.io(),
+            buf[got..],
+            at_sum[0],
+        ) catch return error.ImageFixupFailed;
+        if (n == 0) return error.ImageFixupFailed; // truncated file
+        got += n;
     }
 }
 
@@ -128,8 +138,9 @@ fn applyElfFixups(lib: *std.DynLib, path: []const u8) !void {
     const path_z = try std.heap.page_allocator.dupeSentinel(u8, path, 0);
     defer std.heap.page_allocator.free(path_z);
     const fd = std.posix.openat(std.posix.AT.FDCWD, path_z, .{ .ACCMODE = .RDONLY }, 0) catch return error.ImageFixupFailed;
-    defer _ = std.os.linux.close(fd);
-    try fixupImage(lib.inner.memory, .{ .fd = &fd, .readAt = readSegmentFromFd });
+    const file: std.Io.File = .{ .handle = fd, .flags = .{ .nonblocking = false } };
+    defer file.close(std.Io.Threaded.global_single_threaded.io());
+    try fixupImage(lib.inner.memory, .{ .fd = &file, .readAt = readSegmentFromFd });
 }
 
 /// Repair a mapped ELF image in place: re-copy writable segments from their
@@ -548,11 +559,32 @@ const GuardedImage = struct {
 
 /// Stands in for the file on disk: makes the segment copy visible in the image
 /// with no descriptor and no second mapping.
-fn fillSegment(_: ?*const std.posix.fd_t, _: u64, buf: []u8) anyerror!void {
+fn fillSegment(_: ?*const std.Io.File, _: u64, buf: []u8) anyerror!void {
     @memset(buf, 0xA5);
 }
 
 const mem_source = SegmentSource{ .fd = null, .readAt = fillSegment };
+
+test "a segment read past the file end or at an unrepresentable offset is refused" {
+    if (native_os != .linux and native_os != .macos) return error.SkipZigTest;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = &tmp.dir;
+    {
+        var wf = try dir.createFile(io, "dynlib_segment.bin", .{ .truncate = true });
+        defer wf.close(io);
+        try wf.writeStreamingAll(io, "0123456789ABCDEF");
+    }
+    var file = try dir.openFile(io, "dynlib_segment.bin", .{});
+    defer file.close(io);
+    var buf: [6]u8 = undefined;
+    try readSegmentFromFd(&file, 4, &buf);
+    try testing.expectEqualSlices(u8, "456789", &buf);
+    try testing.expectError(error.ImageFixupFailed, readSegmentFromFd(&file, 12, &buf));
+    try testing.expectError(error.ImageFixupFailed, readSegmentFromFd(&file, std.math.maxInt(u64) - 1, &buf));
+    try testing.expectError(error.ImageFixupFailed, readSegmentFromFd(&file, @as(u64, 1) << 63, &buf));
+}
 
 /// Write a crafted image's dynamic section: `pairs` unrelated entries, a
 /// DT_RELA and a DT_RELASZ at slots `off` and `sz`, and a DT_NULL when the

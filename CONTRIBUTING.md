@@ -25,8 +25,10 @@ Make adds `.venv-tools/bin` (`.venv-tools/Scripts` on Windows) to its recipes'
 PATH when present, so activation and global installs are unnecessary.
 
 On Linux x86_64 the two host binaries a fresh clone lacks install in order
-(`UV_SHA256`/`SHELLCHECK_SHA256` from the `Makefile`; other platforms: the
-same tarballs for that platform, from the same release pages):
+(`UV_SHA256`/`SHELLCHECK_SHA256` from the `Makefile` are the Linux x86_64
+digests; on macOS use that platform's tarball and digest from the same
+release pages, and on Windows install `shellcheck.exe` from its release
+page: neither digest above covers those platforms):
 
 ```bash
 version=$(sed -n 's/^UV_VERSION := //p' Makefile)

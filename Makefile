@@ -486,7 +486,7 @@ check-tests-collected: check-interpreter
 # whole set with the native deliverables (the platform library, plus the
 # Windows import library, plus include/mss.h); a name-pattern check would
 # let other additions through. The deliverables are the platform library
-# (libmss32.so under lib/ on Linux, libmss32.dylib on macOS; mss32.dll
+# (libmss32.so under lib/ on Linux; mss32.dll
 # under bin/ plus its mss32.lib import library under lib/ on Windows)
 # plus include/mss.h, named here rather than globbed from the install:
 # a glob would accept a second library under a new name as a deliverable.
@@ -508,9 +508,9 @@ check-install-set: check-toolchain
 	installed=$$(find "$$prefix" -type f | sed "s|^$$prefix/||" | LC_ALL=C sort); \
 	case "`uname -s`" in \
 	  Linux*) lib="lib/libmss32.so" ;; \
-	  Darwin*) lib="lib/libmss32.dylib" ;; \
+	  Darwin*) echo "note: native macOS builds are refused by build.zig (untested, need the macOS SDK); native install-set skipped" >&2; exit 0 ;; \
 	  MINGW*|MSYS*|CYGWIN*|Windows*) lib="bin/mss32.dll" ;; \
-	  *) echo "note: unknown host '`uname -s`'; native install-set skipped (asserted on Linux, macOS and Windows hosts)" >&2; exit 0 ;; \
+	  *) echo "note: unknown host '`uname -s`'; native install-set skipped (asserted on Linux and Windows hosts)" >&2; exit 0 ;; \
 	esac; \
 	[ -f "$$prefix/$$lib" ] || { echo "error: native install carries no $$lib" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; }; \
 	import_lib=$$(find "$$prefix/lib" -type f -name '*.lib' 2>/dev/null | sed "s|^$$prefix/||"); \
