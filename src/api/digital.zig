@@ -950,27 +950,23 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
             std.mem.writeInt(i16, out[o..][0..2], @intCast(m), .little);
             o += 2;
         } else if (dest_chan == 2) {
-            writeSample(out, &o, dest_bps, L);
-            writeSample(out, &o, dest_bps, R);
+            // 8-bit stereo: dest_bps is 1 here (the 16-bit forms matched
+            // above), so writeSample's else arm is the only one reached.
+            out[o] = @intCast((@divFloor(L, 256)) + 128);
+            out[o + 1] = @intCast((@divFloor(R, 256)) + 128);
+            o += 2;
         } else {
-            writeSample(out, &o, dest_bps, std.math.clamp(@divTrunc(accL + accR, 2), -32768, 32767));
+            out[o] = @intCast((@divFloor(std.math.clamp(@divTrunc(accL + accR, 2), -32768, 32767), 256)) + 128);
+            o += 1;
         }
     }
     return @intCast(o);
 }
 
-fn writeSample(out: [*]u8, o: *usize, dest_bps: usize, v: i32) void {
-    if (dest_bps == 2) {
-        std.mem.writeInt(i16, out[o.*..][0..2], @intCast(v), .little);
-        o.* += 2;
-    } else {
-        // 16-bit -> 8-bit unsigned by arithmetic shift (floor): v = -1 is code
-        // 127, not 128 (silence). Truncation (divTrunc) biases the negative
-        // half up by one code.
-        out[o.*] = @intCast((@divFloor(v, 256)) + 128);
-        o.* += 1;
-    }
-}
+// 16-bit -> 8-bit unsigned by arithmetic shift (floor): v = -1 is code
+// 127, not 128 (silence). Truncation (divTrunc) biases the negative
+// half up by one code. Inlined at the mix loop's 8-bit forms above, the
+// same division the branch it replaced made per sample.
 // Real MSS: S32 AIL_size_processed_digital_audio(U32 dest_rate, U32 dest_format,
 // S32 num_srcs, AILMIXINFO const* src) @16: buffer size for what
 // AIL_process_digital_audio writes for these sources at the destination

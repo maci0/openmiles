@@ -6922,6 +6922,26 @@ test "AIL_size_processed_digital_audio ceilings a downsampled source (points*des
     try testing.expectEqual(@as(i16, 12345), dest[0]);
 }
 
+test "AIL_process_digital_audio 8-bit dest forms write floor-shifted codes" {
+    // Stereo 8-bit dest (format 2): per frame L then R, each
+    // divFloor(v,256)+128 (silence 0 -> 128, -32768 -> 0, 32767 -> 255).
+    var stereo_src = [_]i16{ 0, 32767, -32768, 256 };
+    var srcs = [_]openmiles.AILMIXINFO{.{}};
+    srcs[0].Info = .{ .format = 1, .bits = 16, .channels = 2, .rate = 8000, .data_len = stereo_src.len * 2, .data_ptr = @ptrCast(&stereo_src) };
+    var dest8: [4]u8 = .{ 9, 9, 9, 9 };
+    const n8 = api_digital.AIL_process_digital_audio(@ptrCast(&dest8), @intCast(dest8.len), 8000, 2, 1, @ptrCast(&srcs));
+    try testing.expectEqual(@as(i32, 4), n8);
+    try testing.expectEqual([_]u8{ 128, 255, 0, 129 }, dest8);
+    // Mono 8-bit dest (format 0): the averaged frame floor-shifted the same.
+    var mono_src = [_]i16{ 512, -512 };
+    var msrcs = [_]openmiles.AILMIXINFO{.{}};
+    msrcs[0].Info = .{ .format = 1, .bits = 16, .channels = 1, .rate = 8000, .data_len = mono_src.len * 2, .data_ptr = @ptrCast(&mono_src) };
+    var mdest8: [2]u8 = .{ 9, 9 };
+    const mn8 = api_digital.AIL_process_digital_audio(@ptrCast(&mdest8), @intCast(mdest8.len), 8000, 0, 1, @ptrCast(&msrcs));
+    try testing.expectEqual(@as(i32, 2), mn8);
+    try testing.expectEqual([_]u8{ 130, 126 }, mdest8);
+}
+
 test "Redbook init deinit and default state" {
     const allocator = testing.allocator;
     const rb = try openmiles.Redbook.init(allocator);
