@@ -482,14 +482,19 @@ pub const Provider = struct {
     }
 
     /// Drop one open of an in-memory image; true when it was the last (the
-    /// caller then unloads the module and deletes its temp image). A provider
-    /// with no image (file-loaded or never published) returns true at once,
-    /// and so does a repeat release after the last reference dropped
-    /// (`image_key` already cleared): there is no reference left to drop,
-    /// and claiming another last reference would unload and free again.
+    /// caller then unloads the module and deletes its temp image). A repeat
+    /// release after the last reference dropped is refused: the caller
+    /// `AIL_close_ASI_provider` would otherwise unload and free again.
+    /// `image_refs`/`image_key` alone cannot tell that repeat from the
+    /// first release of a never-published copy (both read 0/null), so the
+    /// handle registry's released set gates first, by address: `deinit`
+    /// claims the entry, and a repeat finds it there. A repeat after a
+    /// tracked last close also reads cleared here and keeps the old
+    /// unlink-again path, which finds no registry entry to remove.
     pub fn releaseImage(self: *Provider) bool {
         g_image_mutex.lockUncancelable(io);
         defer g_image_mutex.unlock(io);
+        if (root.isHandleReleased(.provider, @intFromPtr(self))) return false;
         if (self.image_refs == 0) return true;
         if (self.image_key == null) return true;
         if (self.image_refs > 1) {

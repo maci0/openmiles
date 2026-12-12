@@ -172,11 +172,22 @@ pub fn trackLiveHandle(allocator: std.mem.Allocator, kind: HandleKind, addr: usi
     }
 }
 
-/// Claim one release of `addr`/`kind`: true the first time (the live entry
-/// is removed and the address retained as released), false on every repeat
-/// (live entry gone, released entry present). Address-only: `addr` may
-/// name freed memory and is never dereferenced. A handle that was never
-/// tracked (past the live cap) claims true once, by absence.
+/// Whether `addr`/`kind` has already been claimed as released (its live
+/// entry is gone and the address is retained in the released set).
+/// Address-only, like `claimHandleRelease`: a caller deciding whether a
+/// possibly-freed handle is a repeat must not dereference it first, so
+/// this is the gate before any field read. An address never tracked (past
+/// the live cap, or never tracked) and still untracked reads false, so
+/// such a caller keeps its old path exactly as before.
+pub fn isHandleReleased(allocator: std.mem.Allocator, kind: HandleKind, addr: usize) bool {
+    _ = allocator;
+    mutex.lockUncancelable(io);
+    defer mutex.unlock(io);
+    const key = packKey(kind, addr);
+    if (live_handles.contains(key)) return false;
+    return released_handles.contains(key);
+}
+
 pub fn claimHandleRelease(allocator: std.mem.Allocator, kind: HandleKind, addr: usize) bool {
     _ = allocator;
     mutex.lockUncancelable(io);

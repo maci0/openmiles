@@ -13852,6 +13852,31 @@ test "a repeat direct load answers with the loaded module and one free keeps it"
     try testing.expect(openmiles.findLoadedProviderByPath(copy_path) == null);
 }
 
+test "releasing an image provider twice releases it once" {
+    // The untracked-copy case: never published, so the first release reads
+    // `image_refs` 0 and unloads, and a repeat must not claim last again.
+    const allocator = testing.allocator;
+    const p = try openmiles.Provider.init(allocator);
+    try testing.expect(p.releaseImage());
+    p.deinit();
+    try testing.expect(!p.releaseImage());
+}
+
+test "freeing a provider handle twice frees it once" {
+    // A codebase that reaches its close from two paths frees the same
+    // provider twice. The count alone cannot tell a first free of a
+    // never-file-opened handle (`file_refs` 0 before it) from a repeat
+    // after the last free (`file_refs` 0 after it): the second claim must
+    // be refused by address, or the module unloads and frees again. The
+    // test allocator is the leak checker, so a second free fails here.
+    const allocator = testing.allocator;
+    const api_rib = @import("api/rib.zig");
+    const p = try openmiles.Provider.init(allocator);
+    api_rib.RIB_free_provider_handle(p);
+    api_rib.RIB_free_provider_handle(p);
+    api_rib.RIB_free_provider_library(p);
+}
+
 test "AIL_filter_property sets, reads before/after, and clamps like the 6.x attribute spelling" {
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);

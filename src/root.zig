@@ -56,6 +56,12 @@ pub fn trackLiveHandle(kind: HandleKind, addr: usize) void {
 pub fn claimHandleRelease(kind: HandleKind, addr: usize) bool {
     return handle_registry.claimHandleRelease(global_allocator, kind, addr);
 }
+
+/// See `handle_registry.isHandleReleased`: address-only repeat gate for a
+/// possibly-freed handle, before any field read.
+pub fn isHandleReleased(kind: HandleKind, addr: usize) bool {
+    return handle_registry.isHandleReleased(global_allocator, kind, addr);
+}
 pub const fs_compat = @import("utils/fs_compat.zig");
 pub const wide = @import("utils/wide.zig");
 pub const removeFirst = @import("utils/list.zig").removeFirst;
@@ -1011,14 +1017,29 @@ pub fn findLoadedProviderByPath(path: []const u8) ?*Provider {
 }
 
 /// Drop one open of a file-loaded provider; true when it was the last (the
-/// module is then unloaded and the provider freed). With no file open
-/// (`file_refs == 0`: scan-adopted, or released by an earlier free) it returns
-/// true at once, as `Provider.releaseImage` does for an image provider. Counts
-/// under provider_mutex, as `findLoadedProviderByPath` takes its reference, so
-/// a repeat load and a free cannot interleave into handing out a freed copy.
+/// module is then unloaded and the provider freed). Counts under
+/// provider_mutex, as `findLoadedProviderByPath` takes its reference, so a
+/// repeat load and a free cannot interleave into handing out a freed copy.
+///
+/// Repeat-free safe by address, before any field read: a second free names
+/// freed memory, and `file_refs` is 0 both before the first free of a
+/// never-file-opened handle (scan-adopted, `RIB_alloc_provider_handle`)
+/// and after the last free of a file-loaded one, so the count alone cannot
+/// tell a first free from a repeat. The handle registry's released set is
+/// the gate: `Provider.deinit` claims the entry, so a repeat free finds
+/// the address there and stops without touching the freed provider. The
+/// gate runs under provider_mutex with the count, as `findLoadedProviderByPath`
+/// takes its reference under the same lock, so load and free cannot
+/// interleave into unloading a provider the load just handed out. A handle
+/// never tracked (past the live cap) fails the gate and keeps the old
+/// counted path: its repeat free is not forgiven, as with every other kind.
 pub fn releaseFileProvider(p: *Provider) bool {
     provider_mutex.lockUncancelable(io);
     defer provider_mutex.unlock(io);
+    // Already claimed by `Provider.deinit`: a repeat free. Stop here,
+    // touching no field. Never-tracked (past the live cap) falls through
+    // to the count below, as before.
+    if (isHandleReleased(.provider, @intFromPtr(p))) return false;
     if (p.file_refs > 1) {
         p.file_refs -= 1;
         return false;
