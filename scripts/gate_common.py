@@ -16,8 +16,11 @@ from pathlib import Path
 # smaller report flushes at interpreter shutdown, outside the handler, exiting
 # 120 with an "Exception ignored" fragment on stderr. The default disposition
 # makes the kernel kill the gate on flush (exit 141, no stderr) for every
-# output size and --help. Windows has no SIGPIPE; the BrokenPipeError handlers
-# still apply there. Only gate processes import this module.
+# output size and --help. It only covers pipes: other sinks (a full disk)
+# still raise OSError on flush, so main_guard flushes and closes both
+# streams itself and maps a failed flush to fail_code instead of 120.
+# Windows has no SIGPIPE; the BrokenPipeError handlers still apply there.
+# Only gate processes import this module.
 if hasattr(signal, "SIGPIPE"):
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
@@ -28,9 +31,12 @@ for ROOT in Path(__file__).resolve().parents:
         break
 else:  # pragma: no cover - the scripts always live inside the repository
     # 1, not 2: the invocation is fine, the check cannot run. 2 is reserved
-    # for a bad argument.
-    print("error: build.zig.zon not found above scripts/", file=sys.stderr)
-    sys.exit(1)
+    # for a bad argument. os._exit: a full stderr must not turn this into 120.
+    try:
+        print("error: build.zig.zon not found above scripts/", file=sys.stderr)
+    except OSError:
+        pass
+    os._exit(1)
 
 
 _USAGE = (
@@ -44,16 +50,49 @@ def _refuse_as_cli() -> None:
     # -h/--help still answers like every gate's (stdout, exit 0); any other
     # invocation is a bad invocation (stderr, exit 2). Tokens after -- are
     # positionals, not flags, and -h/--help wins from any position before
-    # them, as in the C harnesses (tests/test_utils.h).
+    # them, as in the C harnesses (tests/test_utils.h). A failed write
+    # exits 1, never the interpreter's 120.
     if __name__ == "__main__":
+        code = 2
         for arg in sys.argv[1:]:
             if arg == "--":
                 break
             if arg in {"-h", "--help"}:
-                print(_USAGE)
-                sys.exit(0)
-        print(_USAGE, file=sys.stderr)
-        sys.exit(2)
+                # The print itself can raise on an unbuffered full sink,
+                # before any flush: exit 1 here, never 120.
+                try:
+                    print(_USAGE)
+                except BrokenPipeError:
+                    sys.stdout = None  # type: ignore[assignment]
+                    sys.exit(141)
+                except OSError:
+                    sys.stdout = None  # type: ignore[assignment]
+                    sys.stderr = None  # type: ignore[assignment]
+                    os._exit(1)
+                code = 0
+                break
+        else:
+            try:
+                print(_USAGE, file=sys.stderr)
+            except BrokenPipeError:
+                sys.stdout = None  # type: ignore[assignment]
+                sys.exit(141)
+            except OSError:
+                sys.stdout = None  # type: ignore[assignment]
+                sys.stderr = None  # type: ignore[assignment]
+                os._exit(1)
+        # Inline flush: _flush_streams is defined below this early call.
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except BrokenPipeError:
+            sys.stdout = None  # type: ignore[assignment]
+            sys.exit(141)
+        except OSError:
+            sys.stdout = None  # type: ignore[assignment]
+            sys.stderr = None  # type: ignore[assignment]
+            os._exit(1)
+        sys.exit(code)
 
 
 _refuse_as_cli()
@@ -176,10 +215,28 @@ def version_scan(prog: str, root: Path, argv: list[str]) -> int | None:
     """
     head = argv[: argv.index("--")] if "--" in argv else list(argv)
     if argv == ["--version"]:
-        print(f"{prog} {(root / 'build.zig.zon').read_text(encoding='utf-8').split(chr(34))[1]}")
+        # The print itself can raise on an unbuffered full sink; a failed
+        # write exits 1 here, never 120 at shutdown.
+        try:
+            print(f"{prog} {(root / 'build.zig.zon').read_text(encoding='utf-8').split(chr(34))[1]}")
+        except BrokenPipeError:
+            sys.stdout = None  # type: ignore[assignment]
+            sys.exit(141)
+        except OSError:
+            _die(1)
+        if not _flush_streams(prog, 1):
+            _die(1)
         return 0
     if "--version" in head and "-h" not in head and "--help" not in head:
-        print(f"{prog}: --version takes no other arguments", file=sys.stderr)
+        try:
+            print(f"{prog}: --version takes no other arguments", file=sys.stderr)
+        except BrokenPipeError:
+            sys.stdout = None  # type: ignore[assignment]
+            sys.exit(141)
+        except OSError:
+            _die(1)
+        if not _flush_streams(prog, 1):
+            _die(1)
         return 2
     return None
 
@@ -250,19 +307,68 @@ def checked_zig() -> str:
     return zig
 
 
+def _die(code: int) -> None:
+    """Exit with `code` without the interpreter retrying a broken flush.
+
+    Detaching sys.stdout/sys.stderr and calling sys.exit is not enough:
+    the exit still flushes on shutdown and overwrites the code with 120.
+    os._exit skips that flush (nothing is buffered past this point).
+    """
+    os._exit(code)
+
+
+def _flush_streams(prog: str, fail_code: int) -> bool:
+    """Flush stdout and stderr; False means a write failed (exit fail_code).
+
+    The caller exits with fail_code via _die; this only reports. A broken
+    pipe still exits 141, as before.
+    """
+    failed = False
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except BrokenPipeError:
+            sys.stdout = None  # type: ignore[assignment]
+            sys.stderr = None  # type: ignore[assignment]
+            sys.exit(141)
+        except OSError:
+            failed = True
+    if failed:
+        sys.stdout = None  # type: ignore[assignment]
+        sys.stderr = None  # type: ignore[assignment]
+        return False
+    return True
+
+
 def main_guard(prog: str, main: Callable[[], int], fail_code: int = 1) -> None:
     """Run `main`, mapping a closed pipe to 141 and an unreadable input to `fail_code`.
 
     141 is 128 + SIGPIPE; stderr stays untouched so nothing is written to a
     second closed pipe. SubprocessError covers a bounded subprocess (zig
     version/compile) timing out or failing to exec (TimeoutExpired is a
-    SubprocessError, not an OSError).
+    SubprocessError, not an OSError). Output is flushed here, inside the
+    handler: a report that only fails on the interpreter's shutdown flush
+    would otherwise exit 120, a code no gate declares.
     """
     try:
-        sys.exit(main())
+        code = main()
+    except SystemExit as exc:
+        # argparse exits itself (0 for --help, 2 for a bad invocation) from
+        # inside main; its text is already written, so flush it here too.
+        if not _flush_streams(prog, fail_code):
+            _die(fail_code)
+        raise
     except BrokenPipeError:
         sys.stdout = None  # type: ignore[assignment]
         sys.exit(141)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        print(f"{prog}: {exc}", file=sys.stderr)
-        sys.exit(fail_code)
+        # The error print itself can raise on a full stderr; the exit code
+        # is the report either way.
+        try:
+            print(f"{prog}: {exc}", file=sys.stderr)
+        except OSError:
+            pass
+        _die(fail_code)
+    if not _flush_streams(prog, fail_code):
+        _die(fail_code)
+    sys.exit(code)

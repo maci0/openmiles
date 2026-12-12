@@ -19,11 +19,24 @@ const builtin = @import("builtin");
 const build_options = @import("build_options");
 const openmiles = @import("openmiles");
 
+/// Set when any report write fails (a full disk, not the SIGPIPE case
+/// above, which kills the process first). `finish` maps it to exit 1 so a
+/// lost help, version, or PASSED line never reads as the declared 0 or 2.
+var write_failed = false;
+
 fn printTo(file: std.Io.File, comptime fmt: []const u8, args: anytype) void {
     var buf: [1024]u8 = undefined;
     var wb = std.Io.File.writerStreaming(file, openmiles.io, &buf);
-    wb.interface.print(fmt, args) catch {};
-    wb.interface.flush() catch {};
+    wb.interface.print(fmt, args) catch {
+        write_failed = true;
+    };
+    wb.interface.flush() catch {
+        write_failed = true;
+    };
+}
+
+fn finish(code: u8) u8 {
+    return if (write_failed) 1 else code;
 }
 
 // argv[0] in the Usage line, as in test_usage (test_utils.h), so the line
@@ -59,14 +72,14 @@ pub fn main(init: std.process.Init) !u8 {
         if (std.mem.eql(u8, arg, "--")) break;
         if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
             usage(std.Io.File.stdout(), args[0]);
-            return 0;
+            return finish(0);
         }
     }
     if (args.len == 2 and std.mem.eql(u8, args[1], "--version")) {
         // build.zig.zon's .version via build_options, as in scripts/*.py:
         // one literal in the tree.
         printTo(std.Io.File.stdout(), "{s} {s}\n", .{ args[0], build_options.version });
-        return 0;
+        return finish(0);
     }
     var seen_dashdash = false;
     for (args[1..]) |arg| {
@@ -80,7 +93,7 @@ pub fn main(init: std.process.Init) !u8 {
             printTo(std.Io.File.stderr(), "error: unexpected argument: {s}\n", .{arg});
         }
         usage(std.Io.File.stderr(), args[0]);
-        return 2;
+        return finish(2);
     }
 
     const allocator = init.gpa;
@@ -105,7 +118,7 @@ pub fn main(init: std.process.Init) !u8 {
     }
     if (candidates == 0) {
         _ = fail("FAIL: no plugin candidates in ./plugins\n", .{});
-        return 1;
+        return finish(1);
     }
 
     printTo(std.Io.File.stdout(), "Scanning './plugins' for ASI providers (Native)...\n", .{});
@@ -131,10 +144,10 @@ pub fn main(init: std.process.Init) !u8 {
             const token = iface.tokenFor("Input data type") orelse continue;
             if (token != 0x1234) {
                 _ = fail("FAIL: 'Input data type' token is 0x{x}, expected 0x1234\n", .{token});
-                return 1;
+                return finish(1);
             }
             printTo(std.Io.File.stdout(), "PASSED: mock provider registered its interface\n", .{});
-            return 0;
+            return finish(0);
         }
     }
     if (driver.providers.items.len == 0) {
@@ -142,5 +155,5 @@ pub fn main(init: std.process.Init) !u8 {
     } else {
         _ = fail("FAIL: providers loaded but none registered 'ASI digital audio engine'\n", .{});
     }
-    return 1;
+    return finish(1);
 }

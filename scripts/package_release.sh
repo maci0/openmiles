@@ -36,51 +36,52 @@ set -eu
 cd "$(dirname "$0")/.." || exit 1
 
 usage() {
-  cat <<EOF
-Usage: scripts/package_release.sh <output.zip> [<sha256sums>]
-
-Packages zig-out/bin/mss32.dll and its licence and attribution files into
-<release>.zip, stamped with SOURCE_DATE_EPOCH so the bytes are reproducible.
-
-The DLL is refused unless it is the 32-bit PE image the x86-windows
-ReleaseFast cross-compile produces, so a Debug build, a build for another
-target, or a leftover from an earlier run is not published as a win32 release.
-
-Writes <output.zip>.sha256 beside the archive on every run: the digests of
-the entries inside the zip say nothing about the bytes of the zip, and the
-archive is the artifact a consumer downloads.
-
-Arguments:
-  <output.zip>    archive to write, replaced if it exists
-  [<sha256sums>]  optional SHA256SUMS listing every archive entry, in
-                  archive order
-
-Writes:
-  <output.zip>.sha256  SHA-256 of the archive, naming it by base name so
-                       sha256sum -c runs in the download directory
-
-Archive contents:
-  BUILDINFO.txt is generated, not copied: it records the Zig version, target
-  and optimize mode the shipped DLL was built with, read from build.zig.zon,
-  so the archive carries what a rebuild needs. Everything else is a file from
-  the tree, staged in the order the script lists.
-
-Options:
-  -h, --help  show this help
-  --version   show this script's version
-
-Environment:
-  SOURCE_DATE_EPOCH  mtime stamped on every archive entry, as a Unix epoch.
-                     Defaults to the HEAD commit time when unset; set it to
-                     reproduce an archive from a tree that is not a git
-                     checkout. Set but empty is refused (as in the Makefile):
-                     unset it to use the HEAD commit time. Must be an
-                     integer in 315532800..4354819198 (1980-01-01..2107-12-31):
-                     a zip entry cannot record anything outside that, and an
-                     older value would be clamped to 1980-01-01.
-
-Exit status: 0 archive written, 1 packaging failed, 2 bad invocation.
-EOF
+  # Callers run this under `set +e` and exit 1 on failure: `usage || exit 1`
+  # would disable errexit inside (SC2310) and mask a failed write, which
+  # must never read as the declared 0 or 2.
+  printf '%s\n' 'Usage: scripts/package_release.sh <output.zip> [<sha256sums>]' \
+    '' \
+    'Packages zig-out/bin/mss32.dll and its licence and attribution files into' \
+    '<release>.zip, stamped with SOURCE_DATE_EPOCH so the bytes are reproducible.' \
+    '' \
+    'The DLL is refused unless it is the 32-bit PE image the x86-windows' \
+    'ReleaseFast cross-compile produces, so a Debug build, a build for another' \
+    'target, or a leftover from an earlier run is not published as a win32 release.' \
+    '' \
+    'Writes <output.zip>.sha256 beside the archive on every run: the digests of' \
+    'the entries inside the zip say nothing about the bytes of the zip, and the' \
+    'archive is the artifact a consumer downloads.' \
+    '' \
+    'Arguments:' \
+    '  <output.zip>    archive to write, replaced if it exists' \
+    '  [<sha256sums>]  optional SHA256SUMS listing every archive entry, in' \
+    '                  archive order' \
+    '' \
+    'Writes:' \
+    '  <output.zip>.sha256  SHA-256 of the archive, naming it by base name so' \
+    '                       sha256sum -c runs in the download directory' \
+    '' \
+    'Archive contents:' \
+    '  BUILDINFO.txt is generated, not copied: it records the Zig version, target' \
+    '  and optimize mode the shipped DLL was built with, read from build.zig.zon,' \
+    '  so the archive carries what a rebuild needs. Everything else is a file from' \
+    '  the tree, staged in the order the script lists.' \
+    '' \
+    'Options:' \
+    '  -h, --help  show this help' \
+    "  --version   show this script's version" \
+    '' \
+    'Environment:' \
+    '  SOURCE_DATE_EPOCH  mtime stamped on every archive entry, as a Unix epoch.' \
+    '                     Defaults to the HEAD commit time when unset; set it to' \
+    '                     reproduce an archive from a tree that is not a git' \
+    '                     checkout. Set but empty is refused (as in the Makefile):' \
+    '                     unset it to use the HEAD commit time. Must be an' \
+    '                     integer in 315532800..4354819198 (1980-01-01..2107-12-31):' \
+    '                     a zip entry cannot record anything outside that, and an' \
+    '                     older value would be clamped to 1980-01-01.' \
+    '' \
+    'Exit status: 0 archive written, 1 packaging failed, 2 bad invocation.'
 }
 
 # Positionals only. A leading-dash argument before "--" is a mistyped flag, not
@@ -92,7 +93,11 @@ for arg in "$@"; do
   case "$arg" in
     --) break ;;
     -h | --help)
+      set +e
       usage
+      rc=$?
+      set -e
+      [ "$rc" -eq 0 ] || exit 1
       exit 0
       ;;
     *) ;;
@@ -100,11 +105,19 @@ for arg in "$@"; do
 done
 if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
   # The project version, from build.zig.zon as on the scripts/*.py gates.
-  v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
-  printf '%s %s\n' "${0##*/}" "$v"
+  v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon) || exit 1
+  printf '%s %s\n' "${0##*/}" "$v" || exit 1
   exit 0
 fi
-[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/package_release.sh (bash), not via sh" >&2; usage >&2; exit 2; }
+if [ -z "${BASH_VERSION:-}" ]; then
+  echo "error: run as ./scripts/package_release.sh (bash), not via sh" >&2 || exit 1
+  set +e
+  usage >&2
+  rc=$?
+  set -e
+  [ "$rc" -eq 0 ] || exit 1
+  exit 2
+fi
 set -euo pipefail
 # After "--" every argument is a file name, even with a leading '-'
 # (`package_release.sh -- -weird.zip` archives to -weird.zip). "$@" is rebuilt
@@ -119,13 +132,21 @@ for arg in "$@"; do
   case "$arg" in
     --) seen_dashdash=1 ;;
     --version)
-      printf '%s: --version takes no other arguments\n' "${0##*/}" >&2
+      printf '%s: --version takes no other arguments\n' "${0##*/}" >&2 || exit 1
+      set +e
       usage >&2
+      rc=$?
+      set -e
+      [ "$rc" -eq 0 ] || exit 1
       exit 2
       ;;
     -?*)
-      printf '%s: unknown option: %s\n' "${0##*/}" "$arg" >&2
+      printf '%s: unknown option: %s\n' "${0##*/}" "$arg" >&2 || exit 1
+      set +e
       usage >&2
+      rc=$?
+      set -e
+      [ "$rc" -eq 0 ] || exit 1
       exit 2
       ;;
     *) positional+=("$arg") ;;
@@ -138,14 +159,22 @@ else
 fi
 
 if [ "$#" -eq 0 ]; then
-  printf '%s: missing <output.zip>\n' "${0##*/}" >&2
+  printf '%s: missing <output.zip>\n' "${0##*/}" >&2 || exit 1
+  set +e
   usage >&2
+  rc=$?
+  set -e
+  [ "$rc" -eq 0 ] || exit 1
   exit 2
 fi
 
 if [ "$#" -gt 2 ]; then
-  printf '%s: expected at most 2 arguments, got %s\n' "${0##*/}" "$#" >&2
+  printf '%s: expected at most 2 arguments, got %s\n' "${0##*/}" "$#" >&2 || exit 1
+  set +e
   usage >&2
+  rc=$?
+  set -e
+  [ "$rc" -eq 0 ] || exit 1
   exit 2
 fi
 

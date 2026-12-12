@@ -95,19 +95,20 @@ export LC_ALL=C
 export TZ=UTC
 
 usage() {
-  cat <<EOF
-Usage: scripts/print_test_skips.sh
-
-Prints one line per test the unfiltered run will skip in this
-configuration, and nothing else. It takes no arguments; the skip notes
-depend on the host and on test_media/, not on the command line.
-
-Options:
-  -h, --help  show this help
-  --version   show this script's version
-
-Exit status: 0 the notes printed, 1 a probe failed, 2 bad invocation.
-EOF
+  # Callers run this under `set +e` and exit 1 on failure: `usage || exit 1`
+  # would disable errexit inside (SC2310) and mask a failed write, which
+  # must never read as the declared 0 or 2.
+  printf '%s\n' 'Usage: scripts/print_test_skips.sh' \
+    '' \
+    'Prints one line per test the unfiltered run will skip in this' \
+    'configuration, and nothing else. It takes no arguments; the skip notes' \
+    'depend on the host and on test_media/, not on the command line.' \
+    '' \
+    'Options:' \
+    '  -h, --help  show this help' \
+    "  --version   show this script's version" \
+    '' \
+    'Exit status: 0 the notes printed, 1 a probe failed, 2 bad invocation.'
 }
 
 # Parsed before any probe, so answers do not depend on fixtures and a
@@ -119,7 +120,11 @@ for arg in "$@"; do
   case "$arg" in
     --) break ;;
     -h | --help)
+      set +e
       usage
+      rc=$?
+      set -e
+      [ "$rc" -eq 0 ] || exit 1
       exit 0
       ;;
     *) ;;
@@ -127,8 +132,8 @@ for arg in "$@"; do
 done
 if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
   # The project version, from build.zig.zon as on scripts/*.py gates.
-  v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
-  printf '%s %s\n' "${0##*/}" "$v"
+  v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon) || exit 1
+  printf '%s %s\n' "${0##*/}" "$v" || exit 1
   exit 0
 fi
 seen_dashdash=""
@@ -138,12 +143,20 @@ for arg in "$@"; do
     continue
   fi
   if [ "$arg" = "--version" ] && [ -z "$seen_dashdash" ]; then
-    printf '%s: --version takes no other arguments\n' "${0##*/}" >&2
+    printf '%s: --version takes no other arguments\n' "${0##*/}" >&2 || exit 1
+    set +e
     usage >&2
+    rc=$?
+    set -e
+    [ "$rc" -eq 0 ] || exit 1
     exit 2
   fi
-  printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2
+  printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2 || exit 1
+  set +e
   usage >&2
+  rc=$?
+  set -e
+  [ "$rc" -eq 0 ] || exit 1
   exit 2
 done
 

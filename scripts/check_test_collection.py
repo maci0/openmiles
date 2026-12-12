@@ -39,17 +39,6 @@ Fully qualified names end with the declared string (`utils.wide.test.ascii
 round trip`); the declared name is matched as that suffix, so a rename
 that changes either side is reported.
 
-Usage: scripts/check_test_collection.py [test-binary ...]
-  With arguments, read the collection from those binaries instead of
-  finding the built ones; for diffing a captured pair without rebuilding.
-  --no-run    compare against names read from stdin, one per line;
-              for diffing a captured listing without running anything.
-              Length and spelling are the caller's; a truncated capture
-              reads as missing tests, which is the failure this gate
-              exists to report.
-
-Exit status: 0 every declared test ran, 1 a declared test ran nowhere
-or the collection could not be read, 2 bad invocation.
 """
 
 import os

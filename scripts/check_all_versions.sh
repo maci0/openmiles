@@ -38,20 +38,21 @@ set -eu
 cd "$(dirname "$0")/.." || exit 1
 
 usage() {
-  cat <<EOF
-Usage: scripts/check_all_versions.sh [--strict]
-
-Builds every supported -Dmss-version and diffs its export table against the
-canonical reference mss32.dll for that release.
-
-Options:
-  --strict    fail on EXTRA (symbols we export that the reference lacks)
-  -h, --help  show this help
-  --version   show this script's version
-
-Exit status: 0 every version matched, 1 a build/diff failed or a version had
-no reference DLL, 2 bad invocation.
-EOF
+  # Callers run this under `set +e` and exit 1 on failure: `usage || exit 1`
+  # would disable errexit inside (SC2310) and mask a failed write, which
+  # must never read as the declared 0 or 2.
+  printf '%s\n' 'Usage: scripts/check_all_versions.sh [--strict]' \
+    '' \
+    'Builds every supported -Dmss-version and diffs its export table against the' \
+    'canonical reference mss32.dll for that release.' \
+    '' \
+    'Options:' \
+    '  --strict    fail on EXTRA (symbols we export that the reference lacks)' \
+    '  -h, --help  show this help' \
+    "  --version   show this script's version" \
+    '' \
+    'Exit status: 0 every version matched, 1 a build/diff failed or a version had' \
+    'no reference DLL, 2 bad invocation.'
 }
 
 # Parsed before the toolchain preflight and the bash guard, so --help and
@@ -63,17 +64,32 @@ EOF
 for arg in "$@"; do
   case "$arg" in
     --) break ;;
-    -h | --help) usage; exit 0 ;;
+    -h | --help)
+      set +e
+      usage
+      rc=$?
+      set -e
+      [ "$rc" -eq 0 ] || exit 1
+      exit 0
+      ;;
     *) ;;
   esac
 done
 if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
   # The project version, from build.zig.zon as on the scripts/*.py gates.
-  v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
-  printf '%s %s\n' "${0##*/}" "$v"
+  v=$(sed -n 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon) || exit 1
+  printf '%s %s\n' "${0##*/}" "$v" || exit 1
   exit 0
 fi
-[ -n "${BASH_VERSION:-}" ] || { echo "error: run as ./scripts/check_all_versions.sh (bash), not via sh" >&2; usage >&2; exit 2; }
+if [ -z "${BASH_VERSION:-}" ]; then
+  echo "error: run as ./scripts/check_all_versions.sh (bash), not via sh" >&2 || exit 1
+  set +e
+  usage >&2
+  rc=$?
+  set -e
+  [ "$rc" -eq 0 ] || exit 1
+  exit 2
+fi
 set -euo pipefail
 # Pin collation and timezone for this process and its children (as
 # package_release.sh and the Makefile do): `make parity` exports them, but a
@@ -100,24 +116,36 @@ for arg in "$@"; do
       ;;
     --strict)
       if [ -n "$seen_dashdash" ]; then
-        printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2
+        printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2 || exit 1
+        set +e
         usage >&2
+        rc=$?
+        set -e
+        [ "$rc" -eq 0 ] || exit 1
         exit 2
       fi
       STRICT="--strict"
       ;;
     --version)
       if [ -n "$seen_dashdash" ]; then
-        printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2
+        printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2 || exit 1
       else
-        printf '%s: --version takes no other arguments\n' "${0##*/}" >&2
+        printf '%s: --version takes no other arguments\n' "${0##*/}" >&2 || exit 1
       fi
+      set +e
       usage >&2
+      rc=$?
+      set -e
+      [ "$rc" -eq 0 ] || exit 1
       exit 2
       ;;
     *)
-      printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2
+      printf '%s: unknown argument: %s\n' "${0##*/}" "$arg" >&2 || exit 1
+      set +e
       usage >&2
+      rc=$?
+      set -e
+      [ "$rc" -eq 0 ] || exit 1
       exit 2
       ;;
   esac

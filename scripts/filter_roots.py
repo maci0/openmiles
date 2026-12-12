@@ -24,9 +24,6 @@ the test binary of each root, `test-baseline` for both baseline
 binaries. A filter matching in no root prints nothing and exits 0, so
 the caller's build.zig no-match refusal stays the one failure.
 
-Usage: filter_roots.py FILTER [--targets] [--step STEM]
-
-Exit status: 0 answered, 1 a root file could not be read, 2 bad invocation.
 """
 
 import re

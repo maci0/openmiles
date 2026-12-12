@@ -28,11 +28,6 @@ green v4 run states skips that did not happen and hides the one that
 did. Both copies are held here, so one dropping its note or filter
 fails `make lint` instead of only the copy that still states it.
 
-Usage: scripts/check_test_skips.py [src-file ...]
-  With arguments, audit those files instead of every .zig under src/.
-
-Exit status: 0 every skip site is named, 1 a site is unnamed or a note
-is stale, 2 bad invocation.
 """
 
 import re
