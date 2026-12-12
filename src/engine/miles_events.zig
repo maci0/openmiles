@@ -102,8 +102,8 @@ fn globMatch(pat: []const u8, text: []const u8) bool {
     if (pat.len <= stack_cap and text.len <= stack_cap) {
         var pbuf: [stack_cap]u8 = undefined;
         var tbuf: [stack_cap]u8 = undefined;
-        if (textkey.fitsFolded(pbuf.len, pat) and textkey.fitsFolded(tbuf.len, text)) {
-            return globMatchBytes(textkey.writeFolded(&pbuf, pat), textkey.writeFolded(&tbuf, text));
+        if (textkey.writeFoldedIfFits(&pbuf, pat)) |fp| {
+            if (textkey.writeFoldedIfFits(&tbuf, text)) |ft| return globMatchBytes(fp, ft);
         }
     }
     const alloc = std.heap.page_allocator;

@@ -401,9 +401,8 @@ pub fn eqlFolded(a: []const u8, b: []const u8) bool {
 }
 
 /// The whole key of `text` in `dest`, or null when it does not fit (or the
-/// fold fails). One normalize pass: the `fitsFolded` + `writeFolded` pair
-/// this replaces normalized twice, once per call, each through the page
-/// allocator. Invalid UTF-8 bytes pass through when they fit, as before.
+/// fold fails). One normalize pass. Invalid UTF-8 bytes pass through when
+/// they fit, as before.
 pub fn writeFoldedIfFits(dest: []u8, text: []const u8) ?[]const u8 {
     return tryFolded(dest, text);
 }
@@ -3644,6 +3643,6 @@ test "allocFolded keys match writeFolded" {
     try testing.expectEqualStrings("caf\u{e9}", key);
     var buf: [64]u8 = undefined;
     try testing.expectEqualStrings(key, writeFolded(&buf, "CAF\u{c9}"));
-    try testing.expect(fitsFolded(64, "CAF\u{c9}"));
-    try testing.expect(!fitsFolded(2, "CAF\u{c9}"));
+    try testing.expect(writeFoldedIfFits(&buf, "CAF\u{c9}") != null);
+    try testing.expect(writeFoldedIfFits(buf[0..2], "CAF\u{c9}") == null);
 }
