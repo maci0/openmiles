@@ -30,13 +30,14 @@
 #     case-insensitive filesystem folds (src/main_test.zig) - skips
 #     unless the test target OS is Windows (runs on the Windows CI leg).
 #   * openLog refuses a pre-planted symlink and openLogFile exclusive
-#     refuses a link where the log name was absent (src/utils/logger.zig),
-#     load refuses a path whose final component is a symlink
-#     (src/rib/provider.zig) and writeWholeFile refuses a pre-planted
-#     symlink and leaves its target intact (src/utils/fs_compat.zig) -
-#     skip on
-#     Windows, where creating a symlink needs a privilege the tests do
-#     not take; run on every POSIX leg.
+#     refuses a link where the log name was absent (src/utils/logger.zig)
+#     and load refuses a path whose final component is a symlink
+#     (src/rib/provider.zig) - skip on Windows, where creating a symlink
+#     needs a privilege the tests do not take; run on every POSIX leg.
+#     writeWholeFile refuses a pre-planted symlink and leaves its target
+#     intact (src/utils/fs_compat.zig) runs on Windows too (std.Io creates
+#     the link there and the pre-rename stat classifies it `.sym_link`),
+#     so it has no SkipZigTest site and no note prints.
 #   * preference defaults cover the 3.x..8.x Pref values /
 #     fresh 3D sample starts at DIG_DEFAULT_VOLUME
 #     (src/main_test.zig) - skip when mss_version >= 90, so in every
@@ -213,7 +214,6 @@ printf '%s\n' "note: 'openLog tightens a pre-existing world-readable log to owne
 printf '%s\n' "note: 'openLog refuses a pre-planted symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 printf '%s\n' "note: 'openLogFile exclusive refuses a link where the log name was absent' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 printf '%s\n' "note: 'load refuses a path whose final component is a symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
-printf '%s\n' "note: 'writeWholeFile refuses a pre-planted symlink and leaves its target intact' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 fi
 
 # Engine-binary skips (src/utils/dynlib.zig). The double-close test

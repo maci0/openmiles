@@ -523,6 +523,16 @@ jobs:
           echo "note: baseline run is test-baseline-main only; summary count is that binary only"
           zig build test-baseline-main -Doptimize=ReleaseFast -Dtest-filter="vendored PCM conversion" --summary all
 
+      # Log the Windows-only baseline step so a green Ubuntu leg does not
+      # read as having run it (the Windows leg logs its Ubuntu-only skips
+      # below).
+      - name: Report skipped baseline step
+        if: ${{ matrix.os == 'ubuntu-24.04' && !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "skipped on ubuntu-24.04: shipped-baseline tests (Run Tests (shipped baseline ISA) is windows-2025 only; it runs on the Windows leg)"
+
       # Upload last, after the baseline test above: a failing baseline must
       # not leave an uploaded artifact from a red leg. The Verify step
       # above already checked every uploaded path.

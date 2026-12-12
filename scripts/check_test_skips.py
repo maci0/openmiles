@@ -183,6 +183,12 @@ WINDOWS_SKIP_NEEDLES = (
     "Install shellcheck",
     "Verify pinned Python",
 )
+# The one Windows-only step: the Ubuntu leg skips it, so an Ubuntu skip
+# report must name it, or a green Ubuntu leg reads as having run the
+# shipped-baseline tests here.
+UBUNTU_SKIP_SOURCES = (V4_WORKFLOW,)
+UBUNTU_SKIP_STEP = "Report skipped baseline step"
+UBUNTU_SKIP_NEEDLE = "shipped-baseline"
 # Substantive gate steps in the workflows keep the timing line the other
 # gate steps print (EXIT trap, so a failed step still times), or a log
 # excerpt keeps no step time for them. Keyed by step name so a new step
@@ -206,6 +212,9 @@ TIMED_STEP_NAMES = (
     "Verify the DLL rebuilds identically",
     "Package release",
     "Verify the archive is reproducible",
+    "Refuse to overwrite a published release",
+    "Publish GitHub Release",
+    "Remove unpublished draft on failure",
 )
 
 
@@ -232,6 +241,34 @@ def windows_skip_problems() -> list[str]:
             for needle in WINDOWS_SKIP_NEEDLES
             if needle not in text
         )
+    return problems
+
+
+def ubuntu_skip_problems() -> list[str]:
+    """MODE problems when the Ubuntu skip report omits the baseline step."""
+    problems = []
+    for source in UBUNTU_SKIP_SOURCES:
+        try:
+            text = source.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            problems.append(f"MODE     cannot read {rel_display(source)}: {exc}")
+            continue
+        where = rel_display(source)
+        chunks = re.split(r"(?m)^\s*- name: ", text)[1:]
+        chunk = next((c for c in chunks if c.splitlines()[0].strip() == UBUNTU_SKIP_STEP), None)
+        if chunk is None:
+            problems.append(
+                f"MODE     {where} lost the {UBUNTU_SKIP_STEP} block; a green "
+                "Ubuntu leg would read as having run the shipped-baseline "
+                "tests it skips (windows-2025 only)"
+            )
+        elif UBUNTU_SKIP_NEEDLE not in chunk:
+            problems.append(
+                f"MODE     the {UBUNTU_SKIP_STEP} block in {where} never names "
+                f"'{UBUNTU_SKIP_NEEDLE}'; the shipped-baseline tests skip on "
+                "ubuntu-24.04 unnamed and a green Ubuntu leg reads as the "
+                "full gate"
+            )
     return problems
 
 
@@ -514,6 +551,7 @@ def main(argv: list[str] | None = None) -> int:
         problems += baseline_main_problems()
         problems += filtered_problems()
         problems += windows_skip_problems()
+        problems += ubuntu_skip_problems()
         problems += timed_step_problems()
 
     for problem in problems:

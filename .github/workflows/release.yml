@@ -151,6 +151,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: refuse-overwrite $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           # gh held to GH_MIN_VERSION in the Makefile (check-pins
           # enforces the read): the view/delete/edit verbs below run under
@@ -674,6 +676,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: publish-release $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           gh release edit "${TAG}" --draft=false
 
@@ -689,6 +693,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          _t0=${SECONDS}
+          trap 'echo "timing: remove-unpublished-draft $((SECONDS - _t0))s"' EXIT
           set -euo pipefail
           json=$(gh release view "${TAG}" --json isDraft 2>/dev/null || true)
           is_draft=$(printf '%s' "${json}" | sed -n 's/.*"isDraft":[[:space:]]*\(true\|false\).*/\1/p')
