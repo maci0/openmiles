@@ -491,7 +491,8 @@ fi
 # Every entry shares `epoch`, validated before any file check so a bad
 # SOURCE_DATE_EPOCH fails as a usage error, not a missing DLL.
 
-stage=$(mktemp -d)
+mkdir -p zig-out
+stage=$(mktemp -d zig-out/package-stage.XXXXXX) || exit 1
 trap 'rm -rf "$stage"' EXIT
 
 names=()

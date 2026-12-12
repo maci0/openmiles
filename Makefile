@@ -363,7 +363,7 @@ check-repro: check-toolchain
 	@git rev-parse --verify HEAD >/dev/null 2>&1 || { echo "error: no git history here (needed to stage a pristine copy for check-repro); run it from a git clone, not an archive export" >&2; exit 1; }
 	zig build -Dtarget=x86-windows -Doptimize=ReleaseFast
 	zig build -Doptimize=ReleaseFast
-	@mirror=$$(mktemp -d) || exit 1; \
+	@mkdir -p zig-out && mirror=$$(mktemp -d zig-out/repro-mirror.XXXXXX) || exit 1; \
 	trap 'rm -rf "$$mirror"' EXIT; \
 	git archive HEAD | tar -xf - -C "$$mirror" --no-same-owner --no-same-permissions || exit 1; \
 	(cd "$$mirror" && TZ=Asia/Tokyo LC_ALL=C.UTF-8 zig build -Dtarget=x86-windows -Doptimize=ReleaseFast) || exit 1; \

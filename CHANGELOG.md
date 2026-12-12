@@ -50,11 +50,20 @@ OpenMiles records notable changes using
   workflow download, so a peer that accepts and then stalls bytes
   fails the step instead of holding the job to its timeout
   (`.github/workflows/release.yml`).
-- The release-version gate was red again: consumer-facing commits
-  landed after `## [0.11.22]` was cut with no later changelog entry.
-  `.version` is bumped past it in this commit, with the `TEST_VERSION`
-  fallback and the SBOM regenerated to match (`build.zig.zon`,
-  `tests/test_utils.h`, `SBOM.cdx.json`).
+- The release-version gate (`make lint`) was red again: the
+  post-cut consumer-facing commit (`11b3b03`, enabling the passing DOC
+  and float-conversion checks) landed after `## [0.11.22]` was cut with
+  no later changelog entry, so CI merge and release runs refused before
+  any test ran. `.version` is bumped past the last tag in the same
+  commit as this section, with the `TEST_VERSION` fallback and the
+  SBOM regenerated to match (`build.zig.zon`, `tests/test_utils.h`,
+  `SBOM.cdx.json`).
+- `check-repro` and the release packager stage scratch trees under
+  `zig-out/` with a relative `mktemp` template instead of the bare
+  `mktemp -d` form, whose `/tmp/...` prefix names nothing a native
+  Windows `zig.exe` can open under MSYS2/Cygwin (the fix
+  `check-install-set` already applies) (`Makefile`,
+  `scripts/package_release.sh`).
 - `buildWavFromPcm` refuses a sample rate whose byte rate overflows the
   WAV header's 32-bit field instead of saturating the field to a value
   that disagrees with rate, channels and bytes per sample
