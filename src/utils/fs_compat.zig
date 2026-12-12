@@ -6,6 +6,7 @@ const builtin = @import("builtin");
 const logger = @import("logger.zig");
 const wide = @import("wide.zig");
 const name_random = @import("name_random.zig");
+const limits = @import("limits.zig");
 
 const log = logger.log;
 const is_windows = builtin.os.tag == .windows;
@@ -244,17 +245,6 @@ fn stagedName(path: []const u8, buf: []u8) ![]const u8 {
 
 const staged_permissions: std.Io.File.Permissions = if (builtin.os.tag == .windows) .default_file else .fromMode(0o600);
 
-/// Whether a stat `kind` proves a regular file. `.unknown` (a filesystem
-/// that does not classify its entries) proves nothing, so it is accepted
-/// only on Windows, where std.Io reports every entry in an unclassified
-/// directory as `.unknown`; on POSIX a plain file stats as `.file`, and an
-/// `.unknown` here is a directory, FIFO, or device the check must refuse.
-fn isRegularKind(kind: std.Io.File.Kind) bool {
-    if (kind == .file) return true;
-    if (kind != .unknown) return false;
-    return builtin.os.tag == .windows or builtin.os.tag == .uefi;
-}
-
 /// Write `bytes` whole to `path` through an exclusive staging neighbour in
 /// the same directory, renaming over `path` only once every byte is stored
 /// and synced. A short or failed write removes the neighbour and leaves any
@@ -271,7 +261,7 @@ pub fn writeWholeFile(io: std.Io, path: []const u8, bytes: []const u8) !usize {
     // Refuse a non-regular final component without following it, as the
     // truncating create did. A missing name is fine (the rename creates it).
     if (std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false })) |st| {
-        if (!isRegularKind(st.kind)) return error.PathAlreadyExists;
+        if (!limits.isRegularKind(st.kind)) return error.PathAlreadyExists;
     } else |err| switch (err) {
         error.FileNotFound => {},
         else => return err,
@@ -492,21 +482,6 @@ test "readLength and writeLength clamp to len and honor per-path hooks" {
     fault = &.{ .truncate_read = null, .truncate_write = null };
     try testing.expectEqual(@as(usize, 5), readLength("any", 5));
     try testing.expectEqual(@as(usize, 5), writeLength("any", 5));
-}
-
-test "isRegularKind accepts only a proven regular file" {
-    try testing.expect(isRegularKind(.file));
-    try testing.expect(!isRegularKind(.directory));
-    try testing.expect(!isRegularKind(.sym_link));
-    try testing.expect(!isRegularKind(.block_device));
-    // `.unknown` proves nothing: on POSIX it must not pass a regular-file
-    // gate (a FIFO or device), while Windows std.Io reports unclassified
-    // entries as `.unknown` and the gate cannot do better there.
-    if (builtin.os.tag == .windows or builtin.os.tag == .uefi) {
-        try testing.expect(isRegularKind(.unknown));
-    } else {
-        try testing.expect(!isRegularKind(.unknown));
-    }
 }
 
 test "pathEql folds separator and case on Windows only" {

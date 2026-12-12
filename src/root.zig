@@ -71,6 +71,7 @@ pub const max_file_load_bytes: u64 = @import("utils/limits.zig").max_file_load_b
 pub const sameLengthAfterRead = @import("utils/limits.zig").sameLengthAfterRead;
 pub const speaker = @import("utils/speaker.zig");
 pub const atomic64 = @import("utils/atomic64.zig");
+pub const ceilings = @import("utils/ceilings.zig");
 
 /// Target MSS version (major*10+minor, e.g. 66 = 6.6), selected via -Dmss-version.
 pub const mss_version: u16 = @import("build_options").mss_version;
@@ -455,18 +456,19 @@ pub fn clearFileError() void {
 threadlocal var last_error_snapshot: [256:0]u8 = @splat(0);
 threadlocal var last_file_error_snapshot: [256:0]u8 = @splat(0);
 
-pub fn lastErrorSnapshot() [*:0]const u8 {
+fn snapshotError(buf: *[256:0]u8, snapshot: *[256:0]u8) [*:0]const u8 {
     error_buf_mutex.lockUncancelable(io);
     defer error_buf_mutex.unlock(io);
-    @memcpy(&last_error_snapshot, &last_error_buf);
-    return &last_error_snapshot;
+    @memcpy(snapshot, buf);
+    return snapshot;
+}
+
+pub fn lastErrorSnapshot() [*:0]const u8 {
+    return snapshotError(&last_error_buf, &last_error_snapshot);
 }
 
 pub fn lastFileErrorSnapshot() [*:0]const u8 {
-    error_buf_mutex.lockUncancelable(io);
-    defer error_buf_mutex.unlock(io);
-    @memcpy(&last_file_error_snapshot, &last_file_error_buf);
-    return &last_file_error_snapshot;
+    return snapshotError(&last_file_error_buf, &last_file_error_snapshot);
 }
 
 // --- Custom file I/O callbacks ---

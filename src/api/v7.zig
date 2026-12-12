@@ -533,18 +533,12 @@ fn srcChanOfRouted(s: *Sample, spk: i32, routed: u32) i32 {
     // even when set_sample_info accepted a wider channel count.
     return if (idx >= routed) -1 else @intCast(idx);
 }
-fn srcChanOf(s: *Sample, spk: i32) i32 {
-    return srcChanOfRouted(s, spk, @intCast(@min(sampleSourceChannels(s), max_logical_channels)));
-}
 // Default mono/stereo routing (set_user_channel_defaults) used until the matrix
 // is explicitly set: stereo source is identity; mono source feeds outputs 0 & 1.
 // `src_ch` is sampleSourceChannels(s), hoisted by the caller's loop.
 fn defaultChannelLevelCh(src_ch: u32, dest: usize, src: usize) f32 {
     if (src_ch >= 2) return if (dest < 2 and dest == src) 1.0 else 0.0;
     return if (src == 0 and dest < 2) 1.0 else 0.0;
-}
-fn defaultChannelLevel(s: *Sample, dest: usize, src: usize) f32 {
-    return defaultChannelLevelCh(sampleSourceChannels(s), dest, src);
 }
 // Logical output channels of a sample's own driver engine, capped at the
 // routing-table width. Captured once at init (DigitalDriver.engine_channels):

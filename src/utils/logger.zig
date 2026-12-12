@@ -4,6 +4,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const build_options = @import("build_options");
 const wide = @import("wide.zig");
+const limits = @import("limits.zig");
 
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
@@ -170,9 +171,7 @@ pub fn scrubErrorCopy(dest: []u8, text: []const u8) []const u8 {
 
 /// Copy `text` into `buf` scrubbed like a log record, returning the slice to
 /// print. Copy first: scrubbing in place would corrupt the caller's bytes.
-fn scrubbedCopy(buf: []u8, text: []const u8) []const u8 {
-    return scrubErrorCopy(buf, text);
-}
+const scrubbedCopy = scrubErrorCopy;
 
 /// A freshly created log is owner-only (0600, not the umask default), like the
 /// temp ASI image: it records paths a game named, another local user's
@@ -192,16 +191,6 @@ fn openLogFile(path: []const u8, exclusive: bool) !std.Io.File {
     return std.Io.Dir.cwd().createFile(io, path, opts);
 }
 
-/// Whether a stat `kind` proves a regular file for the append gate.
-/// `.unknown` proves nothing: accepted only where std.Io cannot classify
-/// entries (Windows/UEFI), refused on POSIX, where a regular file stats as
-/// `.file` and `.unknown` is a FIFO, device, or socket.
-fn isRegularLogKind(kind: std.Io.File.Kind) bool {
-    if (kind == .file) return true;
-    if (kind != .unknown) return false;
-    return builtin.os.tag == .windows or builtin.os.tag == .uefi;
-}
-
 fn openLog(path: []const u8) ?std.Io.File {
     // The log path can name a shared directory (the default is the process
     // cwd). A pre-planted symlink or non-regular file there would receive the
@@ -214,7 +203,7 @@ fn openLog(path: []const u8) ?std.Io.File {
     // console-only, never appending elsewhere.
     var checked_inode: ?std.Io.File.INode = null;
     if (std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false })) |st| {
-        if (!isRegularLogKind(st.kind)) {
+        if (!limits.isRegularKind(st.kind)) {
             var buf: [max_log_path_bytes]u8 = undefined;
             std.debug.print("openmiles: refusing to append to '{s}': not a regular file\n", .{scrubbedCopy(&buf, path)});
             return null;
@@ -239,7 +228,7 @@ fn openLog(path: []const u8) ?std.Io.File {
         return null;
     };
     if (file.stat(io)) |st| {
-        if (!isRegularLogKind(st.kind) or
+        if (!limits.isRegularKind(st.kind) or
             (checked_inode != null and st.inode != checked_inode.?))
         {
             var buf: [max_log_path_bytes]u8 = undefined;

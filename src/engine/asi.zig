@@ -9,6 +9,7 @@ const ma = @import("ma_c");
 const log = @import("../utils/logger.zig").log;
 const fs_compat = @import("../utils/fs_compat.zig");
 const limits = @import("../utils/limits.zig");
+const ceilings = @import("../utils/ceilings.zig");
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
 const audio_encoding = @import("audio_encoding.zig");
 
@@ -22,18 +23,6 @@ const output_bits: u16 = 16;
 /// must stop here; a real game streams a handful at once.
 pub const max_open_asi_streams: usize = 256;
 var live_asi_streams: std.atomic.Value(usize) = .init(0);
-
-fn claimStreamSlot() bool {
-    while (true) {
-        const cur = live_asi_streams.load(.acquire);
-        if (cur >= max_open_asi_streams) return false;
-        if (live_asi_streams.cmpxchgWeak(cur, cur + 1, .acq_rel, .acquire) == null) return true;
-    }
-}
-
-fn releaseStreamSlot() void {
-    _ = live_asi_streams.fetchSub(1, .acq_rel);
-}
 
 /// Built-in ASI (Audio Stream Interface) codec implementation backed by miniaudio.
 /// Decodes MP3, WAV, and FLAC to 16-bit PCM at the source's channels and rate.
@@ -57,11 +46,11 @@ const ASI_Stream_Impl = struct {
         return (output_bits / 8) * @as(usize, @max(self.decoder.outputChannels, 1));
     }
     pub fn open(filename: []const u8) !*ASI_Stream_Impl {
-        if (!claimStreamSlot()) {
+        if (!ceilings.claimSlot(&live_asi_streams, max_open_asi_streams)) {
             log("ASI_Stream_Impl.open: refusing '{s}': {d} streams are already open (the ceiling); close one before opening another\n", .{ filename, max_open_asi_streams });
             return error.TooManyStreams;
         }
-        errdefer releaseStreamSlot();
+        errdefer ceilings.releaseSlot(&live_asi_streams);
         const self = try root.global_allocator.create(ASI_Stream_Impl);
         errdefer root.global_allocator.destroy(self);
         self.* = .{ .decoder = undefined };
@@ -94,7 +83,7 @@ const ASI_Stream_Impl = struct {
             log("ASI_Stream_Impl.close: this handle has already been released; the close is ignored\n", .{});
             return;
         }
-        releaseStreamSlot();
+        ceilings.releaseSlot(&live_asi_streams);
         _ = ma.ma_decoder_uninit(&self.decoder);
         root.global_allocator.free(self.image);
         root.global_allocator.destroy(self);

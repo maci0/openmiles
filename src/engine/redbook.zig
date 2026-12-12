@@ -7,6 +7,7 @@ const std = @import("std");
 // one-way (the limits.zig/speaker.zig pattern in root.zig).
 const clock = @import("../utils/clock.zig");
 const handle_registry = @import("../utils/handle_registry.zig");
+const ceilings = @import("../utils/ceilings.zig");
 const log = @import("../utils/logger.zig").log;
 
 fn nowMs() i64 {
@@ -17,18 +18,6 @@ fn nowMs() i64 {
 /// open-without-close loop must stop here; a real game holds one drive.
 pub const max_open_redbooks: usize = 16;
 var live_redbooks: std.atomic.Value(usize) = .init(0);
-
-fn claimSlot() bool {
-    while (true) {
-        const cur = live_redbooks.load(.acquire);
-        if (cur >= max_open_redbooks) return false;
-        if (live_redbooks.cmpxchgWeak(cur, cur + 1, .acq_rel, .acquire) == null) return true;
-    }
-}
-
-fn releaseSlot() void {
-    _ = live_redbooks.fetchSub(1, .acq_rel);
-}
 
 // REDBOOK_* codes as src/mss.h defines them: STOPPED=0, PLAYING=1, PAUSED=2.
 // ERROR (3) is returned only by the API wrapper for a null handle, never a
@@ -65,11 +54,11 @@ pub const Redbook = struct {
     paused_position_ms: i64 = 0,
 
     pub fn init(allocator: std.mem.Allocator) !*Redbook {
-        if (!claimSlot()) {
+        if (!ceilings.claimSlot(&live_redbooks, max_open_redbooks)) {
             log("Redbook.init: refusing a handle: {d} are already open (the ceiling); close one before opening another\n", .{max_open_redbooks});
             return error.TooManyRedbooks;
         }
-        errdefer releaseSlot();
+        errdefer ceilings.releaseSlot(&live_redbooks);
         const self = try allocator.create(Redbook);
         self.* = .{ .allocator = allocator };
         handle_registry.trackLiveHandle(self.allocator, .redbook, @intFromPtr(self));
@@ -83,7 +72,7 @@ pub const Redbook = struct {
             log("Redbook.deinit: this handle has already been released; the release is ignored\n", .{});
             return;
         }
-        releaseSlot();
+        ceilings.releaseSlot(&live_redbooks);
         self.allocator.destroy(self);
     }
 
