@@ -181,9 +181,11 @@ compile-all: check-toolchain
 # Every declared test name, one per line, for picking a FILTER substring
 # without grepping src/ by hand. Names print unescaped, as the runner
 # prints them and FILTER matches them: `\\` in source is one backslash
-# here, so a listed name used verbatim as FILTER runs that test.
+# here, so a listed name used verbatim as FILTER runs that test. No 141
+# allowance: a closed pipe (`| head`) fails the recipe instead of reading
+# as a complete list, as it does on the other data-printing CLIs.
 list-tests:
-	@grep -rhoE 'test "(([^"\\]|\\.)*)"' src | sed 's/^test "//; s/"$$//; s/\\\(.\)/\1/g' | LC_ALL=C sort -u; test $$? -eq 0 -o $$? -eq 141
+	@grep -rhoE 'test "(([^"\\]|\\.)*)"' src | sed 's/^test "//; s/"$$//; s/\\\(.\)/\1/g' | LC_ALL=C sort -u
 
 # make test FILTER=<substring> runs only tests whose name contains it
 # (seconds instead of minutes).
@@ -863,11 +865,14 @@ parity: check-parity-tools
 	./scripts/check_all_versions.sh
 
 # An unknown target prints the `make help` list instead of make's bare "No
-# rule to make target"; exit 2 is make's own code for that.
+# rule to make target"; exit 2 is make's own code for that. A failed stderr
+# write exits 1 (the `help` recipe's map), never the declared 2: the nested
+# `help` under `|| true` swallowed both a closed stderr (141) and a full
+# one (1), so either read as a clean bad invocation.
 .DEFAULT:
 	@printf 'error: no target %s\n' "'$(subst ','\'',$(subst \,\\\\,$@))'" >&2 || exit 1
 	@echo "run 'make help' for the list." >&2 || exit 1
-	@$(MAKE) --no-print-directory help >&2 || true
+	@$(MAKE) --no-print-directory help >&2 || exit 1
 	@exit 2
 
 help:
