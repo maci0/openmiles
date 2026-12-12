@@ -211,6 +211,8 @@ fn imaEncode(sample: i16, predictor: *i32, step_idx: *i32) u8 {
     // step_idx is 0..88 on entry: callers seed 0 and the clamp at the foot of
     // this fn keeps it there, so the table read needs no per-sample clamp.
     const step = ima_step_table[@intCast(step_idx.*)];
+    const step_half = step >> 1;
+    const step_quarter = step >> 2;
     var diff: i32 = @as(i32, sample) - predictor.*;
     var nibble: u8 = 0;
     if (diff < 0) {
@@ -221,17 +223,17 @@ fn imaEncode(sample: i16, predictor: *i32, step_idx: *i32) u8 {
         nibble |= 4;
         diff -= step;
     }
-    if (diff >= step >> 1) {
+    if (diff >= step_half) {
         nibble |= 2;
-        diff -= step >> 1;
+        diff -= step_half;
     }
-    if (diff >= step >> 2) {
+    if (diff >= step_quarter) {
         nibble |= 1;
     }
     var delta: i32 = step >> 3;
     if (nibble & 4 != 0) delta += step;
-    if (nibble & 2 != 0) delta += step >> 1;
-    if (nibble & 1 != 0) delta += step >> 2;
+    if (nibble & 2 != 0) delta += step_half;
+    if (nibble & 1 != 0) delta += step_quarter;
     if (nibble & 8 != 0) predictor.* -= delta else predictor.* += delta;
     predictor.* = std.math.clamp(predictor.*, -32768, 32767);
     // Clamp keeps step_idx in 0..88 for the next call (the table deltas
@@ -296,12 +298,24 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
             blk_out[3] = 0;
             var si: usize = 1;
             var ob: usize = 4;
-            while (ob < block_size) : (ob += 1) {
-                const s0: i16 = if (si < blk_present) pcm[blk_start + si] else 0;
-                si += 1;
-                const s1: i16 = if (si < blk_present) pcm[blk_start + si] else 0;
-                si += 1;
-                blk_out[ob] = imaEncode(s0, &pred, &sidx) | (imaEncode(s1, &pred, &sidx) << 4);
+            if (blk_present == samples_per_block) {
+                // Full block: the byte loop stays inside total_per_ch, so
+                // the per-sample bounds test cannot fire.
+                while (ob < block_size) : (ob += 1) {
+                    const s0 = pcm[blk_start + si];
+                    si += 1;
+                    const s1 = pcm[blk_start + si];
+                    si += 1;
+                    blk_out[ob] = imaEncode(s0, &pred, &sidx) | (imaEncode(s1, &pred, &sidx) << 4);
+                }
+            } else {
+                while (ob < block_size) : (ob += 1) {
+                    const s0: i16 = if (si < blk_present) pcm[blk_start + si] else 0;
+                    si += 1;
+                    const s1: i16 = if (si < blk_present) pcm[blk_start + si] else 0;
+                    si += 1;
+                    blk_out[ob] = imaEncode(s0, &pred, &sidx) | (imaEncode(s1, &pred, &sidx) << 4);
+                }
             }
         } else {
             const il: i16 = if (blk_present > 0) pcm[blk_start * 2] else 0;
@@ -314,6 +328,10 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
             std.mem.writeInt(i16, blk_out[4..6][0..2], ir, .little);
             blk_out[6] = @intCast(sr);
             blk_out[7] = 0;
+            // Full blocks need no per-sample bounds test: every earlier
+            // block is full (blk_present == samples_per_block), so the
+            // group is present whenever it starts inside the block.
+            const full_blk = blk_present == samples_per_block;
             var grp: usize = 0;
             var ob: usize = 8;
             while (ob + 8 <= block_size) : ({
@@ -321,6 +339,19 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
                 ob += 8;
             }) {
                 const base = blk_start + 1 + grp * 8;
+                if (full_blk) {
+                    for (0..4) |b| {
+                        const si0 = base + b * 2;
+                        const si1 = base + b * 2 + 1;
+                        blk_out[ob + b] = imaEncode(pcm[si0 * 2], &pl, &sl) | (imaEncode(pcm[si1 * 2], &pl, &sl) << 4);
+                    }
+                    for (0..4) |b| {
+                        const si0 = base + b * 2;
+                        const si1 = base + b * 2 + 1;
+                        blk_out[ob + 4 + b] = imaEncode(pcm[si0 * 2 + 1], &pr, &sr) | (imaEncode(pcm[si1 * 2 + 1], &pr, &sr) << 4);
+                    }
+                    continue;
+                }
                 const rel = base - blk_start;
                 for (0..4) |b| {
                     const si0 = base + b * 2;
