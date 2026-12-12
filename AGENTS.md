@@ -25,15 +25,15 @@ Every Markdown file and comment you touch:
   re-checks them.
 - Comment-only edits: run `make lint` only, never `make test` (it cannot
   see comments). Fresh clone: `make check-setup` first; `make lint`
-  fails at `check-host-tools` until the pinned tools are installed
-  (CONTRIBUTING.md "Setup"). Comment text can shift anchors, and
-  `zig fmt --check` (in `make lint`) checks comment indentation in
-  `.zig` files; `make format` also runs `ruff format` over `.py`.
+  fails until the pinned tools are installed (CONTRIBUTING.md "Setup").
+  Comment text can shift anchors, and `zig fmt --check` (in `make lint`)
+  checks comment indentation in `.zig` and `.zon` files; `make format`
+  runs `zig fmt .` and `ruff format .`.
 - Published `CHANGELOG.md` sections are immutable. Cut a release only
   as [CONTRIBUTING.md](CONTRIBUTING.md) "Before you push" and
-  [CHANGELOG.md](CHANGELOG.md) "Release process" prescribe. Two traps
-  the gate enforces (`make check-release-version`, in `make lint`):
-  record a consumer-facing change under `## [Unreleased]` before its
-  cut commit, never only in the cut commit itself; and never
-  extend a cut section: a post-cut change goes under
+  [CHANGELOG.md](CHANGELOG.md) "Release process" prescribe. Enforced by
+  `make check-release-version` (in `make lint`): record a
+  consumer-facing change under `## [Unreleased]` in a commit at or
+  after it, before its cut commit, never only in the cut commit
+  itself; never extend a cut section: a post-cut change goes under
   `## [Unreleased]` of the next version, cut the same way.
