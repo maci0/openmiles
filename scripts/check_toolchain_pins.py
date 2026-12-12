@@ -757,6 +757,26 @@ def uv_index_problems(pins):
         bad.extend(index_flag_problems(path, text))
         for m in cmd_re.finditer(text):
             cmd = m.group(1)
+            if path in (CI_YML, RELEASE_YML):
+                # A workflow command must clear the index environment itself
+                # (`env -u VAR`, or an empty `VAR=` prefix as the Makefile
+                # uses): forbidding a non-empty assignment in the file does
+                # not stop a job-level env widening resolution past PyPI.
+                line_end = text.find("\n", m.start())
+                line = text[text.rfind("\n", 0, m.start()) + 1 : line_end]
+                for needle in ("UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS"):
+                    cleared = (
+                        f"-u {needle}" in line
+                        or re.search(rf"(?:^|\s){needle}=(?:\s|$)", line)
+                        or f"{needle}=''" in line
+                    )
+                    if not cleared:
+                        print(
+                            f"{path.relative_to(ROOT)} UNPINNED  {cmd.strip()!r} leaves "
+                            f"{needle} ambient, so a job-level index env widens "
+                            "resolution past the named --default-index"
+                        )
+                        bad.append(f"{path.name} index env ambient")
             window = " ".join(text[m.start(1) :].split("\n", 2)[:2])
             if "--no-config" not in window:
                 print(
