@@ -394,6 +394,12 @@ test "closing a loaded library twice closes it once" {
     // dependency) still skips rather than failing.
     const path = if (native_os == .windows) "kernel32.dll" else "zig-out" ++ [_]u8{std.fs.path.sep} ++ "bin" ++ [_]u8{std.fs.path.sep} ++ "plugins" ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
     var lib = DynLib.open(path) catch return error.SkipZigTest;
+    // The first close must record itself, or the repeat below re-enters
+    // std's close over the undefined handle (munmap/dlclose crash). On
+    // POSIX the flag is the observable; WindowsDynLib has no such field,
+    // so the repeats pin it there by surviving.
+    lib.close();
+    if (@hasField(@TypeOf(lib), "closed")) try std.testing.expect(lib.closed);
     lib.close();
     lib.close();
 }

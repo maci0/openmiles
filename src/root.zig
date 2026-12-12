@@ -739,6 +739,18 @@ pub fn ailFileSize(filename: [*:0]const u8) u32 {
         return 0;
     };
     defer file.close(io);
+    // A directory (or device) opens read-only on POSIX and stats to its own
+    // length, which a caller would size a read buffer from before the read
+    // fails on it. Refuse a non-regular kind outright, as the write path
+    // already does for its final component.
+    const st = file.stat(io) catch |err| {
+        setFileErrorFmt("Cannot stat '{s}': {s}", .{ path, @errorName(err) });
+        return 0;
+    };
+    if (!@import("utils/limits.zig").isRegularKind(st.kind)) {
+        setFileErrorFmt("Not a file: '{s}'", .{path});
+        return 0;
+    }
     const file_len = file.length(io) catch |err| {
         setFileErrorFmt("Cannot stat '{s}': {s}", .{ path, @errorName(err) });
         return 0;

@@ -3037,7 +3037,10 @@ test "closing a driver twice closes it once" {
 test "closing a DLS device twice closes it once and restores the displaced driver once" {
     const allocator = testing.allocator;
     const app = try openmiles.MidiDriver.init(allocator);
-    const dls = api_dls.AIL_DLS_open(null, null, null, 0, 0, 0, 0) orelse return error.SkipZigTest;
+    // No libname: the open needs no soundfont fixture, so this body runs in
+    // every configuration. (It used to pass the gitignored test.sf2 name and
+    // skip on every CI checkout, so close-once/restore-once never ran.)
+    const dls = api_dls.AIL_DLS_open(null, null, null, 0, 0, 0, 0) orelse return error.NoDlsDevice;
     // The DLS device displaced the app driver as current.
     try testing.expectEqual(@as(?*openmiles.MidiDriver, dls), openmiles.lastMidiDriver());
     api_dls.AIL_DLS_close(dls, 0);
@@ -5862,10 +5865,14 @@ test "AIL_WAV_info reports the WAVE format tag and SDK fields" {
 
 test "AIL_WAV_file_write interprets the DIG_F format code (not a bit depth)" {
     const data: [64]u8 = @splat(0);
-    // Relative scratch path: "/tmp" is not writable on Windows (no C:\tmp), so
-    // keep the file next to the test's working directory and clean it up.
-    const path = "om_wavfmt_test.wav";
-    defer std.Io.Dir.cwd().deleteFile(openmiles.io, path) catch {};
+    // Per-test tmp dir, not a fixed cwd name: a fixed name collides with a
+    // parallel filtered run in the same tree and leaks into the checkout on
+    // a killed run. The path is spelled relative to the cwd (where the test
+    // binary runs) so the writers open it exactly as a game would.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [256]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, ".zig-cache{c}tmp{c}{s}{c}om_wavfmt_test.wav", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep }, 0);
     const H = struct {
         fn readWav(p: []const u8, buf: []u8) ![]u8 {
             const io = openmiles.io;
@@ -5907,8 +5914,12 @@ test "AIL_WAV_file_write interprets the DIG_F format code (not a bit depth)" {
 
 test "AIL_WAV_file_write reports a short write instead of a truncated file" {
     const data: [64]u8 = @splat(0);
-    const path = "om_wavshort_test.wav";
-    defer std.Io.Dir.cwd().deleteFile(openmiles.io, path) catch {};
+    // Per-test tmp dir (see the DIG_F test): unique per run, cleaned up by
+    // the TmpDir, and the fault hooks still match on the leaf name.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [256]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, ".zig-cache{c}tmp{c}{s}{c}om_wavshort_test.wav", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep }, 0);
     const Faults = struct {
         fn truncate(p: []const u8) ?usize {
             if (!std.mem.endsWith(u8, p, "om_wavshort_test.wav")) return null;
@@ -5926,8 +5937,8 @@ test "AIL_WAV_file_write reports a short write instead of a truncated file" {
     // prefix for a complete WAV.
     std.Io.Dir.cwd().access(openmiles.io, path, .{}) catch |err| try testing.expectEqual(error.FileNotFound, err);
     // AIL_file_write cleans up the same way.
-    const raw_path = "om_fileshort_test.bin";
-    defer std.Io.Dir.cwd().deleteFile(openmiles.io, raw_path) catch {};
+    var raw_buf: [256]u8 = undefined;
+    const raw_path = try std.fmt.bufPrintSentinel(&raw_buf, ".zig-cache{c}tmp{c}{s}{c}om_fileshort_test.bin", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep }, 0);
     const RawFaults = struct {
         fn truncate(p: []const u8) ?usize {
             if (!std.mem.endsWith(u8, p, "om_fileshort_test.bin")) return null;
@@ -5946,9 +5957,17 @@ test "write exports refuse a lying length and a '..' name before touching the fi
     // name built from level/save strings walks the truncating create out of
     // the caller's tree. Refusal must precede any create, so no file appears.
     var data: [64]u8 = @splat(0);
+    // Per-test tmp dir for the refusal-absence checks below: a fixed cwd
+    // name could be left by a killed earlier run and read as a create.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var wav_buf: [256]u8 = undefined;
+    const wav_path = try std.fmt.bufPrintSentinel(&wav_buf, ".zig-cache{c}tmp{c}{s}{c}om_wav_trav_test.wav", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep }, 0);
+    var bin_buf: [256]u8 = undefined;
+    const bin_path = try std.fmt.bufPrintSentinel(&bin_buf, ".zig-cache{c}tmp{c}{s}{c}om_file_trav_test.bin", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep }, 0);
     const lying: u32 = @intCast(openmiles.max_file_load_bytes + 1);
-    try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write("om_wav_lying_test.wav", @ptrCast(&data), lying, 22050, 3));
-    try testing.expectEqual(@as(i32, 0), api_file.AIL_file_write("om_file_lying_test.bin", @ptrCast(&data), lying));
+    try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write(wav_path, @ptrCast(&data), lying, 22050, 3));
+    try testing.expectEqual(@as(i32, 0), api_file.AIL_file_write(bin_path, @ptrCast(&data), lying));
 
     const trav_wav = "../om_wav_trav_test.wav";
     try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write(trav_wav, @ptrCast(&data), data.len, 22050, 3));
@@ -5956,7 +5975,10 @@ test "write exports refuse a lying length and a '..' name before touching the fi
     const trav_file = "../om_file_trav_test.bin";
     try testing.expectEqual(@as(i32, 0), api_file.AIL_file_write(trav_file, @ptrCast(&data), data.len));
     try testing.expect(std.mem.indexOf(u8, std.mem.span(api_file.AIL_file_error()), "'..'") != null);
-    // Nothing was created outside the working directory.
+    // Nothing was created: the lying-length names stay absent in the tmp
+    // dir, and the traversal names stay absent outside the working dir.
+    std.Io.Dir.cwd().access(openmiles.io, wav_path, .{}) catch |err| try testing.expectEqual(error.FileNotFound, err);
+    std.Io.Dir.cwd().access(openmiles.io, bin_path, .{}) catch |err| try testing.expectEqual(error.FileNotFound, err);
     std.Io.Dir.cwd().access(openmiles.io, trav_wav, .{}) catch |err| try testing.expectEqual(error.FileNotFound, err);
     std.Io.Dir.cwd().access(openmiles.io, trav_file, .{}) catch |err| try testing.expectEqual(error.FileNotFound, err);
 }
@@ -10449,6 +10471,15 @@ test "AIL_DLS_load_memory rejects an implausibly-large header size (no panic)" {
     const dls_drv = api_dls.AIL_DLS_open(md, drv, null, 0, 44100, 16, 2);
     try testing.expect(dls_drv != null);
     if (dls_drv) |d| api_dls.AIL_DLS_close(d, 0);
+
+    // A named library that cannot load fails the open (a handle with no bank
+    // would render silence as success) and restores the driver the failed
+    // device displaced as current, or the next AIL_open_midi_driver returns
+    // the freed device instead of the app's own driver.
+    const before = openmiles.lastMidiDriver();
+    try testing.expect(api_dls.AIL_DLS_open(null, null, "no-such-bank.sf2", 0, 0, 0, 0) == null);
+    try testing.expectEqual(before, openmiles.lastMidiDriver());
+    try testing.expect(!std.mem.eql(u8, "", std.mem.span(openmiles.lastErrorSnapshot())));
 }
 
 test "AIL_DLS_get_info writes AILDLSINFO to param 2 and PercentCPU to param 3 (SDK)" {
@@ -10470,7 +10501,24 @@ test "AIL_DLS_get_info writes AILDLSINFO to param 2 and PercentCPU to param 3 (S
     try testing.expect(std.mem.startsWith(u8, &info.Description, "OpenMiles DLS"));
     // No soundfont loaded -> GM not available, memory 0; CPU% written to param 3.
     try testing.expectEqual(@as(i32, 0), info.GMAvailable);
+    try testing.expectEqual(@as(i32, 0), info.CurrentDLSMemory);
+    try testing.expectEqual(@as(i32, 0), info.GMBankSize);
     try testing.expectEqual(@as(i32, 0), cpu);
+    // With a bank loaded the reported size is the bank's, and unloading
+    // zeroes it again: a stale length after unload would report the size of
+    // a bank the device no longer holds.
+    var bank_image: [4096]u8 = undefined;
+    const bank_len = minimalSf2(&bank_image, 0);
+    const bank = api_dls.AIL_DLS_load_memory(md, @ptrCast(&bank_image), 0) orelse return error.SoundfontLoadFailed;
+    api_dls.AIL_DLS_get_info(md, &info, &cpu);
+    try testing.expectEqual(@as(i32, 1), info.GMAvailable);
+    try testing.expectEqual(@as(i32, @intCast(bank_len)), info.CurrentDLSMemory);
+    try testing.expectEqual(@as(i32, @intCast(bank_len)), info.LargestSize);
+    api_dls.AIL_DLS_unload(md, bank);
+    api_dls.AIL_DLS_get_info(md, &info, &cpu);
+    try testing.expectEqual(@as(i32, 0), info.GMAvailable);
+    try testing.expectEqual(@as(i32, 0), info.CurrentDLSMemory);
+    try testing.expectEqual(@as(i32, 0), info.GMBankSize);
     // Null out-params and null driver are safe no-ops.
     api_dls.AIL_DLS_get_info(md, null, null);
     api_dls.AIL_DLS_get_info(null, &info, &cpu);
@@ -11375,26 +11423,39 @@ test "event decoder bounds the version-header chain" {
 }
 
 test "DLS unload C-ABI variants free a loaded soundfont" {
-    // The soundfont fixture is gitignored ("provide your own"). Without it the
-    // body cannot run, and a plain return would report a pass; SkipZigTest
-    // reports a skip, so a green suite states these four unload variants went
-    // untested.
-    const sf2_path_buf: [:0]const u8 = "test_media" ++ [_]u8{std.fs.path.sep} ++ "test.sf2";
-    const sf2_slice: []const u8 = sf2_path_buf[0..];
-    std.Io.Dir.cwd().access(openmiles.io, sf2_slice, .{}) catch return error.SkipZigTest;
+    // Built from minimalSf2 rather than the gitignored test_media/test.sf2
+    // fixture: the fixture path skipped on every CI checkout, so the four
+    // unload variants went untested there. Each variant frees the bank, so
+    // reload a fresh one before the next; the size the bank recorded goes
+    // with it, or AIL_DLS_get_info would report an unloaded bank's length.
     const hm = try openmiles.MidiDriver.init(testing.allocator);
     defer hm.deinit();
-    // Each unload variant frees the bank, so reload a fresh one before the next.
+    var image: [4096]u8 = undefined;
+    const image_len = minimalSf2(&image, 0);
     inline for (.{
         api_dls.AIL_DLS_unload,
         api_dls.AIL_DLS_unload_file,
         api_dls.DLSClose,
         api_dls.DLSUnloadFile,
     }) |unloadFn| {
-        const bank = api_dls.AIL_DLS_load_file(hm, sf2_path_buf.ptr, 0) orelse return error.SoundfontFixtureMissing;
+        const bank = api_dls.AIL_DLS_load_memory(hm, @ptrCast(&image), 0) orelse return error.SoundfontLoadFailed;
         try testing.expect(hm.soundfont != null);
+        try testing.expectEqual(@intFromPtr(bank), @intFromPtr(hm.soundfont.?));
+        try testing.expectEqual(@as(u32, 1), hm.soundfont_refs);
+        // A second load of the same image hands back the same bank with a
+        // second reference, so the first unload below answers only that
+        // load and the bank (and its size) stay.
+        const again = api_dls.AIL_DLS_load_memory(hm, @ptrCast(&image), 0) orelse return error.SoundfontLoadFailed;
+        try testing.expectEqual(bank, again);
+        try testing.expectEqual(@as(u32, 2), hm.soundfont_refs);
+        unloadFn(hm, bank);
+        try testing.expect(hm.soundfont != null);
+        try testing.expectEqual(@as(u32, 1), hm.soundfont_refs);
+        try testing.expectEqual(@as(u32, @intCast(image_len)), hm.soundfont_size_bytes);
+        // The last unload drops the bank and its recorded size.
         unloadFn(hm, bank);
         try testing.expect(hm.soundfont == null);
+        try testing.expectEqual(@as(u32, 0), hm.soundfont_size_bytes);
     }
 }
 

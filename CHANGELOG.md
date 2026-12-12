@@ -56,6 +56,9 @@ OpenMiles records notable changes using
   no longer reroutes it off the new filter or clears its back-reference
   while the new filter still tracks it: detach is a no-op for a sample the
   filter does not hold.
+- `AIL_file_size` refuses a directory: it answered with the directory's own
+  stat length instead of 0 with a file error, so a caller sizing a read
+  buffer from it read a buffer the read then failed on.
 
 ## [0.14.9] - 2026-12-12
 

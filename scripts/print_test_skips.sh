@@ -8,12 +8,14 @@
 # precondition, with its condition here:
 #
 #   * DLS unload C-ABI variants free a loaded soundfont
-#       (src/main_test.zig) - skips without the gitignored fixture
-#       test_media/test.sf2, i.e. on every CI checkout.
+#       (src/main_test.zig) - loads a built-in minimal SF2 image, so it runs
+#       in every configuration. Named here so scripts/check_test_skips.py
+#       accounts for it; it has no SkipZigTest site and no note prints.
 #   * closing a DLS device twice closes it once and restores the
-#     displaced driver once (src/main_test.zig) - skips when
-#     AIL_DLS_open fails to open a device (no soundfont/file), the
-#     same absent-fixture condition as the DLS unload variants.
+#     displaced driver once (src/main_test.zig) - opens with no libname,
+#     so it runs in every configuration; a null open is an error, not a
+#     skip. Named here so scripts/check_test_skips.py accounts for it; it
+#     has no SkipZigTest site and no note prints.
 #   * Miles 6 sample volume is linear ... / Miles 6 master volume ... /
 #     Miles 6 pan ... (src/main_test.zig) - skip when
 #     openmiles.mss_version >= 65. The default build pins mss-version 9
@@ -45,10 +47,6 @@
 #     (src/main_test.zig) - skips when AILSOUNDINFO has no channel_mask
 #     field (mss_version < 80). The default build (9) has it, so no note
 #     prints; named here so scripts/check_test_skips.py accounts for it.
-#   * closing a DLS device twice closes it once and restores the displaced driver once
-#     (src/main_test.zig) - skips when AIL_DLS_open returns null (no DLS
-#     device in this configuration); no note prints in the default
-#     configuration, named here so scripts/check_test_skips.py accounts for it.
 #   * closing a loaded library twice closes it once
 #     (src/utils/dynlib.zig) - opens the mock plugin the test step
 #     installs for the test target (kernel32.dll on Windows), so it
@@ -185,11 +183,6 @@ for arg in "$@"; do
   [ "${rc}" -eq 0 ] || exit 1
   exit 2
 done
-
-if [ ! -f test_media/test.sf2 ]; then
-  echo "note: 'DLS unload C-ABI variants free a loaded soundfont' skipped: no test_media/test.sf2 (gitignored fixture, provide your own)"
-  echo "note: 'closing a DLS device twice closes it once and restores the displaced driver once' skipped: AIL_DLS_open failed (no test_media/test.sf2, gitignored fixture, provide your own)"
-fi
 
 # Default mss-version is 9 (packed 90 >= 65): the three Miles 6.0/6.1
 # measurements skip in every default-config gate run.

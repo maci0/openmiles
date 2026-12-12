@@ -822,6 +822,13 @@ test "coverage: file/input.zig exports" {
     // Empty file-error buffer reads "No error" until a failure names one.
     try testing.expectEqualStrings("No error", std.mem.span(fl.AIL_file_error()));
     try testing.expectEqual(@as(u32, 0), fl.AIL_file_size("/nonexistent_om_test"));
+    // A directory sizes as no file at all: 0 with a named file error, never
+    // the directory's own length, which a caller would size a read buffer
+    // from and then fail to fill. The whole-file read refuses it too,
+    // instead of returning a buffer sized from that length.
+    try testing.expectEqual(@as(u32, 0), fl.AIL_file_size(".zig-cache"));
+    try testing.expect(!std.mem.eql(u8, "No error", std.mem.span(fl.AIL_file_error())));
+    try testing.expect(fl.AIL_file_read(".zig-cache", null) == null);
     try testing.expect(fl.AIL_file_type(sc(), 16) == 0); // all-zero scratch: unknown
     try testing.expect(fl.AIL_file_read("/nonexistent_om_test", null) == null);
     // Bytes this test owns, not the shared scratch, so the read-back compares
@@ -829,15 +836,18 @@ test "coverage: file/input.zig exports" {
     // AIL_file_write takes mss.h's `void FAR *`, and a @ptrCast from a const
     // pointer to it does not compile.
     var payload = [_]u8{ 0xDE, 0xAD, 0xBE, 0xEF };
-    // Registered before the write asserts: a failure below still removes the
-    // scratch file instead of leaving it in the working directory.
-    defer std.Io.Dir.cwd().deleteFile(openmiles.io, "om_cov_test.bin") catch {};
-    try testing.expectEqual(@as(i32, 1), fl.AIL_file_write("om_cov_test.bin", &payload, payload.len));
-    try testing.expectEqual(@as(u32, payload.len), fl.AIL_file_size("om_cov_test.bin"));
+    // Per-test tmp dir, not a fixed cwd name: parallel filtered runs in one
+    // tree would share the name, and a killed run leaks it into the checkout.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [256]u8 = undefined;
+    const cov_path = try std.fmt.bufPrintSentinel(&path_buf, ".zig-cache{c}tmp{c}{s}{c}om_cov_test.bin", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep }, 0);
+    try testing.expectEqual(@as(i32, 1), fl.AIL_file_write(cov_path, &payload, payload.len));
+    try testing.expectEqual(@as(u32, payload.len), fl.AIL_file_size(cov_path));
     // Read-back: the file just written must return its own bytes. Without the
     // comparison a short, empty, or stale read would pass, and
     // AIL_file_type/ailFileRead consumers would parse whatever came back.
-    const read_back = fl.AIL_file_read("om_cov_test.bin", null) orelse return error.NoReadBack;
+    const read_back = fl.AIL_file_read(cov_path, null) orelse return error.NoReadBack;
     defer mem.AIL_mem_free_lock(read_back);
     try testing.expectEqualSlices(u8, &payload, @as([*]const u8, @ptrCast(read_back))[0..payload.len]);
     // A write into a nonexistent directory must leave a message: a bare 0
@@ -1262,20 +1272,21 @@ test "coverage: lifecycle / driver open-close exports" {
     // 8 zero bytes at DIG_F 1 (16-bit mono); success is the documented 1 and
     // the bytes on disk must be a RIFF/WAVE header, not a gap.
     const wbytes = [_]u8{ 0, 0, 0, 0, 0, 0, 0, 0 };
-    // Registered before the write asserts: a failure below still removes the
-    // scratch file instead of leaving it in the working directory.
-    defer std.Io.Dir.cwd().deleteFile(openmiles.io, "om_cov.wav") catch {};
-    try testing.expectEqual(@as(i32, 1), dg.AIL_WAV_file_write("om_cov.wav", @ptrCast(@constCast(&wbytes)), wbytes.len, 44100, 1));
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [256]u8 = undefined;
+    const wav_path = try std.fmt.bufPrintSentinel(&path_buf, ".zig-cache{c}tmp{c}{s}{c}om_cov.wav", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep }, 0);
+    try testing.expectEqual(@as(i32, 1), dg.AIL_WAV_file_write(wav_path, @ptrCast(@constCast(&wbytes)), wbytes.len, 44100, 1));
     {
         var hdr: [4]u8 = undefined;
-        const f = std.Io.Dir.cwd().openFile(openmiles.io, "om_cov.wav", .{}) catch return error.NoWavWritten;
+        const f = std.Io.Dir.cwd().openFile(openmiles.io, wav_path, .{}) catch return error.NoWavWritten;
         defer f.close(openmiles.io);
         const n = f.readPositionalAll(openmiles.io, &hdr, 0) catch return error.NoWavWritten;
         try testing.expectEqual(@as(usize, 4), n);
         try testing.expectEqualStrings("RIFF", &hdr);
     }
     // Invalid rate is refused (0) before any file is created.
-    try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write("om_cov.wav", @ptrCast(@constCast(&wbytes)), wbytes.len, 0, 1));
+    try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write(wav_path, @ptrCast(@constCast(&wbytes)), wbytes.len, 0, 1));
 
     // XMIDI driver close (open covered in midi test).
     const xm = md.AIL_open_XMIDI_driver(0) orelse return error.NoXmidi;
