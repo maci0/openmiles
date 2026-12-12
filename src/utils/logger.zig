@@ -1249,9 +1249,12 @@ test "openLogFile exclusive refuses a link where the log name was absent" {
 test "a contended emit drops instead of blocking the audio thread" {
     mutex.lockUncancelable(io);
     defer mutex.unlock(io);
-    const dropped_before = emit_dropped_reported.load(.acquire);
+    // Reset the once-flag active: only a drop by this contended emit can
+    // set it, so a blocking emit (or one that drops without reporting)
+    // fails here instead of passing on a sibling test's earlier drop.
+    _ = emit_dropped_reported.swap(false, .acq_rel);
     emit("openmiles: must not block\n");
-    try testing.expect(emit_dropped_reported.load(.acquire) or dropped_before);
+    try testing.expect(emit_dropped_reported.load(.acquire));
 }
 
 test "emit stages past a full stage without touching the file" {

@@ -5459,7 +5459,10 @@ test "buildAdpcmWav carries the IMA step index across block headers (MSS parity)
     // block's header begins at 60 + 256; its byte +2 is the carried step index.
     const block_size: usize = 256;
     const second_block_stepidx = wav[60 + block_size + 2];
-    try testing.expect(second_block_stepidx != 0);
+    // Exact carried value for this signal, not just non-zero: a carried
+    // index of e.g. 1 (barely adapted) would pass != 0 while diverging
+    // from MSS step tracking from block 2 on.
+    try testing.expectEqual(@as(u8, 84), second_block_stepidx);
     try testing.expect(second_block_stepidx <= 88); // valid IMA step index range
     // First block always starts at step index 0 (MSS inits lstepi=0 once).
     try testing.expectEqual(@as(u8, 0), wav[60 + 2]);
@@ -12778,6 +12781,10 @@ test "StreamSource.setSlotCount clamps to the SDK ring range" {
 
     // Below mss.h's low end: the ring still offers min_slots fillable slots.
     ss.setSlotCount(0);
+    // Pin the stored depth directly: bufferReady below would also pass at
+    // 2 by coincidence if a sibling test left slot_count at 2 and the
+    // clamp stored 0/1 but the probe loop started at current.
+    try testing.expectEqual(openmiles.StreamSource.min_slots, ss.slot_count);
     _ = ss.loadBuffer(0, &pcm, pcm.len);
     _ = ss.loadBuffer(1, &pcm, pcm.len);
     try testing.expectEqual(@as(i32, -1), ss.bufferReady());
@@ -12786,6 +12793,7 @@ test "StreamSource.setSlotCount clamps to the SDK ring range" {
     // is silently dropped, not submitted, so the app's fill is reported as
     // taken by a ring that never plays it.
     ss.setSlotCount(99);
+    try testing.expectEqual(openmiles.StreamSource.max_slots, ss.slot_count);
     var i: usize = 2;
     while (i < openmiles.StreamSource.max_slots) : (i += 1) _ = ss.loadBuffer(i, &pcm, pcm.len);
     try testing.expectEqual(@as(i32, -1), ss.bufferReady());
