@@ -362,7 +362,7 @@ fn mixTimeMsToFrames(mix_ms: u64, sample_rate: u32) u64 {
 fn engineTimeFrames(self: *DigitalDriver) u64 {
     if (!root.clock.isVirtual()) return ma.ma_engine_get_time_in_pcm_frames(&self.engine);
     // A clock at the epoch reads 0, so 0 cannot mean "no base yet";
-    // CapturedOnceI64 tracks that in its own state word.
+    // CapturedOnceI64 (utils/atomic64.zig) tracks that in its own state word.
     const base: i64 = self.virtual_base_ns.read() orelse self.virtual_base_ns.capture(root.nowNs());
     // i128: a clock rebased between capture and now can put the two readings
     // on opposite ends of i64, where the subtraction panics (debug) or wraps.
@@ -788,161 +788,6 @@ pub const max_digital_samples: usize = 1024;
 /// caller allocating in a loop still stops here.
 pub const max_3d_samples: usize = 4096;
 
-/// A 64-bit value behind 32-bit atomics only, for the 32-bit DLL target:
-/// `@atomicLoad` on `std.atomic.Value(i64)` does not compile for
-/// x86-windows. Two 32-bit halves sit behind a sequence word, and a reader
-/// retries while the sequence changed or is odd, so it never sees a torn
-/// pair. The writer bumps the sequence to odd, writes both halves, then
-/// stores it back even (.release), so no reader pairs a new half with an
-/// old one. Exactly-once capture (`capture`) and repeated exchanges
-/// (`swap`/`fetchSub`, for the serve baseline) share the same halves.
-const CapturedOnceI64 = struct {
-    /// Even: stable. Odd: a writer owns the halves.
-    seq: std.atomic.Value(u32) = .init(0),
-    lo: std.atomic.Value(u32) = .init(0),
-    hi: std.atomic.Value(u32) = .init(0),
-
-    fn readUnchecked(self: *const CapturedOnceI64) i64 {
-        const bits = (@as(u64, self.hi.load(.monotonic)) << 32) | @as(u64, self.lo.load(.monotonic));
-        return @bitCast(bits);
-    }
-
-    fn writeUnchecked(self: *CapturedOnceI64, v: i64) void {
-        const bits: u64 = @bitCast(v);
-        self.lo.store(@truncate(bits), .monotonic);
-        self.hi.store(@truncate(bits >> 32), .monotonic);
-    }
-
-    /// The captured value, or null if nothing was ever captured. A null
-    /// reader may race others into capture; capture resolves that race.
-    /// Legacy state word 0/1/2 is read as seq: 0 or 2 both mean stable;
-    /// a capture in flight (odd) spins until it publishes.
-    fn read(self: *const CapturedOnceI64) ?i64 {
-        while (true) {
-            const s0 = self.seq.load(.acquire);
-            if (s0 == 0) return null;
-            if (s0 % 2 == 1) {
-                std.atomic.spinLoopHint();
-                continue;
-            }
-            const v = self.readUnchecked();
-            if (self.seq.load(.acquire) == s0) return v;
-        }
-    }
-
-    /// Capture `v` unless already captured; return the value in force, so a
-    /// race loser uses the winner's origin.
-    fn capture(self: *CapturedOnceI64, v: i64) i64 {
-        // Claim an empty cell by seq 0 -> 1; only the winner writes.
-        if (self.seq.cmpxchgStrong(0, 1, .acquire, .monotonic) == null) {
-            self.writeUnchecked(v);
-            self.seq.store(2, .release);
-            return v;
-        }
-        return self.read() orelse v;
-    }
-
-    /// Store `v`, returning the previous value. Writers serialize on the
-    /// sequence word: claim an even seq by CAS, publish at seq + 2.
-    pub fn store(self: *CapturedOnceI64, v: i64) void {
-        _ = self.swap(v);
-    }
-
-    pub fn load(self: *const CapturedOnceI64) i64 {
-        return self.read() orelse 0;
-    }
-
-    fn swap(self: *CapturedOnceI64, v: i64) i64 {
-        while (true) {
-            const s = self.seq.load(.acquire);
-            if (s % 2 == 1) {
-                std.atomic.spinLoopHint();
-                continue;
-            }
-            if (self.seq.cmpxchgStrong(s, s + 1, .acq_rel, .monotonic) != null) continue;
-            const prev = self.readUnchecked();
-            self.writeUnchecked(v);
-            self.seq.store(s + 2, .release);
-            return prev;
-        }
-    }
-
-    /// Subtract `delta` from the stored value. Same claim as `swap`.
-    fn fetchSub(self: *CapturedOnceI64, delta: i64) i64 {
-        while (true) {
-            const s = self.seq.load(.acquire);
-            if (s % 2 == 1) {
-                std.atomic.spinLoopHint();
-                continue;
-            }
-            if (self.seq.cmpxchgStrong(s, s + 1, .acq_rel, .monotonic) != null) continue;
-            const prev = self.readUnchecked();
-            self.writeUnchecked(prev -% delta);
-            self.seq.store(s + 2, .release);
-            return prev;
-        }
-    }
-};
-
-/// An i64 exchanged atomically without 64-bit atomics: two 32-bit halves
-/// behind a spinlock word, because `@atomicStore`/`@atomicRmw` on
-/// `std.atomic.Value(i64)` does not compile for x86-windows, the DLL's
-/// target (house rule of `CapturedOnceI64` above). Only `serve()` and its
-/// test twin touch it, once per serve, so the lock is uncontended in
-/// practice; a racing second serve spins briefly, then measures from the
-/// winner's reading, which is exactly the claimed-interval semantics.
-const LockedI64 = struct {
-    lock: std.atomic.Value(u32) = .init(0),
-    lo: std.atomic.Value(u32) = .init(0),
-    hi: std.atomic.Value(u32) = .init(0),
-
-    fn lockWord(self: *LockedI64) void {
-        while (self.lock.cmpxchgWeak(0, 1, .acquire, .monotonic) != null) {
-            std.atomic.spinLoopHint();
-        }
-    }
-
-    fn unlockWord(self: *LockedI64) void {
-        self.lock.store(0, .release);
-    }
-
-    pub fn load(self: *LockedI64) i64 {
-        self.lockWord();
-        defer self.unlockWord();
-        const bits = (@as(u64, self.hi.load(.monotonic)) << 32) | @as(u64, self.lo.load(.monotonic));
-        return @bitCast(bits);
-    }
-
-    pub fn store(self: *LockedI64, v: i64) void {
-        const bits: u64 = @bitCast(v);
-        self.lockWord();
-        defer self.unlockWord();
-        self.lo.store(@truncate(bits), .monotonic);
-        self.hi.store(@truncate(bits >> 32), .monotonic);
-    }
-
-    /// Exchange `v` in, returning the previous reading (atomic swap).
-    pub fn swap(self: *LockedI64, v: i64) i64 {
-        const bits: u64 = @bitCast(v);
-        self.lockWord();
-        defer self.unlockWord();
-        const prev_bits = (@as(u64, self.hi.load(.monotonic)) << 32) | @as(u64, self.lo.load(.monotonic));
-        self.lo.store(@truncate(bits), .monotonic);
-        self.hi.store(@truncate(bits >> 32), .monotonic);
-        return @bitCast(prev_bits);
-    }
-
-    pub fn fetchSub(self: *LockedI64, delta: i64) void {
-        self.lockWord();
-        defer self.unlockWord();
-        const cur_bits = (@as(u64, self.hi.load(.monotonic)) << 32) | @as(u64, self.lo.load(.monotonic));
-        const next: i64 = @bitCast(cur_bits -% @as(u64, @bitCast(delta)));
-        const bits: u64 = @bitCast(next);
-        self.lo.store(@truncate(bits), .monotonic);
-        self.hi.store(@truncate(bits >> 32), .monotonic);
-    }
-};
-
 pub const DigitalDriver = struct {
     engine: ma.ma_engine,
     allocator: std.mem.Allocator,
@@ -999,7 +844,7 @@ pub const DigitalDriver = struct {
     // ms delta drops every serve not crossing a ms boundary. Atomic: two
     // AIL_serve callers (game thread, audio thread) exchanging through this
     // pair must not tear the i64 or both integrate the same interval.
-    last_serve_ns: LockedI64 = .{},
+    last_serve_ns: root.atomic64.AtomicI64 = .{},
     // Whether last_serve_ns holds a reading; 0 is a valid reading (virtual
     // clock at 0), so a flag rather than a sentinel.
     serve_started: std.atomic.Value(bool) = .init(false),
@@ -1013,7 +858,7 @@ pub const DigitalDriver = struct {
     auto_update_count: std.atomic.Value(u32) = .init(0),
     // Origin of the virtual engine clock (see engineTimeFrames), captured on
     // first use.
-    virtual_base_ns: CapturedOnceI64 = .{},
+    virtual_base_ns: root.atomic64.CapturedOnceI64 = .{},
     // Bit-stored atomics: setters write from the game thread while
     // effectiveDoppler/sample init and the getters read from any thread.
     rolloff_factor_bits: std.atomic.Value(u32) = .init(@bitCast(@as(f32, 1.0))),
@@ -1453,7 +1298,7 @@ pub const DigitalDriver = struct {
         // having stored their own reading, and the next serve measures from
         // whichever store lands last.
         if (!self.serve_started.swap(true, .acq_rel)) {
-            self.last_serve_ns.store(now);
+            self.last_serve_ns.store(now, .release);
             return;
         }
         // Claim this interval once: xchg hands the previous reading to one
@@ -1461,7 +1306,7 @@ pub const DigitalDriver = struct {
         // i128 gap: a clock rebase can put the two readings on opposite
         // ends of i64, where the subtraction panics/wraps; the clamp reads
         // a negative gap as zero elapsed either way.
-        const prev = self.last_serve_ns.swap(now);
+        const prev = self.last_serve_ns.swap(now, .acq_rel);
         const gap_ns: i128 = @as(i128, now) - @as(i128, prev);
         const dt: f32 = @floatCast(@as(f64, @floatFromInt(@max(@as(i128, 0), gap_ns))) / std.time.ns_per_ms);
         // No auto source (or zero elapsed time), nothing to advance: with
@@ -3870,7 +3715,7 @@ test "serve walks only auto-updating 3D sources, and toggling off drops the tick
     try std.testing.expectEqual(@as(u32, 1), drv.auto_update_count.load(.acquire));
 
     drv.serve(); // baseline
-    drv.last_serve_ns.fetchSub(std.time.ns_per_ms); // 1 ms of frame time
+    _ = drv.last_serve_ns.fetchSub(std.time.ns_per_ms, .acq_rel); // 1 ms of frame time
     drv.serve();
     try std.testing.expectApproxEqAbs(@as(f32, 1.0), auto_s.pos_x, 0.01);
     try std.testing.expectEqual(@as(f32, 0.0), manual_s.pos_x);
@@ -3878,7 +3723,7 @@ test "serve walks only auto-updating 3D sources, and toggling off drops the tick
     auto_s.setAutoUpdate(false);
     try std.testing.expectEqual(@as(usize, 0), drv.auto_samples_3d.items.len);
     try std.testing.expectEqual(@as(u32, 0), drv.auto_update_count.load(.acquire));
-    drv.last_serve_ns.fetchSub(std.time.ns_per_ms);
+    _ = drv.last_serve_ns.fetchSub(std.time.ns_per_ms, .acq_rel);
     drv.serve();
     try std.testing.expectApproxEqAbs(@as(f32, 1.0), auto_s.pos_x, 0.01);
 }
@@ -3917,24 +3762,6 @@ test "dead reckoning saturates instead of storing an infinite position" {
     s3d.updatePositionExplicit(1.0e30);
     try std.testing.expect(std.math.isFinite(s3d.pos_x));
     try std.testing.expect(std.math.isFinite(s3d.pos_y));
-}
-
-test "the virtual clock origin is captured once, and keeps all 64 bits" {
-    // Two 32-bit halves (no 64-bit atomics on the DLL's x86 target): check
-    // the wide value, the first capture, and no recapture.
-    var c: CapturedOnceI64 = .{};
-    try std.testing.expectEqual(@as(?i64, null), c.read());
-
-    const wide: i64 = @bitCast(@as(u64, 0x1234_5678_9abc_def0));
-    try std.testing.expectEqual(wide, c.capture(wide));
-    try std.testing.expectEqual(wide, c.read());
-    // A later proposal gets the first origin back, so racers share a base.
-    try std.testing.expectEqual(wide, c.capture(1));
-
-    // Halves differing in sign: what a 32-bit-wide store would flatten.
-    var neg: CapturedOnceI64 = .{};
-    try std.testing.expectEqual(@as(i64, -2), neg.capture(-2));
-    try std.testing.expectEqual(@as(i64, -2), neg.read());
 }
 
 test "mixer milliseconds convert to engine frames at the engine rate" {

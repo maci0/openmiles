@@ -1,6 +1,30 @@
-//! Small container helpers shared by the engine's handle registries.
+//! Small helpers shared by the engine's handle registries and the
+//! open-handle ceilings: atomic slot claim/release and list edits.
 //!
 //! Leaf module: touches no engine state, so any layer may use it.
+
+const std = @import("std");
+const testing = std.testing;
+
+/// Claim one slot of a live-handle ceiling counter; false when the
+/// counter is already at `ceiling`. Claim before opening (the open
+/// itself is slow and racy), release on every early-out and in
+/// `deinit`. One definition for every ceiling site, so the claim
+/// ordering and memory ordering cannot drift between copies.
+pub fn claimSlot(counter: *std.atomic.Value(usize), ceiling: usize) bool {
+    while (true) {
+        const cur = counter.load(.acquire);
+        if (cur >= ceiling) return false;
+        if (counter.cmpxchgWeak(cur, cur + 1, .acq_rel, .acquire) == null) return true;
+    }
+}
+
+/// Give one claimed slot back. Pairs `claimSlot`; the caller guarantees
+/// a claim is held (its own handle is closing, or an open failed past
+/// the claim).
+pub fn releaseSlot(counter: *std.atomic.Value(usize)) void {
+    _ = counter.fetchSub(1, .acq_rel);
+}
 
 /// Drop the first entry equal to `item`, if any. Callers' registries hold
 /// distinct handles, so the first match is the only one; a miss is the normal
@@ -28,8 +52,19 @@ pub fn removeAt(list: anytype, index: usize, fixup: anytype) void {
     if (moved) |m| fixup(m, index);
 }
 
-const std = @import("std");
-const testing = std.testing;
+test "claimSlot stops at the ceiling and releaseSlot gives the slot back" {
+    var live: std.atomic.Value(usize) = .init(0);
+    try testing.expect(claimSlot(&live, 2));
+    try testing.expect(claimSlot(&live, 2));
+    try testing.expect(!claimSlot(&live, 2));
+    try testing.expectEqual(@as(usize, 2), live.load(.acquire));
+    releaseSlot(&live);
+    try testing.expect(claimSlot(&live, 2));
+    try testing.expect(!claimSlot(&live, 2));
+    releaseSlot(&live);
+    releaseSlot(&live);
+    try testing.expectEqual(@as(usize, 0), live.load(.acquire));
+}
 
 test "removeFirst drops only the first match and leaves a miss unchanged" {
     var list: std.ArrayListUnmanaged(u32) = .empty;

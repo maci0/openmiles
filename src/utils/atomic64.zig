@@ -94,6 +94,75 @@ pub const AtomicI64 = struct {
     }
 };
 
+/// Exactly-once capture over the same seqlock halves: the first
+/// `capture(v)` publishes `v` and wins; later captures and `read()`
+/// return the winner's value. `read()` is null until captured, so a
+/// zero value stays distinguishable from "no value yet". Distinct
+/// from the plain atomics above: it needs the never-captured state
+/// aligned atomics have no spelling for.
+pub const CapturedOnceI64 = struct {
+    /// Even: stable. Odd: a writer owns the halves. 0 also means
+    /// never captured, so the first claim is a CAS on seq 0 -> 1.
+    seq: std.atomic.Value(u32) = .init(0),
+    lo: std.atomic.Value(u32) = .init(0),
+    hi: std.atomic.Value(u32) = .init(0),
+
+    fn readUnchecked(self: *const CapturedOnceI64) i64 {
+        return @bitCast((@as(u64, self.hi.load(.monotonic)) << 32) | @as(u64, self.lo.load(.monotonic)));
+    }
+
+    fn writeUnchecked(self: *CapturedOnceI64, v: i64) void {
+        const bits: u64 = @bitCast(v);
+        self.lo.store(@truncate(bits), .monotonic);
+        self.hi.store(@truncate(bits >> 32), .monotonic);
+    }
+
+    /// The captured value, or null if nothing was ever captured. A null
+    /// reader may race others into capture; capture resolves that race.
+    /// Reads the state word as seq: 0 means never captured; a capture
+    /// in flight (odd) spins until it publishes.
+    pub fn read(self: *const CapturedOnceI64) ?i64 {
+        while (true) {
+            const s0 = self.seq.load(.acquire);
+            if (s0 == 0) return null;
+            if (s0 % 2 == 1) {
+                std.atomic.spinLoopHint();
+                continue;
+            }
+            const v = self.readUnchecked();
+            if (self.seq.load(.acquire) == s0) return v;
+        }
+    }
+
+    /// Capture `v` unless already captured; return the value in force, so a
+    /// race loser uses the winner's origin.
+    pub fn capture(self: *CapturedOnceI64, v: i64) i64 {
+        // Claim an empty cell by seq 0 -> 1; only the winner writes.
+        if (self.seq.cmpxchgStrong(0, 1, .acquire, .monotonic) == null) {
+            self.writeUnchecked(v);
+            self.seq.store(2, .release);
+            return v;
+        }
+        return self.read() orelse v;
+    }
+};
+
+test "CapturedOnceI64 captures once and keeps all 64 bits" {
+    var c: CapturedOnceI64 = .{};
+    try std.testing.expectEqual(@as(?i64, null), c.read());
+
+    const wide: i64 = @bitCast(@as(u64, 0x1234_5678_9abc_def0));
+    try std.testing.expectEqual(wide, c.capture(wide));
+    try std.testing.expectEqual(wide, c.read());
+    // A later proposal gets the first origin back, so racers share a base.
+    try std.testing.expectEqual(wide, c.capture(1));
+
+    // Halves differing in sign: what a 32-bit-wide store would flatten.
+    var neg: CapturedOnceI64 = .{};
+    try std.testing.expectEqual(@as(i64, -2), neg.capture(-2));
+    try std.testing.expectEqual(@as(i64, -2), neg.read());
+}
+
 /// `u64` twin of `AtomicI64`, for bit-stored f64 fields.
 pub const AtomicU64 = struct {
     bits: Bits = .{},
