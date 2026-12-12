@@ -361,14 +361,37 @@ pub fn writeWholeFile(io: std.Io, path: []const u8, bytes: []const u8) !usize {
 pub fn openFile(io: std.Io, path: []const u8, options: std.Io.Dir.OpenFileOptions) !std.Io.File {
     if (fault) |f| if (f.open) |hook| if (hook(path)) |err| return err;
     const absolute = std.fs.path.isAbsolute(path);
-    return (if (absolute) std.Io.Dir.openFileAbsolute(io, path, options) else std.Io.Dir.cwd().openFile(io, path, options)) catch |err| {
+    // Pre-open stat: refuse a FIFO/device/directory by path so opening one
+    // cannot block the caller thread (a FIFO open waits for a writer). The
+    // post-open stat on the handle still proves the opened object; a
+    // stat that fails falls through to the open, whose error reports it.
+    if (std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = true })) |st| {
+        if (!limits.isRegularKind(st.kind)) return error.NotRegularFile;
+    } else |_| {}
+    const file = (if (absolute) std.Io.Dir.openFileAbsolute(io, path, options) else std.Io.Dir.cwd().openFile(io, path, options)) catch |err| {
         var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
         const resolved = retryPath(path, &resolved_buf) orelse return err;
-        return (if (absolute) std.Io.Dir.openFileAbsolute(io, resolved, options) else std.Io.Dir.cwd().openFile(io, resolved, options)) catch |retry_err| {
+        const retry = (if (absolute) std.Io.Dir.openFileAbsolute(io, resolved, options) else std.Io.Dir.cwd().openFile(io, resolved, options)) catch |retry_err| {
             reportRetryFailure(path, err, resolved, retry_err);
             return retry_err;
         };
+        if (!limits.isRegularKind((retry.stat(io) catch {
+            retry.close(io);
+            return error.FileOpenFailed;
+        }).kind)) {
+            retry.close(io);
+            return error.NotRegularFile;
+        }
+        return retry;
     };
+    if (!limits.isRegularKind((file.stat(io) catch {
+        file.close(io);
+        return error.FileOpenFailed;
+    }).kind)) {
+        file.close(io);
+        return error.NotRegularFile;
+    }
+    return file;
 }
 
 /// Name both failures when a case-insensitive retry also fails. Only the
@@ -646,4 +669,27 @@ test "writeWholeFile leaves the previous file intact on a short write" {
     const after = try tmp.dir.readFileAlloc(io, "save.bin", testing.allocator, .unlimited);
     defer testing.allocator.free(after);
     try testing.expectEqualSlices(u8, "new", after);
+}
+
+test "openFile refuses a directory and accepts a regular file through a symlink" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const seed = try tmp.dir.createFile(io, "real.wav", .{});
+    try seed.writeStreamingAll(io, "RIFFxxxxWAVEfmt ");
+    seed.close(io);
+    try tmp.dir.createDir(io, "subdir", .default_dir);
+    try tmp.dir.symLink(io, "real.wav", "link.wav", .{});
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(io, &dir_buf);
+    const dir_path = dir_buf[0..dir_len];
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dirp = try std.fmt.bufPrint(&path_buf, "{s}{c}subdir", .{ dir_path, std.fs.path.sep });
+    try testing.expectError(error.NotRegularFile, openFile(io, dirp, .{}));
+    var link_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const linkp = try std.fmt.bufPrint(&link_buf, "{s}{c}link.wav", .{ dir_path, std.fs.path.sep });
+    const f = try openFile(io, linkp, .{});
+    defer f.close(io);
+    try testing.expectEqual(@as(u64, 16), try f.length(io));
 }

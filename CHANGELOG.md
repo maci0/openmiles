@@ -63,6 +63,12 @@ OpenMiles records notable changes using
   file holds wrappers only and no longer mutates the owner's
   `g_instances`/`g_root`/`g_cached`/`g_persists` storage. No
   caller-visible behaviour change.
+- The shared file-open seam (`src/utils/fs_compat.zig`) refuses a
+  non-regular path (directory, FIFO, or device) by pre-open stat and by
+  post-open kind check, so `readWholeFile`, `AIL_file_read`, and
+  `Sample.loadFromFile` cannot block on opening a FIFO or load a
+  directory's stat length as a file image. A symlink to a regular file
+  still opens.
 
 ## [0.14.11] - 2026-12-12
 
