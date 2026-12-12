@@ -11685,6 +11685,24 @@ test "Miles sound instances filter by label query" {
     try testing.expectEqualStrings("music_a", std.mem.span(info.UsedSound.?));
 }
 
+test "Miles label query past the stack-cache cap matches the ninth label" {
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
+
+    // Nine labels overflow labelMatch's 8-span stack cache; the per-term
+    // fallback must still find the ninth label and reject a miss.
+    _ = api_miles.MilesStartSoundInstance(null, cstr2("many_a"), 0, 0, cstr2("l1,l2,l3,l4,l5,l6,l7,l8,l9"), null, 0, 0);
+    var nx: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
+    var info: api_miles.MILESEVENTSOUNDINFO = undefined;
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("l9"), 0, @ptrCast(&info)));
+    try testing.expectEqualStrings("many_a", std.mem.span(info.UsedSound.?));
+    nx = @ptrFromInt(std.math.maxInt(usize));
+    try testing.expectEqual(@as(i32, 0), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("nope"), 0, @ptrCast(&info)));
+    // Multi-term query: a late term matching the ninth label still hits.
+    nx = @ptrFromInt(std.math.maxInt(usize));
+    try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, cstr2("nope l9"), 0, @ptrCast(&info)));
+}
+
 test "MilesSetSoundLabelLimits caps concurrent sounds per label (evicts oldest)" {
     api_miles.MilesShutdownEventSystem();
     defer api_miles.MilesShutdownEventSystem();
@@ -12839,18 +12857,19 @@ test "perf: enumerating instances is linear, not quadratic" {
     }
     try testing.expectEqual(@as(usize, 1), seen2);
     // Per entry the charges are bounded: one visit, one glob attempt,
-    // the 4 query bytes and that entry's label bytes tokenized, and at
-    // most one step per pattern or text byte the match consumes (the
-    // query holds no '*', so no star retry can re-consume text; each
-    // step advances the pattern or the text). The glob step bound is
-    // therefore query bytes plus label bytes per entry. Probes add at
-    // most log_steps for the terminating call. A rescan-from-head walk
-    // doubles every charge; a linear skip-to-cursor scans the N-1
-    // prefix on that terminating call (each entry's visit counted),
-    // failing the bound below.
+    // the 4 query bytes and that entry's label bytes tokenized once
+    // (labelMatch caches the entry's label spans per entry, not per
+    // term), and at most one step per pattern or text byte the match
+    // consumes (the query holds no '*', so no star retry can re-consume
+    // text; each step advances the pattern or the text). The glob step
+    // bound is therefore query bytes plus label bytes per entry.
+    // Probes add at most log_steps for the terminating call. A
+    // rescan-from-head walk doubles every charge; a linear
+    // skip-to-cursor scans the N-1 prefix on that terminating call
+    // (each entry's visit counted), failing the bound below.
     var label_bytes: usize = 0;
     for (ev.g_instances.items) |inst| label_bytes += inst.labels.len;
-    const walk2_bound: usize = 2 * (N - 1) + 4 * (N - 1) + label_bytes + (1 + label_bytes) + label_bytes + (4 + label_bytes) + log_steps;
+    const walk2_bound: usize = 2 * (N - 1) + 4 * (N - 1) + label_bytes + (1 + label_bytes) + log_steps;
     try testing.expect(ev.enumerate_for_test_visits >= label_bytes);
     try testing.expect(ev.enumerate_for_test_visits <= walk2_bound);
     // Bound the terminating call alone: no scans past the cursor, only
@@ -12890,8 +12909,8 @@ test "perf: enumerating instances is linear, not quadratic" {
     }
     try testing.expectEqual(@as(usize, 0), seen3);
     // Visits (N entries) plus per entry: the query and label tokenize
-    // bytes, one glob attempt plus its per-attempt labels sweep, and
-    // glob steps. One step per star retry
+    // bytes (once per entry: labelMatch caches label spans), one glob
+    // attempt, and glob steps. One step per star retry
     // at most (each retry advances the text by one), each retry
     // re-consuming at most the pattern tail past the last star (5
     // bytes), so steps per entry stay within
@@ -12899,21 +12918,19 @@ test "perf: enumerating instances is linear, not quadratic" {
     // query length plus this entry's label length, summed here.
     var walk3_label_bytes: usize = 0;
     for (ev.g_instances.items) |inst| walk3_label_bytes += inst.labels.len;
-    const walk3_bound: usize = N + walk3_label_bytes + star_pat_len * N + (1 + walk3_label_bytes) + N +
+    const walk3_bound: usize = N + walk3_label_bytes + star_pat_len * N + N +
         N * (star_pat_len + 5 * (long_len + 1));
     try testing.expect(ev.enumerate_for_test_visits >= walk3_label_bytes);
     try testing.expect(ev.enumerate_for_test_visits <= walk3_bound);
 
-    // Many query terms against one long label: the per-attempt labels
-    // sweep is the verdict. The query's 200 terms ("zz" each, joined by
-    // commas) never match the all-'a' label, so every entry runs every
-    // term attempt. Total attempts are then terms x entries, and each
-    // charges one labels sweep; a label tokenize charged only once per
-    // visited entry reads the same total whatever the term count and
-    // passes while a per-term rescan shape costs terms x labels.
-    // Charging per attempt makes the total move with the term count,
-    // and this bound (one sweep per attempt, glob steps per attempt
-    // charged separately) separates the current shape from a rescan.
+    // Many query terms against one long label: labelMatch tokenizes
+    // labels once per entry into a stack cache, so the labels sweep
+    // charges once per entry whatever the term count. The query's 200
+    // terms ("zz" each, joined by commas) never match the all-'a'
+    // label, so every entry runs every term attempt (one glob attempt
+    // charge each); a per-term label tokenize rescan would charge
+    // terms x labels and land far past the bound below, which carries
+    // one sweep per entry plus one attempt per term x entry.
     const many_terms: usize = 200;
     const term_len: usize = 2; // "zz"
     // Wire length is terms*term_len + (terms-1) commas = 599, then NUL.
@@ -12936,29 +12953,25 @@ test "perf: enumerating instances is linear, not quadratic" {
     // Attempts: many_terms per entry, N entries. Per attempt the glob
     // steps are at most term_len (a nonmatching first character exits
     // the two-pointer match on its first step), so steps add at most
-    // many_terms * N * term_len. The per-attempt labels sweep (label
-    // length per attempt) is bounded by many_terms times the summed
-    // label lengths, and a per-term rescan body adds a second such
-    // sweep per attempt, landing past twice that plus steps.
+    // many_terms * N * term_len. Labels tokenize once per entry
+    // (summed label_bytes), query spans once per entry (599 * N).
+    // A per-term labels rescan charges many_terms x summed label
+    // bytes and lands far past this bound.
     var walk4_label_bytes: usize = 0;
     for (ev.g_instances.items) |inst| walk4_label_bytes += inst.labels.len;
-    // Per-attempt sweeps are also bounded by many_terms times the summed
-    // label lengths (one sweep of each entry's labels per term).
-    const walk4_attempt_bound: usize = many_terms * (walk4_label_bytes + N * term_len);
-    const walk4_bound: usize = N + (2 * many_terms - 1) * N + 2 * walk4_attempt_bound;
-    try testing.expect(ev.enumerate_for_test_visits >= many_terms * walk4_label_bytes);
+    const many_query_len: usize = 599;
+    const walk4_bound: usize = N + many_query_len * N + walk4_label_bytes +
+        many_terms * N + many_terms * N * term_len;
+    try testing.expect(ev.enumerate_for_test_visits >= walk4_label_bytes + many_terms * N);
     try testing.expect(ev.enumerate_for_test_visits <= walk4_bound);
 
     // Multi-term query: labelMatch tokenizes each entry's labels once
-    // per query term (inner tokenize loop), so the tokenize charge must
-    // grow with the term count, not only the query bytes. Eight
-    // no-match terms against every entry: each term that fails to match
-    // an entry still tokenized its labels. The lower bound carries the
-    // per-term label bytes plus one glob attempt per term per entry
-    // (patterns hold no '*', so each attempt exits on its first
-    // mismatch: at most a few steps each, covered by the query-bytes
-    // slack); charging the labels once per entry, as before, stays far
-    // below it.
+    // (stack cache), so eight no-match terms charge one sweep per
+    // entry plus eight glob attempts per entry, not eight sweeps.
+    // The lower bound carries one sweep plus eight attempts per
+    // entry; the upper bound adds the query span per entry and glob
+    // steps (patterns hold no '*', so each attempt exits on its first
+    // mismatch). A per-term rescan charged eight sweeps and is gone.
     const multi_query: [*:0]const u8 = "za zb zc zd ze zf zg zh";
     ev.enumerate_for_test_visits = 0;
     var nx5: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
@@ -12970,8 +12983,9 @@ test "perf: enumerating instances is linear, not quadratic" {
     try testing.expectEqual(@as(usize, 0), seen5);
     var term_labels_bytes: usize = 0;
     for (ev.g_instances.items) |inst| term_labels_bytes += inst.labels.len;
-    try testing.expect(ev.enumerate_for_test_visits >= 8 * term_labels_bytes + 8 * N);
-    try testing.expect(ev.enumerate_for_test_visits <= 8 * walk3_label_bytes + walk3_bound);
+    const multi_query_len: usize = 23;
+    try testing.expect(ev.enumerate_for_test_visits >= term_labels_bytes + 8 * N);
+    try testing.expect(ev.enumerate_for_test_visits <= walk3_bound + term_labels_bytes + 8 * N + multi_query_len * N);
 }
 
 fn milesLiveInstanceCount() usize {

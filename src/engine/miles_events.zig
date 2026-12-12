@@ -133,20 +133,51 @@ fn labelMatch(labels: []const u8, query: ?[*:0]const u8) bool {
     // Charge this entry's tokenize scans (query span plus labels scan):
     // both run per visited entry, so a shape that grows them (a longer
     // query re-spanned per entry) must move the counter, not hide inside
-    // the visit charge below. The inner tokenize runs per query term, so
-    // its labels scan repeats per term: charging `labels.len` once hides
-    // a per-term rescan shape (many query terms x long labels). Charge
-    // labels.len per decoded term attempt, not only per visited entry.
+    // the visit charge below.
     enumerate_for_test_visits += q.len + labels.len;
-    var qit = std.mem.tokenizeAny(u8, q, ", ");
-    while (qit.next()) |qterm| {
-        enumerate_for_test_visits += labels.len;
+
+    // Tokenize labels into a stack cache once per entry, then glob each
+    // query term against the cached spans: the previous per-term tokenize
+    // rescanned the labels string per term (and per label glob). Labels
+    // are short (a few dozen bytes; instances bounded at
+    // max_tracked_instances), so 8 spans stacked allocation-free cover
+    // the common case; overflow (9+ labels) falls back to the per-term
+    // tokenize, still correct, only slower on that rare shape.
+    const label_scratch_cap: usize = 8;
+    var cached_labels: [label_scratch_cap][]const u8 = undefined;
+    var cached_len: usize = 0;
+    var cached_full = false;
+    {
         var lit = std.mem.tokenizeAny(u8, labels, ", ");
         while (lit.next()) |lbl| {
-            // One attempt (the glob itself charges its steps below) plus
-            // one labels-tokenize sweep, so a term-count-product shape
-            // (qterms x every label) moves the counter per product cell.
-            enumerate_for_test_visits += 1 + labels.len;
+            if (cached_len >= label_scratch_cap) {
+                cached_full = true;
+                break;
+            }
+            cached_labels[cached_len] = lbl;
+            cached_len += 1;
+        }
+    }
+    if (!cached_full) {
+        if (cached_len == 0) return false;
+        // One labels-tokenize sweep (charged above as labels.len) plus
+        // one charge per glob attempt below. Query tokenize charges
+        // q.len once above; glob steps charge inside globMatch.
+        var qit = std.mem.tokenizeAny(u8, q, ", ");
+        while (qit.next()) |qterm| {
+            for (cached_labels[0..cached_len]) |lbl| {
+                enumerate_for_test_visits += 1;
+                if (globMatch(qterm, lbl)) return true;
+            }
+        }
+        return false;
+    }
+    // Overflow (9+ labels): per-term tokenize fallback.
+    var qit2 = std.mem.tokenizeAny(u8, q, ", ");
+    while (qit2.next()) |qterm| {
+        var lit = std.mem.tokenizeAny(u8, labels, ", ");
+        while (lit.next()) |lbl| {
+            enumerate_for_test_visits += 1;
             if (globMatch(qterm, lbl)) return true;
         }
     }
@@ -176,14 +207,15 @@ var state_mutex: std.Io.Mutex = .init;
 /// visited entry plus one per `globMatch` loop step (star retries and
 /// '?' continuation skips and the trailing-star skip included), plus
 /// the query bytes `labelMatch` spans per visited entry and one
-/// labels-tokenize sweep (`labels.len`) per term x label attempt.
+/// labels-tokenize sweep (`labels.len`) per visited entry.
 /// Test-only work counter: it lets a test fail when enumeration
 /// rescans entries at or before the walk cursor, whatever path rescans
 /// them, and when the per-entry label work itself grows (e.g.
 /// re-tokenizing the query per entry is charged here, not hidden inside
 /// a visit; a glob body that rescans per retry on a long label moves
-/// the step charge, not only the attempt; a label tokenize repeated
-/// per query term moves it per attempt). `labelMatch` runs on more
+/// the step charge, not only the attempt). `labelMatch` tokenizes
+/// labels once per entry into a stack cache (8 spans; per-term tokenize
+/// only past that), so its sweep charges once per entry. It runs on more
 /// than enumeration (stop/pause/resume share it), so the counter also
 /// moves there where nobody reads it. Incremented under `stateLock`;
 /// production code never reads it. `globMatch` itself also runs
