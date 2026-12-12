@@ -107,11 +107,14 @@ On consoles like PS2, Xbox, and Wii, providers often managed specific hardware D
 `AIL_startup()` registers the built-in ASI provider as `"ASI codec"` and
 `"ASI stream"`. Games can find it with
 `RIB_enumerate_providers("ASI stream", ...)` before calling `AIL_open_stream`,
-which decodes supported formats with miniaudio. OpenMiles also scans and loads
-external `.asi`, `.m3d`, and `.flt` files in the game directory (and the
-redist directory set with `AIL_set_redist_directory`). Those supplement the
-built-in provider; the decoder behind `AIL_open_stream` always uses miniaudio,
-so an external `.asi` never takes over that call.
+which decodes supported formats with miniaudio. On v5 and later builds
+(`first_plugin_version` in `src/root.zig`), `AIL_startup()` also scans the
+game directory for external `.asi`, `.m3d`, and `.flt` files, opening a
+digital driver scans the redist directory set with
+`AIL_set_redist_directory`, and `RIB_load_application_providers(dir)` scans
+any directory the game names. Loaded plugins supplement the built-in
+provider; the decoder behind `AIL_open_stream` always uses miniaudio, so an
+external `.asi` never takes over that call. v3 and v4 builds scan nothing.
 
 ### Coverage Matrix
 
@@ -150,8 +153,8 @@ same for the sample's attached filter at `SP_FILTER_0..7`.
 records with a name, index token, and `RIB_FLOAT` subtype.
 
 No Miles release exported 6.x `AIL_set_sample_filter` or
-`AIL_set_filter_attribute`, so both are in `never_export`. No build exports
-sample filter attachment. The exported 6.x setters
+`AIL_set_filter_attribute`, so both are in `never_export`, and no build
+exports sample filter attachment. The exported 6.x setters
 (`AIL_set_filter_preference`, `AIL_set_filter_sample_preference`,
 `AIL_set_filter_stream_preference`) operate on attached filters, and the
 6.x getters (`AIL_filter_sample_attribute`, `AIL_filter_stream_attribute`)

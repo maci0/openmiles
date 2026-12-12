@@ -1,4 +1,4 @@
-//! Fuzz / robustness suite.
+//! Fuzz suite.
 //!
 //! Each test drives an API or parser with thousands of pseudo-random and
 //! adversarial inputs (truncated headers, lying length fields, huge/zero sizes)

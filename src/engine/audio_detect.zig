@@ -187,7 +187,7 @@ pub fn detectFileType(data: *anyopaque, len: u32) i32 {
     const buf = @as([*]const u8, @ptrCast(@alignCast(data)))[0..@intCast(len)];
     const AILSOUNDINFO = soundinfo.AILSOUNDINFO;
 
-    // 1. WAV: classify via the robust AIL_WAV_info parser (needs a data chunk).
+    // 1. WAV: classify via the AIL_WAV_info parser (needs a data chunk).
     var si: AILSOUNDINFO = .{};
     var mp3_off: usize = 0;
     var mp3_len: usize = buf.len;
