@@ -3842,6 +3842,33 @@ test "Sample loadFromBoundedPointer mounts via bounded callbacks" {
     try testing.expect(!s2.is_initialized);
 }
 
+test "a lying RIFF size reads nothing past the caller's buffer" {
+    // The WAV ends at a no-access page, so a read past its last byte faults
+    // on every OS instead of landing in whatever heap follows it.
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const wav = try zeroWav(allocator);
+    defer allocator.free(wav);
+    std.mem.writeInt(u32, wav[4..8], 0x01000000, .little);
+
+    const page = std.heap.pageSize();
+    const body_len = std.mem.alignForward(usize, wav.len, page);
+    const region = try std.heap.page_allocator.alignedAlloc(u8, .fromByteUnits(std.heap.page_size_min), body_len + page);
+    defer std.heap.page_allocator.free(region);
+    const guard: []align(std.heap.page_size_min) u8 = @alignCast(region[body_len..]);
+    try std.process.protectMemory(guard, .{});
+    defer std.process.protectMemory(guard, .{ .read = true, .write = true }) catch unreachable;
+    const placed = region[body_len - wav.len .. body_len];
+    @memcpy(placed, wav);
+
+    const s = try openmiles.Sample.init(driver);
+    defer s.deinit();
+    try s.loadFromUnownedMemoryUnknownSize(placed.ptr);
+    try testing.expect(s.is_initialized);
+    try testing.expectEqual(@as(u32, 1), s.src_bpf);
+}
+
 var sob_cb_fired: bool = false;
 var sob_cb_count: u32 = 0;
 fn testSobCallback(s: ?*anyopaque) callconv(.winapi) void {

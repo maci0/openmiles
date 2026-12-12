@@ -5,9 +5,9 @@
   "metadata": {
     "component": {
       "type": "library",
-      "bom-ref": "pkg:generic/openmiles@0.12.0",
+      "bom-ref": "pkg:generic/openmiles@0.13.0",
       "name": "openmiles",
-      "version": "0.12.0",
+      "version": "0.13.0",
       "description": "OpenMiles: a reimplementation of the Miles Sound System audio API",
       "licenses": [
         {
@@ -1277,7 +1277,7 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:generic/openmiles@0.12.0",
+      "ref": "pkg:generic/openmiles@0.13.0",
       "dependsOn": [
         "pkg:generic/miniaudio@0.11.25",
         "pkg:generic/TinySoundFont@0.9",

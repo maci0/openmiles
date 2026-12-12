@@ -2046,15 +2046,13 @@ pub const Sample = struct {
         }
         self.bounded_mem_ctx = ctx;
         // A bounded mount reads through callbacks, never a slice, but the
-        // WAV source-format hint still comes from the header: copy only the
-        // proven head (`max_size` is the detection-proven extent for a sized
-        // image, the whole allocation for a caller that passed a real
-        // length) and parse that. A streaming format's head is not a WAV, so
-        // the hint stays clear, as before.
-        var head_buf: [root.max_file_header_size]u8 = undefined;
-        const head_len = @min(max_size, head_buf.len);
-        @memcpy(head_buf[0..head_len], data_ptr[0..head_len]);
-        const src_fmt = wavSourceFormat(head_buf[0..head_len]);
+        // WAV source-format hint still comes from the header. `max_size` can
+        // be a header-declared extent the allocation does not back, so the
+        // head is parsed in place, never copied whole: wavSourceFormat reads
+        // only the RIFF header and the chunk headers up to `fmt `, the bytes
+        // the decoder already read. A streaming format's head is not a WAV,
+        // so the hint stays clear.
+        const src_fmt = wavSourceFormat(data_ptr[0..@min(max_size, root.max_file_header_size)]);
         self.src_bpf = src_fmt.bpf orelse 0;
         self.setAdpcmBlocks(src_fmt);
         self.finishDecoderLoad(decoder);

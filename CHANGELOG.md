@@ -41,6 +41,17 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-12
+
+### Fixed
+
+- A size-less sample pointer whose RIFF header declares more bytes than
+  the caller's buffer holds no longer reads past that buffer: the WAV
+  format hint copied a fixed 4 or 8 KiB head from the pointer, which
+  crashed when the buffer ended at an unmapped page (the Windows CI leg).
+  The header is now parsed in place, touching only the bytes the decoder
+  reads (`src/engine/digital.zig`).
+
 ## [0.12.0] - 2026-12-12
 
 ### Changed
@@ -3384,7 +3395,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/maci0/openmiles/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/maci0/openmiles/compare/v0.11.24...v0.12.0
 [0.11.24]: https://github.com/maci0/openmiles/compare/v0.11.23...v0.11.24
 [0.11.23]: https://github.com/maci0/openmiles/compare/v0.11.22...v0.11.23
