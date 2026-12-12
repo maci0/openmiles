@@ -22,8 +22,10 @@ a "mitigated" verdict.
 
 ## Supported versions
 
-Support covers only the current default branch build. There are no LTS
-branches.
+Support covers only the current default branch build. Published
+`CHANGELOG.md` sections are immutable: a fix after a release is recorded
+under `## [Unreleased]` of the next version, never folded into the cut
+section. There are no LTS branches.
 
 ## Reporting a vulnerability
 
@@ -65,7 +67,11 @@ grown/short-read refusal, is the mitigation to test).
   also goes through `OutputDebugStringW` to any local process with a debug
   listener, uncapped by the on-disk 64 MiB limit.
 - Anything reachable from `AIL_startup`'s scan of the game directory for
-  plugin files.
+  plugin files. On Windows the plugin load uses restricted DLL search
+  (`LoadLibraryExW` with system32/application/user/plugin directories) and
+  fails closed; a fallback to plain `LoadLibraryW` search order, or a
+  non-regular final component (symlink, FIFO, device, directory) reaching
+  the loader in `Provider.load`, is in scope.
 - `RIB_load_static_provider_library`, which invokes a caller-supplied `RIB_Main`
   function pointer as plugin code with no path gate (see threat 3a in the model).
 - `RIB_load_provider_library`, which loads a caller-named path as plugin code.
@@ -88,8 +94,20 @@ grown/short-read refusal, is the mitigation to test).
   absolute or otherwise caller-chosen path without `..` still truncates, with
   no extension check. Report it anyway, since the module is the write
   primitive, but the caller chooses the path.
+- `AIL_file_size` / `AIL_file_size_info` answering past the 256 MiB read
+  bound, or a VFS size callback driving an allocation past it: both the
+  VFS and direct branches refuse past-cap files (0 with an oversized-file
+  error), so a size/read desync is in scope.
+- Unbounded growth of the v9 pending-enqueue token map
+  (`AIL_enqueue_event_start` entries removed only by end or cancel, no
+  count cap): a start-without-end loop exhausting process memory is in
+  scope as a denial-of-service shape, ranked in the threat model.
 - A substituted, stale, or unattested release archive, or a tagged-release
-  build that publishes before attesting. Tagged releases are attested before
+  build that publishes before attesting. An unpublished draft stranded by
+  a cancelled run, and ambient build-environment steering (C compiler
+  variables, Zig cache redirection, git-location variables, uv index
+  variables) changing what a pinned-toolchain build compiles, are also
+  in scope. Tagged releases are attested before
   their draft publish; verify a downloaded zip with
   `gh attestation verify <zip> --owner <repo-owner>` before trusting the DLL
   inside it. A zip that does not verify, or a build that never entered that
@@ -110,7 +128,11 @@ grown/short-read refusal, is the mitigation to test).
   into the bug is in scope here; the parser fix itself goes upstream.
 - Crafted arguments passed to the exports by a buggy host game. The C ABI
   cannot validate a caller's pointers, and a caller inside the process already
-  has more authority than the library.
+  has more authority than the library. That includes a caller that ignores
+  an `AIL_file_size` 0/oversized refusal and copies past the read bound
+  anyway, and enqueue tokens a caller starts but never ends or cancels
+  (the map holds one entry per open token by design; the missing bound is
+  documented as threat 9a in the model, not as a caller contract).
 - A callback the module stores but never invokes (`AIL_configure_logging`,
   `AIL_register_falloff_function_callback`, `AIL_register_trace_callback`, the
   processor setters `AIL_set_stream_processor` /
