@@ -55,7 +55,7 @@ The most common target for legacy game mods and wrappers (for example GTA III, V
 - **Event System:** The `AIL_enqueue_event_*` family (for example `AIL_enqueue_event_start`) plays sounds by name rather than handle, moving logic (randomization, pitch shifting) into data files.
 - **Soundbanks:** `AIL_open_soundbank` and `MilesAddSoundBank`: unified asset management.
 - **Speaker Config:** Explicit support for 5.1 and 7.1 surround sound via `AIL_set_speaker_configuration`.
-- **Bink Audio:** Deep integration with Bink Video's audio tracks.
+- **Bink Audio:** Bink Video audio tracks through an ASI provider.
 
 ---
 
@@ -64,7 +64,7 @@ The most common target for legacy game mods and wrappers (for example GTA III, V
 | Feature | MSS 6.6 | MSS 8.0 | Notes |
 |---------|---------|---------|-------|
 | **Event System** | 🔴 No | 🟢 Yes | 8.0 introduced the High-Level API. |
-| **Soundbanks** | 🔴 No | 🟢 Yes | 8.0 added `.msb` file support. |
+| **Soundbanks** | 🔴 No | 🟢 Yes | 8.0 added `BANK`-tagged soundbank support. |
 | **Ogg Vorbis** | 🟡 Partial | 🟢 Full | 6.6 required external ASI provider. |
 | **Win64** | 🔴 No | 🟢 Yes | 8.0 was the first stable 64-bit release. |
 | **DSP Filters** | 🟢 Yes | 🟢 Yes | 6.6 introduced the current filter API. |

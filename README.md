@@ -55,10 +55,10 @@ including on the raw `zig build` commands below.
 
 ```bash
 # Native build (Linux/Windows -- for tests); installs the library and mss.h
-# only. `zig build harnesses` compiles the four C harnesses and
-# native_rib_test (into the cache, installing nothing); only `zig build
-# install-harness` installs anything, and it installs just native_rib_test
-# plus plugins/mock.asi.
+# (plus lib/mss32.lib on Windows). `zig build harnesses` compiles the four
+# C harnesses and native_rib_test (into the cache, installing nothing);
+# only `zig build install-harness` installs anything, and it installs
+# native_rib_test plus plugins/mock.asi (and test_media/ when present).
 zig build
 zig build test
 
@@ -88,9 +88,11 @@ Before pushing, run `make check`. It follows CI's order: `make lint`,
 (`make cross`), `make check-repro`, and `zig build harnesses` to compile-check
 the four C harnesses
 under `tests/`. That last step installs nothing. Plain `zig build` installs
-only `mss32` and `include/mss.h`, skipping unused harness links.
-`make harnesses` runs `zig build install-harness`, which installs only
-`native_rib_test` and `plugins/mock.asi`. `make check-tests-collected`
+only the library (`mss32.dll` on Windows, `libmss32.so`/`.dylib` elsewhere)
+and `include/mss.h`, plus `lib/mss32.lib` on Windows, skipping unused
+harness links. `make harnesses` runs `zig build install-harness`, which
+installs `native_rib_test` and `plugins/mock.asi` (and `test_media/` when
+present). `make check-tests-collected`
 verifies each declared `test "name"` appears in one of the two test binaries
 so missing imports cannot silently omit tests.
 

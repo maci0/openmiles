@@ -195,15 +195,17 @@ that same path, so the target first installs its own native copy
 Windows build. A plain `zig build` does not install the harnesses:
 `zig build harnesses` compiles all four C harnesses plus `native_rib_test`
 and `mock.asi` (so they cannot break unnoticed) and
-`zig build install-harness` installs `native_rib_test` plus `mock.asi`.
+`zig build install-harness` installs `native_rib_test` plus `mock.asi`
+(and `test_media/` when present).
 
 The four Windows C harnesses (`play_test`, `midi_test`, `full_suite`, and
 `rib_test`) use `LoadLibrary` to call exports from the built `mss32.dll`.
 Neither local gates nor CI run them. `make check` compile-checks them with
 `zig build harnesses` after `make cross`, since `make harnesses` only runs
 `zig build install-harness`, which never builds them. No step installs their
-executables (for x86-windows, `install-harness` installs only
-`native_rib_test.exe` and `plugins/mock.asi`). To verify changes by hand on Windows, copy the executable from
+executables (for x86-windows, `install-harness` installs
+`native_rib_test.exe` and `plugins/mock.asi`, plus `test_media/` when
+present). To verify changes by hand on Windows, copy the executable from
 the cache beside `mss32.dll` and run it from `zig-out/bin`:
 
 ```

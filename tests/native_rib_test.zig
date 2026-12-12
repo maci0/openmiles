@@ -4,8 +4,9 @@
 //! provider must load and register the mock plugin's "ASI digital audio
 //! engine" with its "Input data type" token (tests/mock_asi.c), else exit
 //! non-zero. Run from zig-out/bin after `zig build install-harness` (a plain
-//! `zig build` installs only the library, header and import library, so the
-//! plugin beside a stale executable stays stale until that step re-runs).
+//! `zig build` installs only the library and header, plus the import
+//! library on Windows, so the plugin beside a stale executable stays stale
+//! until that step re-runs).
 //!
 //! CLI as in tests/test_utils.h: -h/--help prints usage on stdout, exit 0;
 //! --version prints the version on stdout, exit 0; an unknown option or

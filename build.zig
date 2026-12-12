@@ -1123,8 +1123,8 @@ pub fn build(b: *std.Build) void {
     // library plus native_rib_test, mostly Debug info) would cost every build
     // and cross-compile a link nobody runs. The `test` step compiles mock.asi
     // and `zig build harnesses` every harness, so none breaks unnoticed;
-    // `make harnesses` installs only what it runs (native_rib_test +
-    // mock.asi).
+    // `make harnesses` installs what it runs (native_rib_test + mock.asi,
+    // plus test_media/ when present).
     const harness_step = b.step("harnesses", "Compile the C test harnesses and native_rib_test (installs nothing)");
     const c_tests = [_]struct { name: []const u8, source: []const u8 }{
         .{ .name = "play_test", .source = "tests/play_test.c" },

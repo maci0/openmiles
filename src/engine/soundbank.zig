@@ -1,8 +1,12 @@
 //! MSS v8+ SoundBank loader (the `BANK`-tagged format of Miles 9.x SDK
 //! hlbank.cpp). Parses the metadata block (header, the Events / Environments /
 //! Presets / Sounds asset tables, the string table) for the soundbank
-//! query/enumeration API. Asset *data* (preset values, event-step bytecode)
-//! stays opaque: executing it needs the Miles event VM, a separate subsystem.
+//! query/enumeration API. Soundbank asset lookup by name
+//! (`soundAssetFilename`/`soundAssetInfo` below, behind
+//! `AIL_sound_asset_filename`/`AIL_sound_asset_info` in `src/api/v8.zig` and
+//! `src/api/v9.zig`) is implemented here. Asset *data* (preset values,
+//! event-step bytecode) stays opaque: executing it needs the Miles event VM,
+//! a separate subsystem.
 //!
 //! Banks for the 32-bit mss32.dll store 4-byte pointer slots holding
 //! file-relative offsets, which the loader resolves. Every offset read is

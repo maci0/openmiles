@@ -19,7 +19,9 @@ These plugins implement 3D spatialization. MSS typically ships software fallback
 | `Mssdolby.m3d` | Dolby Surround | Encoding logic for matrix-based surround sound. |
 
 ## 2. Digital Filter Providers (`.flt`)
-Filters are applied to samples or streams via the `AIL_open_filter` API.
+Filters are opened with `AIL_open_filter`; attachment to a sample is
+internal-only (see below), so external callers get filtered audio through
+`AIL_set_sample_low_pass_cut_off` instead.
 
 | File | Filter Name | Common Use Cases |
 |------|-------------|------------------|
@@ -44,8 +46,8 @@ ASI providers are decoders for compressed formats. They register with the RIB (R
 | `Mssv12.asi` | Voxware MetaVoice VR12 | MSS 5.x | `.wav` (1200 bps speech) | Yes |
 | `Mssv24.asi` | Voxware MetaVoice RT24 | MSS 5.x | `.wav` (2400 bps speech) | Yes |
 | `Mssv29.asi` | Voxware MetaVoice RT29 | MSS 5.x | `.wav` (2900 bps speech) | Yes |
-| `Binkawin.asi` / `Bink.asi` | Bink Audio | MSS 9.x | `.bink` | Yes (RAD) |
-| `Binkawin64.asi` | Bink Audio (x64) | MSS 9.x | `.bink` | Yes (RAD) |
+| `Binkawin.asi` / `Bink.asi` | Bink Audio | MSS 9.x | Bink audio (`AILFILETYPE_BINKA`) | Yes (RAD) |
+| `Binkawin64.asi` | Bink Audio (x64) | MSS 9.x | Bink audio (`AILFILETYPE_BINKA`) | Yes (RAD) |
 | `Mss32.asi` | Legacy Bridge | MSS 6.x | (compatibility shim) | Yes |
 
 ### RIB Interface Registration
@@ -132,9 +134,13 @@ so an external `.asi` never takes over that call.
 | Environmental Reverb | `Mssreverb.flt` | Not implemented as a `.flt` plugin | Per-sample reverb available via `AIL_set_sample_reverb` (ma_delay_node) |
 | General DSP | `Mssdsp.flt` | Not implemented | An external `.flt` can supplement the provider |
 
-Open the built-in low-pass filter with `AIL_open_filter`. It supports
-real-time cutoff (20 Hz to the driver's Nyquist) and order control via
-`AIL_filter_attribute` (6.x only, `MSS_BEFORE(67)` in `src/mss.h`).
+Open the built-in low-pass filter with `AIL_open_filter`. It can be tuned
+by cutoff and order through `AIL_filter_property` (v7+) or, in 6.x,
+`AIL_filter_attribute` (`MSS_BEFORE(67)` in `src/mss.h`), which clamps the
+cutoff to 20 Hz to the driver's Nyquist. No Miles release exported the
+attachment setter, so an external caller cannot route a sample through an
+opened filter (see below); `AIL_set_sample_low_pass_cut_off` gives filtered
+audio without one.
 The v7+ `AIL_filter_property` takes the provider handle the filter was
 opened for, name and before/new/after triplet. It applies the same clamping
 and returns 0, or 2 for an unknown property

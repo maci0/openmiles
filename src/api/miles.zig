@@ -565,7 +565,7 @@ pub fn MilesSetBankFunctions(functions: ?*const anyopaque) callconv(.winapi) voi
 pub fn MilesUseTelemetry(_: ?*anyopaque) callconv(.winapi) void {}
 pub fn MilesUseTmLite(_: ?*anyopaque) callconv(.winapi) void {}
 
-// --- async file I/O (not yet ported) -----------------------------------------
+// --- async file I/O (stub) --------------------------------------------------
 //
 // Startup reports success to satisfy a game's bracket call; nothing reads the
 // state. MilesAsyncFileRead returns 0 (failed) for every request.

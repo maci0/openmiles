@@ -409,7 +409,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 |----------|--------|-------|
 | `AIL_redbook_open` / `AIL_redbook_open_drive` | 🟢 Implemented | Creates emulated Redbook handle |
 | `AIL_redbook_close` | 🟢 Implemented | Frees handle |
-| `AIL_redbook_play` | 🟢 Implemented | Tracks play state (start/end track); no actual audio (no CD) |
+| `AIL_redbook_play` | 🟢 Implemented | Takes millisecond offsets (`start_ms`/`end_ms`), not track numbers; tracks play state, no actual audio (no CD) |
 | `AIL_redbook_stop` | 🟢 Implemented | |
 | `AIL_redbook_pause` | 🟢 Implemented | Pauses and remembers position |
 | `AIL_redbook_resume` | 🟢 Implemented | Resumes from paused position |
@@ -510,16 +510,6 @@ Verified end-to-end with **Europa 1400 Gold: The Guild** (TL edition) under Wine
   inner-type switch's `else` branch). `src/utils/dynlib.zig` uses
   `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows and delegates
   to `std.DynLib` elsewhere.
-- Windows (`x86-windows` ReleaseFast) and native `libmss32.so` both build
-  clean. The native test suite runs 735 declared unit tests (729 passed,
-  6 skipped in the default native build on this host; `make check-tests-collected` asserts
-  every declared test ran) plus a multi-seed fuzz harness that calls every
-  exported function taking caller input with adversarial inputs; all pass. On
-  a glibc host plain `zig build test` suffices: build.zig retargets the native
-  test executables to musl (same architecture, host CPU) to avoid a
-  host-toolchain linker error (gcc `crt1.o` `.sframe` relocations the Zig
-  self-linker rejects). Only native test-exe linking is affected, not the
-  library or any source code.
 
 ## Export-ABI parity (2026-05-31)
 Every swept `-Dmss-version` build diffs to **zero missing exports** against its

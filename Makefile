@@ -393,7 +393,7 @@ check-repro: check-toolchain
 # harnesses load the built mss32.dll and run only on Windows.
 #
 # It runs from zig-out/bin because it loads its plugin from ./plugins beside
-# the executable. `zig build install-harness` installs only native_rib_test +
+# the executable. `zig build install-harness` installs native_rib_test +
 # mock.asi (and test_media/ when present); plain `zig build` does not install
 # harnesses, so depending on `build` would run a leftover or fail on a clean
 # tree. The install also restores the native mock.asi: `cross` puts a PE
