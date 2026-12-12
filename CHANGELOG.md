@@ -98,6 +98,45 @@ OpenMiles records notable changes using
   `.version` is bumped past the last tag in the same commit as this
   section, with the `TEST_VERSION` fallback and the SBOM regenerated to
   match (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`).
+- New samples and sequences start at the configured default volume
+  instead of a fixed level: a fresh or re-initialized sample reads
+  `DIG_DEFAULT_VOLUME` and a fresh sequence reads `MDI_DEFAULT_VOLUME`
+  (`9.x`: slot 23; pre-9.0 the `Pref` slots), so a preference set before
+  `AIL_init_sample` / sequence creation is heard, and `AIL_sequence_volume`
+  no longer reports a stale `1.0` before any set (`src/engine/digital.zig`,
+  `src/engine/midi.zig`, `src/root.zig`). At the seeded defaults (127) the
+  level is unchanged.
+- Discarded miniaudio playback failures are logged with their result and
+  description instead of being dropped: end-callback installs, stops and
+  restarts in sample load/reset and reverb/low-pass removal (a failed stop
+  now refuses the node removal, keeping the node installed under the
+  playing voice), and the low-pass restore path (`src/engine/digital.zig`,
+  `src/engine/input.zig`). Returned errors unchanged.
+- Truncated error strings no longer end mid-character: `scrubErrorCopy`
+  backs the cut off a split multi-byte UTF-8 sequence, and the soundfont
+  already-loaded check compares paths through the platform folding
+  (`fs_compat.pathEql`) like the sibling sites (`src/utils/logger.zig`,
+  `src/engine/midi.zig`).
+
+### Changed
+
+- The log configuration line names the build version beside
+  `mss_version` (`version {s}` from `build_options.version`), so two builds
+  at the same `-Dmss-version` are distinguishable in a support report, and a
+  malformed `SOURCE_DATE_EPOCH` is refused instead of parsed leniently
+  (`src/utils/logger.zig`, `scripts/gate_common.py`). Documentation of the
+  log format only on the logger side; no exported behaviour change.
+- The ceiling helpers (`claimSlot`/`releaseSlot`) live in
+  `src/utils/ceilings.zig` as the one definition every ceiling site shares,
+  re-exported from `src/root.zig` as before; `src/utils/list.zig` keeps only
+  the list edits. Internal only; no exported behaviour change.
+- Documentation corrections with no exported behaviour change: redbook play
+  takes millisecond offsets, the built-in filter's attachment is
+  internal-only (`AIL_set_sample_low_pass_cut_off` is the external path),
+  Bink audio naming, the soundbank lookup note, and the stale install /
+  test-count claims (`README.md`, `CONTRIBUTING.md`, `docs/API_STATUS.md`,
+  `docs/MSS_PLUGINS.md`, `docs/MSS_VERSION_HISTORY.md`, `src/api/miles.zig`,
+  `src/engine/soundbank.zig`).
 
 ## [0.13.0] - 2026-12-12
 
