@@ -55,10 +55,16 @@ OpenMiles records notable changes using
   `satU64` saturates at 2^64 rather than a decimal approximation below
   it (`src/utils/ceilings.zig`, `src/utils/dynlib.zig`,
   `src/utils/saturate.zig`).
+- Test-name escape decoding is unified across the build and the Python
+  gates (`build.zig`, `scripts/gate_common.py`): `\n`, `\xHH` and
+  `\u{...}` in a declared test name now fold as the runner prints them
+  instead of folding every escape to its second character, so a
+  `-Dtest-filter` naming such a test matches it in `zig build test` as
+  `make list-tests` lists it. No exported behaviour change.
 - The `AIL_3D_sample_volume` fresh-sample default was already recorded
   under `## [0.14.2]`; the release-version gate was red again:
-  consumer-facing commits `cc4b3f8` and `0cd268c` landed after
-  `## [0.14.3]` was cut with no later CHANGELOG.md entry, so the
+  consumer-facing commits `cc4b3f8`, `0cd268c` and `2ca893e` landed
+  after `## [0.14.3]` was cut with no later CHANGELOG.md entry, so the
   post-cut check failed, and `cc4b3f8` also landed after `## [0.14.2]`
   was cut with no entry at or after it before the `## [0.14.3]` cut, so
   the pre-cut check failed. `.version` is bumped past `0.14.3` in the

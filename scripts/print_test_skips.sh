@@ -66,7 +66,9 @@
 #         macOS (uname Linux or Darwin below);
 #       - "closing a loaded library twice closes it once" skips when the
 #         C library (libc.so.6, kernel32.dll on Windows) cannot be opened
-#         at all, which no supported CI leg does.
+#         at all, which no supported CI leg does;
+#       - "a segment read past the file end or at an unrepresentable
+#         offset is refused" unless the test target OS is Linux or macOS.
 #     The test target is the user target, except that a glibc Linux host
 #     resolves test binaries to musl on the host CPU (build.zig's
 #     test_target), which gives the same RELATIVE outcome for
