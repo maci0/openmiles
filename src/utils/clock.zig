@@ -55,7 +55,10 @@ pub const Clock = struct {
     /// run costs no wall time and durations are exact, not "at least".
     pub fn sleep(self: *Clock, dur: std.Io.Duration) void {
         if (self.isVirtual()) {
-            self.advance(@intCast(@max(0, dur.nanoseconds)));
+            // Clamp to advance's i64 step range: a duration past maxInt(i64)
+            // ns would overflow the cast before advance could saturate it.
+            const step: i128 = std.math.clamp(dur.nanoseconds, 0, std.math.maxInt(i64));
+            self.advance(@intCast(step));
             return;
         }
         // A refused sleep returns at once, so a looping caller (the timer run
@@ -107,5 +110,15 @@ test "virtual clock advance saturates, ignores negative steps, sleep advances ex
     c.advance(std.math.maxInt(i64));
     try testing.expectEqual(std.math.maxInt(i64), c.nowNs());
     c.advance(1);
+    try testing.expectEqual(std.math.maxInt(i64), c.nowNs());
+}
+
+test "virtual sleep of a duration past the i64 range saturates instead of overflowing the cast" {
+    var c: Clock = .{};
+    c.virtual_enabled.store(true, .release);
+    defer c.virtual_enabled.store(false, .release);
+    // A duration above maxInt(i64) ns used to panic in the i128 -> i64 cast
+    // (debug) or wrap negative (release); it now pins at maxInt, like advance.
+    c.sleep(.fromNanoseconds(@as(i128, std.math.maxInt(i64)) + 1));
     try testing.expectEqual(std.math.maxInt(i64), c.nowNs());
 }

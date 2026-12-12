@@ -1783,6 +1783,34 @@ test "AIL_serve survives an opposite-end clock rebase" {
     try testing.expectEqual(@as(i64, std.math.minInt(i64) + 1_000), drv.last_serve_ns.load(.acquire));
 }
 
+test "playback delay start survives a virtual-clock span past the i64 range" {
+    // Base near minInt, now near maxInt: the elapsed span exceeds every
+    // i64, so the i128 -> i64 narrowing in the engine-clock read used to
+    // panic (debug) or wrap to a negative frame count (release). The
+    // driver is created under the low virtual reading so its captured
+    // base sits at the bottom end.
+    openmiles.useVirtualClock(std.math.minInt(i64) + 1_000);
+    defer openmiles.useRealClock();
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const s = try openmiles.Sample.init(drv);
+    defer s.deinit();
+    const wav = try zeroWav(testing.allocator);
+    defer testing.allocator.free(wav);
+    try s.loadFromMemory(wav, true);
+    api_v8.AIL_set_sample_playback_delay(s, 250);
+    // Prime the captured base at the low end by starting once here.
+    dg.AIL_start_sample(s);
+    openmiles.clock.virtual_mutex.lockUncancelable(openmiles.io);
+    openmiles.clock.virtual_ns = std.math.maxInt(i64);
+    openmiles.clock.virtual_mutex.unlock(openmiles.io);
+    // A changed delay is a new start (the setter clears is_started); a
+    // repeat start while playing would be a no-op and never read the clock.
+    api_v8.AIL_set_sample_playback_delay(s, 251);
+    dg.AIL_start_sample(s); // reads the engine clock across the full span
+    try testing.expect(s.scheduled_start_frames > 0);
+}
+
 test "getRedistDirectory is empty when none is set" {
     // The redist directory is a process global, so "starts empty" holds only
     // while no earlier test set it. Pin what the API promises: a cleared

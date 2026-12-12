@@ -381,7 +381,11 @@ fn engineTimeFrames(self: *DigitalDriver) u64 {
     const base: i64 = self.virtual_base_ns.read() orelse self.virtual_base_ns.capture(clock.nowNs());
     // i128: a clock rebased between capture and now can put the two readings
     // on opposite ends of i64, where the subtraction panics (debug) or wraps.
-    const elapsed_ns: i64 = @intCast(@max(@as(i128, 0), @as(i128, clock.nowNs()) - @as(i128, base)));
+    // The span can likewise exceed i64 (base near minInt, now near maxInt),
+    // so clamp to the i64 range before narrowing; a span past maxInt_ns
+    // (~292 years) saturates instead of panicking or wrapping negative.
+    const elapsed: i128 = @as(i128, clock.nowNs()) - @as(i128, base);
+    const elapsed_ns: i64 = @intCast(std.math.clamp(elapsed, 0, std.math.maxInt(i64)));
     const rate: i96 = self.engine_sample_rate;
     if (rate == 0) return 0;
     const frames: i96 = @divTrunc(@as(i96, elapsed_ns) * rate, std.time.ns_per_s);
