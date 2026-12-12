@@ -41,6 +41,19 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+### Fixed
+
+- Compare WAV cue marker labels with the same case-folded, NFC identity
+  key as bank and event names: `AIL_WAV_marker_by_name` answered a
+  decomposed (NFD) or differently cased query with not-found where the
+  label in the image was precomposed, and vice versa. Off Windows,
+  `pathEql` now compares paths after NFC normalization (case preserved):
+  the NFD filename macOS stores and the NFC spelling a bank or config
+  carries are one file, so a provider, bank, or soundfont is no longer
+  loaded twice under two spellings, while distinct-case files on a
+  case-sensitive filesystem stay distinct.
+
+
 ## [0.14.8] - 2026-12-12
 
 ### Fixed

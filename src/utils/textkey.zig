@@ -289,18 +289,45 @@ pub fn fitsFolded(dest_len: usize, text: []const u8) bool {
     return encodedLen(composed.items()) <= dest_len;
 }
 
+/// Owned normalized key of `text`: decompose every codepoint (with
+/// `fold_case` applied first when set), canonical order, then compose to
+/// NFC. Invalid UTF-8 keys as a plain copy, so a lookup still finds the
+/// byte-identical entry it always found; on OOM the error propagates.
+/// `eqlNormalized` probes go through the copy too, so an
+/// unnormalizable spelling only ever agrees with itself.
+fn allocNormalizedImpl(allocator: std.mem.Allocator, text: []const u8, fold_case: bool) ![]u8 {
+    var view = std.unicode.Utf8View.init(text) catch return allocator.dupe(u8, text);
+    var decomposed = CpList.initAlloc(allocator);
+    defer decomposed.deinit();
+    var it = view.iterator();
+    while (it.nextCodepoint()) |cp| {
+        if (fold_case) {
+            try foldedDecomposed(cp, &decomposed);
+        } else {
+            try decomposeInto(cp, &decomposed);
+        }
+    }
+    canonicalOrder(decomposed.items());
+    var composed = CpList.initAlloc(allocator);
+    defer composed.deinit();
+    try composeAll(decomposed.items(), &composed);
+    const out = try allocator.alloc(u8, encodedLen(composed.items()));
+    _ = encodeInto(out, composed.items(), false).?;
+    return out;
+}
+
 /// Owned identity key of `text` (case-folded, NFC). Caller frees. On OOM
 /// the error propagates; invalid UTF-8 keys as a plain copy, so a lookup
 /// still finds the byte-identical entry it always found.
 pub fn allocFolded(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
-    var decomposed = CpList.initAlloc(allocator);
-    defer decomposed.deinit();
-    var composed = CpList.initAlloc(allocator);
-    defer composed.deinit();
-    foldNormalize(text, &decomposed, &composed) catch return allocator.dupe(u8, text);
-    const out = try allocator.alloc(u8, encodedLen(composed.items()));
-    _ = encodeInto(out, composed.items(), false).?;
-    return out;
+    return allocNormalizedImpl(allocator, text, true);
+}
+
+/// Owned NFC form of `text` with case preserved. Caller frees. On OOM
+/// the error propagates; invalid UTF-8 falls back to a plain copy, as in
+/// `allocFolded`.
+pub fn allocNormalized(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
+    return allocNormalizedImpl(allocator, text, false);
 }
 
 /// Compare `a` and `b` as identity keys under a byte budget: 0 when the
@@ -403,6 +430,33 @@ fn tryFolded(dest: []u8, text: []const u8) ?[]const u8 {
     foldNormalize(text, &decomposed, &composed) catch return null;
     if (encodedLen(composed.items()) > dest.len) return null;
     return encodeInto(dest, composed.items(), false);
+}
+
+/// Whether `a` and `b` agree after NFC normalization with case preserved:
+/// the NFD and NFC spellings of one name agree, while case still
+/// distinguishes them. For paths on a case-sensitive filesystem, where
+/// `eqlFolded` would merge files the host keeps apart but byte equality
+/// splits the one file macOS spells in NFD. Invalid UTF-8 compares as
+/// bytes, as in `eqlFolded`.
+pub fn eqlNormalized(a: []const u8, b: []const u8) bool {
+    if (std.mem.eql(u8, a, b)) return true;
+    // NFC never changes ASCII, and a pure-ASCII/pure-non-ASCII pair cannot
+    // normalize to equality, so the heap pass runs only when both sides may
+    // hold a decomposable character.
+    if (!hasNonAscii(a) or !hasNonAscii(b)) return false;
+    const alloc = std.heap.page_allocator;
+    const na = allocNormalized(alloc, a) catch return false;
+    defer alloc.free(na);
+    const nb = allocNormalized(alloc, b) catch return false;
+    defer alloc.free(nb);
+    return std.mem.eql(u8, na, nb);
+}
+
+fn hasNonAscii(text: []const u8) bool {
+    for (text) |c| {
+        if (c >= 0x80) return true;
+    }
+    return false;
 }
 
 fn eqlFoldedHeap(a: []const u8, b: []const u8) bool {
@@ -3607,4 +3661,30 @@ test "allocFolded keys match writeFolded" {
     try testing.expectEqualStrings(key, writeFolded(&buf, "CAF\u{c9}"));
     try testing.expect(writeFoldedIfFits(&buf, "CAF\u{c9}") != null);
     try testing.expect(writeFoldedIfFits(buf[0..2], "CAF\u{c9}") == null);
+}
+
+test "eqlNormalized agrees on NFC/NFD spellings without folding case" {
+    try testing.expect(eqlNormalized("cafe\u{301}", "caf\u{e9}"));
+    try testing.expect(eqlNormalized("A\u{30a}", "\u{c5}"));
+    try testing.expect(eqlNormalized("\u{1100}\u{1161}", "\u{ac00}"));
+    // Case still distinguishes: this is the case-sensitive-path compare,
+    // where the identity fold would merge two files the host keeps apart.
+    try testing.expect(!eqlNormalized("CAF\u{c9}", "caf\u{e9}"));
+    try testing.expect(!eqlNormalized("stra\u{df}e", "STRASSE"));
+    try testing.expect(!eqlNormalized("\u{212a}ick", "kick"));
+    try testing.expect(!eqlNormalized("caf\u{e9}", "cafe"));
+    try testing.expect(eqlNormalized("plain", "plain"));
+    try testing.expect(!eqlNormalized("plain", "PLAIN"));
+    // Invalid UTF-8 compares as bytes, as in `eqlFolded`.
+    try testing.expect(eqlNormalized("B\xf6se", "B\xf6se"));
+    try testing.expect(!eqlNormalized("B\xf6se", "b\xf6se"));
+}
+
+test "allocNormalized composes to NFC with case preserved" {
+    const nfd = try allocNormalized(testing.allocator, "CAFE\u{301}");
+    defer testing.allocator.free(nfd);
+    try testing.expectEqualStrings("CAF\u{c9}", nfd);
+    const raw = try allocNormalized(testing.allocator, "B\xf6se");
+    defer testing.allocator.free(raw);
+    try testing.expectEqualStrings("B\xf6se", raw);
 }

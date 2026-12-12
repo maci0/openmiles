@@ -261,7 +261,10 @@ pub fn AIL_WAV_marker_by_name(wav_image: ?*const anyopaque, name: ?[*:0]const u8
         const c = wavCueAt(img, cue, count, i) orelse break;
         const lbl = if (list) |l| cueLabel(img, l, c.id) else null;
         if (lbl) |label| {
-            if (std.mem.eql(u8, std.mem.span(label), want_s)) return @intCast(@min(c.offset, std.math.maxInt(i32)));
+            // Identity compare per textkey, as bank/event names: a marker
+            // authored precomposed must answer a decomposed (or differently
+            // cased) query, and byte equality would miss it.
+            if (openmiles.textkey.eqlFolded(std.mem.span(label), want_s)) return @intCast(@min(c.offset, std.math.maxInt(i32)));
         }
     }
     return -1;

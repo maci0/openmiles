@@ -10839,6 +10839,9 @@ test "v8 WAV cue markers parse from cue/labl chunks" {
     try testing.expectEqual(@as(i32, -1), api_v8.AIL_WAV_marker_by_index(img, -1, &name));
     try testing.expectEqual(@as(i32, 100), api_v8.AIL_WAV_marker_by_name(img, "start"));
     try testing.expectEqual(@as(i32, 500), api_v8.AIL_WAV_marker_by_name(img, "end"));
+    // Identity compare, not bytes: a differently cased query answers the
+    // same marker, as bank/event names do.
+    try testing.expectEqual(@as(i32, 100), api_v8.AIL_WAV_marker_by_name(img, "START"));
     try testing.expectEqual(@as(i32, -1), api_v8.AIL_WAV_marker_by_name(img, "nope"));
     // Null-image guards.
     try testing.expectEqual(@as(i32, 0), api_v8.AIL_WAV_marker_count(null));

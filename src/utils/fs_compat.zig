@@ -148,9 +148,12 @@ pub fn maybeResolveCaseInsensitivePath(path: []const u8, out_buf: []u8) ?[]const
 /// plus NFC), not ASCII bytes: a non-ASCII directory letter folds the same
 /// way bank and event names fold, and the NFD and NFC spellings of one
 /// directory agree. Separators are unified before folding, on copies, so
-/// neither input is mutated.
+/// neither input is mutated. Off Windows the filesystem is case-sensitive,
+/// so case still distinguishes files there, but macOS still spells one
+/// filename in NFD while a bank or config may carry NFC: byte equality
+/// would load one file twice, so spellings compare after NFC only.
 pub fn pathEql(a: []const u8, b: []const u8) bool {
-    if (!is_windows) return std.mem.eql(u8, a, b);
+    if (!is_windows) return textkey.eqlNormalized(a, b);
     const alloc = std.heap.page_allocator;
     const na = unifiedSeparators(alloc, a) catch return asciiPathEql(a, b);
     defer alloc.free(na);
@@ -543,6 +546,13 @@ test "pathEql folds separator and case on Windows only" {
         try testing.expect(!pathEql("plugins\\mock.asi", "plugins\\other.asi"));
     } else {
         try testing.expect(!pathEql("Plugins/Mock.asi", "plugins/mock.asi"));
+        // Case still distinguishes files here; only the spelling form is
+        // folded, so the NFD name macOS stores and the NFC name a bank or
+        // config carries are one path, while "CAF\u{c9}" and
+        // "caf\u{e9}" stay two.
+        try testing.expect(pathEql("cafe\u{301}/mock.asi", "caf\u{e9}/mock.asi"));
+        try testing.expect(!pathEql("CAF\u{c9}/mock.asi", "caf\u{e9}/mock.asi"));
+        try testing.expect(!pathEql("B\xf6se/mock.asi", "b\xf6se/mock.asi"));
     }
 }
 
