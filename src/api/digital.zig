@@ -1041,7 +1041,12 @@ pub fn AIL_set_error(msg: ?[*:0]const u8) callconv(.winapi) void {
         openmiles.clearLastError();
         return;
     };
-    openmiles.setLastError(std.mem.span(m));
+    // An unterminated caller string scans past its allocation: bound the
+    // span at the error buffer's capacity. The stored message is cut to
+    // 255 bytes by writeErrorLocked regardless, so a longer input already
+    // reads truncated; bounding here only stops the over-read.
+    const bounded_len = std.mem.indexOfScalar(u8, m[0..openmiles.last_error_buf.len], 0) orelse openmiles.last_error_buf.len;
+    openmiles.setLastError(m[0..bounded_len]);
 }
 // AIL_debug_printf, AIL_sprintf and AIL_mem_printf are C (src/bindings/c_impl.c):
 // Zig's LLVM backend refuses C varargs (std.lang.VaList) on x86_64-windows.

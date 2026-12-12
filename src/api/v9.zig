@@ -142,6 +142,9 @@ pub fn AIL_get_time() callconv(.winapi) u64 {
 pub fn AIL_mem_alloc_lock_info(size: u32, file: ?*anyopaque, line: u32) callconv(.winapi) ?*anyopaque {
     _ = file;
     _ = line;
+    // Ceiling as in AIL_mem_alloc_lock: refuse a claim past the file-load
+    // bound instead of asking malloc for GiBs on asset-derived sizes.
+    if (@as(u64, size) > openmiles.max_file_load_bytes) return null;
     // +1 so a zero-size request never aliases OOM as a null/non-null
     // coin flip: see AIL_mem_alloc_lock.
     return std.c.malloc(size +| 1);

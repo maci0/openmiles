@@ -1485,6 +1485,18 @@ test "setLastError and clearLastError" {
     try testing.expectEqual(@as(u8, 0), openmiles.last_error_buf[0]);
 }
 
+test "AIL_set_error bounds an unterminated caller string" {
+    const api_digital_local = @import("api/digital.zig");
+    var storage: [64]u8 = @splat(120);
+    api_digital_local.AIL_set_error(@ptrCast(&storage));
+    defer openmiles.clearLastError();
+    try testing.expectEqual(@as(usize, 64), std.mem.sliceTo(&openmiles.last_error_buf, 0).len);
+    api_digital_local.AIL_set_error("terminated message");
+    try testing.expectEqualStrings("terminated message", std.mem.sliceTo(&openmiles.last_error_buf, 0));
+    api_digital_local.AIL_set_error(null);
+    try testing.expectEqual(@as(u8, 0), openmiles.last_error_buf[0]);
+}
+
 test "setFileError and clearFileError" {
     openmiles.setFileError("file not found");
     try testing.expectEqualStrings("file not found", std.mem.sliceTo(&openmiles.last_file_error_buf, 0));
@@ -13231,6 +13243,13 @@ test "caller lengths past the load bound are refused, not walked" {
     if (mem_local.AIL_mem_alloc_lock(0)) |p| mem_local.AIL_mem_free_lock(p) else return error.TestUnexpectedResult;
     if (api_v9_local.AIL_mem_alloc_lock_info(0, null, 0)) |p| mem_local.AIL_mem_free_lock(p) else return error.TestUnexpectedResult;
     if (mem_local.MSS_alloc_info(0, 0, null, 0)) |p| mem_local.MSS_free_info(p, 0, null, 0) else return error.TestUnexpectedResult;
+    // A claim past the bound is refused whole (null, not a GiB malloc), and
+    // freeing a failed allocation's null is a no-op (free(NULL) in C).
+    try testing.expectEqual(@as(?*anyopaque, null), mem_local.AIL_mem_alloc_lock(huge));
+    try testing.expectEqual(@as(?*anyopaque, null), api_v9_local.AIL_mem_alloc_lock_info(huge, null, 0));
+    try testing.expectEqual(@as(?*anyopaque, null), mem_local.MSS_alloc_info(@as(usize, huge), 0, null, 0));
+    mem_local.AIL_mem_free_lock(null);
+    mem_local.MSS_free_info(null, 0, null, 0);
 }
 
 // The accessors and guards the section above leaves untouched: the init-time
