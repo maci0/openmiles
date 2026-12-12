@@ -1313,10 +1313,22 @@ pub const Sequence = struct {
         // the tail branch, the EOF timestamp) use the local directly,
         // so no acquire load runs per note or per beat.
         var clock_ms: f64 = self.timeMs();
-        // Channel map snapshot for this callback: one load per slot instead
-        // of one per event. setChannelMap takes state_mutex (held here via
-        // tryLock for the whole callback), so no writer can change a slot
-        // mid-callback and every event resolves as before.
+        // Per-callback snapshots, one load per slot instead of one per event.
+        // Registration (api/midi.zig register_*_callback) writes
+        // prefix/trigger/sequence atomics without state_mutex, so that
+        // lock alone does not freeze them mid-callback: a callback
+        // re-registered by another thread (or from an earlier callback in
+        // this buffer) is picked up next buffer, the same one-buffer
+        // delay already documented for beat_callback in
+        // fireBeatCallbacksAt. setChannelMap does take state_mutex (held
+        // here via tryLock for the whole callback), so no writer can
+        // change a channel slot mid-callback and every event resolves as
+        // before.
+        const prefix_callback_raw = self.prefix_callback.load(.acquire);
+        const trigger_callback_raw = self.trigger_callback.load(.acquire);
+        const sequence_callback_raw = self.sequence_callback.load(.acquire);
+        const event_callback_raw = self.driver.event_callback.load(.acquire);
+        const timbre_callback_raw = self.driver.timbre_callback.load(.acquire);
         const phys_channels: [16]i32 = .{
             self.channel_map[0].load(.acquire),  self.channel_map[1].load(.acquire),
             self.channel_map[2].load(.acquire),  self.channel_map[3].load(.acquire),
@@ -1346,9 +1358,7 @@ pub const Sequence = struct {
                         tsf.TML_PROGRAM_CHANGE => {
                             const prog = tmlFirstByte(msg);
                             var allow: i32 = 1;
-                            // One load, one call: a second load could see an
-                            // unregister in between and call @ptrFromInt(0).
-                            const timbre_raw = self.driver.timbre_callback.load(.acquire);
+                            const timbre_raw = timbre_callback_raw;
                             if (timbre_raw != 0) {
                                 // AILTIMBRECB(HMDIDRIVER hmi, S32 bank, S32 patch)
                                 const cb: *const fn (?*anyopaque, i32, i32) callconv(.winapi) i32 = @ptrFromInt(timbre_raw);
@@ -1397,7 +1407,7 @@ pub const Sequence = struct {
                             } else if (ctrl == 112) {
                                 // XMIDI prefix event: notify game.
                                 // AILPREFIXCB: S32 cb(HSEQUENCE seq, S32 log, S32 data)
-                                const prefix_raw = self.prefix_callback.load(.acquire);
+                                const prefix_raw = prefix_callback_raw;
                                 if (prefix_raw != 0) {
                                     const cb: *const fn (*Sequence, i32, i32) callconv(.winapi) i32 = @ptrFromInt(prefix_raw);
                                     _ = cb(self, @intCast(val), @intCast(msg.*.channel));
@@ -1405,7 +1415,7 @@ pub const Sequence = struct {
                             } else if (ctrl == 119) {
                                 // XMIDI trigger marker: notify game.
                                 // AILTRIGGERCB: void cb(HSEQUENCE seq, S32 log, S32 data)
-                                const trigger_raw = self.trigger_callback.load(.acquire);
+                                const trigger_raw = trigger_callback_raw;
                                 if (trigger_raw != 0) {
                                     const cb: *const fn (*Sequence, i32, i32) callconv(.winapi) void = @ptrFromInt(trigger_raw);
                                     cb(self, @intCast(val), @intCast(msg.*.channel));
@@ -1420,7 +1430,7 @@ pub const Sequence = struct {
                                 _ = tsf.tsf_channel_midi_control(soundfont, phys_ch, ctrl, val);
                                 // AILEVENTCB(HMDIDRIVER hmi, HSEQUENCE seq, S32 status, S32 data_1, S32 data_2)
                                 // status = 0xB0 | logical channel for a control-change event.
-                                const event_raw = self.driver.event_callback.load(.acquire);
+                                const event_raw = event_callback_raw;
                                 if (event_raw != 0) {
                                     const cb: *const fn (?*anyopaque, ?*anyopaque, i32, i32, i32) callconv(.winapi) i32 = @ptrFromInt(event_raw);
                                     _ = cb(@ptrCast(self.driver), @ptrCast(self), 0xB0 | @as(i32, @intCast(msg.*.channel)), @intCast(ctrl), @intCast(val));
@@ -1489,7 +1499,7 @@ pub const Sequence = struct {
                 } else {
                     self.is_playing.store(false, .release);
                     self.is_done.store(true, .release);
-                    const seq_raw = self.sequence_callback.load(.acquire);
+                    const seq_raw = sequence_callback_raw;
                     if (seq_raw != 0) {
                         const cb: *const fn (*Sequence) callconv(.winapi) void = @ptrFromInt(seq_raw);
                         cb(self);
