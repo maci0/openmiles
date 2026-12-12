@@ -585,8 +585,8 @@ pub fn AIL_enqueue_event_filter(token: ?*i32, filter: u64) callconv(.winapi) i32
 pub fn AIL_enqueue_event_variablef(token: ?*i32, name: ?*anyopaque, value: f32) callconv(.winapi) i32 {
     return openmiles.miles_events.enqueueEventVariablef(token, name, value);
 }
-pub fn AIL_enqueue_event_buffer(token: ?*i32, user_buffer: ?*anyopaque, user_buffer_len: i32, unused: i32) callconv(.winapi) i32 {
-    return openmiles.miles_events.enqueueEventBuffer(token, user_buffer, user_buffer_len, unused);
+pub fn AIL_enqueue_event_buffer(token: ?*i32, user_buffer: ?*anyopaque, user_buffer_len: i32, _: i32) callconv(.winapi) i32 {
+    return openmiles.miles_events.enqueueEventBuffer(token, user_buffer, user_buffer_len, 0);
 }
 pub fn AIL_enqueue_event_position(token: ?*i32, x: f32, y: f32, z: f32) callconv(.winapi) i32 {
     return openmiles.miles_events.enqueueEventPosition(token, x, y, z);

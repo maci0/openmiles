@@ -44,7 +44,6 @@ const api_timer = @import("api/timer.zig");
 const api_v7 = @import("api/v7.zig");
 const api_v8 = @import("api/v8.zig");
 const api_v9 = @import("api/v9.zig");
-const dg = api_digital;
 
 /// Where the build installs the mock plugin for the plugin-loading tests,
 /// spelled with the host separator: on Windows a `/` literal and the
@@ -94,6 +93,12 @@ fn mockPluginCopy(tmp: *testing.TmpDir, dir_buf: *[256]u8, copy_buf: *[512]u8) !
 // clock may (see the header conventions).
 fn pollSleep() void {
     openmiles.io.sleep(std.Io.Duration.fromNanoseconds(10 * std.time.ns_per_ms), .awake) catch {};
+}
+
+// The plugin tests fail, not skip, on a missing fixture: build.zig makes
+// the test step depend on installing mock.asi, so absence is broken wiring.
+fn requireMockPlugin() !void {
+    std.Io.Dir.cwd().access(openmiles.io, mock_plugin_path, .{}) catch return error.MissingMockPlugin;
 }
 
 test "DigitalDriver init and deinit" {
@@ -1424,8 +1429,6 @@ test "detectImageClass separates sized extents from the streaming sentinel" {
 }
 
 test "AIL_filter_DLS_with_XMI and merge refuse a streaming-format source" {
-    // `api_dls` (file-scope) is this module; use it directly.
-    const dls = api_dls;
     // An OggS header is streaming: its "size" is the sentinel bound, not a
     // length, so copying would read 16 MiB past this short buffer. Both
     // copy-out entry points must refuse it, not cmemdup/merge it.
@@ -1435,12 +1438,12 @@ test "AIL_filter_DLS_with_XMI and merge refuse a streaming-format source" {
 
     var out: ?*anyopaque = null;
     var out_len: u32 = 0xFFFF;
-    try testing.expectEqual(@as(i32, 0), dls.AIL_filter_DLS_with_XMI(null, &ogg, &out, &out_len, 0, null));
+    try testing.expectEqual(@as(i32, 0), api_dls.AIL_filter_DLS_with_XMI(null, &ogg, &out, &out_len, 0, null));
     try testing.expect(out == null);
 
     var merged: ?*anyopaque = null;
     var merged_len: u32 = 0xFFFF;
-    try testing.expectEqual(@as(i32, 0), dls.AIL_merge_DLS_with_XMI(&test_xmi, &ogg, &merged, &merged_len));
+    try testing.expectEqual(@as(i32, 0), api_dls.AIL_merge_DLS_with_XMI(&test_xmi, &ogg, &merged, &merged_len));
     try testing.expect(merged == null);
 }
 
@@ -1486,14 +1489,13 @@ test "setLastError and clearLastError" {
 }
 
 test "AIL_set_error bounds an unterminated caller string" {
-    const api_digital_local = @import("api/digital.zig");
     var storage: [64]u8 = @splat(120);
-    api_digital_local.AIL_set_error(@ptrCast(&storage));
+    api_digital.AIL_set_error(@ptrCast(&storage));
     defer openmiles.clearLastError();
     try testing.expectEqual(@as(usize, 64), std.mem.sliceTo(&openmiles.last_error_buf, 0).len);
-    api_digital_local.AIL_set_error("terminated message");
+    api_digital.AIL_set_error("terminated message");
     try testing.expectEqualStrings("terminated message", std.mem.sliceTo(&openmiles.last_error_buf, 0));
-    api_digital_local.AIL_set_error(null);
+    api_digital.AIL_set_error(null);
     try testing.expectEqual(@as(u8, 0), openmiles.last_error_buf[0]);
 }
 
@@ -1812,14 +1814,14 @@ test "playback delay start survives a virtual-clock span past the i64 range" {
     try s.loadFromMemory(wav, true);
     api_v8.AIL_set_sample_playback_delay(s, 250);
     // Prime the captured base at the low end by starting once here.
-    dg.AIL_start_sample(s);
+    api_digital.AIL_start_sample(s);
     openmiles.clock.virtual_mutex.lockUncancelable(openmiles.io);
     openmiles.clock.virtual_ns = std.math.maxInt(i64);
     openmiles.clock.virtual_mutex.unlock(openmiles.io);
     // A changed delay is a new start (the setter clears is_started); a
     // repeat start while playing would be a no-op and never read the clock.
     api_v8.AIL_set_sample_playback_delay(s, 251);
-    dg.AIL_start_sample(s); // reads the engine clock across the full span
+    api_digital.AIL_start_sample(s); // reads the engine clock across the full span
     // Elapsed saturates at maxInt(i64) ns, so the start is the saturated
     // span at 44100 Hz plus the 251 ms delay (11069 frames). A wrapped
     // (negative) span would clamp to a small frame count and pass a
@@ -2882,15 +2884,14 @@ test "loading the same plugin path twice is recognised as one provider" {
     // build.zig makes the test step depend on installing mock.asi, so under
     // `zig build test` a missing fixture is broken wiring and must not report
     // a green run with the dlopen path untested.
-    const img_path = mock_plugin_path;
-    std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    try requireMockPlugin();
 
-    const p = try openmiles.Provider.load(testing.allocator, img_path);
+    const p = try openmiles.Provider.load(testing.allocator, mock_plugin_path);
     defer p.deinit();
 
     const loaded = [_]*openmiles.Provider{p};
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const resolved = openmiles.fs_compat.maybeResolveCaseInsensitivePath(img_path, &path_buf) orelse img_path;
+    const resolved = openmiles.fs_compat.maybeResolveCaseInsensitivePath(mock_plugin_path, &path_buf) orelse mock_plugin_path;
     try testing.expect(openmiles.isPluginAlreadyLoaded(&loaded, resolved));
     try testing.expect(!openmiles.isPluginAlreadyLoaded(&loaded, mock_plugin_dir ++ [_]u8{std.fs.path.sep} ++ "other.asi"));
     // A provider that was never loaded from a file matches nothing.
@@ -2999,9 +3000,9 @@ test "AIL_waveOutOpen takes a counted open of the same digital driver" {
     openmiles.setLastDigitalDriver(null);
     const drv = openmiles.openDigitalDriver(44100, 16, 2) orelse return error.NoDriver;
     var wdrv: ?*openmiles.DigitalDriver = null;
-    try testing.expectEqual(@as(u32, 0), dg.AIL_waveOutOpen(&wdrv, null, 0, null));
+    try testing.expectEqual(@as(u32, 0), api_digital.AIL_waveOutOpen(&wdrv, null, 0, null));
     try testing.expectEqual(drv, wdrv.?);
-    dg.AIL_waveOutClose(wdrv);
+    api_digital.AIL_waveOutClose(wdrv);
     try testing.expectEqual(drv, openmiles.lastDigitalDriver().?);
     openmiles.closeDigitalDriver(drv);
     try testing.expectEqual(@as(?*openmiles.DigitalDriver, null), openmiles.lastDigitalDriver());
@@ -3091,9 +3092,9 @@ test "releasing a sample handle twice releases it once" {
     defer driver.deinit();
     const s = try openmiles.Sample.init(driver);
     const s3d = try openmiles.Sample3D.init(driver);
-    dg.AIL_release_sample_handle(s);
+    api_digital.AIL_release_sample_handle(s);
     try testing.expectEqual(@as(usize, 0), driver.samples.items.len);
-    dg.AIL_release_sample_handle(s);
+    api_digital.AIL_release_sample_handle(s);
     try testing.expectEqual(@as(usize, 0), driver.samples.items.len);
     api_3d.AIL_release_3D_sample_handle(@ptrCast(s3d));
     try testing.expectEqual(@as(usize, 0), driver.samples_3d.items.len);
@@ -3112,7 +3113,7 @@ test "closing a filter, timer, input, or redbook handle twice closes it once" {
     try testing.expectEqual(@as(usize, 0), driver.filters.items.len);
     api_filter.AIL_close_filter(@ptrCast(filter));
     try testing.expectEqual(@as(usize, 0), driver.filters.items.len);
-    const timer = try openmiles.Timer.init(allocator, dummyTimerCb);
+    const timer = try openmiles.Timer.init(allocator, noopTimerCb);
     api_timer.AIL_release_timer_handle(timer);
     api_timer.AIL_release_timer_handle(timer);
     const input = try openmiles.Input.init(allocator);
@@ -3203,7 +3204,7 @@ test "a redist directory startup already scanned loads no second copy" {
     // and a game's AIL_set_redist_directory then names that same directory. The
     // driver must not dlopen a second copy of a module the process already
     // holds: both copies stay loaded until AIL_shutdown.
-    std.Io.Dir.cwd().access(openmiles.io, mock_plugin_path, .{}) catch return error.MissingMockPlugin;
+    try requireMockPlugin();
     defer {
         if (openmiles.lastDigitalDriver()) |d| openmiles.closeDigitalDriver(d);
         openmiles.setRedistDirectory("");
@@ -3228,14 +3229,12 @@ test "an application scan of a directory the driver already scanned loads no sec
     // must see the driver's list, or it dlopens a second copy of every module
     // the process holds, both loaded until AIL_shutdown. The module is copied
     // to its own path so no other test in this process registered its identity.
-    const img_path = mock_plugin_path;
-    std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    try requireMockPlugin();
     var tmp: testing.TmpDir = undefined;
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
     var copy_buf: [512]u8 = undefined;
     const copied = try mockPluginCopy(&tmp, &dir_buf, &copy_buf);
-    const dir_name = copied.dir_name;
 
     defer {
         if (openmiles.lastDigitalDriver()) |d| openmiles.closeDigitalDriver(d);
@@ -3246,7 +3245,7 @@ test "an application scan of a directory the driver already scanned loads no sec
 
     // The driver's scan is what puts the module in the driver's list. Below
     // 5.0 (no RIB) the directory is never scanned, so nothing loads.
-    openmiles.setRedistDirectory(dir_name);
+    openmiles.setRedistDirectory(copied.dir_name);
     if (openmiles.mss_version < openmiles.first_plugin_version) {
         try testing.expectEqual(@as(usize, 0), driver.providers.items.len);
         // Nor does opening a driver with the directory already set.
@@ -3260,7 +3259,7 @@ test "an application scan of a directory the driver already scanned loads no sec
 
     // The application scan of the same directory finds the module already
     // loaded and registers nothing.
-    try testing.expectEqual(@as(i32, 0), openmiles.loadApplicationProviders(dir_name));
+    try testing.expectEqual(@as(i32, 0), openmiles.loadApplicationProviders(copied.dir_name));
     try testing.expectEqual(providers_before, openmiles.getProviderCount());
     try testing.expectEqual(@as(usize, 1), driver.providers.items.len);
 }
@@ -3275,25 +3274,23 @@ test "adopting a module already in the plugin list unloads the second copy" {
     //
     // The test step depends on the fixture's install, so a missing file is
     // broken wiring; returning quietly would report adoptPlugin as tested.
-    const img_path = mock_plugin_path;
-    std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    try requireMockPlugin();
     var tmp: testing.TmpDir = undefined;
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
     var copy_buf: [512]u8 = undefined;
     const copied = try mockPluginCopy(&tmp, &dir_buf, &copy_buf);
-    const copy_path = copied.copy_path;
 
     var owned: std.ArrayList(*openmiles.Provider) = .empty;
     defer {
         for (owned.items) |p| p.deinit();
         owned.deinit(testing.allocator);
     }
-    const first = try openmiles.Provider.load(testing.allocator, copy_path);
+    const first = try openmiles.Provider.load(testing.allocator, copied.copy_path);
     try testing.expect(openmiles.adoptPlugin(first, &owned));
 
     // Same file, loaded again: this is the copy the racing scan produced.
-    const second = try openmiles.Provider.load(testing.allocator, copy_path);
+    const second = try openmiles.Provider.load(testing.allocator, copied.copy_path);
     try testing.expect(!openmiles.adoptPlugin(second, &owned));
     try testing.expectEqual(@as(usize, 1), owned.items.len);
 }
@@ -3304,10 +3301,9 @@ test "RIB plugin loading registers the mock provider's interface end to end" {
     // `zig build` into zig-out/bin/plugins/mock.asi, and build.zig makes the
     // test step depend on that install, so a missing file is broken wiring. A
     // quiet return here would report a green run with the dlopen path untested.
-    const img_path = mock_plugin_path;
-    std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    try requireMockPlugin();
 
-    const p = try openmiles.Provider.load(testing.allocator, img_path);
+    const p = try openmiles.Provider.load(testing.allocator, mock_plugin_path);
     defer p.deinit();
 
     try testing.expectEqualStrings("mock.asi", p.name);
@@ -3328,17 +3324,16 @@ test "a plugin loaded at a released provider's address still unloads" {
     // A heap hands a freed Provider's address to the next one; the release
     // record the first deinit left must not make the second deinit a no-op.
     // Resetting a fixed buffer forces that reuse here.
-    const img_path = mock_plugin_path;
-    std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    try requireMockPlugin();
     var buf: [64 * 1024]u8 = undefined;
     var fba = std.heap.FixedBufferAllocator.init(&buf);
     var counting = std.testing.FailingAllocator.init(fba.allocator(), .{});
     const alloc = counting.allocator();
 
-    const first = try openmiles.Provider.load(alloc, img_path);
+    const first = try openmiles.Provider.load(alloc, mock_plugin_path);
     first.deinit();
     fba.reset();
-    const second = try openmiles.Provider.load(alloc, img_path);
+    const second = try openmiles.Provider.load(alloc, mock_plugin_path);
     try testing.expectEqual(@intFromPtr(first), @intFromPtr(second));
     second.deinit();
     try testing.expectEqual(counting.allocated_bytes, counting.freed_bytes);
@@ -3349,8 +3344,7 @@ test "a freed provider handle is not handed out again" {
     // leaving it in the application list made the next enumeration (and
     // RIB_provider_library_handle) return a handle into freed memory.
     const api_rib = @import("api/rib.zig");
-    const img_path = mock_plugin_path;
-    std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    try requireMockPlugin();
     // A copy under a path of its own, so this provider is one no other test in
     // the binary registered; adopting the shared one is refused as a duplicate.
     var tmp: testing.TmpDir = undefined;
@@ -3358,9 +3352,8 @@ test "a freed provider handle is not handed out again" {
     var dir_buf: [256]u8 = undefined;
     var copy_buf: [512]u8 = undefined;
     const copied = try mockPluginCopy(&tmp, &dir_buf, &copy_buf);
-    const copy_path = copied.copy_path;
 
-    const p = try openmiles.Provider.load(testing.allocator, copy_path);
+    const p = try openmiles.Provider.load(testing.allocator, copied.copy_path);
     try testing.expect(openmiles.adoptPlugin(p, null));
     const before = openmiles.getProviderCount();
 
@@ -3379,20 +3372,18 @@ test "a freed driver-listed provider handle is not handed out again" {
     // the driver's deinit freed the module again. The free must unlink from
     // the driver's list as from the application list.
     const api_rib = @import("api/rib.zig");
-    const img_path = mock_plugin_path;
-    std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    try requireMockPlugin();
     var tmp: testing.TmpDir = undefined;
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
     var copy_buf: [512]u8 = undefined;
     const copied = try mockPluginCopy(&tmp, &dir_buf, &copy_buf);
-    const copy_path = copied.copy_path;
 
     const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     // init publishes the driver as the last one, which the unlink reads.
     defer driver.deinit();
 
-    const p = try openmiles.Provider.load(testing.allocator, copy_path);
+    const p = try openmiles.Provider.load(testing.allocator, copied.copy_path);
     try testing.expect(openmiles.adoptPlugin(p, &driver.providers));
     try testing.expectEqual(@as(usize, 1), driver.providers.items.len);
 
@@ -3408,14 +3399,12 @@ test "a freed provider handle is unlinked from a non-last driver's list" {
     // its deinit freed the module a second time, and a rescan was answered
     // with freed memory. The free must unlink from every live driver's list.
     const api_rib = @import("api/rib.zig");
-    const img_path = mock_plugin_path;
-    std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    try requireMockPlugin();
     var tmp: testing.TmpDir = undefined;
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
     var copy_buf: [512]u8 = undefined;
     const copied = try mockPluginCopy(&tmp, &dir_buf, &copy_buf);
-    const copy_path = copied.copy_path;
 
     const first_driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer first_driver.deinit();
@@ -3425,7 +3414,7 @@ test "a freed provider handle is unlinked from a non-last driver's list" {
     // non-last one the narrowed unlink missed.
     try testing.expect(openmiles.lastDigitalDriver() == second_driver);
 
-    const p = try openmiles.Provider.load(testing.allocator, copy_path);
+    const p = try openmiles.Provider.load(testing.allocator, copied.copy_path);
     try testing.expect(openmiles.adoptPlugin(p, &first_driver.providers));
     try testing.expectEqual(@as(usize, 1), first_driver.providers.items.len);
 
@@ -3435,21 +3424,19 @@ test "a freed provider handle is unlinked from a non-last driver's list" {
 
 test "a freed provider handle is unlinked from every driver list with no allocation to fail" {
     const api_rib = @import("api/rib.zig");
-    const img_path = mock_plugin_path;
-    std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    try requireMockPlugin();
     var tmp: testing.TmpDir = undefined;
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
     var copy_buf: [512]u8 = undefined;
     const copied = try mockPluginCopy(&tmp, &dir_buf, &copy_buf);
-    const copy_path = copied.copy_path;
 
     const first_driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer first_driver.deinit();
     const second_driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer second_driver.deinit();
 
-    const p = try openmiles.Provider.load(testing.allocator, copy_path);
+    const p = try openmiles.Provider.load(testing.allocator, copied.copy_path);
     try testing.expect(openmiles.adoptPlugin(p, &first_driver.providers));
 
     // The old snapshot was a heap dupe; under allocation failure it fell
@@ -3660,14 +3647,14 @@ test "AIL_stop_sample is a no-op unless the sample is SMP_PLAYING (SDK)" {
     defer s.deinit();
 
     // Never started -> SMP_DONE; stop must leave it DONE (not STOPPED).
-    try testing.expectEqual(@as(u32, 2), dg.AIL_sample_status(s)); // SMP_DONE
-    dg.AIL_stop_sample(s);
-    try testing.expectEqual(@as(u32, 2), dg.AIL_sample_status(s)); // still SMP_DONE
+    try testing.expectEqual(@as(u32, 2), api_digital.AIL_sample_status(s)); // SMP_DONE
+    api_digital.AIL_stop_sample(s);
+    try testing.expectEqual(@as(u32, 2), api_digital.AIL_sample_status(s)); // still SMP_DONE
 
     // Finished sample (end -> DONE): stop is likewise a no-op.
     s.end();
-    dg.AIL_stop_sample(s);
-    try testing.expectEqual(@as(u32, 2), dg.AIL_sample_status(s)); // still SMP_DONE
+    api_digital.AIL_stop_sample(s);
+    try testing.expectEqual(@as(u32, 2), api_digital.AIL_sample_status(s)); // still SMP_DONE
 }
 
 test "Sample start on uninitialized resets done flag" {
@@ -3741,7 +3728,7 @@ test "AIL_set/stream_reverb + AIL_quick_set_reverb param roles (level, reflect, 
     try testing.expect(@abs(level - 0.5) < 0.001 and @abs(reflect - 0.1) < 0.001 and @abs(decay - 0.8) < 0.001);
     // quick_set_reverb uses the same order; verify via the sample-reverb getter.
     qk2.AIL_quick_set_reverb(s, 0.25, 0.2, 0.6);
-    dg.AIL_sample_reverb(s, &level, &reflect, &decay);
+    api_digital.AIL_sample_reverb(s, &level, &reflect, &decay);
     try testing.expect(@abs(level - 0.25) < 0.001 and @abs(reflect - 0.2) < 0.001 and @abs(decay - 0.6) < 0.001);
 }
 
@@ -3751,11 +3738,11 @@ test "AIL_set/sample_reverb param roles: (level, reflect_time, decay_time) (SDK)
     const s = try openmiles.Sample.init(drv);
     defer s.deinit();
     // SDK order: reverb_level, reverb_reflect_time, reverb_decay_time.
-    dg.AIL_set_sample_reverb(s, 0.5, 0.1, 0.8);
+    api_digital.AIL_set_sample_reverb(s, 0.5, 0.1, 0.8);
     var level: f32 = 0;
     var reflect: f32 = 0;
     var decay: f32 = 0;
-    dg.AIL_sample_reverb(s, &level, &reflect, &decay);
+    api_digital.AIL_sample_reverb(s, &level, &reflect, &decay);
     try testing.expect(@abs(level - 0.5) < 0.001); // wet level round-trips in slot 1
     try testing.expect(@abs(reflect - 0.1) < 0.001); // reflect time in slot 2
     try testing.expect(@abs(decay - 0.8) < 0.001); // decay time in slot 3 (was misread as room_type)
@@ -4199,7 +4186,7 @@ test "AIL_stream_loop_count: -1 on null, remaining count otherwise (SDK preload 
     api_stream.AIL_set_stream_loop_count(s, 3);
     try testing.expectEqual(@as(i32, 3), api_stream.AIL_stream_loop_count(s));
     // Consistent with the sample-handle view of the same loop count.
-    try testing.expectEqual(@as(i32, 3), dg.AIL_sample_loop_count(s));
+    try testing.expectEqual(@as(i32, 3), api_digital.AIL_sample_loop_count(s));
 
     // AIL_stream_position returns S32 -1 on a null stream (mssstrm.cpp), and the
     // byte position otherwise.
@@ -4229,7 +4216,7 @@ test "AIL_stream_status: paused/never-started -> SMP_STOPPED, playing -> PLAYING
     // Paused -> SMP_STOPPED (8), unlike a paused 2D sample (which is SMP_PLAYING).
     api_stream.AIL_pause_stream(s, 1);
     try testing.expectEqual(@as(i32, 8), api_stream.AIL_stream_status(s));
-    try testing.expectEqual(@as(u32, 4), dg.AIL_sample_status(s)); // 2D view still PLAYING
+    try testing.expectEqual(@as(u32, 4), api_digital.AIL_sample_status(s)); // 2D view still PLAYING
     // Unpaused -> SMP_PLAYING again.
     api_stream.AIL_pause_stream(s, 0);
     try testing.expectEqual(@as(i32, 4), api_stream.AIL_stream_status(s));
@@ -4273,19 +4260,19 @@ test "AIL_end_sample fires the EOS callback once (only on the live->DONE transit
     try s.loadFromMemory(wav, true);
 
     eos_cb_count = 0;
-    _ = dg.AIL_register_EOS_callback(s, @ptrCast(@constCast(&testEosCallback)));
+    _ = api_digital.AIL_register_EOS_callback(s, @ptrCast(@constCast(&testEosCallback)));
 
     // Fresh sample is already SMP_DONE -> end() fires nothing.
-    dg.AIL_end_sample(s);
+    api_digital.AIL_end_sample(s);
     try testing.expectEqual(@as(u32, 0), eos_cb_count);
 
     // Start (now SMP_PLAYING), then end -> one EOS firing.
-    dg.AIL_start_sample(s);
-    dg.AIL_end_sample(s);
+    api_digital.AIL_start_sample(s);
+    api_digital.AIL_end_sample(s);
     try testing.expectEqual(@as(u32, 1), eos_cb_count);
 
     // Already done again -> no re-fire.
-    dg.AIL_end_sample(s);
+    api_digital.AIL_end_sample(s);
     try testing.expectEqual(@as(u32, 1), eos_cb_count);
 }
 
@@ -4302,15 +4289,15 @@ test "AIL_end_sample on a stopped sample fires nothing (repeat end is the same o
     try s.loadFromMemory(wav, true);
 
     eos_cb_count = 0;
-    _ = dg.AIL_register_EOS_callback(s, @ptrCast(@constCast(&testEosCallback)));
+    _ = api_digital.AIL_register_EOS_callback(s, @ptrCast(@constCast(&testEosCallback)));
 
-    dg.AIL_start_sample(s);
-    dg.AIL_stop_sample(s);
+    api_digital.AIL_start_sample(s);
+    api_digital.AIL_stop_sample(s);
     try testing.expectEqual(openmiles.SampleStatus.stopped, s.status());
-    dg.AIL_end_sample(s);
+    api_digital.AIL_end_sample(s);
     try testing.expectEqual(@as(u32, 0), eos_cb_count);
     try testing.expectEqual(openmiles.SampleStatus.stopped, s.status());
-    dg.AIL_end_sample(s);
+    api_digital.AIL_end_sample(s);
     try testing.expectEqual(@as(u32, 0), eos_cb_count);
 }
 
@@ -4348,9 +4335,9 @@ test "AIL_register_SOB_callback: the callback actually fires on AIL_start_sample
     try s.loadFromMemory(wav, true);
 
     sob_cb_fired = false;
-    const prev = dg.AIL_register_SOB_callback(s, @ptrCast(@constCast(&testSobCallback)));
+    const prev = api_digital.AIL_register_SOB_callback(s, @ptrCast(@constCast(&testSobCallback)));
     try testing.expectEqual(@as(?*anyopaque, null), prev); // no prior callback
-    dg.AIL_start_sample(s);
+    api_digital.AIL_start_sample(s);
     try testing.expect(sob_cb_fired);
 }
 
@@ -4364,15 +4351,15 @@ test "AIL_start_sample twice in a row does not restart or re-fire SOB" {
     defer s.deinit();
 
     sob_cb_count = 0;
-    _ = dg.AIL_register_SOB_callback(s, @ptrCast(@constCast(&testSobCallback)));
-    dg.AIL_start_sample(s);
+    _ = api_digital.AIL_register_SOB_callback(s, @ptrCast(@constCast(&testSobCallback)));
+    api_digital.AIL_start_sample(s);
     try testing.expectEqual(@as(u32, 1), sob_cb_count);
 
     s.setMsPosition(500);
     const before = s.getMsPosition().current;
     try testing.expect(before >= 500);
 
-    dg.AIL_start_sample(s);
+    api_digital.AIL_start_sample(s);
     try testing.expectEqual(@as(u32, 1), sob_cb_count);
     try testing.expectEqual(openmiles.SampleStatus.playing, s.status());
     // Position did not rewind to 0.
@@ -5062,14 +5049,14 @@ test "AIL_compress_ADPCM/decompress_ADPCM round-trip through raw-block AILSOUNDI
 
     var adpcm_ptr: *anyopaque = undefined;
     var adpcm_size: u32 = 0;
-    try testing.expect(dg.AIL_compress_ADPCM(&in, &adpcm_ptr, &adpcm_size) != 0);
+    try testing.expect(api_digital.AIL_compress_ADPCM(&in, &adpcm_ptr, &adpcm_size) != 0);
     defer std.c.free(adpcm_ptr);
     const adpcm_wav = @as([*]const u8, @ptrCast(adpcm_ptr))[0..adpcm_size];
 
     // AIL_WAV_info reports the raw ADPCM block data (format 0x11, bits 4), which
     // is exactly what AIL_decompress_ADPCM expects (SDK convention).
     var mid: openmiles.AILSOUNDINFO = .{};
-    try testing.expect(dg.AIL_WAV_info(@ptrCast(@constCast(adpcm_wav.ptr)), &mid) != 0);
+    try testing.expect(api_digital.AIL_WAV_info(@ptrCast(@constCast(adpcm_wav.ptr)), &mid) != 0);
     try testing.expectEqual(@as(i32, 0x11), mid.format);
     try testing.expectEqual(@as(i32, 4), mid.bits);
     // SDK block alignment for mono @ 22050: 256<<0 * ((22050+5000)/11025=2) = 512.
@@ -5077,12 +5064,12 @@ test "AIL_compress_ADPCM/decompress_ADPCM round-trip through raw-block AILSOUNDI
 
     var out_ptr: *anyopaque = undefined;
     var out_size: u32 = 0;
-    try testing.expect(dg.AIL_decompress_ADPCM(&mid, &out_ptr, &out_size) != 0);
+    try testing.expect(api_digital.AIL_decompress_ADPCM(&mid, &out_ptr, &out_size) != 0);
     defer std.c.free(out_ptr);
 
     // The output is a valid 16-bit PCM WAV with the source's channels/rate.
     var outi: openmiles.AILSOUNDINFO = .{};
-    try testing.expect(dg.AIL_WAV_info(out_ptr, &outi) != 0);
+    try testing.expect(api_digital.AIL_WAV_info(out_ptr, &outi) != 0);
     try testing.expectEqual(@as(i32, 1), outi.format); // PCM
     try testing.expectEqual(@as(i32, 16), outi.bits);
     try testing.expectEqual(@as(i32, 1), outi.channels);
@@ -5110,22 +5097,21 @@ test "AIL_compress_ADPCM/decompress_ADPCM round-trip through raw-block AILSOUNDI
 
     // SDK validation guards: non-IMA format and zero samples both return 0.
     mid.format = 1;
-    try testing.expectEqual(@as(i32, 0), dg.AIL_decompress_ADPCM(&mid, &out_ptr, &out_size));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_decompress_ADPCM(&mid, &out_ptr, &out_size));
     mid.format = 0x11;
     mid.samples = 0;
-    try testing.expectEqual(@as(i32, 0), dg.AIL_decompress_ADPCM(&mid, &out_ptr, &out_size));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_decompress_ADPCM(&mid, &out_ptr, &out_size));
     // A header declaring samples past the output bound is refused before the
     // zero-extension allocation it would otherwise size: the real block data
     // above decodes to 2000 samples, so only the lying count can fail this.
     mid.samples = std.math.maxInt(u32);
-    try testing.expectEqual(@as(i32, 0), dg.AIL_decompress_ADPCM(&mid, &out_ptr, &out_size));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_decompress_ADPCM(&mid, &out_ptr, &out_size));
 }
 
 test "IMA ADPCM step/index tables match the SDK (mssadpcm.cpp) byte-for-byte" {
     // Round-trip tests only prove encode/decode are self-consistent; a shared
     // corrupted table still round-trips while diverging from real MSS. Lock
     // the tables to the SDK's step[] and next_step[].
-    const enc = openmiles; // tables re-exported through root
     const sdk_step = [89]i32{
         7,     8,     9,     10,    11,    12,    13,    14,    16,    17,    19,    21,    23,
         25,    28,    31,    34,    37,    41,    45,    50,    55,    60,    66,    73,    80,
@@ -5135,10 +5121,10 @@ test "IMA ADPCM step/index tables match the SDK (mssadpcm.cpp) byte-for-byte" {
         3660,  4026,  4428,  4871,  5358,  5894,  6484,  7132,  7845,  8630,  9493,  10442, 11487,
         12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
     };
-    try testing.expectEqual(@as(usize, 89), enc.ima_step_table.len);
-    for (sdk_step, 0..) |v, i| try testing.expectEqual(v, enc.ima_step_table[i]);
+    try testing.expectEqual(@as(usize, 89), openmiles.ima_step_table.len);
+    for (sdk_step, 0..) |v, i| try testing.expectEqual(v, openmiles.ima_step_table[i]);
     const sdk_next = [16]i32{ -1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8 };
-    for (sdk_next, 0..) |v, i| try testing.expectEqual(v, enc.ima_index_table[i]);
+    for (sdk_next, 0..) |v, i| try testing.expectEqual(v, openmiles.ima_index_table[i]);
 }
 
 test "vendored PCM conversion matches the scalar reference bit-for-bit" {
@@ -5787,10 +5773,10 @@ test "AIL_compress_ADPCM: SDK block alignment, 8-bit input, and validation guard
         info.rate = c.rate;
         var op: *anyopaque = undefined;
         var os: u32 = 0;
-        try testing.expect(dg.AIL_compress_ADPCM(&info, &op, &os) != 0);
+        try testing.expect(api_digital.AIL_compress_ADPCM(&info, &op, &os) != 0);
         defer std.c.free(op);
         var wi: openmiles.AILSOUNDINFO = .{};
-        try testing.expect(dg.AIL_WAV_info(op, &wi) != 0);
+        try testing.expect(api_digital.AIL_WAV_info(op, &wi) != 0);
         try testing.expectEqual(c.blk, wi.block_size);
     }
     // 8-bit unsigned PCM is accepted (promoted to 16-bit) and compresses.
@@ -5804,14 +5790,14 @@ test "AIL_compress_ADPCM: SDK block alignment, 8-bit input, and validation guard
     info8.rate = 22050;
     var op8: *anyopaque = undefined;
     var os8: u32 = 0;
-    try testing.expect(dg.AIL_compress_ADPCM(&info8, &op8, &os8) != 0);
+    try testing.expect(api_digital.AIL_compress_ADPCM(&info8, &op8, &os8) != 0);
     std.c.free(op8);
     // Validation: non-PCM format and unsupported bit depth are rejected.
     info8.format = 0x11; // already compressed
-    try testing.expectEqual(@as(i32, 0), dg.AIL_compress_ADPCM(&info8, &op8, &os8));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_compress_ADPCM(&info8, &op8, &os8));
     info8.format = 1;
     info8.bits = 24; // unsupported
-    try testing.expectEqual(@as(i32, 0), dg.AIL_compress_ADPCM(&info8, &op8, &os8));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_compress_ADPCM(&info8, &op8, &os8));
 }
 
 test "AIL_file_type detects MPEG audio by frame sync (MP3 = layer III)" {
@@ -5861,7 +5847,7 @@ test "AIL_WAV_info reports the WAVE format tag and SDK fields" {
     const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 2, 44100, 16);
     defer allocator.free(wav);
     var info: openmiles.AILSOUNDINFO = .{};
-    try testing.expect(dg.AIL_WAV_info(@ptrCast(wav.ptr), &info) != 0);
+    try testing.expect(api_digital.AIL_WAV_info(@ptrCast(wav.ptr), &info) != 0);
     try testing.expectEqual(@as(i32, 1), info.format); // WAVE_FORMAT_PCM
     try testing.expectEqual(@as(i32, 16), info.bits);
     try testing.expectEqual(@as(i32, 2), info.channels);
@@ -5885,7 +5871,7 @@ test "AIL_WAV_info reports the WAVE format tag and SDK fields" {
         0,    0,    0,   0,
     };
     var info2: openmiles.AILSOUNDINFO = .{};
-    try testing.expect(dg.AIL_WAV_info(&adpcm, &info2) != 0);
+    try testing.expect(api_digital.AIL_WAV_info(&adpcm, &info2) != 0);
     try testing.expectEqual(@as(i32, 0x11), info2.format); // WAVE_FORMAT_IMA_ADPCM
 }
 
@@ -5911,12 +5897,12 @@ test "AIL_WAV_file_write interprets the DIG_F format code (not a bit depth)" {
     };
     var rb: [512]u8 = undefined;
     // DIG_F format 3 = DIG_F_16BITS_MASK|DIG_F_STEREO_MASK -> 16-bit stereo.
-    try testing.expectEqual(@as(i32, 1), dg.AIL_WAV_file_write(path, @ptrCast(@constCast(&data)), data.len, 22050, 3));
+    try testing.expectEqual(@as(i32, 1), api_digital.AIL_WAV_file_write(path, @ptrCast(@constCast(&data)), data.len, 22050, 3));
     const b = try H.readWav(path, &rb);
     try testing.expectEqual(@as(u16, 2), std.mem.readInt(u16, b[22..][0..2], .little)); // channels
     try testing.expectEqual(@as(u16, 16), std.mem.readInt(u16, b[34..][0..2], .little)); // bits
     // DIG_F format 0 -> 8-bit mono.
-    try testing.expectEqual(@as(i32, 1), dg.AIL_WAV_file_write(path, @ptrCast(@constCast(&data)), data.len, 22050, 0));
+    try testing.expectEqual(@as(i32, 1), api_digital.AIL_WAV_file_write(path, @ptrCast(@constCast(&data)), data.len, 22050, 0));
     const b2 = try H.readWav(path, &rb);
     try testing.expectEqual(@as(u16, 1), std.mem.readInt(u16, b2[22..][0..2], .little));
     try testing.expectEqual(@as(u16, 8), std.mem.readInt(u16, b2[34..][0..2], .little));
@@ -5925,7 +5911,7 @@ test "AIL_WAV_file_write interprets the DIG_F format code (not a bit depth)" {
     // MSS 8.0+ writes that count; pre-8.0 has no multichannel path (bit 16 was
     // DIG_F_USING_ASI) and falls back to the stereo bit, here mono.
     const mc_format: i32 = (6 << 16) | 16 | 1; // 6ch, multichannel, 16-bit
-    try testing.expectEqual(@as(i32, 1), dg.AIL_WAV_file_write(path, @ptrCast(@constCast(&data)), data.len, 22050, mc_format));
+    try testing.expectEqual(@as(i32, 1), api_digital.AIL_WAV_file_write(path, @ptrCast(@constCast(&data)), data.len, 22050, mc_format));
     const b3 = try H.readWav(path, &rb);
     const got_ch = std.mem.readInt(u16, b3[22..][0..2], .little);
     if (openmiles.mss_version >= 80) {
@@ -5957,7 +5943,7 @@ test "AIL_WAV_file_write reports a short write instead of a truncated file" {
     openmiles.fs_compat.fault = &fault;
     // A partial WAV on disk must not read as success, or the caller reads the
     // truncated image back as a complete file.
-    try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write(path, @ptrCast(@constCast(&data)), data.len, 22050, 3));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_WAV_file_write(path, @ptrCast(@constCast(&data)), data.len, 22050, 3));
     try testing.expect(api_file.AIL_file_error()[0] != 0);
     // The partial file itself is removed, so a later read cannot take the
     // prefix for a complete WAV.
@@ -5992,11 +5978,11 @@ test "write exports refuse a lying length and a '..' name before touching the fi
     var bin_buf: [256]u8 = undefined;
     const bin_path = try std.fmt.bufPrintSentinel(&bin_buf, ".zig-cache{c}tmp{c}{s}{c}om_file_trav_test.bin", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep }, 0);
     const lying: u32 = @intCast(openmiles.max_file_load_bytes + 1);
-    try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write(wav_path, @ptrCast(&data), lying, 22050, 3));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_WAV_file_write(wav_path, @ptrCast(&data), lying, 22050, 3));
     try testing.expectEqual(@as(i32, 0), api_file.AIL_file_write(bin_path, @ptrCast(&data), lying));
 
     const trav_wav = "../om_wav_trav_test.wav";
-    try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write(trav_wav, @ptrCast(&data), data.len, 22050, 3));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_WAV_file_write(trav_wav, @ptrCast(&data), data.len, 22050, 3));
     try testing.expect(std.mem.indexOf(u8, std.mem.span(api_file.AIL_file_error()), "'..'") != null);
     const trav_file = "../om_file_trav_test.bin";
     try testing.expectEqual(@as(i32, 0), api_file.AIL_file_write(trav_file, @ptrCast(&data), data.len));
@@ -6056,7 +6042,7 @@ test "isSafeWritePath refuses device, stream, and stripped spellings the '..' ch
     }
     // Both write exports refuse before touching the file.
     var data: [64]u8 = @splat(0);
-    try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_file_write("NUL", @ptrCast(&data), data.len, 22050, 3));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_WAV_file_write("NUL", @ptrCast(&data), data.len, 22050, 3));
     try testing.expectEqual(@as(i32, 0), api_file.AIL_file_write("raw.bin:stream", @ptrCast(&data), data.len));
 }
 
@@ -6118,7 +6104,7 @@ test "AIL_WAV_info handles WAVEFORMATEXTENSIBLE PCM (format->1, channel_mask, re
     var buf: [84]u8 = undefined; // 12 + 8 + 40 + 8 + 16
     mk.build(&buf, pcm_guid);
     var info: openmiles.AILSOUNDINFO = .{};
-    try testing.expect(dg.AIL_WAV_info(&buf, &info) != 0);
+    try testing.expect(api_digital.AIL_WAV_info(&buf, &info) != 0);
     try testing.expectEqual(@as(i32, 1), info.format); // reported as plain PCM
     if (@hasField(openmiles.AILSOUNDINFO, "channel_mask"))
         try testing.expectEqual(@as(u32, 0x3), info.channel_mask); // from dwChannelMask
@@ -6127,7 +6113,7 @@ test "AIL_WAV_info handles WAVEFORMATEXTENSIBLE PCM (format->1, channel_mask, re
     const float_guid = [16]u8{ 0x03, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71 };
     mk.build(&buf, float_guid);
     var info2: openmiles.AILSOUNDINFO = .{};
-    try testing.expectEqual(@as(i32, 0), dg.AIL_WAV_info(&buf, &info2));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_WAV_info(&buf, &info2));
 }
 
 test "AIL_WAV_info computes IMA ADPCM sample count via the SDK block formula" {
@@ -6158,7 +6144,7 @@ test "AIL_WAV_info computes IMA ADPCM sample count via the SDK block formula" {
     buf[4] = @truncate(riff_size);
     buf[5] = @truncate(riff_size >> 8);
     var info: openmiles.AILSOUNDINFO = .{};
-    try testing.expect(dg.AIL_WAV_info(buf.ptr, &info) != 0);
+    try testing.expect(api_digital.AIL_WAV_info(buf.ptr, &info) != 0);
     try testing.expectEqual(@as(i32, 0x11), info.format);
     try testing.expectEqual(@as(u32, 512), info.block_size);
     try testing.expectEqual(@as(u32, 1010), info.samples);
@@ -6186,7 +6172,7 @@ test "AIL_WAV_info clamps a data chunk longer than the image (no over-read)" {
     buf[5] = @truncate(riff_size >> 8);
 
     var info: openmiles.AILSOUNDINFO = .{};
-    try testing.expect(dg.AIL_WAV_info(&buf, &info) != 0);
+    try testing.expect(api_digital.AIL_WAV_info(&buf, &info) != 0);
     try testing.expectEqual(@as(u32, 4), info.data_len); // 48 - 44
     try testing.expectEqual(@as(u32, 2), info.samples); // 4 bytes * 8 / (16 bits * 1 ch)
 }
@@ -6263,7 +6249,7 @@ test "AIL_sample_buffer_info: null -> head/tail -1, return is starved not succes
     var head: i32 = 99;
     var tail: i32 = 99;
     // Null sample: pos/len 0, head/tail -1, return 0.
-    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_buffer_info(null, 0, &pos, &len, &head, &tail));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_sample_buffer_info(null, 0, &pos, &len, &head, &tail));
     try testing.expectEqual(@as(u32, 0), pos);
     try testing.expectEqual(@as(u32, 0), len);
     try testing.expectEqual(@as(i32, -1), head);
@@ -6281,7 +6267,7 @@ test "AIL_sample_buffer_info: null -> head/tail -1, return is starved not succes
     head = 99;
     tail = 99;
     // Not streaming and not starved -> return 0; head/tail report the ring pointer (0).
-    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_buffer_info(s, 0, &pos, &len, &head, &tail));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_sample_buffer_info(s, 0, &pos, &len, &head, &tail));
     try testing.expectEqual(@as(i32, 0), head);
     try testing.expectEqual(@as(i32, 0), tail);
 }
@@ -6305,12 +6291,12 @@ test "AIL_sample_buffer_info: MSS_BUFFER_HEAD (-1) reports the ring head slot (S
     var len: u32 = 99;
     var head: i32 = 99;
     var tail: i32 = 99;
-    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_buffer_info(s, -1, &pos, &len, &head, &tail));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_sample_buffer_info(s, -1, &pos, &len, &head, &tail));
     try testing.expectEqual(@as(i32, 1), head);
     try testing.expectEqual(@as(i32, 1), tail);
     try testing.expectEqual(@as(u32, 0), len); // slot 1 holds nothing yet
     // An explicit slot still reports its own contents.
-    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_buffer_info(s, 0, &pos, &len, &head, &tail));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_sample_buffer_info(s, 0, &pos, &len, &head, &tail));
     try testing.expectEqual(@as(u32, 64), len);
 }
 
@@ -6321,11 +6307,11 @@ test "AIL_init_sample return-class version split: void (<=7) vs S32 (8+)" {
     defer s.deinit();
     // Pre-8.0 form is void (the table exports AIL_init_sample@4 through v6.6,
     // and AIL_init_sample_v7@12 at v7).
-    dg.AIL_init_sample(s);
+    api_digital.AIL_init_sample(s);
     // MSS 8.0 changed it to S32 init_sample(HSAMPLE, S32 format) -> 1 on success,
     // 0 on a null handle (the table exports AIL_init_sample_v8@8 from 8.0 on).
-    try testing.expectEqual(@as(i32, 1), dg.AIL_init_sample_v8(s, 0));
-    try testing.expectEqual(@as(i32, 0), dg.AIL_init_sample_v8(null, 0));
+    try testing.expectEqual(@as(i32, 1), api_digital.AIL_init_sample_v8(s, 0));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_init_sample_v8(null, 0));
 }
 
 test "AIL_set/sample_buffer_count validates [2,8] and round-trips" {
@@ -6415,7 +6401,7 @@ test "AIL_sample_loaded_len reports remaining unplayed bytes" {
     // Whole sample loaded, cursor at 0 -> 8000 frames * 2 bytes = 16000.
     try testing.expectEqual(@as(i32, 16000), api_v9.AIL_sample_loaded_len(s));
     // Seek to the middle (byte 8000 -> frame 4000) -> 4000 frames remaining = 8000 bytes.
-    dg.AIL_set_sample_position(s, 8000);
+    api_digital.AIL_set_sample_position(s, 8000);
     try testing.expectEqual(@as(i32, 8000), api_v9.AIL_sample_loaded_len(s));
     // Null -> 0.
     try testing.expectEqual(@as(i32, 0), api_v9.AIL_sample_loaded_len(null));
@@ -6477,7 +6463,7 @@ test "ms_position uses the effective playback rate (rate*factor) round-trip" {
     defer s.deinit();
 
     // Play at 2x native (16000 Hz). 500 ms of output -> 8000 source frames.
-    dg.AIL_set_sample_playback_rate(s, 16000);
+    api_digital.AIL_set_sample_playback_rate(s, 16000);
     s.setMsPosition(500);
     const p = s.getMsPosition();
     try testing.expect(@abs(p.current - 500) <= 2); // round-trips at the effective rate
@@ -6496,11 +6482,11 @@ test "AIL_set_sample_position rounds to the granularity boundary (SDK)" {
     defer drv.deinit();
     defer s.deinit();
     // 102 rounds to the nearest 4-byte boundary -> 104 (frame 26), not 100.
-    dg.AIL_set_sample_position(s, 102);
-    try testing.expectEqual(@as(u32, 104), dg.AIL_sample_position(s));
+    api_digital.AIL_set_sample_position(s, 102);
+    try testing.expectEqual(@as(u32, 104), api_digital.AIL_sample_position(s));
     // An aligned offset is unchanged.
-    dg.AIL_set_sample_position(s, 200);
-    try testing.expectEqual(@as(u32, 200), dg.AIL_sample_position(s));
+    api_digital.AIL_set_sample_position(s, 200);
+    try testing.expectEqual(@as(u32, 200), api_digital.AIL_sample_position(s));
 }
 
 test "AIL_start_sample rewinds to the beginning (SDK buf[tail].pos = 0)" {
@@ -6511,10 +6497,10 @@ test "AIL_start_sample rewinds to the beginning (SDK buf[tail].pos = 0)" {
     defer drv.deinit();
     defer s.deinit();
 
-    dg.AIL_set_sample_position(s, 200); // seek partway in
-    try testing.expectEqual(@as(u32, 200), dg.AIL_sample_position(s));
-    dg.AIL_start_sample(s); // must rewind to 0
-    try testing.expectEqual(@as(u32, 0), dg.AIL_sample_position(s));
+    api_digital.AIL_set_sample_position(s, 200); // seek partway in
+    try testing.expectEqual(@as(u32, 200), api_digital.AIL_sample_position(s));
+    api_digital.AIL_start_sample(s); // must rewind to 0
+    try testing.expectEqual(@as(u32, 0), api_digital.AIL_sample_position(s));
 }
 
 test "AIL_sample_granularity returns bytes-per-frame (SDK SS_granularity)" {
@@ -6527,16 +6513,16 @@ test "AIL_sample_granularity returns bytes-per-frame (SDK SS_granularity)" {
     const s = try openmiles.Sample.init(drv);
     defer s.deinit();
     try s.loadFromMemory(wav_st, false);
-    try testing.expectEqual(@as(u32, 4), dg.AIL_sample_granularity(s));
+    try testing.expectEqual(@as(u32, 4), api_digital.AIL_sample_granularity(s));
     // Mono 16-bit -> granularity 2.
     const wav_mono = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 8000, 16);
     defer testing.allocator.free(wav_mono);
     const s2 = try openmiles.Sample.init(drv);
     defer s2.deinit();
     try s2.loadFromMemory(wav_mono, false);
-    try testing.expectEqual(@as(u32, 2), dg.AIL_sample_granularity(s2));
+    try testing.expectEqual(@as(u32, 2), api_digital.AIL_sample_granularity(s2));
     // Null handle -> 0.
-    try testing.expectEqual(@as(u32, 0), dg.AIL_sample_granularity(null));
+    try testing.expectEqual(@as(u32, 0), api_digital.AIL_sample_granularity(null));
 }
 
 test "AIL_set_sample_info channel_mask round-trips via channel_count" {
@@ -6612,12 +6598,12 @@ test "AIL_sample_playback_rate defaults to 11025 on a fresh, unloaded sample" {
     defer drv.deinit();
     const s = try openmiles.Sample.init(drv);
     defer s.deinit();
-    try testing.expectEqual(@as(i32, 11025), dg.AIL_sample_playback_rate(s));
+    try testing.expectEqual(@as(i32, 11025), api_digital.AIL_sample_playback_rate(s));
     // An explicit set still round-trips.
-    dg.AIL_set_sample_playback_rate(s, 32000);
-    try testing.expectEqual(@as(i32, 32000), dg.AIL_sample_playback_rate(s));
+    api_digital.AIL_set_sample_playback_rate(s, 32000);
+    try testing.expectEqual(@as(i32, 32000), api_digital.AIL_sample_playback_rate(s));
     // Null guard: SDK returns 0.
-    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_playback_rate(null));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_sample_playback_rate(null));
 }
 
 test "AIL_sample_reverb_levels round-trips and zeroes out-params on null" {
@@ -6664,11 +6650,11 @@ test "AIL_size_processed_digital_audio counts points from data_len (SDK)" {
     info.data_len = 1600; // 800 16-bit mono points
 
     // Same rate/format (mono 16-bit) -> 800 points * 2 bytes + 256 slop = 1856.
-    try testing.expectEqual(@as(i32, 1856), dg.AIL_size_processed_digital_audio(8000, 1, 1, &info));
+    try testing.expectEqual(@as(i32, 1856), api_digital.AIL_size_processed_digital_audio(8000, 1, 1, &info));
     // Upsample 2x -> 1600 points * 2 + 256 = 3456.
-    try testing.expectEqual(@as(i32, 3456), dg.AIL_size_processed_digital_audio(16000, 1, 1, &info));
+    try testing.expectEqual(@as(i32, 3456), api_digital.AIL_size_processed_digital_audio(16000, 1, 1, &info));
     // Stereo 16-bit dest (format 3): point size = 4 -> 800 * 4 + 256 = 3456.
-    try testing.expectEqual(@as(i32, 3456), dg.AIL_size_processed_digital_audio(8000, 3, 1, &info));
+    try testing.expectEqual(@as(i32, 3456), api_digital.AIL_size_processed_digital_audio(8000, 3, 1, &info));
 
     // IMA ADPCM source: the SDK counts 2 samples per byte (points <<= 1),
     // unlike the 16-bit PCM path that halves the byte count. 400 ADPCM bytes
@@ -6680,12 +6666,12 @@ test "AIL_size_processed_digital_audio counts points from data_len (SDK)" {
     adpcm.channels = 1;
     adpcm.rate = 8000;
     adpcm.data_len = 400;
-    try testing.expectEqual(@as(i32, 1856), dg.AIL_size_processed_digital_audio(8000, 1, 1, &adpcm));
+    try testing.expectEqual(@as(i32, 1856), api_digital.AIL_size_processed_digital_audio(8000, 1, 1, &adpcm));
     // Stereo ADPCM: 800 bytes -> 1600 samples, halved for stereo pairs -> 800
     // points; dest stereo 16-bit (format 3, point size 4) -> 800*4 + 256 = 3456.
     adpcm.channels = 2;
     adpcm.data_len = 800;
-    try testing.expectEqual(@as(i32, 3456), dg.AIL_size_processed_digital_audio(8000, 3, 1, &adpcm));
+    try testing.expectEqual(@as(i32, 3456), api_digital.AIL_size_processed_digital_audio(8000, 3, 1, &adpcm));
 }
 
 test "AIL_process_digital_audio mixes PCM sources into the dest buffer" {
@@ -6696,7 +6682,7 @@ test "AIL_process_digital_audio mixes PCM sources into the dest buffer" {
     srcs[0].Info = .{ .format = 1, .bits = 16, .channels = 1, .rate = 8000, .data_len = a.len * 2, .data_ptr = @ptrCast(&a) };
     srcs[1].Info = .{ .format = 1, .bits = 16, .channels = 1, .rate = 8000, .data_len = b.len * 2, .data_ptr = @ptrCast(&b) };
     var dest: [4]i16 = .{ 0, 0, 0, 0 };
-    const n = dg.AIL_process_digital_audio(@ptrCast(&dest), @intCast(dest.len * 2), 8000, 1, 2, @ptrCast(&srcs));
+    const n = api_digital.AIL_process_digital_audio(@ptrCast(&dest), @intCast(dest.len * 2), 8000, 1, 2, @ptrCast(&srcs));
     // 4 mono 16-bit points -> 8 bytes.
     try testing.expectEqual(@as(i32, 8), n);
     // Each dest sample is the (clamped) sum of the two sources.
@@ -6707,19 +6693,19 @@ test "AIL_process_digital_audio mixes PCM sources into the dest buffer" {
 
     // Output is bounded by dest_size: a 2-point dest takes only the first 2.
     var small: [2]i16 = .{ 0, 0 };
-    const n2 = dg.AIL_process_digital_audio(@ptrCast(&small), 4, 8000, 1, 2, @ptrCast(&srcs));
+    const n2 = api_digital.AIL_process_digital_audio(@ptrCast(&small), 4, 8000, 1, 2, @ptrCast(&srcs));
     try testing.expectEqual(@as(i32, 4), n2);
     try testing.expectEqual(@as(i16, 110), small[0]);
     try testing.expectEqual(@as(i16, 220), small[1]);
 
     // Guards: null dest / null src / zero sources / zero rate all return 0.
-    try testing.expectEqual(@as(i32, 0), dg.AIL_process_digital_audio(null, 8, 8000, 1, 2, @ptrCast(&srcs)));
-    try testing.expectEqual(@as(i32, 0), dg.AIL_process_digital_audio(@ptrCast(&dest), 8, 8000, 1, 0, @ptrCast(&srcs)));
-    try testing.expectEqual(@as(i32, 0), dg.AIL_process_digital_audio(@ptrCast(&dest), 8, 0, 1, 2, @ptrCast(&srcs)));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_process_digital_audio(null, 8, 8000, 1, 2, @ptrCast(&srcs)));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_process_digital_audio(@ptrCast(&dest), 8, 8000, 1, 0, @ptrCast(&srcs)));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_process_digital_audio(@ptrCast(&dest), 8, 0, 1, 2, @ptrCast(&srcs)));
     // A dest_size past the load bound is a lying length: refuse, and leave
     // dest untouched (the mix would otherwise write toward gigabytes).
     const huge: i32 = @intCast(openmiles.max_file_load_bytes + 1);
-    try testing.expectEqual(@as(i32, 0), dg.AIL_process_digital_audio(@ptrCast(&dest), huge, 8000, 1, 2, @ptrCast(&srcs)));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_process_digital_audio(@ptrCast(&dest), huge, 8000, 1, 2, @ptrCast(&srcs)));
     try testing.expectEqual(@as(i16, 110), dest[0]);
 }
 
@@ -6739,7 +6725,7 @@ test "16-bit caller PCM is read little-endian from an unaligned buffer" {
     var srcs = [_]openmiles.AILMIXINFO{.{}};
     srcs[0].Info = .{ .format = 1, .bits = 16, .channels = 1, .rate = 8000, .data_len = 6, .data_ptr = odd_ptr };
     var dest: [3]i16 = .{ 0, 0, 0 };
-    const n = dg.AIL_process_digital_audio(@ptrCast(&dest), 6, 8000, 1, 1, @ptrCast(&srcs));
+    const n = api_digital.AIL_process_digital_audio(@ptrCast(&dest), 6, 8000, 1, 1, @ptrCast(&srcs));
     try testing.expectEqual(@as(i32, 6), n);
     try testing.expectEqual(@as(i16, 100), dest[0]);
     try testing.expectEqual(@as(i16, -200), dest[1]);
@@ -6754,7 +6740,7 @@ test "16-bit caller PCM is read little-endian from an unaligned buffer" {
     info.rate = 11025;
     var op: *anyopaque = undefined;
     var os: u32 = 0;
-    try testing.expect(dg.AIL_compress_ADPCM(&info, &op, &os) != 0);
+    try testing.expect(api_digital.AIL_compress_ADPCM(&info, &op, &os) != 0);
     std.c.free(op);
     // AIL_compress_ASI: same again through the RIB entry point.
     var op2: ?*anyopaque = undefined;
@@ -6783,7 +6769,7 @@ test "AIL_process_digital_audio frees a decode buffer of a source that runs out 
     var dest: [8]i16 = .{ 0, 0, 0, 0, 0, 0, 0, 0 };
     // Output runs to the long source's 8 points, so the 4-point 8-bit source
     // is dropped partway through.
-    const n = dg.AIL_process_digital_audio(@ptrCast(&dest), @intCast(dest.len * 2), 8000, 1, 2, @ptrCast(&srcs));
+    const n = api_digital.AIL_process_digital_audio(@ptrCast(&dest), @intCast(dest.len * 2), 8000, 1, 2, @ptrCast(&srcs));
     try testing.expectEqual(@as(i32, 16), n);
 }
 
@@ -6798,7 +6784,7 @@ test "AIL_process_digital_audio widens 8-bit sources over the prefix it reaches"
 
     // A dest shorter than the source reaches only the leading points.
     var short_dest: [4]i16 = undefined;
-    const short_n = dg.AIL_process_digital_audio(@ptrCast(&short_dest), @intCast(short_dest.len * 2), 8000, 1, 1, @ptrCast(&srcs));
+    const short_n = api_digital.AIL_process_digital_audio(@ptrCast(&short_dest), @intCast(short_dest.len * 2), 8000, 1, 1, @ptrCast(&srcs));
     try testing.expectEqual(@as(i32, 8), short_n);
     for (short_dest, 0..) |v, k| {
         try testing.expectEqual(@as(i16, (@as(i16, ramp[k]) - 128) << 8), v);
@@ -6806,7 +6792,7 @@ test "AIL_process_digital_audio widens 8-bit sources over the prefix it reaches"
 
     // The whole source, when the output reaches all of it.
     var full_dest: [ramp.len]i16 = undefined;
-    const full_n = dg.AIL_process_digital_audio(@ptrCast(&full_dest), @intCast(full_dest.len * 2), 8000, 1, 1, @ptrCast(&srcs));
+    const full_n = api_digital.AIL_process_digital_audio(@ptrCast(&full_dest), @intCast(full_dest.len * 2), 8000, 1, 1, @ptrCast(&srcs));
     try testing.expectEqual(@as(i32, @as(i32, @intCast(ramp.len * 2))), full_n);
     for (full_dest, 0..) |v, k| {
         try testing.expectEqual(@as(i16, (@as(i16, ramp[k]) - 128) << 8), v);
@@ -6817,7 +6803,7 @@ test "AIL_process_digital_audio widens 8-bit sources over the prefix it reaches"
     var up_srcs = [_]openmiles.AILMIXINFO{.{}};
     up_srcs[0].Info = .{ .format = 1, .bits = 8, .channels = 1, .rate = 16000, .data_len = ramp.len, .data_ptr = @ptrCast(&ramp) };
     var up: [8]i16 = undefined;
-    const up_n = dg.AIL_process_digital_audio(@ptrCast(&up), @intCast(up.len * 2), 8000, 1, 1, @ptrCast(&up_srcs));
+    const up_n = api_digital.AIL_process_digital_audio(@ptrCast(&up), @intCast(up.len * 2), 8000, 1, 1, @ptrCast(&up_srcs));
     try testing.expectEqual(@as(i32, 16), up_n);
     for (up, 0..) |v, j| {
         try testing.expectEqual(@as(i16, (@as(i16, ramp[j * 2]) - 128) << 8), v);
@@ -6835,7 +6821,7 @@ test "AIL_process_digital_audio resamples at floor(j*src_rate/dest_rate)" {
     var srcs = [_]openmiles.AILMIXINFO{ .{}, .{} };
     srcs[0].Info = .{ .format = 1, .bits = 16, .channels = 1, .rate = 11025, .data_len = src.len * 2, .data_ptr = @ptrCast(&src) };
     var dest: [32]i16 = undefined;
-    const n = dg.AIL_process_digital_audio(@ptrCast(&dest), @intCast(dest.len * 2), 8000, 1, 2, @ptrCast(&srcs));
+    const n = api_digital.AIL_process_digital_audio(@ptrCast(&dest), @intCast(dest.len * 2), 8000, 1, 2, @ptrCast(&srcs));
     // 32 mono 16-bit points -> 64 bytes (bounded by dest_size, not the
     // source's 46-point resampled length).
     try testing.expectEqual(@as(i32, 64), n);
@@ -6851,12 +6837,12 @@ test "AIL_size_processed_digital_audio takes the max over multiple sources (SDK)
     srcs[0].Info = .{ .format = 1, .bits = 16, .channels = 1, .rate = 8000, .data_len = 1600 }; // 800 pts
     srcs[1].Info = .{ .format = 1, .bits = 16, .channels = 1, .rate = 8000, .data_len = 4000 }; // 2000 pts (max)
     // dest mono 16-bit @ 8000: 2000 * 2 + 256 = 4256.
-    try testing.expectEqual(@as(i32, 4256), dg.AIL_size_processed_digital_audio(8000, 1, 2, &srcs));
+    try testing.expectEqual(@as(i32, 4256), api_digital.AIL_size_processed_digital_audio(8000, 1, 2, &srcs));
     // Order independent: same result with the larger source first.
     const tmp = srcs[0];
     srcs[0] = srcs[1];
     srcs[1] = tmp;
-    try testing.expectEqual(@as(i32, 4256), dg.AIL_size_processed_digital_audio(8000, 1, 2, &srcs));
+    try testing.expectEqual(@as(i32, 4256), api_digital.AIL_size_processed_digital_audio(8000, 1, 2, &srcs));
 }
 
 test "AIL_size_processed_digital_audio ceilings a downsampled source (points*dest/rate)" {
@@ -6870,18 +6856,18 @@ test "AIL_size_processed_digital_audio ceilings a downsampled source (points*des
     info.channels = 1;
     info.rate = 48000;
     info.data_len = 2;
-    try testing.expectEqual(@as(i32, 258), dg.AIL_size_processed_digital_audio(44100, 1, 1, &info));
+    try testing.expectEqual(@as(i32, 258), api_digital.AIL_size_processed_digital_audio(44100, 1, 1, &info));
     // 3 points at 44100 -> 22050: frames at source 0 and 2 -> 2 points.
     info.rate = 44100;
     info.data_len = 6;
-    try testing.expectEqual(@as(i32, 260), dg.AIL_size_processed_digital_audio(22050, 1, 1, &info));
+    try testing.expectEqual(@as(i32, 260), api_digital.AIL_size_processed_digital_audio(22050, 1, 1, &info));
     // The mixer agrees: a 1-point 48000 Hz source into a 44100 Hz dest
     // writes its single frame instead of sizing to zero points.
     var one = [_]i16{12345};
     var srcs = [_]openmiles.AILMIXINFO{.{}};
     srcs[0].Info = .{ .format = 1, .bits = 16, .channels = 1, .rate = 48000, .data_len = 2, .data_ptr = @ptrCast(&one) };
     var dest: [4]i16 = .{ 0, 0, 0, 0 };
-    const n = dg.AIL_process_digital_audio(@ptrCast(&dest), 8, 44100, 1, 1, @ptrCast(&srcs));
+    const n = api_digital.AIL_process_digital_audio(@ptrCast(&dest), 8, 44100, 1, 1, @ptrCast(&srcs));
     try testing.expectEqual(@as(i32, 2), n);
     try testing.expectEqual(@as(i16, 12345), dest[0]);
 }
@@ -7099,9 +7085,8 @@ test "buildAdpcmWav contains fact and data chunks" {
 }
 
 test "Timer init deinit and default properties" {
-    const dummy_cb = dummyTimerCb;
     const allocator = testing.allocator;
-    const timer = try openmiles.Timer.init(allocator, dummy_cb);
+    const timer = try openmiles.Timer.init(allocator, noopTimerCb);
 
     try testing.expectEqual(@as(u32, 10000), timer.getPeriodUs());
     try testing.expectEqual(@as(u32, 0), timer.getUserData());
@@ -7115,9 +7100,8 @@ test "Timer setPeriodUs clamps zero and oversized periods" {
     // callback at full speed, and a period past u32 would truncate. Both
     // clamps are documented on setPeriodUs/min_period_us (the
     // frequency-conversion test reaches only the floor, through the API).
-    const dummy_cb = dummyTimerCb;
     const allocator = testing.allocator;
-    const timer = try openmiles.Timer.init(allocator, dummy_cb);
+    const timer = try openmiles.Timer.init(allocator, noopTimerCb);
     defer timer.deinit();
 
     timer.setPeriodUs(0);
@@ -7141,9 +7125,8 @@ test "Timer setPeriodUs clamps zero and oversized periods" {
 }
 
 test "Timer setPeriodUs and setUserData" {
-    const dummy_cb = dummyTimerCb;
     const allocator = testing.allocator;
-    const timer = try openmiles.Timer.init(allocator, dummy_cb);
+    const timer = try openmiles.Timer.init(allocator, noopTimerCb);
     defer timer.deinit();
 
     timer.setPeriodUs(5000);
@@ -7154,8 +7137,7 @@ test "Timer setPeriodUs and setUserData" {
 }
 
 test "AIL_set_timer_frequency/period/divisor convert to the right period (SDK)" {
-    const dummy_cb = dummyTimerCb;
-    const timer = try openmiles.Timer.init(testing.allocator, dummy_cb);
+    const timer = try openmiles.Timer.init(testing.allocator, noopTimerCb);
     defer timer.deinit();
 
     // frequency: rounded to the nearest microsecond, not truncated:
@@ -7229,9 +7211,8 @@ test "Timer start and stop lifecycle" {
 }
 
 test "Timer double start is idempotent" {
-    const dummy_cb = dummyTimerCb;
     const allocator = testing.allocator;
-    const timer = try openmiles.Timer.init(allocator, dummy_cb);
+    const timer = try openmiles.Timer.init(allocator, noopTimerCb);
     defer timer.deinit();
 
     timer.start();
@@ -8066,7 +8047,7 @@ test "playback rate and rate_factor compose into the pitch (not overwrite)" {
     defer s.deinit();
 
     // native = 8000. rate 4000 -> pitch 0.5.
-    dg.AIL_set_sample_playback_rate(s, 4000);
+    api_digital.AIL_set_sample_playback_rate(s, 4000);
     try testing.expect(@abs(openmiles.ma.ma_sound_get_pitch(&s.sound) - 0.5) < 0.001);
     // factor 2.0 composes: pitch = 0.5 * 2.0 = 1.0 (does not reset to 2.0).
     api_v8.AIL_set_sample_playback_rate_factor(s, 2.0);
@@ -8088,7 +8069,7 @@ test "a finite rate factor times a rate ratio saturates instead of pitching Inf"
     // Native 8000, rate 16000 -> ratio 2. A factor of 3e38 is finite, so the
     // setter accepts it, but 2 * 3e38 overflows f32: the pitch handed to
     // miniaudio (and stored for the getter) must saturate, not be infinite.
-    dg.AIL_set_sample_playback_rate(s, 16000);
+    api_digital.AIL_set_sample_playback_rate(s, 16000);
     api_v8.AIL_set_sample_playback_rate_factor(s, 3.0e38);
     try testing.expect(std.math.isFinite(openmiles.ma.ma_sound_get_pitch(&s.sound)));
     try testing.expectEqual(std.math.floatMax(f32), s.pitch);
@@ -8104,7 +8085,7 @@ test "loop_block setter: -2 keeps current offset, start>end swaps (SDK)" {
 
     var ls: i32 = 0;
     var le: i32 = 0;
-    dg.AIL_set_sample_loop_block(s, 100, 200);
+    api_digital.AIL_set_sample_loop_block(s, 100, 200);
     // Return is orig_loop_count (default 1 until set), not a found-flag:
     // asserting it pins the discards below to a real contract.
     try testing.expectEqual(@as(i32, 1), api_v8.AIL_sample_loop_block(s, &ls, &le));
@@ -8112,13 +8093,13 @@ test "loop_block setter: -2 keeps current offset, start>end swaps (SDK)" {
     try testing.expectEqual(@as(i32, 200), le);
 
     // -2 start keeps the current start (100); end updates to 400.
-    dg.AIL_set_sample_loop_block(s, -2, 400);
+    api_digital.AIL_set_sample_loop_block(s, -2, 400);
     try testing.expectEqual(@as(i32, 1), api_v8.AIL_sample_loop_block(s, &ls, &le));
     try testing.expectEqual(@as(i32, 100), ls);
     try testing.expectEqual(@as(i32, 400), le);
 
     // start > end -> swapped.
-    dg.AIL_set_sample_loop_block(s, 600, 300);
+    api_digital.AIL_set_sample_loop_block(s, 600, 300);
     try testing.expectEqual(@as(i32, 1), api_v8.AIL_sample_loop_block(s, &ls, &le));
     try testing.expectEqual(@as(i32, 300), ls);
     try testing.expectEqual(@as(i32, 600), le);
@@ -8159,7 +8140,7 @@ test "AIL_sample_playback_rate defaults to the file's native rate" {
     defer s.deinit();
     // No explicit rate set: the getter must report the file's 8000 Hz (like the
     // SDK's original_playback_rate set at load), not a hardcoded 44100.
-    try testing.expectEqual(@as(i32, 8000), dg.AIL_sample_playback_rate(s));
+    try testing.expectEqual(@as(i32, 8000), api_digital.AIL_sample_playback_rate(s));
 }
 
 test "DigitalDriver multiple samples tracked correctly" {
@@ -8727,7 +8708,7 @@ test "AIL_init_sample resets level/reverb/filter/occlusion state to defaults (SD
 
     // Granularity reflects the source format (mono-16 = 2), whatever miniaudio
     // decodes to.
-    try testing.expectEqual(@as(u32, 2), dg.AIL_sample_granularity(s));
+    try testing.expectEqual(@as(u32, 2), api_digital.AIL_sample_granularity(s));
 
     // Dirty the state.
     api_v7.AIL_set_sample_reverb_levels(s, 0.3, 0.7);
@@ -8736,12 +8717,12 @@ test "AIL_init_sample resets level/reverb/filter/occlusion state to defaults (SD
     api_v7.AIL_set_sample_occlusion(s, 0.8);
     api_v7.AIL_set_sample_volume_levels(s, 0.2, 0.6);
     // Source-format granularity is unchanged by reverb/level rebuilds.
-    try testing.expectEqual(@as(u32, 2), dg.AIL_sample_granularity(s));
-    dg.AIL_set_sample_adpcm_block_size(s, 512); // stale ADPCM block size
-    try testing.expectEqual(@as(u32, 512), dg.AIL_sample_granularity(s)); // now reports the block size
+    try testing.expectEqual(@as(u32, 2), api_digital.AIL_sample_granularity(s));
+    api_digital.AIL_set_sample_adpcm_block_size(s, 512); // stale ADPCM block size
+    try testing.expectEqual(@as(u32, 512), api_digital.AIL_sample_granularity(s)); // now reports the block size
 
     // Re-init.
-    dg.AIL_init_sample(s);
+    api_digital.AIL_init_sample(s);
 
     var dry: f32 = -1;
     var wet: f32 = -1;
@@ -8758,7 +8739,7 @@ test "AIL_init_sample resets level/reverb/filter/occlusion state to defaults (SD
     try testing.expectApproxEqAbs(@as(f32, 1.0), rgt, 0.001);
     // adpcm block size cleared -> granularity back to the source-format frame
     // size (mono-16 = 2), no longer the stale 512.
-    try testing.expectEqual(@as(u32, 2), dg.AIL_sample_granularity(s));
+    try testing.expectEqual(@as(u32, 2), api_digital.AIL_sample_granularity(s));
 }
 
 test "AIL_init_sample keeps the handle's user data (Miles 6.0i)" {
@@ -8770,15 +8751,15 @@ test "AIL_init_sample keeps the handle's user data (Miles 6.0i)" {
     defer driver.deinit();
     const s = try openmiles.Sample.init(driver);
     defer s.deinit();
-    dg.AIL_set_sample_user_data(s, 0, 0x1111);
-    dg.AIL_set_sample_user_data(s, 2, 0xDEADBEEF);
-    dg.AIL_set_sample_user_data(s, 7, 0x7777);
+    api_digital.AIL_set_sample_user_data(s, 0, 0x1111);
+    api_digital.AIL_set_sample_user_data(s, 2, 0xDEADBEEF);
+    api_digital.AIL_set_sample_user_data(s, 7, 0x7777);
 
-    dg.AIL_init_sample(s);
+    api_digital.AIL_init_sample(s);
 
-    try testing.expectEqual(@as(u32, 0x1111), dg.AIL_sample_user_data(s, 0));
-    try testing.expectEqual(@as(u32, 0xDEADBEEF), dg.AIL_sample_user_data(s, 2));
-    try testing.expectEqual(@as(u32, 0x7777), dg.AIL_sample_user_data(s, 7));
+    try testing.expectEqual(@as(u32, 0x1111), api_digital.AIL_sample_user_data(s, 0));
+    try testing.expectEqual(@as(u32, 0xDEADBEEF), api_digital.AIL_sample_user_data(s, 2));
+    try testing.expectEqual(@as(u32, 0x7777), api_digital.AIL_sample_user_data(s, 7));
 }
 
 test "fresh driver master reverb levels default to dry=1.0, wet=1.0 (SDK init)" {
@@ -9599,7 +9580,7 @@ test "AIL_process_digital_audio ignores a source claiming past the load bound" {
     var srcs = [_]openmiles.AILMIXINFO{.{}};
     srcs[0].Info = .{ .format = 1, .bits = 16, .channels = 1, .rate = 8000, .data_len = @intCast(openmiles.max_file_load_bytes + 1), .data_ptr = @ptrCast(&a) };
     var dest: [4]i16 = .{ 0, 0, 0, 0 };
-    try testing.expectEqual(@as(i32, 0), dg.AIL_process_digital_audio(@ptrCast(&dest), @intCast(dest.len * 2), 8000, 1, 1, @ptrCast(&srcs)));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_process_digital_audio(@ptrCast(&dest), @intCast(dest.len * 2), 8000, 1, 1, @ptrCast(&srcs)));
 }
 
 test "AIL_merge_DLS_with_XMI refuses a merged size past the load bound" {
@@ -9779,7 +9760,7 @@ test "AIL_decompress_ASI decodes to a WAV (runs the decode loop; align-safe)" {
     defer std.c.free(out_ptr);
     // Output is a valid 16-bit PCM WAV (the decode loop wrote i16 samples).
     var info: openmiles.AILSOUNDINFO = .{};
-    try testing.expect(dg.AIL_WAV_info(out_ptr.?, &info) != 0);
+    try testing.expect(api_digital.AIL_WAV_info(out_ptr.?, &info) != 0);
     try testing.expectEqual(@as(i32, 1), info.format);
     try testing.expectEqual(@as(i32, 16), info.bits);
 }
@@ -9798,7 +9779,7 @@ test "AIL_decompress_ASI keeps the source's channels and rate" {
     try testing.expectEqual(@as(i32, 1), api_rib.AIL_decompress_ASI(wav.ptr, @intCast(wav.len), ".wav", &out_ptr, &out_size, null));
     defer std.c.free(out_ptr);
     var info: openmiles.AILSOUNDINFO = .{};
-    try testing.expect(dg.AIL_WAV_info(out_ptr.?, &info) != 0);
+    try testing.expect(api_digital.AIL_WAV_info(out_ptr.?, &info) != 0);
     try testing.expectEqual(@as(i32, 1), info.channels);
     try testing.expectEqual(@as(u32, 22050), info.rate);
     try testing.expectEqual(@as(i32, 16), info.bits);
@@ -9820,7 +9801,7 @@ test "AIL_decompress_ASI decodes a mono 22050 Hz MP3 as mono 22050 Hz" {
     try testing.expectEqual(@as(i32, 1), api_rib.AIL_decompress_ASI(&mp3, mp3.len, ".mp3", &out_ptr, &out_size, null));
     defer std.c.free(out_ptr);
     var info: openmiles.AILSOUNDINFO = .{};
-    try testing.expect(dg.AIL_WAV_info(out_ptr.?, &info) != 0);
+    try testing.expect(api_digital.AIL_WAV_info(out_ptr.?, &info) != 0);
     try testing.expectEqual(@as(i32, 1), info.channels);
     try testing.expectEqual(@as(u32, 22050), info.rate);
     try testing.expectEqual(@as(i32, 16), info.bits);
@@ -10126,7 +10107,7 @@ test "v7 sample_volume_levels returns the L/R scalars verbatim (SDK)" {
 
     // Setting via volume_pan also updates the reported L/R scalars
     // (left=gain*0.812..., right=gain*0.812... for centre, vol=1).
-    dg.AIL_set_sample_volume_pan(s, 1.0, 0.5);
+    api_digital.AIL_set_sample_volume_pan(s, 1.0, 0.5);
     api_v7.AIL_sample_volume_levels(s, &l, &r);
     try testing.expect(@abs(l - 0.812252196) < 0.001 and @abs(r - 0.812252196) < 0.001);
 }
@@ -10155,7 +10136,7 @@ test "set_sample_volume_pan applies the 4+ channel front/back factor (SDK)" {
     const ms2 = try openmiles.Sample.init(mc);
     defer ms2.deinit();
     try ms2.loadFromMemory(wav, false);
-    dg.AIL_set_sample_volume_pan(ms2, 1.0, 0.5);
+    api_digital.AIL_set_sample_volume_pan(ms2, 1.0, 0.5);
     var l: f32 = 0;
     var r: f32 = 0;
     api_v7.AIL_sample_volume_levels(ms2, &l, &r);
@@ -10173,7 +10154,7 @@ test "a non-finite volume level fails safe to silence" {
     defer s.deinit();
 
     s.setVolumeLevels(std.math.nan(f32), std.math.nan(f32));
-    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_volume(s));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_sample_volume(s));
 
     // The float and 0..127 views of one setting must agree: a finite pair
     // moves both getters, not only the float one.
@@ -10181,8 +10162,8 @@ test "a non-finite volume level fails safe to silence" {
     var vol: f32 = 0;
     var pan: f32 = 0;
     api_v7.AIL_sample_volume_pan(s, &vol, &pan);
-    try testing.expectEqual(@as(i32, @intFromFloat(vol * 127.0)), dg.AIL_sample_volume(s));
-    try testing.expectEqual(@as(i32, @intFromFloat(pan * 127.0)), dg.AIL_sample_pan(s));
+    try testing.expectEqual(@as(i32, @intFromFloat(vol * 127.0)), api_digital.AIL_sample_volume(s));
+    try testing.expectEqual(@as(i32, @intFromFloat(pan * 127.0)), api_digital.AIL_sample_pan(s));
 }
 
 test "a negative volume level reads back as the other channel, not silence" {
@@ -10201,7 +10182,7 @@ test "a negative volume level reads back as the other channel, not silence" {
     api_v7.AIL_sample_volume_pan(s, &vol, &pan);
     try testing.expect(@abs(vol - 1.0) < 0.001);
     try testing.expect(@abs(pan) < 0.001);
-    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_pan(s));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_sample_pan(s));
 }
 
 test "infinite volume levels fail safe to centre, not hard right" {
@@ -10215,11 +10196,11 @@ test "infinite volume levels fail safe to centre, not hard right" {
 
     s.setVolumeLevels(std.math.inf(f32), std.math.inf(f32));
     // 0.5 * 127 = 63.5 rounds to 64, the centre the S32 setter uses.
-    try testing.expectEqual(@as(i32, 64), dg.AIL_sample_pan(s));
+    try testing.expectEqual(@as(i32, 64), api_digital.AIL_sample_pan(s));
 
     // A finite pair still balances the usual way.
     s.setVolumeLevels(1.0, 0.0);
-    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_pan(s));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_sample_pan(s));
 }
 
 test "v7 master reverb decay/predelay/damping all round-trip" {
@@ -10836,12 +10817,12 @@ test "v8 sample channel_count and loop_block report real state" {
     try testing.expectEqual(@as(i32, 0), le);
     // After AIL_set_sample_loop_count(3), loop_block returns the original 3,
     // while AIL_sample_loop_count returns the (pre-play) remaining, also 3.
-    dg.AIL_set_sample_loop_count(s, 3);
+    api_digital.AIL_set_sample_loop_count(s, 3);
     try testing.expectEqual(@as(i32, 3), api_v8.AIL_sample_loop_block(s, null, null));
-    try testing.expectEqual(@as(i32, 3), dg.AIL_sample_loop_count(s));
+    try testing.expectEqual(@as(i32, 3), api_digital.AIL_sample_loop_count(s));
     // SDK null guards: AIL_API_sample_loop_count and
     // AIL_API_sample_buffer_available both return -1 on a null handle, not 0.
-    try testing.expectEqual(@as(i32, -1), dg.AIL_sample_loop_count(null));
+    try testing.expectEqual(@as(i32, -1), api_digital.AIL_sample_loop_count(null));
     try testing.expectEqual(@as(i32, -1), api_v8.AIL_sample_buffer_available(null));
 }
 
@@ -11184,8 +11165,8 @@ test "infinite volume levels store a finite float volume" {
     // be finite (0.0 would pass that yet silence a full-volume sample).
     try testing.expectEqual(@as(f32, 1.0), vol);
     try testing.expectEqual(@as(f32, 1.0), pan);
-    try testing.expectEqual(@as(i32, 127), dg.AIL_sample_volume(s));
-    try testing.expectEqual(@as(i32, 127), dg.AIL_sample_pan(s));
+    try testing.expectEqual(@as(i32, 127), api_digital.AIL_sample_volume(s));
+    try testing.expectEqual(@as(i32, 127), api_digital.AIL_sample_pan(s));
 }
 
 var mix_cb_hits: u32 = 0;
@@ -11215,7 +11196,7 @@ test "v8 playback delay + MMX available" {
     defer s.deinit();
     api_v8.AIL_set_sample_playback_delay(s, 250);
     try testing.expectEqual(@as(i32, 250), api_v8.AIL_sample_playback_delay(s));
-    try testing.expectEqual(@as(i32, 1), dg.AIL_MMX_available());
+    try testing.expectEqual(@as(i32, 1), api_digital.AIL_MMX_available());
 }
 
 test "playback delay holds the voice until the delay elapses on the engine clock" {
@@ -11229,21 +11210,21 @@ test "playback delay holds the voice until the delay elapses on the engine clock
     try s.loadFromMemory(wav, true);
 
     // No delay: the voice starts in the next mixed buffer.
-    dg.AIL_start_sample(s);
+    api_digital.AIL_start_sample(s);
     try testing.expectEqual(@as(u64, 0), s.scheduled_start_frames);
 
     // 250 ms at 44100 is 11025 frames past the engine clock's reading at start.
     api_v8.AIL_set_sample_playback_delay(s, 250);
-    dg.AIL_start_sample(s);
+    api_digital.AIL_start_sample(s);
     const delayed: u64 = 11025;
     try testing.expect(s.scheduled_start_frames >= delayed);
     try testing.expect(s.scheduled_start_frames < delayed + 44100 / 10);
 
     // The delay is an attribute, so it applies to every start until cleared.
-    dg.AIL_start_sample(s);
+    api_digital.AIL_start_sample(s);
     try testing.expect(s.scheduled_start_frames >= delayed);
     api_v8.AIL_set_sample_playback_delay(s, 0);
-    dg.AIL_start_sample(s);
+    api_digital.AIL_start_sample(s);
     try testing.expectEqual(@as(u64, 0), s.scheduled_start_frames);
 
     // An absolute AIL_schedule_start_sample still wins over the relative delay.
@@ -11490,7 +11471,6 @@ test "DLS unload C-ABI variants free a loaded soundfont" {
 }
 
 fn noopTimerCb(_: u32) callconv(.winapi) void {}
-const dummyTimerCb = noopTimerCb;
 
 test "release_all_timers frees registered timers and registration still works" {
     // `!= null` alone would pass if release_all_timers freed nothing (leak)
@@ -12939,13 +12919,13 @@ test "set_sample_volume_pan maps F32 0..1 to the engine volume/pan scale" {
     defer hd.deinit();
     const s = try openmiles.Sample.init(hd);
     defer s.deinit();
-    dg.AIL_set_sample_volume_pan(s, 1.0, 0.5); // full volume, centre pan
+    api_digital.AIL_set_sample_volume_pan(s, 1.0, 0.5); // full volume, centre pan
     try testing.expectEqual(@as(i32, 127), s.original_volume);
     try testing.expectApproxEqAbs(@as(f32, 0.0), s.pan, 0.02);
-    dg.AIL_set_sample_volume_pan(s, 0.0, 0.0); // silent, hard left
+    api_digital.AIL_set_sample_volume_pan(s, 0.0, 0.0); // silent, hard left
     try testing.expectEqual(@as(i32, 0), s.original_volume);
     try testing.expectApproxEqAbs(@as(f32, -1.0), s.pan, 0.02);
-    dg.AIL_set_sample_volume_pan(s, 0.5, 1.0); // half, hard right
+    api_digital.AIL_set_sample_volume_pan(s, 0.5, 1.0); // half, hard right
     try testing.expectEqual(@as(i32, 64), s.original_volume);
     try testing.expectApproxEqAbs(@as(f32, 1.0), s.pan, 0.02);
 }
@@ -12973,14 +12953,14 @@ test "volume/pan match the exact MSS curve (gain = volume^(10/6))" {
     // AIL_sample_pan must still report the 0..127 pan the app set, not the
     // internal balance-panner value.
     s.setVolumePanF(1.0, 0.25);
-    try testing.expectEqual(@as(i32, 32), dg.AIL_sample_pan(s)); // 0.25*127 = 31.75, rounded
-    dg.AIL_set_sample_pan(s, 100);
-    try testing.expectEqual(@as(i32, 100), dg.AIL_sample_pan(s));
+    try testing.expectEqual(@as(i32, 32), api_digital.AIL_sample_pan(s)); // 0.25*127 = 31.75, rounded
+    api_digital.AIL_set_sample_pan(s, 100);
+    try testing.expectEqual(@as(i32, 100), api_digital.AIL_sample_pan(s));
 
     // The F32 AIL_sample_volume_pan getter returns the original 0..1 vol/pan
     // the app set (the SDK inverts the gain curve / returns save_pan), not the
     // internal balance-pan value.
-    dg.AIL_set_sample_volume_pan(s, 0.8, 0.25);
+    api_digital.AIL_set_sample_volume_pan(s, 0.8, 0.25);
     var gv: f32 = 0;
     var gp: f32 = 0;
     api_v7.AIL_sample_volume_pan(s, &gv, &gp);
@@ -12991,7 +12971,7 @@ test "volume/pan match the exact MSS curve (gain = volume^(10/6))" {
     // SDK wavefile.cpp stores save_volume = pow(volume,10/6) and save_pan
     // verbatim (no clamp); the getter returns pow(save_volume,6/10) == volume
     // for volume >= 0 and save_pan as-is, so out-of-range values round-trip.
-    dg.AIL_set_sample_volume_pan(s, 1.5, 0.9);
+    api_digital.AIL_set_sample_volume_pan(s, 1.5, 0.9);
     api_v7.AIL_sample_volume_pan(s, &gv, &gp);
     try testing.expectApproxEqAbs(@as(f32, 1.5), gv, 0.0001); // NOT clamped to 1.0
     try testing.expectApproxEqAbs(@as(f32, 0.9), gp, 0.0001);
@@ -13115,7 +13095,7 @@ test "AIL_set/sample_reverb_levels round-trips dry and wet independently" {
     var rev_level: f32 = -1;
     var reflect: f32 = -1;
     var decay: f32 = -1;
-    dg.AIL_sample_reverb(s, &rev_level, &reflect, &decay);
+    api_digital.AIL_sample_reverb(s, &rev_level, &reflect, &decay);
     try testing.expectApproxEqAbs(@as(f32, 0.3), rev_level, 0.001);
     // The SDK stores dry/wet verbatim (no clamp); out-of-range values round-trip
     // even though the engine drives the reverb node with a clamped wet.
@@ -13130,10 +13110,10 @@ test "digital master volume is linear (vol/127), not the sample-volume curve" {
     // directly), unlike the perceptual ^(10/6) sample-volume curve.
     const hd = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer hd.deinit();
-    dg.AIL_set_digital_master_volume(hd, 64);
+    api_digital.AIL_set_digital_master_volume(hd, 64);
     try testing.expectApproxEqAbs(@as(f32, 0.504), hd.getMasterVolume(), 0.01); // 64/127, not ~0.319
-    try testing.expectEqual(@as(i32, 64), dg.AIL_digital_master_volume(hd)); // round-trip
-    dg.AIL_set_digital_master_volume(hd, 127);
+    try testing.expectEqual(@as(i32, 64), api_digital.AIL_digital_master_volume(hd)); // round-trip
+    api_digital.AIL_set_digital_master_volume(hd, 127);
     try testing.expectApproxEqAbs(@as(f32, 1.0), hd.getMasterVolume(), 0.001);
 }
 
@@ -13157,19 +13137,19 @@ test "AIL_digital_configuration reports rate + DIG_F_* format, null-safe" {
     // Our 16-bit miniaudio backend => DIG_F_MONO_16=1 / DIG_F_STEREO_16=3.
     var rate: i32 = -1;
     var format: i32 = -1;
-    dg.AIL_digital_configuration(null, &rate, &format, null); // null driver: no write
+    api_digital.AIL_digital_configuration(null, &rate, &format, null); // null driver: no write
     try testing.expectEqual(@as(i32, -1), rate);
     try testing.expectEqual(@as(i32, -1), format);
 
     const stereo = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer stereo.deinit();
-    dg.AIL_digital_configuration(stereo, &rate, &format, null);
+    api_digital.AIL_digital_configuration(stereo, &rate, &format, null);
     try testing.expectEqual(@as(i32, 44100), rate);
     try testing.expectEqual(@as(i32, 3), format); // DIG_F_STEREO_16
 
     const mono = try openmiles.DigitalDriver.init(testing.allocator, 22050, 16, 1);
     defer mono.deinit();
-    dg.AIL_digital_configuration(mono, &rate, &format, null);
+    api_digital.AIL_digital_configuration(mono, &rate, &format, null);
     try testing.expectEqual(@as(i32, 22050), rate);
     try testing.expectEqual(@as(i32, 1), format); // DIG_F_MONO_16
 
@@ -13179,7 +13159,7 @@ test "AIL_digital_configuration reports rate + DIG_F_* format, null-safe" {
     // code stands, as the write side falls back to it.
     const multi = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 6);
     defer multi.deinit();
-    dg.AIL_digital_configuration(multi, &rate, &format, null);
+    api_digital.AIL_digital_configuration(multi, &rate, &format, null);
     if (openmiles.mss_version >= 80) {
         try testing.expectEqual(@as(i32, @intCast((@as(u32, 6) << 16) | openmiles.dig_f_multichannel_mask | @as(u32, @backingInt(openmiles.DigFormat.stereo_16)))), format);
     } else {
@@ -14097,15 +14077,15 @@ test "Miles 6 sample volume is linear: 64 is -6 dB, 32 is -12 dB (6.0i, measured
     defer driver.deinit();
     const s = try openmiles.Sample.init(driver);
     defer s.deinit();
-    dg.AIL_set_sample_volume(s, 127);
+    api_digital.AIL_set_sample_volume(s, 127);
     try testing.expectApproxEqAbs(@as(f32, 1.0), s.volume, 1e-6);
-    dg.AIL_set_sample_volume(s, 64);
+    api_digital.AIL_set_sample_volume(s, 64);
     try testing.expectApproxEqAbs(@as(f32, 0.5), s.volume, 1e-6);
-    dg.AIL_set_sample_volume(s, 32);
+    api_digital.AIL_set_sample_volume(s, 32);
     try testing.expectApproxEqAbs(@as(f32, 0.25), s.volume, 1e-6);
-    dg.AIL_set_sample_volume(s, 0);
+    api_digital.AIL_set_sample_volume(s, 0);
     try testing.expectEqual(@as(f32, 0.0), s.volume);
-    try testing.expectEqual(@as(i32, 0), dg.AIL_sample_volume(s));
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_sample_volume(s));
 }
 
 test "Miles 6 master volume combines with a sample's in integers (6.0i, measured)" {
@@ -14116,27 +14096,27 @@ test "Miles 6 master volume combines with a sample's in integers (6.0i, measured
     defer driver.deinit();
     const s = try openmiles.Sample.init(driver);
     defer s.deinit();
-    try testing.expectEqual(@as(i32, 127), dg.AIL_digital_master_volume(driver));
-    dg.AIL_set_digital_master_volume(driver, 88);
-    try testing.expectEqual(@as(i32, 88), dg.AIL_digital_master_volume(driver));
+    try testing.expectEqual(@as(i32, 127), api_digital.AIL_digital_master_volume(driver));
+    api_digital.AIL_set_digital_master_volume(driver, 88);
+    try testing.expectEqual(@as(i32, 88), api_digital.AIL_digital_master_volume(driver));
     // master 88 -> 88 over 128; the sample's own gain is its level over that
-    dg.AIL_set_sample_volume(s, 1);
+    api_digital.AIL_set_sample_volume(s, 1);
     try testing.expectEqual(@as(f32, 0.0), s.volume); // (1 * 88) >> 7 == 0: silent
-    dg.AIL_set_sample_volume(s, 2);
+    api_digital.AIL_set_sample_volume(s, 2);
     try testing.expectApproxEqAbs(@as(f32, 1.0 / 88.0), s.volume, 1e-6); // (2 * 88) >> 7 == 1
     // a sample set before the master follows it
-    dg.AIL_set_sample_volume(s, 127);
-    dg.AIL_set_digital_master_volume(driver, 127);
+    api_digital.AIL_set_sample_volume(s, 127);
+    api_digital.AIL_set_digital_master_volume(driver, 127);
     try testing.expectApproxEqAbs(@as(f32, 1.0), s.volume, 1e-6);
-    try testing.expectEqual(@as(i32, 127), dg.AIL_digital_master_volume(driver));
+    try testing.expectEqual(@as(i32, 127), api_digital.AIL_digital_master_volume(driver));
     // 128 is the full master on the 0..128 scale: it must not read back
     // above the 0..127 getter ceiling, and it must leave a full sample at
     // full gain rather than scaling it by 129/128.
-    dg.AIL_set_sample_volume(s, 127);
-    dg.AIL_set_digital_master_volume(driver, 128);
+    api_digital.AIL_set_sample_volume(s, 127);
+    api_digital.AIL_set_digital_master_volume(driver, 128);
     try testing.expectApproxEqAbs(@as(f32, 1.0), s.volume, 1e-6);
     try testing.expectApproxEqAbs(@as(f32, 1.0), driver.getMasterVolume(), 1e-6);
-    try testing.expectEqual(@as(i32, 127), dg.AIL_digital_master_volume(driver));
+    try testing.expectEqual(@as(i32, 127), api_digital.AIL_digital_master_volume(driver));
 }
 
 test "Miles 6 pan: the far side is its distance from the edge over 64.5 (6.0i, measured)" {
@@ -14145,19 +14125,19 @@ test "Miles 6 pan: the far side is its distance from the edge over 64.5 (6.0i, m
     defer driver.deinit();
     const s = try openmiles.Sample.init(driver);
     defer s.deinit();
-    dg.AIL_set_sample_pan(s, 64);
+    api_digital.AIL_set_sample_pan(s, 64);
     try testing.expectEqual(@as(f32, 0.0), s.pan);
-    dg.AIL_set_sample_pan(s, 0);
+    api_digital.AIL_set_sample_pan(s, 0);
     try testing.expectApproxEqAbs(@as(f32, -1.0), s.pan, 1e-6);
-    dg.AIL_set_sample_pan(s, 127);
+    api_digital.AIL_set_sample_pan(s, 127);
     try testing.expectApproxEqAbs(@as(f32, 1.0), s.pan, 1e-6);
     // right gain at pan 32 is 32 * 2 / 129; as a balance, that minus 1
-    dg.AIL_set_sample_pan(s, 32);
+    api_digital.AIL_set_sample_pan(s, 32);
     try testing.expectApproxEqAbs(@as(f32, 64.0 / 129.0 - 1.0), s.pan, 1e-6);
     // left gain at pan 96 is (127 - 96) * 2 / 129
-    dg.AIL_set_sample_pan(s, 96);
+    api_digital.AIL_set_sample_pan(s, 96);
     try testing.expectApproxEqAbs(@as(f32, 1.0 - 62.0 / 129.0), s.pan, 1e-6);
-    try testing.expectEqual(@as(i32, 96), dg.AIL_sample_pan(s));
+    try testing.expectEqual(@as(i32, 96), api_digital.AIL_sample_pan(s));
 }
 
 test "a \\\\<handle> stream name parses to its handle, anything else does not" {
@@ -14267,7 +14247,7 @@ test "a 22050 Hz sound upsampled to a 44100 Hz mix leaves no mirror image, at an
     const s = try openmiles.Sample.init(drv);
     defer s.deinit();
     try s.loadFromMemory(wav, false);
-    dg.AIL_start_sample(s);
+    api_digital.AIL_start_sample(s);
 
     var out: [4096 * 2]f32 = undefined;
     var read: u64 = 0;
@@ -14284,7 +14264,7 @@ test "a 22050 Hz sound upsampled to a 44100 Hz mix leaves no mirror image, at an
     // miniaudio left the filter off for fear of it going unstable under a
     // changing pitch: change it every 256 frames and the output stays bounded.
     for (0..40) |k| {
-        dg.AIL_set_sample_playback_rate(s, if (k % 2 == 0) 16000 else 30000);
+        api_digital.AIL_set_sample_playback_rate(s, if (k % 2 == 0) 16000 else 30000);
         try testing.expectEqual(openmiles.ma.MA_SUCCESS, openmiles.ma.ma_engine_read_pcm_frames(&drv.engine, &out, 256, &read));
         for (out[0 .. @as(usize, @intCast(read)) * 2]) |v| try testing.expect(std.math.isFinite(v) and @abs(v) < 2.0);
     }
@@ -14332,13 +14312,13 @@ test "an IMA ADPCM loop block is in bytes of its compressed blocks (Miles 6.0i, 
     defer s.deinit();
     try s.loadFromMemory(wav, false);
 
-    dg.AIL_set_sample_loop_block(s, 3709, 9535);
+    api_digital.AIL_set_sample_loop_block(s, 3709, 9535);
     try testing.expectEqual(@as(u64, 7119), s.loop_start_frame);
     try testing.expectEqual(@as(u64, 18306), s.loop_end_frame);
 
     // -2 keeps a side: its frame converts back to the start of its block
     // (3584), which lands on the same frame.
-    dg.AIL_set_sample_loop_block(s, -2, 9000);
+    api_digital.AIL_set_sample_loop_block(s, -2, 9000);
     try testing.expectEqual(@as(u64, 7119), s.loop_start_frame);
     try testing.expectEqual(@as(u64, 17289), s.loop_end_frame);
     var lo: i32 = 0;
@@ -14352,7 +14332,7 @@ test "an IMA ADPCM loop block is in bytes of its compressed blocks (Miles 6.0i, 
     const pcm_wav = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 1, 22050, 16);
     defer testing.allocator.free(pcm_wav);
     try s.loadFromMemory(pcm_wav, false);
-    dg.AIL_set_sample_loop_block(s, 1000, 3000);
+    api_digital.AIL_set_sample_loop_block(s, 1000, 3000);
     try testing.expectEqual(@as(u64, 500), s.loop_start_frame);
     try testing.expectEqual(@as(u64, 1500), s.loop_end_frame);
 }
@@ -14380,7 +14360,7 @@ test "the mix is clipped to full scale, hard, as Miles 6 saturates it" {
     for (&samples) |*s| {
         s.* = try openmiles.Sample.init(drv);
         try s.*.loadFromMemory(wav, false);
-        dg.AIL_start_sample(s.*);
+        api_digital.AIL_start_sample(s.*);
     }
     defer for (samples) |s| s.deinit();
 
@@ -14445,7 +14425,7 @@ test "non-finite rate_factor is ignored, like factor <= 0" {
     const drv = s.driver;
     defer drv.deinit();
     defer s.deinit();
-    dg.AIL_set_sample_playback_rate(s, 4000);
+    api_digital.AIL_set_sample_playback_rate(s, 4000);
     api_v8.AIL_set_sample_playback_rate_factor(s, 2.0);
     try testing.expectEqual(@as(f32, 2.0), api_v8.AIL_sample_playback_rate_factor(s));
     api_v8.AIL_set_sample_playback_rate_factor(s, std.math.nan(f32));
@@ -14488,17 +14468,15 @@ test "a repeat direct load answers with the loaded module and one free keeps it"
     // diverging interface state, and freeing one answer must not unload the
     // module the other still names. The module is copied to its own path so
     // no other test in this process registered its identity.
-    const img_path = mock_plugin_path;
-    std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    try requireMockPlugin();
     var tmp: testing.TmpDir = undefined;
     defer tmp.cleanup();
     var dir_buf: [256]u8 = undefined;
     var copy_buf: [512]u8 = undefined;
     const copied = try mockPluginCopy(&tmp, &dir_buf, &copy_buf);
-    const copy_path = copied.copy_path;
 
     const api_rib = @import("api/rib.zig");
-    const path_z = try testing.allocator.dupeSentinel(u8, copy_path, 0);
+    const path_z = try testing.allocator.dupeSentinel(u8, copied.copy_path, 0);
     defer testing.allocator.free(path_z);
 
     const first = api_rib.RIB_load_provider_library(path_z) orelse return error.DirectLoadRefused;
@@ -14509,7 +14487,7 @@ test "a repeat direct load answers with the loaded module and one free keeps it"
     // One free drops one open: the module stays loaded and listed.
     api_rib.RIB_free_provider_library(first);
     try testing.expectEqual(@as(u32, 1), first.file_refs);
-    try testing.expect(openmiles.findLoadedProviderByPath(copy_path) != null);
+    try testing.expect(openmiles.findLoadedProviderByPath(copied.copy_path) != null);
     // That lookup took its own reference; hand it back through the matching
     // free shape so the count below is the two answers' again.
     try testing.expectEqual(@as(u32, 2), first.file_refs);
@@ -14519,7 +14497,7 @@ test "a repeat direct load answers with the loaded module and one free keeps it"
     // The last free unloads it: a later load of the path loads afresh instead
     // of being answered with the freed module.
     api_rib.RIB_free_provider_library(second);
-    try testing.expect(openmiles.findLoadedProviderByPath(copy_path) == null);
+    try testing.expect(openmiles.findLoadedProviderByPath(copied.copy_path) == null);
 }
 
 test "releasing an image provider twice releases it once" {
@@ -14846,7 +14824,7 @@ test "AIL_size_processed_digital_audio requires 4 bits for the ADPCM count" {
     info.channels = 1;
     info.rate = 8000;
     info.data_len = 1600;
-    try testing.expectEqual(@as(i32, 1856), dg.AIL_size_processed_digital_audio(8000, 1, 1, &info));
+    try testing.expectEqual(@as(i32, 1856), api_digital.AIL_size_processed_digital_audio(8000, 1, 1, &info));
 }
 
 test "AIL_mem_printf formats its variadic arguments (not the format verbatim)" {
