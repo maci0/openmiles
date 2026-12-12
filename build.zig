@@ -1312,8 +1312,14 @@ pub fn build(b: *std.Build) void {
         if (!test_arch_blocked) install_harness_step.dependOn(&install_media.step);
     } else |_| {
         if (!test_arch_blocked) {
-            const note = b.addSystemCommand(&.{ "sh", "-c", "echo 'note: test_media/ not found, test fixtures are not installed' >&2" });
+            // Not `"sh" -c`: a native Windows host has no POSIX shell on
+            // PATH, and the note needs no shell. The build runner itself
+            // (`zig run` on a literal) prints it on every host, in the
+            // same caches the outer build uses.
+            const note_src = b.addWriteFiles().add("note_test_media.zig", "pub fn main() !void { @import(\"std\").debug.print(\"note: test_media/ not found, test fixtures are not installed\\n\", .{}); }\n");
+            const note = b.addSystemCommand(&.{ "zig", "run" });
             note.stdio = .inherit;
+            note.addFileArg(note_src);
             install_harness_step.dependOn(&note.step);
         }
     }

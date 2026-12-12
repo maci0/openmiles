@@ -1380,8 +1380,12 @@ test "detectImageClass separates sized extents from the streaming sentinel" {
     try testing.expectEqual(openmiles.DetectedImage{ .sized = 0x10 + 8 }, openmiles.detectImageClass(&riff).?);
 
     // A RIFF body claiming exactly the sentinel total is still a sized extent,
-    // not a streaming image: value equality must not reroute it.
-    const at_sentinel = [_]u8{ 'R', 'I', 'F', 'F' } ++ std.mem.toBytes(@as(u32, @intCast(openmiles.streaming_sentinel_size - 8))) ++ @as([8]u8, @splat(0));
+    // not a streaming image: value equality must not reroute it. Explicit
+    // little-endian, never `std.mem.toBytes` (native order): on a
+    // big-endian host the native bytes would name a different body size.
+    var sentinel_body: [4]u8 = undefined;
+    std.mem.writeInt(u32, &sentinel_body, @intCast(openmiles.streaming_sentinel_size - 8), .little);
+    const at_sentinel = [_]u8{ 'R', 'I', 'F', 'F' } ++ sentinel_body ++ @as([8]u8, @splat(0));
     try testing.expectEqual(openmiles.DetectedImage{ .sized = openmiles.streaming_sentinel_size }, openmiles.detectImageClass(&at_sentinel).?);
 
     const unknown = [_]u8{ 0xDE, 0xAD, 0xBE, 0xEF, 0, 0, 0, 0 } ++ @as([8]u8, @splat(0));
