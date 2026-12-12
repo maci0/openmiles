@@ -4385,6 +4385,26 @@ test "AIL_quick_play returns S32 success (1) and 0 for a null handle" {
     try testing.expectEqual(@as(i32, 0), api_quick.AIL_quick_play(null, 1)); // SDK null guard
 }
 
+test "a repeated AIL_quick_play does not reset the loop budget of a playing sample" {
+    // Sample.start treats a repeat start of a playing voice as the same
+    // logical play; quick_play must not undo that by re-seeding
+    // loops_remaining, which would replay already-elapsed passes.
+    const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const sample = try openmiles.Sample.init(driver);
+    defer sample.deinit();
+    const wav = try zeroWav(testing.allocator);
+    defer testing.allocator.free(wav);
+    try sample.loadFromMemory(wav, true);
+    try testing.expectEqual(@as(i32, 1), api_quick.AIL_quick_play(sample, 3));
+    try testing.expectEqual(@as(i32, 3), sample.loops_remaining.load(.acquire));
+    // Two passes elapse (the EOS bridge decrements), leaving one play.
+    sample.loops_remaining.store(1, .release);
+    try testing.expectEqual(@as(i32, 1), api_quick.AIL_quick_play(sample, 3));
+    try testing.expectEqual(@as(i32, 1), sample.loops_remaining.load(.acquire));
+    try testing.expectEqual(@as(i32, 3), sample.loop_count);
+}
+
 test "AIL_quick_load_mem owns its image, so AIL_quick_copy duplicates the audio" {
     const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer driver.deinit();
@@ -12652,6 +12672,51 @@ test "MilesEnqueueEventByName resolves the event from the container and enqueues
     var info: api_miles.MILESEVENTSOUNDINFO = undefined;
     try testing.expectEqual(@as(i32, 1), api_miles.MilesEnumerateSoundInstances(null, &nx, 0, "ambient", 0, @ptrCast(&info)));
     try testing.expectEqualStrings("boom", std.mem.span(info.UsedSound.?));
+}
+
+test "a repeated enqueue end enqueues the event only once" {
+    api_miles.MilesShutdownEventSystem();
+    defer api_miles.MilesShutdownEventSystem();
+    openmiles.miles_events.clearPendingEnqueues();
+    defer openmiles.miles_events.clearPendingEnqueues();
+
+    const ev = api_v8.AIL_create_event() orelse return error.NoEvent;
+    _ = api_v8.AIL_add_start_sound_event_step(ev, cstr("boom:0:"), null, 0, null, null, null, null, null, cstr("ambient"), 0, 0, 0, 0, 0, 0, null, 0, 0, 0, 0, 0, 0, 0);
+    const estr = api_v8.AIL_close_event(ev) orelse return error.NoStr;
+    defer std.c.free(estr);
+    const etext = std.mem.span(@as([*:0]const u8, @ptrCast(estr)));
+    const elen = etext.len + 1;
+
+    var img: [512]u8 = undefined;
+    @memset(&img, 0);
+    const sb = openmiles.soundbank;
+    std.mem.writeInt(u32, img[0..4], sb.BANK_TAG, .little);
+    std.mem.writeInt(i32, img[4..8], 8, .little);
+    std.mem.writeInt(u32, img[20..24], 60, .little);
+    std.mem.writeInt(u32, img[32..36], 68, .little);
+    std.mem.writeInt(u32, img[40..44], 1, .little);
+    std.mem.writeInt(u32, img[52..56], 1, .little);
+    std.mem.writeInt(u32, img[60..64], 76, .little);
+    std.mem.writeInt(u32, img[64..68], 100, .little);
+    std.mem.writeInt(u32, img[68..72], 82, .little);
+    std.mem.writeInt(u32, img[72..76], 300, .little);
+    @memcpy(img[76..80], "evt\x00");
+    @memcpy(img[82..87], "boom\x00");
+    @memcpy(img[100 .. 100 + elen], etext.ptr[0..elen]);
+    std.mem.writeInt(i32, img[8..12], 344, .little);
+    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "amb2.mbnk", img[0..344]);
+    defer bank.deinit();
+
+    const name: [*:0]const u8 = "evt";
+    const tok = api_v9.AIL_enqueue_event_start();
+    try testing.expect(api_v9.AIL_enqueue_event_end_named(tok, @ptrCast(@constCast(name))) != 0);
+    // The same logical end again (a retry, a double finish): no second event.
+    try testing.expectEqual(@as(u64, 0), api_v9.AIL_enqueue_event_end_named(tok, @ptrCast(@constCast(name))));
+    // Cancel-then-end likewise enqueues nothing.
+    const tok2 = api_v9.AIL_enqueue_event_start();
+    api_v9.AIL_enqueue_event_cancel(tok2);
+    try testing.expectEqual(@as(u64, 0), api_v9.AIL_enqueue_event_end_named(tok2, @ptrCast(@constCast(name))));
+    try testing.expectEqual(@as(u32, 0), api_v9.AIL_event_system_command_queue_remaining());
 }
 
 test "cache_sounds namelist handles a trailing colon without a wild slot" {

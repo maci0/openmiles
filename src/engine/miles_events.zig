@@ -1004,6 +1004,44 @@ var g_pending_enqueue: std.AutoHashMapUnmanaged(i32, PendingEnqueue) = .empty;
 /// entry retained. `pub` so tests can prove the ceiling.
 pub const max_pending_enqueues: usize = 256;
 
+/// Builder tokens whose end/cancel already claimed them. Ending the same
+/// token twice (a retry, a double finish) must enqueue the event once:
+/// the first end removes the pending entry, so without this ledger a
+/// repeat fell through to the untracked root enqueue and fired the event
+/// a second time. Bounded like the pending map: past the cap the oldest
+/// ended token is forgotten, so only a repeat arriving after 1024 other
+/// ends can enqueue again. `pub` so tests can prove the cap.
+pub const max_ended_enqueues: usize = 1024;
+var g_ended_enqueue_tokens: std.ArrayListUnmanaged(i32) = .empty;
+
+/// Whether `token` was already ended or cancelled. Caller holds
+/// g_pending_mutex.
+fn endedBefore(token: i32) bool {
+    return std.mem.indexOfScalar(i32, g_ended_enqueue_tokens.items, token) != null;
+}
+
+/// Record `token` as ended. Caller holds g_pending_mutex, and must have
+/// checked endedBefore first (the claim is one lock section).
+fn markEnded(token: i32) void {
+    if (g_ended_enqueue_tokens.items.len >= max_ended_enqueues) {
+        _ = g_ended_enqueue_tokens.orderedRemove(0);
+    }
+    g_ended_enqueue_tokens.append(root.global_allocator, token) catch |err| {
+        // Losing the ledger entry only reopens the duplicate this guards
+        // against; the enqueue itself still proceeds.
+        log("enqueueEventEndNamed: cannot record ended token {d} ({any}); a repeat end may enqueue again\n", .{ token, err });
+    };
+}
+
+/// Forget an ended mark whose enqueue never resolved an event, so a retry
+/// of the same end can still succeed once the bank is loaded. Caller holds
+/// g_pending_mutex.
+fn unmarkEnded(token: i32) void {
+    if (std.mem.indexOfScalar(i32, g_ended_enqueue_tokens.items, token)) |idx| {
+        _ = g_ended_enqueue_tokens.orderedRemove(idx);
+    }
+}
+
 /// Drop every pending builder token and release the map's backing store.
 /// Tests drain leftovers between cases (they run in one process, and a
 /// cancelled token's entry is the only removal path), and shutdown uses
@@ -1013,6 +1051,8 @@ pub fn clearPendingEnqueues() void {
     defer g_pending_mutex.unlock(root.io);
     g_pending_enqueue.deinit(root.global_allocator);
     g_pending_enqueue = .empty;
+    g_ended_enqueue_tokens.deinit(root.global_allocator);
+    g_ended_enqueue_tokens = .empty;
 }
 
 fn pendingFor(token: i32) ?*PendingEnqueue {
@@ -1041,7 +1081,9 @@ pub fn enqueueEventStart() i32 {
 pub fn enqueueEventCancel(token: i32) void {
     g_pending_mutex.lockUncancelable(root.io);
     defer g_pending_mutex.unlock(root.io);
-    _ = g_pending_enqueue.remove(token);
+    // A cancelled builder is ended for good: a later end of the same token
+    // enqueues nothing, instead of falling through to the root enqueue.
+    if (g_pending_enqueue.remove(token)) markEnded(token);
 }
 pub fn enqueueEventContext(token: ?*i32, system: ?*anyopaque) i32 {
     const tok = tokenValue(token);
@@ -1058,16 +1100,33 @@ pub fn enqueueEventEndNamed(token: i32, name: ?*anyopaque) u64 {
         return 0;
     };
     const event_name = std.mem.span(@as([*:0]const u8, @ptrCast(nm)));
+    // Claim the token under the lock, once: a repeat end (retry, double
+    // finish, or a racing second thread) finds the ended mark and returns
+    // 0 instead of enqueueing the event again against the root system.
+    // Untracked tokens (past the pending ceiling, or never started) claim
+    // the same way, so their first end still enqueues against the root.
     g_pending_mutex.lockUncancelable(root.io);
+    if (endedBefore(token)) {
+        g_pending_mutex.unlock(root.io);
+        return 0;
+    }
     var pending: PendingEnqueue = .{};
     if (pendingFor(token)) |p| {
         pending = p.*;
         _ = g_pending_enqueue.remove(token);
     }
+    markEnded(token);
     g_pending_mutex.unlock(root.io);
     // Apply any per-event context the same way MilesEnqueueEventContext
     // accepts it: the root system when the context does not resolve.
-    const found = soundbank.containerFindEventOwned(event_name) orelse return 0;
+    const found = soundbank.containerFindEventOwned(event_name) orelse {
+        // No event resolved, so nothing was enqueued: release the claim
+        // so a retry of this end can succeed once its bank is loaded.
+        g_pending_mutex.lockUncancelable(root.io);
+        unmarkEnded(token);
+        g_pending_mutex.unlock(root.io);
+        return 0;
+    };
     defer found.bank.deinit();
     _ = pending.system;
     return enqueueParse(found.data, pending.user_buffer, pending.user_buffer_len, 0);

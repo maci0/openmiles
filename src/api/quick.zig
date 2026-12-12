@@ -164,7 +164,14 @@ pub fn AIL_quick_play(s_opt: ?*Sample, loop_count: i32) callconv(.winapi) i32 {
     // quick-audio sample always starts here, so report 1.
     const s = s_opt orelse return 0;
     log("AIL_quick_play(s={*}, loop_count={d})\n", .{ s, loop_count });
-    s.setLoopCount(loop_count);
+    // A repeat quick_play of a voice already playing is the same logical
+    // play Sample.start no-ops on; re-seeding the loop count there would
+    // replay passes already elapsed. A paused or idle voice still takes
+    // the new count, as a fresh play does. (AIL_set_sample_loop_count
+    // keeps its mid-play reset: the setter, not the play, is its operation.)
+    if (!(s.is_started.load(.acquire) and !s.is_paused.load(.acquire))) {
+        s.setLoopCount(loop_count);
+    }
     s.start();
     return 1;
 }
