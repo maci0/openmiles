@@ -147,6 +147,25 @@ def header_version(path):
     return match.group(1) if match else None
 
 
+# The license token a header states in its own banner comment, for the
+# headers carrying one: tsf.h "LICENSE (MIT)", tml.h "LICENSE (ZLIB)".
+# entry_problems compares it (case-insensitively) against the License
+# field deps/README.md records, the same bytes-vs-record check
+# header_version() runs for versions: a swap relicensing a header (or a
+# README edit correcting a wrong claim) must move both, or the SBOM
+# inventories a grant the shipped bytes do not state. miniaudio.h
+# states its grant at the file tail instead, covered by
+# nested_licenses() below.
+BANNER_LICENSE_RE = re.compile(r"LICENSE\s*\(([A-Za-z0-9.-]+)\)")
+
+
+def banner_license(path):
+    """The license token path's banner names, or None if it names none."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    match = BANNER_LICENSE_RE.search(text)
+    return match.group(1) if match else None
+
+
 # Decoder versions bundled in miniaudio.h as ma_dr_* sections (dr_wav /
 # dr_flac / dr_mp3). gen_sbom.py inventories each from these macros, so a
 # swap moving one without the inventory is entry_problems' drift, one level
@@ -320,6 +339,15 @@ def entry_problems(name, entry):
             findings.append(
                 f"{name} VERSION  {readme} claims {entry.version!r}, the file states {stated}"
             )
+        if entry.license is not None:
+            stated_license = banner_license(DEPS / name)
+            if stated_license is not None and stated_license.lower() not in license_tokens(
+                entry.license
+            ):
+                findings.append(
+                    f"{name} LICENSE  {readme} claims {entry.license!r}, "
+                    f"the file states {stated_license!r}"
+                )
     if name == "miniaudio.h":
         findings += nested_problems(name)
     return findings

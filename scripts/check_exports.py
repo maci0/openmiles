@@ -31,7 +31,7 @@ EXIT_USAGE = 2
 
 
 _UV_INSTALL = (
-    "UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= "
+    "UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= "
     "uv pip install --no-config --require-hashes "
     "--default-index https://pypi.org/simple -r scripts/requirements.txt"
 )

@@ -38,6 +38,10 @@ This reads the pins back out of each file and compares them, reporting:
               (@v4, @main) rather than a 40-hex commit SHA with its
               '# vX.Y.Z' tag comment, or pins one action inconsistently
               across the workflows
+  UNPINNED  build.zig.zon declares a Zig package dependency: the build
+              fetches nothing (vendored headers in deps/ are the shipped
+              third-party code), so a non-empty .dependencies is a fetch
+              no gate inventories
 """
 
 import hashlib
@@ -236,6 +240,31 @@ def makefile_zig(makefile, floor):
     if not floor:
         return None, False
     return floor, True
+
+
+def zon_dependencies_problems(zon):
+    """Report a non-empty .dependencies in build.zig.zon.
+
+    The build fetches nothing: `.dependencies = .{}` is the declaration
+    that vendored deps/ headers are the only third-party code shipped,
+    and gen_sbom.py/check_vendored.py inventory exactly those. A package
+    dependency added here would be fetched by `zig build`/`zig fetch`
+    with no digest, commit, or SBOM entry naming it, and no gate reads
+    the field. Adding one means inventorying it first (a deliberate
+    header-swap-style act); until then emptiness is the pin.
+    """
+    bad = []
+    m = re.search(r"\.dependencies\s*=\s*\.\{(.*?)\}", zon, re.DOTALL)
+    if not m:
+        print("build.zig.zon UNPINNED  no .dependencies field")
+        bad.append("zon dependencies")
+    elif m.group(1).strip():
+        print(
+            "build.zig.zon UNPINNED  .dependencies is not empty; the build "
+            "fetches nothing by design (vendored deps/ only)"
+        )
+        bad.append("zon dependencies")
+    return bad
 
 
 def zig_archive_problems(label, text, bad):
@@ -787,14 +816,15 @@ def tool_install_problems(pins):
     CI on the old interpreter while check-interpreter refuses it.
 
     `--require-hashes` proves bytes, not which index served them: uv also
-    reads UV_INDEX / UV_EXTRA_INDEX_URL / UV_FIND_LINKS from the environment
+    reads UV_INDEX / UV_EXTRA_INDEX_URL / UV_FIND_LINKS / UV_DEFAULT_INDEX from
+    the environment
     and `uv.toml` / `pyproject.toml` from the working tree, and
     `--default-index` alone does not close those (an extra index is
     consulted besides the default), so a poisoned environment or stray
     config widens resolution past the one index this tree names. Every
     prescribed install carries `--no-config` (ignore discovered config
-    files), and UV_INDEX, UV_EXTRA_INDEX_URL, UV_FIND_LINKS, UV_INDEX_URL
-    must be unset, so resolution cannot fall through past PyPI. A recipe
+    files), and UV_INDEX, UV_EXTRA_INDEX_URL, UV_FIND_LINKS, UV_INDEX_URL,
+    UV_DEFAULT_INDEX must be unset, so resolution cannot fall through past PyPI. A recipe
     clears them with an empty `VAR=` prefix (or `env -u`): that closes
     the hole, so it is not the widening this gate reports.
     """
@@ -825,7 +855,13 @@ def tool_install_problems(pins):
 def uv_env_problems(path, text):
     """Non-empty index env assignments in one prescribed file."""
     bad = []
-    for needle in ("UV_INDEX", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS", "UV_INDEX_URL"):
+    for needle in (
+        "UV_INDEX",
+        "UV_EXTRA_INDEX_URL",
+        "UV_FIND_LINKS",
+        "UV_INDEX_URL",
+        "UV_DEFAULT_INDEX",
+    ):
         # An empty assignment (`VAR=`) clears the ambient value; only a
         # non-empty value widens resolution.
         pat = r"(?m)^.*\b" + needle + r"=(?!\s|$).*$"
@@ -850,7 +886,13 @@ def uv_workflow_ambient_problems(path, text, cmd_re):
         # not stop a job-level env widening resolution past PyPI.
         line_end = text.find("\n", m.start())
         line = text[text.rfind("\n", 0, m.start()) + 1 : line_end]
-        for needle in ("UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS"):
+        for needle in (
+            "UV_INDEX",
+            "UV_INDEX_URL",
+            "UV_EXTRA_INDEX_URL",
+            "UV_FIND_LINKS",
+            "UV_DEFAULT_INDEX",
+        ):
             cleared = (
                 f"-u {needle}" in line
                 or re.search(rf"(?:^|\s){needle}=(?:\s|$)", line)
@@ -870,7 +912,8 @@ def uv_index_problems(pins):
     """Report prescribed uv installs that leave index resolution open.
 
     `--require-hashes` proves bytes against the pinned file, but uv also
-    reads UV_INDEX / UV_EXTRA_INDEX_URL / UV_FIND_LINKS from the environment
+    reads UV_INDEX / UV_EXTRA_INDEX_URL / UV_FIND_LINKS / UV_DEFAULT_INDEX from
+    the environment
     and uv.toml / pyproject.toml from the working tree, which a bare
     --default-index does not close. So every prescribed install carries
     --no-config, clears the ambient index environment (`UV_INDEX=` and
@@ -963,7 +1006,13 @@ def uv_constant_problems():
             "the prescribed pefile install"
         )
         return ["check_exports.py uv constant"]
-    for needle in ("UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS"):
+    for needle in (
+        "UV_INDEX",
+        "UV_INDEX_URL",
+        "UV_EXTRA_INDEX_URL",
+        "UV_FIND_LINKS",
+        "UV_DEFAULT_INDEX",
+    ):
         if not re.search(rf"{needle}=(?:\s|$)", const.group(1)):
             print(
                 f"scripts/check_exports.py UNPINNED  _UV_INSTALL leaves "
@@ -992,7 +1041,13 @@ def ambient_index_problems(path, text, match, cmd):
         return bad
     line_start = text.rfind("\n", 0, match.start(1)) + 1
     before = text[line_start : match.start(1)]
-    for needle in ("UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS"):
+    for needle in (
+        "UV_INDEX",
+        "UV_INDEX_URL",
+        "UV_EXTRA_INDEX_URL",
+        "UV_FIND_LINKS",
+        "UV_DEFAULT_INDEX",
+    ):
         cleared = (
             f"-u {needle}" in before
             # Not `(?:^|\s)`: a clearing prefix at the start of the
@@ -1196,6 +1251,7 @@ def main():
     zig, zig_ok = makefile_zig(makefile, floor)
     if not zig_ok:
         problems.append("ZIG_VERSION")
+    problems.extend(zon_dependencies_problems(zon))
 
     pins = {name: makefile_var(makefile, name) for name in PINS}
     problems.extend(name for name, value in pins.items() if value is None)

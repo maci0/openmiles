@@ -717,14 +717,14 @@ GH_SHA256 := 79e89a14af6fc69163aee00e764e86d5809d0c6c77e6f229aebe7a4ed115ee67
 # file, and both workflows check the file before installing, so a pin edited
 # without its digests (or the reverse) fails before any tool runs. Bump with
 # RUFF_VERSION/YAMLLINT_VERSION, from the regenerated file.
-TOOLS_REQUIREMENTS_SHA256 := 1dba91ac44dd74e71c56a7f2bf3585618a2f6e549b23a57de1537ed18f77a4a2
+TOOLS_REQUIREMENTS_SHA256 := db9cb648da76fc3f1f023fcc6655042f02fdf943b71a6d85df8798cff6284872
 
 # SHA-256 of scripts/requirements.txt, which pins pefile with every artifact
 # hash. The pins gate holds it to the file, and check-parity-tools checks the
 # file before the parity sweep, so a pin edited without its digests (or the
 # reverse) fails before pefile is imported. Bump with the pefile pin, from the
 # regenerated file.
-REQUIREMENTS_SHA256 := 760ffbccf8ff021a7284be61af1c2b8ee805f34e7033bd75c2a6f39d36ad9826
+REQUIREMENTS_SHA256 := d1996ef2a3dae61cdf094ae480092f7e41dd1c29a113957d0d33a0e0229b5c93
 
 # The Zig pin lives in build.zig.zon; ruff, yamllint, uv, shellcheck, objdump,
 # zip, gh and the git floor here. ci.yml and release.yml read them, and
@@ -851,7 +851,7 @@ check-host-tools:
 check-parity-tools:
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
 	@if command -v sha256sum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | shasum -a 256 -c - >/dev/null; else echo "error: neither sha256sum nor shasum found on PATH (needed to verify scripts/requirements.txt)" >&2; exit 1; fi || { echo "error: scripts/requirements.txt digest does not match REQUIREMENTS_SHA256; bump it with the pefile pin" >&2; exit 1; }
-	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= uv venv --no-config --python $(PYTHON_VERSION) --no-python-downloads --clear', then activate '.venv' (.venv/Scripts/activate.bat on Windows, '.venv/bin/activate' elsewhere), 'UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt'" >&2; exit 1; }
+	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= uv venv --no-config --python $(PYTHON_VERSION) --no-python-downloads --clear', then activate '.venv' (.venv/Scripts/activate.bat on Windows, '.venv/bin/activate' elsewhere), 'UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt'" >&2; exit 1; }
 
 # Verify the Zig pin before trusting `zig fmt`.
 lint: check-toolchain check-host-tools check-interpreter
@@ -888,8 +888,8 @@ setup-tools: check-interpreter
 	@command -v uv >/dev/null 2>&1 || { echo "error: uv $(UV_VERSION) not found on PATH; see CONTRIBUTING.md Setup" >&2; exit 1; }
 	@v=`uv --version | cut -d' ' -f2`; [ "$$v" = "$(UV_VERSION)" ] || { echo "error: uv $(UV_VERSION) required, found $$v; the .venv-tools tree is pinned to it (see UV_VERSION); see CONTRIBUTING.md Setup" >&2; exit 1; }
 	@if command -v sha256sum >/dev/null 2>&1; then printf '%s  %s\n' "$(TOOLS_REQUIREMENTS_SHA256)" scripts/requirements-tools.txt | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then printf '%s  %s\n' "$(TOOLS_REQUIREMENTS_SHA256)" scripts/requirements-tools.txt | shasum -a 256 -c - >/dev/null; else echo "error: neither sha256sum nor shasum found on PATH (needed to verify scripts/requirements-tools.txt)" >&2; exit 1; fi || { echo "error: scripts/requirements-tools.txt digest does not match TOOLS_REQUIREMENTS_SHA256; bump it with the tool pins" >&2; exit 1; }
-	UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= uv venv --no-config .venv-tools --python $(PYTHON_VERSION) --no-python-downloads --clear
-	UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= VIRTUAL_ENV=.venv-tools uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
+	UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= uv venv --no-config .venv-tools --python $(PYTHON_VERSION) --no-python-downloads --clear
+	UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= VIRTUAL_ENV=.venv-tools uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
 	@echo "tools ready in .venv-tools (ruff, yamllint; .venv-tools/bin, or .venv-tools/Scripts on Windows); make lint finds them automatically"
 
 # No `git clean`: it would also delete uncommitted work. The global zig

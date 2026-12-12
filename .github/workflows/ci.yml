@@ -214,9 +214,10 @@ jobs:
           export UV_INDEX_URL=
           export UV_EXTRA_INDEX_URL=
           export UV_FIND_LINKS=
-          env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS uv venv --python "${python_version}" \
+export UV_DEFAULT_INDEX=
+          env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_DEFAULT_INDEX uv venv --python "${python_version}" \
             --no-config "${RUNNER_TEMP}/tools-venv" --no-python-downloads
-          env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS uv pip install \
+          env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_DEFAULT_INDEX uv pip install \
             --no-config --require-hashes --python "${RUNNER_TEMP}/tools-venv/bin/python" \
             --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
           mkdir -p "${HOME}/.local/bin"

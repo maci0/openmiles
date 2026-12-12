@@ -3,9 +3,9 @@
 # read only by scripts/check_exports.py, which scripts/check_all_versions.sh
 # (`make parity`) drives. Install with:
 #
-#   UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= uv venv --no-config --python 3.12 --no-python-downloads
+#   UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= uv venv --no-config --python 3.12 --no-python-downloads
 #   source .venv/bin/activate    (Windows: .venv\Scripts\activate.bat)
-#   UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt
+#   UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt
 #
 # The empty assignments clear an ambient index environment, so resolution
 # cannot fall through past PyPI; `--default-index` alone does not close an
