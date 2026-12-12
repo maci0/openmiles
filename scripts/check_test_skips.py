@@ -320,9 +320,11 @@ def filtered_problems() -> list[str]:
                 "binary note would not print and one summary count would "
                 "read as both binaries"
             )
-        for target in FILTERED_TARGETS:
-            if target not in text:
-                problems.append(f"MODE     {where} lost the {target} recipe")
+        problems.extend(
+            f"MODE     {where} lost the {target} recipe"
+            for target in FILTERED_TARGETS
+            if target not in text
+        )
     return problems
 
 

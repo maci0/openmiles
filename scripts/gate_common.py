@@ -2,10 +2,12 @@
 """Shared plumbing for the scripts/*.py gates: project root and --version."""
 
 import argparse
+import contextlib
 import os
 import re
 import shutil
 import signal
+import string
 import subprocess
 import sys
 from collections.abc import Callable
@@ -32,10 +34,8 @@ for ROOT in Path(__file__).resolve().parents:
 else:  # pragma: no cover - the scripts always live inside the repository
     # 1, not 2: the invocation is fine, the check cannot run. 2 is reserved
     # for a bad argument. os._exit: a full stderr must not turn this into 120.
-    try:
+    with contextlib.suppress(OSError):
         print("error: build.zig.zon not found above scripts/", file=sys.stderr)
-    except OSError:
-        pass
     os._exit(1)
 
 
@@ -53,7 +53,7 @@ def _refuse_as_cli() -> None:
     # (tests/test_utils.h). A failed write exits 1, never 120.
     if __name__ == "__main__":
         code = 2
-        if len(sys.argv) == 2 and sys.argv[1] in {"-h", "--help"}:
+        if len(sys.argv) == 2 and sys.argv[1] in {"-h", "--help"}:  # ruff: ignore[magic-value-comparison]
             # The print itself can raise on an unbuffered full sink,
             # before any flush: exit 1 here, never 120.
             try:
@@ -94,7 +94,7 @@ _refuse_as_cli()
 
 
 def rel_display(path: Path) -> str:
-    """Repo-relative path spelled with `/`, for gate diagnostics.
+    r"""Repo-relative path spelled with `/`, for gate diagnostics.
 
     `str(Path.relative_to(ROOT))` uses the host separator: on Windows a
     finding reads `src\\engine\\asi.zig`, which matches neither the
@@ -239,8 +239,8 @@ def zig_unescape(name: str) -> str:
                 i += 2
             elif (
                 esc == "x"
-                and len(name[i + 2 : i + 4]) == 2
-                and all(c in "0123456789abcdefABCDEF" for c in name[i + 2 : i + 4])
+                and len(name[i + 2 : i + 4]) == 2  # ruff: ignore[magic-value-comparison]
+                and all(c in string.hexdigits for c in name[i + 2 : i + 4])
             ):
                 out.append(chr(int(name[i + 2 : i + 4], 16)))
                 i += 4
@@ -264,7 +264,9 @@ def zig_unescape(name: str) -> str:
     return "".join(out)
 
 
-def version_scan(prog: str, root: Path, argv: list[str]) -> int | None:
+def version_scan(  # ruff: ignore[complex-structure]
+    prog: str, root: Path, argv: list[str]
+) -> int | None:
     """Answer a sole --version (exit 0), reject a stray sole-flag (exit 2), else None.
 
     -h/--help and --version answer only as the sole argument, mirroring the
@@ -313,7 +315,7 @@ def version_scan(prog: str, root: Path, argv: list[str]) -> int | None:
 def gate_parser(
     prog: str, epilog: str, *, description: str | None, argv: list[str] | None = None
 ) -> argparse.ArgumentParser | int:
-    """The ArgumentParser every gate builds, or the version_scan exit code.
+    """Build the ArgumentParser every gate builds, or return version_scan's exit code.
 
     Pass `argv` (sys.argv[1:] when None) for importable mains that take an
     explicit argv. The --version flag is declared here, so a sole --version
@@ -397,7 +399,7 @@ def _flush_streams() -> bool:
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()
-        except BrokenPipeError:
+        except BrokenPipeError:  # ruff: ignore[try-except-in-loop]
             sys.stdout = None  # type: ignore[assignment]
             sys.stderr = None  # type: ignore[assignment]
             sys.exit(141)
@@ -426,7 +428,7 @@ def main_guard(prog: str, main: Callable[[], int], fail_code: int = 1) -> None:
     """
     try:
         code = main()
-    except SystemExit as exc:
+    except SystemExit:
         # argparse exits itself (0 for --help, 2 for a bad invocation) from
         # inside main; its text is already written, so flush it here too.
         if not _flush_streams():
@@ -438,10 +440,8 @@ def main_guard(prog: str, main: Callable[[], int], fail_code: int = 1) -> None:
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         # The error print itself can raise on a full stderr; the exit code
         # is the report either way.
-        try:
+        with contextlib.suppress(OSError):
             print(f"{prog}: {exc}", file=sys.stderr)
-        except OSError:
-            pass
         _die(fail_code)
     if not _flush_streams():
         _die(fail_code)

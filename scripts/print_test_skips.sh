@@ -38,6 +38,9 @@
 #     intact (src/utils/fs_compat.zig) runs on Windows too (std.Io creates
 #     the link there and the pre-rename stat classifies it `.sym_link`),
 #     so it has no SkipZigTest site and no note prints.
+#   * openFile refuses a directory and accepts a regular file through a
+#     symlink (src/utils/fs_compat.zig) - skips on Windows (symlink
+#     creation needs a privilege the test does not take; runs on POSIX).
 #   * preference defaults cover the 3.x..8.x Pref values /
 #     fresh 3D sample starts at DIG_DEFAULT_VOLUME
 #     (src/main_test.zig) - skip when mss_version >= 90, so in every
@@ -214,6 +217,7 @@ printf '%s\n' "note: 'openLog tightens a pre-existing world-readable log to owne
 printf '%s\n' "note: 'openLog refuses a pre-planted symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 printf '%s\n' "note: 'openLogFile exclusive refuses a link where the log name was absent' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 printf '%s\n' "note: 'load refuses a path whose final component is a symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
+printf '%s\n' "note: 'openFile refuses a directory and accepts a regular file through a symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 fi
 
 # Engine-binary skips (src/utils/dynlib.zig). The double-close test

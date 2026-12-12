@@ -214,9 +214,9 @@ max-complexity = 10
 "scripts/check_toolchain_pins.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood"]
 "scripts/check_vendored.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood"]
 "scripts/check_versions.py" = []
-"scripts/check_workflow_shell.py" = ["non-imperative-mood", "suspicious-subprocess-import"]
-"scripts/filter_roots.py" = ["non-imperative-mood"]
-"scripts/gate_common.py" = ["non-imperative-mood", "suspicious-subprocess-import"]
+"scripts/check_workflow_shell.py" = ["suspicious-subprocess-import"]
+"scripts/filter_roots.py" = []
+"scripts/gate_common.py" = ["suspicious-subprocess-import"]
 "scripts/gen_sbom.py" = []
 
 [format]

@@ -485,7 +485,8 @@ def shellcheck_verify_problems(path, text):
     return bad
 
 
-def ambient_steering_problems():
+def ambient_steering_problems(  # ruff: ignore[complex-structure, too-many-branches, too-many-statements]
+):
     """Report any copy of the ambient C-steering set that has drifted.
 
     build.zig refuses the set on the raw path, gate_common drops it for

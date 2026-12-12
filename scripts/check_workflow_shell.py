@@ -149,8 +149,7 @@ def parse(path: Path) -> tuple[str, list[Block]]:
             body.pop()
         if not body:
             message = (
-                f"{rel_display(path)}:{index}: '{name or 'unnamed step'}' has an "
-                "empty run block"
+                f"{rel_display(path)}:{index}: '{name or 'unnamed step'}' has an empty run block"
             )
             raise ValueError(message)
         where = f"{rel_display(path)}: {name or 'unnamed step'}"
@@ -165,7 +164,7 @@ def parse(path: Path) -> tuple[str, list[Block]]:
 
 
 def _windows_runners(lines: list[str]) -> bool:
-    """True when a `runs-on:` value or a matrix `os:` list names Windows.
+    """Check whether a `runs-on:` value or a matrix `os:` list names Windows.
 
     The word appears in comments and step text of non-Windows workflows, so
     only runner values are searched: a `runs-on:` line, or an `os:` matrix
@@ -198,7 +197,7 @@ def _windows_runners(lines: list[str]) -> bool:
 
 
 def _has_bash_default(lines: list[str]) -> bool:
-    """True when a `defaults:` block names `shell: bash`.
+    """Check whether a `defaults:` block names `shell: bash`.
 
     defaults.run.shell covers steps naming no shell. Only a key under
     `defaults:` counts, so one step's shell cannot pass as the default.
@@ -289,7 +288,7 @@ class _Step:
         return _run_problem(path, number, self.name, self.shell, self.pending)
 
     def close_problem(self, path: Path, *, bash_default: bool) -> str | None:
-        """The problem this step closes with, or None.
+        """Return the problem this step closes with, or None.
 
         None when it named a shell, inherits a bash default, or never
         runs on a Windows leg.
@@ -386,7 +385,7 @@ def read_block(lines: list[str], start: int, indent: int) -> tuple[list[str], in
 
 
 def shellcheck_enable() -> str:
-    """The optional checks, read from the Makefile's SHELLCHECK_ENABLE.
+    """Read the optional checks from the Makefile's SHELLCHECK_ENABLE.
 
     `make lint` and this gate must enable the same set, declared once in the
     Makefile.
@@ -453,7 +452,7 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
     return findings
 
 
-def main() -> int:
+def main() -> int:  # ruff: ignore[complex-structure]
     """Run the gate: exit 0 when every run block is clean, 1 when one is not."""
     parser = gate_parser(
         PROG,

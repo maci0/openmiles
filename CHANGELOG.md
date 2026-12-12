@@ -117,6 +117,16 @@ OpenMiles records notable changes using
   `AIL_last_error` naming the source, and group-match collection failures
   log the cause, instead of the omitted source reading as silence from a
   mix that still reports success.
+- `make lint`'s Python, YAML, threat-model and test-skip gates pass again:
+  the 21 ruff findings left by the gate-script refactors are fixed or
+  named-suppressed (docstring moods, `D301`, `SIM105`, `FURB156`, `F841`,
+  `PERF401`, plus named `C901`/`PLR0911`/`PLR0912`/`PLR0914`/`PLR0915`/
+  `PERF203` where the functions stay as they are), the workflow echo at
+  `ci.yml:534` wraps under the 120-character yamllint cap (same output),
+  the threat-model anchors re-resolve after the `v8.zig`/`digital.zig`/
+  `v7.zig` shifts, and `print_test_skips.sh` names the `openFile` symlink
+  skip. No behaviour change beyond the one `check_workflow_shell.py`
+  reformat `ruff format` already wanted at HEAD.
 
 ## [0.14.13] - 2026-12-12
 

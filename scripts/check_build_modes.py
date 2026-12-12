@@ -211,9 +211,7 @@ def _python_argv_lines(text: str) -> list[tuple[int, str]]:
         depth += ln.count("[") - ln.count("]")
         if depth <= 0 and buffer:
             joined = " ".join(part.strip() for part in buffer)
-            if re.search(
-                r'(?:\b\w*zig\w*\b\s*(?:\([^)]*\))?|"zig")[^\[]*"build"', joined
-            ):
+            if re.search(r'(?:\b\w*zig\w*\b\s*(?:\([^)]*\))?|"zig")[^\[]*"build"', joined):
                 step = ""
                 opt = ""
                 mode = re.search(r'"-Doptimize=([A-Za-z]+)"', joined)
@@ -270,8 +268,6 @@ def missing_unoptimized_steps() -> list[str]:
             return list(UNOPTIMIZED_OK)
         _missing_steps[0] = tuple(sorted(UNOPTIMIZED_OK - declared))
     return list(_missing_steps[0] or ())
-
-
 
 
 class _JudgeContext:
@@ -381,7 +377,7 @@ def problems_for(path: Path, text: str) -> list[str]:
             tokens = re.findall(r"[A-Za-z][\w-]*", label.split("$", 1)[0])
             if tokens[:2] == ["zig", "build"]:
                 trap_timed = True
-                trap_label_step = tokens[2] if len(tokens) > 2 else ""
+                trap_label_step = tokens[2] if len(tokens) > 2 else ""  # ruff: ignore[magic-value-comparison]
             elif tokens:
                 trap_label_step = tokens[0]
             if "zig build" in raw:

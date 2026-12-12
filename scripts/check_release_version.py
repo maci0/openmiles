@@ -386,7 +386,9 @@ def _newest_in_range(lo: str, hi: str, *paths: str) -> str | None:
     return _git("log", "-1", "--format=%H", f"{lo}..{hi}", "--", *paths)
 
 
-def pre_cut_problems(version: str, secs: list[tuple[str, str | None, str]]) -> list[str]:
+def pre_cut_problems(  # ruff: ignore[complex-structure, too-many-return-statements]
+    version: str, secs: list[tuple[str, str | None, str]]
+) -> list[str]:
     """Consumer-facing commits between the previous cut and this cut.
 
     The past-cut check cannot see them: when the cut commit is the newest
@@ -476,7 +478,9 @@ def pre_cut_problems(version: str, secs: list[tuple[str, str | None, str]]) -> l
     ]
 
 
-def post_cut_problems(version: str) -> list[str]:
+def post_cut_problems(  # ruff: ignore[too-many-return-statements]
+    version: str,
+) -> list[str]:
     """Report a cut section outrun by consumer-facing changes with no note."""
     cut = _cut_commit(version)
     if cut is None:

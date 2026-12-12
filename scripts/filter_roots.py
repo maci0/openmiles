@@ -69,7 +69,7 @@ def _imports_of(path: Path) -> list[str]:
 
 
 def _is_path_import(relative: str) -> bool:
-    """True when an `@import` names a file beside its importer.
+    """Check whether an `@import` names a file beside its importer.
 
     Builtin imports ("std", "builtin") name no file; treating one as a
     missing listed file would fail every root closed. A path import
@@ -79,7 +79,7 @@ def _is_path_import(relative: str) -> bool:
 
 
 def _join_import(base: Path, relative: str) -> Path:
-    """Join an import string to `base`, either separator spelling.
+    r"""Join an import string to `base`, either separator spelling.
 
     Zig spells import paths with `/` on every host, but a file edited on
     Windows can carry `\\`; `Path / "engine\\\\asi.zig"` on POSIX is one
@@ -142,7 +142,7 @@ def _add_list_file_imports(path: Path, add: Callable[[Path], None]) -> None:
 
 
 def _is_list_file(path: Path) -> bool:
-    """True for a file that is only a tuple of `@import`s (api_modules.zig).
+    """Check whether a file is only a tuple of `@import`s (api_modules.zig).
 
     Only called on files `_imports_of` already read, so an OSError here
     is the same unreadable file failing closed, not a "not a list file".
@@ -153,7 +153,7 @@ def _is_list_file(path: Path) -> bool:
 
 
 def root_matches(root_file: Path, needle: str) -> bool:
-    """True when a declared test name in this root's files contains needle.
+    """Check whether a declared test name in this root's files contains needle.
 
     An unreadable file raises: reading it as "no match" would print a
     false 0-run note for this root and could mask the only binary the
@@ -168,7 +168,7 @@ def root_matches(root_file: Path, needle: str) -> bool:
 
 
 def _roots_readable() -> bool:
-    """True when every root file reads; the caller names the failure."""
+    """Check whether every root file reads; the caller names the failure."""
     try:
         for root_file in (path for _, path in ROOTS):
             root_file.read_text(encoding="utf-8")
@@ -186,7 +186,9 @@ def _target_steps(step: str, matches: list[tuple[str, bool]]) -> list[str]:
     return [stem[binary] for binary, matched in matches if matched]
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(  # ruff: ignore[complex-structure]
+    argv: list[str] | None = None,
+) -> int:
     """Print one line per binary the filter does not match in."""
     parser = gate_parser(
         PROG,

@@ -531,7 +531,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "skipped on ubuntu-24.04: shipped-baseline tests (Run Tests (shipped baseline ISA) is windows-2025 only; it runs on the Windows leg)"
+          echo "skipped on ubuntu-24.04: shipped-baseline tests (Run Tests (shipped baseline ISA) is" \
+            "windows-2025 only; it runs on the Windows leg)"
 
       # Upload last, after the baseline test above: a failing baseline must
       # not leave an uploaded artifact from a red leg. The Verify step
