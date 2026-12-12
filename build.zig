@@ -1011,6 +1011,17 @@ pub fn build(b: *std.Build) void {
     // bump changing the default fails review of this comment instead of
     // silently shipping an RWE stack.
     lib.link_z_relro = true;
+    // Full RELRO also needs BIND_NOW (-z now): link_z_lazy=false is the
+    // stated form of that half (Zig default false; stating it keeps a bump
+    // that flipped the default from shipping partial RELRO, as above).
+    lib.link_z_lazy = false;
+    // PE ASLR likewise stated, not left to LLD: linker_dynamicbase defaults
+    // true in Zig 0.17.1 (the other PE bit, NX_COMPAT, has no Compile field
+    // and stays asserted in release.yml).
+    lib.linker_dynamicbase = true;
+    // TEXTREL likewise refused by state, not only by the install gate:
+    // link_z_notext=false (Zig default) keeps text read-only.
+    lib.link_z_notext = false;
     // (No lib.pie: Zig 0.17.1 refuses -fPIE on a dynamic library outright:
     // "dynamic libraries cannot be position independent executables". The
     // DYN type plus module pic=true on c_impl carries the guarantee.)
@@ -1056,6 +1067,7 @@ pub fn build(b: *std.Build) void {
     // still apply.
     mod_tests.pie = true;
     mod_tests.link_z_relro = true;
+    mod_tests.link_z_lazy = false;
     mod_tests.root_module.addIncludePath(b.path("deps"));
     mod_tests.root_module.addIncludePath(b.path("src"));
     mod_tests.root_module.addObject(tb.c_impl);
@@ -1101,6 +1113,7 @@ pub fn build(b: *std.Build) void {
     });
     engine_tests.pie = true;
     engine_tests.link_z_relro = true;
+    engine_tests.link_z_lazy = false;
     engine_tests.root_module.addIncludePath(b.path("deps"));
     engine_tests.root_module.addIncludePath(b.path("src"));
     engine_tests.root_module.addObject(tb.c_impl);
@@ -1161,6 +1174,7 @@ pub fn build(b: *std.Build) void {
     });
     mod_tests_baseline.pie = true;
     mod_tests_baseline.link_z_relro = true;
+    mod_tests_baseline.link_z_lazy = false;
     mod_tests_baseline.root_module.addIncludePath(b.path("deps"));
     mod_tests_baseline.root_module.addIncludePath(b.path("src"));
     mod_tests_baseline.root_module.addObject(tb_baseline.c_impl);
@@ -1182,6 +1196,7 @@ pub fn build(b: *std.Build) void {
     });
     engine_tests_baseline.pie = true;
     engine_tests_baseline.link_z_relro = true;
+    engine_tests_baseline.link_z_lazy = false;
     engine_tests_baseline.root_module.addIncludePath(b.path("deps"));
     engine_tests_baseline.root_module.addIncludePath(b.path("src"));
     engine_tests_baseline.root_module.addObject(tb_baseline.c_impl);
@@ -1296,6 +1311,7 @@ pub fn build(b: *std.Build) void {
         });
         exe.pie = true;
         exe.link_z_relro = true;
+        exe.link_z_lazy = false;
         exe.root_module.addObject(obj);
         if (!test_arch_blocked) harness_step.dependOn(&exe.step);
     }
@@ -1330,6 +1346,7 @@ pub fn build(b: *std.Build) void {
     // on the optimize-mode linker default, and a default change ships it
     // partial-RELRO unnoticed.
     mock_asi.link_z_relro = true;
+    mock_asi.link_z_lazy = false;
     // Installed as mock.asi (dest_sub_path): plugin discovery only probes
     // *.asi/*.m3d/*.flt names (isPluginExtension), never the platform default
     // libmock.so / mock.dll.
@@ -1387,6 +1404,7 @@ pub fn build(b: *std.Build) void {
     });
     native_rib_test.pie = true;
     native_rib_test.link_z_relro = true;
+    native_rib_test.link_z_lazy = false;
     native_rib_test.root_module.addIncludePath(b.path("deps"));
     native_rib_test.root_module.addIncludePath(b.path("src"));
     native_rib_test.root_module.addObject(tb.c_impl);
