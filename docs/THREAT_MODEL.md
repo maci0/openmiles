@@ -43,6 +43,24 @@ installed mock plugin on POSIX, so it runs on musl targets instead of
 skipping on a fixed glibc soname (`src/utils/dynlib.zig:381 test`,
 `src/utils/dynlib.zig:395 mock`).
 
+This pass (2026-12-12) recorded three build-boundary controls landed
+after the pass below it that the model did not name: ambient tar
+steering (`TAR_OPTIONS`, and `GZIP`/`XZ_DEFAULTS`/`XZ_OPT` in tar's
+gzip/xz children) is unexported by `make` and unset before workflow
+tar extractions, so extraction runs the reviewed flags only
+(`Makefile:108 unexport`, `.github/workflows/ci.yml:88 unset`,
+`.github/workflows/release.yml:89 unset`); the Linux ELF hardening
+gate also rejects a `TEXTREL` dynamic relocation, keeping the text
+segment read-only (`Makefile:545 TEXTREL`); and `make check-build-modes`
+fails any timed, run, or shipped-compile command that does not select
+the shipped `ReleaseFast` mode (or a named unoptimized use), so a
+Debug figure cannot read as shipped evidence
+(`Makefile:779 check-build-modes`,
+`scripts/check_build_modes.py:43 SHIPPED`). Each is recorded at its
+boundary below (sections 4, 7). It also removed a false claim from
+section 9: no triage priority is documented anywhere in this
+repository.
+
 This pass also corrected the "stored but never invoked" claim for the
 stage-attribute spellings to match the code above; the other stored-but-
 never-invoked setters named in section 1 are unchanged. Each new control is
@@ -725,8 +743,19 @@ Gaps:
   (`Makefile:850 uv`, `.github/workflows/ci.yml:212 uv`), enforced by
   `uv_workflow_ambient_problems` (`scripts/check_toolchain_pins.py:842 uv_workflow_ambient_problems`),
   so a job-level index variable cannot widen resolution past the pinned
-  PyPI default. `make check` runs each step under `set -o pipefail` semantics
-  in its recipes (`Makefile:335 check`), so a piped step failure is not masked
+  PyPI default. Ambient tar steering reaches every `tar` the build runs
+  (the `check-repro` `git archive | tar -xf` mirror and the workflows'
+  `-xzf`/`-xJf` extractions, whose gzip/xz children read the same
+  variables): GNU tar parses `TAR_OPTIONS` before the command line, and
+  a valid value such as `--absolute-names` steers the extraction. `make`
+  unexports the set (`Makefile:108 unexport`) and both workflows unset
+  it before their extractions (`.github/workflows/ci.yml:88 unset`,
+  `.github/workflows/release.yml:89 unset`), so extraction runs the
+  reviewed flags only; this set is outside `AMBIENT_STEERING`, which
+  names only the C/Zig/git steering above, so a tar variable added to
+  one copy only is not caught by that drift check. `make check` runs
+  each step under `set -o pipefail` semantics in its recipes
+  (`Makefile:335 check`), so a piped step failure is not masked
   by a trailing echo. The contributor setup copy in `CONTRIBUTING.md` is held
   to the same download transport bar as the workflows: https-only proto
   (including redirects), a total `--max-time` beside `--connect-timeout`,
@@ -913,7 +942,9 @@ Gaps:
 | Orphan temp-image sweep on open, exact shape only | `src/api/rib.zig:314 sweepOrphanTempImages`, `src/api/rib.zig:382 isTempImageName` | Dead-process temp images accumulating; a wider glob would delete game-owned files, and a symlink with the orphan shape would delete its target. Sweep skips non-regular files (`src/api/rib.zig:327 file`), so a symlink with that shape is never unlinked through |
 | Driver-list unlink on provider free, every live driver | `src/root.zig:1093 removeFirst` | Freed scan module handed out again or freed twice from any live driver's list; snapshot failure falls back to the last driver (`src/root.zig:1093 removeFirst`) |
 | Release PE hardening asserted, stack canaries | `build.zig:573 stackCanariesFor`, `.github/workflows/release.yml:468 DYNAMIC_BASE` | Memory-corruption exploitability in the shipped x86-windows ReleaseFast DLL: ASLR (`DYNAMIC_BASE`) and NX (`NX_COMPAT`) asserted on the built image before publish, stack canaries on non-Debug builds. GUARD_CF is asserted absent (no Zig 0.17.1 option; `.github/workflows/release.yml:475 GUARD_CF`), so control-flow guard is a named gap on a toolchain bump, not a claimed control |
-| Release ELF hardening asserted (Linux `.so`) | `build.zig:984 link_z_relro`, `Makefile:479 check-install-set`, `Makefile:503 GNU_RELRO`, `Makefile:509 BIND_NOW` | Memory-corruption exploitability in the shipped Linux ReleaseFast library: full RELRO (`GNU_RELRO` + `BIND_NOW`) and a non-executable `GNU_STACK` asserted with a pinned `readelf` (`OBJDUMP_VERSION`) before the install set is accepted; stated in `build.zig` so a Zig bump flipping the linker default fails review instead of shipping unhardened. `readelf` is declared in the SBOM and setup gates (`scripts/gen_sbom.py:788 main`) |
+| Release ELF hardening asserted (Linux `.so`) | `build.zig:984 link_z_relro`, `Makefile:479 check-install-set`, `Makefile:503 GNU_RELRO`, `Makefile:509 BIND_NOW`, `Makefile:545 TEXTREL` | Memory-corruption exploitability in the shipped Linux ReleaseFast library: full RELRO (`GNU_RELRO` + `BIND_NOW`) and a non-executable `GNU_STACK` asserted with a pinned `readelf` (`OBJDUMP_VERSION`) before the install set is accepted, and a `TEXTREL` dynamic relocation refused so the text segment stays read-only; stated in `build.zig` so a Zig bump flipping the linker default fails review instead of shipping unhardened. `readelf` is declared in the SBOM and setup gates (`scripts/gen_sbom.py:788 main`) |
+| Ambient tar steering dropped before extraction | `Makefile:108 unexport`, `.github/workflows/ci.yml:88 unset`, `.github/workflows/release.yml:89 unset` | A job-level `TAR_OPTIONS` (for example `--absolute-names`) or `GZIP`/`XZ_DEFAULTS`/`XZ_OPT` steering `tar -xf`/`-xzf`/`-xJf` past the reviewed flags in the repro mirror or a toolchain download extraction; `make` unexports and both workflows unset the same set. Outside `AMBIENT_STEERING` (section 4), so the five-copy drift check does not hold this set to one list |
+| Shipped-mode gate for timed/run compiles | `Makefile:779 check-build-modes`, `scripts/check_build_modes.py:43 SHIPPED` | A timing, benchmark, profile, or run command (`zig build` defaults to Debug) reading as shipped evidence while running unoptimized code, or a shipped-compile command silently losing `-Doptimize=ReleaseFast`; the gate fails it unless the step is a named unoptimized use (`scripts/check_build_modes.py:55 UNOPTIMIZED_OK`: the Debug edit loop, `compile-all`, sanitize, baseline-ISA) |
 | Release attested pre-publish, draft, fail-on-unmatched | `.github/workflows/release.yml:600 provenance`, `.github/workflows/release.yml:622 draft` | Substituted/stale zip unverifiable; SHA256SUMS proves consistency, not origin |
 | Token minimization, tag validation | `.github/workflows/release.yml:22 permissions`, `.github/workflows/release.yml:59 TAG` | Build job gaining write scopes; dispatch tag steering publish |
 | Redist rescan only on an actual path change | `src/root.zig:1601 unchanged` | Repeated directory walks and double plugin loads from a game that re-sets the same redist path |
@@ -1142,7 +1173,8 @@ and the registry caps in section 7) bound individual registries, not the process
 - [SECURITY.md](../SECURITY.md) defines intake via private GitHub security
   advisory, required report contents, supported versions and scope.
   `CONTRIBUTING.md` requires landed changes to carry a changelog entry, tests
-  and a `docs/API_STATUS.md` update. Triage priority is documented. Response
+  and a `docs/API_STATUS.md` update. No triage priority is documented
+  anywhere in this repository. Response
   still has no owner, triage SLA, disclosure deadline or embargo policy.
 
 ## Unmitigated threats, ranked

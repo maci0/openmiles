@@ -115,8 +115,10 @@ grown/short-read refusal, is the mitigation to test).
   build that publishes before attesting. An unpublished draft stranded by
   a cancelled run, and ambient build-environment steering (C compiler
   variables, the `PKG_CONFIG` family, Zig cache redirection, git-location
-  variables, uv index variables) changing what a pinned-toolchain build
-  compiles, are also in scope. Tagged releases are attested before
+  variables, uv index variables, and tar steering `TAR_OPTIONS` /
+  `GZIP` / `XZ_DEFAULTS` / `XZ_OPT` redirecting a toolchain or repro
+  extraction) changing what a pinned-toolchain build compiles, are also
+  in scope. Tagged releases are attested before
   their draft publish; verify a downloaded zip with
   `gh attestation verify <zip> --owner <repo-owner>` before trusting the DLL
   inside it. A zip that does not verify, or a build that never entered that
