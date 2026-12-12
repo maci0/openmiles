@@ -154,6 +154,18 @@ V4_CHANNEL_MASK_TEST = "AIL_set_sample_info channel_mask"
 V4_DEFAULT_ONLY = ("Miles 6", "preference defaults")
 # A step that runs the v4 suite, where its file is named in problems.
 V4_SOURCES = (V4_WORKFLOW, MAKEFILE)
+# The baseline-main steps: the unfiltered `make test-baseline` branch and
+# ci.yml's Windows shipped-baseline step run only test-baseline-main with
+# the vendored PCM conversion filter, so the engine baseline binary runs
+# zero tests there. Neither printed the zero-run note filter_roots.py
+# prints for a FILTER= run, so the summary count read as the whole
+# baseline suite. Held as the v4 note above: dropping the echo in either
+# copy fails here. Makefile filtered runs need no holder: filter_roots.py
+# already prints that note when FILTER=vendored PCM conversion.
+BASELINE_MAIN_RUN = "zig build test-baseline-main"
+BASELINE_FILTER = "vendored PCM conversion"
+BASELINE_ZERO_NOTE = "matched no test in test_engine"
+BASELINE_SOURCES = (V4_WORKFLOW, MAKEFILE)
 
 
 def shipped_filter_problems() -> list[str]:
@@ -243,6 +255,32 @@ def v4_mode_problems() -> list[str]:
             for needle in V4_DEFAULT_ONLY
             if not any("grep -v" in ln and needle in ln for ln in lines)
         )
+    return problems
+
+
+def baseline_main_problems() -> list[str]:
+    """MODE problems when a baseline-main step omits its zero-run note."""
+    problems = []
+    for source in BASELINE_SOURCES:
+        try:
+            text = source.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            problems.append(f"MODE     cannot read {source.relative_to(ROOT)}: {exc}")
+            continue
+        if BASELINE_MAIN_RUN not in text or BASELINE_FILTER not in text:
+            continue
+        # The note must be echoed, not merely mentioned in a comment, as
+        # for the v4 channel_mask note above.
+        if not any(
+            BASELINE_ZERO_NOTE in ln and ("echo" in ln or "printf" in ln)
+            for ln in text.splitlines()
+        ):
+            problems.append(
+                f"MODE     the baseline-main tests in {source.relative_to(ROOT)} never "
+                "print the 'matched no test in test_engine' zero-run note; that "
+                "step runs test-baseline-main only, so the summary count alone "
+                "reads as the whole baseline suite"
+            )
     return problems
 
 
@@ -355,6 +393,7 @@ def main(argv: list[str] | None = None) -> int:
         problems += shipped_mode_problems()
         problems += shipped_filter_problems()
         problems += v4_mode_problems()
+        problems += baseline_main_problems()
 
     for problem in problems:
         print(problem, file=sys.stderr)

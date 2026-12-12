@@ -373,8 +373,20 @@ jobs:
           # not on the next person's ARM host.
           for t in aarch64-linux aarch64-windows riscv64-linux \
             arm-linux-musleabihf thumb-linux-musleabihf; do
-            zig build -Dtarget="$t" -Doptimize=ReleaseFast >/dev/null \
-              || { echo "claimed target $t no longer builds (see README aarch64 note)" >&2; exit 1; }
+            # Capture stdout only: zig diagnostics go to stderr, but a
+            # success summary on stdout would spam one line per target.
+            # Replay it on failure, so the log names the compiler error,
+            # not only the target; discarding both streams left the
+            # failing target as the last line with no reason.
+            out=$(mktemp "$RUNNER_TEMP/cross-target.XXXXXX") || exit 1
+            if zig build -Dtarget="$t" -Doptimize=ReleaseFast >"$out" 2>"$out.err"; then
+              rm -f "$out" "$out.err"
+            else
+              cat "$out" "$out.err" >&2
+              rm -f "$out" "$out.err"
+              echo "claimed target $t no longer builds (see README aarch64 note)" >&2
+              exit 1
+            fi
           done
 
       - name: Verify the DLL rebuilds identically
@@ -447,7 +459,11 @@ jobs:
         # is exercised. It needs no make, so it runs where the Ubuntu
         # shipped-mode step cannot.
         shell: bash
-        run: zig build test-baseline-main -Doptimize=ReleaseFast -Dtest-filter="vendored PCM conversion" --summary all
+        run: |
+          set -euo pipefail
+          echo "note: filter 'vendored PCM conversion' matched no test in test_engine (0 run there)"
+          echo "note: baseline run is test-baseline-main only; summary count is that binary only"
+          zig build test-baseline-main -Doptimize=ReleaseFast -Dtest-filter="vendored PCM conversion" --summary all
 
       # Log the Ubuntu-only steps (no make/uv/shellcheck on Windows) so a
       # green Windows leg does not read as the full gate.

@@ -465,7 +465,7 @@ Gaps:
   checkout (`.github/workflows/release.yml:59 TAG`). Local/CI builds are
   unattested; the zip has no Authenticode signature, and attestation binds the
   digest to the workflow only. CI uploads `zig-out` binaries as a workflow
-  artifact (`actions/upload-artifact`, `.github/workflows/ci.yml:422 uses`,
+  artifact (`actions/upload-artifact`, `.github/workflows/ci.yml:434 uses`,
   read-only token at `.github/workflows/ci.yml:17 permissions`); that artifact
   is not a release asset and carries no attestation, so treat a CI artifact
   DLL as unverified like any local build in threat 13.
@@ -557,7 +557,7 @@ Gaps:
   loaded (`src/api/rib.zig:376 raw`); no further validation is possible, since
   the caller wants arbitrary code to run.
 - A repeated open of the same image is answered from the open-image registry
-  (`src/rib/provider.zig:428 publishImage`) with the already-loaded module, and
+  (`src/rib/provider.zig:452 publishImage`) with the already-loaded module, and
   the copy built for the repeat is unloaded before the open returns, so a retry
   leaves one module and one temp image, not one per attempt. The key is the
   image content, so it holds whatever the caller supplies; the registry is
@@ -865,7 +865,7 @@ entry point in the code makes it applicable.
   DllMain.
 - Build to user (threat 13): tampering/spoofing via substituted zip;
   attestation before draft publish is the control, non-tagged builds have none.
-  CI workflow artifacts (`upload-artifact`, `.github/workflows/ci.yml:422 uses`)
+  CI workflow artifacts (`upload-artifact`, `.github/workflows/ci.yml:434 uses`)
   are the same unattested class, not a release channel.
 
 ## History the code already demonstrates

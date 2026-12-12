@@ -41,6 +41,23 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.11.24] - 2026-12-12
+
+### Fixed
+
+- Repeated RIB interface registration is a repeat, not a second copy:
+  `registerInterface` keeps the first registration and returns its
+  handle when the same name carries the same entries again, so a
+  retried plugin load or a twice-run `RIB_Main` registration chunk no
+  longer enumerates the interface twice; the same name with different
+  entries stays a second registration (`src/rib/provider.zig`).
+- The release-version gate (`make lint`) was red again: that
+  consumer-facing commit landed after `## [0.11.23]` was cut with no
+  later changelog entry. `.version` is bumped past the last tag in the
+  same commit as this section, with the `TEST_VERSION` fallback and
+  the SBOM regenerated to match (`build.zig.zon`,
+  `tests/test_utils.h`, `SBOM.cdx.json`).
+
 ## [0.11.23] - 2026-12-12
 
 ### Fixed
@@ -51,13 +68,13 @@ OpenMiles records notable changes using
   fails the step instead of holding the job to its timeout
   (`.github/workflows/release.yml`).
 - The release-version gate (`make lint`) was red again: the
-  post-cut consumer-facing commit (`11b3b03`, enabling the passing DOC
-  and float-conversion checks) landed after `## [0.11.22]` was cut with
-  no later changelog entry, so CI merge and release runs refused before
-  any test ran. `.version` is bumped past the last tag in the same
-  commit as this section, with the `TEST_VERSION` fallback and the
-  SBOM regenerated to match (`build.zig.zon`, `tests/test_utils.h`,
-  `SBOM.cdx.json`).
+  post-cut consumer-facing commits (`11b3b03`, enabling the passing DOC
+  and float-conversion checks, and `6e74d04`) landed after
+  `## [0.11.22]` was cut with no later changelog entry, so CI merge and
+  release runs refused before any test ran. `.version` is bumped past
+  the last tag in the same commit as this section, with the
+  `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`).
 - `check-repro` and the release packager stage scratch trees under
   `zig-out/` with a relative `mktemp` template instead of the bare
   `mktemp -d` form, whose `/tmp/...` prefix names nothing a native
@@ -3355,7 +3372,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.23...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.11.24...HEAD
+[0.11.24]: https://github.com/maci0/openmiles/compare/v0.11.23...v0.11.24
 [0.11.23]: https://github.com/maci0/openmiles/compare/v0.11.22...v0.11.23
 [0.11.22]: https://github.com/maci0/openmiles/compare/v0.11.21...v0.11.22
 [0.11.21]: https://github.com/maci0/openmiles/compare/v0.11.20...v0.11.21

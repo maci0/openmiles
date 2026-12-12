@@ -241,7 +241,10 @@ test-shipped: check-toolchain check-interpreter
 # the vendored SSE2 conversions under a wider ISA than ships and proves
 # nothing about the shipped bits. This target runs the conversion tests at
 # baseline in ReleaseFast; FILTER selects within them (a filter matching
-# nothing there still fails via build.zig).
+# nothing there still fails via build.zig). The unfiltered branch states
+# the engine-binary note itself: its test-baseline-main step runs the main
+# binary only, so the summary count alone would read as the whole baseline
+# suite having run.
 test-baseline: check-toolchain check-interpreter
 	@if [ -n "$$FILTER" ]; then \
 	  notes=$$(sh scripts/print_test_skips.sh) || { printf '%s\n' "$$notes"; exit 1; }; \
@@ -250,6 +253,7 @@ test-baseline: check-toolchain check-interpreter
 	  if [ -z "$$steps" ]; then zig build test-baseline -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all; exit $$?; fi; \
 	  for s in $$steps; do zig build "$$s" -Doptimize=ReleaseFast -Dtest-filter="$$FILTER" --summary all || exit 1; done; \
 	else \
+	  echo "note: filter 'vendored PCM conversion' matched no test in test_engine (0 run there); baseline run is test-baseline-main only, summary count is that binary only"; \
 	  zig build test-baseline-main -Doptimize=ReleaseFast -Dtest-filter="vendored PCM conversion" --summary all; \
 	fi
 
@@ -432,7 +436,7 @@ check-tests-collected: check-interpreter
 # assertion, so a binutils bump must re-pin it.
 check-install-set: check-toolchain
 	@mkdir -p zig-out && prefix=$$(mktemp -d zig-out/install-set.XXXXXX) || exit 1; trap 'rm -rf "$$prefix"' EXIT; \
-	if ! zig build --prefix "$$prefix" >/dev/null; then echo "error: native install build failed (see zig output above)" >&2; exit 1; fi; \
+	if ! out=$$(zig build --prefix "$$prefix" 2>&1); then printf '%s\n' "$$out" >&2; echo "error: native install build failed" >&2; exit 1; fi; \
 	installed=$$(find "$$prefix" -type f | sed "s|^$$prefix/||" | LC_ALL=C sort); \
 	lib=$$(find "$$prefix" -type f \( -name '*.so' -o -name '*.dll' -o -name '*.dylib' \) | sed "s|^$$prefix/||"); \
 	[ -n "$$lib" ] || { echo "error: native install carries no shared library" >&2; exit 1; }; \
@@ -441,7 +445,7 @@ check-install-set: check-toolchain
 	if [ -n "$$import_lib" ]; then want=$$(printf '%s%s\n' "$$want" "$$import_lib"); fi; \
 	if [ "$$installed" != "$$want" ]; then echo "error: native install set mismatch (expected: include/mss.h, $$lib$$(printf '%s' "$$import_lib" | sed 's/^/, /'))" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; fi; \
 	echo "native install set exact: include/mss.h, $$lib$$(printf '%s' "$$import_lib" | sed 's/^/, /')"; \
-	if ! zig build --prefix "$$prefix" -Doptimize=ReleaseFast >/dev/null; then echo "error: ReleaseFast install build failed (see zig output above)" >&2; exit 1; fi; \
+	if ! out=$$(zig build --prefix "$$prefix" -Doptimize=ReleaseFast 2>&1); then printf '%s\n' "$$out" >&2; echo "error: ReleaseFast install build failed" >&2; exit 1; fi; \
 	case "$$lib" in \
 	  *.so) \
 	    elf="$$prefix/$$lib"; \
