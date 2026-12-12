@@ -577,7 +577,7 @@ pub fn build(b: *std.Build) void {
     // ZIG_LIB_DIR to load this script, so refusal is defense in depth for
     // the objects this build links, not a sandbox.
     for ([_][]const u8{
-        "ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR", "ZIG_LOCAL_PKG_DIR",  "ZIG_LIB_DIR",             "ZIG_LIBC",
+        "ZIG_GLOBAL_CACHE_DIR",         "ZIG_LOCAL_CACHE_DIR", "ZIG_LOCAL_PKG_DIR",              "ZIG_LIB_DIR",                    "ZIG_LIBC",
         // C-steering: CPATH injects a directory ahead of the target headers
         // in the bundled clang (verified: an ambient stdio.h hijacks the
         // compile), and the *_INCLUDE_PATH/LIBRARY_PATH/Nix family names
@@ -585,9 +585,21 @@ pub fn build(b: *std.Build) void {
         // CFLAGS is currently ignored by zig cc, but refused here so a Zig
         // bump that starts honoring it cannot silently change the build.
         // The list matches gate_common.deterministic_env and the Makefile.
-        "CFLAGS",               "CPPFLAGS",            "LDFLAGS",            "CC",                      "CXX",
-        "CPATH",                "C_INCLUDE_PATH",      "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH",       "LIBRARY_PATH",
-        "NIX_CFLAGS_COMPILE",   "NIX_CFLAGS_LINK",     "NIX_LDFLAGS",        "SOURCE_DATE_EPOCH_LOCAL",
+        "CFLAGS",                       "CPPFLAGS",            "LDFLAGS",                        "CC",                             "CXX",
+        "CPATH",                        "C_INCLUDE_PATH",      "CPLUS_INCLUDE_PATH",             "OBJC_INCLUDE_PATH",              "LIBRARY_PATH",
+        "NIX_CFLAGS_COMPILE",           "NIX_CFLAGS_LINK",     "NIX_LDFLAGS",                    "SOURCE_DATE_EPOCH_LOCAL",
+        // pkg-config steering: the first name below names the executable
+        // Zig runs for a `linkSystemLibrary` lookup
+        // (`std.zig.PkgConfig.exe`), and the PATH/LIBDIR family steers
+        // which .pc files it reads, so an ambient host pkg-config could
+        // substitute includes/libs while `zig version` still reports the
+        // pin. No module here calls linkSystemLibrary today (verified:
+        // only link_libc), but it is the same ambient-steering surface as
+        // CPATH above, so a bump that adds one cannot silently change
+        // the build.
+               "PKG_CONFIG",
+        "PKG_CONFIG_PATH",              "PKG_CONFIG_LIBDIR",   "PKG_CONFIG_SYSTEM_LIBRARY_PATH", "PKG_CONFIG_SYSTEM_INCLUDE_PATH", "PKG_CONFIG_ALLOW_SYSTEM_CFLAGS",
+        "PKG_CONFIG_ALLOW_SYSTEM_LIBS",
     }) |name| {
         if (b.graph.environ_map.get(name) != null) {
             std.debug.print("error: {s} is set in the environment; unset it so the pinned toolchain builds without redirected caches, a substituted stdlib/libc, or ambient C-steering (the Makefile and gates drop the same set for the same reason)\n", .{name});

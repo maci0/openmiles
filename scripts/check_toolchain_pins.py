@@ -156,6 +156,43 @@ C_FLAGS_HEADER_RE = re.compile(r'"cc",(?P<body>.*?)str\(tu\)', re.DOTALL)
 C_FLAGS_EXAMPLES_RE = re.compile(r"^CFLAGS = \[(?P<body>.*?)^\]", re.DOTALL | re.MULTILINE)
 QUOTED_RE = re.compile(r'"(-W[A-Za-z0-9=-]+|-std=[A-Za-z0-9]+|-D_FORTIFY_SOURCE=[0-9]+)"')
 
+# The ambient C-steering variables build.zig refuses outright, gate_common
+# drops for gate subprocesses, the Makefile unexports, and both shell
+# rebuild paths unset. All named literals in five files; held to the same
+# set here so an addition in one place cannot silently widen the others'
+# surface (a make-driven, direct and gate build must compile identically).
+AMBIENT_STEERING = (
+    "CFLAGS",
+    "CPPFLAGS",
+    "LDFLAGS",
+    "CC",
+    "CXX",
+    "CPATH",
+    "C_INCLUDE_PATH",
+    "CPLUS_INCLUDE_PATH",
+    "OBJC_INCLUDE_PATH",
+    "LIBRARY_PATH",
+    "NIX_CFLAGS_COMPILE",
+    "NIX_CFLAGS_LINK",
+    "NIX_LDFLAGS",
+    "SOURCE_DATE_EPOCH_LOCAL",
+    "PKG_CONFIG",
+    "PKG_CONFIG_PATH",
+    "PKG_CONFIG_LIBDIR",
+    "PKG_CONFIG_SYSTEM_LIBRARY_PATH",
+    "PKG_CONFIG_SYSTEM_INCLUDE_PATH",
+    "PKG_CONFIG_ALLOW_SYSTEM_CFLAGS",
+    "PKG_CONFIG_ALLOW_SYSTEM_LIBS",
+)
+AMBIENT_BUILD_ZIG_RE = re.compile(
+    r"Refusing names the variable instead of building(?P<body>.*?)\) \|name\| \{", re.DOTALL
+)
+AMBIENT_GATE_COMMON_RE = re.compile(r"for var in \((?P<body>.*?)\)\:\s+env\.pop", re.DOTALL)
+AMBIENT_MAKEFILE_RE = re.compile(r"^unexport (?P<body>.*)$", re.MULTILINE)
+AMBIENT_SHELL_RE = re.compile(r"^unset (?P<body>.*)$", re.MULTILINE)
+DOUBLE_QUOTED_RE = re.compile(r'"([A-Z_]+)"')
+UPPER_WORD_RE = re.compile(r"\b([A-Z][A-Z0-9_]{1,})\b")
+
 
 def read(path):
     if not path.is_file():
@@ -383,6 +420,85 @@ def shellcheck_verify_problems(path, text):
             "without a sha256sum -c check before it"
         )
         bad.append("SHELLCHECK_SHA256 verify order")
+    return bad
+
+
+def ambient_steering_problems():
+    """Report any copy of the ambient C-steering set that has drifted.
+
+    build.zig refuses the set on the raw path, gate_common drops it for
+    gate subprocesses, the Makefile unexports it, and package_release.sh
+    and check_all_versions.sh unset it before their rebuilds. Each copy is
+    a literal list; a variable added to one and missed in another lets
+    that path compile against a steered toolchain the others reject.
+    """
+    bad = []
+    want = set(AMBIENT_STEERING)
+
+    def report(rel, got):
+        only_here = ", ".join(sorted(got - want)) or "none"
+        only_want = ", ".join(sorted(want - got)) or "none"
+        print(
+            f"{rel} DRIFT     the ambient set differs "
+            f"(only here: {only_here}; only in the canonical set: {only_want})"
+        )
+
+    build_text = read(BUILD_ZIG)
+    if build_text is None:
+        return ["build.zig missing"]
+    m = AMBIENT_BUILD_ZIG_RE.search(build_text)
+    if m is None:
+        print(f"{BUILD_ZIG.relative_to(ROOT)} UNPINNED  no ambient-steering refusal list")
+        bad.append("build.zig ambient steering")
+    else:
+        quoted = DOUBLE_QUOTED_RE.findall(m.group("body"))
+        got = {name for name in quoted if not name.startswith("ZIG_")}
+        if got != want:
+            report(BUILD_ZIG.relative_to(ROOT), got)
+            bad.append("build.zig ambient steering")
+    gate_text = read(ROOT / "scripts" / "gate_common.py")
+    if gate_text is not None:
+        m = AMBIENT_GATE_COMMON_RE.search(gate_text)
+        if m is None:
+            print("scripts/gate_common.py UNPINNED  no deterministic_env drop list")
+            bad.append("gate_common.py ambient steering")
+        else:
+            quoted = DOUBLE_QUOTED_RE.findall(m.group("body"))
+            got = {
+                name
+                for name in quoted
+                if not name.startswith("ZIG_") and not name.startswith("GIT_")
+            }
+            if got != want:
+                report("scripts/gate_common.py", got)
+                bad.append("gate_common.py ambient steering")
+    make_text = read(MAKEFILE)
+    if make_text is not None:
+        steering = [g for g in AMBIENT_MAKEFILE_RE.findall(make_text) if "CFLAGS" in g]
+        if len(steering) != 1:
+            print(
+                f"{MAKEFILE.relative_to(ROOT)} UNPINNED  "
+                "expected one C-steering unexport line"
+            )
+            bad.append("Makefile ambient steering")
+        else:
+            got = set(UPPER_WORD_RE.findall(steering[0]))
+            if got != want:
+                report(MAKEFILE.relative_to(ROOT), got)
+                bad.append("Makefile ambient steering")
+    for rel in ("scripts/package_release.sh", "scripts/check_all_versions.sh"):
+        text = read(ROOT / rel)
+        if text is None:
+            continue
+        groups = [g for g in AMBIENT_SHELL_RE.findall(text) if "CFLAGS" in g]
+        if len(groups) != 1:
+            print(f"{rel} UNPINNED  expected one C-steering unset line")
+            bad.append(f"{rel} ambient steering")
+            continue
+        got = set(UPPER_WORD_RE.findall(groups[0]))
+        if got != want:
+            report(rel, got)
+            bad.append(f"{rel} ambient steering")
     return bad
 
 
@@ -1099,6 +1215,7 @@ def main():
     problems.extend(pefile_requirements_problems(pins))
     problems.extend(tool_install_problems(pins))
     problems.extend(c_flag_problems())
+    problems.extend(ambient_steering_problems())
     problems.extend(readme_zig_problems(floor))
     problems.extend(download_transport_problems())
     problems.extend(action_pin_problems())

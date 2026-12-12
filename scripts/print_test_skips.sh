@@ -58,7 +58,10 @@
 #         own bytes", "fuzz: a second pass over a crafted image
 #         settles where the first one did" and "an ELF image of the
 #         other class or byte order is refused before any walk" unless
-#         the test target OS is Linux.
+#         the test target OS is Linux;
+#       - "closing a loaded library twice closes it once" skips when the
+#         C library (libc.so.6, kernel32.dll on Windows) cannot be opened
+#         at all, which no supported CI leg does.
 #     The test target is the user target, except that a glibc Linux host
 #     resolves test binaries to musl on the host CPU (build.zig's
 #     test_target), which gives the same RELATIVE outcome for
@@ -91,8 +94,12 @@ cd "$(dirname "$0")/.." || exit 1
 # Pin collation and timezone for this process and its children (as
 # package_release.sh and the Makefile do): callers grep the notes (Makefile
 # FILTER=..., CI), so the host locale must not change which print.
+# PYTHONHASHSEED too, as check_all_versions.sh pins it: a caller greps the
+# notes through a Python gate, and the seed must not reach that gate's
+# set/dict order via this process's children.
 export LC_ALL=C
 export TZ=UTC
+export PYTHONHASHSEED=0
 
 usage() {
   # Callers run this under `set +e` and exit 1 on failure: `usage || exit 1`
