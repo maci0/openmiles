@@ -1080,22 +1080,20 @@ pub fn unpublishProvider(p: *Provider) void {
     // table lock guards only driver pointers (deinit unregisters under it);
     // a driver unregistered after the snapshot is closing, and its own deinit
     // frees its providers, never this free.
+    //
+    // The snapshot is a stack copy, not a dupe: registerDriver caps the
+    // table at max_tracked_drivers, so the copy always fits and cannot
+    // fail. A dupe that failed under memory pressure fell back to unlinking
+    // only the published driver, leaving the freed pointer in every older
+    // driver's list (double-free at its deinit).
+    var snapshot_buf: [max_tracked_drivers]*DigitalDriver = undefined;
     driver_table_mutex.lockUncancelable(io);
-    const drivers = global_allocator.dupe(*DigitalDriver, known_drivers.items) catch |err| blk: {
-        log("snapshotProviderList: cannot snapshot the driver list ({any}); only the published driver is unlinked\n", .{err});
-        break :blk null;
-    };
+    const snapshot = snapshot_buf[0..@min(known_drivers.items.len, snapshot_buf.len)];
+    @memcpy(snapshot, known_drivers.items[0..snapshot.len]);
     driver_table_mutex.unlock(io);
     provider_mutex.lockUncancelable(io);
     defer provider_mutex.unlock(io);
-    if (drivers) |snapshot| {
-        defer global_allocator.free(snapshot);
-        for (snapshot) |driver| removeFirst(&driver.providers, p);
-    } else if (lastDigitalDriver()) |driver| {
-        // Snapshot failed: unlink from the published driver (the one every
-        // shipped path closes through) rather than skip the unlink.
-        removeFirst(&driver.providers, p);
-    }
+    for (snapshot) |driver| removeFirst(&driver.providers, p);
     // swapRemove, not orderedRemove: enumeration order is this list's
     // contract only while it stands; unlinking one provider may reorder
     // the rest (the same trade removeFirst makes for the driver lists).

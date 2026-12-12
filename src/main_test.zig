@@ -3354,6 +3354,41 @@ test "a freed provider handle is unlinked from a non-last driver's list" {
     try testing.expectEqual(@as(usize, 0), first_driver.providers.items.len);
 }
 
+test "a freed provider handle is unlinked from every driver list with no allocation to fail" {
+    const api_rib = @import("api/rib.zig");
+    const img_path = mock_plugin_path;
+    std.Io.Dir.cwd().access(openmiles.io, img_path, .{}) catch return error.MissingMockPlugin;
+    var tmp: testing.TmpDir = undefined;
+    defer tmp.cleanup();
+    var dir_buf: [256]u8 = undefined;
+    var copy_buf: [512]u8 = undefined;
+    const copied = try mockPluginCopy(&tmp, &dir_buf, &copy_buf);
+    const copy_path = copied.copy_path;
+
+    const first_driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer first_driver.deinit();
+    const second_driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer second_driver.deinit();
+
+    const p = try openmiles.Provider.load(testing.allocator, copy_path);
+    try testing.expect(openmiles.adoptPlugin(p, &first_driver.providers));
+
+    // The old snapshot was a heap dupe; under allocation failure it fell
+    // back to unlinking only the published (second) driver, leaving the
+    // freed pointer in the first driver's list for its deinit to free
+    // again. Swap in an allocator that fails every allocation: the free
+    // must still unlink from every driver (the snapshot is a stack copy).
+    var fba_buf: [4096]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&fba_buf);
+    var failing = std.testing.FailingAllocator.init(fba.allocator(), .{ .fail_index = 0 });
+    const saved = openmiles.global_allocator;
+    openmiles.global_allocator = failing.allocator();
+    api_rib.RIB_free_provider_handle(p);
+    openmiles.global_allocator = saved;
+
+    try testing.expectEqual(@as(usize, 0), first_driver.providers.items.len);
+}
+
 test "DigitalDriver setMasterVolume and getMasterVolume" {
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);

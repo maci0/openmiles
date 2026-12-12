@@ -41,6 +41,14 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+### Fixed
+
+- Freeing a provider module now unlinks it from every live driver's list
+  even when an allocation would fail: the driver-table snapshot in
+  `unpublishProvider` is a stack copy capped at `max_tracked_drivers`, not
+  a heap dupe whose failure left the freed pointer in older drivers'
+  lists (a second free at that driver's deinit).
+
 ## [0.14.7] - 2026-12-12
 
 ### Fixed
