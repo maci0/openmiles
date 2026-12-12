@@ -1929,6 +1929,22 @@ pub fn getPreference(number: u32) i32 {
     return 0;
 }
 
+/// Default sample volume (0..127) a fresh or re-initialised HSAMPLE starts
+/// at: `DIG_DEFAULT_VOLUME`, whose slot renumbered in 9.x (slot 2 pre-9.0 is
+/// another preference there, so 9.x keeps the 127 default). Read live, so
+/// `AIL_set_preference(DIG_DEFAULT_VOLUME, v)` before a sample's creation or
+/// `AIL_init_sample` changes its starting level, as the SDK seeds it.
+pub fn digDefaultVolume() i32 {
+    return if (mss_version >= 90) 127 else getPreference(@backingInt(Pref.DIG_DEFAULT_VOLUME));
+}
+
+/// Default sequence volume (0..127) a fresh HSEQUENCE starts at: the
+/// `MDI_DEFAULT_VOLUME` slot (5 pre-9.0, 23 in 9.x). Read live at sequence
+/// creation, so `AIL_set_preference(MDI_DEFAULT_VOLUME, v)` first changes it.
+pub fn mdiDefaultVolume() i32 {
+    return getPreference(if (mss_version >= 90) 23 else @backingInt(Pref.MDI_DEFAULT_VOLUME));
+}
+
 pub fn setPreference(number: u32, value: i32) i32 {
     if (number < preferences.len) {
         // Atomic swap: concurrent setters (audio and game threads both call

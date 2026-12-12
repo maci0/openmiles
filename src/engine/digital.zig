@@ -1722,6 +1722,9 @@ pub const Sample = struct {
             .decoder = null,
             .owned_buffer = null,
         };
+        // A fresh handle starts at DIG_DEFAULT_VOLUME (see reset), not the
+        // field default 127: games size their level from it before any set.
+        self.setVolume(root.digDefaultVolume());
         // Re-check the ceiling under the lock that owns the append: two
         // racing inits past the pre-check must not both take the last slot.
         // Set list_index only after append succeeds.
@@ -2262,9 +2265,10 @@ pub const Sample = struct {
             }
         }
         self.cleanupPlaybackState();
-        self.volume = 1.0;
-        self.original_volume = 127;
-        self.save_vol_f = 1.0;
+        // Seeded from DIG_DEFAULT_VOLUME, not a hard 127: a game that set
+        // the preference before AIL_init_sample hears its value. setVolume
+        // keeps the v6 integer law and the save_vol_f reconstruction in step.
+        self.setVolume(root.digDefaultVolume());
         self.pan = 0.0;
         self.original_pan = 64;
         self.save_pan_f = 0.5;

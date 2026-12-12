@@ -1221,6 +1221,9 @@ pub const Sequence = struct {
             .sound = undefined,
             .data_source = undefined,
         };
+        // A fresh handle starts at MDI_DEFAULT_VOLUME, not the field default
+        // 1.0: AIL_sequence_volume reads it before any set.
+        self.setVolume(root.mdiDefaultVolume(), 0);
 
         var config = ma.ma_data_source_config_init();
         config.vtable = &data_source_vtable;
