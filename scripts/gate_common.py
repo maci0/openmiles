@@ -265,12 +265,17 @@ def zig_unescape(name: str) -> str:
 
 
 def version_scan(prog: str, root: Path, argv: list[str]) -> int | None:
-    """Answer a sole --version (exit 0), reject a stray one (exit 2), else None.
+    """Answer a sole --version (exit 0), reject a stray sole-flag (exit 2), else None.
 
-    -h/--help wins over a stray --version, mirroring the C harnesses in
-    tests/test_utils.h; tokens after -- are positionals, not flags, so a
-    --version there is never the flag and a lone trailing -- beside a
-    leading --version still counts as another argument.
+    -h/--help and --version answer only as the sole argument, mirroring the
+    C harnesses in tests/test_utils.h and the shell gates: beside any other
+    token either is a bad invocation naming the first such token in argv
+    order, never help or a version. A sole --help is left to argparse (it
+    prints the gate's full help on stdout, exit 0); a stray --help must be
+    refused here first, or argparse would answer it wherever it sits.
+    Tokens after -- are positionals, not flags, so a flag word there is
+    never the flag and a lone trailing -- beside a leading --version still
+    counts as another argument.
     """
     head = argv[: argv.index("--")] if "--" in argv else list(argv)
     if argv == ["--version"]:
@@ -288,17 +293,20 @@ def version_scan(prog: str, root: Path, argv: list[str]) -> int | None:
         if not _flush_streams(prog, 1):
             _die(1)
         return 0
-    if "--version" in head and "-h" not in head and "--help" not in head:
-        try:
-            print(f"{prog}: --version takes no other arguments", file=sys.stderr)
-        except BrokenPipeError:
-            sys.stdout = None  # type: ignore[assignment]
-            sys.exit(141)
-        except OSError:
-            _die(1)
-        if not _flush_streams(prog, 1):
-            _die(1)
-        return 2
+    if argv in (["-h"], ["--help"]):
+        return None
+    for token in head:
+        if token in {"-h", "--help", "--version"}:
+            try:
+                print(f"{prog}: {token} takes no other arguments", file=sys.stderr)
+            except BrokenPipeError:
+                sys.stdout = None  # type: ignore[assignment]
+                sys.exit(141)
+            except OSError:
+                _die(1)
+            if not _flush_streams(prog, 1):
+                _die(1)
+            return 2
     return None
 
 
@@ -309,7 +317,8 @@ def gate_parser(
 
     Pass `argv` (sys.argv[1:] when None) for importable mains that take an
     explicit argv. The --version flag is declared here, so a sole --version
-    is answered before parsing and a stray one rejected, as version_scan did.
+    is answered before parsing and a stray -h/--help/--version rejected, as
+    version_scan did.
     """
     rc = version_scan(prog, ROOT, sys.argv[1:] if argv is None else list(argv))
     if rc is not None:

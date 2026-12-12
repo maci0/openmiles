@@ -128,12 +128,19 @@ def main(  # ruff: ignore[complex-structure, too-many-branches]
             print(f"{PROG}: {problem}", file=sys.stderr)
             return EXIT_FAIL
         return EXIT_OK
-    # --help anywhere wins (argparse handles it past this point;
-    # `--check-deps --help` must not demand the DLLs). A stray positional
-    # beside --check-deps is a bad invocation, not silently ignored. Only
-    # tokens before -- are flags: after it --check-deps is a DLL name.
+    # --check-deps answers only as the sole argument, beside anything else
+    # it is a bad invocation naming it, not silently ignored. Only tokens
+    # before -- are flags: after it --check-deps is a DLL name. A stray
+    # sole-flag beside it (e.g. `--check-deps --help`) falls through to
+    # gate_parser/version_scan, which names the first -h/--help/--version
+    # token in argv order, as in every other gate.
     head = argv[: argv.index("--")] if "--" in argv else argv
-    if "--check-deps" in head and "-h" not in head and "--help" not in head:
+    if (
+        "--check-deps" in head
+        and "-h" not in head
+        and "--help" not in head
+        and "--version" not in head
+    ):
         print(
             "usage: check_exports.py [-h] [--version] [--check-deps] [--names-only] "
             "[--strict] OURS.dll REFERENCE.dll",

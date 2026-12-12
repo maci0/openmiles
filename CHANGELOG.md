@@ -50,6 +50,10 @@ OpenMiles records notable changes using
   `SMP_PLAYINGBUTRELEASED` / `SEQ_PLAYINGBUTRELEASED` (16), stays
   queryable, and frees itself when the game releases it, instead of
   dangling over the freed driver.
+- The Python gates under `scripts/` now refuse `-h`/`--help` beside any
+  other argument (exit 2, usage error on stderr) instead of printing help
+  and exiting 0, as the shell gates and C/Zig harnesses already did; a
+  sole `-h`/`--help` still prints help on stdout, exit 0.
 
 ## [0.14.11] - 2026-12-12
 
