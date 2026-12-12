@@ -43,7 +43,7 @@ It replaces the proprietary MSS audio stack with [miniaudio](https://miniaud.io/
 - **Quick API**: high-level one-call playback
 - **Event system (v8/v9)**: byte-faithful event-text codec (`AIL_create_event` / `AIL_next_event_step`, all step types) plus the v9 `Miles*` API: variables, event enqueue, and a sound-instance lifecycle (durations, label filtering, per-label caps, state reporting)
 - **SoundBank (v8/v9)**: loads the `BANK`-format soundbank into a global container, enumerates event/sound/preset/environment assets, resolves event bytecode + sound info/duration by name
-- **Perceptual volume curve**: cubic attenuation matching the original MSS ~60dB dynamic range
+- **Perceptual volume curve**: `(v/127)^(10/6)` attenuation matching the original MSS ~60dB dynamic range (linear `v/127` before MSS 6.5)
 - **Full export-ABI parity**: v3–v9 export tables diff to zero against the reference DLLs; the Zig unit and fuzz suites reach every exported function
 
 ## Building

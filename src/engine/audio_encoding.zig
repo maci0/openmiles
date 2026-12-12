@@ -12,6 +12,16 @@ const maResultDescription = @import("../utils/ma_result.zig").maResultDescriptio
 /// Bytes an IMA ADPCM WAV header occupies before its payload.
 const adpcm_header_size: usize = 8 + 4 + 8 + 20 + 8 + 4 + 8;
 
+fn wr16(b: []u8, p: *usize, v: u16) void {
+    std.mem.writeInt(u16, b[p.*..][0..2], v, .little);
+    p.* += 2;
+}
+
+fn wr32(b: []u8, p: *usize, v: u32) void {
+    std.mem.writeInt(u32, b[p.*..][0..4], v, .little);
+    p.* += 4;
+}
+
 /// Samples per channel in one IMA ADPCM block: one from the 4-byte-per-channel
 /// header plus one per remaining nibble. `block_size` must exceed the header
 /// (`4 * channels`) or the subtraction underflows; both callers check first.
@@ -37,18 +47,6 @@ fn writeAdpcmWavHeader(
 ) usize {
     const avg_bps: u32 = @intCast(@min(@as(u64, rate) * block_size / samples_per_block, std.math.maxInt(u32)));
     var o: usize = 0;
-    const wr16 = struct {
-        fn f(b: []u8, p: *usize, v: u16) void {
-            std.mem.writeInt(u16, b[p.*..][0..2], v, .little);
-            p.* += 2;
-        }
-    }.f;
-    const wr32 = struct {
-        fn f(b: []u8, p: *usize, v: u32) void {
-            std.mem.writeInt(u32, b[p.*..][0..4], v, .little);
-            p.* += 4;
-        }
-    }.f;
     @memcpy(buf[o .. o + 4], "RIFF");
     o += 4;
     wr32(buf, &o, @intCast(buf.len - 8));
@@ -115,18 +113,6 @@ fn writePcmWavHeader(
     const byte_rate: u32 = sample_rate *| @as(u32, channels) *| (@as(u32, bits) / 8);
     const riff_size: u32 = 36 + data_size;
     var o: usize = 0;
-    const wr16 = struct {
-        fn f(b: []u8, p: *usize, v: u16) void {
-            std.mem.writeInt(u16, b[p.*..][0..2], v, .little);
-            p.* += 2;
-        }
-    }.f;
-    const wr32 = struct {
-        fn f(b: []u8, p: *usize, v: u32) void {
-            std.mem.writeInt(u32, b[p.*..][0..4], v, .little);
-            p.* += 4;
-        }
-    }.f;
     @memcpy(buf[o .. o + 4], "RIFF");
     o += 4;
     wr32(buf, &o, riff_size);
