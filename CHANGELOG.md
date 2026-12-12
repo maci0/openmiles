@@ -41,6 +41,31 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.4] - 2026-12-12
+
+### Fixed
+
+- Seeking a stream whose effective rate resolves to zero no longer
+  rewinds to frame 0 (`src/engine/digital.zig`): a zero rate has no
+  millisecond-to-frame mapping, so the seek is skipped instead of
+  reading as a request for 0 ms. The mix dispatch block size saturates
+  instead of overflowing on a hostile frame count, and a release-slot
+  counter with no claim held saturates at 0 instead of wrapping, a
+  segment-offset overflow in the ELF fixup reader fails closed, and
+  `satU64` saturates at 2^64 rather than a decimal approximation below
+  it (`src/utils/ceilings.zig`, `src/utils/dynlib.zig`,
+  `src/utils/saturate.zig`).
+- The `AIL_3D_sample_volume` fresh-sample default was already recorded
+  under `## [0.14.2]`; the release-version gate was red again:
+  consumer-facing commits `cc4b3f8` and `0cd268c` landed after
+  `## [0.14.3]` was cut with no later CHANGELOG.md entry, so the
+  post-cut check failed, and `cc4b3f8` also landed after `## [0.14.2]`
+  was cut with no entry at or after it before the `## [0.14.3]` cut, so
+  the pre-cut check failed. `.version` is bumped past `0.14.3` in the
+  same commit as this section, with the `TEST_VERSION` fallback and the
+  SBOM regenerated to match (`build.zig.zon`, `tests/test_utils.h`,
+  `SBOM.cdx.json`).
+
 ## [0.14.3] - 2026-12-12
 
 ### Fixed
@@ -3675,7 +3700,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.3...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.4...HEAD
+[0.14.4]: https://github.com/maci0/openmiles/compare/v0.14.3...v0.14.4
 [0.14.3]: https://github.com/maci0/openmiles/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/maci0/openmiles/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/maci0/openmiles/compare/v0.14.0...v0.14.1
