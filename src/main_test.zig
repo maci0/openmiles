@@ -1820,7 +1820,12 @@ test "playback delay start survives a virtual-clock span past the i64 range" {
     // repeat start while playing would be a no-op and never read the clock.
     api_v8.AIL_set_sample_playback_delay(s, 251);
     dg.AIL_start_sample(s); // reads the engine clock across the full span
-    try testing.expect(s.scheduled_start_frames > 0);
+    // Elapsed saturates at maxInt(i64) ns, so the start is the saturated
+    // span at 44100 Hz plus the 251 ms delay (11069 frames). A wrapped
+    // (negative) span would clamp to a small frame count and pass a
+    // bare > 0; a saturating-but-wrong rate or delay would too.
+    const saturated_span: u64 = std.math.maxInt(i64) * 44100 / std.time.ns_per_s;
+    try testing.expectEqual(saturated_span + 251 * 44100 / 1000, s.scheduled_start_frames);
 }
 
 test "getRedistDirectory is empty when none is set" {
@@ -9228,7 +9233,11 @@ test "AIL_list_DLS reads a lying header for the size but not past the scan windo
     var lsz: u32 = 0;
     try testing.expectEqual(@as(i32, 1), api_dls.AIL_list_DLS(&img, &lst, &lsz, 0, null));
     defer if (lst) |p| mem.AIL_mem_free_lock(p);
-    try testing.expect(lsz > 0);
+    // The in-window colh count is read and reported with the declared size
+    // clamped to the 256 MiB image cap: a bare lsz > 0 would pass a listing
+    // that reported the lying size verbatim, or 0 instruments here.
+    try testing.expectEqual(@as(u32, 47), lsz);
+    try testing.expectEqualStrings("DLS\nDLS bank: 268435456 bytes, 7 instrument(s)\n", std.mem.span(@as([*:0]const u8, @ptrCast(lst.?))));
 
     // The same bank with colh pushed past the scan window is not read: the
     // listing reports no instruments rather than walking off the caller's buffer.
@@ -12772,6 +12781,9 @@ test "MilesTextDumpEventSystem reports system/instance/persist counts" {
     const text = std.mem.span(@as([*:0]const u8, @ptrCast(dump)));
     try testing.expect(std.mem.indexOf(u8, text, "Event System Count: 1") != null);
     try testing.expect(std.mem.indexOf(u8, text, "Sound Instance Count: 1") != null);
+    // Named in the test title: with no persist created the count is 0, so
+    // a dump that printed a stale or wrong persist count fails here.
+    try testing.expect(std.mem.indexOf(u8, text, "Persistent Preset Count: 0") != null);
 }
 
 test "MilesEnqueueEventByName resolves the event from the container and enqueues it" {
