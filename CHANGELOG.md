@@ -41,6 +41,28 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.3] - 2026-12-12
+
+### Fixed
+
+- The build and tests no longer assume a POSIX `sh` or native byte order
+  (`build.zig`, `src/main_test.zig`): the missing-`test_media` note runs
+  through `zig run` on a generated literal instead of `sh -c` (a native
+  Windows host has no POSIX shell on PATH), and the streaming-sentinel
+  test writes its size field little-endian instead of `std.mem.toBytes`
+  (native order named a different body size on a big-endian host). No
+  exported behaviour change.
+
+### Changed
+
+- The release-version gate was red again: consumer-facing commit
+  `af5066f` (the `sh`/native-endian fix above) landed after `## [0.14.1]`
+  was cut with no CHANGELOG.md entry at or after it before the
+  `## [0.14.2]` cut, so the pre-cut check failed. `.version` is bumped
+  past `0.14.2` in the same commit as this section, with the
+  `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`).
+
 ## [0.14.2] - 2026-12-12
 
 ### Fixed
@@ -3641,7 +3663,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.2...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.3...HEAD
+[0.14.3]: https://github.com/maci0/openmiles/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/maci0/openmiles/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/maci0/openmiles/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/maci0/openmiles/compare/v0.13.2...v0.14.0
