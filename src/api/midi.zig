@@ -382,7 +382,7 @@ pub fn AIL_send_sysex_message(mdi_opt: ?*MidiDriver, data: *anyopaque) callconv(
     const is_xg = body.len >= 6 and body[0] == 0x43 and body[2] == 0x4C and
         body[3] == 0x00 and body[4] == 0x00 and body[5] == 0x7E;
     if (is_gm or is_gs or is_xg) {
-        log("AIL_send_sysex_message: recognized GM/GS/XG reset — resetting all channels\n", .{});
+        log("AIL_send_sysex_message: recognized GM/GS/XG reset: resetting all channels\n", .{});
         // A reset is four controllers per channel; a rejected one leaves the
         // channel half reset (voices sounding, old volume and pan) with no
         // downstream sign, so name the channel and controller.

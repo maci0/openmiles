@@ -9,24 +9,20 @@ OpenMiles uses single-file C headers as dependencies.
 - **Commit:** `9634bedb5b5a2ca38c1ee7108a9358a4e233f14d` (tag `0.11.25`)
 - **Purpose:** Cross-platform audio playback, mixing, and 3D spatialization.
 - **License:** MIT-0 / Public Domain (Dual-licensed)
-- **Local patch:** `ma_pcm_f32_to_s16__sse2`/`__neon` clip each lane to
-  `[-1, 1]` before scaling by 32767, matching the scalar reference.
-  Unpatched, pack saturation maps below -1 to -32768 where the scalar
-  clips to -32767. The digest in `SHA256SUMS` covers the patched bytes;
-  reapply the clip after any upstream swap and keep the bit-exact test
-  (`vendored PCM conversion` in `src/main_test.zig`) covering out-of-range
-  lanes in the 8-wide batch.
-
-Local fixes on top of the vendored bytes (each covered by a bit-exact
-test in `src/main_test.zig`): `ma_pcm_f32_to_s16__sse2` clips to
-[-1, 1] before scaling, matching the scalar reference where a bare
-saturating pack diverged below -1; `ma_pcm_u8_to_s32__reference`
-shifts in unsigned arithmetic, not on a negative value;
-`ma_gainer_process_pcm_frames_internal` interpolates the remaining
-window (`smooth - t`, not `t - smooth`), offsets the flat path by
-whole frames, and steps the stereo/5.1 SSE2 unrolls twice per
-two-frame iteration with the scalar gain carried past the loop.
-`src/bindings/c_impl.c` defines `MA_NO_AVX2`: no AVX2 form ships.
+- **Local patches:** The digest in `SHA256SUMS` covers the patched
+  bytes; reapply these after any upstream swap. Each is covered by a
+  bit-exact test in `src/main_test.zig` (the `vendored PCM conversion`
+  tests; keep out-of-range lanes in the 8-wide batch):
+  `ma_pcm_f32_to_s16__sse2`/`__neon` clip each lane to [-1, 1] before
+  scaling by 32767, matching the scalar reference where a bare
+  saturating pack maps below -1 to -32768 instead of -32767;
+  `ma_pcm_u8_to_s32__reference` shifts in unsigned arithmetic, not on
+  a negative value; `ma_gainer_process_pcm_frames_internal`
+  interpolates the remaining window (`smooth - t`, not `t - smooth`),
+  offsets the flat path by whole frames, and steps the stereo/5.1
+  SSE2 unrolls twice per two-frame iteration with the scalar gain
+  carried past the loop. `src/bindings/c_impl.c` defines `MA_NO_AVX2`:
+  no AVX2 form ships.
 
 ## tsf.h (TinySoundFont)
 - **Package:** TinySoundFont

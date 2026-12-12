@@ -50,7 +50,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_us_count` | 🟢 Implemented | |
 | `AIL_debug_printf` | ⚪ Stub | Discards its arguments in every build; debug logging goes through the Zig logger |
 | `AIL_sprintf` | 🟢 Implemented | |
-| `AIL_get_DirectSound_info` | ⚪ Stub | No-op; zeroes both out-params. DirectSound not used |
+| `AIL_get_DirectSound_info` | ⚪ Stub | No-op; nulls both out-params. DirectSound not used |
 | `AIL_set_DirectSound_HWND` | ⚪ Stub | No-op; DirectSound not used |
 | `AIL_digital_CPU_percent` | 🟡 Partial | Estimated from active sound count vs nominal 32-voice budget |
 | `AIL_background_CPU_percent` | 🟡 Partial | Same estimate over the primary digital driver; 0 when none is open |
@@ -67,7 +67,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_set_file_async_callbacks` | 🟢 Implemented | |
 | `AIL_startup` | 🟢 Implemented | Registers the built-in ASI interface under both `"ASI codec"` and `"ASI stream"` and scans for external plugins |
 | `AIL_shutdown` | 🟢 Implemented | Tears down digital and MIDI drivers |
-| `AIL_set_redist_directory` | 🟢 Implemented | Stores path (MAX_PATH limit: 260 UTF-16 units, 780 bytes of UTF-8; a longer one is refused, reported on stderr, and leaves the previous directory in place) and triggers provider scanning on existing drivers |
+| `AIL_set_redist_directory` | 🟢 Implemented | Stores path (at most 259 UTF-16 units and 779 bytes of UTF-8; a longer one is refused, reported on stderr, and leaves the previous directory in place) and triggers provider scanning on existing drivers |
 | `AIL_last_error` | 🟢 Implemented | Returns last error set by API calls; empty string when none |
 | `AIL_get_preference` | 🟢 Implemented | A number past the 512-slot table returns 0 and is logged |
 | `AIL_set_preference` | 🟢 Implemented | A number past the 512-slot table is dropped, logged, and returns 0 |
@@ -157,7 +157,7 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_sample_volume` | 🟢 Implemented | Returns current volume as 0-127 |
 | `AIL_sample_pan` | 🟢 Implemented | Returns current pan as 0-127 |
 | `AIL_sample_playback_rate` | 🟢 Implemented | Returns the set rate, else the loaded file's native rate, else the 11025 init default (per `original_playback_rate`); 0 on null |
-| `AIL_set_sample_volume` | 🟢 Implemented | Cubic perceptual curve (0-127 → ~60dB range) matching original MSS attenuation |
+| `AIL_set_sample_volume` | 🟢 Implemented | Perceptual `(v/127)^(10/6)` curve (0-127, ~60 dB range, matching original MSS attenuation); linear `v/127` before MSS 6.5 |
 | `AIL_set_sample_pan` | 🟢 Implemented | |
 | `AIL_set_sample_volume_pan` | 🟢 Implemented | Sets both volume and pan; stores them verbatim for the F32 getter (no clamp), so `AIL_sample_volume_pan` round-trips out-of-range values like the SDK |
 | `AIL_set_sample_low_pass_cut_off` / `AIL_sample_low_pass_cut_off` | 🟢 Implemented | Normalized 0..1 cutoff (1.0 = open) drives a per-sample built-in LPF node and forwards to an attached filter; composes with reverb/bus routing (see `AIL_set_stream_low_pass_cut_off`) |

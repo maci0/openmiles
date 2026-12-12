@@ -634,7 +634,8 @@ The first log line reports whether `OPENMILES_DEBUG` or the build default
 set logging, the resolved log path, and the loaded DLL's `-Dmss-version`.
 The path is named as appended to only when the run opened it (logging on);
 otherwise it is named as the file that would be appended to. Compare
-that version with the game's `OPENMILES_MSS_VERSION` to spot a mismatch.
+that version with the `OPENMILES_MSS_VERSION` define the game was
+compiled with to spot a mismatch.
 Exporting `OPENMILES_DEBUG` or `OPENMILES_LOG_PATH` also prints that line to
 stderr once, even when logging is off and there is no log file.
 

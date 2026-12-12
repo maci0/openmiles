@@ -103,11 +103,11 @@ pub fn panRatioPow10_3(rl: f32) f32 {
     return std.math.pow(f32, rl, 10.0 / 3.0);
 }
 
-/// Convert an MSS 0-127 volume to a linear gain (0.0-1.0) with a perceptual
-/// curve approximating original MSS attenuation (~60 dB dynamic range), where
-/// low values (e.g. 30/127) attenuate dramatically. The curve `(v/127)^(10/6)`
-/// matches `AIL_API_set_sample_volume_pan` (0.5 -> -10 dB): value 30 -> gain
-/// ~0.090 (vs linear ~0.236). See `volume_to_gain_table`.
+/// Convert an MSS 0-127 volume to a linear gain (0.0-1.0). The curve is
+/// `(v/127)^(10/6)` from MSS 6.5, which matches
+/// `AIL_API_set_sample_volume_pan` (0.5 -> -10 dB): value 30 -> gain ~0.090
+/// (vs linear ~0.236). Before 6.5 the table is linear `v/127`. See
+/// `volume_to_gain_table`.
 pub fn mssVolumeToGain(value: i32) f32 {
     if (value <= 0) return 0.0;
     if (value >= 127) return 1.0;
