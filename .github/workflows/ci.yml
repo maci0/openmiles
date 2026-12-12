@@ -403,6 +403,20 @@ jobs:
         # next person's single-test run. Mirrors `make check`'s compile-all.
         run: make compile-all
 
+      # Rebuild the native library in the shipped mode immediately before
+      # the artifact check: zig-out/lib otherwise holds whatever the last
+      # installing step left (the plain Debug `zig build` above, or a
+      # cross-target build), so the upload would ship a Debug or
+      # foreign-arch image beside the ReleaseFast DLL. The cross DLL and
+      # import library are rebuilt by their own steps and untouched here
+      # on Linux; on Windows this native build is the same x86-windows
+      # ReleaseFast image those steps produce.
+      - name: Rebuild native library (shipped mode)
+        shell: bash
+        run: |
+          set -euo pipefail
+          zig build -Doptimize=ReleaseFast
+
       # if-no-files-found fires only when every path matches nothing, so a
       # leg missing one file would still upload green. Check each file.
       - name: Verify expected artifacts exist

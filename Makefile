@@ -381,12 +381,18 @@ cross: check-toolchain
 # vendored-header or atomic break on a non-x86 target fails by the same
 # command locally, not only after a push. stdout is replayed only on
 # failure, so a pass stays quiet and a failure names the compiler error,
-# not only the target.
+# not only the target. Each target installs into a throwaway prefix under
+# zig-out (trap-cleaned, as check-install-set does), never the default
+# zig-out/lib: successive targets share one library name there, so the
+# last target (thumb-linux) would otherwise leave a foreign-arch
+# libmss32.so at the native path and CI's artifact upload would ship it
+# whenever a later step did not reinstall the native library.
 CROSS_TARGETS := aarch64-linux aarch64-windows riscv64-linux arm-linux-musleabihf thumb-linux-musleabihf
 cross-targets: check-toolchain
-	@for t in $(CROSS_TARGETS); do \
+	@mkdir -p zig-out && prefix=$$(mktemp -d zig-out/cross-targets.XXXXXX) || exit 1; trap 'rm -rf "$$prefix"' EXIT; \
+	for t in $(CROSS_TARGETS); do \
 	  out=$$(mktemp) || exit 1; \
-	  if zig build -Dtarget="$$t" -Doptimize=ReleaseFast >"$$out" 2>"$$out.err"; then \
+	  if zig build --prefix "$$prefix" -Dtarget="$$t" -Doptimize=ReleaseFast >"$$out" 2>"$$out.err"; then \
 	    rm -f "$$out" "$$out.err"; \
 	  else \
 	    cat "$$out" "$$out.err" >&2; rm -f "$$out" "$$out.err"; \

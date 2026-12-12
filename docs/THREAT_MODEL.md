@@ -543,7 +543,7 @@ Gaps:
   checkout (`.github/workflows/release.yml:59 TAG`). Local/CI builds are
   unattested; the zip has no Authenticode signature, and attestation binds the
   digest to the workflow only. CI uploads `zig-out` binaries as a workflow
-  artifact (`actions/upload-artifact`, `.github/workflows/ci.yml:447 uses`,
+  artifact (`actions/upload-artifact`, `.github/workflows/ci.yml:461 uses`,
   read-only token at `.github/workflows/ci.yml:17 permissions`); that artifact
   is not a release asset and carries no attestation, so treat a CI artifact
   DLL as unverified like any local build in threat 13. An unpublished draft
@@ -1036,7 +1036,7 @@ entry point in the code makes it applicable.
   DllMain.
 - Build to user (threat 13): tampering/spoofing via substituted zip;
   attestation before draft publish is the control, non-tagged builds have none.
-  CI workflow artifacts (`upload-artifact`, `.github/workflows/ci.yml:447 uses`)
+  CI workflow artifacts (`upload-artifact`, `.github/workflows/ci.yml:461 uses`)
   are the same unattested class, not a release channel.
 
 ## History the code already demonstrates
@@ -1096,7 +1096,7 @@ Fixed classes likely to recur where the same shape survives:
   bounded-pointer load copied a fixed head from a size-less pointer whose RIFF
   size the allocation did not back (`src/engine/digital.zig:2077 wavSourceFormat`);
   it now parses the capped head in place, pinned by a guard-page test
-  (`src/main_test.zig:3911 test`). A new size-less hint that copies a fixed head
+  (`src/main_test.zig:3977 test`). A new size-less hint that copies a fixed head
   reopens it.
 - Stale release record at a reused address. `Provider.load`
   (`src/rib/provider.zig:169 load`) returned without registering live, so a
