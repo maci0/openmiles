@@ -2907,16 +2907,11 @@ pub const Sample = struct {
         };
     }
 
-    fn nativeRate(self: *const Sample) f32 {
-        if (self.decoder) |d| return @floatFromInt(d.outputSampleRate);
-        return @floatFromInt(self.driver.engine_sample_rate);
-    }
-
     /// Effective pitch = (playback_rate / native) * playback_rate_factor, as
     /// MSS's original_playback_rate * playback_rate_factor; the two compose.
     pub fn applyEffectivePitch(self: *Sample) void {
         if (!self.is_initialized or self.decoder == null) return;
-        const native = self.nativeRate();
+        const native: f32 = if (self.decoder) |d| @floatFromInt(d.outputSampleRate) else @floatFromInt(self.driver.engine_sample_rate);
         const base = self.target_rate orelse native;
         // The product can overflow (2x rate, 3e38 factor): saturate the pitch;
         // the stored factor stays verbatim.

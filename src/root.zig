@@ -52,8 +52,6 @@ pub const textkey = @import("utils/textkey.zig");
 pub const wide = @import("utils/wide.zig");
 pub const removeFirst = @import("utils/list.zig").removeFirst;
 pub const removeAt = @import("utils/list.zig").removeAt;
-pub const claimSlot = @import("utils/ceilings.zig").claimSlot;
-pub const releaseSlot = @import("utils/ceilings.zig").releaseSlot;
 pub const satI32 = @import("utils/saturate.zig").satI32;
 pub const satU32 = @import("utils/saturate.zig").satU32;
 pub const unitToMidi127 = @import("utils/saturate.zig").unitToMidi127;
@@ -1665,15 +1663,11 @@ pub const Pref = enum(u32) {
     DIG_DECODE_BUFFER_SIZE = 32,
 };
 
-/// DIG_MIXER_CHANNELS slot in the MSS 9.x numbering (mss.h renumbered it
-/// 1 -> 3 at 9.0; see `preferences` below). Named once so a caller reading
-/// the live cap cannot drift onto a neighbouring slot by spelling the
-/// number again; the v9 seeding below stays the literal `p[3]` the header
-/// gate parses.
-pub const pref_dig_mixer_channels_v9: u32 = 3;
-
 pub fn digMixerChannelsSlot() u32 {
-    return if (mss_version >= 90) pref_dig_mixer_channels_v9 else @backingInt(Pref.DIG_MIXER_CHANNELS);
+    // MSS 9.x renumbered DIG_MIXER_CHANNELS 1 -> 3 (see `preferences`
+    // below); the v9 seeding spells the literal `p[3]` the header gate
+    // parses, so this accessor carries the number too.
+    return if (mss_version >= 90) 3 else @backingInt(Pref.DIG_MIXER_CHANNELS);
 }
 
 // Preference *numbers* are ABI (games pass the mss.h constant as an integer

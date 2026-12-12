@@ -1124,14 +1124,6 @@ pub const Sequence = struct {
         self.resyncBeatClockAt(self.timeMs());
     }
 
-    /// resyncBeatClock at a clock the caller already holds in a local (the
-    /// onRead render loop). The local must be re-stored before this runs for
-    /// other threads to see it, exactly as timeMs()/setTimeMs() would: this
-    /// helper reads nothing from the atomic, it only takes the value.
-    fn resyncBeatClockLocal(self: *Sequence, at_ms: f64) void {
-        self.resyncBeatClockAt(at_ms);
-    }
-
     /// Clamp a raw user/file BPM ratio to a range every consumer can divide
     /// by: games request extreme values. onRead guards the same lower bound
     /// inline on its render path.
@@ -1397,7 +1389,7 @@ pub const Sequence = struct {
                                         self.current_msg = top.start_msg;
                                         self.setTimeMs(top.start_time_ms);
                                         clock_ms = top.start_time_ms;
-                                        self.resyncBeatClockLocal(clock_ms);
+                                        self.resyncBeatClockAt(clock_ms);
                                         xmidi_jumped = true;
                                     } else {
                                         // count == 1: last pass, pop loop stack
