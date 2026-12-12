@@ -1057,6 +1057,22 @@ test "Sample setType sets PCM format" {
     try testing.expectEqual(@as(u16, 16), sample.pcm_format.?.bits);
 }
 
+test "fresh 3D sample starts at DIG_DEFAULT_VOLUME" {
+    // Sample seeds from DIG_DEFAULT_VOLUME at creation; a fresh 3D handle
+    // read 127 via its field default even after the game set the preference,
+    // so AIL_3D_sample_volume disagreed with the 2D sample it would become.
+    if (openmiles.mss_version >= 90) return error.SkipZigTest;
+    const slot = @backingInt(openmiles.Pref.DIG_DEFAULT_VOLUME);
+    const old = openmiles.setPreference(slot, 42);
+    defer _ = openmiles.setPreference(slot, old);
+    const driver = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const s3 = try openmiles.Sample3D.init(driver);
+    defer s3.deinit();
+    try testing.expectEqual(@as(i32, 42), s3.original_volume);
+    try testing.expectEqual(openmiles.mssVolumeToGain(42), s3.volume);
+}
+
 test "Sample reset clears all state" {
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);

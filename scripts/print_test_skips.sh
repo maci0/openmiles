@@ -31,10 +31,12 @@
 #     skip on
 #     Windows, where creating a symlink needs a privilege the tests do
 #     not take; run on every POSIX leg.
-#   * preference defaults cover the 3.x..8.x Pref values
-#     (src/main_test.zig) - skips when mss_version >= 90, so in every
+#   * preference defaults cover the 3.x..8.x Pref values /
+#     fresh 3D sample starts at DIG_DEFAULT_VOLUME
+#     (src/main_test.zig) - skip when mss_version >= 90, so in every
 #     default-config run (mss-version 9, packed 90); the version-aware
-#     sweep above it covers the 9.x table.
+#     sweep above it covers the 9.x table. DIG_DEFAULT_VOLUME has no 9.x
+#     slot (digDefaultVolume hard-codes 127 there).
 #   * AIL_set_sample_info channel_mask round-trips via channel_count
 #     (src/main_test.zig) - skips when AILSOUNDINFO has no channel_mask
 #     field (mss_version < 80). The default build (9) has it, so no note
@@ -177,6 +179,7 @@ echo "note: 'Miles 6 sample volume is linear: 64 is -6 dB, 32 is -12 dB (6.0i, m
 printf '%s\n' "note: 'Miles 6 master volume combines with a sample's in integers (6.0i, measured)' skipped: mss_version >= 65 in the default build (runs only with -Dmss-version=6.0 or 6.1)"
 echo "note: 'Miles 6 pan: the far side is its distance from the edge over 64.5 (6.0i, measured)' skipped: mss_version >= 65 in the default build (runs only with -Dmss-version=6.0 or 6.1)"
 printf '%s\n' "note: 'preference defaults cover the 3.x..8.x Pref values' skipped: mss_version >= 90 in the default build (runs only with -Dmss-version below 9)"
+printf '%s\n' "note: 'fresh 3D sample starts at DIG_DEFAULT_VOLUME' skipped: mss_version >= 90 in the default build (runs only with -Dmss-version below 9; DIG_DEFAULT_VOLUME has no 9.x slot)"
 
 host_os=$(uname -s 2>/dev/null || echo unknown)
 # Git Bash / MSYS2 / Cygwin on Windows report MINGW*, MSYS* or CYGWIN*.

@@ -67,6 +67,10 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- A fresh 3D sample starts at `DIG_DEFAULT_VOLUME` like a fresh 2D sample
+  (`src/engine/digital.zig`): `AIL_3D_sample_volume` no longer reports the
+  hard 127 after the game set the preference, before any set. At the seeded
+  default (127) the level is unchanged.
 - `OPENMILES_LOG_PATH` naming a device (`NUL`, `CON`, `/dev/null`, a
   terminal) keeps the default log file instead of appending to the device
   (`src/utils/logger.zig`): the regular-file check runs only after an open

@@ -3228,6 +3228,9 @@ pub const Sample3D = struct {
         const self = try driver.allocator.create(Sample3D);
         errdefer driver.allocator.destroy(self);
         self.* = .{ .driver = driver, .sound = undefined };
+        // A fresh handle starts at DIG_DEFAULT_VOLUME, as Sample.init does:
+        // AIL_3D_sample_volume reads it before any set.
+        self.setVolume(root.digDefaultVolume());
         // Set list_index only after append succeeds.
         driver.registry_mutex.lockUncancelable(io);
         if (driver.samples_3d.items.len >= max_3d_samples) {
