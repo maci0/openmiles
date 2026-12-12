@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assert no timing, benchmark, profile or run command uses a non-shipped mode.
+r"""Assert no timing, benchmark, profile or run command uses a non-shipped mode.
 
 A figure taken in a mode other than the shipped one is a faster wrong
 answer: `zig build` defaults to Debug, so a bare `zig build harnesses`
@@ -97,7 +97,8 @@ UNOPTIMIZED_COLLECTION_STEP = "test-binaries"
 # a name here that build.zig never declares exempts nothing, so it is a
 # finding itself rather than a standing hole for a future bare run.
 BUILD_STEP_RE = re.compile(r'b\.step\("([^"]+)"')
-_missing_steps: list[str] | None = None
+# Read once per process; a mutable holder so the cache needs no global.
+_missing_steps: list[tuple[str, ...] | None] = [None]
 # Steps that run shipped code only, never the edit loop: `harnesses`
 # (compile-check) and `install-harness` (the dlopen run `make harnesses`
 # executes). Bare `install-harness` once ran that path in Debug beside
@@ -109,7 +110,7 @@ TIMED_RE = re.compile(r"\btime\b|timing:")
 
 
 def _join_continuations(commands: list[tuple[int, str]]) -> list[tuple[int, str]]:
-    """One logical line per trailing-backslash run, named by its first line.
+    r"""One logical line per trailing-backslash run, named by its first line.
 
     A recipe or `run:` block split across physical lines (`zig build \\`
     then `-Doptimize=...`) is one command; auditing the pieces separately
@@ -126,6 +127,34 @@ def _join_continuations(commands: list[tuple[int, str]]) -> list[tuple[int, str]
     return joined
 
 
+def _workflow_commands(text: str) -> list[tuple[int, str]]:
+    """Return the command lines of a workflow's `run:` blocks."""
+    # Workflow comments are prose, not commands: a `# locale for zig
+    # build` line inside a run block must not read as a bare build.
+    numbered = list(enumerate(text.splitlines(), 1))
+    comment_lines = {n for n, ln in numbered if ln.lstrip().startswith("#")}
+    out: list[tuple[int, str]] = []
+    in_run = False
+    run_indent = 0
+    for n, ln in numbered:
+        m = re.match(r"^(\s*)(?:-\s+)?run:\s*(.*)$", ln)
+        if m:
+            indent = len(m.group(1))
+            rest = m.group(2)
+            if rest in {"|", "|-", "|+", ">", ">-", ">+"}:
+                in_run, run_indent = True, indent
+            else:
+                in_run = False
+                out.append((n, rest))
+            continue
+        if in_run:
+            if ln.strip() and len(ln) - len(ln.lstrip()) <= run_indent:
+                in_run = False
+            elif n not in comment_lines:
+                out.append((n, ln))
+    return _join_continuations(out)
+
+
 def line_commands(text: str, path: Path) -> list[tuple[int, str]]:
     """Command lines of `path`: recipes, workflow runs, shell scripts.
 
@@ -136,43 +165,18 @@ def line_commands(text: str, path: Path) -> list[tuple[int, str]]:
     not. Lists split across lines join like shell continuations, so
     a step or flag on the next physical line is still judged.
     """
+    numbered = list(enumerate(text.splitlines(), 1))
     if path.suffix == ".sh":
-        return _join_continuations(
-            [(n, ln) for n, ln in enumerate(text.splitlines(), 1) if not ln.lstrip().startswith("#")]
-        )
+        keep = [(n, ln) for n, ln in numbered if not ln.lstrip().startswith("#")]
+        return _join_continuations(keep)
     if path.name == "Makefile":
-        return _join_continuations(
-            [(n, ln) for n, ln in enumerate(text.splitlines(), 1) if ln.startswith("\t")]
-        )
+        keep = [(n, ln) for n, ln in numbered if ln.startswith("\t")]
+        return _join_continuations(keep)
     if path.suffix in {".yml", ".yaml"}:
-        # Workflow comments are prose, not commands: a `# locale for zig
-        # build` line inside a run block must not read as a bare build.
-        comment_lines = {
-            n for n, ln in enumerate(text.splitlines(), 1) if ln.lstrip().startswith("#")
-        }
-        out: list[tuple[int, str]] = []
-        in_run = False
-        run_indent = 0
-        for n, ln in enumerate(text.splitlines(), 1):
-            m = re.match(r"^(\s*)(?:-\s+)?run:\s*(.*)$", ln)
-            if m:
-                indent = len(m.group(1))
-                rest = m.group(2)
-                if rest in {"|", "|-", "|+", ">", ">-", ">+"}:
-                    in_run, run_indent = True, indent
-                else:
-                    in_run = False
-                    out.append((n, rest))
-                continue
-            if in_run:
-                if ln.strip() and len(ln) - len(ln.lstrip()) <= run_indent:
-                    in_run = False
-                elif n not in comment_lines:
-                    out.append((n, ln))
-        return _join_continuations(out)
+        return _workflow_commands(text)
     if path.suffix == ".py":
         return _join_continuations(_python_argv_lines(text))
-    return _join_continuations([(n, ln) for n, ln in enumerate(text.splitlines(), 1)])
+    return _join_continuations(numbered)
 
 
 def _python_argv_lines(text: str) -> list[tuple[int, str]]:
@@ -214,10 +218,10 @@ def _python_argv_lines(text: str) -> list[tuple[int, str]]:
 
 
 def _strip_quoted(line: str) -> str:
-    """Line without quoted runs, so help text naming `zig build` is not a command.
+    r"""Line without quoted runs, so help text naming `zig build` is not a command.
 
     Repeated passes: the Makefile help line splices quoted runs with
-    escaped quotes (`'\\''zig build harnesses'\\'''`), so one pass leaves a
+    escaped quotes (`'\''zig build harnesses'\'''`), so one pass leaves a
     `zig build` fragment behind. A `printf` line prints its argument,
     so the text inside it is not a command either.
     """
@@ -238,19 +242,22 @@ def missing_unoptimized_steps() -> list[str]:
     nothing, so the gate fails naming it instead of listing a step that
     build.zig does not have.
     """
-    global _missing_steps
-    if _missing_steps is None:
+    if _missing_steps[0] is None:
+        build_zig = ROOT / "build.zig"
         try:
-            declared = set(BUILD_STEP_RE.findall((ROOT / "build.zig").read_text(encoding="utf-8", errors="replace")))
+            declared = set(
+                BUILD_STEP_RE.findall(build_zig.read_text(encoding="utf-8", errors="replace"))
+            )
         except OSError as exc:
             # Unreadable build.zig is not "no steps declared": every
             # exemption would read as dead and the real finding (the
             # unreadable file) would be buried under four false MODE
-            # lines. Name the read itself, once.
-            print(f"cannot read {(ROOT / 'build.zig')}: {exc}", file=sys.stderr)
+            # lines. Name the read itself, once. Not cached: a retry
+            # after the file is restored must re-read it.
+            print(f"cannot read {build_zig}: {exc}", file=sys.stderr)
             return list(UNOPTIMIZED_OK)
-        _missing_steps = sorted(UNOPTIMIZED_OK - declared)
-    return list(_missing_steps)
+        _missing_steps[0] = tuple(sorted(UNOPTIMIZED_OK - declared))
+    return list(_missing_steps[0] or ())
 
 
 def display_path(path: Path) -> str:
@@ -258,9 +265,34 @@ def display_path(path: Path) -> str:
     return rel_display(path)
 
 
-def _judge(
-    shown: str, lineno: int, raw: str, cmd: str, timed: bool, variable: bool
-) -> list[str]:
+class _JudgeContext:
+    """What one `zig build` invocation is judged against."""
+
+    def __init__(self, shown: str, raw: str, *, timed: bool, variable: bool) -> None:
+        """Bind the file, raw line and timing/variable facts."""
+        self.shown = shown
+        self.raw = raw
+        self.timed = timed
+        self.variable = variable
+
+
+def _mode_problem(ctx: _JudgeContext, lineno: int, step: str) -> str:
+    """Report a bare or wrongly-moded invocation of `step`."""
+    raw = ctx.raw.strip()
+    if step in SHIPPED_RUN_STEPS and not ctx.variable:
+        return (
+            f"MODE     {ctx.shown}:{lineno}: zig build {step} names no "
+            "mode; the shipped steps select ReleaseFast; "
+            f"Debug stays in compile-all: {raw}"
+        )
+    return (
+        f"MODE     {ctx.shown}:{lineno}: zig build {step} "
+        "names no mode; a figure or run taken from it reads as shipped "
+        f"evidence: add -Doptimize={SHIPPED}: {raw}"
+    )
+
+
+def _judge(ctx: _JudgeContext, lineno: int, cmd: str) -> list[str]:
     """Judge one `zig build` invocation against the shipped mode.
 
     `cmd` is the stripped command text; flags are read from the raw
@@ -271,41 +303,34 @@ def _judge(
     adds no finding here, but `-Doptimize=Debug` on the loop would
     silently re-mode every member it runs.
     """
+    raw = ctx.raw
     opt = OPTIMIZE_RE.search(cmd) or OPTIMIZE_RE.search(raw)
     step_m = STEP_RE.search(cmd)
     step = step_m.group(1) if step_m else ""
+    problems: list[str] = []
     if opt is not None:
-        exempt = not timed and (
-            "-Dsanitize" in raw
-            or (opt.group(1) == "Debug" and step in {"test", "test-main", "test-engine", "compile-all"})
+        exempt = not ctx.timed and (
+            "-Dsanitize" in raw or (opt.group(1) == "Debug" and step in UNOPTIMIZED_OK)
         )
         if opt.group(1) != SHIPPED and not exempt:
-            return [
-                f"MODE     {shown}:{lineno}: zig build {step} selects "
-                f"-Doptimize={opt.group(1)}, not the shipped {SHIPPED}: {raw.strip()}"
-            ]
-        return []
-    if variable:
-        return []
-    if "-Dsanitize" in raw and not timed:
-        return []
-    if f"-Dmss-version={UNOPTIMIZED_VERSION}" in raw and not timed:
-        return []
-    if step == UNOPTIMIZED_COLLECTION_STEP and not timed:
-        return []
-    if step in UNOPTIMIZED_OK and not timed:
-        return []
-    if step in SHIPPED_RUN_STEPS:
-        return [
-            f"MODE     {shown}:{lineno}: zig build {step} names no "
-            f"mode; the shipped steps select {SHIPPED}; "
-            f"Debug stays in compile-all: {raw.strip()}"
-        ]
-    return [
-        f"MODE     {shown}:{lineno}: zig build {step} "
-        f"names no mode; a figure or run taken from it reads as shipped "
-        f"evidence: add -Doptimize={SHIPPED}: {raw.strip()}"
-    ]
+            problems.append(
+                f"MODE     {ctx.shown}:{lineno}: zig build {step} selects "
+                f"-Doptimize={opt.group(1)}, not the shipped {SHIPPED}: "
+                f"{raw.strip()}"
+            )
+    elif ctx.variable:
+        pass
+    elif ctx.timed or step not in UNOPTIMIZED_OK:
+        # Bare: a timed line, or a step that is not a named unoptimized
+        # use (and not the sanitize/version-4/collection exemptions
+        # below), still needs the shipped mode; an untimed named use
+        # with its own mode marker adds nothing.
+        named_use = "-Dsanitize" in raw or f"-Dmss-version={UNOPTIMIZED_VERSION}" in raw
+        if step == UNOPTIMIZED_COLLECTION_STEP and not ctx.timed:
+            named_use = True
+        if not named_use:
+            problems.append(_mode_problem(ctx, lineno, step))
+    return problems
 
 
 def problems_for(path: Path, text: str) -> list[str]:
@@ -331,10 +356,11 @@ def problems_for(path: Path, text: str) -> list[str]:
         if "trap" in raw and TIMING_RE.search(raw) and "zig build" in raw:
             trap_timed = True
         variable = bool(_VARIABLE_STEP_RE.search(raw))
+        ctx = _JudgeContext(shown, raw, timed=timed, variable=variable)
         for m in ZIG_BUILD_RE.finditer(line):
-            problems += _judge(shown, lineno, raw, m.group(0), timed, variable)
+            problems += _judge(ctx, lineno, m.group(0))
         if variable and not ZIG_BUILD_RE.search(line):
-            problems += _judge(shown, lineno, raw, "zig build", timed, True)
+            problems += _judge(ctx, lineno, "zig build")
     return problems
 
 
@@ -358,16 +384,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     if isinstance(parser, int):
         return parser
-    parser.add_argument("files", nargs="*", metavar="file", help="files to audit instead of the tree")
+    parser.add_argument(
+        "files", nargs="*", metavar="file", help="files to audit instead of the tree"
+    )
     args = parser.parse_args(argv)
 
-    paths = [Path(a) for a in args.files] or default_files()
-    problems: list[str] = []
-    for step in missing_unoptimized_steps():
-        problems.append(
-            f"MODE     scripts/check_build_modes.py: UNOPTIMIZED_OK names {step!r} "
-            "but build.zig declares no such step; the exemption is dead"
-        )
+    paths = list(map(Path, args.files)) or default_files()
+    problems: list[str] = [
+        f"MODE     scripts/check_build_modes.py: UNOPTIMIZED_OK names {step!r} "
+        "but build.zig declares no such step; the exemption is dead"
+        for step in missing_unoptimized_steps()
+    ]
     for path in paths:
         try:
             text = path.read_text(encoding="utf-8", errors="replace")

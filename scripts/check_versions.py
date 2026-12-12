@@ -56,6 +56,10 @@ def array_body(text: str, name: str) -> str:
     Covers a one-line list of bare names (`VERSIONS=(3 4)`) and a multi-line
     array of `'name|reason'` entries. The sweep avoids `declare -A`: macOS, a
     documented sweep host, ships bash 3.2 without associative arrays.
+
+    Raises:
+        ValueError: no such array in `text`.
+
     """
     match = re.search(rf"^(?:declare\s+-A\s+)?{name}=\((.*?)\)", text, re.MULTILINE | re.DOTALL)
     if not match:
@@ -70,7 +74,12 @@ def parse_build_versions(text: str) -> dict[str, int]:
 
 
 def parse_header_versions(text: str) -> set[int]:
-    """Return the encoded values scripts/check_header.py resolves the header for."""
+    """Return the encoded values scripts/check_header.py resolves the header for.
+
+    Raises:
+        ValueError: no SUPPORTED_VERSIONS list in `text`.
+
+    """
     match = HEADER_VERSIONS_RE.search(text)
     if not match:
         msg = "no SUPPORTED_VERSIONS list found in check_header.py"
@@ -79,7 +88,12 @@ def parse_header_versions(text: str) -> set[int]:
 
 
 def parse_script_entries(text: str, name: str) -> dict[str, str | None]:
-    """Entries of a shell array as {name: reason}, reason None when absent."""
+    """Return entries of a shell array as {name: reason}, reason None when absent.
+
+    Raises:
+        ValueError: an entry is unparsable, or the array is absent.
+
+    """
     entries = {}
     for line in array_body(text, name).splitlines():
         stripped = line.strip()
@@ -107,6 +121,10 @@ def parse_header_error_versions(text: str) -> set[int]:
     The preprocessor cannot loop, so the #error text is a third copy of the
     accepted set; reading it back reports a version added to the map but not
     the header, instead of leaving it a consumer's compile error.
+
+    Raises:
+        ValueError: no OPENMILES_MSS_VERSION #error in `text`.
+
     """
     match = re.search(r'#error\s+"OPENMILES_MSS_VERSION must be one of ([\d,\s]+?)\s*\(', text)
     if not match:
@@ -116,7 +134,12 @@ def parse_header_error_versions(text: str) -> set[int]:
 
 
 def parse_header_default(text: str) -> int:
-    """Return the encoded value mss.h falls back to when a consumer defines none."""
+    """Return the encoded value mss.h falls back to when a consumer defines none.
+
+    Raises:
+        ValueError: no OPENMILES_MSS_VERSION default in `text`.
+
+    """
     match = re.search(r"^#define\s+OPENMILES_MSS_VERSION\s+(\d+)", text, re.MULTILINE)
     if not match:
         msg = "no OPENMILES_MSS_VERSION default in src/mss.h"
@@ -129,6 +152,10 @@ def parse_build_default(text: str) -> str:
 
     A plain `zig build` ships it, so a consumer compiling against the
     installed header with no -D defines must get the same build.
+
+    Raises:
+        ValueError: no default -Dmss-version in `text`.
+
     """
     match = re.search(
         r'b\.option\(\[\]const u8, "mss_version".*?orelse\s+"([^"]+)"', text, re.DOTALL
@@ -145,6 +172,10 @@ def parse_readme_versions(text: str) -> list[str]:
     Consumers pick a version from the README, not `zig build --help` (same
     set, from build.zig). A version in the build but not the README is
     undiscoverable.
+
+    Raises:
+        ValueError: no -Dmss-version list in `text`.
+
     """
     match = re.search(r"`-Dmss-version=<([^>]+)>`", text)
     if not match:
@@ -154,7 +185,12 @@ def parse_readme_versions(text: str) -> list[str]:
 
 
 def parse_readme_default(text: str) -> str:
-    """Return the default the README names beside that list."""
+    """Return the default the README names beside that list.
+
+    Raises:
+        ValueError: no default named beside that list in `text`.
+
+    """
     match = re.search(r"`-Dmss-version=<[^>]+>`\s*\(default `([^`]+)`\)", text)
     if not match:
         msg = "no default named beside the -Dmss-version list in README.md"

@@ -112,7 +112,12 @@ def parse_version(text: str) -> tuple[int, int, int] | None:
 
 
 def declared_version() -> str:
-    """Return the `.version` build.zig.zon declares."""
+    """Return the `.version` build.zig.zon declares.
+
+    Raises:
+        ValueError: build.zig.zon declares no `.version`.
+
+    """
     match = ZON_VERSION_RE.search(ZON.read_text(encoding="utf-8"))
     if not match:
         msg = f"no .version in {rel_display(ZON)}"

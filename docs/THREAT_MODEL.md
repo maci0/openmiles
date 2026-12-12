@@ -46,10 +46,10 @@ the build/CI gates fail closed on an unreadable gate input (a missing
 export-binary read, a non-UTF-8 export name, a failed UML compile probe, an
 unreadable test source, a missing `git merge-base` answer, a failed
 unoptimized-step scan) rather than passing on a swallowed error
-(`scripts/check_exports.py:100 carries`, `scripts/check_header.py:812 _CompileRun`,
+(`scripts/check_exports.py:105 carries`, `scripts/check_header.py:812 _CompileRun`,
 `scripts/check_test_collection.py:76 _read_src`,
-`scripts/check_release_version.py:343 _is_ancestor`,
-`scripts/check_build_modes.py:234 missing_unoptimized_steps`). Each is
+`scripts/check_release_version.py:348 _is_ancestor`,
+`scripts/check_build_modes.py:238 missing_unoptimized_steps`). Each is
 recorded at its boundary below (sections 1, 2, 4, 7).
 
 This pass (2026-12-12) recorded controls landed after the pass below it
@@ -84,7 +84,7 @@ takes effect next buffer (`src/engine/midi.zig:1319 prefix_callback_raw`,
 atomics without `state_mutex`, unlike `setChannelMap`; contributor tool
 downloads in `CONTRIBUTING.md` are held to the same transport bar as the
 workflows (https-only proto, total `--max-time`, no `-k`/`http://`) by
-`download_transport_problems` (`scripts/check_toolchain_pins.py:1166 download_transport_problems`,
+`download_transport_problems` (`scripts/check_toolchain_pins.py:1230 download_transport_problems`,
 `CONTRIBUTING.md:39 curl`); and the dynlib double-close test now opens the
 installed mock plugin on POSIX, so it runs on musl targets instead of
 skipping on a fixed glibc soname (`src/utils/dynlib.zig:388 test`,
@@ -781,7 +781,7 @@ Gaps:
   `zig build` (`build.zig:717 environ_map`), unexported by `make`
   (`Makefile:99 unexport`), and dropped for gate subprocesses
   (`scripts/gate_common.py:111 deterministic_env`,
-  `scripts/gate_common.py:199 env.pop`), held to one set across all five
+  `scripts/gate_common.py:203 env.pop`), held to one set across all five
   copies by `ambient_steering_problems`
   (`scripts/check_toolchain_pins.py:170 AMBIENT_STEERING`). No module calls
   `linkSystemLibrary` today (only `link_libc`), so the pkg-config refusal
@@ -791,7 +791,7 @@ Gaps:
   gate cannot be pointed at another repository. Workflow and `make` uv
   installs clear the ambient `UV_INDEX*` environment and pass `--no-config`
   (`Makefile:897 uv`, `.github/workflows/ci.yml:225 uv`), enforced by
-  `uv_workflow_ambient_problems` (`scripts/check_toolchain_pins.py:920 uv_workflow_ambient_problems`),
+  `uv_workflow_ambient_problems` (`scripts/check_toolchain_pins.py:974 uv_workflow_ambient_problems`),
   so a job-level index variable cannot widen resolution past the pinned
   PyPI default. Ambient tar steering reaches every `tar` the build runs
   (the `check-repro` `git archive | tar -xf` mirror and the workflows'
@@ -811,7 +811,7 @@ Gaps:
   to the same download transport bar as the workflows: https-only proto
   (including redirects), a total `--max-time` beside `--connect-timeout`,
   and no `-k`/`http://`, enforced by `download_transport_problems`
-  (`scripts/check_toolchain_pins.py:1166 download_transport_problems`) over
+  (`scripts/check_toolchain_pins.py:1230 download_transport_problems`) over
   both workflows and `CONTRIBUTING.md` (`CONTRIBUTING.md:39 curl`,
   `CONTRIBUTING.md:47 curl`). A fetch added outside those three files is
   outside this gate.
@@ -956,7 +956,7 @@ Gaps:
 | Windows logger init failures report on stderr, defaults kept | `src/utils/logger.zig:381 reportDebugIgnored`, `src/utils/logger.zig:336 stat` | An unconvertible `OPENMILES_LOG_PATH` name or an un-stattable opened log reading as unset or silently dropping records; the failure is named on stderr, the build default still decides, and a failed opened-log stat closes the file and logs console-only |
 | Pre-v7 `HMSSENUM` walks start at first entry for `MSS_FIRST` | `src/root.zig:434 enumCursorIndex`, `src/root.zig:432 mss_first` | A pre-v7 caller seeding `next` with `MSS_FIRST` (-1) getting an empty walk and missing every provider/filter/interface; the shared helper maps the sentinel to index 0 and is used by the shared walks in `src/api/rib.zig:75 RIB_enumerate_providers`, `src/api/filter.zig:59 AIL_enumerate_filters`, `src/api/3d.zig:9 AIL_enumerate_3D_providers`, and the v7 stage-attribute walk `src/api/v7.zig:515 AIL_enumerate_sample_stage_attributes`. It does not bound a caller cursor past the table end; each walk still checks `idx < len` before indexing. Interface lookup folds the probe (Unicode case plus NFC), so a decomposed or differently cased spelling resolves the same registration and token (`src/api/rib.zig:101 eqlFolded`, `src/api/rib.zig:126 eqlFolded`, `src/rib/provider.zig:648 tokenFor`) |
 | MIDI callbacks snapshotted once per buffer | `src/engine/midi.zig:1319 prefix_callback_raw`, `src/engine/midi.zig:1323 timbre_callback_raw`, `src/engine/midi.zig:1353 timbre_raw`, `src/engine/midi.zig:1402 prefix_raw` | A mid-buffer re-registration changing which callback fires for later events in the same buffer, or a torn read of the slot; the audio thread loads each slot once into a raw snapshot and dispatches from it, so a re-registration applies next buffer. Registration writes are atomic stores without `state_mutex` (`src/api/midi.zig:429 AIL_register_prefix_callback`, `src/api/midi.zig:442 AIL_register_timbre_callback`), so the snapshot, not that lock, is the freeze |
-| Contributor tool downloads held to https + total `--max-time` | `scripts/check_toolchain_pins.py:1166 download_transport_problems`, `CONTRIBUTING.md:39 curl`, `CONTRIBUTING.md:47 curl` | A retyped setup curl without `--proto '=https'` (redirect downgrade), with `-k`/`http://`, or with only `--connect-timeout` (peer accepts then stalls to the job timeout); the same bar as the workflow downloads, now including the copy a contributor runs verbatim |
+| Contributor tool downloads held to https + total `--max-time` | `scripts/check_toolchain_pins.py:1230 download_transport_problems`, `CONTRIBUTING.md:39 curl`, `CONTRIBUTING.md:47 curl` | A retyped setup curl without `--proto '=https'` (redirect downgrade), with `-k`/`http://`, or with only `--connect-timeout` (peer accepts then stalls to the job timeout); the same bar as the workflow downloads, now including the copy a contributor runs verbatim |
 | Whole-file read cap, 256 MiB | `src/utils/limits.zig:15 max_file_load_bytes` | Oversized allocation on every whole-file read path: VFS branch at `src/root.zig:502 max_file_load_bytes`, direct branch at `src/root.zig:592 max_file_load_bytes`, `AIL_file_read` before its `malloc` at `src/root.zig:657 max_file_load_bytes` |
 | File-size query cap, 256 MiB (both branches) | `src/root.zig:730 max_file_load_bytes`, `src/root.zig:762 max_file_load_bytes` | `AIL_file_size` answering past the read bound (`AIL_file_size` at `src/api/file.zig:17 AIL_file_size`, core `ailFileSize` at `src/root.zig:707 ailFileSize`) so a caller sizes a buffer from the answer and copies past the bound the read refuses; past-cap returns 0 with an oversized-file error on the VFS and direct branches alike; the direct branch also refuses a non-regular file (directory, device, FIFO) by `isRegularKind` (`src/utils/limits.zig:32 isRegularKind`, checked at `src/root.zig:750 isRegularKind`) whose POSIX stat length a caller would otherwise size a buffer from |
 | Windows plugin load restricted search, fail closed | `src/utils/dynlib.zig:361 LoadLibraryExW`, `src/utils/dynlib.zig:357 LoadLibraryW` | A dependency plant in cwd or on PATH satisfying an import of an already-vetted plugin; the plugin directory is added per load only (`src/utils/dynlib.zig:349 AddDllDirectory`) and a failed hardened load returns an error instead of falling back to plain search |
@@ -970,7 +970,7 @@ Gaps:
 | ELF segment read refuses offset past 2^63 | `src/utils/dynlib.zig:127 at_sum` | A segment offset plus progress at or past 2^63 panicking in Debug under the portable positional read (the kernel answers EINVAL); refused as a truncated image before the read, with no Linux-syscall ABI compiled in |
 | Release draft cleaned on cancel; packager suffix refusal | `.github/workflows/release.yml:688 always`, `scripts/package_release.sh:331 basename` | An unpublished draft stranded by a cancelled run looking like a release; an output archive name without `.zip` destroying an existing file for an archive Info-ZIP would write elsewhere |
 | Build-environment steering refused or stripped | `build.zig:717 environ_map`, `Makefile:99 unexport`, `Makefile:118 unexport`, `scripts/gate_common.py:111 deterministic_env`, `scripts/check_toolchain_pins.py:170 AMBIENT_STEERING` | Ambient C-steering (`CPATH`, `*_INCLUDE_PATH`, `LIBRARY_PATH`, Nix family, the `PKG_CONFIG` family naming the lookup executable and steering its `.pc` search), Zig cache/stdlib redirection, and git-location variables changing what is compiled or which tree gates read while `zig version` still reports the pin; direct `zig build` refuses, `make` unexports, gates drop the same set, and a drift check holds the five literal copies to one set |
-| uv index environment cleared, config closed | `Makefile:897 uv`, `.github/workflows/ci.yml:225 uv`, `scripts/check_toolchain_pins.py:920 uv_workflow_ambient_problems` | A job-level `UV_INDEX*` variable or stray `uv.toml` widening resolution past the named PyPI `--default-index` despite `--require-hashes` (hashes prove bytes against the pinned file, not the index they came from) |
+| uv index environment cleared, config closed | `Makefile:897 uv`, `.github/workflows/ci.yml:225 uv`, `scripts/check_toolchain_pins.py:974 uv_workflow_ambient_problems` | A job-level `UV_INDEX*` variable or stray `uv.toml` widening resolution past the named PyPI `--default-index` despite `--require-hashes` (hashes prove bytes against the pinned file, not the index they came from) |
 | Whole-file read cap on the sample loader | `src/engine/digital.zig:2180 limits.max_file_load_bytes` | Oversized audio file through `AIL_open_stream` / `AIL_quick_load` on the direct-filesystem branch; the VFS branch is covered by the shared cap above |
 | ASI stream whole-file read cap, 256 MiB | `src/engine/asi.zig:61 readWholeFile` | An ASI-stream file past the shared image bound (or empty) reaching miniaudio `ma_decoder_init_memory`, whose header/stat-derived allocation had no cap on this path; the decoder extent is the capped allocation (`src/root.zig:592 max_file_load_bytes`), a short read is refused (`src/root.zig:603 ReadFailed`) and a file grown past its stat during the read is refused (`src/root.zig:605 sameLengthAfterRead`), never decoded truncated |
 | WAV hint parsed in place on the bounded-pointer load | `src/engine/digital.zig:2110 wavSourceFormat`, `src/main_test.zig:4132 test` | A header-declared RIFF extent the caller's allocation does not back driving a fixed-size head copy past an unmapped page; the hint reads only the capped head the decoder already read, in place, and the guard-page test pins a buffer ending at a no-access page |
@@ -981,7 +981,7 @@ Gaps:
 | Caller allocation exports capped at the load bound; null free is a no-op | `src/api/memory.zig:17 AIL_mem_alloc_lock`, `src/api/v9.zig:142 AIL_mem_alloc_lock_info`, `src/api/memory.zig:40 MSS_alloc_info`, `src/api/memory.zig:62 AIL_mem_free_lock` | A game/asset-derived size asking `malloc` for GiBs through the allocation exports (`AIL_mem_alloc_lock`, `AIL_mem_alloc_lock_info`, `MSS_alloc_info`); a claim past `max_file_load_bytes` is refused whole (null) instead of honouring it, and freeing a failed allocation's null result is a no-op as in C `free(NULL)` |
 | `AIL_set_error` unterminated-string bound | `src/api/digital.zig:1038 AIL_set_error` | An unterminated caller string scanning past its allocation into the stored error message; the span is bounded at the error buffer's capacity, and the stored message is cut to 255 bytes regardless |
 | Group match collection: heap-spill failure acts on collected matches | `src/api/v9.zig:414 GroupMatches`, `src/api/v9.zig:412 heap_failed` | OOM during `AIL_start_sample_group` (and the stop/unpause spellings) match collection stalling the audio path or acting on a torn set; the stack tier holds the first 32 matches with no allocation, a failed heap spill stops collecting, logs the count acted on, and acts on the matches collected so far |
-| Build/CI gates fail closed on unreadable inputs | `scripts/check_exports.py:100 carries`, `scripts/check_header.py:812 _CompileRun`, `scripts/check_test_collection.py:76 _read_src`, `scripts/check_release_version.py:343 _is_ancestor`, `scripts/check_build_modes.py:234 missing_unoptimized_steps` | A shipped-mode gate passing on a swallowed read failure: a missing export-binary read or a non-UTF-8 export name, a failed UML compile probe, an unreadable test source, a missing `git merge-base` answer, or a failed unoptimized-step scan; each now exits nonzero or is refused rather than reading as a pass |
+| Build/CI gates fail closed on unreadable inputs | `scripts/check_exports.py:105 carries`, `scripts/check_header.py:812 _CompileRun`, `scripts/check_test_collection.py:76 _read_src`, `scripts/check_release_version.py:348 _is_ancestor`, `scripts/check_build_modes.py:238 missing_unoptimized_steps` | A shipped-mode gate passing on a swallowed read failure: a missing export-binary read or a non-UTF-8 export name, a failed UML compile probe, an unreadable test source, a missing `git merge-base` answer, or a failed unoptimized-step scan; each now exits nonzero or is refused rather than reading as a pass |
 | Declared container size cap, 256 MiB | `src/engine/audio_detect.zig:23 max_declared_image_size` | Lying RIFF/FORM headers |
 | Pointer image cap, 256 MiB | `src/engine/dls_container.zig:89 max_ptr_image_size` | Lying DLS container sizes over bare pointers |
 | Bounds-checked offset read | `src/engine/soundbank.zig:297 rdU32` | Every BANK offset and count |
@@ -996,7 +996,7 @@ Gaps:
 | Orphan temp-image sweep on open, exact shape only | `src/api/rib.zig:349 sweepOrphanTempImages`, `src/api/rib.zig:418 isTempImageName` | Dead-process temp images accumulating; a wider glob would delete game-owned files, and a symlink with the orphan shape would delete its target. Sweep skips non-regular files (`src/api/rib.zig:362 file`), so a symlink with that shape is never unlinked through |
 | Driver-list unlink on provider free, every live driver | `src/root.zig:1111 removeFirst` | Freed scan module handed out again or freed twice from any live driver's list; the driver-table snapshot is a stack copy capped at `max_tracked_drivers`, so it cannot fail |
 | Release PE hardening asserted, stack canaries | `build.zig:573 stackCanariesFor`, `.github/workflows/release.yml:492 DYNAMIC_BASE` | Memory-corruption exploitability in the shipped x86-windows ReleaseFast DLL: ASLR (`DYNAMIC_BASE`) and NX (`NX_COMPAT`) asserted on the built image before publish, stack canaries on non-Debug builds; the shipped-library linker settings are stated explicitly in `build.zig` rather than left to linker defaults (`build.zig:1019 link_z_relro`, `build.zig:1023 link_z_lazy`, `build.zig:1027 linker_dynamicbase`, `build.zig:1030 link_z_notext`), so a Zig bump flipping a default fails review instead of shipping unhardened. GUARD_CF is asserted absent (no Zig 0.17.1 option; `.github/workflows/release.yml:506 GUARD_CF`), so control-flow guard is a named gap on a toolchain bump, not a claimed control |
-| Release ELF hardening asserted (Linux `.so`) | `build.zig:1019 link_z_relro`, `Makefile:520 check-install-set`, `Makefile:544 GNU_RELRO`, `Makefile:550 BIND_NOW`, `Makefile:551 TEXTREL` | Memory-corruption exploitability in the shipped Linux ReleaseFast library: full RELRO (`GNU_RELRO` + `BIND_NOW`) and a non-executable `GNU_STACK` asserted with a pinned `readelf` (`OBJDUMP_VERSION`) before the install set is accepted, and a `TEXTREL` dynamic relocation refused so the text segment stays read-only; stated explicitly in `build.zig` (`build.zig:1019 link_z_relro`, `build.zig:1023 link_z_lazy`, `build.zig:1030 link_z_notext`), so a Zig bump flipping the linker default fails review instead of shipping unhardened. `readelf` is declared in the SBOM and setup gates (`scripts/gen_sbom.py:788 main`) |
+| Release ELF hardening asserted (Linux `.so`) | `build.zig:1019 link_z_relro`, `Makefile:520 check-install-set`, `Makefile:544 GNU_RELRO`, `Makefile:550 BIND_NOW`, `Makefile:551 TEXTREL` | Memory-corruption exploitability in the shipped Linux ReleaseFast library: full RELRO (`GNU_RELRO` + `BIND_NOW`) and a non-executable `GNU_STACK` asserted with a pinned `readelf` (`OBJDUMP_VERSION`) before the install set is accepted, and a `TEXTREL` dynamic relocation refused so the text segment stays read-only; stated explicitly in `build.zig` (`build.zig:1019 link_z_relro`, `build.zig:1023 link_z_lazy`, `build.zig:1030 link_z_notext`), so a Zig bump flipping the linker default fails review instead of shipping unhardened. `readelf` is declared in the SBOM and setup gates (`scripts/gen_sbom.py:786 main`) |
 | Ambient tar steering dropped before extraction | `Makefile:108 unexport`, `.github/workflows/ci.yml:90 unset`, `.github/workflows/release.yml:91 unset` | A job-level `TAR_OPTIONS` (for example `--absolute-names`) or `GZIP`/`XZ_DEFAULTS`/`XZ_OPT` steering `tar -xf`/`-xzf`/`-xJf` past the reviewed flags in the repro mirror or a toolchain download extraction; `make` unexports and both workflows unset the same set. Outside `AMBIENT_STEERING` (section 4), so the five-copy drift check does not hold this set to one list |
 | Shipped-mode gate for timed/run compiles | `Makefile:785 check-build-modes`, `scripts/check_build_modes.py:66 SHIPPED` | A timing, benchmark, profile, or run command (`zig build` defaults to Debug) reading as shipped evidence while running unoptimized code, or a shipped-compile command silently losing `-Doptimize=ReleaseFast`; the gate fails it unless the step is a named unoptimized use (`scripts/check_build_modes.py:85 UNOPTIMIZED_OK`: the Debug edit loop, `compile-all`, sanitize, baseline-ISA) |
 | Release attested pre-publish, draft, fail-on-unmatched | `.github/workflows/release.yml:648 provenance`, `.github/workflows/release.yml:670 draft` | Substituted/stale zip unverifiable; SHA256SUMS proves consistency, not origin |
@@ -1061,7 +1061,7 @@ Single points of failure:
   in-tree parser that runs on a just-loaded plugin image before the OS
   loader returns; its bounds (`src/utils/dynlib.zig:86 programHeaderTableFits`,
   `src/utils/dynlib.zig:200 dyn_entries`) carry threat 4 alone.
-- SBOM generation (`scripts/gen_sbom.py:788 main`) derives the inventory
+- SBOM generation (`scripts/gen_sbom.py:786 main`) derives the inventory
   from `deps/README.md` provenance, `deps/SHA256SUMS` digests, the pip pins,
   the Makefile pins, and the workflow actions; a vendored file that stops
   recording provenance fails generation, and `--check` fails lint on a stale
@@ -1412,7 +1412,7 @@ Fixed classes likely to recur where the same shape survives:
 - Transport check that covered workflows but not the setup copy. Curl
   `--proto`/insecure/`--max-time` hardening held the workflow downloads;
   `CONTRIBUTING.md`'s verbatim setup block was outside it. It is now in
-  `download_transport_problems` (`scripts/check_toolchain_pins.py:1166 download_transport_problems`),
+  `download_transport_problems` (`scripts/check_toolchain_pins.py:1230 download_transport_problems`),
   so a bare `curl -fsSL` in the setup copy fails lint like a bare workflow
   curl. A new fetch placed outside the scanned files reopens it.
 - Header-declared extent copied whole past a bare pointer. The WAV hint on the
@@ -1452,11 +1452,11 @@ Fixed classes likely to recur where the same shape survives:
   a read failure (a missing export binary, a failed UML compile probe, an
   unreadable test source, a missing `git merge-base` answer, a failed
   unoptimized-step scan) passed as if the check had run; each now fails
-  closed or refuses (`scripts/check_exports.py:100 carries`,
+  closed or refuses (`scripts/check_exports.py:105 carries`,
   `scripts/check_header.py:812 _CompileRun`,
   `scripts/check_test_collection.py:76 _read_src`,
-  `scripts/check_release_version.py:343 _is_ancestor`,
-  `scripts/check_build_modes.py:234 missing_unoptimized_steps`). A new gate
+  `scripts/check_release_version.py:348 _is_ancestor`,
+  `scripts/check_build_modes.py:238 missing_unoptimized_steps`). A new gate
   that catches and continues reopens it.
 - Directory/device stat length answering a size query. `ailFileSize` on
   the direct branch returned a directory's POSIX stat length, which a

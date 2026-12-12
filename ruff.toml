@@ -10,9 +10,9 @@
 # three-line accessor in imperative mood in one pass dwarfs those scripts;
 # see the per-file ignores below, which shrink that set file by file), D203/D213
 # (incompatible halves of D211/D212), CPY (no file carries a copyright
-# notice, so it would fail every script), DOC201/DOC501 (docstring
-# Returns/Raises completeness gaps; DOC102/DOC202/DOC403/DOC502 and DOC402
-# run, below, as the tree passes them). COM812/COM819 are ignored below (they fight the
+# notice, so it would fail every script), DOC201 (docstring Returns
+# completeness gaps; DOC102/DOC202/DOC403/DOC502, DOC402 and DOC501 run,
+# below, as the tree passes them). COM812/COM819 are ignored below (they fight the
 # formatter over trailing commas; the formatter wins).
 #
 # Everything else the tree passes runs, including categories nothing can trip
@@ -176,6 +176,7 @@ select = [
     "missing-dashed-underline-after-section", # missing-dashed-underline-after-section
     "undocumented-param", # undocumented-param
     "docstring-missing-yields", # DOC402: a yielding function documents its Yields section
+    "docstring-missing-exception", # DOC501: a raising function documents its Raises section
     "docstring-extraneous-parameter", # DOC102: no Args entry for a parameter the function lacks
     "docstring-extraneous-returns", # DOC202: no Returns section on a function that returns nothing
     "docstring-extraneous-yields", # DOC403: no Yields section on a function that yields nothing

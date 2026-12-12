@@ -92,6 +92,10 @@ def workflow_files() -> list[Path]:
     dependabot.yml is yamllinted like the workflows and may gain `run:`
     blocks as ecosystems are added; checking it only when someone remembers
     means never.
+
+    Raises:
+        ValueError: no workflow files under .github.
+
     """
     found = sorted(
         path
@@ -110,6 +114,10 @@ def parse(path: Path) -> tuple[str, list[Block]]:
 
     Only the two `run:` shapes are read; a YAML anchor or expression body is
     reported, not passed over, since an unreadable step is unchecked.
+
+    Raises:
+        ValueError: a `run:` step has no readable shell on the same line.
+
     """
     lines = path.read_text(encoding="utf-8").splitlines()
     parts: list[str] = [BASH_DIRECTIVE, RUNNER_ENV]
@@ -345,6 +353,10 @@ def read_block(lines: list[str], start: int, indent: int) -> tuple[list[str], in
     column 0 only at the top level, where a bare shell word is not a key):
     it is a dedented block line, which YAML would end the scalar at and
     then fail to parse, so report it instead of silently truncating.
+
+    Raises:
+        ValueError: a non-blank line is dedented to column 0 in the block.
+
     """
     body: list[str] = []
     base: int | None = None
@@ -378,6 +390,10 @@ def shellcheck_enable() -> str:
 
     `make lint` and this gate must enable the same set, declared once in the
     Makefile.
+
+    Raises:
+        ValueError: no SHELLCHECK_ENABLE in the Makefile.
+
     """
     m = re.search(
         r"^SHELLCHECK_ENABLE := (\S+)$",

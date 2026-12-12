@@ -18,6 +18,7 @@ TEST_DECL = re.compile(r'^\s*test\s+"((?:[^"\\]|\\.)*)"', re.MULTILINE)
 
 
 def declared_names(root: Path) -> list[str]:
+    """Return every declared test name under `root`/`src`, sorted."""
     names: set[str] = set()
     for path in sorted((root / "src").rglob("*.zig")):
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -26,10 +27,10 @@ def declared_names(root: Path) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Print every declared test name, one per line."""
     parser = gate_parser(
         PROG,
-        "Exit status: 0 the names printed, 1 a source file could not be read, "
-        "2 bad invocation.",
+        "Exit status: 0 the names printed, 1 a source file could not be read, 2 bad invocation.",
         description=__doc__,
         argv=argv,
     )

@@ -717,10 +717,8 @@ def nested_components() -> list[dict[str, object]]:
     return components
 
 
-def dependency_graph(
-    root_ref: str, components: list[dict[str, object]]
-) -> list[dict[str, object]]:
-    """The CycloneDX `dependencies` array: the root, then every component.
+def dependency_graph(root_ref: str, components: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Build the CycloneDX `dependencies` array: the root, then every component.
 
     Depth-first order is the fixed component registration order, so bytes are
     stable. An edge to a component not in the inventory fails here.
@@ -749,7 +747,7 @@ def dependency_graph(
 
 
 def document() -> dict[str, object]:
-    """The CycloneDX document, in a fixed key order so the bytes are stable."""
+    """Build the CycloneDX document, in a fixed key order so bytes are stable."""
     version = project_version()
     if PROJECT_LICENSE_BANNER not in LICENSE.read_text(encoding="utf-8"):
         sys.exit(f"error: {rel_display(LICENSE)} is not the license {PROJECT_LICENSE} names")

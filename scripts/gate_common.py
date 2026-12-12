@@ -120,6 +120,10 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     selection (GIT_DIR and kin): a stray GIT_DIR once changed
     check_release_version.py's verdict outright, reading a different
     repository than the checkout it gates.
+
+    Raises:
+        ValueError: `extra` names a variable this function pins or drops.
+
     """
     env = dict(os.environ)
     env.update({"LC_ALL": "C", "TZ": "UTC", "PYTHONHASHSEED": "0", "PYTHONUTF8": "1"})
@@ -233,7 +237,11 @@ def zig_unescape(name: str) -> str:
             if esc in simple:
                 out.append(simple[esc])
                 i += 2
-            elif esc == "x" and len(name[i + 2 : i + 4]) == 2 and all(c in "0123456789abcdefABCDEF" for c in name[i + 2 : i + 4]):
+            elif (
+                esc == "x"
+                and len(name[i + 2 : i + 4]) == 2
+                and all(c in "0123456789abcdefABCDEF" for c in name[i + 2 : i + 4])
+            ):
                 out.append(chr(int(name[i + 2 : i + 4], 16)))
                 i += 4
             elif esc == "u" and i + 2 < len(name) and name[i + 2] == "{":
@@ -269,7 +277,9 @@ def version_scan(prog: str, root: Path, argv: list[str]) -> int | None:
         # The print itself can raise on an unbuffered full sink; a failed
         # write exits 1 here, never 120 at shutdown.
         try:
-            print(f"{prog} {(root / 'build.zig.zon').read_text(encoding='utf-8').split(chr(34))[1]}")
+            print(
+                f"{prog} {(root / 'build.zig.zon').read_text(encoding='utf-8').split(chr(34))[1]}"
+            )
         except BrokenPipeError:
             sys.stdout = None  # type: ignore[assignment]
             sys.exit(141)
@@ -400,6 +410,10 @@ def main_guard(prog: str, main: Callable[[], int], fail_code: int = 1) -> None:
     SubprocessError, not an OSError). Output is flushed here, inside the
     handler: a report that only fails on the interpreter's shutdown flush
     would otherwise exit 120, a code no gate declares.
+
+    Raises:
+        SystemExit: re-raised from `main` (argparse --help/bad invocation).
+
     """
     try:
         code = main()

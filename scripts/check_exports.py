@@ -71,7 +71,12 @@ def dep_problem() -> str | None:
 
 
 def exports(path: str) -> set[str]:
-    """Export names of a PE image, or raise ValueError naming the bad input."""
+    """Return the export names of a PE image.
+
+    Raises:
+        ValueError: naming the bad input.
+
+    """
     problem = dep_problem()
     if problem is not None:
         raise ValueError(problem)

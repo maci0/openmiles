@@ -144,8 +144,7 @@ def build_test_binaries():
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(
-            f"error: zig build test-binaries could not run ({exc}); "
-            "collection cannot be read",
+            f"error: zig build test-binaries could not run ({exc}); collection cannot be read",
             file=sys.stderr,
         )
         sys.exit(1)

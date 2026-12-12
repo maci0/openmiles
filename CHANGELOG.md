@@ -96,7 +96,19 @@ OpenMiles records notable changes using
     (`docs/THREAT_MODEL.md`); the two `setAutoUpdate` references the
     shift does not explain were re-aimed by hand to the concurrent
     toggle test (`src/main_test.zig`).
-
+- A whitespace-only `TMPDIR` or `OPENMILES_LOG_PATH` export (a launcher
+  padding the variable) is reported and ignored as the empty export it is,
+  instead of a relative-path refusal or a file named `" "`.
+- `package_release.sh` drops ambient `TAR_OPTIONS`, `XZ_DEFAULTS` and
+  `XZ_OPT` with the existing `GZIP` set, so a host export cannot steer the
+  release tarball's member names.
+- The release-version gate now fails closed on unread gate inputs and
+  groups its OOM stall (`scripts/check_release_version.py`,
+  `scripts/check_build_modes.py`, `scripts/check_exports.py`,
+  `scripts/check_header.py`, `scripts/check_test_collection.py`).
+- The shipped linker hardening defaults are stated explicitly in
+  `build.zig` (`link_z_lazy`, `linker_dynamicbase`, `link_z_notext`), so a
+  Zig default flip cannot silently ship partial RELRO or a non-ASLR image.
 
 ## [0.14.9] - 2026-12-12
 
