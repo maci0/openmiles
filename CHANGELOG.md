@@ -41,6 +41,8 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.11] - 2026-12-12
+
 ### Fixed
 
 - A `TMPDIR` with surrounding whitespace is trimmed before use, as
@@ -62,6 +64,39 @@ OpenMiles records notable changes using
   segments are recopied but pointers stayed at link-time addresses, so
   the first dereference crashed. An image with no DYNAMIC segment has
   nothing to rebase and still loads.
+- The release-version gate was red on a clean tree: consumer-facing
+  commits after `## [0.14.9]` was cut landed with no CHANGELOG.md entry
+  at or after them before publication. This section records them
+  in the next version instead of extending the cut section, and bumps
+  `.version` past `0.14.9` in the same
+  change, with the `TEST_VERSION` fallback and the SBOM regenerated to
+  match (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`), as
+  the Release process above prescribes. The changes recorded are:
+  - Sequence controller state no longer leaks across loads
+    (`src/engine/midi.zig`, `src/api/midi.zig`); bank and RIB names
+    fold the same way as bank paths (`src/api/rib.zig`,
+    `src/api/v8.zig`, `src/engine/soundbank.zig`,
+    `src/rib/provider.zig`); gate inputs fail closed on unread files
+    (`scripts/check_build_modes.py`, `scripts/check_exports.py`,
+    `scripts/check_header.py`, `scripts/check_release_version.py`,
+    `scripts/check_test_collection.py`); and the linker hardening
+    defaults are stated explicitly (`build.zig`).
+  - The `gh` tarball extraction in `.github/workflows/release.yml`
+    now passes `--no-same-owner --no-same-permissions` like every
+    other workflow extraction, so a tarball entry cannot restore
+    owner or setuid bits, and both workflow `uv venv` builds pass
+    `--clear` so a stale `tools-venv` from an earlier step or cache
+    cannot leak an unpinned interpreter or package into the gate.
+  - Stale threat-model anchors are re-aimed: references into
+    `src/utils/logger.zig`, `src/api/rib.zig`, `src/main_test.zig`,
+    `src/engine/midi.zig`, `scripts/package_release.sh` and
+    `.github/workflows/release.yml` had drifted, so
+    `make check-threat-model` (in `make lint`) failed on a clean
+    clone. Regenerated with `make update-threat-model`
+    (`docs/THREAT_MODEL.md`); the two `setAutoUpdate` references the
+    shift does not explain were re-aimed by hand to the concurrent
+    toggle test (`src/main_test.zig`).
+
 
 ## [0.14.9] - 2026-12-12
 
@@ -4077,7 +4112,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.10...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.11...HEAD
+[0.14.11]: https://github.com/maci0/openmiles/compare/v0.14.10...v0.14.11
 [0.14.10]: https://github.com/maci0/openmiles/compare/v0.14.9...v0.14.10
 [0.14.9]: https://github.com/maci0/openmiles/compare/v0.14.8...v0.14.9
 [0.14.8]: https://github.com/maci0/openmiles/compare/v0.14.7...v0.14.8

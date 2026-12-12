@@ -100,6 +100,7 @@ jobs:
             -o "${RUNNER_TEMP}/gh.tar.gz" "${url}"
           printf '%s  %s\n' "${sha256}" "${RUNNER_TEMP}/gh.tar.gz" | sha256sum -c -
           tar -xzf "${RUNNER_TEMP}/gh.tar.gz" -C "${RUNNER_TEMP}/gh-bin" --strip-components=2 \
+            --no-same-owner --no-same-permissions \
             "gh_${version}_linux_amd64/bin/gh"
           install -m 0755 "${RUNNER_TEMP}/gh-bin/gh" "${HOME}/.local/bin/gh"
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
@@ -349,7 +350,7 @@ jobs:
           export UV_DEFAULT_INDEX=
           env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS \
             -u UV_DEFAULT_INDEX uv venv --python "${python_version}" \
-            --no-config "${RUNNER_TEMP}/tools-venv" --no-python-downloads
+            --no-config "${RUNNER_TEMP}/tools-venv" --no-python-downloads --clear
           env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_DEFAULT_INDEX uv pip install \
             --no-config --require-hashes --python "${RUNNER_TEMP}/tools-venv/bin/python" \
             --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
