@@ -1690,8 +1690,11 @@ pub fn digMixerChannelsSlot() u32 {
 // by disassembling init_preferences in the reference DLLs: 6.5h/7.0k/8.0e
 // write DEFAULT_DRT(131) and DEFAULT_DOBS(49152) 11 slots apart (indices 0 and
 // 11), 9.1d 13 apart (indices 5 and 18). Defaults sit at version-correct slots.
-var preferences: [512]i32 = init: {
-    var p: [512]i32 = @splat(0);
+// The table length is that era's N_PREFS, not a fixed 512: a slot past it is
+// not a preference in any MSS build and must refuse, not round-trip.
+pub const preference_slot_count: usize = if (mss_version >= 90) 40 else 46;
+var preferences: [preference_slot_count]i32 = init: {
+    var p: [preference_slot_count]i32 = @splat(0);
     if (mss_version >= 90) {
         // MSS 9.x layout + DEFAULT_* values (genericmss.cpp init_preferences).
         p[0] = 1; // AIL_MM_PERIOD (DEFAULT_AMP)

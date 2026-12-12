@@ -53,7 +53,9 @@ OpenMiles records notable changes using
   low-pass node config, refuse past-cap sequences before the TML cast
   (clamped, never panicking), and drop dead allocator parameters from the
   textkey decomposition helpers.
-
+- `AIL_get_preference` / `AIL_set_preference` now refuse
+  a slot past that era's `N_PREFS` table (46 pre-9.0, 40 at 9.x) instead of
+  storing it in a fixed 512-slot table no MSS build has.
 - Freeing a provider module now unlinks it from every live driver's list
   even when an allocation would fail: the driver-table snapshot in
   `unpublishProvider` is a stack copy capped at `max_tracked_drivers`, not

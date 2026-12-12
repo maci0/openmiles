@@ -69,8 +69,8 @@ The authoritative export list in `src/main.zig` uses each entry's
 | `AIL_shutdown` | 🟢 Implemented | Tears down digital and MIDI drivers |
 | `AIL_set_redist_directory` | 🟢 Implemented | Stores path (at most 259 UTF-16 units and 779 bytes of UTF-8; a longer one is refused, reported on stderr, and leaves the previous directory in place) and triggers provider scanning on existing drivers |
 | `AIL_last_error` | 🟢 Implemented | Returns last error set by API calls; empty string when none |
-| `AIL_get_preference` | 🟢 Implemented | A number past the 512-slot table returns 0 and is logged |
-| `AIL_set_preference` | 🟢 Implemented | A number past the 512-slot table is dropped, logged, and returns 0 |
+| `AIL_get_preference` | 🟢 Implemented | A number past that era's N_PREFS table (46 pre-9.0, 40 at 9.x) returns 0 and is logged |
+| `AIL_set_preference` | 🟢 Implemented | A number past that era's N_PREFS table is dropped, logged, and returns 0 |
 | `AIL_serve` | 🟢 Implemented | Mixes on miniaudio's own audio thread; the call itself advances the sources that asked for automatic 3D dead reckoning by the time since the previous serve |
 
 ## RIB / ASI Plugin System

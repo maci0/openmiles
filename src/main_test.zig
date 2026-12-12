@@ -1121,10 +1121,10 @@ test "Preference out of bounds returns 0" {
     try testing.expectEqual(@as(i32, 0), openmiles.getPreference(999));
     try testing.expectEqual(@as(i32, 0), openmiles.setPreference(999, 1));
 
-    // The table is 512 slots: 511 is the last valid index and must store and
-    // read back, 512 is the first invalid one and must be dropped. Probing
-    // only 999 would not catch an off-by-one that reserved the last slot.
-    const last: u32 = 511;
+    // The table is that era's N_PREFS slots (46 pre-9.0, 40 at 9.x): the last
+    // slot must store and read back, the next must be dropped. Probing only
+    // 999 would not catch an off-by-one that reserved the last slot.
+    const last: u32 = @intCast(openmiles.preference_slot_count - 1);
     const old_last = openmiles.setPreference(last, 0x5A5A);
     defer _ = openmiles.setPreference(last, old_last);
     try testing.expectEqual(@as(i32, 0x5A5A), openmiles.getPreference(last));
@@ -8561,9 +8561,9 @@ test "preferences survive concurrent read-modify-write setters" {
     // torn or non-atomic store would surface a value no thread wrote,
     // and the final value must be one complete write, never a blend.
     // Each setter then increments through addPreference's CAS loop and
-    // the exact total is counted. 400 is past every named Pref slot, so
-    // no other test reads it.
-    const slot: u32 = 400;
+    // the exact total is counted. The last table slot holds no named
+    // default in either era, so no other test reads it.
+    const slot: u32 = @intCast(openmiles.preference_slot_count - 1);
     defer _ = openmiles.setPreference(slot, openmiles.getPreference(slot));
     _ = openmiles.setPreference(slot, 0);
     const nthreads = 4;

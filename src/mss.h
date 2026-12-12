@@ -169,7 +169,8 @@ typedef void* HREDBOOK;
  * untested version. Both tables follow, selected by OPENMILES_MSS_VERSION; they
  * list the slots the engine gives a default. An unlisted number is one this
  * build does not name, and the getter reads 0 for it; a number past the
- * 512-slot table is dropped by the setter and logged. The numbers are seeded in
+ * N_PREFS-slot table (46 pre-9.0, 40 at 9.x) is dropped by the setter and
+ * logged. The numbers are seeded in
  * `preferences` in src/root.zig; scripts/check_header.py holds the two in step,
  * so a moved slot fails the gate, not the caller. */
 /* BEGIN preference slots: everything between the two markers below is the
