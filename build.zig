@@ -700,6 +700,13 @@ pub fn build(b: *std.Build) void {
         // still reports the pin, so a gate run under `make` must not
         // silently import a different stdlib than a direct run.
         "PYTHONPATH",          "PYTHONHOME",                     "PYTHONSTARTUP",                  "PYTHONEXECUTABLE",
+        // Path/date remapping: BUILD_PATH_PREFIX_MAP rewrites paths clang
+        // records in debug info and __FILE__, and ZERO_AR_DATE zeroes ar
+        // member timestamps. Parts of the bundled clang/LLD surface honor
+        // them, so an ambient value must not silently change a build the
+        // pins verified; verified inert on zig 0.17.1 (both leave the
+        // shipped images byte-identical), refused as CFLAGS above is.
+        "BUILD_PATH_PREFIX_MAP",        "ZERO_AR_DATE",
     }) |name| {
         if (b.graph.environ_map.get(name) != null) {
             std.debug.print("error: {s} is set in the environment; unset it so the pinned toolchain builds without redirected caches, a substituted stdlib/libc, or ambient C-steering (the Makefile and gates drop the same set for the same reason)\n", .{name});

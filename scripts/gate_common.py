@@ -164,6 +164,8 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "PYTHONHOME",
         "PYTHONSTARTUP",
         "PYTHONEXECUTABLE",
+        "BUILD_PATH_PREFIX_MAP",
+        "ZERO_AR_DATE",
         "GIT_DIR",
         "GIT_WORK_TREE",
         "GIT_INDEX_FILE",

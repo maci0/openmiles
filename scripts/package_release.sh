@@ -238,7 +238,7 @@ unset GZIP ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DI
 # include dirs, LIBRARY_PATH lib dirs, CFLAGS-family flags) and can change
 # what the shipped DLL compiles against; the Makefile unexports them and
 # gate_common drops them for gate subprocesses, so drop them here too.
-unset CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_CFLAGS_LINK NIX_LDFLAGS SOURCE_DATE_EPOCH_LOCAL PKG_CONFIG PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSTEM_LIBRARY_PATH PKG_CONFIG_SYSTEM_INCLUDE_PATH PKG_CONFIG_ALLOW_SYSTEM_CFLAGS PKG_CONFIG_ALLOW_SYSTEM_LIBS PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONEXECUTABLE
+unset CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_CFLAGS_LINK NIX_LDFLAGS SOURCE_DATE_EPOCH_LOCAL PKG_CONFIG PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSTEM_LIBRARY_PATH PKG_CONFIG_SYSTEM_INCLUDE_PATH PKG_CONFIG_ALLOW_SYSTEM_CFLAGS PKG_CONFIG_ALLOW_SYSTEM_LIBS PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONEXECUTABLE BUILD_PATH_PREFIX_MAP ZERO_AR_DATE
 
 command -v zip >/dev/null 2>&1 || {
   echo "error: zip not found on PATH (needed to build the release archive)" >&2
@@ -522,6 +522,17 @@ require_i386_pe() {
       echo "error: ${f} is not stripped (Debug Directory carries a CodeView record)" >&2
       return 1
     fi
+  fi
+  # ReleaseSafe carries the same 28-byte .buildid record as ReleaseFast, so
+  # the Debug Directory cannot tell them apart (verified on zig 0.17.1).
+  # Its safety checks do: the std panic strings for bounds and integer
+  # checks are present in the ReleaseSafe image and absent in ReleaseFast.
+  # Refuse a safety-checked image instead of stamping BUILDINFO.txt
+  # "ReleaseFast" over ReleaseSafe bytes, whose import library is identical
+  # and so cannot catch the substitution either.
+  if LC_ALL=C grep -a -q 'index out of bounds' "${f}"; then
+    echo "error: ${f} carries safety-check panic strings; not a ReleaseFast build" >&2
+    return 1
   fi
   for bit in 64 256; do   # DYNAMIC_BASE, NX_COMPAT
     if [ $((chars & bit)) -eq 0 ]; then

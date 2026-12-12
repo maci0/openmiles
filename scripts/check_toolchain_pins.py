@@ -193,6 +193,8 @@ AMBIENT_STEERING = (
     "PYTHONHOME",
     "PYTHONSTARTUP",
     "PYTHONEXECUTABLE",
+    "BUILD_PATH_PREFIX_MAP",
+    "ZERO_AR_DATE",
 )
 AMBIENT_BUILD_ZIG_RE = re.compile(
     r"Refusing names the variable instead of building(?P<body>.*?)\) \|name\| \{", re.DOTALL

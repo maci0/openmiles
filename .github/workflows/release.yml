@@ -514,6 +514,15 @@ export UV_DEFAULT_INDEX=
             fi
           fi
           echo "no CodeView/debug section (stripped)"
+          # ReleaseSafe carries the same .buildid record, so the Debug
+          # Directory cannot tell it from ReleaseFast; its std panic strings
+          # can (present there, absent in ReleaseFast, zig 0.17.1).
+          # package_release.sh asserts the same from the bytes.
+          if LC_ALL=C grep -a -q 'index out of bounds' "${dll}"; then
+            echo "DLL carries safety-check panic strings; not a ReleaseFast build"
+            exit 1
+          fi
+          echo "no safety-check panic strings (ReleaseFast)"
 
       # Compile reproducibility (the archive check below only re-zips the
       # same DLL): rebuild a pristine copy of the tag under a different

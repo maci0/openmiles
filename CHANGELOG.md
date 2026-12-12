@@ -75,6 +75,16 @@ OpenMiles records notable changes using
     the setter keeps: it returns the last pointer given to
     `MilesSetBankFunctions`, or NULL before any set, instead of claiming
     it always returns NULL. No invocation site calls the table either way.
+- The release packager and workflow smoke now refuse a ReleaseSafe DLL
+  (`scripts/package_release.sh`, `.github/workflows/release.yml`): it
+  carries the same `.buildid` Debug Directory record as ReleaseFast, so
+  the packager stamped `ReleaseFast` in BUILDINFO.txt over ReleaseSafe
+  bytes; the std safety-check panic strings now distinguish them.
+- Ambient `BUILD_PATH_PREFIX_MAP` and `ZERO_AR_DATE` are refused on the
+  raw `zig build` path and dropped by make, the gates, and the shell
+  rebuild paths (`build.zig`, `Makefile`, `scripts/gate_common.py`,
+  `scripts/check_toolchain_pins.py`, `scripts/package_release.sh`,
+  `scripts/check_all_versions.sh`), held to one set by `check-pins`.
 
 ## [0.14.7] - 2026-12-12
 
