@@ -286,11 +286,15 @@ test "coverage: digital.zig exports" {
     try testing.expectEqual(@as(i32, 0), flt.AIL_enumerate_filters(&next, &prov, &namep));
     try testing.expectEqual(@as(?*anyopaque, null), next);
 
-    // Allocators / misc.
-    const m = mem.AIL_mem_alloc_lock(16);
-    if (m) |mp| mem.AIL_mem_free_lock(mp);
-    _ = mem.AIL_mem_use_malloc(null);
-    _ = mem.AIL_mem_use_free(null);
+    // Allocators / misc. A null allocation would mean the exported allocator
+    // handed back no freeable storage for a plain 16-byte request.
+    const m = mem.AIL_mem_alloc_lock(16) orelse return error.NoMemAlloc;
+    mem.AIL_mem_free_lock(m);
+    // Null installs revert to the default (modelled as null) and report the
+    // previously installed null; a setter that stored the scratch pointer
+    // instead would surface it on the next install.
+    try testing.expectEqual(@as(?*anyopaque, null), mem.AIL_mem_use_malloc(null));
+    try testing.expectEqual(@as(?*anyopaque, null), mem.AIL_mem_use_free(null));
     mem.AIL_set_mem_callbacks(null, null);
     // Dropping this handle leaks a driver-owned Sample per run; assert the
     // allocation and hand it back.
@@ -308,10 +312,24 @@ test "coverage: digital.zig exports" {
     try testing.expectEqual(@as(i32, 16), info.bits);
     try testing.expectEqual(@as(i32, 1), info.channels);
     try testing.expectEqual(@as(u32, pcm.len), info.data_len);
-    info = .{ .format = 0, .data_ptr = @ptrCast(&pcm), .data_len = pcm.len, .rate = 8000, .bits = 16, .channels = 1, .samples = 0, .block_size = 0, .initial_ptr = null };
+    info = .{ .format = 1, .data_ptr = @ptrCast(&pcm), .data_len = pcm.len, .rate = 8000, .bits = 16, .channels = 1, .samples = 32, .block_size = 0, .initial_ptr = null };
+    // This PCM is a valid compress source (format 1, 16-bit mono, 32 frames),
+    // so success is required: `if (call != 0) free` passed either answer,
+    // including an always-fail encoder. The output must be a non-empty WAV
+    // image (RIFF header), not a stale size.
     var outp: *anyopaque = undefined;
-    if (dg.AIL_compress_ADPCM(&info, &outp, &u32o) != 0) mem.AIL_mem_free_lock(outp);
-    if (dg.AIL_decompress_ADPCM(&info, &outp, &u32o) != 0) mem.AIL_mem_free_lock(outp);
+    u32o = 0;
+    try testing.expectEqual(@as(i32, 1), dg.AIL_compress_ADPCM(&info, &outp, &u32o));
+    defer mem.AIL_mem_free_lock(outp);
+    try testing.expect(u32o > 44);
+    try testing.expectEqualStrings("RIFF", @as([*]const u8, @ptrCast(outp))[0..4]);
+    // Decompress refuses this PCM source (not IMA ADPCM): 0 with outputs
+    // untouched, never a bogus success handing back stale storage.
+    var dec_out: *anyopaque = @ptrFromInt(1);
+    var dec_size: u32 = 0xDEAD_BEEF;
+    try testing.expectEqual(@as(i32, 0), dg.AIL_decompress_ADPCM(&info, &dec_out, &dec_size));
+    try testing.expectEqual(@as(*anyopaque, @ptrFromInt(1)), dec_out);
+    try testing.expectEqual(@as(u32, 0xDEAD_BEEF), dec_size);
 
     // Wave synth: creation on a live driver must succeed (only allocation
     // failure refuses), and create+destroy must balance the live MIDI-driver
@@ -825,9 +843,10 @@ test "coverage: file/input.zig exports" {
     fl.AIL_set_file_async_callbacks(null, null, null, null, null);
 
     // input: opening needs a real capture device, which a headless CI host
-    // may lack, so the handle path runs only when one exists (state 0 starts
-    // disabled; setting it reports the current state 0); the null-handle
-    // sentinels are asserted unconditionally.
+    // may lack. The null-handle sentinels below are asserted unconditionally;
+    // when no device exists, AIL_open_input must fail cleanly (null), never
+    // hand back a half-open handle. When it succeeds, state 0 starts disabled
+    // and a fresh capture has buffered nothing.
     if (inp.AIL_open_input(sc())) |ip| {
         const ipt: *openmiles.Input = @ptrCast(@alignCast(ip));
         try testing.expectEqual(@as(i32, 0), inp.AIL_set_input_state(ipt, 0));
@@ -836,6 +855,11 @@ test "coverage: file/input.zig exports" {
         // including a snapshot swap that resurfaced stale bytes.
         try testing.expectEqual(@as(u32, 0), inp.AIL_input_info(ipt));
         inp.AIL_close_input(ipt);
+    } else {
+        // No device on this host: the failure must be visible through the
+        // shared last-error buffer, not a silent null a caller mistakes for
+        // a usable capture.
+        try testing.expect(!std.mem.eql(u8, "No error", std.mem.span(openmiles.lastErrorSnapshot())));
     }
     try testing.expectEqual(@as(i32, 0), inp.AIL_set_input_state(null, 1));
     try testing.expectEqual(@as(u32, 0), inp.AIL_input_info(null));
@@ -1332,11 +1356,12 @@ test "coverage: v7.zig unified exports" {
     v7.AIL_sample_volume_pan(s, &f32o, &f32o);
     try testing.expectEqual(@as(f32, 1), v7.AIL_sample_low_pass_cut_off(null, 0)); // null = fully open
     v7.AIL_set_sample_low_pass_cut_off(s, 0, 8000);
-    _ = v7.AIL_sample_low_pass_cut_off(s, 0);
+    // Out-of-range 8000 is not a normalized cutoff: it pins to fully open
+    // (1.0), the engine rule the bare discard here used to hide.
+    try testing.expectEqual(@as(f32, 1), v7.AIL_sample_low_pass_cut_off(s, 0));
     // An in-range normalized cutoff reads back verbatim, so a setter that
     // drops the value or a constant getter fails here, not at the next call
-    // site. 8000 above is outside 0..1 and pins to fully open, a separate
-    // rule left to the engine tests.
+    // site.
     v7.AIL_set_sample_low_pass_cut_off(s, 0, 0.25);
     try testing.expectApproxEqAbs(@as(f32, 0.25), v7.AIL_sample_low_pass_cut_off(s, 0), 1e-6);
     // Reverb is stored verbatim (the engine gets a clamped wet, the getter
@@ -1490,11 +1515,29 @@ test "coverage: v7.zig unified exports" {
     try testing.expectEqual(@as(?*anyopaque, null), next);
     v7.AIL_sample_channel_levels(s, null, null, &f32o, 0);
     v7.AIL_set_sample_channel_levels(s, null, null, &f32o, 0);
-    _ = v7.AIL_listener_relative_receiver_array(drv, &i32o);
+    // Speaker/receiver getters return driver-owned storage (non-null) and
+    // report counts; discarding them let an always-null stub pass. The deep
+    // round-trips are pinned in main_test; here the non-null/count contract
+    // plus the null-driver sentinels are asserted.
+    i32o = -777;
+    try testing.expect(v7.AIL_listener_relative_receiver_array(drv, &i32o) != null);
+    try testing.expect(i32o >= 0);
+    try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_listener_relative_receiver_array(null, &i32o));
+    try testing.expectEqual(@as(i32, 0), i32o);
     v7.AIL_set_listener_relative_receiver_array(drv, null, 0);
-    _ = v7.AIL_speaker_configuration(drv, &i32o, &i32o, &f32o, sc());
+    i32o = -777;
+    var phys: i32 = -777;
+    var logical_c: i32 = -777;
+    var falloff: f32 = -777;
+    try testing.expect(v7.AIL_speaker_configuration(drv, &phys, &logical_c, &falloff, sc()) != null);
+    try testing.expectEqual(@as(i32, 2), phys);
+    try testing.expectEqual(@as(i32, 2), logical_c);
+    try testing.expectEqual(@as(?*v7.MSSVECTOR3D, null), v7.AIL_speaker_configuration(null, &phys, &logical_c, &falloff, sc()));
     v7.AIL_set_speaker_configuration(drv, null, 2, 1);
-    _ = v7.AIL_speaker_reverb_levels(drv, null, null, null);
+    // Stereo driver: the reverb-levels getter reports the logical channel
+    // count (2), null driver reports 0.
+    try testing.expectEqual(@as(i32, 2), v7.AIL_speaker_reverb_levels(drv, null, null, null));
+    try testing.expectEqual(@as(i32, 0), v7.AIL_speaker_reverb_levels(null, null, null, null));
     v7.AIL_set_speaker_reverb_levels(drv, &f32o, &f32o, null, 0);
     // 3D levels: unmodelled -> 0 and doppler shift pinned to 1.0 (no pitch
     // shift), driver or not.

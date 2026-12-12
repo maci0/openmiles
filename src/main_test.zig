@@ -2745,7 +2745,9 @@ test "closing a filter, timer, input, or redbook handle twice closes it once" {
 test "closing a memory stream twice closes it once" {
     const mem = api_v8.AIL_mem_create() orelse return error.NoMem;
     const payload = "abc";
-    _ = api_v8.AIL_mem_write(mem, @ptrCast(@constCast(payload.ptr)), 3);
+    // The write must land 3 bytes, or the close below reports a size from
+    // stale/empty storage and the double-close asserts pass on nothing.
+    try testing.expectEqual(@as(i32, 3), api_v8.AIL_mem_write(mem, @ptrCast(@constCast(payload.ptr)), 3));
     var buf: ?*anyopaque = null;
     var size: u32 = 0;
     try testing.expectEqual(@as(i32, 1), api_v8.AIL_mem_close(mem, &buf, &size));
@@ -5673,7 +5675,7 @@ test "AIL_load_sample_buffer returns the resolved slot (-1 on bad input) (SDK)" 
     var info: openmiles.AILSOUNDINFO = .{};
     info.channels = 1;
     info.bits = 16;
-    _ = api_v7.AIL_set_sample_info(s, &info); // give it a PCM format -> streaming path
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_set_sample_info(s, &info)); // give it a PCM format -> streaming path
     var buf: [64]u8 = @splat(0);
     const p: *anyopaque = @ptrCast(&buf);
     // n_buffers defaults to 2: slots 0 and 1 are valid and echoed back.
@@ -5686,7 +5688,7 @@ test "AIL_load_sample_buffer returns the resolved slot (-1 on bad input) (SDK)" 
     // the loads above, and a submission into a taken slot is refused.
     const s2 = try openmiles.Sample.init(drv);
     defer s2.deinit();
-    _ = api_v7.AIL_set_sample_info(s2, &info);
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_set_sample_info(s2, &info));
     const h0 = api_digital.AIL_load_sample_buffer(s2, -1, p, 64);
     const h1 = api_digital.AIL_load_sample_buffer(s2, -1, p, 64);
     try testing.expect(h0 >= 0 and h1 >= 0 and h0 != h1);
@@ -5709,7 +5711,7 @@ test "AIL_load_sample_buffer: a rejected repeat leaves the stream live (SDK)" {
     var info: openmiles.AILSOUNDINFO = .{};
     info.channels = 1;
     info.bits = 16;
-    _ = api_v7.AIL_set_sample_info(s, &info);
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_set_sample_info(s, &info));
     var buf: [64]u8 = @splat(0);
     const p: *anyopaque = @ptrCast(&buf);
     try testing.expectEqual(@as(i32, 0), api_digital.AIL_load_sample_buffer(s, 0, p, 64));
@@ -5771,7 +5773,7 @@ test "AIL_sample_buffer_info: MSS_BUFFER_HEAD (-1) reports the ring head slot (S
     var info: openmiles.AILSOUNDINFO = .{};
     info.channels = 1;
     info.bits = 16;
-    _ = api_v7.AIL_set_sample_info(s, &info);
+    try testing.expectEqual(@as(i32, 1), api_v7.AIL_set_sample_info(s, &info));
     var buf: [64]u8 = @splat(0);
     const p: *anyopaque = @ptrCast(&buf);
     try testing.expectEqual(@as(i32, 0), api_digital.AIL_load_sample_buffer(s, -1, p, 64));
