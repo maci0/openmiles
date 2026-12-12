@@ -142,7 +142,7 @@ pub fn AIL_start_3D_sample(s: ?*anyopaque) callconv(.winapi) void {
 pub fn AIL_stop_3D_sample(s: ?*anyopaque) callconv(.winapi) void {
     const p = s orelse return;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    sample.pause();
+    sample.stop();
 }
 pub fn AIL_resume_3D_sample(s: ?*anyopaque) callconv(.winapi) void {
     const p = s orelse return;

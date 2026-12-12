@@ -62,6 +62,11 @@ OpenMiles records notable changes using
   on every target, so a junction cannot pass the staged-write rename or
   log-append gates. No caller-visible behaviour change on supported
   targets.
+- `AIL_stop_3D_sample` now stops the sample (`Sample3D.stop`) instead of
+  pausing it, as `AIL_stop_sample` stops its 2D sibling, and
+  `AIL_resume_3D_sample` continues a stopped sample as 2D resume does;
+  the bank asset enumerators also clear the walk cursor on exhaustion,
+  as the filter property walk already did.
 
 ## [0.14.12] - 2026-12-12
 

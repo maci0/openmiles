@@ -3655,15 +3655,21 @@ pub const Sample3D = struct {
     }
 
     pub fn resumePlayback(self: *Sample3D) void {
-        if (self.is_initialized and self.is_paused.load(.acquire)) {
-            // Clear is_paused only if the start succeeded.
+        // As Sample.resumePlayback: a repeat resume of a started voice is a
+        // no-op; paused, stopped and fresh/done voices still start here, so
+        // AIL_resume_3D_sample continues after AIL_stop_3D_sample (which
+        // clears is_paused) as AIL_resume_sample does after stop.
+        if (self.is_started.load(.acquire) and !self.is_paused.load(.acquire)) return;
+        if (self.is_initialized) {
+            // Clear the stopped/done flags only if the start succeeded.
             const start_result = ma.ma_sound_start(&self.sound);
             if (start_result != ma.MA_SUCCESS) {
-                log("Sample3D.resumePlayback: ma_sound_start failed ({d}: {s}); the sample stays paused\n", .{ start_result, maResultDescription(start_result) });
+                log("Sample3D.resumePlayback: ma_sound_start failed ({d}: {s}); the sample state is unchanged\n", .{ start_result, maResultDescription(start_result) });
                 return;
             }
             self.is_paused.store(false, .release);
             self.is_started.store(true, .release);
+            self.is_done.store(false, .release);
         }
     }
 

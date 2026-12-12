@@ -87,8 +87,16 @@ fn enumerateAssets(bank: ?*anyopaque, next: ?*anyopaque, name: ?*anyopaque, kind
     const np: *usize = @ptrCast(@alignCast(next orelse return 0));
     const out: *?*anyopaque = @ptrCast(@alignCast(name orelse return 0));
     const idx: usize = if (np.* == MSS_FIRST) 0 else np.*;
-    if (idx >= b.assetCount(kind)) return 0;
-    const nm = b.assetName(kind, @intCast(idx)) orelse return 0;
+    // Exhaustion stores null (0 as the raw cursor) like the shared walk
+    // above, so a caller following the cursor stops.
+    if (idx >= b.assetCount(kind)) {
+        np.* = 0;
+        return 0;
+    }
+    const nm = b.assetName(kind, @intCast(idx)) orelse {
+        np.* = 0;
+        return 0;
+    };
     out.* = @ptrCast(@constCast(nm));
     np.* = idx + 1;
     return 1;
