@@ -21,9 +21,12 @@ fn cmemdup(src: []const u8) ?*anyopaque {
 }
 
 pub fn AIL_DLS_load_file(driver_opt: ?*MidiDriver, filename: [*:0]const u8, flags: u32) callconv(.winapi) ?*anyopaque {
-    const driver = driver_opt orelse return null;
-    log("AIL_DLS_load_file(driver={*}, filename={s}, flags={d})\n", .{ driver, filename, flags });
     openmiles.clearLastError();
+    const driver = driver_opt orelse {
+        openmiles.setLastError("AIL_DLS_load_file: driver is null");
+        return null;
+    };
+    log("AIL_DLS_load_file(driver={*}, filename={s}, flags={d})\n", .{ driver, filename, flags });
     const name = std.mem.span(filename);
     if (openmiles.currentFileCallbacks() != null) {
         // A file the driver already has is that bank, whatever the route:
@@ -131,7 +134,11 @@ pub fn AIL_filter_DLS_with_XMI(xmi: ?*const anyopaque, dls: ?*const anyopaque, d
     return 1;
 }
 pub fn AIL_DLS_load_memory(driver_opt: ?*MidiDriver, mem: *anyopaque, flags: u32) callconv(.winapi) ?*anyopaque {
-    const driver = driver_opt orelse return null;
+    openmiles.clearLastError();
+    const driver = driver_opt orelse {
+        openmiles.setLastError("AIL_DLS_load_memory: driver is null");
+        return null;
+    };
     _ = flags;
     // No size parameter: take the size from the file header to avoid OOB reads.
     const data: [*c]const u8 = @ptrCast(@alignCast(mem));
@@ -249,6 +256,7 @@ pub fn AIL_DLS_get_reverb_levels(driver_opt: ?*MidiDriver, dry_level: ?*f32, wet
 // drivers the device renders through. Our HDLSDEVICE is a MidiDriver with the
 // named library loaded as its soundfont.
 pub fn AIL_DLS_open(_: ?*MidiDriver, _: ?*DigitalDriver, libname: ?[*:0]const u8, _: u32, _: u32, _: i32, _: i32) callconv(.winapi) ?*openmiles.MidiDriver {
+    openmiles.clearLastError();
     // MidiDriver.init publishes itself as last_midi_driver; keep the previous
     // one so the failure path can restore it rather than leave none current.
     const prev_driver = openmiles.lastMidiDriver();

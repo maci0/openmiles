@@ -1884,7 +1884,10 @@ pub const Sequence = struct {
                 const phys_ch = self.mapChannel(msg.*.channel);
                 switch (msg.*.type) {
                     tsf.TML_PROGRAM_CHANGE => {
-                        _ = tsf.tsf_channel_set_presetnumber(sf, phys_ch, tmlFirstByte(msg), if (phys_ch == 9) 1 else 0);
+                        const bank_flag: u8 = if (phys_ch == 9) 1 else 0;
+                        if (tsf.tsf_channel_set_presetnumber(sf, phys_ch, tmlFirstByte(msg), bank_flag) == 0) {
+                            log("Sequence.setMsPosition: preset {d} (bank {d}) is not in the soundfont; seek target {d} ms keeps the current preset\n", .{ tmlFirstByte(msg), bank_flag, ms });
+                        }
                     },
                     tsf.TML_CONTROL_CHANGE => {
                         const ctrl = tmlFirstByte(msg);
@@ -1892,11 +1895,15 @@ pub const Sequence = struct {
                         // Skip XMIDI reserved controls (112=prefix, 116=FOR, 117=NEXT, 119=trigger)
                         if (ctrl != 112 and ctrl != 116 and ctrl != 117 and ctrl != 119) {
                             self.recordController(phys_ch, ctrl, val);
-                            _ = tsf.tsf_channel_midi_control(sf, phys_ch, ctrl, val);
+                            if (tsf.tsf_channel_midi_control(sf, phys_ch, ctrl, val) == 0) {
+                                log("Sequence.setMsPosition: control {d}={d} on channel {d} was rejected during seek to {d} ms\n", .{ ctrl, val, phys_ch, ms });
+                            }
                         }
                     },
                     tsf.TML_PITCH_BEND => {
-                        _ = tsf.tsf_channel_set_pitchwheel(sf, phys_ch, tmlPitchBend(msg));
+                        if (tsf.tsf_channel_set_pitchwheel(sf, phys_ch, tmlPitchBend(msg)) == 0) {
+                            log("Sequence.setMsPosition: pitch bend on channel {d} was rejected during seek to {d} ms\n", .{ phys_ch, ms });
+                        }
                     },
                     else => {},
                 }

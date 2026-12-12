@@ -254,7 +254,11 @@ pub fn AIL_sample_reverb_levels(s_opt: ?*Sample, dry_level: ?*f32, wet_level: ?*
     if (wet_level) |p| p.* = s.reverb_level;
 }
 pub fn AIL_set_sample_info(s_opt: ?*Sample, info: *const AILSOUNDINFO) callconv(.winapi) i32 {
-    const s = s_opt orelse return 0; // SDK (wavefile.cpp): 0 on null S/info
+    openmiles.clearLastError();
+    const s = s_opt orelse {
+        openmiles.setLastError("AIL_set_sample_info: sample is null");
+        return 0;
+    }; // SDK (wavefile.cpp): 0 on null S/info
     // Channel-count selection mirrors AIL_API_set_sample_info (verified by
     // disassembling 7.0k vs 8.0e/9.1d). The arm is chosen at compile time from
     // the AILSOUNDINFO shape: v8/v9 add a `channel_mask` field, v7 and earlier

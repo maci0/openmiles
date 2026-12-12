@@ -20,13 +20,18 @@ pub fn AIL_open_stream_ex(driver_opt: ?*DigitalDriver, filename_opt: ?[*:0]const
 // wrong-name duplicates) and never a PE export; the @16 stub returns a null
 // HSTREAM so internal and test callers resolve the symbol.
 pub fn AIL_open_stream_by_sample(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque, _: i32) callconv(.winapi) ?*Sample {
+    openmiles.clearLastError();
+    openmiles.setLastError("AIL_open_stream_by_sample: unsupported");
     return null;
 }
 pub fn AIL_open_stream(driver_opt: ?*DigitalDriver, filename_opt: ?[*:0]const u8, stream_mem: i32) callconv(.winapi) ?*Sample {
-    const driver = driver_opt orelse return null;
+    openmiles.clearLastError();
+    const driver = driver_opt orelse {
+        openmiles.setLastError("AIL_open_stream: driver is null");
+        return null;
+    };
     const file_str = if (filename_opt) |ptr| std.mem.span(ptr) else "<null>";
     log("AIL_open_stream(driver={*}, filename='{s}', stream_mem={d})\n", .{ driver, file_str, stream_mem });
-    openmiles.clearLastError();
     const s = openmiles.Sample.init(driver) catch |err| {
         log("AIL_open_stream: Failed to init Sample ({any})\n", .{err});
         openmiles.setLastError("Failed to allocate stream sample");

@@ -20,7 +20,11 @@ pub fn AIL_enumerate_3D_providers(next: *?*anyopaque, handle: *?*Provider, name:
     return 0;
 }
 pub fn AIL_allocate_3D_sample_handle(driver_opt: ?*DigitalDriver) callconv(.winapi) ?*anyopaque {
-    const driver = driver_opt orelse return null;
+    openmiles.clearLastError();
+    const driver = driver_opt orelse {
+        openmiles.setLastError("AIL_allocate_3D_sample_handle: driver is null");
+        return null;
+    };
     log("AIL_allocate_3D_sample_handle(driver={*})\n", .{driver});
     const s = openmiles.Sample3D.init(driver) catch |err| {
         log("AIL_allocate_3D_sample_handle(driver={*}): Sample3D.init failed ({any})\n", .{ driver, err });
@@ -36,8 +40,15 @@ pub fn AIL_release_3D_sample_handle(s: ?*anyopaque) callconv(.winapi) void {
     sample.deinit();
 }
 pub fn AIL_set_3D_sample_file(s: ?*anyopaque, data: ?*anyopaque) callconv(.winapi) i32 {
-    const p = s orelse return 0;
-    const d = data orelse return 0;
+    openmiles.clearLastError();
+    const p = s orelse {
+        openmiles.setLastError("AIL_set_3D_sample_file: sample is null");
+        return 0;
+    };
+    const d = data orelse {
+        openmiles.setLastError("AIL_set_3D_sample_file: data is null");
+        return 0;
+    };
     log("AIL_set_3D_sample_file(s={*}, data={*})\n", .{ p, d });
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
     const raw: [*]const u8 = @ptrCast(@alignCast(d));
@@ -228,11 +239,21 @@ pub fn AIL_set_3D_user_data(s: ?*anyopaque, index: i32, value: u32) callconv(.wi
     sample.user_data[openmiles.userDataIndex(index)].store(value, .release);
 }
 pub fn AIL_set_3D_sample_info(s: ?*anyopaque, info: ?*anyopaque) callconv(.winapi) i32 {
-    const p = s orelse return 0;
-    const i = info orelse return 0;
+    openmiles.clearLastError();
+    const p = s orelse {
+        openmiles.setLastError("AIL_set_3D_sample_info: sample is null");
+        return 0;
+    };
+    const i = info orelse {
+        openmiles.setLastError("AIL_set_3D_sample_info: info is null");
+        return 0;
+    };
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
     const si: *openmiles.AILSOUNDINFO = @ptrCast(@alignCast(i));
-    if (si.data_ptr == null or si.data_len == 0) return 0;
+    if (si.data_ptr == null or si.data_len == 0) {
+        openmiles.setLastError("AIL_set_3D_sample_info: no PCM data");
+        return 0;
+    }
     // data_len is a caller-supplied u32 with no other bound: a bad
     // AILSOUNDINFO would have loadFromPcm slice up to 4 GiB over a pointer of
     // unknown extent. Hold it to the cap every untrusted image gets
@@ -576,6 +597,7 @@ pub fn AIL_close_3D_listener(listener: *anyopaque) callconv(.winapi) void {
     _ = listener;
 }
 pub fn AIL_open_3D_object(provider: *anyopaque) callconv(.winapi) ?*anyopaque {
+    openmiles.clearLastError();
     const dig = providerDriver(provider) orelse {
         openmiles.setLastError("No digital driver for 3D object");
         return null;

@@ -65,13 +65,19 @@ fn loadQuickSample(d: *DigitalDriver, filename: [*:0]const u8) ?*Sample {
 pub fn AIL_quick_load(filename: [*:0]const u8) callconv(.winapi) ?*Sample {
     log("AIL_quick_load(filename={s})\n", .{filename});
     openmiles.clearLastError();
-    const d = openmiles.lastDigitalDriver() orelse return null;
+    const d = openmiles.lastDigitalDriver() orelse {
+        openmiles.setLastError("AIL_quick_load: no digital driver is open");
+        return null;
+    };
     return loadQuickSample(d, filename);
 }
 pub fn AIL_quick_load_mem(data: *anyopaque, size: u32) callconv(.winapi) ?*Sample {
     log("AIL_quick_load_mem(data={*}, size={d})\n", .{ data, size });
     openmiles.clearLastError();
-    const d = openmiles.lastDigitalDriver() orelse return null;
+    const d = openmiles.lastDigitalDriver() orelse {
+        openmiles.setLastError("AIL_quick_load_mem: no digital driver is open");
+        return null;
+    };
     const s = newQuickSample(d, "Failed to allocate sample for quick load") orelse return null;
     // The handle owns a copy of its image: a quick sample is played, copied
     // and unloaded independently of the caller's buffer, which the app may
@@ -108,7 +114,11 @@ pub fn AIL_quick_load_mem(data: *anyopaque, size: u32) callconv(.winapi) ?*Sampl
 // AIL_quick_load_mem plus a filename format hint; the loader detects the
 // format from the data, so the name is advisory.
 pub fn AIL_quick_load_named_mem(data: ?*anyopaque, filename: ?[*:0]const u8, size: u32) callconv(.winapi) ?*Sample {
-    const d = data orelse return null;
+    openmiles.clearLastError();
+    const d = data orelse {
+        openmiles.setLastError("AIL_quick_load_named_mem: data is null");
+        return null;
+    };
     if (filename) |f| {
         log("AIL_quick_load_named_mem(data={*}, filename={s}, size={d})\n", .{ d, f, size });
     } else {
@@ -117,10 +127,16 @@ pub fn AIL_quick_load_named_mem(data: ?*anyopaque, filename: ?[*:0]const u8, siz
     return AIL_quick_load_mem(d, size);
 }
 pub fn AIL_quick_copy(s_opt: ?*Sample) callconv(.winapi) ?*Sample {
-    const s = s_opt orelse return null;
-    log("AIL_quick_copy(s={*})\n", .{s});
     openmiles.clearLastError();
-    const d = openmiles.lastDigitalDriver() orelse return null;
+    const s = s_opt orelse {
+        openmiles.setLastError("AIL_quick_copy: sample is null");
+        return null;
+    };
+    log("AIL_quick_copy(s={*})\n", .{s});
+    const d = openmiles.lastDigitalDriver() orelse {
+        openmiles.setLastError("AIL_quick_copy: no digital driver is open");
+        return null;
+    };
     const new_s = newQuickSample(d, "Failed to allocate sample for quick copy") orelse return null;
     const buf = s.owned_buffer orelse {
         // A sample with no owned image (a bounded streaming mount, or one
@@ -225,7 +241,10 @@ pub fn AIL_quick_set_reverb(s_opt: ?*Sample, reverb_level: f32, reverb_reflect_t
 }
 pub fn AIL_quick_load_and_play(filename: [*:0]const u8, loop_count: i32, start_paused: i32) callconv(.winapi) ?*Sample {
     openmiles.clearLastError();
-    const d = openmiles.lastDigitalDriver() orelse return null;
+    const d = openmiles.lastDigitalDriver() orelse {
+        openmiles.setLastError("AIL_quick_load_and_play: no digital driver is open");
+        return null;
+    };
     const s = loadQuickSample(d, filename) orelse return null;
     s.setLoopCount(loop_count);
     if (start_paused == 0) s.start();

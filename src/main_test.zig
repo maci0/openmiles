@@ -13517,9 +13517,17 @@ test "AIL_open_filter needs both a provider and a driver" {
 
     // The real SDK rejects either half being null rather than substituting a
     // default, and a caller that ignores the null handle then dereferences it.
+    // A refusal names what was missing in AIL_last_error; a stale error from
+    // an earlier call must not survive a successful open.
+    openmiles.setLastError("stale");
     try testing.expectEqual(@as(?*anyopaque, null), api_filter.AIL_open_filter(null, driver));
+    try testing.expect(!std.mem.eql(u8, "stale", std.mem.span(api_digital.AIL_last_error())));
     try testing.expectEqual(@as(?*anyopaque, null), api_filter.AIL_open_filter(provider, null));
     try testing.expectEqual(@as(?*anyopaque, null), api_filter.AIL_open_filter(null, null));
+    openmiles.setLastError("stale");
+    const stale_ok = try OwnedFilter.open(allocator, driver);
+    try testing.expectEqualStrings("", std.mem.span(api_digital.AIL_last_error()));
+    stale_ok.close();
 
     const filter = try OwnedFilter.open(allocator, driver);
     filter.close();

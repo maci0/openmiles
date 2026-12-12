@@ -12,8 +12,15 @@ const Filter = openmiles.Filter;
 const filter_attr_names = [_][*:0]const u8{ "Cutoff", "Order" };
 
 pub fn AIL_open_filter(provider_opt: ?*Provider, driver_opt: ?*DigitalDriver) callconv(.winapi) ?*anyopaque {
-    const provider = provider_opt orelse return null;
-    const driver = driver_opt orelse return null;
+    openmiles.clearLastError();
+    const provider = provider_opt orelse {
+        openmiles.setLastError("AIL_open_filter: provider is null");
+        return null;
+    };
+    const driver = driver_opt orelse {
+        openmiles.setLastError("AIL_open_filter: driver is null");
+        return null;
+    };
     log("AIL_open_filter(provider={*}, driver={*})\n", .{ provider, driver });
     const filter = Filter.init(provider, driver) catch |err| {
         log("AIL_open_filter(provider={*}): Filter.init failed ({any})\n", .{ provider, err });

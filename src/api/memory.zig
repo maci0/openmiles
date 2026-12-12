@@ -16,9 +16,15 @@ var stored_free_fn: ?*anyopaque = null;
 
 pub fn AIL_mem_alloc_lock(size: u32) callconv(.winapi) ?*anyopaque {
     log("AIL_mem_alloc_lock(size={d})\n", .{size});
+    openmiles.clearLastError();
     // malloc(0) is implementation-defined (may return null, aliasing OOM):
     // hand back a 1-byte allocation so every success is freeable storage.
-    return std.c.malloc(size +| 1);
+    const ptr = std.c.malloc(size +| 1);
+    if (ptr == null) {
+        log("AIL_mem_alloc_lock(size={d}): allocation failed\n", .{size});
+        openmiles.setLastErrorFmt("AIL_mem_alloc_lock: cannot allocate {d} bytes", .{size});
+    }
+    return ptr;
 }
 // MSS_alloc_info/MSS_free_info: the SDK's file/line-tracked debug allocation
 // hooks. The metadata (user/filename/line) is ignored; allocation goes through
@@ -26,8 +32,13 @@ pub fn AIL_mem_alloc_lock(size: u32) callconv(.winapi) ?*anyopaque {
 pub fn MSS_alloc_info(size: usize, user: usize, filename: ?[*:0]const u8, line: u32) callconv(.winapi) ?*anyopaque {
     _ = user;
     _ = filename;
-    _ = line;
-    return std.c.malloc(size +| 1);
+    openmiles.clearLastError();
+    const ptr = std.c.malloc(size +| 1);
+    if (ptr == null) {
+        log("MSS_alloc_info(size={d}, line={d}): allocation failed\n", .{ size, line });
+        openmiles.setLastErrorFmt("MSS_alloc_info: cannot allocate {d} bytes", .{size});
+    }
+    return ptr;
 }
 pub fn MSS_free_info(ptr: ?*anyopaque, user: usize, filename: ?[*:0]const u8, line: u32) callconv(.winapi) void {
     _ = user;

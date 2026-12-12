@@ -26,7 +26,11 @@ pub fn AIL_close_XMIDI_driver(driver_opt: ?*MidiDriver) callconv(.winapi) void {
     AIL_close_midi_driver(driver);
 }
 pub fn AIL_allocate_sequence_handle(driver_opt: ?*MidiDriver) callconv(.winapi) ?*Sequence {
-    const driver = driver_opt orelse return null;
+    openmiles.clearLastError();
+    const driver = driver_opt orelse {
+        openmiles.setLastError("AIL_allocate_sequence_handle: driver is null");
+        return null;
+    };
     log("AIL_allocate_sequence_handle(driver={*})\n", .{driver});
     return openmiles.Sequence.init(driver) catch |err| {
         log("AIL_allocate_sequence_handle(driver={*}): Sequence.init failed ({any})\n", .{ driver, err });
@@ -40,9 +44,12 @@ pub fn AIL_release_sequence_handle(seq_opt: ?*Sequence) callconv(.winapi) void {
     seq.deinit();
 }
 pub fn AIL_init_sequence(seq_opt: ?*Sequence, data: *anyopaque, sequence_num: i32) callconv(.winapi) i32 {
-    const seq = seq_opt orelse return 0;
-    log("AIL_init_sequence(seq={*}, data={*}, sequence_num={d})\n", .{ seq, data, sequence_num });
     openmiles.clearLastError();
+    const seq = seq_opt orelse {
+        openmiles.setLastError("AIL_init_sequence: sequence is null");
+        return 0;
+    };
+    log("AIL_init_sequence(seq={*}, data={*}, sequence_num={d})\n", .{ seq, data, sequence_num });
     // The third parameter is the sequence/track index (0-based), NOT the data size.
     const raw: [*]const u8 = @ptrCast(@alignCast(data));
     const midi_len = openmiles.detectMidiSize(raw);
@@ -467,7 +474,11 @@ pub fn AIL_register_ICA_array(seq_opt: ?*Sequence, arr: *anyopaque) callconv(.wi
 // void const* wave_lib, S32 polyphony): param 2 is the MIDI driver (not a
 // sequence) and param 4 is the polyphony count.
 pub fn AIL_create_wave_synthesizer(dig_opt: ?*DigitalDriver, mdi: ?*MidiDriver, dls: ?*anyopaque, polyphony: i32) callconv(.winapi) ?*MidiDriver {
-    const dig = dig_opt orelse return null;
+    openmiles.clearLastError();
+    const dig = dig_opt orelse {
+        openmiles.setLastError("AIL_create_wave_synthesizer: digital driver is null");
+        return null;
+    };
     _ = dig;
     _ = mdi;
     _ = polyphony;
