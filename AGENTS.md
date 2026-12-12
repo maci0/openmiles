@@ -23,19 +23,17 @@ Every Markdown file and comment you touch:
   reference the majority shift cannot explain, reports those untouched,
   and exits nonzero until they are re-aimed by hand. `make lint`
   re-checks them.
-- Comment-only edits: run `make lint` only. `make test` cannot see
-  comments; comment text can shift anchors, and `zig fmt --check` (in
-  `make lint`) reflows comments in `.zig` files (`zig fmt .` does,
-  beyond `make format`'s ruff pass over `.py`).
+- Comment-only edits: run `make lint` only, never `make test` (it cannot
+  see comments). Fresh clone: `make check-setup` first; `make lint`
+  fails at `check-host-tools` until the pinned tools are installed
+  (CONTRIBUTING.md "Setup"). Comment text can shift anchors, and
+  `zig fmt --check` (in `make lint`) checks comment indentation in
+  `.zig` files; `make format` also runs `ruff format` over `.py`.
 - Published `CHANGELOG.md` sections are immutable. Cut a release only
   as [CONTRIBUTING.md](CONTRIBUTING.md) "Before you push" and
-  [CHANGELOG.md](CHANGELOG.md) "Release process" prescribe: same-commit
-  `.version` bump past the last tag in `build.zig.zon`, dated section
-  with footer compare links, `TEST_VERSION` bump in `tests/test_utils.h`,
-  `make update-sbom`; never extend a cut section (a post-cut change goes
-  under `## [Unreleased]` of the next version, cut the same way).
-  `make check-release-version` (in `make lint`) enforces section,
-  links, `TEST_VERSION` and SBOM agreement, `.version` past the last
-  tag once `## [Unreleased]` has entries, and the post-cut freeze (no
-  consumer-facing change after its section was cut without a later
-  changelog entry).
+  [CHANGELOG.md](CHANGELOG.md) "Release process" prescribe. Two traps
+  the gate enforces (`make check-release-version`, in `make lint`):
+  record a consumer-facing change under `## [Unreleased]` before its
+  cut commit, never only in the cut commit itself; and never
+  extend a cut section: a post-cut change goes under
+  `## [Unreleased]` of the next version, cut the same way.
