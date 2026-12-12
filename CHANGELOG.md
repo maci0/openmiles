@@ -41,12 +41,92 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-12
+
 ### Fixed
 
 - `OPENMILES_LOG_PATH` naming a device (`NUL`, `CON`, `/dev/null`, a
   terminal) keeps the default log file instead of appending to the device
   (`src/utils/logger.zig`): the regular-file check runs only after an open
   that can block on a FIFO or silently discard records on a null device.
+- Closing a loaded plugin library twice is now a no-op on its second
+  close on Windows too (`src/utils/dynlib.zig`): the x86-windows close
+  passed an undefined `HMODULE` to `FreeLibrary` instead of honouring
+  the closed flag the double-close fix under 0.14.1 established. The
+  first close releases the module as before; no exported behaviour
+  change for a single close.
+- Releasing a RIB provider twice is now a no-op on its second release
+  (`src/rib/provider.zig`, `src/root.zig`, `src/utils/handle_registry.zig`):
+  the released-address gate (`isHandleReleased`) runs before any field
+  read, so a repeat `RIB_free_provider_handle` / `RIB_free_provider_library`
+  / image release no longer unloads the module or frees the provider
+  again. A first release releases as before.
+- A failed image publish no longer leaves the provider claiming an image
+  reference nobody tracks (`src/rib/provider.zig`): the publish claim is
+  rolled back when the registry append fails, so the caller's close
+  unloads this copy and a repeat open reloads it instead of leaking the
+  module and its temp image.
+- The log cap is enforced when staged and spill bytes drain
+  (`src/utils/logger.zig`), and a staged whole-file write rechecks the
+  destination's final component for a swapped-in link just before the
+  rename (`src/utils/fs_compat.zig`): over-cap bytes drop whole instead
+  of growing the log past `max_log_bytes`, and a link swapped in while
+  the staging neighbour was written is refused instead of replaced.
+- Teardown keeps live state after a failed step: buses allocated while
+  a driver tears down are no longer cleared by a trailing clear
+  (`src/engine/digital.zig`), and a failed capture stop leaves
+  `Input` reporting recording (and retriable) instead of stopped
+  (`src/engine/input.zig`). A successful teardown/stop is unchanged.
+- Repeat play/resume is idempotent per operation: resuming a started
+  voice and replaying a redbook range already playing no longer restart
+  the clock or rewind the position (`src/engine/digital.zig`,
+  `src/engine/redbook.zig`). A different range or a paused/stopped
+  voice still starts as before.
+- A plugin directory scan stops at the provider ceiling
+  (`max_scanned_plugin_names`, 256; `src/root.zig`): a directory with
+  more plugin-named files than providers can ever be adopted no longer
+  allocates without bound before the ceiling is consulted. Adoptable
+  counts are unchanged.
+- Truncated multi-byte UTF-8 in a log record no longer aborts the scrub
+  (`src/utils/logger.zig`): a lead byte whose continuations are missing
+  is kept broken instead of tripping the decoder's lead-shape assert.
+- The v9 pending-enqueue builder map is bounded at 256 tokens
+  (`src/api/v9.zig`, `src/api/miles.zig`): past the ceiling the token is
+  returned untracked (its builders no-op, its end enqueues against the
+  root system) with the ceiling named in the error, a null-name end now
+  cancels the token instead of leaving it pending forever, and event
+  shutdown drops every pending token. Consumers who end or cancel every
+  builder are unaffected.
+- The logger console sink is gated when logging is off
+  (`src/utils/logger.zig`): records emitted directly with logging off
+  stage to the file sink only instead of also copying to the console,
+  except before any sink exists, where the record still goes to the
+  console. `log()` records are unchanged.
+
+### Changed
+
+- Ambient pkg-config steering (`PKG_CONFIG*`) is refused in every build
+  path like the other C-steering variables (`Makefile`, `build.zig`,
+  `scripts/gate_common.py`): an ambient `PKG_CONFIG` executable or
+  `PKG_CONFIG_PATH`/`LIBDIR` family could substitute includes/libs while
+  `zig version` still reports the pin. No module calls
+  `linkSystemLibrary` today; the refusal only closes the path before a
+  bump adds one.
+- The handle-registry helpers drop their unused allocator parameter
+  (`src/utils/handle_registry.zig`, `src/root.zig`, `src/engine/input.zig`,
+  `src/engine/redbook.zig`): `openmiles.trackLiveHandle` /
+  `claimHandleRelease` / `isHandleReleased` keep their spellings and
+  behaviour. Internal Zig-API only; no exported behaviour change.
+- 3D handle dispatch reads a lock-free slot mirror of the driver table
+  instead of taking its mutex per frame (`src/root.zig`). No exported
+  behaviour change.
+- The release-version gate was red again: consumer-facing commits landed
+  after `## [0.14.1]` was cut (and one consumer-facing commit landed
+  after `## [0.14.0]` was cut with no entry before the 0.14.1 cut), so
+  the post-cut and pre-cut checks failed. `.version` is bumped past
+  `0.14.1` in the same commit as this section, with the `TEST_VERSION`
+  fallback and the SBOM regenerated to match (`build.zig.zon`,
+  `tests/test_utils.h`, `SBOM.cdx.json`).
 
 ## [0.14.1] - 2026-12-12
 
@@ -3561,7 +3641,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.2...HEAD
+[0.14.2]: https://github.com/maci0/openmiles/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/maci0/openmiles/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/maci0/openmiles/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/maci0/openmiles/compare/v0.13.1...v0.13.2
