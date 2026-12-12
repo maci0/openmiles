@@ -34,7 +34,7 @@ import re
 import sys
 from pathlib import Path
 
-from gate_common import ROOT, gate_parser, main_guard
+from gate_common import ROOT, gate_parser, main_guard, rel_display
 from gate_common import zig_unescape as unescape
 
 PROG = "check_test_skips.py"
@@ -216,9 +216,9 @@ def windows_skip_problems() -> list[str]:
         try:
             text = source.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
-            problems.append(f"MODE     cannot read {source.relative_to(ROOT)}: {exc}")
+            problems.append(f"MODE     cannot read {rel_display(source)}: {exc}")
             continue
-        where = str(source.relative_to(ROOT))
+        where = rel_display(source)
         if "Report skipped steps" not in text:
             problems.append(
                 f"MODE     {where} lost the Report skipped steps block; a green "
@@ -242,9 +242,9 @@ def timed_step_problems() -> list[str]:
         try:
             text = source.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
-            problems.append(f"MODE     cannot read {source.relative_to(ROOT)}: {exc}")
+            problems.append(f"MODE     cannot read {rel_display(source)}: {exc}")
             continue
-        where = str(source.relative_to(ROOT))
+        where = rel_display(source)
         chunks = re.split(r"(?m)^\s*- name: ", text)[1:]
         for name in TIMED_STEP_NAMES:
             chunk = next((c for c in chunks if c.splitlines()[0].strip() == name), None)
@@ -265,9 +265,9 @@ def filtered_problems() -> list[str]:
         try:
             text = source.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
-            problems.append(f"MODE     cannot read {source.relative_to(ROOT)}: {exc}")
+            problems.append(f"MODE     cannot read {rel_display(source)}: {exc}")
             continue
-        where = str(source.relative_to(ROOT))
+        where = rel_display(source)
         # The zero-match line must be printed by a recipe, not only named
         # in a comment, and the zero-run notes must be requested.
         if FILTERED_ZERO_MATCH_LINE not in text:
@@ -314,7 +314,7 @@ def shipped_mode_problems() -> list[str]:
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
-            problems.append(f"MODE     cannot read {path.relative_to(ROOT)}: {exc}")
+            problems.append(f"MODE     cannot read {rel_display(path)}: {exc}")
             continue
         if "zig build test -Doptimize=ReleaseFast" not in text:
             continue
@@ -324,7 +324,7 @@ def shipped_mode_problems() -> list[str]:
         masked = any("print_test_skips" in ln and "|" in ln and "|| true" in ln for ln in lines)
         if masked:
             problems.append(
-                f"MODE     shipped-mode tests in {path.relative_to(ROOT)} pipe "
+                f"MODE     shipped-mode tests in {rel_display(path)} pipe "
                 "print_test_skips.sh through grep with '|| true'; a failing "
                 "probe would be masked and the green run would state no skips. "
                 "Capture the notes first, then grep them"
@@ -339,12 +339,12 @@ def v4_mode_problems() -> list[str]:
         try:
             text = source.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
-            problems.append(f"MODE     cannot read {source.relative_to(ROOT)}: {exc}")
+            problems.append(f"MODE     cannot read {rel_display(source)}: {exc}")
             continue
         if V4_RUN not in text:
             continue
         lines = text.splitlines()
-        where = str(source.relative_to(ROOT))
+        where = rel_display(source)
         # The note must be echoed, not merely mentioned: a comment naming
         # the test while no branch prints it reads as a pass for a test
         # that skipped (the FILTER branch once did exactly that).
@@ -386,7 +386,7 @@ def baseline_main_problems() -> list[str]:
         try:
             text = source.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
-            problems.append(f"MODE     cannot read {source.relative_to(ROOT)}: {exc}")
+            problems.append(f"MODE     cannot read {rel_display(source)}: {exc}")
             continue
         if BASELINE_MAIN_RUN not in text or BASELINE_FILTER not in text:
             continue
@@ -397,7 +397,7 @@ def baseline_main_problems() -> list[str]:
             for ln in text.splitlines()
         ):
             problems.append(
-                f"MODE     the baseline-main tests in {source.relative_to(ROOT)} never "
+                f"MODE     the baseline-main tests in {rel_display(source)} never "
                 "print the 'matched no test in test_engine' zero-run note; that "
                 "step runs test-baseline-main only, so the summary count alone "
                 "reads as the whole baseline suite"
@@ -451,10 +451,7 @@ def skip_sites(path: Path) -> list[tuple[str, int, str]]:
     which no note can match, so it fails until it sits inside a test.
     """
     text = path.read_text(encoding="utf-8", errors="replace")
-    try:
-        where = str(path.resolve().relative_to(ROOT))
-    except ValueError:
-        where = str(path)
+    where = rel_display(path.resolve())
     sites = []
     current = ""
     for number, raw in enumerate(text.splitlines(), start=1):

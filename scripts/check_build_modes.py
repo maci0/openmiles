@@ -60,7 +60,7 @@ import re
 import sys
 from pathlib import Path
 
-from gate_common import ROOT, gate_parser, main_guard
+from gate_common import ROOT, gate_parser, main_guard, rel_display
 
 PROG = "check_build_modes.py"
 SHIPPED = "ReleaseFast"
@@ -255,10 +255,7 @@ def missing_unoptimized_steps() -> list[str]:
 
 def display_path(path: Path) -> str:
     """Return `path` relative to the tree root, or the path itself."""
-    try:
-        return str(path.relative_to(ROOT))
-    except ValueError:
-        return str(path)
+    return rel_display(path)
 
 
 def _judge(

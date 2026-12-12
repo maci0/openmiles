@@ -27,7 +27,7 @@ import re
 import sys
 from typing import NamedTuple
 
-from gate_common import ROOT, gate_parser, main_guard
+from gate_common import ROOT, gate_parser, main_guard, rel_display
 
 PROG = "check_vendored.py"
 
@@ -313,7 +313,7 @@ def entry_problems(name, entry):
     First-party files have no upstream, so the commit, version and source
     checks skip them.
     """
-    readme = README.relative_to(ROOT)
+    readme = rel_display(README)
     findings = []
     if entry is None:
         findings.append(f"{name} UNDOCUMENTED  no section in {readme}")
@@ -405,7 +405,7 @@ def shipped_readme_problems(entries):
     matters most: scanners match advisories against it, so a stale front page
     claims code no advisory was checked against.
     """
-    readme = SHIPPED_README.relative_to(ROOT)
+    readme = rel_display(SHIPPED_README)
     vendored = {entry.package: entry for entry in entries.values() if not entry.first_party}
     rows = shipped_readme_rows()
     if not rows:
@@ -422,7 +422,7 @@ def shipped_readme_problems(entries):
         if entry is None:
             findings.append(
                 f"{readme} UNKNOWN  its table lists {package}, which "
-                f"{README.relative_to(ROOT)} records no vendored package for"
+                f"{rel_display(README)} records no vendored package for"
             )
             continue
         if None in {entry.version, entry.source, entry.license}:
@@ -432,17 +432,17 @@ def shipped_readme_problems(entries):
         if row["source"] != entry.source:
             findings.append(
                 f"{readme} SOURCE  {package} links {row['source']}, "
-                f"{README.relative_to(ROOT)} records {entry.source}"
+                f"{rel_display(README)} records {entry.source}"
             )
         if row["version"] != entry.version:
             findings.append(
                 f"{readme} VERSION  {package} states {row['version']}, "
-                f"{README.relative_to(ROOT)} records {entry.version}"
+                f"{rel_display(README)} records {entry.version}"
             )
         if license_tokens(row["license"]) != license_tokens(entry.license):
             findings.append(
                 f"{readme} LICENSE  {package} states {row['license']!r}, "
-                f"{README.relative_to(ROOT)} records {entry.license!r}"
+                f"{rel_display(README)} records {entry.license!r}"
             )
     findings += [
         f"{readme} UNLISTED  {package} is vendored but its table does not list it"
@@ -514,14 +514,14 @@ def main():  # ruff: ignore[complex-structure]
     if nested:
         for finding in nested:
             print(finding, file=sys.stderr)
-        print(f"{len(nested)} finding(s) disagree with {SUMS.relative_to(ROOT)}", file=sys.stderr)
+        print(f"{len(nested)} finding(s) disagree with {rel_display(SUMS)}", file=sys.stderr)
         return 1
 
     if args.update:
         # Bytes, not write_text: deps/ is `-text` in .gitattributes (digests
         # match on-disk bytes), and Windows would write CRLF.
         SUMS.write_bytes("".join(f"{on_disk[n]}  {n}\n" for n in sorted(on_disk)).encode())
-        print(f"updated {SUMS.relative_to(ROOT)} with {len(on_disk)} entries")
+        print(f"updated {rel_display(SUMS)} with {len(on_disk)} entries")
         return 0
 
     recorded, malformed = read_sums()
@@ -556,8 +556,8 @@ def main():  # ruff: ignore[complex-structure]
         return 1
 
     print(
-        f"{len(on_disk)} vendored file(s) match {SUMS.relative_to(ROOT)}, and the "
-        f"dependency table in {SHIPPED_README.relative_to(ROOT)} matches {README.relative_to(ROOT)}"
+        f"{len(on_disk)} vendored file(s) match {rel_display(SUMS)}, and the "
+        f"dependency table in {rel_display(SHIPPED_README)} matches {rel_display(README)}"
     )
     return 0
 

@@ -29,7 +29,7 @@ import re
 import sys
 from pathlib import Path
 
-from gate_common import ROOT, gate_parser, main_guard
+from gate_common import ROOT, gate_parser, main_guard, rel_display
 
 PROG = "check_config_docs.py"
 
@@ -63,7 +63,7 @@ FACTOR_RE = re.compile(r"^\d+(?:\s*\*\s*\d+)*$")
 def read(path: Path) -> str:
     """Read one tree file as UTF-8 text, naming it when absent."""
     if not path.is_file():
-        msg = f"{path.relative_to(ROOT)} is absent"
+        msg = f"{rel_display(path)} is absent"
         raise ValueError(msg)
     return path.read_text(encoding="utf-8")
 
@@ -75,13 +75,13 @@ def parse_int_constant(text: str, name: str, path: Path) -> int:
             continue
         value = match.group("value").strip()
         if not FACTOR_RE.match(value):
-            msg = f"{path.relative_to(ROOT)} {name} is not a product of literals: {value!r}"
+            msg = f"{rel_display(path)} {name} is not a product of literals: {value!r}"
             raise ValueError(msg)
         result = 1
         for factor in value.split("*"):
             result *= int(factor.strip())
         return result
-    msg = f"no {name} constant in {path.relative_to(ROOT)}"
+    msg = f"no {name} constant in {rel_display(path)}"
     raise ValueError(msg)
 
 
@@ -90,7 +90,7 @@ def parse_string_constant(text: str, name: str, path: Path) -> str:
     for match in STRING_RE.finditer(text):
         if match.group("name") == name:
             return match.group("value")
-    msg = f"no {name} constant in {path.relative_to(ROOT)}"
+    msg = f"no {name} constant in {rel_display(path)}"
     raise ValueError(msg)
 
 
@@ -99,7 +99,7 @@ def parse_string_array(text: str, name: str, path: Path) -> list[str]:
     for match in STRING_ARRAY_RE.finditer(text):
         if match.group("name") == name:
             return re.findall(r'"([^"]*)"', match.group("body"))
-    msg = f"no {name} array in {path.relative_to(ROOT)}"
+    msg = f"no {name} array in {rel_display(path)}"
     raise ValueError(msg)
 
 
@@ -114,7 +114,7 @@ def document_problems(path: Path, text: str, required: list[tuple[str, str]]) ->
         if needle in text:
             continue
         print(
-            f"{path.relative_to(ROOT)} STALE     {what}: the document does not say {needle!r}",
+            f"{rel_display(path)} STALE     {what}: the document does not say {needle!r}",
             file=sys.stderr,
         )
         bad.append(f"{path.name} {what}")
@@ -191,7 +191,7 @@ def main() -> int:
     # is true only while the conjunction keeps both halves. The mode half is
     # pinned here; the flag half by the unit test beside build_default_debug.
     if "builtin.mode == .debug" not in logger:
-        rel = LOGGER.relative_to(ROOT)
+        rel = rel_display(LOGGER)
         print(f"{rel} STALE     the OPENMILES_DEBUG default: no Debug-mode gate", file=sys.stderr)
         problems.append(f"{LOGGER.name} build default")
     problems += document_problems(

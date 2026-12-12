@@ -257,8 +257,9 @@ The optional second argument writes a `SHA256SUMS` covering exactly the
 archive entries for `sha256sum -c` after unpacking. The script creates the
 manifest directory. The archive directory must already exist. Every run
 writes `<output.zip>.sha256` beside the zip, and the release publishes both.
-Run `sha256sum -c <output.zip>.sha256` in the download directory to verify
-the zip before unpacking.
+Run `sha256sum -c <output.zip>.sha256` (BSD/macOS: `shasum -a 256 -c
+<output.zip>.sha256`) in the download directory to verify the zip before
+unpacking.
 
 The packager fixes entry order and timestamps (`SOURCE_DATE_EPOCH` in UTC,
 defaulting to the HEAD commit time) and strips host metadata. The release
@@ -271,7 +272,8 @@ and timezone. The release workflow also requires a byte-identical DLL
 when rebuilt from a second path with different locale and timezone.
 
 Vendored headers ship with `deps/SHA256SUMS` and `SBOM.cdx.json`, so
-`cd deps && sha256sum -c SHA256SUMS` passes after unpacking.
+`cd deps && sha256sum -c SHA256SUMS` (BSD/macOS: `shasum -a 256 -c
+SHA256SUMS`) passes after unpacking.
 `package_release.sh` stages only its listed entries. In CI, `make lint`
 runs `make check-release-archive` to verify that list includes every file
 recorded in `deps/SHA256SUMS` or linked by the shipped docs.

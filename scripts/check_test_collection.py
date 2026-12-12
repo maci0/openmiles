@@ -47,7 +47,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-from gate_common import ROOT, checked_zig, deterministic_env, gate_parser, main_guard, zig_unescape
+from gate_common import (
+    ROOT,
+    checked_zig,
+    deterministic_env,
+    gate_parser,
+    main_guard,
+    rel_display,
+    zig_unescape,
+)
 
 PROG = "check_test_collection.py"
 EXPECTED_TEST_BINARIES = 2  # test_root.zig + engine_test_root.zig
@@ -81,7 +89,7 @@ def declared_tests():
     for path in sorted((ROOT / "src").rglob("*.zig")):
         text = _read_src(path)
         for name in (zig_unescape(n) for n in TEST_DECL.findall(text)):
-            names.setdefault(name, []).append(str(path.relative_to(ROOT)))
+            names.setdefault(name, []).append(rel_display(path))
     return names
 
 
@@ -92,7 +100,7 @@ def anonymous_tests() -> list[str]:
         text = _read_src(path)
         for match in ANON_TEST_DECL.finditer(text):
             line = text.count("\n", 0, match.start()) + 1
-            places.append(f"{path.relative_to(ROOT)}:{line}")
+            places.append(f"{rel_display(path)}:{line}")
     return places
 
 

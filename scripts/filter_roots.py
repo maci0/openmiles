@@ -75,7 +75,19 @@ def _is_path_import(relative: str) -> bool:
     missing listed file would fail every root closed. A path import
     that names a missing file still raises when read, failing closed.
     """
-    return "/" in relative or relative.endswith(".zig")
+    return "/" in relative or "\\" in relative or relative.endswith(".zig")
+
+
+def _join_import(base: Path, relative: str) -> Path:
+    """Join an import string to `base`, either separator spelling.
+
+    Zig spells import paths with `/` on every host, but a file edited on
+    Windows can carry `\\`; `Path / "engine\\\\asi.zig"` on POSIX is one
+    component naming no file, so the gate would miss the import (and
+    fail closed on a name that does exist). Normalize to `/` first:
+    `pathlib` splits on the host separator only.
+    """
+    return base / relative.replace("\\", "/")
 
 
 def root_files(root_file: Path) -> list[Path]:
@@ -101,7 +113,7 @@ def root_files(root_file: Path) -> list[Path]:
     for relative in _imports_of(root_file):
         if not _is_path_import(relative):
             continue
-        path = base / relative
+        path = _join_import(base, relative)
         if path.resolve() == root_file.resolve():
             continue
         add(path)
@@ -116,7 +128,7 @@ def root_files(root_file: Path) -> list[Path]:
     # files reach it through the openmiles module by name).
     hub = (ROOT / "src" / "root.zig").resolve()
     for path in files.copy():
-        if hub in {(path.parent / rel).resolve() for rel in _imports_of(path)}:
+        if hub in {_join_import(path.parent, rel).resolve() for rel in _imports_of(path)}:
             add(hub)
     return files
 
@@ -126,7 +138,7 @@ def _add_list_file_imports(path: Path, add: Callable[[Path], None]) -> None:
     for relative in _imports_of(path):
         if not _is_path_import(relative):
             continue
-        add(path.parent / relative)
+        add(_join_import(path.parent, relative))
 
 
 def _is_list_file(path: Path) -> bool:

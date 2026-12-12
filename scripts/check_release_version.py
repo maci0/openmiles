@@ -67,7 +67,7 @@ import shutil
 import subprocess
 import sys
 
-from gate_common import ROOT, deterministic_env, gate_parser, main_guard
+from gate_common import ROOT, deterministic_env, gate_parser, main_guard, rel_display
 
 PROG = "check_release_version.py"
 
@@ -115,7 +115,7 @@ def declared_version() -> str:
     """Return the `.version` build.zig.zon declares."""
     match = ZON_VERSION_RE.search(ZON.read_text(encoding="utf-8"))
     if not match:
-        msg = f"no .version in {ZON.relative_to(ROOT)}"
+        msg = f"no .version in {rel_display(ZON)}"
         raise ValueError(msg)
     return match.group(1)
 
@@ -276,21 +276,21 @@ def sbom_problems(version: str) -> list[str]:
     try:
         sbom = json.loads(SBOM.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        return [f"MISSING    {SBOM.relative_to(ROOT)} unreadable: {exc}"]
+        return [f"MISSING    {rel_display(SBOM)} unreadable: {exc}"]
     problems = []
     component = sbom.get("metadata", {}).get("component", {})
     sbom_version = component.get("version")
     bom_ref = component.get("bom-ref", "")
     if not sbom_version:
-        problems.append(f"MISSING    {SBOM.relative_to(ROOT)} metadata.component.version is absent")
+        problems.append(f"MISSING    {rel_display(SBOM)} metadata.component.version is absent")
     elif sbom_version != version:
         problems.append(
-            f"CONFLICT   {SBOM.relative_to(ROOT)} names {sbom_version}, "
+            f"CONFLICT   {rel_display(SBOM)} names {sbom_version}, "
             f"build.zig.zon names {version}; run scripts/gen_sbom.py"
         )
     if bom_ref and version not in bom_ref:
         problems.append(
-            f"CONFLICT   {SBOM.relative_to(ROOT)} bom-ref {bom_ref!r} does not name "
+            f"CONFLICT   {rel_display(SBOM)} bom-ref {bom_ref!r} does not name "
             f"{version}; run scripts/gen_sbom.py"
         )
     return problems
@@ -301,15 +301,15 @@ def test_version_problems(version: str) -> list[str]:
     try:
         text = TEST_UTILS.read_text(encoding="utf-8")
     except OSError as exc:
-        return [f"MISSING    {TEST_UTILS.relative_to(ROOT)} unreadable: {exc}"]
+        return [f"MISSING    {rel_display(TEST_UTILS)} unreadable: {exc}"]
     match = TEST_VERSION_FALLBACK_RE.search(text)
     if match is None:
-        return [f"MISSING    {TEST_UTILS.relative_to(ROOT)} fallback TEST_VERSION is absent"]
+        return [f"MISSING    {rel_display(TEST_UTILS)} fallback TEST_VERSION is absent"]
     fallback = match.group(1)
     if fallback != version:
         return [
             (
-                f"CONFLICT   {TEST_UTILS.relative_to(ROOT)} fallback TEST_VERSION names "
+                f"CONFLICT   {rel_display(TEST_UTILS)} fallback TEST_VERSION names "
                 f"{fallback}, build.zig.zon names {version}; bump the fallback with .version"
             )
         ]

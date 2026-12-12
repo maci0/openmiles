@@ -41,7 +41,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from check_vendored import DEPS, nested_licenses, read_sums, readme_entries
-from gate_common import ROOT, gate_parser, main_guard
+from gate_common import ROOT, gate_parser, main_guard, rel_display
 
 PROG = "gen_sbom.py"
 SBOM = ROOT / "SBOM.cdx.json"
@@ -336,7 +336,7 @@ def pip_components_from(
         match = PIP_PIN_RE.match(line)
         if not match:
             sys.exit(
-                f"{path.relative_to(ROOT)}:{lineno}: {line!r} is not an exact == pin "
+                f"{rel_display(path)}:{lineno}: {line!r} is not an exact == pin "
                 f"carrying at least one --hash=sha256"
             )
         name, version, hashes = match.groups()
@@ -345,7 +345,7 @@ def pip_components_from(
             sys.exit(f"error: {name} has no license for {label}; check it before recording it")
         digests = PIP_HASH_RE.findall(hashes)
         if len(set(digests)) != len(digests):
-            sys.exit(f"{path.relative_to(ROOT)}:{lineno}: {name} repeats a digest")
+            sys.exit(f"{rel_display(path)}:{lineno}: {name} repeats a digest")
         components.append(
             {
                 "type": "library",
@@ -367,7 +367,7 @@ def pip_components_from(
             }
         )
     if not components:
-        sys.exit(f"error: {path.relative_to(ROOT)} declares no package")
+        sys.exit(f"error: {rel_display(path)} declares no package")
     return components
 
 
@@ -397,7 +397,7 @@ def action_components() -> list[dict[str, object]]:
         for raw in USES_RE.findall(text):
             if not any(raw == f"{p}@{s}" for p, s, _ in pinned):
                 sys.exit(
-                    f"error: {path.relative_to(ROOT)}: action {raw!r} is not pinned to a "
+                    f"error: {rel_display(path)}: action {raw!r} is not pinned to a "
                     f"40-hex SHA with a '# vX.Y.Z' tag comment"
                 )
         for name, sha, version in pinned:
@@ -408,7 +408,7 @@ def action_components() -> list[dict[str, object]]:
                     f"{prior[0]} ({prior[1]}) vs {sha} ({version})"
                 )
     if not found:
-        sys.exit(f"error: no pinned GitHub Action in {WORKFLOWS.relative_to(ROOT)}")
+        sys.exit(f"error: no pinned GitHub Action in {rel_display(WORKFLOWS)}")
     components = []
     for name in sorted(found):
         sha, version = found[name]
@@ -572,7 +572,7 @@ def project_version() -> str:
     """Read the project version from build.zig.zon."""
     match = ZON_VERSION_RE.search(ZON.read_text(encoding="utf-8"))
     if not match:
-        sys.exit(f"error: no .version in {ZON.relative_to(ROOT)}")
+        sys.exit(f"error: no .version in {rel_display(ZON)}")
     return match.group(1)
 
 
@@ -588,7 +588,7 @@ def zig_component() -> dict[str, object]:
     """
     match = ZON_ZIG_VERSION_RE.search(ZON.read_text(encoding="utf-8"))
     if not match:
-        sys.exit(f"error: no .minimum_zig_version in {ZON.relative_to(ROOT)}")
+        sys.exit(f"error: no .minimum_zig_version in {rel_display(ZON)}")
     version = match.group(1)
     pins = makefile_pins()
     hashes = []
@@ -752,7 +752,7 @@ def document() -> dict[str, object]:
     """The CycloneDX document, in a fixed key order so the bytes are stable."""
     version = project_version()
     if PROJECT_LICENSE_BANNER not in LICENSE.read_text(encoding="utf-8"):
-        sys.exit(f"error: {LICENSE.relative_to(ROOT)} is not the license {PROJECT_LICENSE} names")
+        sys.exit(f"error: {rel_display(LICENSE)} is not the license {PROJECT_LICENSE} names")
     # read_sums returns (recorded, malformed); check_vendored.py reports the
     # malformed lines.
     recorded, _ = read_sums()
@@ -805,21 +805,21 @@ def main() -> int:
     text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
     if args.check:
         if not SBOM.exists():
-            print(f"{SBOM.relative_to(ROOT)} MISSING  run scripts/gen_sbom.py", file=sys.stderr)
+            print(f"{rel_display(SBOM)} MISSING  run scripts/gen_sbom.py", file=sys.stderr)
             return 1
         if SBOM.read_bytes().decode("utf-8") != text:
             print(
-                f"{SBOM.relative_to(ROOT)} STALE  does not match the tree; run scripts/gen_sbom.py",
+                f"{rel_display(SBOM)} STALE  does not match the tree; run scripts/gen_sbom.py",
                 file=sys.stderr,
             )
             return 1
-        print(f"{SBOM.relative_to(ROOT)} matches the tree")
+        print(f"{rel_display(SBOM)} matches the tree")
         return 0
 
     # Bytes, not write_text: on Windows CRLF would read as a diff to the next
     # run's comparison and to git.
     SBOM.write_bytes(text.encode("utf-8"))
-    print(f"wrote {SBOM.relative_to(ROOT)} ({len(doc['components'])} components)")
+    print(f"wrote {rel_display(SBOM)} ({len(doc['components'])} components)")
     return 0
 
 

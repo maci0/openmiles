@@ -93,6 +93,21 @@ def _refuse_as_cli() -> None:
 _refuse_as_cli()
 
 
+def rel_display(path: Path) -> str:
+    """Repo-relative path spelled with `/`, for gate diagnostics.
+
+    `str(Path.relative_to(ROOT))` uses the host separator: on Windows a
+    finding reads `src\\engine\\asi.zig`, which matches neither the
+    `src/engine/asi.zig` spelling the docs and threat-model pins use nor
+    a substring check against it. Diagnostics only; filesystem access
+    keeps the native `Path`.
+    """
+    try:
+        return path.relative_to(ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
 def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """Environment for gate subprocesses, pinned like the Makefile.
 

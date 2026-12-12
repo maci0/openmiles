@@ -33,6 +33,7 @@ from gate_common import (
     gate_parser,
     main_guard,
     prefix_map_flags,
+    rel_display,
 )
 
 PROG = "check_examples.py"
@@ -194,7 +195,7 @@ def main() -> int:
                 )
             if proc.returncode != 0:
                 problems.append(
-                    f"{doc.relative_to(ROOT)}:{line} COMPILE    "
+                    f"{rel_display(doc)}:{line} COMPILE    "
                     f"block {index} (OPENMILES_MSS_VERSION={version}) does not compile: "
                     + " ".join(proc.stderr.split())[:400]
                 )
@@ -203,7 +204,7 @@ def main() -> int:
         print(problem, file=sys.stderr)
     if problems:
         return 1
-    print(f"checked {checked} C snippet(s) against {MSS_H.relative_to(ROOT)}")
+    print(f"checked {checked} C snippet(s) against {rel_display(MSS_H)}")
 
     return 0
 

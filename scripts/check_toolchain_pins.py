@@ -48,7 +48,7 @@ import hashlib
 import re
 import sys
 
-from gate_common import ROOT, gate_parser, main_guard
+from gate_common import ROOT, gate_parser, main_guard, rel_display
 
 PROG = "check_toolchain_pins.py"
 
@@ -209,7 +209,7 @@ UPPER_WORD_RE = re.compile(r"\b([A-Z][A-Z0-9_]{1,})\b")
 
 def read(path):
     if not path.is_file():
-        print(f"{path.relative_to(ROOT)} MISSING   expected file is absent", file=sys.stderr)
+        print(f"{rel_display(path)} MISSING   expected file is absent", file=sys.stderr)
         return None
     return path.read_text(encoding="utf-8")
 
@@ -225,7 +225,7 @@ def makefile_var(text, name):
 def first(text, pattern, label, path):
     m = re.search(pattern, text, re.MULTILINE)
     if not m:
-        print(f"{path.relative_to(ROOT)} UNPINNED  no {label}", file=sys.stderr)
+        print(f"{rel_display(path)} UNPINNED  no {label}", file=sys.stderr)
         return None
     return m.group(1)
 
@@ -307,7 +307,7 @@ def zig_workflow_problems(path, text):
     against the Makefile's ZIG_*_SHA256 before extraction, and no setup-zig
     resolver (it would download unverified bytes the pin never named).
     """
-    label = path.relative_to(ROOT)
+    label = rel_display(path)
     bad = []
     if ".minimum_zig_version" not in text:
         print(f"{label} UNPINNED  never reads the zig version from build.zig.zon", file=sys.stderr)
@@ -349,7 +349,7 @@ def zig_download_problems(path, text):
     shellcheck. A setup-zig resolver would download unverified bytes the pin
     never named, so its presence is itself reported.
     """
-    label = path.relative_to(ROOT)
+    label = rel_display(path)
     bad = []
     if "goto-bus-stop/setup-zig" in text:
         print(
@@ -387,10 +387,16 @@ def derived_pin_problems(path, text, names):
     bad = []
     for name in names:
         if f"s/^{name} := " not in text:
-            print(f"{path.relative_to(ROOT)} UNPINNED  does not read {name} from the Makefile", file=sys.stderr)
+            print(
+                f"{rel_display(path)} UNPINNED  does not read {name} from the Makefile",
+                file=sys.stderr,
+            )
             bad.append(name)
     if re.search(r"(?:uv tool install|pipx install) [\"']?[a-z-]+==\d", text):
-        print(f"{path.relative_to(ROOT)} DRIFT     a tool version is a literal, not the pinned one", file=sys.stderr)
+        print(
+            f"{rel_display(path)} DRIFT     a tool version is a literal, not the pinned one",
+            file=sys.stderr,
+        )
         bad.append("tool literals")
     return bad
 
@@ -406,7 +412,7 @@ def shellcheck_verify_problems(path, text):
     bad = []
     if "SHELLCHECK_SHA256" not in text:
         print(
-            f"{path.relative_to(ROOT)} UNVERIFIED  installs shellcheck without reading "
+            f"{rel_display(path)} UNVERIFIED  installs shellcheck without reading "
             "SHELLCHECK_SHA256 from the Makefile"
         , file=sys.stderr)
         bad.append("SHELLCHECK_SHA256 source")
@@ -417,7 +423,7 @@ def shellcheck_verify_problems(path, text):
     if "UV_VERSION" in text:
         if "UV_SHA256" not in text:
             print(
-                f"{path.relative_to(ROOT)} UNVERIFIED  installs uv without reading "
+                f"{rel_display(path)} UNVERIFIED  installs uv without reading "
                 "UV_SHA256 from the Makefile"
             , file=sys.stderr)
             bad.append("UV_SHA256 source")
@@ -428,7 +434,7 @@ def shellcheck_verify_problems(path, text):
         vfy_at = text.find("sha256sum -c", dl_at) if dl_at >= 0 else -1
         if dl_at < 0 or ex_at < 0 or vfy_at < 0 or not (dl_at < vfy_at < ex_at):
             print(
-                f"{path.relative_to(ROOT)} UNVERIFIED  unpacks the uv tarball "
+                f"{rel_display(path)} UNVERIFIED  unpacks the uv tarball "
                 "without a sha256sum -c check before it"
             , file=sys.stderr)
             bad.append("UV_SHA256 verify order")
@@ -439,7 +445,7 @@ def shellcheck_verify_problems(path, text):
     if "GH_VERSION" in text:
         if "GH_SHA256" not in text:
             print(
-                f"{path.relative_to(ROOT)} UNVERIFIED  installs gh without reading "
+                f"{rel_display(path)} UNVERIFIED  installs gh without reading "
                 "GH_SHA256 from the Makefile"
             , file=sys.stderr)
             bad.append("GH_SHA256 source")
@@ -448,13 +454,13 @@ def shellcheck_verify_problems(path, text):
         vfy_at = text.find("sha256sum -c", dl_at) if dl_at >= 0 else -1
         if dl_at < 0 or ex_at < 0 or vfy_at < 0 or not (dl_at < vfy_at < ex_at):
             print(
-                f"{path.relative_to(ROOT)} UNVERIFIED  unpacks the gh tarball "
+                f"{rel_display(path)} UNVERIFIED  unpacks the gh tarball "
                 "without a sha256sum -c check before it"
             , file=sys.stderr)
             bad.append("GH_SHA256 verify order")
     if verify_at < 0 or extract_at < 0 or verify_at > extract_at:
         print(
-            f"{path.relative_to(ROOT)} UNVERIFIED  unpacks the shellcheck tarball "
+            f"{rel_display(path)} UNVERIFIED  unpacks the shellcheck tarball "
             "without a sha256sum -c check before it"
         , file=sys.stderr)
         bad.append("SHELLCHECK_SHA256 verify order")
@@ -486,13 +492,16 @@ def ambient_steering_problems():
         return ["build.zig missing"]
     m = AMBIENT_BUILD_ZIG_RE.search(build_text)
     if m is None:
-        print(f"{BUILD_ZIG.relative_to(ROOT)} UNPINNED  no ambient-steering refusal list", file=sys.stderr)
+        print(
+            f"{rel_display(BUILD_ZIG)} UNPINNED  no ambient-steering refusal list",
+            file=sys.stderr,
+        )
         bad.append("build.zig ambient steering")
     else:
         quoted = DOUBLE_QUOTED_RE.findall(m.group("body"))
         got = {name for name in quoted if not name.startswith("ZIG_")}
         if got != want:
-            report(BUILD_ZIG.relative_to(ROOT), got)
+            report(rel_display(BUILD_ZIG), got)
             bad.append("build.zig ambient steering")
     gate_text = read(ROOT / "scripts" / "gate_common.py")
     if gate_text is not None:
@@ -515,14 +524,14 @@ def ambient_steering_problems():
         steering = [g for g in AMBIENT_MAKEFILE_RE.findall(make_text) if "CFLAGS" in g]
         if len(steering) != 1:
             print(
-                f"{MAKEFILE.relative_to(ROOT)} UNPINNED  "
+                f"{rel_display(MAKEFILE)} UNPINNED  "
                 "expected one C-steering unexport line"
             , file=sys.stderr)
             bad.append("Makefile ambient steering")
         else:
             got = set(UPPER_WORD_RE.findall(steering[0]))
             if got != want:
-                report(MAKEFILE.relative_to(ROOT), got)
+                report(rel_display(MAKEFILE), got)
                 bad.append("Makefile ambient steering")
     for rel in ("scripts/package_release.sh", "scripts/check_all_versions.sh"):
         text = read(ROOT / rel)
@@ -553,7 +562,7 @@ def c_flag_problems():
     base_m = C_FLAGS_BUILD_ZIG_RE.search(build_text)
     extra_m = C_FLAGS_HARNESS_RE.search(build_text)
     if base_m is None or extra_m is None:
-        print(f"{BUILD_ZIG.relative_to(ROOT)} UNPINNED  no c_flags/c_flags_harness", file=sys.stderr)
+        print(f"{rel_display(BUILD_ZIG)} UNPINNED  no c_flags/c_flags_harness", file=sys.stderr)
         return ["build.zig C flags"]
     build_flags = QUOTED_RE.findall(base_m.group("body")) + QUOTED_RE.findall(extra_m.group("body"))
     if "-Werror" not in QUOTED_RE.findall(base_m.group("body")):
@@ -567,7 +576,7 @@ def c_flag_problems():
             continue
         m = pattern.search(text)
         if not m:
-            print(f"{path.relative_to(ROOT)} UNPINNED  no {label}", file=sys.stderr)
+            print(f"{rel_display(path)} UNPINNED  no {label}", file=sys.stderr)
             bad.append(f"{path.name} C flags")
             continue
         found[path] = QUOTED_RE.findall(m.group("body"))
@@ -585,7 +594,7 @@ def c_flag_problems():
         only_build = sorted(set(build_flags) - set(flags))
         only_other = sorted(set(flags) - set(build_flags))
         print(
-            f"{path.relative_to(ROOT)} DRIFT     the C warning set differs from "
+            f"{rel_display(path)} DRIFT     the C warning set differs from "
             f"c_flags + c_flags_harness in build.zig "
             f"(build only: {', '.join(only_build) or 'none'}; "
             f"gate only: {', '.join(only_other) or 'none'})"
@@ -767,18 +776,21 @@ def tools_requirements_problems(pins):
         got = hashlib.sha256(TOOLS_REQUIREMENTS.read_bytes()).hexdigest()
         if got != want:
             print(
-                f"{TOOLS_REQUIREMENTS.relative_to(ROOT)} DRIFT     file digest {got} is not "
+                f"{rel_display(TOOLS_REQUIREMENTS)} DRIFT     file digest {got} is not "
                 f"TOOLS_REQUIREMENTS_SHA256 {want} in the Makefile"
             , file=sys.stderr)
             bad.append("TOOLS_REQUIREMENTS_SHA256")
     for tool, var in (("ruff", "RUFF_VERSION"), ("yamllint", "YAMLLINT_VERSION")):
         m = re.search(rf"^{tool}==(\S+)", text, re.MULTILINE)
         if not m:
-            print(f"{TOOLS_REQUIREMENTS.relative_to(ROOT)} UNPINNED  {tool} is not pinned there", file=sys.stderr)
+            print(
+                f"{rel_display(TOOLS_REQUIREMENTS)} UNPINNED  {tool} is not pinned there",
+                file=sys.stderr,
+            )
             bad.append(f"{var} tools file")
         elif pins.get(var) and m.group(1).rstrip("\\") != pins[var]:
             print(
-                f"{TOOLS_REQUIREMENTS.relative_to(ROOT)} DRIFT     {tool} is {m.group(1)} "
+                f"{rel_display(TOOLS_REQUIREMENTS)} DRIFT     {tool} is {m.group(1)} "
                 f"there, Makefile pins {pins[var]}"
             , file=sys.stderr)
             bad.append(f"{var} tools file")
@@ -801,7 +813,7 @@ def pefile_requirements_problems(pins):
         got = hashlib.sha256(PEFILE_REQUIREMENTS.read_bytes()).hexdigest()
         if got != want:
             print(
-                f"{PEFILE_REQUIREMENTS.relative_to(ROOT)} DRIFT     file digest {got} is not "
+                f"{rel_display(PEFILE_REQUIREMENTS)} DRIFT     file digest {got} is not "
                 f"REQUIREMENTS_SHA256 {want} in the Makefile"
             , file=sys.stderr)
             bad.append("REQUIREMENTS_SHA256")
@@ -844,14 +856,14 @@ def tool_install_problems(pins):
         for m in re.finditer(r"^\s*uv tool install[^\n]*", text, re.MULTILINE):
             line = m.group(0)
             print(
-                f"{path.relative_to(ROOT)} UNPINNED  {line.strip()!r} bypasses the "
+                f"{rel_display(path)} UNPINNED  {line.strip()!r} bypasses the "
                 "hash-pinned scripts/requirements-tools.txt"
             , file=sys.stderr)
             bad.append(f"{path.name} tool install")
         for m in re.finditer(r"uv venv[^\n]*--python\s+(\S+)", text):
             if not m.group(1).startswith('"$'):
                 print(
-                    f"{path.relative_to(ROOT)} DRIFT     uv venv --python {m.group(1)} is a "
+                    f"{rel_display(path)} DRIFT     uv venv --python {m.group(1)} is a "
                     "literal, not PYTHON_VERSION read from the Makefile"
                 , file=sys.stderr)
                 bad.append(f"{path.name} venv python")
@@ -875,7 +887,7 @@ def uv_env_problems(path, text):
         found = re.search(pat, text)
         if found:
             print(
-                f"{path.relative_to(ROOT)} UNPINNED  {found.group(0).strip()!r} widens "
+                f"{rel_display(path)} UNPINNED  {found.group(0).strip()!r} widens "
                 "uv index resolution past the named --default-index"
             , file=sys.stderr)
             bad.append(f"{path.name} index env")
@@ -930,7 +942,7 @@ def uv_workflow_ambient_problems(path, text, cmd_re):
             )
             if not cleared:
                 print(
-                    f"{path.relative_to(ROOT)} UNPINNED  {cmd.strip()!r} leaves "
+                    f"{rel_display(path)} UNPINNED  {cmd.strip()!r} leaves "
                     f"{needle} ambient, so a job-level index env widens "
                     "resolution past the named --default-index"
                 , file=sys.stderr)
@@ -1002,13 +1014,13 @@ def uv_index_problems(pins):
             window = " ".join(text[m.start(1) :].split("\n", 2)[:2])
             if "--no-config" not in window:
                 print(
-                    f"{path.relative_to(ROOT)} UNPINNED  {cmd.strip()!r} omits "
+                    f"{rel_display(path)} UNPINNED  {cmd.strip()!r} omits "
                     "--no-config, so a stray uv.toml/pyproject.toml widens resolution"
                 , file=sys.stderr)
                 bad.append(f"{path.name} uv config")
             if cmd.startswith("uv pip install") and "--require-hashes" not in window:
                 print(
-                    f"{path.relative_to(ROOT)} UNVERIFIED  {cmd.strip()!r} omits --require-hashes"
+                    f"{rel_display(path)} UNVERIFIED  {cmd.strip()!r} omits --require-hashes"
                 , file=sys.stderr)
                 bad.append(f"{path.name} uv hashes")
             if cmd.startswith("uv venv"):
@@ -1091,7 +1103,7 @@ def ambient_index_problems(path, text, match, cmd):
         )
         if not cleared:
             print(
-                f"{path.relative_to(ROOT)} UNPINNED  {cmd.strip()!r} leaves "
+                f"{rel_display(path)} UNPINNED  {cmd.strip()!r} leaves "
                 f"{needle} ambient, so an ambient index env widens "
                 "resolution past the named --default-index"
             , file=sys.stderr)
@@ -1111,7 +1123,7 @@ def index_flag_problems(path, text):
         flag = re.search(r"--(?:index-url|extra-index-url|find-links)\b", line)
         if flag:
             print(
-                f"{path.relative_to(ROOT)}:{lineno} UNPINNED  {line.strip()!r} names "
+                f"{rel_display(path)}:{lineno} UNPINNED  {line.strip()!r} names "
                 f"{flag.group(0)}, widening resolution past the named --default-index"
             , file=sys.stderr)
             bad.append(f"{path.name} index flag")
@@ -1130,7 +1142,7 @@ def venv_pin_problems(path, cmd, window, python_version):
     bad = []
     if "--python" not in window:
         print(
-            f"{path.relative_to(ROOT)} UNPINNED  {cmd.strip()!r} omits "
+            f"{rel_display(path)} UNPINNED  {cmd.strip()!r} omits "
             "--python, so the venv resolves the host default interpreter"
         , file=sys.stderr)
         bad.append(f"{path.name} venv python pin")
@@ -1138,13 +1150,13 @@ def venv_pin_problems(path, cmd, window, python_version):
         m = re.search(r"--python\s+(\S+)", window)
         if m and "$" not in m.group(1) and python_version and m.group(1) != python_version:
             print(
-                f"{path.relative_to(ROOT)} DRIFT     {cmd.strip()!r} names "
+                f"{rel_display(path)} DRIFT     {cmd.strip()!r} names "
                 f"--python {m.group(1)}, Makefile pins PYTHON_VERSION {python_version}"
             , file=sys.stderr)
             bad.append(f"{path.name} venv python drift")
     if "--no-python-downloads" not in window:
         print(
-            f"{path.relative_to(ROOT)} UNPINNED  {cmd.strip()!r} omits "
+            f"{rel_display(path)} UNPINNED  {cmd.strip()!r} omits "
             "--no-python-downloads, so uv may download an unpinned interpreter"
         , file=sys.stderr)
         bad.append(f"{path.name} venv downloads")
@@ -1182,25 +1194,25 @@ def download_transport_problems():
                 continue
             if re.search(r"(?:^|\s)(?:-k|--insecure)(?:\s|$)", line):
                 print(
-                    f"{path.relative_to(ROOT)} UNVERIFIED  {line.strip()!r} skips TLS "
+                    f"{rel_display(path)} UNVERIFIED  {line.strip()!r} skips TLS "
                     "verification (-k/--insecure)"
                 , file=sys.stderr)
                 bad.append(f"{path.name} insecure curl")
             if "http://" in line:
                 print(
-                    f"{path.relative_to(ROOT)} UNVERIFIED  {line.strip()!r} fetches "
+                    f"{rel_display(path)} UNVERIFIED  {line.strip()!r} fetches "
                     "over plaintext http://"
                 , file=sys.stderr)
                 bad.append(f"{path.name} http download")
             if "--proto" not in line:
                 print(
-                    f"{path.relative_to(ROOT)} UNVERIFIED  {line.strip()!r} omits "
+                    f"{rel_display(path)} UNVERIFIED  {line.strip()!r} omits "
                     "--proto '=https', so a redirect can downgrade the fetch"
                 , file=sys.stderr)
                 bad.append(f"{path.name} curl proto")
             if "--max-time" not in line:
                 print(
-                    f"{path.relative_to(ROOT)} UNVERIFIED  {line.strip()!r} omits "
+                    f"{rel_display(path)} UNVERIFIED  {line.strip()!r} omits "
                     "--max-time, so a stall after connect holds the job to its timeout"
                 , file=sys.stderr)
                 bad.append(f"{path.name} curl max-time")
@@ -1241,7 +1253,7 @@ def action_pin_problems():
             name, ref, version = m.group("path"), m.group("ref"), m.group("version")
             if not re.fullmatch(r"[0-9a-f]{40}", ref) or version is None:
                 print(
-                    f"{path.relative_to(ROOT)} UNPINNED  action {name!r} is referenced "
+                    f"{rel_display(path)} UNPINNED  action {name!r} is referenced "
                     f"at {ref!r}; pin it to a 40-hex commit SHA with a '# vX.Y.Z' "
                     "tag comment, the form Dependabot bumps and gen_sbom.py records"
                 , file=sys.stderr)
@@ -1250,7 +1262,7 @@ def action_pin_problems():
             prior = seen.setdefault(name, (ref, version))
             if prior != (ref, version):
                 print(
-                    f"{path.relative_to(ROOT)} DRIFT     action {name!r} is pinned "
+                    f"{rel_display(path)} DRIFT     action {name!r} is pinned "
                     f"inconsistently: {prior[0]} ({prior[1]}) vs {ref} ({version})"
                 , file=sys.stderr)
                 bad.append(f"action {name}")

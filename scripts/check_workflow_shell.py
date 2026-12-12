@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-from gate_common import ROOT, deterministic_env, gate_parser, main_guard
+from gate_common import ROOT, deterministic_env, gate_parser, main_guard, rel_display
 
 WORKFLOWS = ROOT / ".github"
 
@@ -100,7 +100,7 @@ def workflow_files() -> list[Path]:
         if path.is_file()
     )
     if not found:
-        message = f"no workflow files under {WORKFLOWS.relative_to(ROOT)}"
+        message = f"no workflow files under {rel_display(WORKFLOWS)}"
         raise ValueError(message)
     return found
 
@@ -130,7 +130,7 @@ def parse(path: Path) -> tuple[str, list[Block]]:
         if not scalar:
             # Bare `- run:`: an indicator on the next line or no value;
             # neither is readable here.
-            message = f"{path.relative_to(ROOT)}:{index + 1}: 'run:' with no shell on the same line"
+            message = f"{rel_display(path)}:{index + 1}: 'run:' with no shell on the same line"
             raise ValueError(message)
         if scalar in BLOCK_SCALARS:
             body, index = read_block(lines, index + 1, indent)
@@ -141,11 +141,11 @@ def parse(path: Path) -> tuple[str, list[Block]]:
             body.pop()
         if not body:
             message = (
-                f"{path.relative_to(ROOT)}:{index}: '{name or 'unnamed step'}' has an "
+                f"{rel_display(path)}:{index}: '{name or 'unnamed step'}' has an "
                 "empty run block"
             )
             raise ValueError(message)
-        where = f"{path.relative_to(ROOT)}: {name or 'unnamed step'}"
+        where = f"{rel_display(path)}: {name or 'unnamed step'}"
         # Blank lines between blocks keep shellcheck's line numbers readable;
         # the directive stays line 1.
         if len(parts) > 1:
@@ -497,7 +497,7 @@ def main() -> int:
         if findings:
             problems.extend(findings)
             continue
-        clean.append(f"{path.relative_to(ROOT)}: {len(blocks)} run block(s) clean")
+        clean.append(f"{rel_display(path)}: {len(blocks)} run block(s) clean")
 
     if problems:
         # stdout stays the clean passing report; buffered per-file lines

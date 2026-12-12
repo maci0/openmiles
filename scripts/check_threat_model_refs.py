@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, NamedTuple
 if TYPE_CHECKING:
     import argparse
 
-from gate_common import ROOT, gate_parser, main_guard
+from gate_common import ROOT, gate_parser, main_guard, rel_display
 
 # A source path (a shipped extension), a line number, and a bare anchor
 # identifier. Ranges are rejected: "138-176" cannot be checked against one
@@ -217,7 +217,7 @@ def main() -> int:  # ruff: ignore[complex-structure]
         for start, end, replacement in sorted(rewrites, reverse=True):
             text = text[:start] + replacement + text[end:]
         DOC.write_bytes(text.encode("utf-8"))
-        print(f"rewrote {len(rewrites)} reference(s) in {DOC.relative_to(ROOT)}")
+        print(f"rewrote {len(rewrites)} reference(s) in {rel_display(DOC)}")
 
     # Findings are errors, not data: stderr, so stdout stays the clean
     # passing report. Hard errors (the check never ran) already use it.
