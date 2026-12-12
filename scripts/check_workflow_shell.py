@@ -402,6 +402,7 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
     proc = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         [
             str(shellcheck),
+            "--norc",
             f"--enable={shellcheck_enable()}",
             "--format=gcc",
             "-",

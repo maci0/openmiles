@@ -195,6 +195,7 @@ AMBIENT_STEERING = (
     "PYTHONEXECUTABLE",
     "BUILD_PATH_PREFIX_MAP",
     "ZERO_AR_DATE",
+    "SHELLCHECK_OPTS",
 )
 AMBIENT_BUILD_ZIG_RE = re.compile(
     r"Refusing names the variable instead of building(?P<body>.*?)\) \|name\| \{", re.DOTALL
@@ -1162,7 +1163,11 @@ def download_transport_problems():
     trickles (or stalls) bytes holds the job until its 30-minute timeout
     with no failed step. CONTRIBUTING.md's setup block is held to the same
     bar: a reader runs it verbatim, so a bare `curl -fsSL` there is a
-    prescribed fetch, not prose.
+    prescribed fetch, not prose. Every curl also carries -q: without it
+    curl reads `~/.curlrc` before the command line (verified: an `output =`
+    line there redirects the download), so a developer-local rc file could
+    steer a hash-verified fetch's destination or options; -q disables the
+    rc file without unsetting HOME.
     """
     bad = []
     for path in (CI_YML, RELEASE_YML, CONTRIBUTING):
@@ -1199,6 +1204,12 @@ def download_transport_problems():
                     "--max-time, so a stall after connect holds the job to its timeout"
                 , file=sys.stderr)
                 bad.append(f"{path.name} curl max-time")
+            if not re.search(r"(?:^|\s)-q(?:\s|$)", line):
+                print(
+                    f"{path.relative_to(ROOT)} UNVERIFIED  {line.strip()!r} omits "
+                    "-q, so ~/.curlrc can steer the download before the command line"
+                , file=sys.stderr)
+                bad.append(f"{path.name} curl rc")
     return bad
 
 

@@ -166,6 +166,11 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "PYTHONEXECUTABLE",
         "BUILD_PATH_PREFIX_MAP",
         "ZERO_AR_DATE",
+        # SHELLCHECK_OPTS steers every shellcheck invocation the same way
+        # CFLAGS steers a compile (verified: `--severity=error` suppresses
+        # findings wholesale), so a gate subprocess must not inherit it;
+        # the shellcheck invocations also pass --norc, for the rc-file half.
+        "SHELLCHECK_OPTS",
         "GIT_DIR",
         "GIT_WORK_TREE",
         "GIT_INDEX_FILE",
