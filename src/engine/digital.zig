@@ -1907,10 +1907,11 @@ pub const Sample = struct {
     }
 
     pub fn loadFromOwnedMemory(self: *Sample, data: []u8) !void {
-        self.cleanupPlaybackState();
         // Owns `data` on both paths: freed here on failure, so callers
         // (loadFromFile, the PCM wrap, quick/stream loads) never free it.
         errdefer self.driver.allocator.free(data);
+        if (@as(u64, @intCast(data.len)) > root.max_file_load_bytes) return error.BadSize;
+        self.cleanupPlaybackState();
 
         const decoder = try self.driver.allocator.create(ma.ma_decoder);
         errdefer self.driver.allocator.destroy(decoder);
@@ -2062,6 +2063,11 @@ pub const Sample = struct {
     }
 
     pub fn loadFromMemory(self: *Sample, data: []const u8, copy_data: bool) !void {
+        // The one bound every loader shares, checked before any copy it
+        // would size: callers slice untrusted extents (Sample.load,
+        // setAddress) or wrap caller PCM, so an oversize image must refuse
+        // here, not only at those call sites.
+        if (@as(u64, @intCast(data.len)) > root.max_file_load_bytes) return error.BadSize;
         self.cleanupPlaybackState();
         log("Sample.loadFromMemory mounting buffer of size: {d}\n", .{data.len});
 
@@ -3276,9 +3282,10 @@ pub const Sample3D = struct {
     }
 
     pub fn loadFromOwnedMemory(self: *Sample3D, data: []u8) !void {
-        self.cleanupPlaybackState();
         // Frees `data` on failure (see Sample.loadFromOwnedMemory).
         errdefer self.driver.allocator.free(data);
+        if (@as(u64, @intCast(data.len)) > root.max_file_load_bytes) return error.BadSize;
+        self.cleanupPlaybackState();
 
         const decoder = try self.driver.allocator.create(ma.ma_decoder);
         errdefer self.driver.allocator.destroy(decoder);
@@ -3299,6 +3306,8 @@ pub const Sample3D = struct {
     }
 
     pub fn loadFromMemory(self: *Sample3D, data: []const u8, copy_data: bool) !void {
+        // Same bound as Sample.loadFromMemory, before the copy it sizes.
+        if (@as(u64, @intCast(data.len)) > root.max_file_load_bytes) return error.BadSize;
         self.cleanupPlaybackState();
 
         var internal_data = data;
@@ -3913,6 +3922,27 @@ test "the end-of-sound bridge restarts a looping sample and clears the done flag
     Sample.eosCallbackBridge(s, null);
     try std.testing.expectEqual(@as(u32, 1), CbProbe.eob_calls);
     try std.testing.expectEqual(@as(u32, 1), CbProbe.eos_calls);
+}
+
+test "memory loaders refuse an image past the file-load bound before copying" {
+    const allocator = std.testing.allocator;
+    const drv = try DigitalDriver.init(allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const s = try Sample.init(drv);
+    defer s.deinit();
+    const big_len: usize = @as(usize, @intCast(root.max_file_load_bytes)) + 1;
+    const big = try allocator.alloc(u8, big_len);
+    defer allocator.free(big);
+    @memset(big, 0);
+    try std.testing.expectError(error.BadSize, s.loadFromMemory(big, true));
+    // Owned form frees on failure: hand it a fresh oversize buffer.
+    const owned = try allocator.alloc(u8, big_len);
+    try std.testing.expectError(error.BadSize, s.loadFromOwnedMemory(owned));
+    const s3 = try Sample3D.init(drv);
+    defer s3.deinit();
+    try std.testing.expectError(error.BadSize, s3.loadFromMemory(big, true));
+    const owned3 = try allocator.alloc(u8, big_len);
+    try std.testing.expectError(error.BadSize, s3.loadFromOwnedMemory(owned3));
 }
 
 test "3D state set before load lands on the loaded sound" {

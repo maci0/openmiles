@@ -55,6 +55,15 @@ var log_offset: u64 = 0;
 const log_stage_bytes = 8192;
 var log_stage: [log_stage_bytes]u8 = undefined;
 var log_stage_len: usize = 0;
+// The spill holds records emit() stages past a full stage, so no emit
+// caller (audio thread included) writes to disk: the stage fills twice,
+// the spill (bounded, counted once) takes the rest, and a full spill
+// drops. Flushed in order at deinit. Sizing: two records near the
+// 1 KiB message cap plus a stageful of small records.
+const log_spill_bytes = 4 * log_stage_bytes + 4 * max_log_record_bytes;
+var log_spill: [log_spill_bytes]u8 = undefined;
+var log_spill_len: usize = 0;
+var log_spill_dropped_reported: std.atomic.Value(bool) = .init(false);
 var initialized = false;
 var config_logged = false;
 var config_echoed = false;
@@ -376,11 +385,14 @@ pub fn init() void {
 pub fn deinit() void {
     mutex.lockUncancelable(io);
     defer mutex.unlock(io);
-    flushStageLocked();
+    flushAllLocked();
     if (log_file) |f| {
         f.close(io);
         log_file = null;
     }
+    log_stage_len = 0;
+    log_spill_len = 0;
+    _ = log_spill_dropped_reported.swap(false, .acq_rel);
     @atomicStore(bool, &initialized, false, .release);
     @atomicStore(bool, &config_logged, false, .release);
     @atomicStore(bool, &config_echoed, false, .release);
@@ -738,6 +750,32 @@ fn flushStageLocked() void {
     }
 }
 
+/// Append `bytes` to the spill, the emit-only overflow. A record the spill
+/// cannot hold whole drops (counted once on stderr): a split record is
+/// worth less than a missing one, and the stage still flushes before it.
+fn spillLocked(bytes: []const u8) void {
+    if (bytes.len > log_spill.len - log_spill_len) {
+        if (!log_spill_dropped_reported.swap(true, .acq_rel)) {
+            std.debug.print("openmiles: log spill full; further overflow records are dropped until the next flush\n", .{});
+        }
+        return;
+    }
+    @memcpy(log_spill[log_spill_len..][0..bytes.len], bytes);
+    log_spill_len += bytes.len;
+}
+
+/// Drain stage then spill, in order. deinit only: emit() never writes
+/// through here, so no caller thread waits on disk for a journal record.
+fn flushAllLocked() void {
+    const f = log_file orelse return;
+    if (log_stage_len > 0) flushStageLocked();
+    if (log_spill_len > 0) {
+        writeFileLocked(f, log_spill[0..log_spill_len]) catch return;
+        log_offset += log_spill_len;
+        log_spill_len = 0;
+    }
+}
+
 fn emit(out: []const u8) void {
     // Render path and audio callbacks log through here (161 call sites).
     // Blocking on the mutex behind a flushStageLocked disk write waits the
@@ -794,20 +832,26 @@ fn emit(out: []const u8) void {
         std.debug.print("{s}", .{out});
     }
 
-    if (log_file) |f| {
+    if (log_file != null) {
         if (log_offset < max_log_bytes) {
-            // Stage instead of writing per record (see log_stage). A record
-            // larger than the stage goes straight through after a drain, so
-            // records are never split across a flush boundary differently
-            // than before.
-            if (out.len > log_stage_bytes - log_stage_len and log_stage_len > 0) flushStageLocked();
+            // Stage instead of writing per record (see log_stage). emit()
+            // never writes to disk: a full stage flushes into the spill
+            // (in order), and an oversize record goes to the spill whole
+            // after the stage drains into it, so records are never split
+            // across a flush boundary differently than before.
+            if (out.len > log_stage_bytes - log_stage_len and log_stage_len > 0) {
+                spillLocked(log_stage[0..log_stage_len]);
+                log_stage_len = 0;
+            }
             if (out.len > log_stage_bytes - log_stage_len) {
-                writeFileLocked(f, out) catch return;
-                log_offset += out.len;
+                spillLocked(out);
             } else {
                 @memcpy(log_stage[log_stage_len..][0..out.len], out);
                 log_stage_len += out.len;
-                if (log_stage_len == log_stage_bytes) flushStageLocked();
+                if (log_stage_len == log_stage_bytes) {
+                    spillLocked(log_stage[0..log_stage_len]);
+                    log_stage_len = 0;
+                }
             }
         }
     }
@@ -1208,6 +1252,45 @@ test "a contended emit drops instead of blocking the audio thread" {
     const dropped_before = emit_dropped_reported.load(.acquire);
     emit("openmiles: must not block\n");
     try testing.expect(emit_dropped_reported.load(.acquire) or dropped_before);
+}
+
+test "emit stages past a full stage without touching the file" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const f = try tmp.dir.createFile(io, "emit.log", .{});
+    defer f.close(io);
+    // emit() tryLocks internally, so the mutex is only held to set up
+    // and to flush/inspect, never across the emits under test.
+    mutex.lockUncancelable(io);
+    log_file = f;
+    log_offset = 0;
+    log_stage_len = 0;
+    log_spill_len = 0;
+    _ = log_spill_dropped_reported.swap(false, .acq_rel);
+    mutex.unlock(io);
+    defer {
+        mutex.lockUncancelable(io);
+        defer mutex.unlock(io);
+        log_file = null;
+        log_stage_len = 0;
+        log_spill_len = 0;
+        log_offset = 0;
+        _ = log_spill_dropped_reported.swap(false, .acq_rel);
+    }
+    const rec = "openmiles: emitted record\n";
+    var total: usize = 0;
+    while (total < log_stage_bytes + rec.len) : (total += rec.len) emit(rec);
+    try testing.expectEqual(@as(u64, 0), (try tmp.dir.statFile(io, "emit.log", .{})).size);
+    mutex.lockUncancelable(io);
+    try testing.expectEqual(@as(u64, 0), log_offset);
+    flushAllLocked();
+    try testing.expectEqual(@as(u64, total), log_offset);
+    mutex.unlock(io);
+    const got = try tmp.dir.readFileAlloc(io, "emit.log", testing.allocator, .unlimited);
+    defer testing.allocator.free(got);
+    try testing.expectEqual(total, got.len);
+    var i: usize = 0;
+    while (i < total) : (i += rec.len) try testing.expectEqualStrings(rec, got[i..][0..rec.len]);
 }
 
 test "staged log bytes reach the file on flush and in order" {
