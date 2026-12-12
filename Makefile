@@ -85,6 +85,16 @@ endif
 # libc include/lib paths the compiled C sees.
 unexport ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR ZIG_LIBC
 
+# Ambient git location overrides would redirect every gate's `git` (the
+# SOURCE_DATE_EPOCH default below, status and history in the release
+# checks) at another repository or a nonexistent one, naming a false repo
+# instead of refusing to run; make always runs in this tree, so keep them
+# out of recipe shells (`unexport` removes them from recipe environments;
+# the parse-time `$(shell)` below strips them itself, as `unexport` does
+# not reach `$(shell)` children, and an exported empty value is fatal to
+# git rather than ignored).
+unexport GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM
+
 # SOURCE_DATE_EPOCH defaults to the HEAD commit time, so archives and any
 # toolchain honoring it (__DATE__/__TIME__ in clang) stamp identically here and
 # in CI (ci.yml pins the same value). Outside a git checkout it stays unset
@@ -94,7 +104,7 @@ unexport ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR 
 # below would then refuse the very tree the comment promises to build with
 # a misleading set-but-empty error.
 ifeq ($(origin SOURCE_DATE_EPOCH),undefined)
-_HEAD_EPOCH := $(shell git log -1 --format=%ct 2>/dev/null)
+_HEAD_EPOCH := $(shell env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE -u GIT_CEILING_DIRECTORIES -u GIT_DISCOVERY_ACROSS_FILESYSTEM git log -1 --format=%ct 2>/dev/null)
 ifneq ($(_HEAD_EPOCH),)
 SOURCE_DATE_EPOCH := $(_HEAD_EPOCH)
 endif
@@ -772,8 +782,8 @@ setup-tools: check-interpreter
 	@command -v uv >/dev/null 2>&1 || { echo "error: uv $(UV_VERSION) not found on PATH; see CONTRIBUTING.md Setup" >&2; exit 1; }
 	@v=`uv --version | cut -d' ' -f2`; [ "$$v" = "$(UV_VERSION)" ] || { echo "error: uv $(UV_VERSION) required, found $$v; the .venv-tools tree is pinned to it (see UV_VERSION); see CONTRIBUTING.md Setup" >&2; exit 1; }
 	@if command -v sha256sum >/dev/null 2>&1; then printf '%s  %s\n' "$(TOOLS_REQUIREMENTS_SHA256)" scripts/requirements-tools.txt | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then printf '%s  %s\n' "$(TOOLS_REQUIREMENTS_SHA256)" scripts/requirements-tools.txt | shasum -a 256 -c - >/dev/null; else echo "error: neither sha256sum nor shasum found on PATH (needed to verify scripts/requirements-tools.txt)" >&2; exit 1; fi || { echo "error: scripts/requirements-tools.txt digest does not match TOOLS_REQUIREMENTS_SHA256; bump it with the tool pins" >&2; exit 1; }
-	uv venv --no-config .venv-tools --python $(PYTHON_VERSION) --no-python-downloads --clear
-	VIRTUAL_ENV=.venv-tools uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
+	UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= uv venv --no-config .venv-tools --python $(PYTHON_VERSION) --no-python-downloads --clear
+	UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= VIRTUAL_ENV=.venv-tools uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt
 	@echo "tools ready in .venv-tools (ruff, yamllint; .venv-tools/bin, or .venv-tools/Scripts on Windows); make lint finds them automatically"
 
 # No `git clean`: it would also delete uncommitted work. The global zig

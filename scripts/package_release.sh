@@ -163,7 +163,7 @@ if [ "${SOURCE_DATE_EPOCH+x}" = x ] && [ -z "$SOURCE_DATE_EPOCH" ]; then
   echo "error: SOURCE_DATE_EPOCH is set but empty; run without SOURCE_DATE_EPOCH= to use the HEAD commit time, or set it to a non-negative integer epoch" >&2
   exit 2
 fi
-epoch=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || true)}
+epoch=${SOURCE_DATE_EPOCH:-$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE -u GIT_CEILING_DIRECTORIES -u GIT_DISCOVERY_ACROSS_FILESYSTEM git log -1 --format=%ct 2>/dev/null || true)}
 if [ -z "$epoch" ]; then
   echo "error: no commit time available; set SOURCE_DATE_EPOCH" >&2
   exit 1

@@ -675,7 +675,9 @@ def tool_install_problems(pins):
     config widens resolution past the one index this tree names. Every
     prescribed install carries `--no-config` (ignore discovered config
     files), and UV_INDEX, UV_EXTRA_INDEX_URL, UV_FIND_LINKS, UV_INDEX_URL
-    must be unset, so resolution cannot fall through past PyPI.
+    must be unset, so resolution cannot fall through past PyPI. A recipe
+    clears them with an empty `VAR=` prefix (or `env -u`): that closes
+    the hole, so it is not the widening this gate reports.
     """
     bad = []
     for path in (CI_YML, RELEASE_YML):
@@ -708,9 +710,10 @@ def uv_index_problems(pins):
     reads UV_INDEX / UV_EXTRA_INDEX_URL / UV_FIND_LINKS from the environment
     and uv.toml / pyproject.toml from the working tree, which a bare
     --default-index does not close. So every prescribed install carries
-    --no-config and no file prescribes an index environment variable. A
-    backticked mention in prose, or a match terminated by a backtick, is
-    not an invocation.
+    --no-config and no file prescribes a non-empty index environment
+    variable. A backticked mention in prose, or a match terminated by a
+    backtick, is not an invocation. An empty `VAR=` assignment clears the
+    ambient value and is the prescribed closing, not a widening.
 
     A prescribed `uv venv` must name its interpreter: bare, it resolves the
     host default (or downloads a managed CPython no pin names), so a venv
@@ -741,7 +744,9 @@ def uv_index_problems(pins):
             bad.append(f"{path.name} missing")
             continue
         for needle in ("UV_INDEX", "UV_EXTRA_INDEX_URL", "UV_FIND_LINKS", "UV_INDEX_URL"):
-            found = re.search(rf"(?m)^.*\b{needle}=.*$", text)
+            # An empty assignment (`VAR=`) clears the ambient value; only a
+            # non-empty value widens resolution.
+            found = re.search(rf"(?m)^.*\b{needle}=(?!\s|$).*$", text)
             if found:
                 print(
                     f"{path.relative_to(ROOT)} UNPINNED  {found.group(0).strip()!r} widens "
