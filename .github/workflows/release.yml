@@ -491,6 +491,14 @@ export UV_DEFAULT_INDEX=
           [ -n "${dbg}" ] || { echo "no Debug Directory entry in ${dll}"; exit 1; }
           dbg_rva=$(printf '%s\n' "${dbg}" | awk '{print $2}')
           dbg_sz=$(printf '%s\n' "${dbg}" | awk '{print $3}')
+          # A Debug build emits no Debug Directory at all (size 0, verified
+          # against ReleaseFast's 28-byte .buildid record), so a zero entry
+          # is a non-shipped-mode build, not a stripped one: refuse it here
+          # as package_release.sh does, instead of skipping both checks.
+          if [ "${dbg_rva}" = "00000000" ] || [ "${dbg_sz}" = "00000000" ]; then
+            echo "no Debug Directory in ${dll}; not a shipped-mode (ReleaseFast) build"
+            exit 1
+          fi
           if [ "${dbg_rva}" != "00000000" ] && [ "${dbg_sz}" != "00000000" ]; then
             # A CodeView record would add a .debug section; section names
             # print the same across binutils. Here-strings, not pipes: grep

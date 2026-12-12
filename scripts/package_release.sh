@@ -235,7 +235,7 @@ unset GZIP ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DI
 # include dirs, LIBRARY_PATH lib dirs, CFLAGS-family flags) and can change
 # what the shipped DLL compiles against; the Makefile unexports them and
 # gate_common drops them for gate subprocesses, so drop them here too.
-unset CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_CFLAGS_LINK NIX_LDFLAGS SOURCE_DATE_EPOCH_LOCAL PKG_CONFIG PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSTEM_LIBRARY_PATH PKG_CONFIG_SYSTEM_INCLUDE_PATH PKG_CONFIG_ALLOW_SYSTEM_CFLAGS PKG_CONFIG_ALLOW_SYSTEM_LIBS
+unset CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_CFLAGS_LINK NIX_LDFLAGS SOURCE_DATE_EPOCH_LOCAL PKG_CONFIG PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSTEM_LIBRARY_PATH PKG_CONFIG_SYSTEM_INCLUDE_PATH PKG_CONFIG_ALLOW_SYSTEM_CFLAGS PKG_CONFIG_ALLOW_SYSTEM_LIBS PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONEXECUTABLE
 
 command -v zip >/dev/null 2>&1 || {
   echo "error: zip not found on PATH (needed to build the release archive)" >&2
@@ -466,6 +466,15 @@ require_i386_pe() {
   dbg_sz_hex=${dbg_sz_raw//[[:space:]]/}
   dbg_rva=$((16#${dbg_rva_hex:6:2} * 16777216 + 16#${dbg_rva_hex:4:2} * 65536 + 16#${dbg_rva_hex:2:2} * 256 + 16#${dbg_rva_hex:0:2}))
   dbg_sz=$((16#${dbg_sz_hex:6:2} * 16777216 + 16#${dbg_sz_hex:4:2} * 65536 + 16#${dbg_sz_hex:2:2} * 256 + 16#${dbg_sz_hex:0:2}))
+  # A Debug build emits no Debug Directory at all (size 0, verified:
+  # ReleaseFast/ReleaseSafe carry the 28-byte .buildid record, Debug none),
+  # so size 0 here means the DLL was not built in a shipped mode, however
+  # stripped. Refuse it instead of stamping BUILDINFO.txt "ReleaseFast"
+  # over Debug bytes.
+  if [ "${dbg_sz}" -eq 0 ]; then
+    echo "error: ${f} has no Debug Directory; not a shipped-mode (ReleaseFast) build" >&2
+    return 1
+  fi
   if [ "${dbg_sz}" -ne 0 ]; then
     if [ "${dbg_sz}" -lt 28 ] || [ $((dbg_rva + dbg_sz)) -le "${dbg_rva}" ]; then
       echo "error: ${f} has a malformed Debug Directory (RVA ${dbg_rva} size ${dbg_sz})" >&2

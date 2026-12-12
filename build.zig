@@ -694,6 +694,12 @@ pub fn build(b: *std.Build) void {
                "PKG_CONFIG",
         "PKG_CONFIG_PATH",              "PKG_CONFIG_LIBDIR",   "PKG_CONFIG_SYSTEM_LIBRARY_PATH", "PKG_CONFIG_SYSTEM_INCLUDE_PATH", "PKG_CONFIG_ALLOW_SYSTEM_CFLAGS",
         "PKG_CONFIG_ALLOW_SYSTEM_LIBS",
+        // Python steering: PYTHONPATH/PYTHONHOME redirect the gate
+        // interpreter's module and prefix search (PYTHONHOME=/tmp/evil
+        // breaks the pinned interpreter outright), while `zig version`
+        // still reports the pin, so a gate run under `make` must not
+        // silently import a different stdlib than a direct run.
+        "PYTHONPATH",          "PYTHONHOME",                     "PYTHONSTARTUP",                  "PYTHONEXECUTABLE",
     }) |name| {
         if (b.graph.environ_map.get(name) != null) {
             std.debug.print("error: {s} is set in the environment; unset it so the pinned toolchain builds without redirected caches, a substituted stdlib/libc, or ambient C-steering (the Makefile and gates drop the same set for the same reason)\n", .{name});

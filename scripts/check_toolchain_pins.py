@@ -189,6 +189,10 @@ AMBIENT_STEERING = (
     "PKG_CONFIG_SYSTEM_INCLUDE_PATH",
     "PKG_CONFIG_ALLOW_SYSTEM_CFLAGS",
     "PKG_CONFIG_ALLOW_SYSTEM_LIBS",
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "PYTHONEXECUTABLE",
 )
 AMBIENT_BUILD_ZIG_RE = re.compile(
     r"Refusing names the variable instead of building(?P<body>.*?)\) \|name\| \{", re.DOTALL

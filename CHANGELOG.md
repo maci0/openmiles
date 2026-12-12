@@ -41,6 +41,19 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.7] - 2026-12-12
+
+### Fixed
+
+- The miniaudio declaration views now mirror `MA_NO_AVX2` (`build.zig`):
+  consumer-facing commit `57062bc` landed after `## [0.14.5]` was cut
+  with no CHANGELOG.md entry at or after it before `## [0.14.6]` was cut,
+  so the pre-cut check failed. Without the define the translate-C view
+  declared the AVX2 forms the implementation no longer provides.
+  `.version` is bumped past `0.14.6` in the same commit as this section,
+  with the `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`).
+
 ## [0.14.6] - 2026-12-12
 
 ### Fixed
@@ -90,16 +103,17 @@ OpenMiles records notable changes using
   now answer without normalizing or re-spanning; a non-ASCII byte on
   either side still takes the full fold, and no exported behaviour
   changes.
-
-### Changed
-
-- The release-version gate was red on a clean tree: consumer-facing
-  commits after `## [0.14.4]` was cut (`c6fdf0e` and earlier) landed
-  with entries only under `## [Unreleased]`, so `.version` still named
-  the cut release. `.version` is bumped past `0.14.4` in the same
-  commit as this section, with the `TEST_VERSION` fallback and the
-  SBOM regenerated to match (`build.zig.zon`, `tests/test_utils.h`,
-  `SBOM.cdx.json`).
+- The release packager and the release workflow now refuse a Debug DLL
+  (`scripts/package_release.sh`, `.github/workflows/release.yml`): a Debug
+  PE carries no Debug Directory, so it passed the stripped check while
+  `BUILDINFO.txt` named it ReleaseFast. A zero-size Debug Directory is
+  now refused as a non-shipped-mode build in both.
+- Ambient Python steering (`PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP`,
+  `PYTHONEXECUTABLE`) is refused or dropped with the other build-steering
+  variables (`build.zig`, `Makefile`, `scripts/gate_common.py`,
+  `scripts/package_release.sh`, `scripts/check_all_versions.sh`): an
+  ambient value redirected the gate interpreter's module search while
+  `zig version` still reported the pin. No exported behaviour change.
 
 ## [0.14.4] - 2026-12-12
 
@@ -3766,7 +3780,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.6...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.7...HEAD
+[0.14.7]: https://github.com/maci0/openmiles/compare/v0.14.6...v0.14.7
 [0.14.6]: https://github.com/maci0/openmiles/compare/v0.14.5...v0.14.6
 [0.14.5]: https://github.com/maci0/openmiles/compare/v0.14.4...v0.14.5
 [0.14.4]: https://github.com/maci0/openmiles/compare/v0.14.3...v0.14.4
