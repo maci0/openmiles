@@ -3610,6 +3610,28 @@ test "getActiveSequenceCount follows register, play, stop and release" {
 // release is matched against the entry, and dropping it would leave the
 // game's handle unclaimable. Every walk skips an orphan, so its freed driver
 // address is never compared against a live one.
+test "an orphaned playing sequence reports SEQ_PLAYINGBUTRELEASED" {
+    // SMP_/SEQ_PLAYINGBUTRELEASED (16): a handle released mid-play by its
+    // driver's close reports playing-but-released, not stopped. The close
+    // stops the voice, so the playing state is recorded before the stop.
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    const seq = try openmiles.Sequence.init(driver);
+    seq.start();
+    try testing.expectEqual(openmiles.MidiStatus.playing, seq.status());
+    openmiles.closeMidiDriver(driver);
+    try testing.expectEqual(openmiles.MidiStatus.playing_but_released, seq.status());
+    try testing.expectEqual(@as(u32, 16), @backingInt(seq.status())); // SEQ_PLAYINGBUTRELEASED
+    seq.deinit();
+
+    // Orphaned while stopped: no longer playing, so no released-playing code.
+    const driver2 = try openmiles.MidiDriver.init(allocator);
+    const seq2 = try openmiles.Sequence.init(driver2);
+    openmiles.closeMidiDriver(driver2);
+    try testing.expect(seq2.status() != .playing_but_released);
+    seq2.deinit();
+}
+
 test "closing a MIDI driver orphans its sequences until they are released" {
     const allocator = testing.allocator;
     const before = openmiles.trackedSequenceCount();
@@ -8531,6 +8553,7 @@ test "serve auto list tracks toggles and releases" {
     const b = try openmiles.Sample3D.init(drv);
     const c = try openmiles.Sample3D.init(drv);
     defer b.deinit();
+    defer c.deinit();
     a.setAutoUpdate(true);
     b.setAutoUpdate(true);
     c.setAutoUpdate(true);
@@ -14914,4 +14937,32 @@ test "a file that grows under its reader is refused, not decoded truncated" {
     const whole = try openmiles.readWholeFile(path);
     defer openmiles.global_allocator.free(whole);
     try testing.expectEqualStrings(body, whole);
+}
+
+test "closing a digital driver orphans playing samples until released" {
+    // SMP_PLAYINGBUTRELEASED (16): a sample the driver's close stopped
+    // mid-play reports playing-but-released, stays queryable, and frees
+    // itself on the game's later release, instead of dangling over the
+    // freed driver. A stopped sample keeps SMP_STOPPED/SMP_DONE.
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    const sample = try openmiles.Sample.init(driver);
+    const wav = try zeroWav(allocator);
+    defer allocator.free(wav);
+    try sample.loadFromMemory(wav, true);
+    sample.start();
+    try testing.expectEqual(openmiles.SampleStatus.playing, sample.status());
+    openmiles.closeDigitalDriver(driver);
+    try testing.expectEqual(openmiles.SampleStatus.playing_but_released, sample.status());
+    try testing.expectEqual(@as(u32, 16), @backingInt(sample.status())); // SMP_PLAYINGBUTRELEASED
+    sample.deinit();
+
+    const driver2 = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    const stopped = try openmiles.Sample.init(driver2);
+    try stopped.loadFromMemory(wav, true);
+    stopped.start();
+    stopped.stop();
+    openmiles.closeDigitalDriver(driver2);
+    try testing.expect(stopped.status() != .playing_but_released);
+    stopped.deinit();
 }

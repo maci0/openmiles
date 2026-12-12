@@ -41,6 +41,16 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.12] - 2026-12-12
+
+### Fixed
+
+- Driver close now orphans digital samples and 3D samples like MIDI
+  sequences: a handle stopped mid-play reports
+  `SMP_PLAYINGBUTRELEASED` / `SEQ_PLAYINGBUTRELEASED` (16), stays
+  queryable, and frees itself when the game releases it, instead of
+  dangling over the freed driver.
+
 ## [0.14.11] - 2026-12-12
 
 ### Fixed
@@ -4128,7 +4138,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.11...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.12...HEAD
+[0.14.12]: https://github.com/maci0/openmiles/compare/v0.14.11...v0.14.12
 [0.14.11]: https://github.com/maci0/openmiles/compare/v0.14.10...v0.14.11
 [0.14.10]: https://github.com/maci0/openmiles/compare/v0.14.9...v0.14.10
 [0.14.9]: https://github.com/maci0/openmiles/compare/v0.14.8...v0.14.9

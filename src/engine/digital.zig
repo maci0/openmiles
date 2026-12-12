@@ -357,18 +357,43 @@ fn cleanupLoadedSound(self: anytype) void {
     }
     if (self.decoder) |d| {
         _ = ma.ma_decoder_uninit(d);
-        self.driver.allocator.destroy(d);
+        self.allocator.destroy(d);
         self.decoder = null;
     }
     if (self.bounded_mem_ctx) |ctx| {
-        self.driver.allocator.destroy(ctx);
+        self.allocator.destroy(ctx);
         self.bounded_mem_ctx = null;
     }
     if (self.owned_buffer) |buf| {
-        self.driver.allocator.free(buf);
+        self.allocator.free(buf);
         self.owned_buffer = null;
     }
     if (@hasField(@TypeOf(self.*), "is_started")) self.is_started.store(false, .release);
+}
+
+/// Orphan a sample at driver close: stop and uninit its sound while the
+/// engine still lives, then leave the handle for the game to release, as
+/// orphaned sequences already are. `driver_closed_while_playing` records the
+/// pre-close state for status(); `driver_is_dead` routes the later release
+/// away from the freed driver and engine. The decoder and owned buffer stay
+/// with the handle until release. Mirrors Sequence.stopAndUninit.
+fn orphanAtDriverClose(self: anytype) void {
+    if (self.is_started.load(.acquire) or
+        (self.is_initialized and ma.ma_sound_is_playing(&self.sound) != 0))
+    {
+        self.driver_closed_while_playing = true;
+    }
+    if (self.is_initialized) {
+        const stop_result = ma.ma_sound_stop(&self.sound);
+        if (stop_result != ma.MA_SUCCESS) {
+            log("orphanAtDriverClose: ma_sound_stop failed ({d}: {s}); the sound is uninitialized anyway\n", .{ stop_result, maResultDescription(stop_result) });
+        }
+        ma.ma_sound_uninit(&self.sound);
+        self.is_initialized = false;
+    }
+    if (@hasField(@TypeOf(self.*), "is_started")) self.is_started.store(false, .release);
+    if (@hasField(@TypeOf(self.*), "is_paused")) self.is_paused.store(false, .release);
+    self.driver_is_dead = true;
 }
 
 /// Engine PCM frames for an absolute engine-clock point in mixer milliseconds
@@ -1189,16 +1214,23 @@ pub const DigitalDriver = struct {
             f.deinit();
         }
         dead_filters.deinit(self.allocator);
-        // Samples before the engine (miniaudio's order). driver_is_dead makes
-        // deinit() skip the swapRemove on these lists.
+        // Samples before the engine (miniaudio's order). Orphan them instead
+        // of freeing: the game still holds the handles and may poll their
+        // status (SMP_PLAYINGBUTRELEASED) or release them after this close,
+        // as it already can with sequences. orphanAtDriverClose stops and
+        // uninits each sound while the engine lives; each handle then frees
+        // itself on release through its held allocator, never the driver.
+        // Decision: leak-until-release. A game that never releases leaks one
+        // handle plus its decoder/buffer per sample, bounded by the live-
+        // handle ceilings (1024/4096) and reclaimed by the registry's
+        // address-claim on any repeat release; freeing here would leave the
+        // game holding freed memory, the worse failure.
         for (dead_samples.items) |s| {
-            s.driver_is_dead = true;
-            s.deinit();
+            orphanAtDriverClose(s);
         }
         dead_samples.deinit(self.allocator);
         for (dead_samples_3d.items) |s| {
-            s.driver_is_dead = true;
-            s.deinit();
+            orphanAtDriverClose(s);
         }
         dead_samples_3d.deinit(self.allocator);
         dead_auto_3d.deinit(self.allocator);
@@ -1594,7 +1626,18 @@ pub const Sample = struct {
     loop_start_frame: u64 = 0,
     loop_end_frame: u64 = 0, // 0 = play to end of file
     owned_buffer: ?[]u8 = null,
+    // Driver's allocator, held here: after a driver close this handle is
+    // orphaned (see DigitalDriver.deinit) and must free itself without
+    // reading the freed driver.
+    allocator: std.mem.Allocator,
     driver_is_dead: bool = false,
+    // Set by a driver close that stops this handle and leaves it for the
+    // game to release, as orphaned sequences already are. A handle that
+    // was playing then reports `.playing_but_released`; a stopped or
+    // never-started one keeps its stopped/done report. Orthogonal to
+    // driver_is_dead, which marks the immediate-free path inside
+    // DigitalDriver.deinit.
+    driver_closed_while_playing: bool = false,
     eos_callback: std.atomic.Value(usize) = .init(0),
     eob_callback: std.atomic.Value(usize) = .init(0),
     sob_callback: std.atomic.Value(usize) = .init(0),
@@ -1765,6 +1808,7 @@ pub const Sample = struct {
         errdefer driver.allocator.destroy(self);
         self.* = .{
             .driver = driver,
+            .allocator = driver.allocator,
             .sound = undefined,
             .decoder = null,
             .owned_buffer = null,
@@ -1817,12 +1861,15 @@ pub const Sample = struct {
         }
         // Detach first, or Filter.attached_samples dangles. The result is
         // ignored: the sound is uninitialised below, and detachSample logs
-        // any reroute failure.
-        if (self.attached_filter) |f| {
-            _ = f.detachSample(self);
+        // any reroute failure. An orphaned filter was freed with its driver,
+        // so there is nothing to detach from.
+        if (!self.driver_is_dead) {
+            if (self.attached_filter) |f| {
+                _ = f.detachSample(self);
+            }
         }
         self.cleanupPlaybackState();
-        self.driver.allocator.destroy(self);
+        self.allocator.destroy(self);
     }
 
     /// Release everything the current playback mount owns. Every load path
@@ -1832,6 +1879,14 @@ pub const Sample = struct {
     /// removeReverb rewires the sound to the endpoint, so it must precede the
     /// sound's uninit.
     fn cleanupPlaybackState(self: *Sample) void {
+        // An orphaned handle's engine is gone: its sound and effect nodes
+        // were uninitialized by the driver close, so only the backing
+        // allocations remain to free. Rewiring here would touch the freed
+        // engine and endpoint.
+        if (self.driver_is_dead) {
+            cleanupLoadedSound(self);
+            return;
+        }
         // Drop the built-in low-pass first: removeLowPass rewires the sound
         // to its downstream target, and the reverb/filter restore below
         // assumes it owns the sound's output slot.
@@ -2577,6 +2632,10 @@ pub const Sample = struct {
     }
 
     pub fn status(self: *Sample) SampleStatus {
+        // Released while playing (driver closed under it): the MSS code for
+        // a live handle whose backing device is gone. Checked first because
+        // the close cleared the playing flags the branches below read.
+        if (self.driver_closed_while_playing) return .playing_but_released;
         if (self.is_done.load(.acquire)) return .done;
         if (self.is_paused.load(.acquire)) return .playing; // MSS: paused samples report SMP_PLAYING
         // Not started (never played, stopped, or a failed start) cannot be
@@ -2920,7 +2979,7 @@ pub const Sample = struct {
             }
             _ = ma.ma_node_detach_output_bus(@ptrCast(node), 0);
             ma.ma_delay_node_uninit(node, null);
-            self.driver.allocator.destroy(node);
+            self.allocator.destroy(node);
             self.reverb_node = null;
             if (was_playing) {
                 const start_result = ma.ma_sound_start(&self.sound);
@@ -3088,7 +3147,7 @@ pub const Sample = struct {
         }
         _ = ma.ma_node_detach_output_bus(@ptrCast(&node.baseNode), 0);
         ma.ma_lpf_node_uninit(node, null);
-        self.driver.allocator.destroy(node);
+        self.allocator.destroy(node);
         self.low_pass_node = null;
         if (was_playing) {
             const start_result = ma.ma_sound_start(&self.sound);
@@ -3180,7 +3239,9 @@ pub const Sample3D = struct {
     // Audibly started and not yet stopped/paused/ended: a repeat start is
     // the same logical operation and must not rewind again.
     is_started: std.atomic.Value(bool) = .init(false),
+    allocator: std.mem.Allocator,
     driver_is_dead: bool = false,
+    driver_closed_while_playing: bool = false,
     volume: f32 = 1.0,
     original_volume: i32 = 127,
     pitch: f32 = 1.0,
@@ -3259,7 +3320,7 @@ pub const Sample3D = struct {
         }
         const self = try driver.allocator.create(Sample3D);
         errdefer driver.allocator.destroy(self);
-        self.* = .{ .driver = driver, .sound = undefined };
+        self.* = .{ .driver = driver, .allocator = driver.allocator, .sound = undefined };
         // A fresh handle starts at DIG_DEFAULT_VOLUME, as Sample.init does:
         // AIL_3D_sample_volume reads it before any set.
         self.setVolume(root.digDefaultVolume());
@@ -3344,11 +3405,11 @@ pub const Sample3D = struct {
             }.fixup);
             self.driver.registry_mutex.unlock(io);
         }
-        if (self.auto_update and self.driver.auto_update_count.load(.acquire) > 0) {
+        if (!self.driver_is_dead and self.auto_update and self.driver.auto_update_count.load(.acquire) > 0) {
             _ = self.driver.auto_update_count.fetchSub(1, .release);
         }
         self.cleanupPlaybackState();
-        self.driver.allocator.destroy(self);
+        self.allocator.destroy(self);
     }
 
     fn cleanupPlaybackState(self: *Sample3D) void {
@@ -3601,6 +3662,7 @@ pub const Sample3D = struct {
     }
 
     pub fn status(self: *Sample3D) SampleStatus {
+        if (self.driver_closed_while_playing) return .playing_but_released;
         if (self.is_done.load(.acquire)) return .done;
         // Paused 3D samples report SMP_STOPPED (8), unlike 2D where paused reports SMP_PLAYING (4).
         if (self.is_paused.load(.acquire)) return .stopped;

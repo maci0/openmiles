@@ -909,6 +909,11 @@ pub const Sequence = struct {
     // would be read from freed memory). Every walk skips orphaned entries, so
     // a stale driver address is never compared against a live one.
     orphaned: bool = false,
+    // Whether the sequence was playing when the close orphaned it: set under
+    // state_mutex by stopAndUninit (the close path) before it clears
+    // is_playing, read by status() without the lock, so SEQ_PLAYINGBUTRELEASED
+    // survives the stop the close performs.
+    was_playing_at_close: std.atomic.Value(bool) = .init(false),
     midi: ?*tsf.tml_message = null,
     current_msg: ?*tsf.tml_message = null,
     // Playback clock and duration, bit-stored atomically: onRead advances
@@ -1762,6 +1767,10 @@ pub const Sequence = struct {
     pub fn stopAndUninit(self: *Sequence) void {
         self.state_mutex.lockUncancelable(io);
         defer self.state_mutex.unlock(io);
+        // Record the playing state before clearing it: this is the driver-
+        // close path, and status() reports SEQ_PLAYINGBUTRELEASED for a
+        // sequence the close stopped mid-play.
+        if (self.is_playing.load(.acquire)) self.was_playing_at_close.store(true, .release);
         self.is_playing.store(false, .release);
         if (self.is_initialized) {
             // Teardown path: a refused stop must still uninit (else the voice
@@ -1831,6 +1840,10 @@ pub const Sequence = struct {
     }
 
     pub fn status(self: *Sequence) MidiStatus {
+        // Orphaned while playing (driver closed under it): the MSS code for
+        // a handle that outlives its device. The close stopped the voice, so
+        // is_playing no longer names it; orphaned is the record.
+        if (self.orphaned and self.was_playing_at_close.load(.acquire)) return .playing_but_released;
         if (self.is_playing.load(.acquire)) return .playing; // includes paused state
         if (self.is_done.load(.acquire)) return .done;
         // Loaded-but-never-played -> SEQ_DONE ("finished or not yet played");
