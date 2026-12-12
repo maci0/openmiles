@@ -84,16 +84,19 @@ behaviour in the bindings and vendored headers pulled in by translate-C.
 `scripts/check_all_versions.sh` and requires uncommitted reference DLLs under
 `references/`.
 
-Before pushing, run `make check` (it refuses a dirty tree first, since
-`make check-repro` compares against `git archive HEAD`). It follows CI's
-order: `make lint`,
+Before pushing, run `make check` (it refuses a dirty tree first, untracked
+files included, since `make check-repro` compares against
+`git archive HEAD`; gitignored paths such as `test_media/` do not count).
+It runs every Ubuntu CI check, `compile-all` and `make test-baseline` early
+to fail fast, otherwise in CI's order: `make lint`,
 `make build`, `make compile-all`, `make test`, `make test-shipped`, `make test-v4`,
 `make test-baseline`, `make check-tests-collected`, `make check-install-set`,
 `make sanitize`, `make harnesses`, the Windows cross-compile
 (`make cross`), the other claimed targets (`make cross-targets`),
-`make check-repro`, and `zig build harnesses -Doptimize=ReleaseFast` to compile-check
+`make check-repro`, `zig build harnesses -Doptimize=ReleaseFast` to compile-check
 the four C harnesses
-under `tests/`. That last step installs nothing. Plain `zig build` installs
+under `tests/`, a shipped-mode native rebuild, and the shipped-artifact
+check. Those last steps install nothing. Plain `zig build` installs
 only the library (`mss32.dll` on Windows, `libmss32.so` elsewhere; a native macOS build is refused in `build.zig`, so no `.dylib` is produced)
 and `include/mss.h`, plus `lib/mss32.lib` on Windows, skipping unused
 harness links. `make harnesses` runs `zig build install-harness -Doptimize=ReleaseFast`, which

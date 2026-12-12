@@ -102,7 +102,7 @@ make check-tests-collected  # every declared test ran in a test binary
 make check-install-set    # plain native install is exactly the platform library + include/mss.h
 make sanitize             # the same suite with the C undefined-behaviour sanitizer
 make harnesses            # the native plugin harness in tests/
-make check                # everything CI runs, in CI's order
+make check                # every Ubuntu CI check (compile-all/test-baseline early)
 ```
 
 `make help` lists every target. For the edit-test loop, a filter rebuilds only
@@ -147,14 +147,17 @@ longer, so CI runs it separately.
 
 ## Before you push
 
-`make check` refuses a dirty tree first (`make check-repro` compares
-against `git archive HEAD`), then runs `make lint`, `make build`, `make compile-all`, `make test`, `make test-shipped`,
+`make check` refuses a dirty tree first, untracked files included
+(`make check-repro` compares against `git archive HEAD`; gitignored paths
+such as `test_media/` do not count), then runs `make lint`, `make build`, `make compile-all`, `make test`, `make test-shipped`,
 `make test-v4`, `make test-baseline`, `make check-tests-collected`,
 `make check-install-set`, `make sanitize`, `make harnesses`, the
 x86-windows cross-compile, `make cross-targets` (the other README-claimed
-targets), `make check-repro`, and `zig build harnesses`
-(compile-checking the four C harnesses): what `.github/workflows/ci.yml` runs
-on Ubuntu. The mss-version 4 run (`make test-v4`) is the only gate on the
+targets), `make check-repro`, `zig build harnesses`
+(compile-checking the four C harnesses), a shipped-mode native rebuild, and
+the shipped-artifact check: what `.github/workflows/ci.yml` runs
+on Ubuntu, except that `compile-all` and `test-baseline` run earlier here
+to fail fast. The mss-version 4 run (`make test-v4`) is the only gate on the
 pre-5.0 plugin-scan surface the default mss-version 9 build skips
 (Miles 6 measurements, pre-9 preference defaults); the baseline run is
 the shipped-ISA proof above. CI also builds and tests on Windows, and

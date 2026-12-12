@@ -10,6 +10,10 @@
 #   * DLS unload C-ABI variants free a loaded soundfont
 #       (src/main_test.zig) - skips without the gitignored fixture
 #       test_media/test.sf2, i.e. on every CI checkout.
+#   * closing a DLS device twice closes it once and restores the
+#     displaced driver once (src/main_test.zig) - skips when
+#     AIL_DLS_open fails to open a device (no soundfont/file), the
+#     same absent-fixture condition as the DLS unload variants.
 #   * Miles 6 sample volume is linear ... / Miles 6 master volume ... /
 #     Miles 6 pan ... (src/main_test.zig) - skip when
 #     openmiles.mss_version >= 65. The default build pins mss-version 9
@@ -178,6 +182,7 @@ done
 
 if [ ! -f test_media/test.sf2 ]; then
   echo "note: 'DLS unload C-ABI variants free a loaded soundfont' skipped: no test_media/test.sf2 (gitignored fixture, provide your own)"
+  echo "note: 'closing a DLS device twice closes it once and restores the displaced driver once' skipped: AIL_DLS_open failed (no test_media/test.sf2, gitignored fixture, provide your own)"
 fi
 
 # Default mss-version is 9 (packed 90 >= 65): the three Miles 6.0/6.1

@@ -41,6 +41,8 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.8] - 2026-12-12
+
 ### Fixed
 
 - Freeing a provider module now unlinks it from every live driver's list
@@ -50,6 +52,17 @@ OpenMiles records notable changes using
   lists (a second free at that driver's deinit).
 
 ## [0.14.7] - 2026-12-12
+
+### Fixed
+
+- `make check` now matches what CI runs: it rebuilds the native library in
+  shipped mode and asserts every shipped artifact is present and non-empty
+  after the cross-compiles, as CI's final steps do, and its clean-tree
+  refusal now counts untracked files, which `git archive HEAD` would omit
+  from the reproducibility mirror (gitignored paths such as `test_media/`
+  still do not count). Documentation no longer claims CI's exact order:
+  `compile-all` and `test-baseline` run early locally to fail fast.
+
 
 ### Fixed
 
@@ -3892,7 +3905,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.7...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.8...HEAD
+[0.14.8]: https://github.com/maci0/openmiles/compare/v0.14.7...v0.14.8
 [0.14.7]: https://github.com/maci0/openmiles/compare/v0.14.6...v0.14.7
 [0.14.6]: https://github.com/maci0/openmiles/compare/v0.14.5...v0.14.6
 [0.14.5]: https://github.com/maci0/openmiles/compare/v0.14.4...v0.14.5
