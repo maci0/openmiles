@@ -461,6 +461,7 @@ check-install-set: check-toolchain
 	    esac; \
 	    readelf -dW "$$elf" | grep -q 'BIND_NOW' || { echo "error: $$lib lacks BIND_NOW (full RELRO lost)" >&2; exit 1; }; \
 	    echo "ELF hardening exact: GNU_RELRO, BIND_NOW, non-executable GNU_STACK on $$lib" ;; \
+	  *) echo "note: $$lib is not an ELF shared object; ELF hardening (GNU_RELRO, BIND_NOW, GNU_STACK) skipped here (asserted only on a .so install, e.g. the Ubuntu CI leg)" ;; \
 	esac
 
 # With neither python3 nor python, $(PYTHON) is empty and a gate recipe would

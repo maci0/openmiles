@@ -483,6 +483,7 @@ jobs:
           echo "skipped on windows-2025: lint, shipped-mode tests, mss-version 4 tests,"
           echo "skipped on windows-2025: collected-test check, install-set check, sanitizer,"
           echo "skipped on windows-2025: native harness, Windows cross-compile,"
-          echo "skipped on windows-2025: reproducibility check, harness compile, compile every artifact (Debug)"
+          echo "skipped on windows-2025: claimed-target cross-compile, reproducibility check,"
+          echo "skipped on windows-2025: harness compile, compile every artifact (Debug)"
           echo "skipped on windows-2025: (Ubuntu leg only; no make/uv/shellcheck here;"
           echo "skipped on windows-2025: the shipped-baseline step above does run here)"
