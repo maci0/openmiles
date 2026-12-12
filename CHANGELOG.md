@@ -67,6 +67,15 @@ OpenMiles records notable changes using
   `AIL_resume_3D_sample` continues a stopped sample as 2D resume does;
   the bank asset enumerators also clear the walk cursor on exhaustion,
   as the filter property walk already did.
+- Internal refactors with no caller-visible behaviour change: dead
+  parameters dropped and duplicated walks collapsed (`879074c`).
+- Hot-path copies no longer re-scan per sample: the little-endian PCM copy
+  is one memcpy on native-endian targets (byte-wise fold kept
+  unaligned-safe), the capture ring trim is one overlapping memmove, the
+  XMIDI conversion fills its exactly sized SMF by offset instead of nine
+  checked appends out of a second allocation, the ended-token ledger drops
+  its head with one memmove, and `AIL_stricmp` folds short names into
+  stack scratch instead of two page-allocator folds per compare.
 
 ## [0.14.12] - 2026-12-12
 

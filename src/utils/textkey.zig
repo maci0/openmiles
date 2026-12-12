@@ -298,6 +298,20 @@ fn allocNormalized(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
 /// Invalid UTF-8 falls back to a byte compare over the raw bytes.
 pub fn compareFoldedN(a: []const u8, b: []const u8, n: usize) i32 {
     if (n == 0) return 0;
+    // Short names (the AIL_stricmp/strnicmp path) fold into stack scratch:
+    // the heap fold paid two page-allocator passes plus two allocations per
+    // compare (see CpList). Only a key that overflows scratch falls through
+    // to the owned fold, with the same result.
+    const stack_cap: usize = 512;
+    if (a.len <= stack_cap and b.len <= stack_cap) {
+        var buf_a: [stack_cap]u8 = undefined;
+        var buf_b: [stack_cap]u8 = undefined;
+        const ka = tryFolded(&buf_a, a);
+        const kb = if (ka != null) tryFolded(&buf_b, b) else null;
+        if (ka) |fa| {
+            if (kb) |fb| return compareBytesN(fa, fb, n);
+        }
+    }
     const ha = allocFolded(std.heap.page_allocator, a) catch return compareBytesN(a, b, n);
     defer std.heap.page_allocator.free(ha);
     const hb = allocFolded(std.heap.page_allocator, b) catch return compareBytesN(a, b, n);
@@ -3612,6 +3626,23 @@ test "compareFoldedN folds case and normalization under a byte budget" {
     // Invalid UTF-8 passes through byte for byte, as in `eqlFolded`.
     try testing.expectEqual(@as(i32, 0), compareFoldedN("B\xf6se", "B\xf6se", 4));
     try testing.expect(compareFoldedN("B\xf6se", "b\xf6se", 4) != 0);
+}
+
+test "compareFoldedN stack path orders folded keys (incl. overflow fallthrough)" {
+    try testing.expect(compareFoldedN("abc", "abd", 10) < 0);
+    try testing.expect(compareFoldedN("abd", "abc", 10) > 0);
+    try testing.expect(compareFoldedN("ABC", "abc", 10) == 0);
+    try testing.expect(compareFoldedN("ab", "abc", 10) < 0);
+    try testing.expect(compareFoldedN("abc", "ab", 10) != 0);
+    try testing.expect(compareFoldedN("HELLo", "HELxx", 4) != 0);
+    // Past the 512-byte stack scratch: the heap fold answers the same way.
+    var long_a: [600]u8 = undefined;
+    var long_b: [600]u8 = undefined;
+    @memset(&long_a, 'a');
+    @memset(&long_b, 'a');
+    long_b[long_b.len - 1] = 'b';
+    try testing.expect(compareFoldedN(&long_a, &long_b, 1000) < 0);
+    try testing.expect(compareFoldedN(&long_a, &long_a, 1000) == 0);
 }
 
 test "allocFolded keys match writeFoldedIfFits" {

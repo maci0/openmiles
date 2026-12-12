@@ -1222,7 +1222,12 @@ fn endedBefore(token: i32) bool {
 /// checked endedBefore first (the claim is one lock section).
 fn markEnded(token: i32) void {
     if (g_ended_enqueue_tokens.items.len >= max_ended_enqueues) {
-        _ = g_ended_enqueue_tokens.orderedRemove(0);
+        // At the cap the head drops: one overlapping memmove of the rest,
+        // the same compaction createInstance uses, not orderedRemove(0)'s
+        // checked element-wise shift.
+        const keep = g_ended_enqueue_tokens.items.len - 1;
+        @memmove(g_ended_enqueue_tokens.items[0..keep], g_ended_enqueue_tokens.items[1..][0..keep]);
+        g_ended_enqueue_tokens.shrinkRetainingCapacity(keep);
     }
     g_ended_enqueue_tokens.append(root.global_allocator, token) catch |err| {
         // Losing the ledger entry only reopens the duplicate this guards

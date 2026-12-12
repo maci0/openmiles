@@ -6,6 +6,7 @@ const std = @import("std");
 // owners keeps the edge one-way (the limits.zig/speaker.zig pattern).
 const ma = @import("ma_c");
 const log = @import("../utils/logger.zig").log;
+const builtin = @import("builtin");
 const limits = @import("../utils/limits.zig");
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
 
@@ -85,7 +86,15 @@ pub fn copyLePcm16Owned(allocator: std.mem.Allocator, ptr: *const anyopaque, sam
     if (@as(u64, @intCast(sample_count)) > max_bytes / 2) return null;
     const bytes: [*]const u8 = @ptrCast(ptr);
     const out = allocator.alloc(i16, sample_count) catch return null;
-    for (0..sample_count) |i| out[i] = std.mem.readInt(i16, bytes[i * 2 ..][0..2], .little);
+    const src = bytes[0 .. sample_count * 2];
+    if (builtin.cpu.arch.endian() == .little) {
+        // Native little-endian (every claimed target): one memcpy, no swap
+        // test or per-sample readInt. Still byte-wise, never a cast: the
+        // caller buffer may be unaligned.
+        @memcpy(@as([]u8, @ptrCast(out)), src);
+    } else {
+        for (0..sample_count) |i| out[i] = std.mem.readInt(i16, src[i * 2 ..][0..2], .little);
+    }
     return out;
 }
 
@@ -467,4 +476,20 @@ test "build helpers refuse inputs past the load ceiling before allocating" {
     @memset(big, 0);
     try testing.expectError(error.InvalidParam, wrapAdpcmInWav(alloc, big, 512, 1, 22050, 1));
     try testing.expectError(error.InvalidParam, buildWavFromPcm(alloc, big, 1, 22050, 16));
+}
+
+test "copyLePcm16Owned reads little-endian bytes and refuses past the ceiling" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+    // Unaligned source: byte 1 of an owned buffer, as a caller buffer may be.
+    const raw = try alloc.alloc(u8, 9);
+    defer alloc.free(raw);
+    const bytes = [_]u8{ 0xff, 0x01, 0x00, 0xff, 0x7f, 0x00, 0x80, 0x34, 0x12 };
+    @memcpy(raw, &bytes);
+    const pcm = copyLePcm16Owned(alloc, @ptrCast(raw.ptr + 1), 4, limits.max_file_load_bytes).?;
+    defer alloc.free(pcm);
+    try testing.expectEqual(@as(i16, 0x1234), pcm[3]);
+    try testing.expectEqualSlices(i16, &.{ 1, 32767, -32768 }, pcm[0..3]);
+    // Past the ceiling: refused before allocating.
+    try testing.expect(copyLePcm16Owned(alloc, @ptrCast(raw.ptr), 4, 6) == null);
 }

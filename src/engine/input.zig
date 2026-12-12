@@ -160,7 +160,11 @@ pub const Input = struct {
             if (overflow >= self.buffer.items.len) {
                 self.buffer.clearRetainingCapacity();
             } else {
-                std.mem.copyForwards(u8, self.buffer.items[0..], self.buffer.items[overflow..]);
+                // Overlapping forward move: memmove is the copy the
+                // compiler may inline as one wide overlapping-safe shift;
+                // copyForwards spells the byte loop out per byte here.
+                const keep = self.buffer.items.len - overflow;
+                @memmove(self.buffer.items[0..keep], self.buffer.items[overflow..][0..keep]);
                 self.buffer.items.len -= overflow;
             }
         }
