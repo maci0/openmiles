@@ -15,20 +15,6 @@ const AILSOUNDINFO = openmiles.AILSOUNDINFO;
 /// undecodable. Tied to the constant so a vendored-header bump moves it.
 const max_wav_channels: u16 = @intCast(openmiles.ma.MA_MAX_CHANNELS);
 
-/// Copy n little-endian 16-bit samples out of a caller buffer the engine
-/// does not own. The buffer is byte data (the C ABI gives void*): casting
-/// it to a const i16 pointer assumes the caller aligned it to 2 bytes, which
-/// traps on the strict-alignment claimed targets (aarch64, riscv64, ARM,
-/// thumb) and reads byte-swapped on a big-endian host, since WAV PCM is
-/// little-endian. Bytes in, explicit endian out; the caller frees the copy.
-fn copyLePcm16Owned(ptr: *const anyopaque, n: usize) ?[]i16 {
-    if (n > openmiles.max_file_load_bytes / 2) return null;
-    const bytes: [*]const u8 = @ptrCast(ptr);
-    const tmp = openmiles.global_allocator.alloc(i16, n) catch return null;
-    for (0..n) |i| tmp[i] = std.mem.readInt(i16, bytes[i * 2 ..][0..2], .little);
-    return tmp;
-}
-
 // Miles startup is reference-counted: AIL_startup returns the new use count (1
 // on the first call); the public AIL_startup maps to AIL_startup_reg/_stack in
 // mss.h. AIL_shutdown stays void. Nested calls do not re-init the engine.
@@ -857,7 +843,7 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
                 // Caller buffer is byte data: copy it out little-endian (see
                 // copyLePcm16Owned) rather than casting to an i16 slice.
                 const total = info.data_len / 2;
-                if (copyLePcm16Owned(info.data_ptr.?, total)) |owned16| {
+                if (openmiles.copyLePcm16Owned(openmiles.global_allocator, info.data_ptr.?, total, openmiles.max_file_load_bytes)) |owned16| {
                     ms.s16 = owned16;
                     ms.owned = owned16;
                     ms.points = total / ms.channels;
@@ -1216,7 +1202,7 @@ pub fn AIL_compress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, outsi
             break :blk tmp.ptr;
         }
         // 16-bit LE PCM from a caller buffer: copy out (see copyLePcm16Owned).
-        const tmp16 = copyLePcm16Owned(info.data_ptr.?, @as(usize, info.data_len) / 2) orelse {
+        const tmp16 = openmiles.copyLePcm16Owned(openmiles.global_allocator, info.data_ptr.?, @as(usize, info.data_len) / 2, openmiles.max_file_load_bytes) orelse {
             openmiles.setLastError("AIL_compress_ADPCM: cannot allocate the 16-bit source copy");
             return 0;
         };

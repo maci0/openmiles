@@ -45,6 +45,15 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- Unify the little-endian 16-bit PCM copy (`copyLePcm16Owned` in
+  `audio_encoding`) so the compress/process paths cannot drift on
+  alignment, endianness, or the load-size bound; merge the duplicated
+  error arm in the ASI temp-path formatter; saturate the `tsf_set_output`
+  rate instead of a panicking narrow cast, drop a redundant cast in the
+  low-pass node config, refuse past-cap sequences before the TML cast
+  (clamped, never panicking), and drop dead allocator parameters from the
+  textkey decomposition helpers.
+
 - Freeing a provider module now unlinks it from every live driver's list
   even when an allocation would fail: the driver-table snapshot in
   `unpublishProvider` is a stack copy capped at `max_tracked_drivers`, not

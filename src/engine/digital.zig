@@ -3003,7 +3003,7 @@ pub const Sample = struct {
             log("Sample.setLowPassNormalized: failed to allocate the low-pass node ({any})\n", .{err});
             return;
         };
-        const config = ma.ma_lpf_node_config_init(self.driver.engine_channels, @intCast(@max(self.driver.engine_sample_rate, 1)), cutoff_hz, 2);
+        const config = ma.ma_lpf_node_config_init(self.driver.engine_channels, @max(self.driver.engine_sample_rate, 1), cutoff_hz, 2);
         const result = ma.ma_lpf_node_init(@ptrCast(&self.driver.engine), &config, null, node);
         if (result != ma.MA_SUCCESS) {
             log("Sample.setLowPassNormalized: low-pass node init failed: {d} ({s})\n", .{ result, maResultDescription(result) });

@@ -691,7 +691,7 @@ pub const MidiDriver = struct {
         self.adoptOutputRate();
         // Configure before publishing: a render the moment the swap lands
         // reads the output format, so setting it afterwards races that render.
-        tsf.tsf_set_output(loaded, tsf.TSF_STEREO_INTERLEAVED, @intCast(self.sample_rate.load(.acquire)), 0);
+        tsf.tsf_set_output(loaded, tsf.TSF_STEREO_INTERLEAVED, root.satI32(@floatFromInt(self.sample_rate.load(.acquire))), 0);
         self.swapSoundfont(loaded, true);
         self.clearSoundfontSource();
         self.soundfont_path = path_z;
@@ -734,7 +734,7 @@ pub const MidiDriver = struct {
         // at self.sample_rate, so a fixed 44100 played a 22050 Hz device at
         // half speed. Set before publishing, as in the file path.
         self.adoptOutputRate();
-        tsf.tsf_set_output(bank, tsf.TSF_STEREO_INTERLEAVED, @intCast(self.sample_rate.load(.acquire)), 0);
+        tsf.tsf_set_output(bank, tsf.TSF_STEREO_INTERLEAVED, root.satI32(@floatFromInt(self.sample_rate.load(.acquire))), 0);
         self.swapSoundfont(bank, true);
         self.clearSoundfontSource();
         self.adoptSoundfontImage(data, size);
@@ -1614,13 +1614,16 @@ pub const Sequence = struct {
 
         // Parse into a local first; swap (and free the old sequence) only after
         // a successful parse, or current_msg could point at freed TML memory
-        // while playback renders. tml_load_memory takes a C `int`; a longer
-        // length would panic the @intCast, so reject it as the file paths do.
-        if (smf_data.len > std.math.maxInt(c_int)) {
-            log("loadMidi: sequence is {d} bytes, past what a C int length carries\n", .{smf_data.len});
+        // while playback renders.
+        // tml_load_memory takes a C `int` length: clamp the cast (never
+        // panic on a longer slice; the clamp only truncates a length no
+        // in-memory image reaches, and a truncated parse then fails) and
+        // refuse a slice past the file-load bound, as the file paths do.
+        if (@as(u64, @intCast(smf_data.len)) > limits.max_file_load_bytes) {
+            log("loadMidi: sequence is {d} bytes, past the {d}-byte image cap\n", .{ smf_data.len, limits.max_file_load_bytes });
             return error.MidiLoadFailed;
         }
-        const loaded = tsf.tml_load_memory(smf_data.ptr, @intCast(smf_data.len));
+        const loaded = tsf.tml_load_memory(smf_data.ptr, @intCast(@min(smf_data.len, @as(usize, std.math.maxInt(c_int)))));
         if (loaded == null) return error.MidiLoadFailed;
         // Hold state_mutex across the swap and the field rewrites below. onRead
         // holds it per render block, and is_playing clears only at the end of

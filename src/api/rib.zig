@@ -393,13 +393,14 @@ fn redrawTempImageId(id: *u64) bool {
     return true;
 }
 
-/// Format the temp-image path, or fail closed.
+/// Format the temp-image path, or fail closed. Both arms share one error
+/// arm: the format differs only in the prefix (temp dir, or `./`).
 fn formatTempPath(path_buf: []u8, in_tmp_dir: bool, tmp_dir: ?[]const u8, id: u64) ?[:0]const u8 {
-    return if (in_tmp_dir) std.fmt.bufPrintSentinel(path_buf, "{s}om_asi_{x:016}.dll", .{ tmp_dir.?, id }, 0) catch |err| {
-        log("AIL_open_ASI_provider: cannot format temp path: {any}\n", .{err});
-        openmiles.setLastError("Failed to format temp path for ASI provider");
-        return null;
-    } else std.fmt.bufPrintSentinel(path_buf, ".{c}om_asi_{x:016}.dll", .{ std.fs.path.sep, id }, 0) catch |err| {
+    const printed = if (in_tmp_dir)
+        std.fmt.bufPrintSentinel(path_buf, "{s}om_asi_{x:016}.dll", .{ tmp_dir.?, id }, 0)
+    else
+        std.fmt.bufPrintSentinel(path_buf, ".{c}om_asi_{x:016}.dll", .{ std.fs.path.sep, id }, 0);
+    return printed catch |err| {
         log("AIL_open_ASI_provider: cannot format temp path: {any}\n", .{err});
         openmiles.setLastError("Failed to format temp path for ASI provider");
         return null;
@@ -864,24 +865,14 @@ pub fn AIL_compress_ASI(info_opt: ?*const openmiles.AILSOUNDINFO, ext: ?[*:0]con
         return 0;
     }
     const channels: u16 = @intCast(@max(1, @min(2, info.channels)));
-    // Caller buffer is byte data: copy it out little-endian rather than
-    // casting to an i16 pointer. An unaligned caller pointer traps on the
-    // strict-alignment claimed targets (aarch64, riscv64, ARM, thumb), and
-    // the cast reads byte-swapped on a big-endian host; WAV PCM is LE.
+    // Caller buffer is byte data: copyLePcm16Owned reads it little-endian
+    // without aligning to an i16 pointer (see audio_encoding).
     const total_samples: usize = @as(usize, info.data_len) / 2;
-    if (total_samples > openmiles.max_file_load_bytes / 2) {
-        openmiles.setLastError("AIL_compress_ASI: source exceeds the size limit");
-        return 0;
-    }
-    const pcm_owned = openmiles.global_allocator.alloc(i16, total_samples) catch {
-        openmiles.setLastError("AIL_compress_ASI: out of memory");
+    const pcm_owned = openmiles.copyLePcm16Owned(openmiles.global_allocator, info.data_ptr.?, total_samples, openmiles.max_file_load_bytes) orelse {
+        openmiles.setLastError(if (total_samples > openmiles.max_file_load_bytes / 2) "AIL_compress_ASI: source exceeds the size limit" else "AIL_compress_ASI: out of memory");
         return 0;
     };
     defer openmiles.global_allocator.free(pcm_owned);
-    {
-        const bytes: [*]const u8 = @ptrCast(info.data_ptr.?);
-        for (0..total_samples) |i| pcm_owned[i] = std.mem.readInt(i16, bytes[i * 2 ..][0..2], .little);
-    }
     const pcm: [*]const i16 = pcm_owned.ptr;
     const total_per_ch: usize = total_samples / @as(usize, channels);
     // Under one frame, buildAdpcmWav returns a header-only image that would

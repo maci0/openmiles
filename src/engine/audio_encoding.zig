@@ -73,6 +73,22 @@ fn writeAdpcmWavHeader(
     return o;
 }
 
+/// Copy `sample_count` little-endian 16-bit samples out of a caller buffer
+/// the engine does not own. The buffer is byte data (the C ABI gives void*):
+/// casting it to a const i16 pointer assumes the caller aligned it to 2
+/// bytes, which traps on the strict-alignment claimed targets (aarch64,
+/// riscv64, ARM, thumb) and reads byte-swapped on a big-endian host, since
+/// WAV PCM is little-endian. Bytes in, explicit endian out; null past
+/// `max_bytes` (`sample_count` samples are 2x bytes) or on allocation
+/// failure. The caller frees the copy with `allocator`.
+pub fn copyLePcm16Owned(allocator: std.mem.Allocator, ptr: *const anyopaque, sample_count: usize, max_bytes: u64) ?[]i16 {
+    if (@as(u64, @intCast(sample_count)) > max_bytes / 2) return null;
+    const bytes: [*]const u8 = @ptrCast(ptr);
+    const out = allocator.alloc(i16, sample_count) catch return null;
+    for (0..sample_count) |i| out[i] = std.mem.readInt(i16, bytes[i * 2 ..][0..2], .little);
+    return out;
+}
+
 /// Wrap encoded IMA ADPCM blocks in a WAV container for a standard WAV decoder
 /// (miniaudio). Same header as buildAdpcmWav, payload copied verbatim.
 /// `block_size` is the block alignment; `total_per_ch` the decoded samples per

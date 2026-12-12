@@ -151,7 +151,7 @@ fn scratchFor(allocator: std.mem.Allocator, text_len: usize) CpList {
     return CpList.initAlloc(allocator);
 }
 
-fn decomposeInto(allocator: std.mem.Allocator, cp: u21, out: *CpList) !void {
+fn decomposeInto(cp: u21, out: *CpList) !void {
     if (cp >= Hangul.sbase and cp < Hangul.sbase + Hangul.scount) {
         const s_index = cp - Hangul.sbase;
         try out.append(Hangul.lbase + s_index / Hangul.ncount);
@@ -166,24 +166,23 @@ fn decomposeInto(allocator: std.mem.Allocator, cp: u21, out: *CpList) !void {
         return;
     }
     try out.append(cp);
-    _ = allocator;
 }
 
-fn foldedDecomposedAlloc(allocator: std.mem.Allocator, cp: u21, out: *CpList) !void {
+fn foldedDecomposedAlloc(cp: u21, out: *CpList) !void {
     if (seqIndex(&fold_map_keys, cp)) |i| {
         const start: usize = fold_map_offsets[i];
-        for (fold_map_data[start..][0..fold_map_lens[i]]) |f| try decomposeInto(allocator, f, out);
+        for (fold_map_data[start..][0..fold_map_lens[i]]) |f| try decomposeInto(f, out);
         return;
     }
     if (seqIndex(&simple_fold_keys, cp)) |i| {
-        try decomposeInto(allocator, simple_fold_values[i], out);
+        try decomposeInto(simple_fold_values[i], out);
         return;
     }
     if (cp >= 'A' and cp <= 'Z') {
-        try decomposeInto(allocator, cp + 32, out);
+        try decomposeInto(cp + 32, out);
         return;
     }
-    try decomposeInto(allocator, cp, out);
+    try decomposeInto(cp, out);
 }
 
 fn canonicalOrder(cps: []u21) void {
@@ -201,8 +200,7 @@ fn canonicalOrder(cps: []u21) void {
     }
 }
 
-fn composeAllAlloc(allocator: std.mem.Allocator, cps: []const u21, out: *CpList) !void {
-    _ = allocator;
+fn composeAllAlloc(cps: []const u21, out: *CpList) !void {
     var last_cc: u8 = 0;
     var starter_pos: ?usize = null;
     for (cps) |cp| {
@@ -246,12 +244,12 @@ fn writeFoldedAlloc(dest: []u8, text: []const u8, alloc: std.mem.Allocator) ![]c
     defer decomposed.deinit();
     var it = view.iterator();
     while (it.nextCodepoint()) |cp| {
-        try foldedDecomposedAlloc(alloc, cp, &decomposed);
+        try foldedDecomposedAlloc(cp, &decomposed);
     }
     canonicalOrder(decomposed.items());
     var composed = scratchFor(alloc, text.len);
     defer composed.deinit();
-    try composeAllAlloc(alloc, decomposed.items(), &composed);
+    try composeAllAlloc(decomposed.items(), &composed);
     var written: usize = 0;
     for (composed.items()) |cp| {
         var buf: [4]u8 = undefined;
@@ -280,12 +278,12 @@ fn fitsFoldedAlloc(dest_len: usize, text: []const u8, alloc: std.mem.Allocator) 
     defer decomposed.deinit();
     var it = view.iterator();
     while (it.nextCodepoint()) |cp| {
-        foldedDecomposedAlloc(alloc, cp, &decomposed) catch return false;
+        foldedDecomposedAlloc(cp, &decomposed) catch return false;
     }
     canonicalOrder(decomposed.items());
     var composed = scratchFor(alloc, text.len);
     defer composed.deinit();
-    composeAllAlloc(alloc, decomposed.items(), &composed) catch return false;
+    composeAllAlloc(decomposed.items(), &composed) catch return false;
     var total: usize = 0;
     for (composed.items()) |cp| {
         var buf: [4]u8 = undefined;
@@ -303,12 +301,12 @@ pub fn allocFolded(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
     defer decomposed.deinit();
     var it = view.iterator();
     while (it.nextCodepoint()) |cp| {
-        foldedDecomposedAlloc(allocator, cp, &decomposed) catch return allocator.dupe(u8, text);
+        foldedDecomposedAlloc(cp, &decomposed) catch return allocator.dupe(u8, text);
     }
     canonicalOrder(decomposed.items());
     var composed = CpList.initAlloc(allocator);
     defer composed.deinit();
-    composeAllAlloc(allocator, decomposed.items(), &composed) catch return allocator.dupe(u8, text);
+    composeAllAlloc(decomposed.items(), &composed) catch return allocator.dupe(u8, text);
     var total: usize = 0;
     for (composed.items()) |cp| {
         var buf: [4]u8 = undefined;
@@ -419,12 +417,12 @@ fn tryFolded(dest: []u8, text: []const u8) ?[]const u8 {
     var view = std.unicode.Utf8View.init(text) catch return copyPrefixBytes(dest, text);
     var it = view.iterator();
     while (it.nextCodepoint()) |cp| {
-        foldedDecomposedAlloc(std.heap.page_allocator, cp, &decomposed) catch return null;
+        foldedDecomposedAlloc(cp, &decomposed) catch return null;
     }
     canonicalOrder(decomposed.items());
     var composed = CpList.initStack(std.heap.page_allocator);
     defer composed.deinit();
-    composeAllAlloc(std.heap.page_allocator, decomposed.items(), &composed) catch return null;
+    composeAllAlloc(decomposed.items(), &composed) catch return null;
     var total: usize = 0;
     for (composed.items()) |cp| {
         var buf: [4]u8 = undefined;
