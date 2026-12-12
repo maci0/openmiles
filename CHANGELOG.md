@@ -39,8 +39,35 @@ OpenMiles records notable changes using
   `mss.h` declares, are stable from there, and any later change to one is a
   major bump with a Breaking section naming the version it affects.
 
-
 ## [Unreleased]
+
+## [0.14.15] - 2026-12-12
+
+### Breaking
+
+- Zig API only (no exported C symbol changes; `make check-header` and
+  `make check-versions` still pass): `openmiles.miles_events.matchFilter`
+  was removed in `a016609`; it was `pub` at `v0.12.0` with no replacement
+  under that spelling. C and DLL consumers are unaffected. Migrate:
+  `matchFilter(inst, labels, filter)`, where `labels` was a
+  null-terminated query or null, becomes
+  `matchFilterSpan(inst, query, filter)`, where `query` is the spanned
+  slice (`std.mem.span(labels)`), or `""` for null/empty (all). This break
+  shipped in `a016609` after the `## [0.14.11]` cut with no entry in
+  `0.14.12`/`0.14.13`/`0.14.14`; while `0.x`, a minor or patch bump may
+  carry a break, and it is named here rather than inferred from the digit
+  (see Release process).
+
+### Fixed
+
+- The offline mixer 8-bit destination forms now write the floor-shifted
+  codes directly instead of through the removed `writeSample` helper
+  (`607eed9`, `src/api/digital.zig`): stereo format 2 writes
+  `divFloor(v,256)+128` per channel and mono format 0 writes it for the
+  averaged frame, the same codes the branch it replaced wrote per sample.
+  No caller-visible behaviour change; recorded here because `607eed9`
+  landed after the `## [0.14.11]` cut with no entry in
+  `0.14.12`/`0.14.13`/`0.14.14`.
 
 ## [0.14.14] - 2026-12-12
 
@@ -158,7 +185,6 @@ OpenMiles records notable changes using
   on every target, so a junction cannot pass the staged-write rename or
   log-append gates. No caller-visible behaviour change on supported
   targets.
-
 
 ## [0.14.12] - 2026-12-12
 
@@ -4300,7 +4326,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.14...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.15...HEAD
+[0.14.15]: https://github.com/maci0/openmiles/compare/v0.14.14...v0.14.15
 [0.14.14]: https://github.com/maci0/openmiles/compare/v0.14.13...v0.14.14
 [0.14.13]: https://github.com/maci0/openmiles/compare/v0.14.12...v0.14.13
 [0.14.12]: https://github.com/maci0/openmiles/compare/v0.14.11...v0.14.12
