@@ -262,11 +262,11 @@ pub const Bank = struct {
     // past the block (over-read under ReleaseFast). Immutable after load, so
     // sharing is race-free.
     name_buf: [5]u8 = @splat(0),
-    /// Whether the 4-byte name field ended in a character rather than a NUL,
-    /// i.e. name_buf is shorter because a multi-byte character was cut, not
-    /// because the field ended. A caller name longer than the read-back
-    /// matches a full field and mismatches one that ended.
-    name_field_full: bool = false,
+    /// The raw SoundBankName field bytes (before the character cut above),
+    /// for the open-time name check. The cut read-back cannot serve: a
+    /// decomposed caller spelling is longer than the precomposed read-back
+    /// and its bytes past that length are real alphabet, not the cut.
+    name_field: [bank_name_field_bytes]u8 = @splat(0),
     filename: [:0]u8,
     /// Resolved `filename`; the registry dedup key. Owned like `filename`
     /// (sentinel-typed, the slice type its allocator frees) and freed with the
@@ -307,6 +307,12 @@ pub const Bank = struct {
     }
     pub fn name(self: *const Bank) [*:0]const u8 {
         return @ptrCast(&self.name_buf);
+    }
+
+    /// The raw field name for the open-time check: field bytes up to the
+    /// first NUL (a full field has none).
+    pub fn nameField(self: *const Bank) []const u8 {
+        return std.mem.sliceTo(&self.name_field, 0);
     }
 
     fn countFor(self: *const Bank, which: AssetKind) u32 {
@@ -711,7 +717,7 @@ pub fn loadFromMemory(allocator: std.mem.Allocator, filename: []const u8, image:
     @memcpy(name_field[0..nlen], image[off_name..][0..nlen]);
     const cut_name = wide.utf8Prefix(&name_field, nlen);
     @memcpy(self.name_buf[0..cut_name.len], cut_name);
-    self.name_field_full = nlen == bank_name_field_bytes and name_field[bank_name_field_bytes - 1] != 0;
+    @memcpy(self.name_field[0..nlen], name_field[0..nlen]);
 
     // Build the events/sounds indexes before registryAdd publishes the Bank:
     // no other thread can reach it, so no lock and no race. A failed build

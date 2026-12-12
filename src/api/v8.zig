@@ -713,21 +713,50 @@ pub fn AIL_open_soundbank(filename: ?*anyopaque, name: ?*anyopaque) callconv(.wi
         openmiles.setLastError("Failed to open sound bank");
         return null;
     };
-    // Optional name check over the bytes the fixed four-byte SoundBankName
-    // field holds, not the caller's length: a read-back shorter than the
-    // field (bank.name() drops a character the field cut in half) is not a
-    // mismatch; a caller string past the field mismatches where they differ.
+    // Optional name check over the raw bytes the fixed four-byte
+    // SoundBankName field holds, not the character-cut read-back
+    // (bank.name() drops a character the field cut in half) and not the
+    // caller's length: a caller name longer than the field matches only
+    // where the field cut it, in bytes comparing over the field width.
+    // Folded whole-string, so a decomposed caller spelling matches the
+    // precomposed field (and vice versa) where bytes past the read-back
+    // length are real alphabet, not the cut.
     if (name) |np| {
         const want: [*:0]const u8 = @ptrCast(np);
         const want_s = std.mem.span(want);
-        const have_s = std.mem.span(bank.name());
-        const n = @min(@min(want_s.len, have_s.len), openmiles.soundbank.bank_name_field_bytes);
-        // A caller name longer than the read-back differs in the byte after
-        // it, unless the read-back is short only because the 4-byte field cut
-        // a multi-byte character. Comparing over the shorter alone would
-        // open a "TST" bank for "TSTX".
-        const past_field = !bank.name_field_full and want_s.len > have_s.len;
-        if (have_s.len == 0 or n != have_s.len or past_field or !openmiles.textkey.eqlFolded(have_s[0..n], want_s[0..n])) {
+        const have_s = bank.nameField();
+        const width = openmiles.soundbank.bank_name_field_bytes;
+        // A caller name longer than the field differs past it, unless the
+        // folded forms agree over the field width and nothing follows the
+        // cut character. Comparing over the shorter alone would open a
+        // "TST" bank for "TSTX".
+        const folded_match = blk: {
+            if (openmiles.textkey.eqlFolded(have_s, want_s)) break :blk true;
+            // A field that ended at its NUL spells the whole name: a
+            // longer caller name differs in the byte after it.
+            if (have_s.len < width) break :blk false;
+            // A full field holds a byte prefix of the name, cut wherever
+            // four bytes land (mid-character included). Compare that
+            // prefix: the folded caller name's first `width` bytes
+            // against the raw field. Cutting the folded name on a
+            // character boundary instead would drop the cut character's
+            // lead byte and reject "café" against "caf\xC3".
+            const folded = openmiles.textkey.allocFolded(std.heap.page_allocator, want_s) catch break :blk false;
+            defer std.heap.page_allocator.free(folded);
+            if (folded.len <= width) break :blk false;
+            if (!openmiles.textkey.eqlFolded(have_s, folded[0..width])) break :blk false;
+            // Only the one character the field cut may follow, and
+            // nothing after it: the folded remainder past the width
+            // must be continuation bytes of the character the field
+            // truncated (its lead byte is the field's last), never a
+            // new character. "caféx" has an 'x' there and mismatches.
+            const rest = folded[width..];
+            for (rest) |b| {
+                if (b & 0xC0 != 0x80) break :blk false;
+            }
+            break :blk rest.len > 0;
+        };
+        if (have_s.len == 0 or !folded_match) {
             bank.deinit();
             openmiles.setLastError("Bank name mismatch");
             return null;

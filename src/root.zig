@@ -1592,7 +1592,11 @@ fn redistPathFits(path: []const u8) bool {
         error.NoSpaceLeft => return false,
         else => return true,
     };
-    return w.len < redist_max_path_units;
+    // MAX_PATH counts UTF-16 units including the terminator, so a path
+    // filling all 260 units has no room for its NUL: refuse at the limit.
+    // w.len already counts an astral character as its surrogate pair
+    // (toWide emits two units for it), unlike a byte count.
+    return w.len <= redist_max_path_units - 1;
 }
 
 pub fn setRedistDirectory(path: []const u8) void {

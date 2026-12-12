@@ -150,6 +150,31 @@ test "registering the same interface name twice keeps both registrations" {
     try testing.expectEqual(@as(?usize, null), iface.tokenFor("order"));
 }
 
+test "interface and entry names fold case and normalization" {
+    // Identity is the folded key, as bank and event names: an NFD or
+    // differently cased spelling finds the entry the registration spelled,
+    // and re-registering under it replaces rather than duplicates.
+    const iface = try openmiles.Interface.init(testing.allocator, "Caf\u{00e9} audio");
+    defer iface.deinit();
+    try iface.add("caf\u{00e9} level", 7, .RIB_ATTRIBUTE, 0);
+    try testing.expectEqual(@as(?usize, 7), iface.tokenFor("CAFE\u{0301} LEVEL"));
+    try iface.add("CAFE\u{0301} LEVEL", 9, .RIB_ATTRIBUTE, 1);
+    try testing.expectEqual(@as(usize, 1), iface.order.items.len);
+    try testing.expectEqual(@as(?usize, 9), iface.tokenFor("caf\u{00e9} level"));
+
+    const p = try openmiles.Provider.init(testing.allocator);
+    defer p.deinit();
+    const registered = [_]Entry{entry("caf\u{00e9} level", 5)};
+    _ = try p.registerInterface("Caf\u{00e9} audio", 1, @ptrCast(@constCast(&registered[0])));
+    _ = try p.registerInterface("cafe\u{0301} AUDIO", 1, @ptrCast(@constCast(&registered[0])));
+    try testing.expectEqual(@as(usize, 1), p.interfaces.items.len);
+    var tok: usize = 0;
+    try testing.expectEqual(1, rib.RIB_request_interface_entry(p, "cafe\u{0301} audio", 1, "CAFE\u{0301} LEVEL", &tok));
+    try testing.expectEqual(@as(usize, 5), tok);
+    p.unregisterInterface("CAFE\u{0301} AUDIO");
+    try testing.expectEqual(@as(usize, 0), p.interfaces.items.len);
+}
+
 test "RIB_enumerate_interface on an unknown interface reports exhaustion" {
     const registered = [_]Entry{entry("anything", 1)};
     const p = try providerWith("ASI digital audio engine", &registered);

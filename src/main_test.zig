@@ -1893,6 +1893,27 @@ test "setRedistDirectory refuses a path longer than MAX_PATH" {
     try testing.expectEqual(@as(usize, 0), openmiles.getRedistDirectory().len);
 }
 
+test "setRedistDirectory counts astral characters as surrogate pairs" {
+    // MAX_PATH is 260 UTF-16 units. An astral character (U+1F600) is
+    // 4 UTF-8 bytes but 2 units, so 130 of them fill the limit exactly
+    // (no room for the terminator) and refuse, where a byte-derived
+    // count would refuse far earlier and a codepoint count later.
+    defer openmiles.setRedistDirectory("");
+    openmiles.setRedistDirectory("./test_plugins");
+    var path_buf: [600]u8 = undefined;
+    var n: usize = 0;
+    for (0..130) |_| {
+        @memcpy(path_buf[n..][0..4], "\u{1F600}");
+        n += 4;
+    }
+    const full = path_buf[0..n];
+    openmiles.setRedistDirectory(full);
+    try testing.expectEqualStrings("./test_plugins", openmiles.getRedistDirectory());
+    // One fewer astral character (258 units) fits.
+    openmiles.setRedistDirectory(full[0 .. n - 4]);
+    try testing.expectEqualStrings(full[0 .. n - 4], openmiles.getRedistDirectory());
+}
+
 test "a WAV declaring a 4 GiB RIFF body is inspected, not trapped" {
     // The RIFF body size is a file-controlled u32. On the 32-bit target
     // (mss32.dll) usize is u32, so an unchecked `body + 8` is a checked
@@ -12087,6 +12108,20 @@ test "the bank name check compares over the field, not the caller's length" {
             // where the two first differ.
             const other: [:0]const u8 = "musi";
             try testing.expect(api_v8.AIL_open_soundbank(@ptrCast(path_z.ptr), @ptrCast(@constCast(other.ptr))) == null);
+            try testing.expectEqual(before, openmiles.soundbank.loadedCount());
+
+            // The decomposed spelling of the same name opens it too: the
+            // check folds the caller name, so bytes past the read-back
+            // length are alphabet, not the cut character.
+            const nfd: [:0]const u8 = "cafe\u{0301}";
+            const bank_nfd = api_v8.AIL_open_soundbank(@ptrCast(path_z.ptr), @ptrCast(@constCast(nfd.ptr))) orelse return error.OpenFailed;
+            api_v8.AIL_close_soundbank(bank_nfd);
+            try testing.expectEqual(before, openmiles.soundbank.loadedCount());
+
+            // A longer name continuing past the cut character mismatches:
+            // the field spells four bytes, not five characters.
+            const longer: [:0]const u8 = "caf\u{00e9}x";
+            try testing.expect(api_v8.AIL_open_soundbank(@ptrCast(path_z.ptr), @ptrCast(@constCast(longer.ptr))) == null);
             try testing.expectEqual(before, openmiles.soundbank.loadedCount());
         }
     };

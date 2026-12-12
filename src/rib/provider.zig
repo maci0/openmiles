@@ -12,6 +12,7 @@ const handle_registry = @import("../utils/handle_registry.zig");
 const ceilings = @import("../utils/ceilings.zig");
 const log = @import("../utils/logger.zig").log;
 const fs_compat = @import("../utils/fs_compat.zig");
+const textkey = @import("../utils/textkey.zig");
 const DynLib = @import("../utils/dynlib.zig").DynLib;
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 const mss_math = @import("../utils/mss_math.zig");
@@ -345,11 +346,14 @@ pub const Provider = struct {
     /// Removes every interface registered under `name`, keeping the order of
     /// the rest. All duplicates go: a surviving copy would keep answering
     /// lookups after unregister, and a second unregister would change state.
+    /// Name identity is the folded key (textkey), as bank and event names:
+    /// a decomposed or differently cased spelling unregisters the same
+    /// interface registration spelled.
     pub fn unregisterInterface(self: *Provider, name: []const u8) void {
         var i: usize = 0;
         while (i < self.interfaces.items.len) {
             const iface = self.interfaces.items[i];
-            if (std.mem.eql(u8, iface.name, name)) {
+            if (textkey.eqlFolded(iface.name, name)) {
                 iface.deinit();
                 _ = self.interfaces.orderedRemove(i);
                 continue;
@@ -446,10 +450,10 @@ pub const Provider = struct {
     /// True when `a` and `b` name the same interface with the same entries
     /// in the same order; the dedup key `registerInterface` runs repeats on.
     fn interfacesEqual(a: *Interface, b: *Interface) bool {
-        if (!std.mem.eql(u8, a.name, b.name)) return false;
+        if (!textkey.eqlFolded(a.name, b.name)) return false;
         if (a.order.items.len != b.order.items.len) return false;
         for (a.order.items, b.order.items) |ea, eb| {
-            if (!std.mem.eql(u8, ea.name, eb.name)) return false;
+            if (!textkey.eqlFolded(ea.name, eb.name)) return false;
             if (ea.token != eb.token or ea.entry_type != eb.entry_type or ea.subtype != eb.subtype) return false;
         }
         return true;
@@ -576,9 +580,11 @@ pub const Interface = struct {
     /// `index`: hash-bucket order depends on rehash history, so identical runs
     /// could enumerate differently and a recorded run could not be replayed.
     order: std.ArrayListUnmanaged(InterfaceEntry) = .empty,
-    /// entry name -> index into `order`, for O(1) lookups by
-    /// RIB_request_interface_entry and AIL_ASI_provider_attribute. The token
-    /// lives only in `order`, so the two cannot disagree.
+    /// Folded entry name -> index into `order`, for O(1) lookups by
+    /// RIB_request_interface_entry and AIL_ASI_provider_attribute. Keys are
+    /// owned folded copies (textkey), so an NFD or differently cased probe
+    /// finds the NFC entry the registration spelled. The token lives only
+    /// in `order`, so the two cannot disagree.
     index: std.StringHashMapUnmanaged(usize) = .empty,
     allocator: std.mem.Allocator,
     /// What RIB_unregister_interface takes. Assigned by
@@ -601,8 +607,15 @@ pub const Interface = struct {
 
     /// Adds an entry. Re-registering a name replaces its token, type, and
     /// subtype in place, keeping the first registration's enumeration position.
+    /// Identity is the folded key, as every other name registry: an NFD or
+    /// differently cased re-registration replaces the same entry.
     pub fn add(self: *Interface, name: []const u8, token: usize, entry_type: RIB_ENTRY_TYPE, subtype: u32) !void {
-        if (self.index.get(name)) |existing| {
+        const key = textkey.allocFolded(self.allocator, name) catch |err| {
+            log("Interface.add: cannot copy the folded key for '{s}' ({any}); the entry is refused\n", .{ name, err });
+            return err;
+        };
+        defer self.allocator.free(key);
+        if (self.index.get(key)) |existing| {
             self.order.items[existing].token = token;
             self.order.items[existing].entry_type = entry_type;
             self.order.items[existing].subtype = subtype;
@@ -624,18 +637,39 @@ pub const Interface = struct {
             .subtype = subtype,
         });
         errdefer _ = self.order.pop();
-        try self.index.put(self.allocator, duped, self.order.items.len - 1);
+        // The index owns a folded copy distinct from the enumeration name:
+        // enumeration hands the registered spelling to C callers, lookups
+        // fold the probe to the same key as the bank/event registries.
+        const owned_key = try self.allocator.dupe(u8, key);
+        errdefer self.allocator.free(owned_key);
+        try self.index.put(self.allocator, owned_key, self.order.items.len - 1);
     }
 
     pub fn tokenFor(self: *const Interface, name: []const u8) ?usize {
-        const i = self.index.get(name) orelse return null;
+        var buf: [128]u8 = undefined;
+        const key = textkey.writeFoldedIfFits(&buf, name) orelse {
+            const heap = textkey.allocFolded(self.allocator, name) catch return null;
+            defer self.allocator.free(heap);
+            const i = self.index.get(heap) orelse return null;
+            return self.order.items[i].token;
+        };
+        const i = self.index.get(key) orelse return null;
         return self.order.items[i].token;
     }
 
     /// The token for `name` if registered as `want`, else null. A function and
     /// an attribute can share a name; a match of the wrong type is a miss.
     pub fn tokenForType(self: *const Interface, name: []const u8, want: RIB_ENTRY_TYPE) ?usize {
-        const i = self.index.get(name) orelse return null;
+        var buf: [128]u8 = undefined;
+        const key = textkey.writeFoldedIfFits(&buf, name) orelse {
+            const heap = textkey.allocFolded(self.allocator, name) catch return null;
+            defer self.allocator.free(heap);
+            const i = self.index.get(heap) orelse return null;
+            const entry = self.order.items[i];
+            if (entry.entry_type != want) return null;
+            return entry.token;
+        };
+        const i = self.index.get(key) orelse return null;
         const entry = self.order.items[i];
         if (entry.entry_type != want) return null;
         return entry.token;
@@ -650,6 +684,8 @@ pub const Interface = struct {
     pub fn deinit(self: *Interface) void {
         for (self.order.items) |entry| self.allocator.free(entry.name);
         self.order.deinit(self.allocator);
+        var key_it = self.index.keyIterator();
+        while (key_it.next()) |key| self.allocator.free(key.*);
         self.index.deinit(self.allocator);
         self.allocator.free(self.name);
         self.allocator.destroy(self);

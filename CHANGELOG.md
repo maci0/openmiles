@@ -107,6 +107,15 @@ OpenMiles records notable changes using
   carries are one file, so a provider, bank, or soundfont is no longer
   loaded twice under two spellings, while distinct-case files on a
   case-sensitive filesystem stay distinct.
+- The bank-name check in `AIL_open_soundbank` now compares the raw
+  `SoundBankName[4]` field bytes folded, so a decomposed caller spelling
+  opens the bank whose field is precomposed (and vice versa) where bytes
+  past the character-cut read-back are alphabet, not the cut. Interface
+  and entry names in the RIB registry fold the same way: a decomposed or
+  differently cased spelling dedups, unregisters, and resolves the same
+  registration and token instead of missing it by byte equality. A
+  redist directory path is refused at the `MAX_PATH` unit limit, counting
+  an astral character as its surrogate pair.
 - A repeated `Filter.detachSample` after a sample moved to another filter
   no longer reroutes it off the new filter or clears its back-reference
   while the new filter still tracks it: detach is a no-op for a sample the

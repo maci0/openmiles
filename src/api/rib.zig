@@ -98,7 +98,7 @@ pub fn RIB_enumerate_providers(name: [*:0]const u8, next: ?*?*anyopaque, handle:
             openmiles.getProviderAt(cursor - global_base) orelse break;
 
         const has_iface = for (p.interfaces.items) |iface| {
-            if (std.mem.eql(u8, iface.name, iface_name)) break true;
+            if (openmiles.textkey.eqlFolded(iface.name, iface_name)) break true;
         } else false;
 
         if (has_iface) {
@@ -123,7 +123,7 @@ pub fn RIB_request_interface(provider_opt: ?*Provider, name: [*:0]const u8, coun
     const n: usize = @intCast(@max(0, count));
 
     for (provider.interfaces.items) |iface| {
-        if (std.mem.eql(u8, iface.name, iface_name)) {
+        if (openmiles.textkey.eqlFolded(iface.name, iface_name)) {
             for (dest[0..n]) |*entry| {
                 const ename = openmiles.boundedPluginString(entry.name, openmiles.max_interface_name_bytes) orelse continue;
                 if (iface.tokenFor(ename)) |tok| {
@@ -135,7 +135,7 @@ pub fn RIB_request_interface(provider_opt: ?*Provider, name: [*:0]const u8, coun
     }
 
     // Fallback: "ASI codec" on any provider returns the built-in table.
-    if (std.mem.eql(u8, iface_name, "ASI codec")) {
+    if (openmiles.textkey.eqlFolded(iface_name, "ASI codec")) {
         const src = openmiles.get_ASI_INTERFACE();
         const limit = @min(n, src.len);
         for (src[0..limit], 0..) |entry, i| {
@@ -674,7 +674,7 @@ pub fn RIB_request_interface_entry(provider_opt: ?*Provider, name: [*:0]const u8
     const entry_str = openmiles.boundedPluginString(entry_name, openmiles.max_interface_name_bytes) orelse return 0;
     const want: openmiles.RIB_ENTRY_TYPE = openmiles.entryTypeFromWire(entry_type);
     for (provider.interfaces.items) |iface| {
-        if (!std.mem.eql(u8, iface.name, iface_name)) continue;
+        if (!openmiles.textkey.eqlFolded(iface.name, iface_name)) continue;
         if (iface.tokenForType(entry_str, want)) |tok| {
             if (token) |t| t.* = tok;
             return 1;
@@ -690,7 +690,7 @@ pub fn RIB_enumerate_interface(provider_opt: ?*Provider, name: [*:0]const u8, en
     const iface_name = openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes) orelse return 0;
     const want: openmiles.RIB_ENTRY_TYPE = openmiles.entryTypeFromWire(entry_type);
     for (provider.interfaces.items) |iface| {
-        if (!std.mem.eql(u8, iface.name, iface_name)) continue;
+        if (!openmiles.textkey.eqlFolded(iface.name, iface_name)) continue;
         // The cursor counts entries of the requested type in registration
         // order. Records carry their registered subtype, which
         // RIB_type_string needs.
