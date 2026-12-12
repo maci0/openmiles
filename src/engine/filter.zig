@@ -87,8 +87,8 @@ pub const Filter = struct {
         if (driver.filters.items.len >= max_open_filters) {
             const cap_count = driver.filters.items.len;
             driver.registry_mutex.unlock(root.io);
-            ma.ma_lpf_node_uninit(&self.lpf_node, null);
-            driver.allocator.destroy(self);
+            // The errdefers above uninit the node and destroy the handle;
+            // freeing here too would double-free both.
             log("Filter.init: {d} filters are already open on this driver (the ceiling); no filter was created\n", .{cap_count});
             return error.TooManyFilters;
         }

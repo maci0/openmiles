@@ -194,6 +194,118 @@ test "sample registries refuse handles past their ceilings" {
     try samples_3d.append(allocator, again_3d);
 }
 
+test "racing sample inits past the last slot free the loser once" {
+    // Two inits that both pass the pre-check race for the final slot: the
+    // loser must take its cleanup exactly once. A double destroy (explicit
+    // free plus the errdefer) trips testing.allocator, and a double node
+    // uninit in the filter twin crashes outright.
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const provider = try openmiles.Provider.init(allocator);
+    defer provider.deinit();
+
+    const Racer = struct {
+        fn runSample(drv: *openmiles.DigitalDriver, out: *?*openmiles.Sample) void {
+            out.* = openmiles.Sample.init(drv) catch null;
+        }
+        fn runSample3D(drv: *openmiles.DigitalDriver, out: *?*openmiles.Sample3D) void {
+            out.* = openmiles.Sample3D.init(drv) catch null;
+        }
+        fn runFilter(prov: *openmiles.Provider, drv: *openmiles.DigitalDriver, out: *?*openmiles.Filter) void {
+            out.* = openmiles.Filter.init(prov, drv) catch null;
+        }
+    };
+
+    // Sample and Sample3D: at cap-1, two racers contend for one slot. 16
+    // rounds keep a lucky scheduling of the old double-free (which needs
+    // the loser to reach the re-check) from passing by timing.
+    inline for (.{ "sample", "sample3d" }) |kind| {
+        var held: std.ArrayListUnmanaged(*anyopaque) = .empty;
+        defer {
+            for (held.items) |p| {
+                if (std.mem.eql(u8, kind, "sample")) {
+                    const s: *openmiles.Sample = @ptrCast(@alignCast(p));
+                    s.deinit();
+                } else {
+                    const s: *openmiles.Sample3D = @ptrCast(@alignCast(p));
+                    s.deinit();
+                }
+            }
+            held.deinit(allocator);
+        }
+        const cap: usize = if (std.mem.eql(u8, kind, "sample")) openmiles.max_digital_samples else openmiles.max_3d_samples;
+        while (held.items.len < cap) {
+            if (std.mem.eql(u8, kind, "sample")) {
+                try held.append(allocator, @ptrCast(try openmiles.Sample.init(driver)));
+            } else {
+                try held.append(allocator, @ptrCast(try openmiles.Sample3D.init(driver)));
+            }
+        }
+        for (0..16) |_| {
+            // Free the last slot, then race for it.
+            const last = held.pop().?;
+            if (std.mem.eql(u8, kind, "sample")) {
+                const s: *openmiles.Sample = @ptrCast(@alignCast(last));
+                s.deinit();
+            } else {
+                const s: *openmiles.Sample3D = @ptrCast(@alignCast(last));
+                s.deinit();
+            }
+            var got_a: ?*anyopaque = null;
+            var got_b: ?*anyopaque = null;
+            if (std.mem.eql(u8, kind, "sample")) {
+                var a: ?*openmiles.Sample = null;
+                var b: ?*openmiles.Sample = null;
+                const ta = try std.Thread.spawn(.{}, Racer.runSample, .{ driver, &a });
+                const tb = try std.Thread.spawn(.{}, Racer.runSample, .{ driver, &b });
+                ta.join();
+                tb.join();
+                got_a = if (a) |s| @ptrCast(@as(*anyopaque, @ptrCast(s))) else null;
+                got_b = if (b) |s| @ptrCast(@as(*anyopaque, @ptrCast(s))) else null;
+            } else {
+                var a: ?*openmiles.Sample3D = null;
+                var b: ?*openmiles.Sample3D = null;
+                const ta = try std.Thread.spawn(.{}, Racer.runSample3D, .{ driver, &a });
+                const tb = try std.Thread.spawn(.{}, Racer.runSample3D, .{ driver, &b });
+                ta.join();
+                tb.join();
+                got_a = if (a) |s| @ptrCast(@as(*anyopaque, @ptrCast(s))) else null;
+                got_b = if (b) |s| @ptrCast(@as(*anyopaque, @ptrCast(s))) else null;
+            }
+            const winners = @intFromBool(got_a != null) + @intFromBool(got_b != null);
+            try testing.expectEqual(@as(usize, 1), winners);
+            if (got_a) |p| try held.append(allocator, p);
+            if (got_b) |p| try held.append(allocator, p);
+        }
+    }
+
+    // Filter: same race, smaller cap, and the loser also uninitializes its
+    // LPF node, so a double cleanup there is a second destroy-class fault.
+    var filters: std.ArrayListUnmanaged(*openmiles.Filter) = .empty;
+    defer {
+        for (filters.items) |f| f.deinit();
+        filters.deinit(allocator);
+    }
+    while (filters.items.len < openmiles.max_open_filters) {
+        try filters.append(allocator, try openmiles.Filter.init(provider, driver));
+    }
+    for (0..16) |_| {
+        const last = filters.pop().?;
+        last.deinit();
+        var a: ?*openmiles.Filter = null;
+        var b: ?*openmiles.Filter = null;
+        const ta = try std.Thread.spawn(.{}, Racer.runFilter, .{ provider, driver, &a });
+        const tb = try std.Thread.spawn(.{}, Racer.runFilter, .{ provider, driver, &b });
+        ta.join();
+        tb.join();
+        const winners = @intFromBool(a != null) + @intFromBool(b != null);
+        try testing.expectEqual(@as(usize, 1), winners);
+        if (a) |f| try filters.append(allocator, f);
+        if (b) |f| try filters.append(allocator, f);
+    }
+}
+
 test "sequence registry refuses handles past its ceiling" {
     // Orphaned sequences stay tracked until released, so a driver-close /
     // reopen loop that never releases them must still stop at the ceiling

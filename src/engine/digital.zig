@@ -1725,7 +1725,8 @@ pub const Sample = struct {
         if (driver.samples.items.len >= max_digital_samples) {
             const cap_count = driver.samples.items.len;
             driver.registry_mutex.unlock(io);
-            driver.allocator.destroy(self);
+            // The errdefer above destroys the handle; freeing here too
+            // would double-free it.
             log("Sample.init: {d} samples are already allocated on this driver (the ceiling); no handle was created\n", .{cap_count});
             return error.TooManySamples;
         }
@@ -3142,7 +3143,8 @@ pub const Sample3D = struct {
         if (driver.samples_3d.items.len >= max_3d_samples) {
             const cap_count = driver.samples_3d.items.len;
             driver.registry_mutex.unlock(io);
-            driver.allocator.destroy(self);
+            // The errdefer above destroys the handle; freeing here too
+            // would double-free it.
             log("Sample3D.init: {d} 3D samples are already allocated on this driver (the ceiling); no handle was created\n", .{cap_count});
             return error.TooManySamples;
         }
