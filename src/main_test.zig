@@ -3095,6 +3095,44 @@ test "closing a filter, timer, input, or redbook handle twice closes it once" {
     api_redbook.AIL_redbook_close(rb);
 }
 
+test "a repeated Filter.detachSample after the sample moved leaves the new attachment alone" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const provider = try openmiles.Provider.init(allocator);
+    defer provider.deinit();
+    const first = try openmiles.Filter.init(provider, driver);
+    defer first.deinit();
+    const second = try openmiles.Filter.init(provider, driver);
+    defer second.deinit();
+    const s = try openmiles.Sample.init(driver);
+    defer s.deinit();
+    {
+        const pcm: [8]u8 = @splat(0);
+        const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 16);
+        defer allocator.free(wav);
+        try s.loadFromMemory(wav, true);
+    }
+    first.attachSample(s);
+    try testing.expect(s.attached_filter == first);
+    // Moving the sample detaches it from the first filter; a repeat of
+    // that detach (a retried teardown, a second cleanup path) must not
+    // reroute the sample off the second filter or clear its back-reference
+    // while the second filter still tracks it.
+    second.attachSample(s);
+    try testing.expect(s.attached_filter == second);
+    try testing.expect(first.detachSample(s));
+    try testing.expect(s.attached_filter == second);
+    try testing.expectEqual(@as(usize, 1), second.attached_samples.items.len);
+    try testing.expectEqual(@as(usize, 0), first.attached_samples.items.len);
+    // A repeat detach from the current filter is likewise a no-op once done.
+    try testing.expect(second.detachSample(s));
+    try testing.expect(s.attached_filter == null);
+    try testing.expect(second.detachSample(s));
+    try testing.expect(s.attached_filter == null);
+    try testing.expectEqual(@as(usize, 0), second.attached_samples.items.len);
+}
+
 test "closing a memory stream twice closes it once" {
     const mem = api_v8.AIL_mem_create() orelse return error.NoMem;
     const payload = "abc";

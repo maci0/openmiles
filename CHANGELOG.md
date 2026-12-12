@@ -52,6 +52,10 @@ OpenMiles records notable changes using
   carries are one file, so a provider, bank, or soundfont is no longer
   loaded twice under two spellings, while distinct-case files on a
   case-sensitive filesystem stay distinct.
+- A repeated `Filter.detachSample` after a sample moved to another filter
+  no longer reroutes it off the new filter or clears its back-reference
+  while the new filter still tracks it: detach is a no-op for a sample the
+  filter does not hold.
 
 ## [0.14.9] - 2026-12-12
 

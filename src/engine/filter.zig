@@ -262,6 +262,15 @@ pub const Filter = struct {
     pub fn detachSample(self: *Filter, sample: *root.Sample) bool {
         self.attached_mutex.lockUncancelable(io);
         defer self.attached_mutex.unlock(io);
+        // Not tracked here: already detached, or since moved to another
+        // filter (whose attach already detached it from this one). A repeat
+        // detach must leave that attachment alone: rerouting here would
+        // steal the sample from its current filter and clearing the
+        // back-reference would leave that filter tracking a sample it no
+        // longer names, freed without its routing restored.
+        for (self.attached_samples.items) |tracked| {
+            if (tracked == sample) break;
+        } else return true;
         if (sample.is_initialized) {
             // Target excludes this filter (outputTarget would return it
             // while the back-reference is still set).
