@@ -9,10 +9,10 @@
 # D103 and D401 (annotating every script's internals and documenting every
 # three-line accessor in imperative mood in one pass dwarfs those scripts;
 # see the per-file ignores below, which shrink that set file by file), D203/D213
-# (incompatible halves of D211/D212), D420/D421 (preview), CPY (no file
-# carries a copyright notice, so it would fail every script), DOC201/DOC501
-# (docstring Returns/Raises completeness gaps owned by the docstring pass;
-# DOC402 runs, below). COM812/COM819 are ignored below (they fight the
+# (incompatible halves of D211/D212), CPY (no file carries a copyright
+# notice, so it would fail every script), DOC201/DOC501 (docstring
+# Returns/Raises completeness gaps; DOC102/DOC202/DOC403/DOC502 and DOC402
+# run, below, as the tree passes them). COM812/COM819 are ignored below (they fight the
 # formatter over trailing commas; the formatter wins).
 #
 # Everything else the tree passes runs, including categories nothing can trip
@@ -46,7 +46,8 @@
 # one yield now documented are the whole preview delta the tree passes.
 # Preview's RUF201 also rewrote every selector/suppression code to its rule
 # name below (autofixed once); the prefix selectors stay as codes. DOC
-# itself is not selected (only DOC402 below names it in). The preview
+# itself is not selected as a prefix (only the DOC codes below that the
+# tree passes are named in). The preview
 # formatter hunks
 # (`hug-parens-with-braces-and-indents`) would reformat two files, so
 # `[format] preview` stays off.
@@ -174,6 +175,13 @@ select = [
     "triple-single-quotes", # triple-single-quotes
     "missing-dashed-underline-after-section", # missing-dashed-underline-after-section
     "undocumented-param", # undocumented-param
+    "docstring-missing-yields", # DOC402: a yielding function documents its Yields section
+    "docstring-extraneous-parameter", # DOC102: no Args entry for a parameter the function lacks
+    "docstring-extraneous-returns", # DOC202: no Returns section on a function that returns nothing
+    "docstring-extraneous-yields", # DOC403: no Yields section on a function that yields nothing
+    "docstring-extraneous-exception", # DOC502: no Raises entry for an exception never raised
+    "incorrect-section-order", # D420: docstring sections in the documented order
+    "property-docstring-starts-with-verb", # D421: a property docstring reads as an action
 ]
 # TRY003: every message here names the offending symbol and version, which is
 # the point of the tool; moving them into exception classes would hide it.

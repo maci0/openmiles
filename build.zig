@@ -364,10 +364,10 @@ const OpenmilesModule = struct {
 //
 // The tests/*.c harnesses compile under the wider c_flags_harness: they
 // include no vendored implementation header, so the groups miniaudio.h/tsf.h
-// trip wholesale (float equality, alignment-raising casts, implicit
-// narrowing, double promotion, const-dropping casts, unannotated
-// fall-through, missing format attribute, comma misuse, undef macros,
-// bad-function casts, incompatible function-type casts, switch-enum
+// trip wholesale (float equality, float-to-int conversion, alignment-raising
+// casts, implicit narrowing, double promotion, const-dropping casts,
+// unannotated fall-through, missing format attribute, comma misuse, undef
+// macros, bad-function casts, incompatible function-type casts, switch-enum
 // coverage) are errors there, not noise from code this tree does not
 // maintain. The public header gate (check_header.py) and the documentation
 // snippets (check_examples.py) compile mss.h alone with the same wider set,
@@ -427,12 +427,12 @@ const c_flags = [_][]const u8{
 // group below trips vendored miniaudio.h when c_impl.c defines it, so
 // c_impl.c does not carry them; see c_flags above.
 const c_flags_harness = c_flags ++ [_][]const u8{
-    "-Wcast-align",                         "-Wcast-qual",                "-Wdouble-promotion",
-    "-Wfloat-equal",                        "-Wimplicit-fallthrough",     "-Wimplicit-int-conversion",
-    "-Wint-in-bool-context",                "-Wmissing-format-attribute", "-Wshorten-64-to-32",
-    "-Wtautological-unsigned-zero-compare", "-Wuninitialized",            "-Wcomma",
-    "-Wundef",                              "-Wbad-function-cast",        "-Wcast-function-type",
-    "-Wswitch-enum",
+    "-Wcast-align",              "-Wcast-qual",                          "-Wdouble-promotion",
+    "-Wfloat-equal",             "-Wfloat-conversion",                   "-Wimplicit-fallthrough",
+    "-Wimplicit-int-conversion", "-Wint-in-bool-context",                "-Wmissing-format-attribute",
+    "-Wshorten-64-to-32",        "-Wtautological-unsigned-zero-compare", "-Wuninitialized",
+    "-Wcomma",                   "-Wundef",                              "-Wbad-function-cast",
+    "-Wcast-function-type",      "-Wswitch-enum",
 };
 const c_flags_harness_fortify = c_flags_harness ++ [_][]const u8{"-D_FORTIFY_SOURCE=2"};
 const c_flags_tsf = c_flags ++ [_][]const u8{"-Wno-null-pointer-subtraction"};

@@ -120,6 +120,7 @@ CFLAGS = [
     "-Wcast-qual",
     "-Wdouble-promotion",
     "-Wfloat-equal",
+    "-Wfloat-conversion",
     "-Wimplicit-fallthrough",
     "-Wimplicit-int-conversion",
     "-Wint-in-bool-context",
