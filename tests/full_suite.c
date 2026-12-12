@@ -94,6 +94,8 @@ int play_test_main(int argc, char** argv) {
     t_AIL_stop_timer p_AIL_stop_timer;
     t_AIL_quick_startup p_AIL_quick_startup;
     t_AIL_quick_shutdown p_AIL_quick_shutdown;
+    t_AIL_quick_load p_AIL_quick_load;
+    t_AIL_quick_unload p_AIL_quick_unload;
 
     LOAD_FUNC_EX(AIL_startup, 0);
     LOAD_FUNC_EX(AIL_shutdown, 0);
@@ -142,6 +144,8 @@ int play_test_main(int argc, char** argv) {
     LOAD_FUNC_EX(AIL_release_timer_handle, 4);
     LOAD_FUNC_OPT(AIL_quick_startup, 20);
     LOAD_FUNC_OPT(AIL_quick_shutdown, 0);
+    LOAD_FUNC_OPT(AIL_quick_load, 4);
+    LOAD_FUNC_OPT(AIL_quick_unload, 4);
 
     printf("1. Core System Test\n");
     TEST_ASSERT(p_AIL_startup() != 0, "Startup");
@@ -232,6 +236,15 @@ int play_test_main(int argc, char** argv) {
     } else {
         p_AIL_quick_startup(1, 0, 44100, 16, 2);
         TEST_ASSERT(p_AIL_get_preference(1) == 123, "Preference survives Quick API cycle");
+        /* quick_startup is void and swallows a failed driver open, so the
+         * preference check alone passes with no driver at all. A quick
+         * load needs the driver quick_startup opened: if it returns NULL
+         * the startup did not happen, whatever the preference says. */
+        if (p_AIL_quick_load && p_AIL_quick_unload) {
+            void* quick = p_AIL_quick_load(wav_file);
+            TEST_ASSERT(quick != NULL, "Quick startup opened a digital driver (quick load)");
+            p_AIL_quick_unload(quick);
+        }
         p_AIL_quick_shutdown();
     }
 

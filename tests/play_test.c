@@ -49,7 +49,11 @@ int play_test_main(int argc, char** argv) {
     LOAD_FUNC_EX(AIL_close_stream, 4);
     LOAD_FUNC_EX(AIL_start_stream, 4);
 
-    p_AIL_startup();
+    if (p_AIL_startup() == 0) {
+        fprintf(stderr, "Failed to start up: %s\n", p_AIL_last_error());
+        FreeLibrary(mss);
+        return 1;
+    }
     printf("AIL started up.\n");
 
     void* dig = p_AIL_open_digital_driver(44100, 16, 2, 0);

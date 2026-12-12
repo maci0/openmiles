@@ -34,6 +34,7 @@ int play_test_main(int argc, char** argv) {
 
     t_AIL_startup p_AIL_startup;
     t_AIL_shutdown p_AIL_shutdown;
+    t_AIL_last_error p_AIL_last_error;
     t_AIL_open_digital_driver p_AIL_open_digital_driver;
     t_AIL_close_digital_driver p_AIL_close_digital_driver;
     t_AIL_open_XMIDI_driver p_AIL_open_XMIDI_driver;
@@ -47,6 +48,7 @@ int play_test_main(int argc, char** argv) {
 
     LOAD_FUNC_EX(AIL_startup, 0);
     LOAD_FUNC_EX(AIL_shutdown, 0);
+    LOAD_FUNC_EX(AIL_last_error, 0);
     LOAD_FUNC_EX(AIL_open_digital_driver, 16);
     LOAD_FUNC_EX(AIL_close_digital_driver, 4);
     /* This test's sequence surface is v6.1-v7.0; 8.0 and 9.0 export none of
@@ -71,8 +73,12 @@ int play_test_main(int argc, char** argv) {
         return 0;
     }
 
-    p_AIL_startup();
-    
+    if (p_AIL_startup() == 0) {
+        fprintf(stderr, "Failed to start up: %s\n", p_AIL_last_error());
+        FreeLibrary(mss);
+        return 1;
+    }
+
     void* dig = p_AIL_open_digital_driver(44100, 16, 2, 0);
     if (!dig) {
         fprintf(stderr, "Failed to open digital driver.\n");

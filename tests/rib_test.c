@@ -28,12 +28,14 @@ int play_test_main(int argc, char** argv) {
 
     t_AIL_startup p_AIL_startup;
     t_AIL_shutdown p_AIL_shutdown;
+    t_AIL_last_error p_AIL_last_error;
     t_AIL_set_redist_directory p_AIL_set_redist_directory;
     t_AIL_enumerate_filters p_AIL_enumerate_filters;
     t_AIL_ASI_provider_attribute p_AIL_ASI_provider_attribute;
 
     LOAD_FUNC_EX(AIL_startup, 0);
     LOAD_FUNC_EX(AIL_shutdown, 0);
+    LOAD_FUNC_EX(AIL_last_error, 0);
     LOAD_FUNC_EX(AIL_set_redist_directory, 4);
     LOAD_FUNC_EX(AIL_enumerate_filters, 12);
     /* AIL_ASI_provider_attribute is in no Miles export table, so no build
@@ -41,7 +43,11 @@ int play_test_main(int argc, char** argv) {
      * runs only where the entry point exists. */
     LOAD_FUNC_OPT(AIL_ASI_provider_attribute, 8);
 
-    p_AIL_startup();
+    if (p_AIL_startup() == 0) {
+        fprintf(stderr, "FAILED: Startup: %s\n", p_AIL_last_error());
+        FreeLibrary(mss);
+        return 1;
+    }
 
     printf("Scanning './plugins' for ASI providers...\n");
     p_AIL_set_redist_directory("./plugins");

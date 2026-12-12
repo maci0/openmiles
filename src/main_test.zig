@@ -1883,6 +1883,78 @@ test "gainToMssVolume boundary values" {
     // A gain below the table's first entry is nearer to 0 than to 1.
     try testing.expectEqual(@as(i32, 0), openmiles.gainToMssVolume(1e-6));
     try testing.expectEqual(@as(i32, 1), openmiles.gainToMssVolume(openmiles.mssVolumeToGain(1) * 0.9));
+    // Non-finite inputs have pinned outcomes, not whatever the binary
+    // search converges on: NaN is silent (0, the documented guard --
+    // without it the search walks to 127, full volume from a NaN save
+    // level), +Inf saturates to 127, -Inf to 0. A NaN/inf volume arriving
+    // from a save game or a float attribute is the valid-to-invalid
+    // transition these pin.
+    try testing.expectEqual(@as(i32, 0), openmiles.gainToMssVolume(std.math.nan(f32)));
+    try testing.expectEqual(@as(i32, 127), openmiles.gainToMssVolume(std.math.inf(f32)));
+    try testing.expectEqual(@as(i32, 0), openmiles.gainToMssVolume(-std.math.inf(f32)));
+}
+
+test "clampUnit maps non-finite to 0, clampUnitOr maps NaN to its fallback" {
+    // The documented contract in mss_math.zig: std.math.clamp maps NaN to
+    // hi, so without the isFinite guard a NaN volume/pan becomes 1.0 (full
+    // volume / hard right) instead of silence/centre. Pin finite clamping
+    // and every non-finite spelling for both spellings so dropping either
+    // guard fails here, where the indirect volume/pan tests would not
+    // notice (they never pass NaN).
+    const nan = std.math.nan(f32);
+    const inf = std.math.inf(f32);
+    try testing.expectEqual(@as(f32, 0.0), openmiles.clampUnit(nan));
+    try testing.expectEqual(@as(f32, 0.0), openmiles.clampUnit(inf));
+    try testing.expectEqual(@as(f32, 0.0), openmiles.clampUnit(-inf));
+    try testing.expectEqual(@as(f32, 0.0), openmiles.clampUnit(-0.5));
+    try testing.expectEqual(@as(f32, 0.25), openmiles.clampUnit(0.25));
+    try testing.expectEqual(@as(f32, 1.0), openmiles.clampUnit(1.5));
+    try testing.expectEqual(@as(f32, 0.0), openmiles.clampUnit(0.0));
+    try testing.expectEqual(@as(f32, 1.0), openmiles.clampUnit(1.0));
+    // clampUnitOr: NaN takes the caller's fallback (0 volume, 0.5 pan);
+    // infinities clamp to the nearer bound, never the fallback.
+    try testing.expectEqual(@as(f32, 0.0), openmiles.clampUnitOr(nan, 0.0));
+    try testing.expectEqual(@as(f32, 0.5), openmiles.clampUnitOr(nan, 0.5));
+    try testing.expectEqual(@as(f32, 1.0), openmiles.clampUnitOr(inf, 0.0));
+    try testing.expectEqual(@as(f32, 1.0), openmiles.clampUnitOr(inf, 0.5));
+    try testing.expectEqual(@as(f32, 0.0), openmiles.clampUnitOr(-inf, 0.5));
+    try testing.expectEqual(@as(f32, 0.0), openmiles.clampUnitOr(-0.5, 0.5));
+    try testing.expectEqual(@as(f32, 0.75), openmiles.clampUnitOr(0.75, 0.5));
+    try testing.expectEqual(@as(f32, 1.0), openmiles.clampUnitOr(2.0, 0.5));
+}
+
+test "userDataIndex clamps slot indices at both ends of the array" {
+    // Every AIL_/RIB_*_user_data entry point indexes an 8-slot array with
+    // this clamp; an unclamped negative or >=8 index is an out-of-bounds
+    // write into the neighbouring slot/field. Pin both ends and the
+    // extremes of the i32 range the C ABI can deliver.
+    try testing.expectEqual(@as(usize, 0), openmiles.userDataIndex(0));
+    try testing.expectEqual(@as(usize, 7), openmiles.userDataIndex(7));
+    try testing.expectEqual(@as(usize, 3), openmiles.userDataIndex(3));
+    try testing.expectEqual(@as(usize, 0), openmiles.userDataIndex(-1));
+    try testing.expectEqual(@as(usize, 0), openmiles.userDataIndex(-100));
+    try testing.expectEqual(@as(usize, 0), openmiles.userDataIndex(std.math.minInt(i32)));
+    try testing.expectEqual(@as(usize, 7), openmiles.userDataIndex(8));
+    try testing.expectEqual(@as(usize, 7), openmiles.userDataIndex(100));
+    try testing.expectEqual(@as(usize, 7), openmiles.userDataIndex(std.math.maxInt(i32)));
+    try testing.expectEqual(@as(usize, 8), openmiles.user_data_slots);
+}
+
+test "v6Scale128 scales 0..127 onto 0..128 and clamps outside it" {
+    // Miles 6.0/6.1 integer volumes: v*128/127 truncated, clamped to the
+    // 0..127 input range. 127 maps to 128 (<< 7 level math runs over 128);
+    // 64 maps to 64 (64*128/127 = 64.5 truncated), not 65 -- a rounding
+    // change here shifts every 6.x sample level by up to 1/128 and the
+    // documented silent case (master 88, sample 1) with it.
+    try testing.expectEqual(@as(i32, 0), openmiles.v6Scale128(0));
+    try testing.expectEqual(@as(i32, 128), openmiles.v6Scale128(127));
+    try testing.expectEqual(@as(i32, 64), openmiles.v6Scale128(64));
+    try testing.expectEqual(@as(i32, 1), openmiles.v6Scale128(1));
+    try testing.expectEqual(@as(i32, 2), openmiles.v6Scale128(2));
+    try testing.expectEqual(@as(i32, 0), openmiles.v6Scale128(-1));
+    try testing.expectEqual(@as(i32, 0), openmiles.v6Scale128(-100));
+    try testing.expectEqual(@as(i32, 128), openmiles.v6Scale128(128));
+    try testing.expectEqual(@as(i32, 128), openmiles.v6Scale128(10000));
 }
 
 test "mssVolumeToGain and gainToMssVolume roundtrip" {
@@ -13886,14 +13958,35 @@ test "freeing a provider handle twice frees it once" {
     // provider twice. The count alone cannot tell a first free of a
     // never-file-opened handle (`file_refs` 0 before it) from a repeat
     // after the last free (`file_refs` 0 after it): the second claim must
-    // be refused by address, or the module unloads and frees again. The
-    // test allocator is the leak checker, so a second free fails here.
+    // be refused by address, or the module unloads and frees again. Assert
+    // the gate by address (no dereference of `p` after the free: it is
+    // freed memory) so dropping the released-set check in
+    // `releaseFileProvider` fails here by name, not only via the test
+    // allocator's leak/double-free report. A provider whose first free
+    // became a no-op also fails: `isHandleReleased` stays false and the
+    // allocator reports the leak at scope exit.
     const allocator = testing.allocator;
     const api_rib = @import("api/rib.zig");
     const p = try openmiles.Provider.init(allocator);
+    const addr = @intFromPtr(p);
+    try testing.expect(!openmiles.isHandleReleased(.provider, addr));
+    // `releaseFileProvider` on a never-file-opened handle counts as the
+    // last open: true, and it must not claim the release itself (deinit
+    // does), so the address is still unclaimed until the free runs.
+    try testing.expect(openmiles.releaseFileProvider(p));
+    try testing.expect(!openmiles.isHandleReleased(.provider, addr));
+    // Restore the count the probe consumed so the real frees below are the
+    // ones under test, not the probe's.
+    p.file_refs = 1;
     api_rib.RIB_free_provider_handle(p);
-    api_rib.RIB_free_provider_handle(p);
-    api_rib.RIB_free_provider_library(p);
+    try testing.expect(openmiles.isHandleReleased(.provider, addr));
+    // Repeats by either free spelling are refused by address: no second
+    // deinit, no double-free. The leak checker backs this if the repeats
+    // free again.
+    try testing.expect(!openmiles.releaseFileProvider(@ptrFromInt(addr)));
+    api_rib.RIB_free_provider_handle(@ptrFromInt(addr));
+    api_rib.RIB_free_provider_library(@ptrFromInt(addr));
+    try testing.expect(openmiles.isHandleReleased(.provider, addr));
 }
 
 test "AIL_filter_property sets, reads before/after, and clamps like the 6.x attribute spelling" {
