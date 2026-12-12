@@ -95,8 +95,9 @@ grown/short-read refusal, is the mitigation to test).
   is in scope. Unsigned plugin code reached through the gate remains by design
   (see Out of scope).
 - Anything reachable from the scan of the redist directory the game sets with
-  `AIL_set_redist_directory`. That directory is not restricted to the game
-  directory, so it is in scope wherever the game points it.
+  `AIL_set_redist_directory`, or of a directory named to
+  `RIB_load_application_providers`. Neither directory is restricted to the
+  game directory, so each is in scope wherever the game points it.
 - A path traversal or unexpected overwrite reached through `AIL_WAV_file_write`
   or `AIL_file_write`, which create or truncate a caller-named path. Oversized
   lengths and `isSafeWritePath`-refused names (`..`, forbidden codepoints,

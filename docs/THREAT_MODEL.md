@@ -31,14 +31,28 @@ from a mix reporting success (`src/api/digital.zig:741 decodeAdpcmSource`,
 contributor setup verification is scoped to its own tarball, so the Zig or
 uv check can no longer cover an unverified shellcheck extraction
 (`scripts/check_toolchain_pins.py:424 shellcheck_verify_problems`,
-`scripts/check_toolchain_pins.py:714 contributing_problems`); and filter
+`scripts/check_toolchain_pins.py:714 contributing_problems`); filter
 attribute names plus `AIL_find_filter` fold Unicode case plus NFC like the
 other identity registries (`src/engine/filter.zig:398 eqlFolded`,
-`src/api/v7.zig:460 AIL_find_filter`). It also corrected section 4: five
+`src/api/v7.zig:460 AIL_find_filter`), as do the 3D-sample attribute
+dispatchers (the last exact-byte compares, via `attrEql` at
+`src/api/3d.zig:14 attrEql`), the DLS preference setters
+(`src/api/dls.zig:83 cutoff`), and the builtin-filter name check
+(`src/api/v7.zig:471 eqlFolded`); and `AIL_ftoa` retries finite extremes
+in scientific form instead of returning an empty string
+(`src/api/v8.zig:486 bufPrint`). It also corrected section 4: five
 plugin entry points, not four; `RIB_load_application_providers` scans any
-game-named directory and was missing from that count. Each is recorded at
-its boundary below (sections 1, 4, 7, 8, History). No owner or review
-cadence is defined in this repository; none is invented here.
+game-named directory and was missing from that count (a caller-named
+directory scan exported from v5,
+`src/api/rib.zig:64 RIB_load_application_providers`,
+`src/main.zig:140 RIB_load_application_providers`, bounded by
+`boundedPluginString` at `max_path_bytes`
+(`src/api/rib.zig:65 boundedPluginString`) and the scan's 256-name ceiling
+and final-component check, with no `isSafeProviderLibraryPath` gate on the
+directory and no in-function version test beyond its v50 export row), and
+`SECURITY.md` names that scan in scope wherever the game points it. Each
+is recorded at its boundary below (sections 1, 4, 7, 8, History). No owner
+or review cadence is defined in this repository; none is invented here.
 
 This pass (2026-12-12) recorded two controls landed after the pass below
 it that the model misstated or did not name: `pathEql` folds Unicode case
@@ -770,9 +784,15 @@ characters first (`src/utils/logger.zig:549 writeConfigLine`).
 Five entry points load plugin code. Four end at the `Provider.load` choke
 point, which hands the path to the OS loader; the fifth takes a function
 pointer and never touches a path. A v3 or v4 build (`-Dmss-version` below
-`first_plugin_version`, `src/root.zig:73 first_plugin_version`) runs neither
-directory scan (`loadApplicationProviders`/`loadAllAsi`); the direct loads
-(3, 5) gate on their own export version.
+`first_plugin_version`, `src/root.zig:73 first_plugin_version`) runs none of
+the directory scans: the startup, redist, and application scans are gated
+in `startup` (`src/root.zig:2036 first_plugin_version`), in redist
+recording (`src/root.zig:1634 first_plugin_version`), and at driver open
+(`src/root.zig:2101 first_plugin_version`), and
+`RIB_load_application_providers` (entry 4 below) is exported only from v5
+(`.ver = 50` at `src/main.zig:140 RIB_load_application_providers`), so no
+scan runs there either. The direct loads (3, 5) gate on their own export
+version.
 
 1. `AIL_startup` (`src/api/digital.zig:26 AIL_startup`) reaches `startup()`,
    which scans the current working directory: `loadApplicationProviders(".")`
@@ -794,21 +814,31 @@ directory scan (`loadApplicationProviders`/`loadAllAsi`); the direct loads
    reachable from a stock game with no scan, no `AIL_startup`, and no redist
    directory. See [Plugin load without a scan](#4a-plugin-load-without-a-scan).
 4. `RIB_load_application_providers` (`src/api/rib.zig:64 RIB_load_application_providers`)
-   scans any game-named directory through `loadApplicationProviders`
-   (`src/root.zig:825 loadApplicationProviders`), the same scan `AIL_startup`
-   runs on `.` (`src/root.zig:877 loadApplicationProviders`), with the same
-   filename, extension, cap, and dedup controls below. Exported from v5
-   (`src/main.zig:140 RIB_load_application_providers`). The unbounded
-   string is refused past `max_path_bytes` before the scan, but the
-   directory itself is game-named, so a game pointing it at a download or
-   per-user shared folder extends plugin execution there as in (2).
+   bounds its directory argument with `boundedPluginString` at
+   `max_path_bytes` (`src/api/rib.zig:65 boundedPluginString`,
+   `src/rib/provider.zig:50 boundedPluginString`), so the unbounded
+   string is refused past `max_path_bytes` before the scan, then scans
+   whatever directory the caller names through `loadApplicationProviders`
+   (`src/root.zig:877 loadApplicationProviders`), the same scan
+   `AIL_startup` runs on `.` (`src/root.zig:877 loadApplicationProviders`),
+   with the same filename, extension, cap, and dedup controls below: the
+   `sortedPluginNames` scan as entries 1 and 2, with its 256-name ceiling
+   and already-loaded dedup. Unlike entry 3 it applies no
+   `isSafeProviderLibraryPath` gate to the directory itself (the scan
+   cannot escape it: entries are vetted basenames joined onto it, and
+   `Provider.load` refuses a non-regular final component), and the export
+   carries no in-function version test; only its v50-only export-table row
+   (`src/main.zig:140 RIB_load_application_providers`) keeps it out of
+   v3/v4 builds. A game passing a data-built directory, or pointing it at
+   a download or per-user shared folder, hands plugin execution to every
+   vetted-extension file there, exactly as entry 2.
 5. `RIB_load_static_provider_library` (`src/api/v7.zig:892 RIB_load_static_provider_library`)
    casts a caller-supplied pointer to `RIB_Main`, calls it
    (`src/api/v7.zig:911 callStaticRibMain`), and adopts the result as a
    provider. There is no path to gate: the pointer is the entry point. Exported
    from v6.5 (`src/main.zig:600 RIB_load_static_provider_library`).
 
-Controls on the scans (1, 2, 4):
+Controls on the directory scans (entries 1, 2, and 4):
 
 - Extension allowlist `.asi`, `.m3d`, `.flt` (`src/utils/path_safety.zig:13 isPluginExtension`).
 - Filename rejection of `..`, `/`, `\`, a trailing dot or space, `:` (an NTFS
@@ -848,7 +878,8 @@ Gaps:
 
 - No signature check, no allowlist of known plugins, no prompt. Any file with a
   plugin extension in the game directory, or a directory the game points the
-  redist search at, executes with game privileges.
+  redist search or `RIB_load_application_providers` at, executes with game
+  privileges.
 - `Provider.load` refuses any non-regular final component (symlink, FIFO,
   device, directory) by no-follow stat before the loader sees the path
   (`src/rib/provider.zig:224 statFile`), so a link in a scanned directory
@@ -1097,8 +1128,11 @@ Gaps:
 | Minimum sample buffer scaled, floored | `src/api/digital.zig:415 AIL_minimum_sample_buffer_size` | A constant minimum letting a high-rate/multichannel format under-allocate; about 46 ms at the caller's rate/format, floored at 2048 bytes (`src/api/digital.zig:432 maxInt`), 0 for a null driver |
 | Text copies cut on UTF-8 boundaries | `src/utils/logger.zig:251 scrubErrorCopy`, `src/utils/logger.zig:994 utf8PrefixValid` | A multi-byte character split at a fixed-buffer edge emitting invalid UTF-8 to a log, error string, or the Windows debug stream; the stream sink emits the valid prefix plus a truncation marker instead (`src/utils/logger.zig:995 marker`) |
 | Bank registry path folding | `src/utils/fs_compat.zig:165 pathEql`, `src/engine/soundbank.zig:97 pathEql` | One bank/provider/soundfont loaded twice under alternate spellings accumulating duplicate metadata. On Windows and macOS the fold is separator, Unicode case, plus NFC via `eqlFolded` (`src/utils/textkey.zig:341 eqlFolded`), so NFD/NFC and accented-case spellings dedup; off Windows and macOS case still distinguishes files on a case-sensitive filesystem, but spellings compare after NFC via `eqlNormalized` (`src/utils/textkey.zig:416 eqlNormalized`), so the NFD name macOS stores and the NFC spelling a bank or config carries are one path. The macOS case fold assumes default APFS and cannot probe volume case sensitivity: on a case-sensitive volume two case-differing files read as one identity and the second load is refused; a native macOS target is refused in `build.zig` today (`build.zig:659 macOS`), so the fold shapes the Wine host path and any future native build |
-| Identity-name folding (Unicode case + NFC) | `src/utils/textkey.zig:341 eqlFolded`, `src/engine/soundbank.zig:383 eqlFolded`, `src/engine/miles_events.zig:522 eqlFolded`, `src/api/v8.zig:275 eqlFolded`, `src/api/rib.zig:101 eqlFolded`, `src/rib/provider.zig:648 tokenFor`, `src/engine/filter.zig:398 eqlFolded`, `src/api/v7.zig:471 eqlFolded` | One bank/event/marker/interface/entry name spelled precomposed, decomposed, or upper-case with accented letters reading as absent in the scan or as a second name in the index; scan and index fold the same way (interface registration dedups and unregisters on the folded key at `src/rib/provider.zig:356 eqlFolded` and `src/rib/provider.zig:453 eqlFolded`, token lookup folds the probe at `src/rib/provider.zig:648 tokenFor`), invalid UTF-8 passes through byte-for-byte. `AIL_open_soundbank` folds the raw field bytes (`src/api/v8.zig:743 nameField`). Filter attribute names (`cutoff`/`order`) and `AIL_find_filter` fold the same way, so a decomposed or differently cased spelling reaches the same filter or attribute as the enumerated ASCII name |
+| Identity-name folding (Unicode case + NFC) | `src/utils/textkey.zig:341 eqlFolded`, `src/engine/soundbank.zig:383 eqlFolded`, `src/engine/miles_events.zig:522 eqlFolded`, `src/api/v8.zig:275 eqlFolded`, `src/api/rib.zig:101 eqlFolded`, `src/rib/provider.zig:648 tokenFor`, `src/engine/filter.zig:398 eqlFolded`, `src/api/v7.zig:460 AIL_find_filter`, `src/api/v7.zig:471 eqlFolded` | One bank/event/marker/interface/entry name spelled precomposed, decomposed, or upper-case with accented letters reading as absent in the scan or as a second name in the index; scan and index fold the same way (interface registration dedups and unregisters on the folded key at `src/rib/provider.zig:356 eqlFolded` and `src/rib/provider.zig:453 eqlFolded`, token lookup folds the probe at `src/rib/provider.zig:648 tokenFor`), invalid UTF-8 passes through byte-for-byte. `AIL_open_soundbank` folds the raw field bytes (`src/api/v8.zig:743 nameField`). Filter attribute names (`cutoff`/`order`) and `AIL_find_filter` fold the same way, as do the 3D-sample attribute dispatchers (the last exact-byte compares: a differently cased `obstruction` preference silently no-opped until `attrEql` at `src/api/3d.zig:14 attrEql`, dispatch at `src/api/3d.zig:366 Obstruction`), the filter property setters (`src/engine/filter.zig:395 setAttribute`), the DLS preference setters (`src/api/dls.zig:83 cutoff`), and the builtin-filter name check (`src/api/v7.zig:471 eqlFolded`), so a decomposed or differently cased spelling reaches the same filter, attribute, or preference as the enumerated ASCII name. A new name registry keying on raw bytes reopens a silent absent/duplicate split here too |
 | Concurrent auto-update toggle claims one entry | `src/engine/digital.zig:3407 auto_update`, test `src/main_test.zig:8655 test` | Two concurrent `AIL_auto_update_3D_position` enables appending twice outside the lock, orphaning the first `auto_samples_3d` slot so disable never removes it and `serve()` ticks a manual handle; the repeat check runs under `registry_mutex` |
+| Repeat MIDI channel lock claims one channel | `src/engine/midi.zig:803 lockChannel`, `src/api/midi.zig:408 AIL_lock_channel` | A retried `AIL_lock_channel` (retry or double lock during init) allocating a second channel per call, one driver claiming all 15 lockable channels and every other driver's lock answering -1 for the process life; the repeat check runs first under `locked_channels_mutex`, so racing repeat locks still claim at most one slot |
+| Driver-close orphans released at close; persist clear frees its backing | `src/engine/digital.zig:386 orphanAtDriverClose`, `src/engine/miles_events.zig:431 persistClear` | A sample orphaned by driver close (never released by the game) leaking its reverb/low-pass node and, for a streaming sample, its `StreamSource` for the process life, unreachable by the later release because `driver_is_dead` skips the rewire; `orphanAtDriverClose` uninits and destroys each node and deinits the stream source while the engine still lives. `persistClear` deinits `g_persists` instead of `clearRetainingCapacity`, so the 65536-ceiling backing (512 KiB of pointers) does not outlive the clear until the next persist grows it again |
+| `AIL_ftoa` finite extremes retry in scientific form | `src/api/v8.zig:486 bufPrint` | A finite value whose decimal expansion exceeds the 32-byte caller buffer (`floatMax(f32)` needs 39 bytes, the smallest subnormal 47) reading back as an empty string with no reason anywhere downstream; the `{e}` retry emits the SDK `%g`-family form instead, and only a value fitting neither reports, logs, and sets `AIL_last_error` (`src/api/v8.zig:490 AIL_ftoa`) |
 | ELF segment read refuses offset past 2^63 | `src/utils/dynlib.zig:127 at_sum` | A segment offset plus progress at or past 2^63 panicking in Debug under the portable positional read (the kernel answers EINVAL); refused as a truncated image before the read, with no Linux-syscall ABI compiled in |
 | Release draft cleaned on cancel; packager suffix refusal | `.github/workflows/release.yml:688 always`, `scripts/package_release.sh:331 basename` | An unpublished draft stranded by a cancelled run looking like a release; an output archive name without `.zip` destroying an existing file for an archive Info-ZIP would write elsewhere |
 | Build-environment steering refused or stripped | `build.zig:726 environ_map`, `Makefile:99 unexport`, `Makefile:119 unexport`, `scripts/gate_common.py:111 deterministic_env`, `scripts/check_toolchain_pins.py:174 AMBIENT_STEERING` | Ambient C-steering (`CPATH`, `*_INCLUDE_PATH`, `LIBRARY_PATH`, Nix family, the `PKG_CONFIG` family naming the lookup executable and steering its `.pc` search), Zig cache/stdlib redirection, and git-location variables changing what is compiled or which tree gates read while `zig version` still reports the pin; direct `zig build` refuses, `make` unexports, gates drop the same set, and a drift check holds the five literal copies to one set |
@@ -1672,3 +1706,24 @@ Fixed classes likely to recur where the same shape survives:
   now spell repo-relative paths with `/` via `rel_display`
   (`scripts/gate_common.py:96 rel_display`), filesystem access unchanged.
   A new diagnostic that formats a `Path` directly reopens it.
+- Repeat lock allocating a fresh slot per call. A retried
+  `AIL_lock_channel` allocated a second MIDI channel each time, so one
+  driver retrying setup could claim all 15 lockable channels and every
+  other driver's lock answered -1 for the process life; the repeat check
+  now runs first under `locked_channels_mutex`
+  (`src/engine/midi.zig:803 lockChannel`). A new claim-then-check pool
+  reopens it.
+- Resources stranded by a dead driver, and cleared state retaining its
+  backing. `orphanAtDriverClose` stopped the voice but left the orphaned
+  sample's reverb/low-pass nodes and streaming source allocated and
+  unreachable (`src/engine/digital.zig:386 orphanAtDriverClose`); it now
+  releases them at close. Clearing the Miles persist list retained its
+  ceiling backing (`src/engine/miles_events.zig:431 persistClear`); it
+  now deinits. A new teardown that skips nodes reachable only through a
+  dead graph, or a clear that retains capacity, reopens it.
+- Fixed-buffer format failing silently at extreme finite values.
+  `AIL_ftoa` returned an empty string for a finite float whose decimal
+  expansion exceeds the 32-byte caller buffer; it now retries in
+  scientific form and reports the residue (`src/api/v8.zig:486 bufPrint`,
+  `src/api/v8.zig:490 AIL_ftoa`). A new fixed-buffer formatter
+  without a shorter-form retry reopens it.

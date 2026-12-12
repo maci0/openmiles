@@ -41,6 +41,23 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.17] - 2026-12-12
+
+### Fixed
+
+- The offline mixer 8-bit destination forms now compute the floor codes
+  by arithmetic shift instead of division (`afca343`, `src/api/digital.zig`):
+  stereo writes `(v >> 8) + 128` per channel and mono writes it for the
+  averaged frame, the same codes `@divFloor(v, 256) + 128` wrote. No
+  caller-visible behaviour change; recorded here because `afca343`
+  landed after the `## [0.14.16]` cut in `1975617` with no entry in
+  `0.14.16`. This section also records the post-cut docs/test commits
+  on this branch (`8088b56`, `c43ad97`, `2e1eeca`) and bumps `.version`
+  past `0.14.16` in the same change, with the `TEST_VERSION` fallback
+  and the SBOM regenerated to match (`build.zig.zon`,
+  `tests/test_utils.h`, `SBOM.cdx.json`), as the Release process above
+  prescribes.
+
 ## [0.14.16] - 2026-12-12
 
 ### Fixed
@@ -4362,7 +4379,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.16...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.17...HEAD
+[0.14.17]: https://github.com/maci0/openmiles/compare/v0.14.16...v0.14.17
 [0.14.16]: https://github.com/maci0/openmiles/compare/v0.14.15...v0.14.16
 [0.14.15]: https://github.com/maci0/openmiles/compare/v0.14.14...v0.14.15
 [0.14.14]: https://github.com/maci0/openmiles/compare/v0.14.13...v0.14.14
