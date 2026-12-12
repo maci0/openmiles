@@ -950,9 +950,8 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
         }
         const L: i32 = std.math.clamp(accL, -32768, 32767);
         const R: i32 = std.math.clamp(accR, -32768, 32767);
-        // Format is fixed per call: const guards hoist the branch so 16-bit
-        // forms skip writeSample's per-sample dest_bps test and pointer write.
-        // Byte-identical: writeSample with dest_bps==2 writes the same LE i16.
+        // Format is fixed per call: const guards keep the dest_bps test
+        // and the 16-bit pointer write out of the per-frame loop.
         if (dest_stereo16) {
             std.mem.writeInt(i16, out[o..][0..2], @intCast(L), .little);
             std.mem.writeInt(i16, out[o + 2 ..][0..2], @intCast(R), .little);
@@ -963,12 +962,13 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
             o += 2;
         } else if (dest_chan == 2) {
             // 8-bit stereo: dest_bps is 1 here (the 16-bit forms matched
-            // above), so writeSample's else arm is the only one reached.
-            out[o] = @intCast((@divFloor(L, 256)) + 128);
-            out[o + 1] = @intCast((@divFloor(R, 256)) + 128);
+            // above). Floor division by 256 is the arithmetic shift,
+            // bit-identical.
+            out[o] = @intCast((L >> 8) + 128);
+            out[o + 1] = @intCast((R >> 8) + 128);
             o += 2;
         } else {
-            out[o] = @intCast((@divFloor(std.math.clamp(@divTrunc(accL + accR, 2), -32768, 32767), 256)) + 128);
+            out[o] = @intCast((std.math.clamp(@divTrunc(accL + accR, 2), -32768, 32767) >> 8) + 128);
             o += 1;
         }
     }
@@ -977,8 +977,7 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
 
 // 16-bit -> 8-bit unsigned by arithmetic shift (floor): v = -1 is code
 // 127, not 128 (silence). Truncation (divTrunc) biases the negative
-// half up by one code. Inlined at the mix loop's 8-bit forms above, the
-// same division the branch it replaced made per sample.
+// half up by one code. The mix loop's 8-bit forms above shift directly.
 // Real MSS: S32 AIL_size_processed_digital_audio(U32 dest_rate, U32 dest_format,
 // S32 num_srcs, AILMIXINFO const* src) @16: buffer size for what
 // AIL_process_digital_audio writes for these sources at the destination
