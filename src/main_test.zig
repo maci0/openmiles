@@ -3008,6 +3008,34 @@ test "AIL_waveOutOpen takes a counted open of the same digital driver" {
     try testing.expectEqual(@as(?*openmiles.DigitalDriver, null), openmiles.lastDigitalDriver());
 }
 
+// One digital open backs both AIL_open_digital_driver and AIL_waveOutOpen
+// (refs == 2). Two closes answer the two opens and free the driver once;
+// repeats find no table entry and touch nothing. The last close must leave
+// a clean state: a fresh open reads refs == 1, so no close past an open can
+// have wrapped the count to maxInt (fetchSub's old behavior), which would
+// strand the device open forever.
+test "a redundant digital driver close cannot spend opens it does not hold" {
+    defer openmiles.closeAllDrivers();
+    openmiles.setLastDigitalDriver(null);
+    const drv = openmiles.openDigitalDriver(44100, 16, 2) orelse return error.NoDriver;
+    var wdrv: ?*openmiles.DigitalDriver = null;
+    try testing.expectEqual(@as(u32, 0), api_digital.AIL_waveOutOpen(&wdrv, null, 0, null));
+    try testing.expectEqual(drv, wdrv.?);
+    try testing.expectEqual(@as(usize, 2), drv.refs.load(.acquire));
+    // Two closes, one per open, free the driver once.
+    openmiles.closeDigitalDriver(drv);
+    try testing.expectEqual(@as(usize, 1), drv.refs.load(.acquire));
+    try testing.expectEqual(drv, openmiles.lastDigitalDriver().?);
+    openmiles.closeDigitalDriver(drv);
+    try testing.expectEqual(@as(?*openmiles.DigitalDriver, null), openmiles.lastDigitalDriver());
+    // A repeat close finds no live handle: it must not touch the freed
+    // driver or the fresh one a reopen builds at (possibly) its address.
+    openmiles.closeDigitalDriver(drv);
+    const fresh = openmiles.openDigitalDriver(44100, 16, 2) orelse return error.NoDriver;
+    try testing.expectEqual(@as(usize, 1), fresh.refs.load(.acquire));
+    openmiles.closeDigitalDriver(fresh);
+}
+
 test "AIL_open_midi_driver twice returns the driver already open" {
     defer {
         if (openmiles.lastMidiDriver()) |m| openmiles.closeMidiDriver(m);

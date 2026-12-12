@@ -2119,8 +2119,28 @@ pub fn closeDigitalDriver(driver: *DigitalDriver) void {
         log("closeDigitalDriver: this handle is not an open digital driver; the close is ignored\n", .{});
         return;
     }
-    if (driver.refs.fetchSub(1, .acq_rel) != 1) return;
-    destroyDigitalDriver(driver);
+    // One CAS loop drops at most one open per close, never below the opens
+    // held: a plain fetchSub lets a close past the last open wrap the count
+    // to maxInt (the device then leaks), and two racing closes could both
+    // observe 1 and teardown twice (only the CAS winner stores 0 and
+    // destroys).
+    while (true) {
+        const cur = driver.refs.load(.acquire);
+        if (cur > 1) {
+            if (driver.refs.cmpxchgWeak(cur, cur - 1, .acq_rel, .acquire) == null) return;
+            continue;
+        }
+        if (cur == 0) return; // settled by the winning last close, still destroying
+        if (driver.refs.cmpxchgWeak(cur, 0, .acq_rel, .acquire) == null) {
+            // The table entry is the claim too: a close racing this teardown
+            // must not re-enter through a fresh driver reusing the address
+            // while this one still destroys. Unregister runs here, ahead
+            // of driver.deinit's own unregister (a no-op by then).
+            unregisterDriver(driver);
+            destroyDigitalDriver(driver);
+            return;
+        }
+    }
 }
 
 pub fn openMidiDriver() ?*MidiDriver {

@@ -45,6 +45,10 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- A close past the last digital-driver open no longer spends a phantom
+  open: the count floors at the live opens and the teardown claims the
+  table entry once, so a repeated close cannot wrap the count and strand
+  the device open, nor race a second teardown.
 - A `TMPDIR` with surrounding whitespace is trimmed before use, as
   `OPENMILES_DEBUG` is, instead of being refused as not absolute and
   sending the ASI image to the game directory.
