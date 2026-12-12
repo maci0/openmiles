@@ -42,7 +42,7 @@ PROG = "check_test_skips.py"
 
 NOTES = ROOT / "scripts" / "print_test_skips.sh"
 DYNLIB = ROOT / "src" / "utils" / "dynlib.zig"
-TEST_DECL_RE = re.compile(r'^\s*test\s+"([^"]*)"', re.MULTILINE)
+TEST_DECL_RE = re.compile(r'^\s*test\s+"((?:[^"\\]|\\.)*)"', re.MULTILINE)
 # Anonymous/decl-ref tests carry no string name, so skip_sites() cannot
 # attribute a SkipZigTest inside one to a note. Held here as in
 # check_test_collection.py: name the test `test "..."` instead.

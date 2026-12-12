@@ -287,9 +287,11 @@ fn countTestNames(src: []const u8, filter: []const u8, count: *usize, want_match
     }
 }
 
-/// Whether `needle` occurs in `raw` once simple `\<char>` escapes fold to
-/// `<char>`, as scripts/gate_common.py's zig_unescape folds them for the
-/// runner's printed names. A trailing lone backslash folds to itself.
+/// Whether `needle` occurs in `raw` once Zig string escapes fold as
+/// scripts/gate_common.py's zig_unescape folds them for the runner's
+/// printed names (`\n` is a newline, `\xHH`/`\u{...}` decode; an unknown
+/// escape keeps the escaped character). A trailing lone backslash folds
+/// to itself.
 fn containsUnescaped(raw: []const u8, needle: []const u8) bool {
     if (needle.len == 0) return true;
     var buf: [4096]u8 = undefined;
@@ -303,15 +305,105 @@ fn foldEscapes(raw: []const u8, buf: []u8) ?[]const u8 {
     var i: usize = 0;
     while (i < raw.len) {
         if (raw[i] == '\\' and i + 1 < raw.len) {
-            buf[n] = raw[i + 1];
-            i += 2;
+            const esc = raw[i + 1];
+            switch (esc) {
+                'n' => {
+                    if (n >= buf.len) return null;
+                    buf[n] = '\n';
+                    n += 1;
+                    i += 2;
+                },
+                'r' => {
+                    if (n >= buf.len) return null;
+                    buf[n] = '\r';
+                    n += 1;
+                    i += 2;
+                },
+                't' => {
+                    if (n >= buf.len) return null;
+                    buf[n] = '\t';
+                    n += 1;
+                    i += 2;
+                },
+                'x' => {
+                    const hex = if (i + 3 < raw.len) hexByte(raw[i + 2 .. i + 4]) else null;
+                    if (hex) |b| {
+                        if (n >= buf.len) return null;
+                        buf[n] = b;
+                        n += 1;
+                        i += 4;
+                    } else {
+                        if (n >= buf.len) return null;
+                        buf[n] = esc;
+                        n += 1;
+                        i += 2;
+                    }
+                },
+                'u' => {
+                    const decoded = if (i + 2 < raw.len and raw[i + 2] == '{') decodeUnicodeEscape(raw[i + 3 ..]) else null;
+                    if (decoded) |d| {
+                        if (n + d.len > buf.len) return null;
+                        @memcpy(buf[n..][0..d.len], d.bytes[0..d.len]);
+                        n += d.len;
+                        i += 3 + d.consumed;
+                    } else {
+                        if (n >= buf.len) return null;
+                        buf[n] = esc;
+                        n += 1;
+                        i += 2;
+                    }
+                },
+                else => {
+                    if (n >= buf.len) return null;
+                    buf[n] = esc;
+                    n += 1;
+                    i += 2;
+                },
+            }
         } else {
+            if (n >= buf.len) return null;
             buf[n] = raw[i];
+            n += 1;
             i += 1;
         }
-        n += 1;
     }
     return buf[0..n];
+}
+
+fn hexDigit(c: u8) ?u8 {
+    return switch (c) {
+        '0'...'9' => c - '0',
+        'a'...'f' => c - 'a' + 10,
+        'A'...'F' => c - 'A' + 10,
+        else => null,
+    };
+}
+
+fn hexByte(two: []const u8) ?u8 {
+    const hi = hexDigit(two[0]) orelse return null;
+    const lo = hexDigit(two[1]) orelse return null;
+    return (hi << 4) | lo;
+}
+
+const UnicodeEscape = struct { bytes: [4]u8, len: usize, consumed: usize };
+
+/// Decode the inside of a `\u{...}` escape (text after `{`): hex digits to
+/// the closing `}`. Null when malformed, out of range, or a surrogate,
+/// matching zig_unescape's keep-as-is fallback.
+fn decodeUnicodeEscape(rest: []const u8) ?UnicodeEscape {
+    var cp: u32 = 0;
+    var digits: usize = 0;
+    while (digits < rest.len and rest[digits] != '}') : (digits += 1) {
+        const d = hexDigit(rest[digits]) orelse return null;
+        cp = (cp << 4) | d;
+        if (cp > 0x10FFFF) return null;
+    }
+    if (digits == 0 or digits >= rest.len) return null;
+    if (cp >= 0xD800 and cp <= 0xDFFF) return null;
+    var out: UnicodeEscape = .{ .bytes = undefined, .len = 0, .consumed = digits + 1 };
+    const cp21: u21 = @intCast(cp);
+    out.len = std.unicode.utf8Encode(cp21, &out.bytes) catch return null;
+    return out;
 }
 
 const OpenmilesModule = struct {

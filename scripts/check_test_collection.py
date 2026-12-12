@@ -51,7 +51,7 @@ from gate_common import ROOT, checked_zig, deterministic_env, gate_parser, main_
 
 PROG = "check_test_collection.py"
 EXPECTED_TEST_BINARIES = 2  # test_root.zig + engine_test_root.zig
-TEST_DECL = re.compile(r'^\s*test\s+"([^"]*)"', re.MULTILINE)
+TEST_DECL = re.compile(r'^\s*test\s+"((?:[^"\\]|\\.)*)"', re.MULTILINE)
 # Fully-qualified test names in a test binary: the runner prints
 # `<decl path>.test.<name>`, stored NUL-terminated. The capture stops at the
 # NUL, so a type fragment appended to a name reads as that fragment, never a

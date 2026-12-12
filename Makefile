@@ -185,7 +185,7 @@ compile-all: check-toolchain
 # allowance: a closed pipe (`| head`) fails the recipe instead of reading
 # as a complete list, as it does on the other data-printing CLIs.
 list-tests:
-	@grep -rhoE 'test "(([^"\\]|\\.)*)"' src | sed 's/^test "//; s/"$$//; s/\\\(.\)/\1/g' | LC_ALL=C sort -u
+	@$(PYTHON) scripts/list_test_names.py
 
 # make test FILTER=<substring> runs only tests whose name contains it
 # (seconds instead of minutes).
