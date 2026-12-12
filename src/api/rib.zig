@@ -812,8 +812,26 @@ pub fn AIL_compress_ASI(info_opt: ?*const openmiles.AILSOUNDINFO, ext: ?[*:0]con
         return 0;
     }
     const channels: u16 = @intCast(@max(1, @min(2, info.channels)));
-    const pcm: [*]const i16 = @ptrCast(@alignCast(info.data_ptr.?));
-    const total_per_ch: usize = @as(usize, info.data_len) / (@as(usize, channels) * 2);
+    // Caller buffer is byte data: copy it out little-endian rather than
+    // casting to an i16 pointer. An unaligned caller pointer traps on the
+    // strict-alignment claimed targets (aarch64, riscv64, ARM, thumb), and
+    // the cast reads byte-swapped on a big-endian host; WAV PCM is LE.
+    const total_samples: usize = @as(usize, info.data_len) / 2;
+    if (total_samples > openmiles.max_file_load_bytes / 2) {
+        openmiles.setLastError("AIL_compress_ASI: source exceeds the size limit");
+        return 0;
+    }
+    const pcm_owned = openmiles.global_allocator.alloc(i16, total_samples) catch {
+        openmiles.setLastError("AIL_compress_ASI: out of memory");
+        return 0;
+    };
+    defer openmiles.global_allocator.free(pcm_owned);
+    {
+        const bytes: [*]const u8 = @ptrCast(info.data_ptr.?);
+        for (0..total_samples) |i| pcm_owned[i] = std.mem.readInt(i16, bytes[i * 2 ..][0..2], .little);
+    }
+    const pcm: [*]const i16 = pcm_owned.ptr;
+    const total_per_ch: usize = total_samples / @as(usize, channels);
     // Under one frame, buildAdpcmWav returns a header-only image that would
     // be reported as success.
     if (total_per_ch == 0) {

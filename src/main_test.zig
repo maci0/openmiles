@@ -6524,6 +6524,47 @@ test "AIL_process_digital_audio mixes PCM sources into the dest buffer" {
     try testing.expectEqual(@as(i16, 110), dest[0]);
 }
 
+test "16-bit caller PCM is read little-endian from an unaligned buffer" {
+    // A caller data_ptr is byte data: it may sit at an odd address (unaligned
+    // i16) and WAV PCM is little-endian. Casting it to an i16 slice traps on
+    // strict-alignment targets (aarch64/riscv64/ARM/thumb) and swaps bytes
+    // on a big-endian host. Drive all three entry points with a buffer at
+    // offset 1 and byte patterns whose LE reading is unambiguous.
+    var storage: [65]u8 = @splat(0);
+    // samples 100, -200, 3000 as LE bytes at storage[1..]
+    std.mem.writeInt(i16, storage[1..3], 100, .little);
+    std.mem.writeInt(i16, storage[3..5], -200, .little);
+    std.mem.writeInt(i16, storage[5..7], 3000, .little);
+    const odd_ptr: *anyopaque = @ptrCast(&storage[1]);
+    // Mixer: unaligned source must mix to the LE values.
+    var srcs = [_]openmiles.AILMIXINFO{.{}};
+    srcs[0].Info = .{ .format = 1, .bits = 16, .channels = 1, .rate = 8000, .data_len = 6, .data_ptr = odd_ptr };
+    var dest: [3]i16 = .{ 0, 0, 0 };
+    const n = dg.AIL_process_digital_audio(@ptrCast(&dest), 6, 8000, 1, 1, @ptrCast(&srcs));
+    try testing.expectEqual(@as(i32, 6), n);
+    try testing.expectEqual(@as(i16, 100), dest[0]);
+    try testing.expectEqual(@as(i16, -200), dest[1]);
+    try testing.expectEqual(@as(i16, 3000), dest[2]);
+    // AIL_compress_ADPCM: same unaligned LE source must encode successfully.
+    var info: openmiles.AILSOUNDINFO = .{};
+    info.data_ptr = odd_ptr;
+    info.data_len = 6;
+    info.format = 1;
+    info.bits = 16;
+    info.channels = 1;
+    info.rate = 11025;
+    var op: *anyopaque = undefined;
+    var os: u32 = 0;
+    try testing.expect(dg.AIL_compress_ADPCM(&info, &op, &os) != 0);
+    std.c.free(op);
+    // AIL_compress_ASI: same again through the RIB entry point.
+    var op2: ?*anyopaque = undefined;
+    var os2: u32 = 0;
+    const api_rib = @import("api/rib.zig");
+    try testing.expect(api_rib.AIL_compress_ASI(&info, null, &op2, &os2, null) != 0);
+    std.c.free(op2.?);
+}
+
 test "AIL_process_digital_audio frees a decode buffer of a source that runs out mid-mix" {
     // An 8-bit source is promoted to an owned 16-bit buffer the mixer frees.
     // Sources leave the mix partitions the moment they exhaust, before the
