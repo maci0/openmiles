@@ -106,6 +106,9 @@ OpenMiles records notable changes using
   label names another step (or no step), a `$ZIG`-spelled build, and a
   Python argv list whose zig element is a variable or `checked_zig()`
   call, instead of reading each as no shipped-mode command.
+- The toolchain-pin gate now scopes shellcheck's (and the documented
+  setup downloads') hash check to its own tarball, so deleting that check
+  fails lint instead of passing on the Zig download's earlier check.
 - 3D sample/provider attribute dispatch, `AIL_find_filter`, the low-pass
   filter's `Cutoff`/`Order` attributes, and the DLS filter preference axes
   now compare names by the tree's identity fold (Unicode case folding plus

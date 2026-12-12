@@ -429,8 +429,11 @@ def shellcheck_verify_problems(path, text):
             file=sys.stderr,
         )
         bad.append("SHELLCHECK_SHA256 source")
-    verify_at = text.find("sha256sum -c")
-    extract_at = text.find("tar -xJ")
+    # Scope the shellcheck check to its own tarball, like uv and gh below:
+    # the first sha256sum/tar -xJ in the file is the Zig download, so an
+    # unscoped pair passes even when shellcheck's own check is deleted.
+    verify_at = text.find("sha256sum -c", text.find("shellcheck.tar.xz"))
+    extract_at = text.find("tar -xJ", text.find("shellcheck.tar.xz"))
     # uv is also a bare tarball the version pin does not fix; both workflows
     # hash it against UV_SHA256 before extracting.
     if "UV_VERSION" in text:
@@ -723,6 +726,23 @@ def contributing_problems(floor, pins):
             file=sys.stderr,
         )
         bad.append("CONTRIBUTING uv install")
+    # The setup block runs verbatim, so its hash checks must sit between
+    # each download and its tar, scoped per tarball like the workflows:
+    # an unscoped pair would let the uv check cover shellcheck's tar.
+    for marker, extractor, label in (
+        ("uv.tar.gz", "tar -xzf", "UV_SHA256"),
+        ("shellcheck.tar.xz", "tar -xJf", "SHELLCHECK_SHA256"),
+    ):
+        dl_at = text.find(marker)
+        ex_at = text.find(extractor, dl_at) if dl_at >= 0 else -1
+        vfy_at = text.find("sha256sum -c", dl_at) if dl_at >= 0 else -1
+        if dl_at < 0 or ex_at < 0 or vfy_at < 0 or not (dl_at < vfy_at < ex_at):
+            print(
+                "CONTRIBUTING.md UNVERIFIED  unpacks a tarball "
+                "without a sha256sum -c check before it",
+                file=sys.stderr,
+            )
+            bad.append(f"CONTRIBUTING {label} verify order")
     expected = {
         "Zig": floor,
         "uv": pins.get("UV_VERSION"),
