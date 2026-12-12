@@ -50,6 +50,14 @@ OpenMiles records notable changes using
   `unpublishProvider` is a stack copy capped at `max_tracked_drivers`, not
   a heap dupe whose failure left the freed pointer in older drivers'
   lists (a second free at that driver's deinit).
+- Plugin-supplied interface and entry names in the RIB registration and
+  lookup paths are now read with a bounded terminator search
+  (`src/rib/provider.zig`, `src/api/rib.zig`), like the entry names on
+  the registration callback already were. A name with no terminator
+  within the bound (the pointer is the plugin's to point anywhere) now
+  refuses the registration or lookup instead of an unbounded `span` read
+  past the module's data. A caller that relied on an unterminated or
+  over-long name resolves gets the refusal instead.
 - The release-version gate was red on a clean tree: consumer-facing commits
   `08380c6` and `8020f5e` landed after `## [0.14.7]` was cut with no later
   CHANGELOG.md entry, so the post-cut check failed. This section records

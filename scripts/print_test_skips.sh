@@ -45,6 +45,10 @@
 #     (src/main_test.zig) - skips when AILSOUNDINFO has no channel_mask
 #     field (mss_version < 80). The default build (9) has it, so no note
 #     prints; named here so scripts/check_test_skips.py accounts for it.
+#   * closing a DLS device twice closes it once and restores the displaced driver once
+#     (src/main_test.zig) - skips when AIL_DLS_open returns null (no DLS
+#     device in this configuration); no note prints in the default
+#     configuration, named here so scripts/check_test_skips.py accounts for it.
 #   * closing a loaded library twice closes it once
 #     (src/utils/dynlib.zig) - opens the mock plugin the test step
 #     installs for the test target (kernel32.dll on Windows), so it

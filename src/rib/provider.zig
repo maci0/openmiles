@@ -39,7 +39,18 @@ const max_interface_entries: i32 = 65536;
 /// The name pointer is the plugin's to point anywhere, so the read is bounded
 /// here. Real names ("ASI codec", "DLS provider", "Miles Sound System") are
 /// tens of bytes; MSS's own interface name field is a fixed-size buffer.
-const max_interface_name_bytes: usize = 1024;
+pub const max_interface_name_bytes: usize = 1024;
+
+/// Read a plugin-supplied C string with a bounded terminator search: the
+/// pointer is the plugin's to point anywhere, so one without a terminator
+/// in reach must not drive `std.mem.span` past the module's data. Null (no
+/// terminator within `max_bytes`) when unterminated; the caller refuses the
+/// registration instead of logging or storing a name read out of bounds.
+pub fn boundedPluginString(name: [*c]const u8, max_bytes: usize) ?[]const u8 {
+    const bounded = name[0..max_bytes];
+    const term = std.mem.indexOfScalar(u8, bounded, 0) orelse return null;
+    return bounded[0..term];
+}
 
 /// Most interfaces one provider may hold. Registration appends a live
 /// interface freed only by unregister or provider teardown, so a plugin
@@ -100,7 +111,13 @@ fn rib_alloc_provider_handle(module: i32) callconv(.c) HPROVIDER {
 fn rib_register_interface(provider_handle: HPROVIDER, name: [*c]const u8, entry_count: i32, entries: [*c]RIB_INTERFACE_ENTRY) callconv(.c) usize {
     if (provider_handle) |ptr| {
         const p: *Provider = @ptrCast(@alignCast(ptr));
-        const z_name = std.mem.span(name);
+        // The interface name is the plugin's pointer, like each entry name
+        // below: bound the terminator search so an unterminated name refuses
+        // the registration instead of reading past the module's data.
+        const z_name = boundedPluginString(name, max_interface_name_bytes) orelse {
+            log("rib_register_interface: interface name has no terminator within {d} bytes; the registration is refused\n", .{max_interface_name_bytes});
+            return 0;
+        };
         const iface = p.registerInterface(z_name, entry_count, entries) catch |err| {
             log("rib_register_interface: failed for '{s}': {any}\n", .{ z_name, err });
             // A handle would tell the plugin its entries are registered, and it
@@ -721,6 +738,22 @@ test "init stops at the live-provider ceiling" {
     const again = try Provider.init(testing.allocator);
     again.deinit();
     for (held[1..]) |p| p.deinit();
+}
+
+test "boundedPluginString refuses an unterminated plugin string" {
+    // A plugin name with no terminator within the bound (the pointer is
+    // the plugin's to point anywhere) must refuse, not drive an unbounded
+    // span read past the module's data. A terminated name inside the bound
+    // still reads whole; one whose terminator sits at the bound refuses.
+    var unterminated: [64]u8 = undefined;
+    @memset(&unterminated, 'a');
+    const raw: [*c]const u8 = &unterminated;
+    try testing.expect(boundedPluginString(raw, 16) == null);
+    var terminated: [64]u8 = undefined;
+    @memset(&terminated, 'b');
+    terminated[3] = 0;
+    const hit = boundedPluginString(&terminated, 16).?;
+    try testing.expectEqualStrings("bbb", hit);
 }
 
 test "registerInterface stops at the interface ceiling" {

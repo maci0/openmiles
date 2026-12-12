@@ -29,20 +29,32 @@ pub fn RIB_free_provider_handle(provider_opt: ?*Provider) callconv(.c) void {
 }
 pub fn RIB_register_interface(provider_opt: ?*Provider, name: [*:0]const u8, count: i32, entries: ?*anyopaque) callconv(.c) void {
     const provider = provider_opt orelse return;
-    log("RIB_register_interface(provider={*}, name={s}, count={d}, entries={*})\n", .{ provider, name, count, entries });
-    _ = provider.registerInterface(std.mem.span(name), count, entries) catch |err| {
+    // Bound the plugin's name read as in provider.zig's callback: an
+    // unterminated name refuses here instead of driving `std.mem.span`
+    // past the module's data (and the failure line below must not re-read it).
+    const z_name = openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes) orelse {
+        log("RIB_register_interface(provider={*}, name=<unterminated>, count={d}, entries={*})\n", .{ provider, count, entries });
+        openmiles.setLastError("RIB_register_interface: interface name is unterminated");
+        return;
+    };
+    log("RIB_register_interface(provider={*}, name={s}, count={d}, entries={*})\n", .{ provider, z_name, count, entries });
+    _ = provider.registerInterface(z_name, count, entries) catch |err| {
         log("RIB_register_interface: failed: {any}\n", .{err});
         // The void ABI has no return channel; AIL_last_error is the signal a
         // plugin that queries it after registering gets, as on its other
         // failures. Without it a refused registration reads as success and
         // later enumeration silently misses the interface.
-        openmiles.setLastErrorFmt("RIB_register_interface: failed to register '{s}' ({any})", .{ std.mem.span(name), err });
+        openmiles.setLastErrorFmt("RIB_register_interface: failed to register '{s}' ({any})", .{ z_name, err });
     };
 }
 pub fn RIB_unregister_interface(provider_opt: ?*Provider, name: [*:0]const u8, count: i32, entries: *anyopaque) callconv(.c) void {
     const provider = provider_opt orelse return;
-    log("RIB_unregister_interface(provider={*}, name={s}, count={d}, entries={*})\n", .{ provider, name, count, entries });
-    provider.unregisterInterface(std.mem.span(name));
+    const z_name = openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes) orelse {
+        log("RIB_unregister_interface(provider={*}, name=<unterminated>, count={d}, entries={*})\n", .{ provider, count, entries });
+        return;
+    };
+    log("RIB_unregister_interface(provider={*}, name={s}, count={d}, entries={*})\n", .{ provider, z_name, count, entries });
+    provider.unregisterInterface(z_name);
 }
 pub fn RIB_provider_library_handle() callconv(.winapi) ?*anyopaque {
     log("RIB_provider_library_handle()\n", .{});
@@ -50,7 +62,10 @@ pub fn RIB_provider_library_handle() callconv(.winapi) ?*anyopaque {
     return @ptrCast(openmiles.startupProvider());
 }
 pub fn RIB_load_application_providers(dir: [*:0]const u8) callconv(.winapi) i32 {
-    const dir_str = std.mem.span(dir);
+    const dir_str = openmiles.boundedPluginString(dir, std.fs.max_path_bytes) orelse {
+        log("RIB_load_application_providers(dir=<unterminated>)\n", .{});
+        return 0;
+    };
     log("RIB_load_application_providers(dir={s})\n", .{dir_str});
     // Return the count, including 0 for no .asi, so callers can fall back
     // to their own codec search.
@@ -58,7 +73,12 @@ pub fn RIB_load_application_providers(dir: [*:0]const u8) callconv(.winapi) i32 
     return if (count > 0) count else 0;
 }
 pub fn RIB_enumerate_providers(name: [*:0]const u8, next: ?*?*anyopaque, handle: ?*?*Provider) callconv(.winapi) i32 {
-    const iface_name = std.mem.span(name);
+    const iface_name = openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes) orelse {
+        log("RIB_enumerate_providers(name=<unterminated>, next={*}, handle={*})\n", .{ next, handle });
+        if (next) |n| n.* = null;
+        if (handle) |h| h.* = null;
+        return 0;
+    };
     log("RIB_enumerate_providers(name='{s}', next={*}, handle={*})\n", .{ iface_name, next, handle });
 
     // next.* encodes cursor position: null or MSS_FIRST means start,
@@ -94,15 +114,18 @@ pub fn RIB_enumerate_providers(name: [*:0]const u8, next: ?*?*anyopaque, handle:
 }
 pub fn RIB_request_interface(provider_opt: ?*Provider, name: [*:0]const u8, count: i32, entries: *anyopaque) callconv(.c) i32 {
     const provider = provider_opt orelse return 0;
-    log("RIB_request_interface(provider={*}, name={s}, count={d}, entries={*})\n", .{ provider, name, count, entries });
-    const iface_name = std.mem.span(name);
+    const iface_name = openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes) orelse {
+        log("RIB_request_interface(provider={*}, name=<unterminated>, count={d}, entries={*})\n", .{ provider, count, entries });
+        return 0;
+    };
+    log("RIB_request_interface(provider={*}, name={s}, count={d}, entries={*})\n", .{ provider, iface_name, count, entries });
     const dest: [*]openmiles.RIB_INTERFACE_ENTRY = @ptrCast(@alignCast(entries));
     const n: usize = @intCast(@max(0, count));
 
     for (provider.interfaces.items) |iface| {
         if (std.mem.eql(u8, iface.name, iface_name)) {
             for (dest[0..n]) |*entry| {
-                const ename = std.mem.span(entry.name);
+                const ename = openmiles.boundedPluginString(entry.name, openmiles.max_interface_name_bytes) orelse continue;
                 if (iface.tokenFor(ename)) |tok| {
                     entry.token = tok;
                 }
@@ -134,8 +157,14 @@ fn findFirstProvider(name: [*:0]const u8) ?*Provider {
 }
 
 pub fn RIB_find_files_provider(name: [*:0]const u8, property: [*:0]const u8, filename: [*:0]const u8, search_dir: [*:0]const u8, file_ext: [*:0]const u8) callconv(.winapi) ?*Provider {
-    log("RIB_find_files_provider(name='{s}', property='{s}', filename='{s}', search_dir='{s}', file_ext='{s}')\n", .{ std.mem.span(name), std.mem.span(property), std.mem.span(filename), std.mem.span(search_dir), std.mem.span(file_ext) });
-    return findFirstProvider(name);
+    const bound = openmiles.max_interface_name_bytes;
+    const n = openmiles.boundedPluginString(name, bound);
+    const p = openmiles.boundedPluginString(property, bound);
+    const f = openmiles.boundedPluginString(filename, bound);
+    const s = openmiles.boundedPluginString(search_dir, bound);
+    const e = openmiles.boundedPluginString(file_ext, bound);
+    log("RIB_find_files_provider(name='{s}', property='{s}', filename='{s}', search_dir='{s}', file_ext='{s}')\n", .{ n orelse "<unterminated>", p orelse "<unterminated>", f orelse "<unterminated>", s orelse "<unterminated>", e orelse "<unterminated>" });
+    return if (n != null) findFirstProvider(name) else null;
 }
 /// GetTempPathW writes at most MAX_PATH UTF-16 units, terminating NUL included;
 /// the UTF-8 form of a path that long needs up to three bytes per unit.
@@ -566,8 +595,11 @@ pub fn AIL_close_ASI_provider(provider_opt: ?*Provider) callconv(.winapi) void {
 }
 pub fn AIL_ASI_provider_attribute(provider_opt: ?*Provider, name: [*:0]const u8) callconv(.winapi) ?*anyopaque {
     const provider = provider_opt orelse return null;
-    log("AIL_ASI_provider_attribute(provider={*}, name={s})\n", .{ provider, name });
-    const attr_name = std.mem.span(name);
+    const attr_name = openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes) orelse {
+        log("AIL_ASI_provider_attribute(provider={*}, name=<unterminated>)\n", .{provider});
+        return null;
+    };
+    log("AIL_ASI_provider_attribute(provider={*}, name={s})\n", .{ provider, attr_name });
     for (provider.interfaces.items) |iface| {
         if (iface.tokenFor(attr_name)) |token| return @ptrFromInt(token);
     }
@@ -582,11 +614,19 @@ pub fn RIB_error() callconv(.c) [*:0]const u8 {
     return snap;
 }
 pub fn RIB_find_file_provider(name: [*:0]const u8, property: [*:0]const u8, filename: [*:0]const u8) callconv(.c) ?*Provider {
-    log("RIB_find_file_provider(name='{s}', property='{s}', filename='{s}')\n", .{ std.mem.span(name), std.mem.span(property), std.mem.span(filename) });
-    return findFirstProvider(name);
+    const bound = openmiles.max_interface_name_bytes;
+    const n = openmiles.boundedPluginString(name, bound);
+    const p = openmiles.boundedPluginString(property, bound);
+    const f = openmiles.boundedPluginString(filename, bound);
+    log("RIB_find_file_provider(name='{s}', property='{s}', filename='{s}')\n", .{ n orelse "<unterminated>", p orelse "<unterminated>", f orelse "<unterminated>" });
+    return if (n != null) findFirstProvider(name) else null;
 }
 pub fn RIB_load_provider_library(path: [*:0]const u8) callconv(.c) ?*Provider {
-    const span_path = std.mem.span(path);
+    const span_path = openmiles.boundedPluginString(path, std.fs.max_path_bytes) orelse {
+        log("RIB_load_provider_library: refusing <unterminated path>: not an anchored .asi/.m3d/.flt path\n", .{});
+        openmiles.setLastError("Failed to load provider library");
+        return null;
+    };
     // Loads code from a game-supplied path with no scan, so apply the scan's
     // gate: a plugin extension on the basename, no `..` segment or NTFS
     // stream that would make the loaded file differ from the named one, and
@@ -629,10 +669,12 @@ pub fn RIB_free_provider_library(provider_opt: ?*Provider) callconv(.c) void {
 }
 pub fn RIB_request_interface_entry(provider_opt: ?*Provider, name: [*:0]const u8, entry_type: u32, entry_name: [*:0]const u8, token: ?*usize) callconv(.c) i32 {
     const provider = provider_opt orelse return 0;
+    const iface_name = openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes) orelse return 0;
+    const entry_str = openmiles.boundedPluginString(entry_name, openmiles.max_interface_name_bytes) orelse return 0;
     const want: openmiles.RIB_ENTRY_TYPE = openmiles.entryTypeFromWire(entry_type);
     for (provider.interfaces.items) |iface| {
-        if (!std.mem.eql(u8, iface.name, std.mem.span(name))) continue;
-        if (iface.tokenForType(std.mem.span(entry_name), want)) |tok| {
+        if (!std.mem.eql(u8, iface.name, iface_name)) continue;
+        if (iface.tokenForType(entry_str, want)) |tok| {
             if (token) |t| t.* = tok;
             return 1;
         }
@@ -644,7 +686,7 @@ pub fn RIB_request_interface_entry(provider_opt: ?*Provider, name: [*:0]const u8
 // Iterates the named interface's entries, filling `dest` with each entry.
 pub fn RIB_enumerate_interface(provider_opt: ?*Provider, name: [*:0]const u8, entry_type: u32, next: *?*anyopaque, dest: *openmiles.RIB_INTERFACE_ENTRY) callconv(.c) i32 {
     const provider = provider_opt orelse return 0;
-    const iface_name = std.mem.span(name);
+    const iface_name = openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes) orelse return 0;
     const want: openmiles.RIB_ENTRY_TYPE = openmiles.entryTypeFromWire(entry_type);
     for (provider.interfaces.items) |iface| {
         if (!std.mem.eql(u8, iface.name, iface_name)) continue;
@@ -744,12 +786,22 @@ pub fn RIB_set_provider_user_data(provider_opt: ?*Provider, index: u32, value: u
     if (index < openmiles.user_data_slots) provider.user_data[index].store(value, .release);
 }
 pub fn RIB_find_file_dec_provider(name: [*:0]const u8, property: [*:0]const u8, filename: [*:0]const u8, search_dir: [*:0]const u8, file_ext: [*:0]const u8) callconv(.winapi) ?*Provider {
-    log("RIB_find_file_dec_provider(name='{s}', property='{s}', filename='{s}', search_dir='{s}', file_ext='{s}')\n", .{ std.mem.span(name), std.mem.span(property), std.mem.span(filename), std.mem.span(search_dir), std.mem.span(file_ext) });
-    return findFirstProvider(name);
+    const bound = openmiles.max_interface_name_bytes;
+    const n = openmiles.boundedPluginString(name, bound);
+    const p = openmiles.boundedPluginString(property, bound);
+    const f = openmiles.boundedPluginString(filename, bound);
+    const s = openmiles.boundedPluginString(search_dir, bound);
+    const e = openmiles.boundedPluginString(file_ext, bound);
+    log("RIB_find_file_dec_provider(name='{s}', property='{s}', filename='{s}', search_dir='{s}', file_ext='{s}')\n", .{ n orelse "<unterminated>", p orelse "<unterminated>", f orelse "<unterminated>", s orelse "<unterminated>", e orelse "<unterminated>" });
+    return if (n != null) findFirstProvider(name) else null;
 }
 pub fn RIB_find_provider(name: [*:0]const u8, property: [*:0]const u8, value: [*:0]const u8) callconv(.winapi) ?*Provider {
-    log("RIB_find_provider(name='{s}', property='{s}', value='{s}')\n", .{ std.mem.span(name), std.mem.span(property), std.mem.span(value) });
-    return findFirstProvider(name);
+    const bound = openmiles.max_interface_name_bytes;
+    const n = openmiles.boundedPluginString(name, bound);
+    const p = openmiles.boundedPluginString(property, bound);
+    const v = openmiles.boundedPluginString(value, bound);
+    log("RIB_find_provider(name='{s}', property='{s}', value='{s}')\n", .{ n orelse "<unterminated>", p orelse "<unterminated>", v orelse "<unterminated>" });
+    return if (n != null) findFirstProvider(name) else null;
 }
 // Real MSS: AIL_request_EOB_ASI_reset(HSAMPLE S, U32 buff_num, S32 new_stream_position) @12.
 pub fn AIL_request_EOB_ASI_reset(s_opt: ?*Sample, buff_num: u32, new_stream_position: i32) callconv(.winapi) void {
@@ -1005,6 +1057,19 @@ pub fn RIB_type_string_std(data: ?*const anyopaque, subtype: u32) callconv(.wina
 }
 
 const testing = std.testing;
+
+test "an unterminated plugin interface name refuses registration" {
+    // The name pointer is the plugin's: with no terminator in reach the
+    // C-ABI wrapper must refuse (nothing registered) instead of an
+    // unbounded span read past the buffer. A terminated name registers.
+    const provider = try Provider.init(testing.allocator);
+    defer provider.deinit();
+    var unterminated: [openmiles.max_interface_name_bytes + 64]u8 = undefined;
+    @memset(&unterminated, 'x');
+    const bad: [*c]const u8 = &unterminated;
+    RIB_register_interface(provider, bad, 0, null);
+    try testing.expectEqual(@as(usize, 0), provider.interfaces.items.len);
+}
 
 test "a configured TMPDIR is copied with a trailing separator" {
     var buf: [max_temp_path_units * 3]u8 = undefined;
