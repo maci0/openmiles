@@ -511,6 +511,10 @@ pub const CompressorNode = extern struct {
         // as the in-loop path does. env stays 1.0 through the prefix, so
         // the loop resumes unchanged at the loud frame.
         const nf: usize = n;
+        // Hoisted once per block: pointer equality cannot change in the loop
+        // (nothing here reseats `in`/`out`), so the per-frame test was dead
+        // work against the same two constants LimiterNode hoists.
+        const in_place = @intFromPtr(in) == @intFromPtr(out);
         var f: usize = 0;
         var pending_copy = env == 1.0;
         while (f < nf) : (f += 1) {
@@ -523,7 +527,7 @@ pub const CompressorNode = extern struct {
             // is needed.
             const peak = @max(@abs(l), @abs(r));
             if (env == 1.0 and !(peak > threshold)) {
-                if (!pending_copy and @intFromPtr(in) != @intFromPtr(out)) {
+                if (!pending_copy and !in_place) {
                     out[f * 2] = l;
                     out[f * 2 + 1] = r;
                 }
@@ -531,7 +535,7 @@ pub const CompressorNode = extern struct {
             }
             if (pending_copy) {
                 pending_copy = false;
-                if (f > 0 and @intFromPtr(in) != @intFromPtr(out)) {
+                if (f > 0 and !in_place) {
                     @memcpy(out[0 .. f * 2], in[0 .. f * 2]);
                 }
             }
@@ -544,15 +548,15 @@ pub const CompressorNode = extern struct {
             }
             const coef: f32 = if (target < env) attack else release;
             env += (target - env) * coef;
-            // A NaN input sample makes the output NaN for this frame only;
-            // keep the envelope itself finite so later clean frames are not
-            // silenced by a poisoned env (the entry guard above restarts a
-            // poisoned env, but only on the next block).
-            if (!std.math.isFinite(env)) env = 1.0;
+            // No finiteness reset needed here: the entry guard made env
+            // finite and positive, the fast path leaves it at 1.0, and in
+            // this arm target is in [0.25, 1] (Inf peak maps to 1/ratio,
+            // NaN peak leaves target 1), so the convex update stays finite.
+            // A NaN sample still makes only this frame's output NaN.
             out[f * 2] = l * env;
             out[f * 2 + 1] = r * env;
         }
-        if (pending_copy and nf > 0 and @intFromPtr(in) != @intFromPtr(out)) {
+        if (pending_copy and nf > 0 and !in_place) {
             @memcpy(out[0 .. nf * 2], in[0 .. nf * 2]);
         }
         self.env = env;
