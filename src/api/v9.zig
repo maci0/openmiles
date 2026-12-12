@@ -413,25 +413,25 @@ const GroupMatches = struct {
 
     fn append(self: *GroupMatches, s: *Sample) void {
         if (self.heap_failed) return;
-        if (self.len < self.stack.len and self.heap.items.len == 0) {
+        if (self.heap.items.len == 0 and self.len < group_scratch_cap) {
             // Still in the stack tier (heap untouched): grow into it.
-            if (self.len < group_scratch_cap) {
-                self.stack[self.len] = s;
-                self.len += 1;
-                return;
-            }
+            self.stack[self.len] = s;
+            self.len += 1;
+            return;
         }
-        if (self.heap.items.len == 0 and self.len == group_scratch_cap) {
+        if (self.heap.items.len == 0) {
             // First overflow: move the stack tier to the heap once.
             self.heap.appendSlice(openmiles.global_allocator, self.stack[0..self.len]) catch {
                 self.heap_failed = true;
                 return;
             };
+            self.len = self.heap.items.len;
         }
         self.heap.append(openmiles.global_allocator, s) catch {
             self.heap_failed = true;
+            return;
         };
-        if (!self.heap_failed) self.len += 1;
+        self.len = self.heap.items.len;
     }
 
     fn items(self: *const GroupMatches) []const *Sample {

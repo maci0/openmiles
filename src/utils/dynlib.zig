@@ -738,7 +738,11 @@ test "fuzz: a crafted ELF image is refused or repaired inside its own bytes" {
         defer alloc.free(owned);
 
         // The whole point: a bad image must fail the load, never the process.
-        fixupImage(img, mem_source) catch {};
+        // Success or ImageFixupFailed are both acceptable outcomes here;
+        // any other error is a new failure mode the harness must name.
+        if (fixupImage(img, mem_source)) |_| {} else |err| {
+            try testing.expectEqual(error.ImageFixupFailed, err);
+        }
 
         // Nothing outside the owned bytes may have moved; nothing past the
         // image is mapped, so an escaped access faults above, not silently.
@@ -787,10 +791,14 @@ test "fuzz: a second pass over a crafted image settles where the first one did" 
         phdrs[1].vaddr = 512;
         writeDynamic(img, 512, 4, 0, rela_off, 2, rand.intRangeAtMost(usize, 0, 512));
 
-        fixupImage(img, mem_source) catch {};
+        if (fixupImage(img, mem_source)) |_| {} else |err| {
+            try testing.expectEqual(error.ImageFixupFailed, err);
+        }
         const settled = try alloc.dupe(u8, img);
         defer alloc.free(settled);
-        fixupImage(img, mem_source) catch {};
+        if (fixupImage(img, mem_source)) |_| {} else |err| {
+            try testing.expectEqual(error.ImageFixupFailed, err);
+        }
         try testing.expectEqualSlices(u8, settled, img);
     }
 }

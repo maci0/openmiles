@@ -94,7 +94,11 @@ def exports(path: str) -> set[str]:
                     # PE export names are ASCII by specification; decode
                     # explicitly so a stray byte fails here by name, not
                     # by the locale default.
-                    out.add(e.name.decode("utf-8", errors="strict"))
+                    try:
+                        out.add(e.name.decode("utf-8", errors="strict"))
+                    except UnicodeDecodeError as exc:
+                        msg = f"{path} carries a non-UTF-8 export name ({e.name!r})"
+                        raise ValueError(msg) from exc
         return out
     finally:
         pe.close()

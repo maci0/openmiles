@@ -65,10 +65,21 @@ EMBEDDED_NAME = re.compile(rb"[A-Za-z0-9_]+\.test\.([^\x00-\x1f\x7f]{1,200}?)\x0
 ANON_TEST_DECL = re.compile(r"^\s*test\s+(?:\{|[A-Za-z_][\w.]*\s*\{)", re.MULTILINE)
 
 
+def _read_src(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        # An unreadable source is not "declares no tests": silently
+        # skipping it would pass a dropped-import case whose file
+        # merely failed to read. Fail closed, naming the path.
+        print(f"{PROG}: cannot read {path}: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
 def declared_tests():
     names = {}
     for path in sorted((ROOT / "src").rglob("*.zig")):
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = _read_src(path)
         for name in (zig_unescape(n) for n in TEST_DECL.findall(text)):
             names.setdefault(name, []).append(str(path.relative_to(ROOT)))
     return names
@@ -78,7 +89,7 @@ def anonymous_tests() -> list[str]:
     """Locations of anonymous/decl-ref tests the name gates cannot see."""
     places = []
     for path in sorted((ROOT / "src").rglob("*.zig")):
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = _read_src(path)
         for match in ANON_TEST_DECL.finditer(text):
             line = text.count("\n", 0, match.start()) + 1
             places.append(f"{path.relative_to(ROOT)}:{line}")
@@ -109,19 +120,27 @@ def build_test_binaries():
     """
     zig = checked_zig()
     # S603 - fixed argv list, no shell, running the zig resolved above.
-    proc = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
-        [zig, "build", "test-binaries", "--summary", "all"],
-        cwd=ROOT,
-        capture_output=True,
-        # UTF-8 whatever the console code page, as in check_header.py: this
-        # output is printed on failure, and a legacy Windows code page would
-        # fail to decode it.
-        encoding="utf-8",
-        errors="replace",
-        timeout=1800,
-        check=False,
-        env=deterministic_env(),
-    )
+    try:
+        proc = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+            [zig, "build", "test-binaries", "--summary", "all"],
+            cwd=ROOT,
+            capture_output=True,
+            # UTF-8 whatever the console code page, as in check_header.py: this
+            # output is printed on failure, and a legacy Windows code page would
+            # fail to decode it.
+            encoding="utf-8",
+            errors="replace",
+            timeout=1800,
+            check=False,
+            env=deterministic_env(),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(
+            f"error: zig build test-binaries could not run ({exc}); "
+            "collection cannot be read",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     if proc.returncode != 0:
         print(proc.stdout[-4000:], file=sys.stderr)
         print(proc.stderr[-4000:], file=sys.stderr)

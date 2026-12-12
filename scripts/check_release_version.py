@@ -340,23 +340,33 @@ def _git(*args: str) -> str | None:
     return out.stdout.strip() if out.returncode == 0 else None
 
 
-def _is_ancestor(ancestor: str, descendant: str) -> bool:
+def _is_ancestor(ancestor: str, descendant: str) -> bool | None:
+    """True/False from merge-base, or None when git could not answer.
+
+    None is not False: an exec failure or timeout leaves the notes
+    coverage unread, so callers fail closed with a MISSING line instead
+    of reporting a false STALE (or, in the post-cut path, passing on a
+    consumer commit whose notes commit never got checked).
+    """
     git = shutil.which("git")
     if git is None:
-        return False
+        return None
     try:
-        return (
-            subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
-                [git, "merge-base", "--is-ancestor", ancestor, descendant],
-                cwd=ROOT,
-                env=deterministic_env(),
-                check=False,
-                timeout=30,
-            ).returncode
-            == 0
+        code = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+            [git, "merge-base", "--is-ancestor", ancestor, descendant],
+            cwd=ROOT,
+            env=deterministic_env(),
+            check=False,
+            timeout=30,
+        ).returncode
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(
+            f"note: git merge-base failed ({exc}); notes coverage unread",
+            file=sys.stderr,
         )
-    except (OSError, subprocess.SubprocessError):
-        return False
+        return None
+    # 0 ancestor, 1 not ancestor; any other code is an unread answer.
+    return True if code == 0 else False if code == 1 else None
 
 
 def _cut_commit(section: str) -> str | None:
@@ -419,11 +429,36 @@ def pre_cut_problems(version: str, secs: list[tuple[str, str | None, str]]) -> l
     # is the self-covering hole this check exists to close.
     hi = f"{this_cut}^"
     consumer = _newest_in_range(prev_cut, hi, *CONSUMER_PATHS)
+    if consumer is None:
+        return [
+            (
+                "MISSING    cannot read git history for the pre-cut check "
+                f"(consumer range unread for section [{version}]); "
+                "refusing to pass on unread history"
+            )
+        ]
     if not consumer:
         return []
     notes = _newest_in_range(prev_cut, hi, "CHANGELOG.md")
-    if notes and _is_ancestor(consumer, notes):
+    if notes is None:
+        return [
+            (
+                "MISSING    cannot read git history for the pre-cut check "
+                f"(notes range unread for section [{version}]); "
+                "refusing to pass on unread history"
+            )
+        ]
+    covered = _is_ancestor(consumer, notes) if notes else False
+    if covered is True:
         return []
+    if covered is None:
+        return [
+            (
+                "MISSING    cannot read git history for the pre-cut check "
+                f"(notes coverage unread for section [{version}]); "
+                "refusing to pass on unread history"
+            )
+        ]
     return [
         (
             f"STALE      CHANGELOG.md section [{version}] was cut in "
@@ -466,10 +501,34 @@ def post_cut_problems(version: str) -> list[str]:
     if not cut:
         return []  # section uncommitted or no history: nothing past a cut yet
     latest_consumer = _newest_in_range(cut, "HEAD", *CONSUMER_PATHS)
+    if latest_consumer is None:
+        return [
+            (
+                "MISSING    cannot read git history for the post-cut check "
+                f"(consumer range unread for section [{version}]); "
+                "refusing to pass on unread history"
+            )
+        ]
     if not latest_consumer:
         return []
-    latest_notes = _newest_in_range(cut, "HEAD", "CHANGELOG.md") or cut
-    covered = _is_ancestor(latest_consumer, latest_notes)
+    latest_notes = _newest_in_range(cut, "HEAD", "CHANGELOG.md")
+    if latest_notes is None:
+        return [
+            (
+                "MISSING    cannot read git history for the post-cut check "
+                f"(notes range unread for section [{version}]); "
+                "refusing to pass on unread history"
+            )
+        ]
+    covered = _is_ancestor(latest_consumer, latest_notes or cut)
+    if covered is None:
+        return [
+            (
+                "MISSING    cannot read git history for the post-cut check "
+                f"(notes coverage unread for section [{version}]); "
+                "refusing to pass on unread history"
+            )
+        ]
     if covered:
         return []
     return [

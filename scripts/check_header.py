@@ -672,6 +672,15 @@ def compile_problems():
 # that define only outside Debug, because glibc's features.h #warnings
 # (promoted by -Werror) when it is set at -O0, failing every TU that includes
 # a libc header on gnu targets but not musl. Compile only; nothing runs.
+class _CompileRun:
+    """CompletedProcess stand-in when zig cc cannot run: nonzero, named."""
+
+    def __init__(self, exc: BaseException) -> None:
+        self.returncode = 1
+        self.stdout = ""
+        self.stderr = f"zig cc could not run: {exc}"
+
+
 def compile_header(zig, tu, out_dir):
     return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         [
@@ -794,7 +803,13 @@ def compile_version(zig, version):
             encoding="utf-8",
             newline="\n",
         )
-        return compile_header(zig, tu, tmp)
+        try:
+            return compile_header(zig, tu, tmp)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            # A zig that cannot run or times out is not a successful
+            # compile: returning it as a failed run keeps every version
+            # named instead of a traceback that names none.
+            return _CompileRun(exc)
 
 
 def main():

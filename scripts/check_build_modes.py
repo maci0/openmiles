@@ -242,8 +242,13 @@ def missing_unoptimized_steps() -> list[str]:
     if _missing_steps is None:
         try:
             declared = set(BUILD_STEP_RE.findall((ROOT / "build.zig").read_text(encoding="utf-8", errors="replace")))
-        except OSError:
-            declared = set()
+        except OSError as exc:
+            # Unreadable build.zig is not "no steps declared": every
+            # exemption would read as dead and the real finding (the
+            # unreadable file) would be buried under four false MODE
+            # lines. Name the read itself, once.
+            print(f"cannot read {(ROOT / 'build.zig')}: {exc}", file=sys.stderr)
+            return list(UNOPTIMIZED_OK)
         _missing_steps = sorted(UNOPTIMIZED_OK - declared)
     return list(_missing_steps)
 
