@@ -23,10 +23,19 @@ const soundbank = @import("soundbank.zig");
 // MILESEVENT_ENQUEUE_* flags (mss.h).
 pub const ENQUEUE_FREE_EVENT: i32 = 0x2;
 
-// MILESEVENTSOUNDSTATUS bitmask (mss.h).
-pub const STATUS_PENDING: i32 = 0x1;
-pub const STATUS_PLAYING: i32 = 0x2;
-pub const STATUS_COMPLETE: i32 = 0x4;
+// MILESEVENTSOUNDSTATUS states (mss.h): one bit each, so the backing
+// values double as the enumerate/stop filter mask bits; an instance is in
+// exactly one state, held as the enum, never a bare bitmask word. The
+// STATUS_* spellings stay as the mask values other callers compare against.
+pub const MilesSoundStatus = enum(i32) {
+    pending = 0x1, // MILESEVENTSOUNDSTATUS_PENDING
+    playing = 0x2, // MILESEVENTSOUNDSTATUS_PLAYING
+    complete = 0x4, // MILESEVENTSOUNDSTATUS_COMPLETE
+};
+
+pub const STATUS_PENDING: i32 = @backingInt(MilesSoundStatus.pending);
+pub const STATUS_PLAYING: i32 = @backingInt(MilesSoundStatus.playing);
+pub const STATUS_COMPLETE: i32 = @backingInt(MilesSoundStatus.complete);
 
 /// Hard bound on tracked sound instances. COMPLETE entries are reaped on
 /// creation and on the poll paths, but PENDING entries never expire: a game
@@ -56,7 +65,7 @@ const max_vars_per_system: usize = 4096;
 pub const SoundInstance = struct {
     queued_id: u64,
     instance_id: u64,
-    status: i32,
+    status: MilesSoundStatus,
     start_ms: u64,
     duration_ms: u32,
     sound_name: [:0]u8, // owned
@@ -718,11 +727,11 @@ pub fn setInstanceStartOffsetAt(inst: *SoundInstance, now: u64, offset: i32, is_
 // caller's clock reading, so a caller walking g_instances for another reason
 // expires instances in that same visit.
 pub fn expireInstanceAt(inst: *SoundInstance, now: u64) void {
-    if (inst.status != STATUS_PLAYING) return;
+    if (inst.status != .playing) return;
     // Not wrapping: a virtual clock rebases the ms counter, so under `-%` an
     // instance started before the rebase would complete on the first poll.
     const elapsed: u64 = if (now > inst.start_ms) @intCast(now - inst.start_ms) else 0;
-    if (elapsed >= inst.duration_ms) inst.status = STATUS_COMPLETE;
+    if (elapsed >= inst.duration_ms) inst.status = .complete;
 }
 
 /// Expire every PLAYING instance against `now`, free the ones now COMPLETE,
@@ -735,11 +744,11 @@ pub fn expireAndReapInstances(now: u64) u32 {
     var w: usize = 0;
     for (g_instances.items) |inst| {
         expireInstanceAt(inst, now);
-        if (inst.status == STATUS_COMPLETE) {
+        if (inst.status == .complete) {
             destroyInstance(inst);
             continue;
         }
-        if (inst.status == STATUS_PLAYING) playing += 1;
+        if (inst.status == .playing) playing += 1;
         g_instances.items[w] = inst;
         w += 1;
     }
@@ -760,8 +769,8 @@ pub fn destroyInstance(inst: *SoundInstance) void {
 // g_instances walk here does.
 pub fn beginQueueProcessing(now: u64) void {
     for (g_instances.items) |inst| {
-        if (inst.status == STATUS_PENDING) {
-            inst.status = STATUS_PLAYING;
+        if (inst.status == .pending) {
+            inst.status = .playing;
             // An instance paused before its queue turn keeps the pause: stamping
             // start_ms would let it expire while the caller holds it suspended.
             if (inst.paused) inst.paused_at_ms = now else inst.start_ms = now;
@@ -778,7 +787,7 @@ pub fn completeQueueProcessing(now: u64) void {
     var w: usize = 0;
     for (g_instances.items) |inst| {
         expireInstanceAt(inst, now);
-        if (inst.status == STATUS_COMPLETE) {
+        if (inst.status == .complete) {
             destroyInstance(inst);
             continue;
         }
@@ -970,7 +979,7 @@ pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []c
     inst.* = .{
         .queued_id = queued_id,
         .instance_id = nextId(),
-        .status = STATUS_PENDING,
+        .status = .pending,
         .start_ms = root.getMsCount64(),
         .duration_ms = dur,
         .sound_name = name,
@@ -1172,7 +1181,7 @@ pub fn shutdownAllSystems() void {
 // Callers that filter a list of instances against one query span it once here
 // instead of re-scanning the query to its NUL for every instance.
 pub fn matchFilterSpan(inst: *const SoundInstance, query: []const u8, filter: u64) bool {
-    const status_ok = filter == 0 or (@as(u64, @intCast(inst.status)) & filter) != 0;
+    const status_ok = filter == 0 or (@as(u64, @intCast(@backingInt(inst.status))) & filter) != 0;
     return status_ok and labelMatchSpan(inst.labels, query);
 }
 // --- Event command queue (audition/remote-control build API) ---

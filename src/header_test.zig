@@ -213,6 +213,10 @@ test "mss.h status/format constants match the engine enums" {
     try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.RedbookStatus.playing)))), headerDefine("REDBOOK_PLAYING").?);
     try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.RedbookStatus.paused)))), headerDefine("REDBOOK_PAUSED").?);
     try testing.expectEqual(@as(i32, @intCast(@as(u32, openmiles.redbook_status_error))), headerDefine("REDBOOK_ERROR").?);
+    try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.RedbookStatus.@"error")))), headerDefine("REDBOOK_ERROR").?);
+    // The enum is the closed REDBOOK_* set: every header code is a variant,
+    // so a new code in mss.h cannot land without an engine spelling.
+    try testing.expectEqual(@as(usize, 4), @typeInfo(openmiles.RedbookStatus).@"enum".field_names.len);
     try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.DigFormat.mono_8)))), headerDefine("DIG_F_MONO_8").?);
     try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.DigFormat.mono_16)))), headerDefine("DIG_F_MONO_16").?);
     try testing.expectEqual(@as(i32, @intCast(@as(u32, @backingInt(openmiles.DigFormat.stereo_8)))), headerDefine("DIG_F_STEREO_8").?);
@@ -230,6 +234,10 @@ test "mss.h status/format constants match the engine enums" {
     try testing.expectEqual(@as(i32, @intCast(openmiles.miles_events.STATUS_PENDING)), headerDefine("MILESEVENTSOUNDSTATUS_PENDING").?);
     try testing.expectEqual(@as(i32, @intCast(openmiles.miles_events.STATUS_PLAYING)), headerDefine("MILESEVENTSOUNDSTATUS_PLAYING").?);
     try testing.expectEqual(@as(i32, @intCast(openmiles.miles_events.STATUS_COMPLETE)), headerDefine("MILESEVENTSOUNDSTATUS_COMPLETE").?);
+    try testing.expectEqual(@as(i32, @backingInt(openmiles.miles_events.MilesSoundStatus.pending)), headerDefine("MILESEVENTSOUNDSTATUS_PENDING").?);
+    try testing.expectEqual(@as(i32, @backingInt(openmiles.miles_events.MilesSoundStatus.playing)), headerDefine("MILESEVENTSOUNDSTATUS_PLAYING").?);
+    try testing.expectEqual(@as(i32, @backingInt(openmiles.miles_events.MilesSoundStatus.complete)), headerDefine("MILESEVENTSOUNDSTATUS_COMPLETE").?);
+    try testing.expectEqual(@as(usize, 3), @typeInfo(openmiles.miles_events.MilesSoundStatus).@"enum".field_names.len);
     try testing.expectEqual(@as(i32, @intCast(openmiles.miles_events.ENQUEUE_FREE_EVENT)), headerDefine("MILESEVENT_ENQUEUE_FREE_EVENT").?);
     try testing.expectEqual(@as(i32, @intCast(openmiles.SEEK_SET)), headerDefine("SEEK_SET").?);
     try testing.expectEqual(@as(i32, @intCast(openmiles.SEEK_CUR)), headerDefine("SEEK_CUR").?);

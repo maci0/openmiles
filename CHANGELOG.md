@@ -127,6 +127,12 @@ OpenMiles records notable changes using
   `v7.zig` shifts, and `print_test_skips.sh` names the `openFile` symlink
   skip. No behaviour change beyond the one `check_workflow_shell.py`
   reformat `ruff format` already wanted at HEAD.
+- Sound-instance and Redbook status are now closed enums matching their
+  `mss.h` codes: `MilesSoundStatus` (pending/playing/complete) replaces the
+  bare bitmask word on a tracked instance, and the Redbook error variant joins
+  stopped/playing/paused so `REDBOOK_ERROR` is an enum variant like
+  `SMP_*`/`SEQ_*`. No caller-visible value changed; the `STATUS_*` mask
+  constants and `redbook_status_error` keep their spellings.
 
 ## [0.14.13] - 2026-12-12
 

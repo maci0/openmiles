@@ -19,17 +19,20 @@ fn nowMs() i64 {
 pub const max_open_redbooks: usize = 16;
 var live_redbooks: std.atomic.Value(usize) = .init(0);
 
-// REDBOOK_* codes as src/mss.h defines them: STOPPED=0, PLAYING=1, PAUSED=2.
-// ERROR (3) is returned only by the API wrapper for a null handle, never a
-// live Redbook state, so it is not an enum variant.
+// REDBOOK_* codes as src/mss.h defines them: STOPPED=0, PLAYING=1, PAUSED=2,
+// ERROR=3. A live handle is never `.error` (no engine path stores it, so the
+// position switch below still covers every state a handle can be in); the
+// variant exists so the set is closed and the null-handle return in the API
+// wrapper names the enum instead of a bare literal, as SMP_*/SEQ_* do.
 pub const RedbookStatus = enum(u32) {
     stopped = 0,
     playing = 1,
     paused = 2,
+    @"error" = 3, // REDBOOK_ERROR
 };
 
 /// The REDBOOK_ERROR code src/mss.h defines; returned when no handle is given.
-pub const redbook_status_error: u32 = 3;
+pub const redbook_status_error: u32 = @backingInt(RedbookStatus.@"error");
 
 /// Software Redbook (CD audio) emulation.
 ///
@@ -126,7 +129,7 @@ pub const Redbook = struct {
         return switch (self.status) {
             .playing => clamp(@as(i64, self.start_offset_ms) + (nowMs() - self.play_start_ms)),
             .paused => clamp(self.paused_position_ms),
-            .stopped => 0,
+            .stopped, .@"error" => 0,
         };
     }
 };

@@ -301,7 +301,7 @@ pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque,
             .EventID = inst.queued_id,
             .UserBuffer = inst.user_buffer,
             .UserBufferLen = inst.user_buffer_len,
-            .Status = inst.status,
+            .Status = @backingInt(inst.status),
             .UsedSound = inst.sound_name.ptr,
         };
     }
