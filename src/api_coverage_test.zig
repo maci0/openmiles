@@ -271,9 +271,15 @@ test "coverage: digital.zig exports" {
     try testing.expectEqual(@as(i32, 0), flt.AIL_enumerate_filter_attributes(filt, &next, &namep));
     try testing.expectEqual(@as(?*anyopaque, null), next);
     try testing.expectEqualStrings("", std.mem.span(namep));
-    // Sample-attribute enumeration shares the same table and terminal rule.
+    // Sample-attribute enumeration shares the same table and terminal rule:
+    // full walk (2 names), then exhaustion with cleared cursor/name.
     try testing.expectEqual(@as(i32, 1), flt.AIL_enumerate_filter_sample_attributes(filt, &next, &namep));
     try testing.expectEqualStrings("Cutoff", std.mem.span(namep));
+    try testing.expectEqual(@as(i32, 1), flt.AIL_enumerate_filter_sample_attributes(filt, &next, &namep));
+    try testing.expectEqualStrings("Order", std.mem.span(namep));
+    try testing.expectEqual(@as(i32, 0), flt.AIL_enumerate_filter_sample_attributes(filt, &next, &namep));
+    try testing.expectEqual(@as(?*anyopaque, null), next);
+    try testing.expectEqualStrings("", std.mem.span(namep));
     flt.AIL_set_sample_filter(s, filt, 0);
     flt.AIL_close_filter(filt);
     // Filter enumeration yields the startup provider exactly once, then
@@ -916,8 +922,20 @@ test "coverage: midi.zig exports" {
     md.AIL_set_sequence_loop_count(seq, 3);
     try testing.expectEqual(@as(i32, 3), md.AIL_sequence_loop_count(seq));
     try testing.expectEqual(@as(i32, 0), md.AIL_sequence_loop_count(null));
-    md.AIL_sequence_ms_position(seq, &i32o, &i32o);
+    // ms_position out-params: total is the SMF duration at 120 bpm (96 ticks
+    // = one quarter = 500 ms); current is 0 before any start. Same out-param
+    // twice must land on the total branch last (callers pass &same).
+    i32o = -777;
+    md.AIL_sequence_ms_position(seq, &i32o, null);
+    try testing.expectEqual(@as(i32, 500), i32o);
+    i32o = -777;
+    md.AIL_sequence_ms_position(seq, null, &i32o);
+    try testing.expectEqual(@as(i32, 0), i32o);
+    md.AIL_sequence_ms_position(seq, null, null);
     md.AIL_set_sequence_ms_position(seq, 0);
+    i32o = -777;
+    md.AIL_sequence_ms_position(null, &i32o, &i32o);
+    try testing.expectEqual(@as(i32, -777), i32o); // null seq writes neither out-param
     // The SMF's tempo event is 500000 us/quarter = 120 bpm (read back before
     // the explicit override below).
     try testing.expectEqual(@as(i32, 120), md.AIL_sequence_tempo(seq));
@@ -932,7 +950,20 @@ test "coverage: midi.zig exports" {
     // count, catching a per-driver count or a garbage dereference.
     try testing.expectEqual(md.AIL_active_sequence_count(mp), md.AIL_active_sequence_count(sc()));
     try testing.expectEqual(openmiles.getActiveSequenceCount(), md.AIL_active_sequence_count(mp));
-    md.AIL_sequence_position(seq, &i32o, &i32o);
+    // Position counters advance with the earlier start/play calls in this
+    // test and AIL_end_sequence does not rewind them, so pin only that a
+    // null out-param leaves the other written and the pair stays in range.
+    i32o = -777;
+    md.AIL_sequence_position(seq, &i32o, null);
+    try testing.expect(i32o >= 0 and i32o <= 4); // beat-in-measure (4/4 SMF above)
+    i32o = -777;
+    md.AIL_sequence_position(seq, null, &i32o);
+    try testing.expect(i32o >= 0); // measure counter
+    try testing.expect(i32o != -777); // written, not untouched
+    md.AIL_sequence_position(seq, null, null);
+    i32o = -777;
+    md.AIL_sequence_position(null, &i32o, &i32o);
+    try testing.expectEqual(@as(i32, -777), i32o); // null seq writes neither out-param
     md.AIL_set_sequence_user_data(seq, 0, 0xABCD);
     try testing.expectEqual(@as(u32, 0xABCD), md.AIL_sequence_user_data(seq, 0));
     try testing.expectEqual(@as(u32, 0), md.AIL_sequence_user_data(null, 0));
@@ -961,9 +992,19 @@ test "coverage: midi.zig exports" {
     md.AIL_send_sysex_message(mdi2, sc());
     md.AIL_send_sysex_message(null, sc());
     // Lock hands out the first free non-drum channel and release frees
-    // exactly it, so locking again returns the same channel.
+    // exactly it, so locking again returns the same channel. Channels this
+    // test locked before are released above, but a sibling test's still-
+    // playing sequence may hold some, so assert the exact channel the next
+    // lock/release round-trip reuses rather than a fixed number.
     const locked = md.AIL_lock_channel(mdi2);
     try testing.expect(locked >= 0 and locked < 16 and locked != 9);
+    // A second lock while the first is held must hand out a different
+    // channel: returning the same slot twice would let two owners drive one
+    // channel, and the range check above passes either way.
+    const locked2 = md.AIL_lock_channel(mdi2);
+    try testing.expect(locked2 >= 0 and locked2 < 16 and locked2 != 9);
+    try testing.expect(locked2 != locked);
+    md.AIL_release_channel(mdi2, locked2);
     md.AIL_release_channel(mdi2, locked);
     try testing.expectEqual(locked, md.AIL_lock_channel(mdi2));
     md.AIL_release_channel(mdi2, locked);
@@ -1520,11 +1561,28 @@ test "coverage: v7.zig unified exports" {
     // round-trips are pinned in main_test; here the non-null/count contract
     // plus the null-driver sentinels are asserted.
     i32o = -777;
+    // Global receiver state is left at the count main_test's round-trip
+    // test installed; this test must not leak its own count into siblings.
+    // Record the incoming count, round-trip one spec through it, then the
+    // null-driver sentinel leaves the count untouched.
     try testing.expect(v7.AIL_listener_relative_receiver_array(drv, &i32o) != null);
-    try testing.expect(i32o >= 0);
+    const recv_before = i32o;
+    try testing.expect(recv_before >= 0 and recv_before <= 32);
+    var recv_spec = [_]v7.MSS_RECEIVER_LIST{.{ .direction = .{ .x = 0.25, .y = 0, .z = 0 }, .n_speakers_affected = 5 }};
+    v7.AIL_set_listener_relative_receiver_array(drv, &recv_spec, 1);
+    const recv_arr: [*]v7.MSS_RECEIVER_LIST = @ptrCast(@alignCast(v7.AIL_listener_relative_receiver_array(drv, &i32o).?));
+    try testing.expectEqual(@as(i32, 1), i32o);
+    try testing.expectApproxEqAbs(@as(f32, 0.25), recv_arr[0].direction.x, 1e-6);
+    try testing.expectEqual(@as(i32, 5), recv_arr[0].n_speakers_affected);
+    v7.AIL_set_listener_relative_receiver_array(drv, null, 0);
+    _ = v7.AIL_listener_relative_receiver_array(drv, &i32o);
+    try testing.expectEqual(@as(i32, 0), i32o);
     try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_listener_relative_receiver_array(null, &i32o));
     try testing.expectEqual(@as(i32, 0), i32o);
-    v7.AIL_set_listener_relative_receiver_array(drv, null, 0);
+    i32o = -777;
+    // Null out-param skips the count store but still returns the array.
+    try testing.expect(v7.AIL_listener_relative_receiver_array(drv, null) != null);
+    try testing.expectEqual(@as(i32, -777), i32o); // null out-param writes nothing
     i32o = -777;
     var phys: i32 = -777;
     var logical_c: i32 = -777;
@@ -1532,7 +1590,23 @@ test "coverage: v7.zig unified exports" {
     try testing.expect(v7.AIL_speaker_configuration(drv, &phys, &logical_c, &falloff, sc()) != null);
     try testing.expectEqual(@as(i32, 2), phys);
     try testing.expectEqual(@as(i32, 2), logical_c);
+    // falloff_power is global state main_test round-trips (0.9 at its end);
+    // a stub that never stores it reads the leftover. Pin the round-trip
+    // here and restore the power this test found.
+    const falloff_before = falloff;
+    v7.AIL_set_speaker_configuration(drv, null, 0, 0.42);
+    _ = v7.AIL_speaker_configuration(drv, &phys, &logical_c, &falloff, sc());
+    try testing.expectApproxEqAbs(@as(f32, 0.42), falloff, 1e-6);
+    v7.AIL_set_speaker_configuration(drv, null, 0, falloff_before);
+    // Null driver: NULL return and every out-param untouched (the setter
+    // must not zero or store through them), so stale values survive.
+    phys = -777;
+    logical_c = -777;
+    falloff = -777;
     try testing.expectEqual(@as(?*v7.MSSVECTOR3D, null), v7.AIL_speaker_configuration(null, &phys, &logical_c, &falloff, sc()));
+    try testing.expectEqual(@as(i32, -777), phys);
+    try testing.expectEqual(@as(i32, -777), logical_c);
+    try testing.expectEqual(@as(f32, -777), falloff);
     v7.AIL_set_speaker_configuration(drv, null, 2, 1);
     // Stereo driver: the reverb-levels getter reports the logical channel
     // count (2), null driver reports 0.

@@ -20,3 +20,13 @@ pub fn maResultDescription(result: c_int) []const u8 {
     if (text.len == 0) return "(no description)";
     return text;
 }
+
+const testing = std.testing;
+
+test "maResultDescription names success and falls back for unknown codes" {
+    try testing.expectEqualStrings("No error", maResultDescription(ma.MA_SUCCESS));
+    // miniaudio's default arm also labels unlisted codes, so a log line
+    // never swallows the code's meaning; pin the upstream label here so a
+    // vendored-header change surfaces instead of silently changing logs.
+    try testing.expectEqualStrings("Unknown error", maResultDescription(@as(c_int, 999999)));
+}

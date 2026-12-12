@@ -238,3 +238,53 @@ fn isDosDeviceName(raw_stem: []const u8) bool {
     if (!std.ascii.startsWithIgnoreCase(stem, "COM") and !std.ascii.startsWithIgnoreCase(stem, "LPT")) return false;
     return stem[3] >= '1' and stem[3] <= '9';
 }
+
+const testing = std.testing;
+
+test "provider library path and plugin filename gates refuse spoofed spellings" {
+    // Security gates: each refused spelling names a different file (or
+    // device) than it appears to, so admitting one loads attacker-chosen
+    // code. The accept list pins the ordinary anchored plugin paths.
+    for ([_][]const u8{
+        "decoder.asi", // bare name: loader search order, not the named dir
+        "./decoder.asi",
+        "C:decoder.asi", // drive-relative: hangs off the cwd on that drive
+        "\\decoder.asi", // root-relative on Windows
+        "~/plugins/decoder.asi",
+        "~root/plugins/decoder.asi",
+        "sub:stream/decoder.asi",
+        "plugins/decoder.asi:payload",
+        "plugins/../decoder.asi",
+        "plugins//decoder.asi",
+        "plugins/./decoder.asi",
+        "plugins/decoder.txt", // not a plugin extension
+        "plugins/NUL.asi",
+        "plugins/con .asi",
+        "plugins/decoder.asi ",
+        "plugins/decoder.asi.",
+        "\\\\server\\share\\decoder.asi",
+        "",
+    }) |p| {
+        try testing.expect(!isSafeProviderLibraryPath(p));
+    }
+    try testing.expect(isSafeProviderLibraryPath("plugins/decoder.asi"));
+    try testing.expect(isSafeProviderLibraryPath("C:\\Games\\decoder.asi"));
+    try testing.expect(isSafeProviderLibraryPath("C:/Games/decoder.asi"));
+    if (@import("builtin").os.tag != .windows and @import("builtin").os.tag != .uefi) {
+        try testing.expect(isSafeProviderLibraryPath("/opt/plugins/decoder.asi"));
+    }
+    for ([_][]const u8{
+        "NUL.asi",      "con .asi",        "COM1.asi",     "lpt9.asi",     "decoder.asi:payload",
+        "decoder..asi", "dir/decoder.asi", "decoder.asi ", "decoder.asi.", "sub\u{202e}decoder.asi",
+    }) |n| {
+        try testing.expect(!isSafePluginFilename(n));
+    }
+    try testing.expect(isSafePluginFilename("decoder.asi"));
+    try testing.expect(isSafePluginFilename("COM0.asi")); // COM0/LPT0 name no device
+    try testing.expect(isSafePluginFilename("console.asi"));
+    try testing.expect(isPluginExtension("decoder.asi"));
+    try testing.expect(isPluginExtension("decoder.ASI"));
+    try testing.expect(!isPluginExtension("decoder.txt"));
+    try testing.expect(!isPluginExtension("decoder"));
+    try testing.expect(isPluginExtension(".asi")); // extension-only suffix still carries the extension
+}

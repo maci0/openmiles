@@ -88,3 +88,24 @@ pub fn nowNs() i64 {
 pub fn sleep(dur: std.Io.Duration) void {
     clock.sleep(dur);
 }
+
+const testing = std.testing;
+
+test "virtual clock advance saturates, ignores negative steps, sleep advances exactly" {
+    // Pins only the leaf arithmetic elapsed readers assume: monotonic,
+    // saturating, exact sleep. Seed-replay simulation is dst-review's.
+    var c: Clock = .{};
+    try testing.expect(!c.isVirtual());
+    c.virtual_enabled.store(true, .release);
+    defer c.virtual_enabled.store(false, .release);
+    try testing.expectEqual(@as(i64, 0), c.nowNs());
+    c.advance(100);
+    c.advance(-50); // a negative step must not rewind below the epoch
+    try testing.expectEqual(@as(i64, 100), c.nowNs());
+    c.sleep(.fromNanoseconds(23));
+    try testing.expectEqual(@as(i64, 123), c.nowNs());
+    c.advance(std.math.maxInt(i64));
+    try testing.expectEqual(std.math.maxInt(i64), c.nowNs());
+    c.advance(1);
+    try testing.expectEqual(std.math.maxInt(i64), c.nowNs());
+}
