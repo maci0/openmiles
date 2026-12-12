@@ -205,6 +205,7 @@ printf '%s\n' "note: 'MidiDriver repeat soundfont load matches the path a case-i
 fi
 
 if [ "${is_windows}" -eq 1 ]; then
+printf '%s\n' "note: 'openLog tightens a pre-existing world-readable log to owner-only' skipped: test target OS is Windows (the tightening is POSIX-only; the Windows ACL default is already owner-scoped)"
 printf '%s\n' "note: 'openLog refuses a pre-planted symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 printf '%s\n' "note: 'openLogFile exclusive refuses a link where the log name was absent' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"
 printf '%s\n' "note: 'load refuses a path whose final component is a symlink' skipped: test target OS is Windows (symlink creation needs privileges there; its refusal runs on POSIX legs)"

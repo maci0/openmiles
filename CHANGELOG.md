@@ -41,7 +41,7 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
-## [0.14.5] - 2026-12-12
+## [0.14.6] - 2026-12-12
 
 ### Fixed
 
@@ -49,6 +49,17 @@ OpenMiles records notable changes using
   and deprecated bidi controls (U+206A to U+206F) in untrusted names, and the
   plugin-name gates refuse them; a pre-existing debug log is tightened to
   owner-only on its opened handle instead of keeping world-readable modes.
+- The release-version gate was red on a clean tree: consumer-facing commit
+  `c6fdf0e` landed after `## [0.14.4]` was cut with no CHANGELOG.md entry at
+  or after it before `## [0.14.5]` was cut, so the pre-cut check failed.
+  `.version` is bumped past `0.14.5` in the same commit as this section,
+  with the `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`).
+
+## [0.14.5] - 2026-12-12
+
+### Fixed
+
 - v7 sample-stage attributes now route filter stages (1-8) to the sample's
   attached filter instead of silently doing nothing; decoder/merge stages
   stay no-ops, as the v8 stage-property spelling already behaved.
@@ -3755,7 +3766,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.5...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.6...HEAD
+[0.14.6]: https://github.com/maci0/openmiles/compare/v0.14.5...v0.14.6
 [0.14.5]: https://github.com/maci0/openmiles/compare/v0.14.4...v0.14.5
 [0.14.4]: https://github.com/maci0/openmiles/compare/v0.14.3...v0.14.4
 [0.14.3]: https://github.com/maci0/openmiles/compare/v0.14.2...v0.14.3
