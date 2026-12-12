@@ -65,7 +65,11 @@ grown/short-read refusal, is the mitigation to test).
   (fixed 4096-byte ceiling, no destination length in the ABI), the
   length-less `AIL_send_sysex_message` scan (512-byte hard stop in the code),
   and the length-less `AIL_register_ICA_array` fixed-grid read (exactly
-  2048 bytes; a shorter caller buffer is out of contract).
+  2048 bytes; a shorter caller buffer is out of contract). Also in scope:
+  overruns through `AIL_mem_read` / `AIL_mem_prints` / `AIL_mem_write`,
+  whose past-256 MiB-bound refusal is whole (no transfer) but whose
+  within-bound copy is still sized by the caller's count, so a destination
+  shorter than the count remains out of contract.
 - Debug-log disclosure through the Windows debug stream: every enabled record
   also goes through `OutputDebugStringW` to any local process with a debug
   listener, uncapped by the on-disk 64 MiB limit. A bypass of the
