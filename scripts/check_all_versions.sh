@@ -24,8 +24,10 @@
 # no reference DLL to check against, 2 bad invocation.
 #
 # stdout is the report: one row per version, the unswept values, then the
-# RESULT line. Diagnostics (missing reference, failed build, checker stderr)
-# go to stderr so stdout stays a well-formed table.
+# RESULT line on success. Diagnostics (missing reference, failed build,
+# checker stderr) and the RESULT line on failure go to stderr, so stdout
+# stays a well-formed table and a failing sweep's verdict never reads as
+# report data (the scripts/ contract in README.md).
 # Bash (any version) for the sweep itself: the indexed arrays and herestring
 # are bashisms, and under dash/sh the first one died without naming the shell.
 # The guard uses syntax every sh parses, and sits after the POSIX-only
@@ -311,12 +313,12 @@ while IFS= read -r ver; do
 done <<<"${unswept_sorted}"
 
 if [ "${#skipped[@]}" -ne 0 ]; then
-  echo "RESULT: FAIL (no reference DLL for: ${skipped[*]})"
+  echo "RESULT: FAIL (no reference DLL for: ${skipped[*]})" >&2
   exit 1
 fi
 
 if [ "${fail}" -ne 0 ]; then
-  echo "RESULT: FAIL"
+  echo "RESULT: FAIL" >&2
   exit 1
 fi
 echo "RESULT: all versions match their reference export tables"

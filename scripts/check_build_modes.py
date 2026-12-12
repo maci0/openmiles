@@ -53,9 +53,6 @@ finding; so is a `timing:` line naming a bare `zig build`.
 
 Usage: scripts/check_build_modes.py [file ...]
   With arguments, audit those files instead of the tree.
-
-Exit status: 0 every named command selects the shipped mode or a named
-unoptimized use, 1 a command mixes modes without a sign, 2 bad invocation.
 """
 
 import re
