@@ -62,7 +62,7 @@ including on the raw `zig build` commands below.
 # only `zig build install-harness -Doptimize=ReleaseFast` installs anything,
 # and it installs native_rib_test plus plugins/mock.asi (and
 # test_media/ when present).
-zig build
+zig build -Doptimize=ReleaseFast
 zig build test
 
 # Cross-compile for Windows (game deployment)

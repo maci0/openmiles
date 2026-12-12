@@ -33,10 +33,12 @@ ReleaseFast, sanitize, or mss-version 4 themselves). In a workflow
 `run:` block an EXIT trap whose `timing:` label names a `zig build`
 command times every later command in the block, so a non-shipped
 mode after it is a timed figure even though the trap line itself
-runs no build. A trap label naming only a step (`timing: test`,
-`timing: test-v4`) is that named use's own step log, as in
-`make check`'s subtarget timing lines; the step's command line is
-judged on its mode alone.
+runs no build. A trap label naming only the step it times
+(`timing: test`, `timing: test-v4`) is that named use's own step log,
+as in `make check`'s subtarget timing lines; the step's command
+line is judged on its mode alone. A label naming any other step, or
+no step (`timing: build`), times a later command it does not name,
+so a non-shipped mode there is a timed figure under a wrong label.
 
 The gate scans the command lines that produce figures or run shipped
 code: Makefile recipes (lines under a target, plus the timed `zig build`
@@ -65,16 +67,21 @@ from gate_common import ROOT, gate_parser, main_guard, rel_display
 PROG = "check_build_modes.py"
 SHIPPED = "ReleaseFast"
 # `zig build` invocations, quoted or not. The step name follows the
-# subcommand; options are the `-Dkey=value` tokens after it.
-ZIG_BUILD_RE = re.compile(r"\bzig\s+build\b(?:\s+[^\s|;&]+)*")
+# subcommand; options are the `-Dkey=value` tokens after it. The
+# executable may be spelled through a shell variable (`$ZIG build`,
+# `${ZIG} build`): the variable form names the same command, so the
+# gate judges it the same way rather than reading a variable as no
+# command at all.
+_ZIG_EXE = r"(?:\bzig\b|\$\{?ZIG\}?)"
+ZIG_BUILD_RE = re.compile(_ZIG_EXE + r"\s+build\b(?:\s+[^\s|;&]+)*")
 OPTIMIZE_RE = re.compile(r"-Doptimize=([A-Za-z]+)")
-STEP_RE = re.compile(r"\bzig\s+build\s+(?:-D\S+\s+)*([A-Za-z][\w-]*)")
+STEP_RE = re.compile(_ZIG_EXE + r"\s+build\s+(?:-D\S+\s+)*([A-Za-z][\w-]*)")
 # An indirect step (`zig build "$$s"`, from filter_roots.py) names no step
 # literally; its members are audited at their own literal lines. Read on
 # the raw line: _strip_quoted removes the quoted variable itself. The loop
 # itself is still judged on its flags: an explicit non-shipped
 # `-Doptimize=` there would silently re-mode every member it runs.
-_VARIABLE_STEP_RE = re.compile(r'zig\s+build\s+"\$')
+_VARIABLE_STEP_RE = re.compile(r'(?:\bzig\b|\$\{?ZIG\}?)\s+build\s+"\$')
 TIMING_RE = re.compile(r"timing:\s*(.*)")
 # Steps whose Debug (or sanitized, or baseline-ISA) run is the point:
 # the edit loop, the compile-every-artifact gate, the sanitizer gate,
@@ -187,6 +194,9 @@ def _python_argv_lines(text: str) -> list[tuple[int, str]]:
     line numbers it) so a split step or flag is judged together, and
     the step/flag tokens are rewritten to the shell forms the shared
     checks read. A list naming neither is prose or data, not a command.
+    The zig element may be a variable or call holding the executable
+    (`zig`, `zig_path`, `checked_zig()`): any element whose name
+    carries `zig` before the build element names the same command.
     """
     lines = text.splitlines()
     groups: list[tuple[int, str]] = []
@@ -201,7 +211,9 @@ def _python_argv_lines(text: str) -> list[tuple[int, str]]:
         depth += ln.count("[") - ln.count("]")
         if depth <= 0 and buffer:
             joined = " ".join(part.strip() for part in buffer)
-            if re.search(r'\bzig\b[^\[]*"build"', joined):
+            if re.search(
+                r'(?:\b\w*zig\w*\b\s*(?:\([^)]*\))?|"zig")[^\[]*"build"', joined
+            ):
                 step = ""
                 opt = ""
                 mode = re.search(r'"-Doptimize=([A-Za-z]+)"', joined)
@@ -339,19 +351,41 @@ def problems_for(path: Path, text: str) -> list[str]:
     # the trap prints the figure for the step, so a non-shipped mode
     # after it is timed even though quoting hides its `timing:` word.
     # A label naming only a step (`timing: test`) is that named use's
-    # own log; the step's line is judged on its mode alone.
+    # own log; the step's line is judged on its mode alone. A label
+    # naming any other step, or no step (`timing: build`), times any
+    # later `zig build` whose step it does not name: the figure it
+    # claims is not that command's own log.
+    is_workflow = path.suffix in {".yml", ".yaml"}
     trap_timed = False
+    trap_label_step: str | None = None
     for lineno, raw in line_commands(text, path):
         line = _strip_quoted(raw)
+        step_m = STEP_RE.search(line)
+        step = step_m.group(1) if step_m else ""
         # Timing is judged on the raw line: a quoted `timing:` echo
         # beside the command still produces the figure for it.
         timed = (
             bool(TIMING_RE.search(raw))
             or bool(re.search(r"\btime\s+zig\s+build\b", raw))
             or trap_timed
+            or (
+                is_workflow
+                and trap_label_step is not None
+                and bool(ZIG_BUILD_RE.search(line))
+                and (not step or step != trap_label_step)
+            )
         )
-        if "trap" in raw and TIMING_RE.search(raw) and "zig build" in raw:
-            trap_timed = True
+        if "trap" in raw and TIMING_RE.search(raw):
+            label_m = TIMING_RE.search(raw)
+            label = label_m.group(1) if label_m else ""
+            tokens = re.findall(r"[A-Za-z][\w-]*", label.split("$", 1)[0])
+            if tokens[:2] == ["zig", "build"]:
+                trap_timed = True
+                trap_label_step = tokens[2] if len(tokens) > 2 else ""
+            elif tokens:
+                trap_label_step = tokens[0]
+            if "zig build" in raw:
+                trap_timed = True
         variable = bool(_VARIABLE_STEP_RE.search(raw))
         ctx = _JudgeContext(shown, raw, timed=timed, variable=variable)
         for m in ZIG_BUILD_RE.finditer(line):

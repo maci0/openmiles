@@ -41,6 +41,15 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+### Fixed
+
+- The documented native `zig build` now selects `ReleaseFast`, matching
+  `make build`, instead of installing a Debug library into `zig-out/`.
+- `check_build_modes` now judges a step timed by an EXIT trap whose
+  label names another step (or no step), a `$ZIG`-spelled build, and a
+  Python argv list whose zig element is a variable or `checked_zig()`
+  call, instead of reading each as no shipped-mode command.
+
 ## [0.14.13] - 2026-12-12
 
 ### Fixed
