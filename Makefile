@@ -398,9 +398,10 @@ cross: check-toolchain
 # whenever a later step did not reinstall the native library.
 CROSS_TARGETS := aarch64-linux aarch64-windows riscv64-linux arm-linux-musleabihf thumb-linux-musleabihf
 cross-targets: check-toolchain
-	@mkdir -p zig-out && prefix=$$(mktemp -d zig-out/cross-targets.XXXXXX) || exit 1; trap 'rm -rf "$$prefix"' EXIT; \
+	@mkdir -p zig-out && prefix=$$(mktemp -d zig-out/cross-targets.XXXXXX) || exit 1; trap 'rm -rf "$$prefix" "$$outdir"' EXIT; \
+	outdir=$$(mktemp -d zig-out/cross-targets-out.XXXXXX) || exit 1; \
 	for t in $(CROSS_TARGETS); do \
-	  out=$$(mktemp) || exit 1; \
+	  out="$$outdir/log"; \
 	  if zig build --prefix "$$prefix" -Dtarget="$$t" -Doptimize=ReleaseFast >"$$out" 2>"$$out.err"; then \
 	    rm -f "$$out" "$$out.err"; \
 	  else \

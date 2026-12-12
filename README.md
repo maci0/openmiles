@@ -94,7 +94,7 @@ order: `make lint`,
 `make check-repro`, and `zig build harnesses -Doptimize=ReleaseFast` to compile-check
 the four C harnesses
 under `tests/`. That last step installs nothing. Plain `zig build` installs
-only the library (`mss32.dll` on Windows, `libmss32.so`/`.dylib` elsewhere)
+only the library (`mss32.dll` on Windows, `libmss32.so` elsewhere; a native macOS build is refused in `build.zig`, so no `.dylib` is produced)
 and `include/mss.h`, plus `lib/mss32.lib` on Windows, skipping unused
 harness links. `make harnesses` runs `zig build install-harness -Doptimize=ReleaseFast`, which
 installs `native_rib_test` and `plugins/mock.asi` (and `test_media/` when

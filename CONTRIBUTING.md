@@ -167,8 +167,9 @@ only one host shows up there rather than locally.
 
 `zig build` builds the library on the CI hosts (Ubuntu and Windows) and
 cross-compiles to other targets such as aarch64; a native macOS build is
-not in the CI matrix and is untested (the README names macOS only as a
-Wine host). `zig build test` supports x86 (including 32-bit) and x86_64.
+refused by name in `build.zig` (untested, needs the macOS SDK), so macOS
+is a Wine host only, never a native build or test host.
+`zig build test` supports x86 (including 32-bit) and x86_64.
 It excludes aarch64, riscv64 and 32-bit ARM. On any aarch64 OS, Zig maps
 `callconv(.winapi)` to `aapcs_win` by architecture, which stage2 lacks.
 Only x86-Windows emits stdcall exports, so the aarch64 library builds but

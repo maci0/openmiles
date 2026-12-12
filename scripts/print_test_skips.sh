@@ -63,14 +63,14 @@
 #         other class or byte order is refused before any walk" unless
 #         the test target OS is Linux;
 #       - "a segment read past the file end or at an unrepresentable
-#         offset is refused" unless the test target OS is Linux or
-#         macOS (uname Linux or Darwin below);
+#         offset is refused" unless the test target OS is POSIX (not
+#         Windows/UEFI; build.zig refuses macOS before tests compile);
 #       - "closing a loaded library twice closes it once" skips when
 #         the library it opens (kernel32.dll on Windows, the installed
 #         mock plugin on POSIX) cannot be opened at all, which no
 #         supported CI leg does;
 #       - "a segment read past the file end or at an unrepresentable
-#         offset is refused" unless the test target OS is Linux or macOS.
+#         offset is refused" unless the test target OS is POSIX.
 #     The test target is the user target, except that a glibc Linux host
 #     resolves test binaries to musl on the host CPU (build.zig's
 #     test_target), which gives the same RELATIVE outcome for
@@ -224,14 +224,11 @@ case "${host_os}" in
     echo "note: 'an ELF image of the other class or byte order is refused before any walk' skipped: test target OS is not Linux"
     ;;
 esac
-# dynlib.zig segment-read test also runs on macOS (uname Darwin); every other host skips.
-case "${host_os}" in
-  Linux*|Darwin*)
-    ;;
-  *)
-    echo "note: 'a segment read past the file end or at an unrepresentable offset is refused' skipped: test target OS is not Linux or macOS"
-    ;;
-esac
+# dynlib.zig segment-read test runs on every POSIX host (its skip is
+# Windows/UEFI only); the Windows-family spellings are the probe above.
+if [ "${is_windows}" -eq 1 ]; then
+  echo "note: 'a segment read past the file end or at an unrepresentable offset is refused' skipped: test target OS is Windows (readPositionalAll is POSIX-only)"
+fi
 
 machine=$(uname -m 2>/dev/null || echo unknown)
 # Every uname -m spelling with a named RELATIVE relocation, matching

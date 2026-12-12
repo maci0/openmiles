@@ -576,7 +576,12 @@ fn fillSegment(_: ?*const std.Io.File, _: u64, buf: []u8) anyerror!void {
 const mem_source = SegmentSource{ .fd = null, .readAt = fillSegment };
 
 test "a segment read past the file end or at an unrepresentable offset is refused" {
-    if (native_os != .linux and native_os != .macos) return error.SkipZigTest;
+    // POSIX only: `readPositionalAll` is the capability under test, and
+    // macOS is refused by build.zig before any test compiles there, so
+    // naming it here claimed a run no gate performs. The three ELF-walk
+    // tests above stay Linux-only: `fixupImage` is reachable only through
+    // the Linux `needs_elf_fixup` branch.
+    if (native_os == .windows or native_os == .uefi) return error.SkipZigTest;
     const io = std.Io.Threaded.global_single_threaded.io();
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
