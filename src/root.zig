@@ -772,6 +772,12 @@ pub fn ailFileSize(filename: [*:0]const u8) u32 {
             setFileError("File not found");
             return 0;
         }
+        // Same bound as every read: a caller sizes its buffer from this
+        // value, so a past-cap answer would invite a copy the read refuses.
+        if (@as(u64, size) > max_file_load_bytes) {
+            setFileError("Oversized file");
+            return 0;
+        }
         return size;
     }
     const path = std.mem.span(filename);
@@ -788,7 +794,11 @@ pub fn ailFileSize(filename: [*:0]const u8) u32 {
         setFileErrorFmt("Empty file: '{s}'", .{path});
         return 0;
     }
-    return @intCast(@min(file_len, std.math.maxInt(u32)));
+    if (file_len > max_file_load_bytes) {
+        setFileErrorFmt("Oversized file: '{s}' is {d} bytes (limit {d})", .{ path, file_len, max_file_load_bytes });
+        return 0;
+    }
+    return @intCast(file_len);
 }
 
 // --- Provider state ---

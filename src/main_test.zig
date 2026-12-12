@@ -7392,6 +7392,26 @@ test "a denied open is not reported as a missing file" {
     try testing.expectEqualStrings("File access denied", std.mem.span(api_file.AIL_file_error()));
 }
 
+test "AIL_file_size refuses a file past the load bound like AIL_file_read" {
+    // A caller sizes its buffer from AIL_file_size, then AIL_file_read
+    // (dest form) writes that extent: a size past max_file_load_bytes must
+    // read 0 here too, not hand back a length the read then refuses, so the
+    // pair cannot be followed into an oversized copy. A sparse file keeps
+    // the fixture cheap: seek past the bound, write one byte.
+    const io = openmiles.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file = try tmp.dir.createFile(io, "oversize.bin", .{});
+    try file.setLength(io, openmiles.max_file_load_bytes + 1);
+    file.close(io);
+
+    var path_buf: [256:0]u8 = undefined;
+    const path_z = try std.fmt.bufPrintSentinel(&path_buf, ".zig-cache{c}tmp{c}{s}{c}oversize.bin", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep }, 0);
+    try testing.expectEqual(@as(u32, 0), api_file.AIL_file_size(path_z.ptr));
+    try testing.expect(@intFromPtr(api_file.AIL_file_read(path_z.ptr, null)) == 0);
+    try testing.expect(std.mem.indexOf(u8, std.mem.span(api_file.AIL_file_error()), "oversized") != null);
+}
+
 test "injected short writes store only the named prefix" {
     // The temp image is the only file the library writes; a short write would
     // be loaded as a module the caller never handed over. The write shares the

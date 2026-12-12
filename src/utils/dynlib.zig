@@ -251,10 +251,9 @@ fn recopyWritableSegment(img: []u8, seg: SegmentSource, ph: std.elf.ElfN.Phdr) !
 const WindowsDynLib = struct {
     const windows = std.os.windows;
 
-    // LoadLibraryW, not LoadLibraryA: game directories routinely contain
-    // characters outside the process ANSI code page, which the A entry point
-    // turns into '?' and then fails to find.
-    extern "kernel32" fn LoadLibraryW(lpLibFileName: [*:0]const u16) callconv(.winapi) ?windows.HMODULE;
+    // LoadLibraryExW (the W entry point, not A: game directories routinely
+    // contain characters outside the process ANSI code page, which the A
+    // entry point turns into '?' and then fails to find).
     // The hardened load: dependencies resolve only in the system directory,
     // the application directory, and directories explicitly added with
     // AddDllDirectory, never the current directory or PATH. A plugin in a
@@ -289,7 +288,7 @@ const WindowsDynLib = struct {
         // toWide's NoSpaceLeft (over-long path) and InvalidUtf8 are not a
         // missing file, so they propagate as is, not renamed FileNotFound.
         const path_w = try wide.toWide(path, &buf);
-        // LoadLibraryW's null covers three causes the caller must tell apart:
+        // LoadLibraryExW's null covers three causes the caller must tell apart:
         // module absent, one of its imports absent (ERROR_MOD_NOT_FOUND with
         // the module on disk), or DllMain refused. Reporting all as
         // FileNotFound sends operators hunting a file that is there.
@@ -321,7 +320,11 @@ const WindowsDynLib = struct {
             _ = RemoveDllDirectory(c);
         };
         const flags: u32 = load_library_search_system32 | load_library_search_application_dir | load_library_search_user_dirs;
-        const module = (LoadLibraryExW(path_w.ptr, null, flags) orelse LoadLibraryW(path_w.ptr)) orelse {
+        // No fallback to plain LoadLibraryW: its default search order (cwd,
+        // PATH) would let a plant next to the game or on PATH satisfy a
+        // dependency name the vetted plugin imports, discarding the
+        // AddDllDirectory restriction above. Fail closed instead.
+        const module = LoadLibraryExW(path_w.ptr, null, flags) orelse {
             const err = windows.GetLastError();
             last_load_error = .{ .win32 = @backingInt(err), .name = @tagName(err) };
             return error.LoadLibraryFailed;
