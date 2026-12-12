@@ -540,6 +540,24 @@ test "coverage: 3d.zig exports" {
     try testing.expectEqual(@as(f32, 0.75), td.AIL_3D_sample_occlusion(s3));
     td.AIL_set_3D_sample_preference(s3, "x", sc());
     td.AIL_3D_sample_attribute(s3, "x", sc());
+    // Attribute identity is textkey-folded, as every other name registry:
+    // a differently cased spelling drives both the preference setter and
+    // the attribute getter, where byte equality silently no-oped.
+    {
+        var obs: f32 = 0;
+        var lvl: f32 = 0;
+        var half: f32 = 0.5;
+        td.AIL_set_3D_sample_preference(s3, "obstruction", @ptrCast(&half));
+        td.AIL_3D_sample_attribute(s3, "OBSTRUCTION", @ptrCast(&obs));
+        try testing.expectEqual(@as(f32, 0.5), obs);
+        td.AIL_set_3D_sample_preference(s3, "Effects Level", @ptrCast(&half));
+        td.AIL_3D_sample_attribute(s3, "effects level", @ptrCast(&lvl));
+        try testing.expectEqual(@as(f32, 0.5), lvl);
+        // Provider side: the read-only pair answers a folded spelling too.
+        var ms: i32 = 0;
+        td.AIL_3D_provider_attribute(dp, "maximum supported samples", @ptrCast(&ms));
+        try testing.expectEqual(@as(i32, 64), ms);
+    }
     td.AIL_auto_update_3D_position(s3, 1);
     td.AIL_update_3D_position(s3, 0.016);
     // Orientation was set to forward (0,0,1) / up (0,1,0) above and must read
@@ -1537,6 +1555,10 @@ test "coverage: v7.zig unified exports" {
         try testing.expectEqual(@as(i32, 0), v7.AIL_find_filter("no_such_filter_om", &fp));
         try testing.expectEqual(@as(?*openmiles.Provider, null), fp);
         try testing.expectEqual(@as(i32, 1), v7.AIL_find_filter(openmiles.builtin_filter_name, &fp));
+        try testing.expectEqual(openmiles.startupProvider(), fp);
+        // Identity is textkey-folded (case plus NFC), as bank/event names:
+        // a differently cased spelling of the enumerated name finds it too.
+        try testing.expectEqual(@as(i32, 1), v7.AIL_find_filter("openmiles low-pass filter", &fp));
         try testing.expectEqual(openmiles.startupProvider(), fp);
         // Null out-param: still reports found without writing anywhere.
         try testing.expectEqual(@as(i32, 1), v7.AIL_find_filter(openmiles.builtin_filter_name, null));

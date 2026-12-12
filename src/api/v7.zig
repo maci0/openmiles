@@ -465,7 +465,10 @@ pub fn AIL_find_filter(name: [*:0]const u8, ret: ?*?*openmiles.Provider) callcon
         if (ret) |rp| rp.* = null;
         return 0;
     }
-    if (!std.mem.eql(u8, std.mem.span(name), std.mem.span(openmiles.builtin_filter_name))) {
+    // Identity compare per textkey, as bank/event/filter names: a
+    // differently cased or decomposed spelling of the enumerated name
+    // finds the same filter, where byte equality missed it.
+    if (!openmiles.textkey.eqlFolded(std.mem.span(name), std.mem.span(openmiles.builtin_filter_name))) {
         if (ret) |rp| rp.* = null;
         return 0;
     }

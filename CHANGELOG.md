@@ -49,6 +49,12 @@ OpenMiles records notable changes using
   label names another step (or no step), a `$ZIG`-spelled build, and a
   Python argv list whose zig element is a variable or `checked_zig()`
   call, instead of reading each as no shipped-mode command.
+- 3D sample/provider attribute dispatch, `AIL_find_filter`, the low-pass
+  filter's `Cutoff`/`Order` attributes, and the DLS filter preference axes
+  now compare names by the tree's identity fold (Unicode case folding plus
+  NFC) like bank/event and RIB names, instead of exact bytes or ASCII-only
+  case, so a differently cased or decomposed spelling of an enumerated name
+  drives the same attribute instead of silently no-oping.
 
 ## [0.14.13] - 2026-12-12
 

@@ -80,9 +80,9 @@ fn setDlsFilterPref(driver: *MidiDriver, name: [*:0]const u8, val: *anyopaque) v
     // A non-finite preference has no filter meaning and would read back
     // verbatim forever: keep the current value per axis, as the cone and
     // distance setters do. Finite out-of-range values store verbatim.
-    if (std.ascii.eqlIgnoreCase(name_slice, "cutoff")) {
+    if (openmiles.textkey.eqlFolded(name_slice, "cutoff")) {
         if (std.math.isFinite(v.*)) driver.dls_filter_pref_cutoff = v.*;
-    } else if (std.ascii.eqlIgnoreCase(name_slice, "compression")) {
+    } else if (openmiles.textkey.eqlFolded(name_slice, "compression")) {
         if (std.math.isFinite(v.*)) driver.dls_filter_pref_compression = v.*;
     }
 }
@@ -94,9 +94,9 @@ pub fn AIL_filter_DLS_attribute(driver_opt: ?*MidiDriver, name: [*:0]const u8, v
     const driver = driver_opt orelse return;
     const name_slice = std.mem.span(name);
     const out: *f32 = @ptrCast(@alignCast(val));
-    if (std.ascii.eqlIgnoreCase(name_slice, "cutoff")) {
+    if (openmiles.textkey.eqlFolded(name_slice, "cutoff")) {
         out.* = driver.dls_filter_pref_cutoff;
-    } else if (std.ascii.eqlIgnoreCase(name_slice, "compression")) {
+    } else if (openmiles.textkey.eqlFolded(name_slice, "compression")) {
         out.* = driver.dls_filter_pref_compression;
     } else {
         out.* = 0.0;

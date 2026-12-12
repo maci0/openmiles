@@ -10,6 +10,7 @@ const log = @import("../utils/logger.zig").log;
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
 const removeFirst = @import("../utils/list.zig").removeFirst;
 const handle_registry = @import("../utils/handle_registry.zig");
+const textkey = @import("../utils/textkey.zig");
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
 /// Fallback ceiling for the low-pass cutoff when the engine rate is unusable.
@@ -394,9 +395,9 @@ pub const Filter = struct {
     pub fn setAttribute(self: *Filter, name: []const u8, value: f32) void {
         self.config_mutex.lockUncancelable(io);
         defer self.config_mutex.unlock(io);
-        if (std.ascii.eqlIgnoreCase(name, "cutoff")) {
+        if (textkey.eqlFolded(name, "cutoff")) {
             self.setCutoffLocked(@floatCast(value));
-        } else if (std.ascii.eqlIgnoreCase(name, "order")) {
+        } else if (textkey.eqlFolded(name, "order")) {
             // Guard NaN (which would slip past @max/@min and panic @intFromFloat).
             const v: f32 = if (std.math.isNan(value)) 1.0 else @max(1.0, @min(value, 4.0));
             const new_order: u32 = @intFromFloat(v);
@@ -435,7 +436,7 @@ pub const Filter = struct {
     /// case-insensitive like get/set). The v7+ *_property entry points use it
     /// to tell a miss from a 0 value; getAttribute answers 0 for both.
     pub fn hasAttribute(_: *const Filter, name: []const u8) bool {
-        return std.ascii.eqlIgnoreCase(name, "cutoff") or std.ascii.eqlIgnoreCase(name, "order");
+        return textkey.eqlFolded(name, "cutoff") or textkey.eqlFolded(name, "order");
     }
 
     /// Get a named attribute value. Returns 0 for unknown attributes.
@@ -446,9 +447,9 @@ pub const Filter = struct {
         const mself: *Filter = @alignCast(@constCast(self));
         mself.config_mutex.lockUncancelable(io);
         defer mself.config_mutex.unlock(io);
-        if (std.ascii.eqlIgnoreCase(name, "cutoff")) {
+        if (textkey.eqlFolded(name, "cutoff")) {
             return @floatCast(self.cutoff_frequency);
-        } else if (std.ascii.eqlIgnoreCase(name, "order")) {
+        } else if (textkey.eqlFolded(name, "order")) {
             return @floatFromInt(self.order);
         }
         return 0;

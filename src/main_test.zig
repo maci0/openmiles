@@ -3985,6 +3985,15 @@ test "DLS filter preference keeps the previous value on non-finite input" {
     var comp: f32 = -1;
     api_dls.AIL_filter_DLS_attribute(driver, "compression", @ptrCast(&comp));
     try testing.expectEqual(@as(f32, 0.0), comp);
+    // Attribute identity is textkey-folded (case plus NFC), as every other
+    // name registry: a decomposed accent on a neighbouring spelling must
+    // not alias "cutoff", and a folded case spelling still drives it.
+    var folded: f32 = 0.25;
+    api_dls.AIL_set_filter_DLS_preference(driver, "CUTOFF", @ptrCast(&folded));
+    api_dls.AIL_filter_DLS_attribute(driver, "Cutoff", @ptrCast(&back));
+    try testing.expectEqual(@as(f32, 0.25), back);
+    api_dls.AIL_filter_DLS_attribute(driver, "cut\u{301}off", @ptrCast(&back));
+    try testing.expectEqual(@as(f32, 0.0), back);
 }
 
 test "re-initing a reverbed sample clears the reflection time" {
