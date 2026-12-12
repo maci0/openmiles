@@ -57,7 +57,8 @@ grown/short-read refusal, is the mitigation to test).
   scope.
 - Capture-device misuse or missing consent around `AIL_open_input` /
   `AIL_set_input_state` beyond the OS capture prompt, including a failed
-  stop that leaves capture recording while reporting stopped.
+  stop that leaves capture recording (reported recording, so a repeated
+  stop retries it).
   `AIL_input_info` /
   `AIL_get_input_info` returns only the captured frame count and exposes no
   PCM accessor. Also in scope: buffer overruns through `AIL_sprintf`
