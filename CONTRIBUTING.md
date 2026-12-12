@@ -198,8 +198,10 @@ make harnesses            # installs native_rib_test, then runs it from zig-out/
 ```
 
 It is in `make check` and CI, and it is the only coverage of the plugin
-`dlopen` path: the test binaries link musl statically, where `dlopen` is a
-stub. It finds `plugins/mock.asi` next to its own executable, so it must run
+discovery path that loads a real `.asi` file from disk: the `zig build test`
+binaries are static-pie, so they cannot `dlopen` a plugin, and their
+`DynLib.open` test skips when the open fails. It finds
+`plugins/mock.asi` next to its own executable, so it must run
 from `zig-out/bin`, as the recipe does. `make cross` installs a PE plugin at
 that same path, so the target first installs its own native copy
 (`zig build install-harness`); in that order nothing is left over from a

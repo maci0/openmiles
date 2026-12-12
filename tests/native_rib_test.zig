@@ -1,6 +1,6 @@
 //! Integration harness for real dynamic-plugin discovery (the RIB dlopen path
-//! the `zig build test` binary cannot exercise: it links musl statically, where
-//! dlopen always fails). Mirrors tests/rib_test.c: after scanning ./plugins, a
+//! the `zig build test` binary cannot exercise: it is static-pie, so it cannot
+//! dlopen a plugin). Mirrors tests/rib_test.c: after scanning ./plugins, a
 //! provider must load and register the mock plugin's "ASI digital audio
 //! engine" with its "Input data type" token (tests/mock_asi.c), else exit
 //! non-zero. Run from zig-out/bin after `zig build install-harness` (a plain

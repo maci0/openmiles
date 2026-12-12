@@ -272,7 +272,7 @@ Vendored headers ship with `deps/SHA256SUMS` and `SBOM.cdx.json`, so
 runs `make check-release-archive` to verify that list includes every file
 recorded in `deps/SHA256SUMS` or linked by the shipped docs.
 
-Set `.version` in `build.zig.zon` and push the matching `v<version>` tag.
+Set the `.version` field in `build.zig.zon` and push the matching `v<version>` tag.
 The workflow rejects mismatches, builds and smoke-tests the DLL, checks
 archive reproducibility, and attests the archive before publishing the
 draft GitHub release so the attestation precedes downloads. Retry via
@@ -577,9 +577,10 @@ dependency to `build.zig.zon` with `zig fetch --save=openmiles <url>` or a
 
 ### Configuration
 
-Runtime configuration uses three process environment variables and no config
-file. Windows also uses `TMP` and `TEMP` through platform temp-directory
-resolution. Other environment variables have no effect.
+Runtime configuration uses no config file and five process environment
+variables in total: `OPENMILES_DEBUG`, `OPENMILES_LOG_PATH`, and `TMPDIR` on
+all platforms, plus `TMP` and `TEMP` on Windows through platform
+temp-directory resolution. Other environment variables have no effect.
 
 | Variable | Values | Default | Effect |
 |----------|--------|---------|--------|

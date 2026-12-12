@@ -445,10 +445,10 @@ check-repro: check-toolchain
 	  echo "check-repro: no native libmss32.so on this host; native comparison skipped"; \
 	fi
 
-# The one harness in tests/ the host can run. native_rib_test links the
-# native C runtime, so it reaches the dlopen path `zig build test` cannot (the
-# test bundle links musl statically, where dlopen is a stub). The other four
-# harnesses load the built mss32.dll and run only on Windows.
+# The one harness in tests/ the host can run. native_rib_test reaches the
+# dlopen path `zig build test` cannot: the test binaries are static-pie, so
+# they cannot dlopen a plugin. The other four harnesses load the built
+# mss32.dll and run only on Windows.
 #
 # It runs from zig-out/bin because it loads its plugin from ./plugins beside
 # the executable. `zig build install-harness` installs native_rib_test +
