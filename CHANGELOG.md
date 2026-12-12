@@ -41,6 +41,29 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-12
+
+### Fixed
+
+- The compressor now hoists its in-place test out of the per-frame loop
+  (the comparison is constant over a block), and its envelope reset is
+  dropped as unreachable: the entry guard leaves the envelope finite, so
+  no frame can poison it (`src/engine/digital.zig`).
+- Loaded RIB providers are tracked as live on load, so a provider loaded
+  at an earlier, released provider's address still unloads on release
+  instead of leaking with its module loaded (`src/rib/provider.zig`).
+- `make check` now includes the cross-compile of every other
+  README-claimed target (`make cross-targets`, library only), the same
+  step CI ran inline, so a non-x86 break fails locally before a push;
+  and it refuses a dirty tree at the first step instead of after the
+  suites, since `check-repro` compares against `git archive HEAD`
+  (`Makefile`, `.github/workflows/ci.yml`).
+- The release-version gate was red again: consumer-facing commits
+  landed after `## [0.13.0]` was cut with no later changelog entry.
+  `.version` is bumped past the last tag in the same commit as this
+  section, with the `TEST_VERSION` fallback and the SBOM regenerated to
+  match (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`).
+
 ## [0.13.0] - 2026-12-12
 
 ### Fixed
@@ -3400,7 +3423,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/maci0/openmiles/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/maci0/openmiles/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/maci0/openmiles/compare/v0.11.24...v0.12.0
 [0.11.24]: https://github.com/maci0/openmiles/compare/v0.11.23...v0.11.24

@@ -115,10 +115,12 @@ longer, so CI runs it separately.
 
 ## Before you push
 
-`make check` runs `make lint`, `make build`, `make compile-all`, `make test`, `make test-shipped`,
+`make check` refuses a dirty tree first (`make check-repro` compares
+against `git archive HEAD`), then runs `make lint`, `make build`, `make compile-all`, `make test`, `make test-shipped`,
 `make test-v4`, `make test-baseline`, `make check-tests-collected`,
 `make check-install-set`, `make sanitize`, `make harnesses`, the
-x86-windows cross-compile, `make check-repro`, and `zig build harnesses`
+x86-windows cross-compile, `make cross-targets` (the other README-claimed
+targets), `make check-repro`, and `zig build harnesses`
 (compile-checking the four C harnesses): what `.github/workflows/ci.yml` runs
 on Ubuntu. The mss-version 4 run (`make test-v4`) is the only gate on the
 pre-5.0 plugin-scan surface the default mss-version 9 build skips

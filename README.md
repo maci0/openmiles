@@ -81,11 +81,14 @@ behaviour in the bindings and vendored headers pulled in by translate-C.
 `scripts/check_all_versions.sh` and requires uncommitted reference DLLs under
 `references/`.
 
-Before pushing, run `make check`. It follows CI's order: `make lint`,
-`make build`, `make test`, `make test-shipped`, `make test-v4`,
+Before pushing, run `make check` (it refuses a dirty tree first, since
+`make check-repro` compares against `git archive HEAD`). It follows CI's
+order: `make lint`,
+`make build`, `make compile-all`, `make test`, `make test-shipped`, `make test-v4`,
 `make test-baseline`, `make check-tests-collected`, `make check-install-set`,
 `make sanitize`, `make harnesses`, the Windows cross-compile
-(`make cross`), `make check-repro`, and `zig build harnesses` to compile-check
+(`make cross`), the other claimed targets (`make cross-targets`),
+`make check-repro`, and `zig build harnesses` to compile-check
 the four C harnesses
 under `tests/`. That last step installs nothing. Plain `zig build` installs
 only the library (`mss32.dll` on Windows, `libmss32.so`/`.dylib` elsewhere)
