@@ -10,7 +10,7 @@ Eleven tools, all version-pinned in the tree:
 | uv | 0.12.19 | `UV_VERSION` in the `Makefile` | pinned tarball from `https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz`, where `version` is read from `UV_VERSION` in the `Makefile` as `.github/workflows/ci.yml` does, verified with `sha256sum -c` against `UV_SHA256` in the `Makefile` before unpacking (the order `.github/workflows/ci.yml` asserts; the `/install.sh` at <https://docs.astral.sh/uv/getting-started/installation/> fetches this same binary but is never itself verified, so it is not prescribed here) |
 | ruff | 0.17.6 | `RUFF_VERSION` in the `Makefile` | `make setup-tools` (or `UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= uv venv --no-config .venv-tools --python 3.12 --no-python-downloads --clear && UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= VIRTUAL_ENV=.venv-tools uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements-tools.txt`) |
 | yamllint | 1.38.0 | `YAMLLINT_VERSION` in the `Makefile` | `make setup-tools` (same venv as ruff; see above) |
-| shellcheck | 0.9.0 | `SHELLCHECK_VERSION` in the `Makefile` | pinned binary download in `.github/workflows/ci.yml` (a package-manager build at any other version is refused by `make lint`) |
+| shellcheck | 0.9.0 | `SHELLCHECK_VERSION` in the `Makefile` | pinned binary download in `.github/workflows/ci.yml`, verified with `sha256sum -c` against `SHELLCHECK_SHA256` in the `Makefile` before unpacking (as in `ci.yml`; a package-manager build at any other version is refused by `make lint`) |
 | objdump | 2.42 | `OBJDUMP_VERSION` in the `Makefile` | binutils 2.42 (`release.yml` refuses any other version when it smoke-tests the shipped DLL) |
 | readelf | 2.42 | `OBJDUMP_VERSION` in the `Makefile` | binutils 2.42, same pin as objdump (`make check-install-set` refuses any other version when it asserts the ELF hardening) |
 | Python | 3.12 | `PYTHON_VERSION` in the `Makefile`, restated in `.python-version` for pyenv/uv/mise (`make check-pins` holds the two together) | any 3.12.x named `python3` or `python` on PATH (`make lint` and the `scripts/*.py` gates refuse any other minor) |
@@ -23,6 +23,26 @@ in CI. `make setup-tools` creates the gitignored `.venv-tools/`
 at the Python minor pinned in `.python-version` (read by pyenv/uv/mise).
 Make adds `.venv-tools/bin` (`.venv-tools/Scripts` on Windows) to its recipes'
 PATH when present, so activation and global installs are unnecessary.
+
+On Linux x86_64 the two host binaries a fresh clone lacks install in order
+(`UV_SHA256`/`SHELLCHECK_SHA256` from the `Makefile`; other platforms: the
+same tarballs for that platform, from the same release pages):
+
+```bash
+version=$(sed -n 's/^UV_VERSION := //p' Makefile)
+sha256=$(sed -n 's/^UV_SHA256 := //p' Makefile)
+curl -fsSL -o /tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
+printf '%s  %s\n' "$sha256" /tmp/uv.tar.gz | sha256sum -c -
+tar -xzf /tmp/uv.tar.gz -C /tmp --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+install -m 0755 /tmp/uv ~/.local/bin/uv   # any dir already on PATH
+
+version=$(sed -n 's/^SHELLCHECK_VERSION := //p' Makefile)
+sha256=$(sed -n 's/^SHELLCHECK_SHA256 := //p' Makefile)
+curl -fsSL -o /tmp/shellcheck.tar.xz "https://github.com/koalaman/shellcheck/releases/download/v${version}/shellcheck-v${version}.linux.x86_64.tar.xz"
+printf '%s  %s\n' "$sha256" /tmp/shellcheck.tar.xz | sha256sum -c -
+tar -xJf /tmp/shellcheck.tar.xz -C /tmp --strip-components=1 "shellcheck-v${version}/shellcheck"
+install -m 0755 /tmp/shellcheck ~/.local/bin/shellcheck
+```
 
 Make accepts only the Zig version in `build.zig.zon`. `make check-pins`
 (part of `make lint`) rejects inline workflow tool pins, disagreement

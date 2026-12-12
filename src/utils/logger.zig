@@ -946,7 +946,17 @@ fn emit(out: []const u8) void {
                 std.debug.print("openmiles: log record cut at first invalid byte for debug stream ({any}); full record is in the file sink\n", .{orig_err});
             }
         }
-    } else {
+    } else if (@atomicLoad(bool, &debug_enabled, .acquire) or log_file == null) {
+        // log() gates on debug_enabled, so records reach emit only when
+        // logging is on (or via logConfigOnce). Direct emit callers in
+        // tests stage into log_file with logging off, where the console
+        // copy would flood stderr and make Zig print a spurious
+        // "failed command" line on an otherwise passing run. Gate the
+        // console sink on debug_enabled, except when no file sink exists
+        // and logging was never initialized (initialized false, the
+        // pre-init direct-emit case): there the record has nowhere else
+        // to go, matching the log()-before-init path that init()s first.
+        // Tests that set log_file explicitly get file staging only.
         std.debug.print("{s}", .{out});
     }
 
