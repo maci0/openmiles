@@ -598,7 +598,7 @@ pub fn AIL_sample_buffer_info(s_opt: ?*Sample, buff_num: i32, pos: ?*u32, len: ?
         s.stream_src.slotInfo(slot, &p0, &l0);
         if (pos) |p| p.* = p0;
         if (len) |l| l.* = l0;
-        return if (s.stream_src.isStarved()) 1 else 0; // return S->starved
+        return if (s.stream_src.isStarved()) 1 else 0;
     }
     if (pos) |p| p.* = 0;
     if (len) |p| p.* = if (s.owned_buffer) |buf| @intCast(@min(buf.len, std.math.maxInt(u32))) else 0;

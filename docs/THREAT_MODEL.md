@@ -163,7 +163,7 @@ stat length a caller would size a buffer from
 `src/utils/limits.zig:40 isRegularKind`); a group-operation match
 collection that fails its heap spill acts on the matches collected so far
 and logs, instead of stalling the audio path on allocation failure
-(`src/api/v9.zig:414 GroupMatches`, `src/api/v9.zig:412 heap_failed`); and
+(`src/api/v9.zig:412 GroupMatches`, `src/api/v9.zig:410 heap_failed`); and
 the build/CI gates fail closed on an unreadable gate input (a missing
 export-binary read, a non-UTF-8 export name, a failed UML compile probe, an
 unreadable test source, a missing `git merge-base` answer, a failed
@@ -355,7 +355,7 @@ security owner must set both.
 | 7 | Malformed XMIDI / MIDI sequence | file to process | Crash, memory exhaustion | Partial: saturating cursor arithmetic, fixed loop stack (`src/engine/xmidi.zig:388 xmidiToSmf`, `src/engine/midi.zig:1007 xmidi_loop_stack`), per-buffer jump budget (`src/engine/midi.zig:896 max_xmidi_jumps_per_buffer`); converted SMF parsed by vendored `tml.h` with no in-tree bounds chokepoint (`src/engine/midi.zig:1650 tml_load_memory`) |
 | 8 | Malformed or oversized audio file (MP3/OGG/WAV/FLAC) | file to process | Crash, memory exhaustion | Partial: declared-size caps in `src/engine/audio_detect.zig:23 max_declared_image_size`, whole-file cap in `src/engine/digital.zig:2272 limits.max_file_load_bytes`; decode delegated to miniaudio and TinySoundFont (`src/engine/digital.zig:2256 loadFromFile`); Ogg Vorbis has no decoder compiled in and stays with an external `.asi` plugin (`src/engine/asi.zig:34 Ogg`) |
 | 9 | App VFS callback reports an arbitrary file size, or `AIL_file_size` answers past the read cap | game to DLL | Heap exhaustion in the game process; a caller sizing a buffer from a past-cap answer copies past the bound the read refuses | Mitigated: same 256 MiB cap as the direct path (`src/utils/limits.zig:15 max_file_load_bytes`); `AIL_file_size` refuses past-cap on both the VFS and direct branches (`src/root.zig:730 max_file_load_bytes`, `src/root.zig:762 max_file_load_bytes`) |
-| 9a | `AIL_enqueue_event_start` tokens held in the pending-enqueue map (`src/api/v9.zig:561 AIL_enqueue_event_start`) | game to DLL | Memory exhaustion in the game process from repeated starts never ended or cancelled | Mitigated: at most 256 live tokens (`src/engine/miles_events.zig:1217 max_pending_enqueues`), past which the token is returned untracked with an error and no entry retained (`src/engine/miles_events.zig:1217 max_pending_enqueues`); entries removed only by end or cancel (`src/engine/miles_events.zig:1209 g_pending_enqueue`), and shutdown clears leftovers (`src/engine/miles_events.zig:1266 clearPendingEnqueues`) |
+| 9a | `AIL_enqueue_event_start` tokens held in the pending-enqueue map (`src/api/v9.zig:559 AIL_enqueue_event_start`) | game to DLL | Memory exhaustion in the game process from repeated starts never ended or cancelled | Mitigated: at most 256 live tokens (`src/engine/miles_events.zig:1217 max_pending_enqueues`), past which the token is returned untracked with an error and no entry retained (`src/engine/miles_events.zig:1217 max_pending_enqueues`); entries removed only by end or cancel (`src/engine/miles_events.zig:1209 g_pending_enqueue`), and shutdown clears leftovers (`src/engine/miles_events.zig:1266 clearPendingEnqueues`) |
 | 10 | Caller-supplied pointer/length pairs trusted as extent within cap | game to DLL | Read/write of game memory on a bad call within 256 MiB | Partial: oversized lengths refused on most sample/file paths (section 1); extent unprovable in ABI within cap |
 | 11 | Debug logging enabled by environment variable | environment to process | Verbose internal logging to disk, paths and asset names disclosed; on Windows also via the debug stream to any local debug listener | Partial: opt-in, 64 MiB on-disk cap (`src/utils/logger.zig:16 max_log_bytes`); the `OutputDebugStringW` sink (`src/utils/logger.zig:983 OutputDebugStringW`) is uncapped |
 | 12 | `TMPDIR` (POSIX) redirects the ASI image write; on Windows `GetTempPathW` confines it to the per-user `TEMP` | environment to process | PE image written into an attacker-chosen directory (POSIX) or the per-user temp directory (Windows) | Unmitigated on POSIX (`src/api/rib.zig:257 TMPDIR`); per-user on Windows (`src/api/rib.zig:222 GetTempPathW`). An accepted but absent `TMPDIR` falls through to `./om_asi_*.dll` in the game directory (`src/api/rib.zig:408 om_asi_`); an overlong Windows temp path likewise falls back to the game directory (`src/api/rib.zig:201 pathFitsUnitLimit`) |
@@ -458,7 +458,7 @@ above. Stored and later invoked, several on the audio thread:
 `AIL_register_EOS_callback` (`src/api/digital.zig:200 AIL_register_EOS_callback`),
 `AIL_register_EOB_callback` (`src/api/digital.zig:607 AIL_register_EOB_callback`),
 `AIL_register_SOB_callback` (`src/api/digital.zig:611 AIL_register_SOB_callback`),
-`AIL_register_mix_callback` (`src/api/v9.zig:293 AIL_register_mix_callback`),
+`AIL_register_mix_callback` (`src/api/v9.zig:291 AIL_register_mix_callback`),
 `AIL_set_sample_processor` (`src/api/digital.zig:615 AIL_set_sample_processor`),
 `AIL_register_stream_callback` (`src/api/stream.zig:203 AIL_register_stream_callback`),
 `AIL_register_beat_callback` (`src/api/midi.zig:416 AIL_register_beat_callback`),
@@ -489,7 +489,7 @@ Stored but never called back: the processor setters `AIL_set_stream_processor`
 `AIL_set_DLS_processor` (`src/api/dls.zig:293 AIL_set_DLS_processor`); no
 invocation site reads `sample_processors`, `driver_processors`, or
 `dls_processor` outside the setters and their v7 getters.
-`AIL_set_async_callbacks` (`src/api/v9.zig:395 AIL_set_async_callbacks`)
+`AIL_set_async_callbacks` (`src/api/v9.zig:393 AIL_set_async_callbacks`)
 discards all seven arguments. `AIL_configure_logging`
 (`src/api/v9.zig:79 AIL_configure_logging`) stores its trace callback in
 `g_trace_cb` with no invocation site, `AIL_register_falloff_function_callback`
@@ -527,12 +527,12 @@ cache/persist/limits at `src/api/miles.zig:85 cacheClear`) must not inherit a
 previous session's saved event names, and clears them on fresh start.
 
 The v9 enqueue builders are live state, not stubs: `AIL_enqueue_event_start`
-(`src/api/v9.zig:561 AIL_enqueue_event_start`) records one pending entry per
+(`src/api/v9.zig:559 AIL_enqueue_event_start`) records one pending entry per
 token (`src/engine/miles_events.zig:1209 g_pending_enqueue`); context and buffer setters
 mutate that entry, `AIL_enqueue_event_variablef`
-(`src/api/v9.zig:579 AIL_enqueue_event_variablef`) applies the variable to the
+(`src/api/v9.zig:577 AIL_enqueue_event_variablef`) applies the variable to the
 resolved event system, and `AIL_enqueue_event_end_named`
-(`src/api/v9.zig:570 AIL_enqueue_event_end_named`) removes the entry and
+(`src/api/v9.zig:568 AIL_enqueue_event_end_named`) removes the entry and
 enqueues the named event (`src/engine/miles_events.zig:1032 enqueueParse`), returning its
 queued id. The map is capped at 256 live tokens
 (`src/engine/miles_events.zig:1217 max_pending_enqueues`): a start past the ceiling returns
@@ -541,7 +541,7 @@ its token untracked, with an error set and no entry retained
 enqueues against the root system. Entries leave only on end
 (`src/engine/miles_events.zig:1209 g_pending_enqueue`) or cancel
 (`src/engine/miles_events.zig:1209 g_pending_enqueue`); a null name also ends the builder
-(`src/api/v9.zig:570 AIL_enqueue_event_end_named`), and shutdown clears any
+(`src/api/v9.zig:568 AIL_enqueue_event_end_named`), and shutdown clears any
 leftovers (`src/engine/miles_events.zig:1266 clearPendingEnqueues`) (section 8). `AIL_minimum_sample_buffer_size`
 (`src/api/digital.zig:415 AIL_minimum_sample_buffer_size`) scales with rate
 and format (about 46 ms, floored at 2048 bytes) instead of a constant.
@@ -1147,7 +1147,7 @@ Gaps:
 | Quick-load-mem length cap, 256 MiB | `src/api/quick.zig:105 max_file_load_bytes` | `AIL_quick_load_mem`/`AIL_quick_load_named_mem` copying up to 4 GiB from bare pointer |
 | Caller allocation exports capped at the load bound; null free is a no-op | `src/api/memory.zig:17 AIL_mem_alloc_lock`, `src/api/v9.zig:142 AIL_mem_alloc_lock_info`, `src/api/memory.zig:40 MSS_alloc_info`, `src/api/memory.zig:62 AIL_mem_free_lock` | A game/asset-derived size asking `malloc` for GiBs through the allocation exports (`AIL_mem_alloc_lock`, `AIL_mem_alloc_lock_info`, `MSS_alloc_info`); a claim past `max_file_load_bytes` is refused whole (null) instead of honouring it, and freeing a failed allocation's null result is a no-op as in C `free(NULL)` |
 | `AIL_set_error` unterminated-string bound | `src/api/digital.zig:1045 AIL_set_error` | An unterminated caller string scanning past its allocation into the stored error message; the span is bounded at the error buffer's capacity, and the stored message is cut to 255 bytes regardless |
-| Group match collection: heap-spill failure acts on collected matches | `src/api/v9.zig:414 GroupMatches`, `src/api/v9.zig:412 heap_failed` | OOM during `AIL_start_sample_group` (and the stop/unpause spellings) match collection stalling the audio path or acting on a torn set; the stack tier holds the first 32 matches with no allocation, a failed heap spill stops collecting, logs the count acted on, and acts on the matches collected so far |
+| Group match collection: heap-spill failure acts on collected matches | `src/api/v9.zig:412 GroupMatches`, `src/api/v9.zig:410 heap_failed` | OOM during `AIL_start_sample_group` (and the stop/unpause spellings) match collection stalling the audio path or acting on a torn set; the stack tier holds the first 32 matches with no allocation, a failed heap spill stops collecting, logs the count acted on, and acts on the matches collected so far |
 | Build/CI gates fail closed on unreadable inputs | `scripts/check_exports.py:105 carries`, `scripts/check_header.py:812 _CompileRun`, `scripts/check_test_collection.py:76 _read_src`, `scripts/check_release_version.py:348 _is_ancestor`, `scripts/check_build_modes.py:248 missing_unoptimized_steps` | A shipped-mode gate passing on a swallowed read failure: a missing export-binary read or a non-UTF-8 export name, a failed UML compile probe, an unreadable test source, a missing `git merge-base` answer, or a failed unoptimized-step scan; each now exits nonzero or is refused rather than reading as a pass |
 | Gate diagnostics spell paths with `/` on Windows | `scripts/gate_common.py:96 rel_display` | A Windows gate finding naming `src\engine\asi.zig`, matching neither the docs/`file:line` spelling nor a substring check against it; diagnostics only, filesystem access keeps the native path |
 | Sequence controller/bank state reset on load and seek | `src/engine/midi.zig:1723 channel_bank`, `src/engine/midi.zig:1966 channel_bank`, `src/api/midi.zig:469 recordController` | A reused sequence handle reporting the predecessor file's bank select (the `AIL_controller_value` shadow cleared with it) or a seek past a bank select leaving the old bank reported to the timbre callback; `AIL_register_ICA_array` now records its controllers like every other CC entry point instead of reaching only the synth |
@@ -1319,7 +1319,7 @@ and the registry caps in section 7) bound individual registries, not the process
   first 256 names in directory order are retained, so a plugin past the
   ceiling in a crowded directory never loads (one log line).
 - **Mixer-bus exhaustion is bounded.** Before the cap, an `AIL_allocate_bus`
-  loop (`src/api/v9.zig:252 AIL_allocate_bus`) grew the per-driver bus list
+  loop (`src/api/v9.zig:250 AIL_allocate_bus`) grew the per-driver bus list
   without bound, one sound group per call, releasable only by
   `AIL_free_all_busses`. Allocation now stops at 64 per driver
   (`src/engine/digital.zig:882 max_mixer_buses`); past it `allocateBus` returns
@@ -1327,7 +1327,7 @@ and the registry caps in section 7) bound individual registries, not the process
   per driver, so multiple drivers multiply it, and 64 held groups stay retained
   until freed.
 - **Pending enqueue tokens are capped at 256 live.** Each
-  `AIL_enqueue_event_start` (`src/api/v9.zig:561 AIL_enqueue_event_start`)
+  `AIL_enqueue_event_start` (`src/api/v9.zig:559 AIL_enqueue_event_start`)
   inserts one entry into `g_pending_enqueue`
   (`src/engine/miles_events.zig:1209 g_pending_enqueue`) until 256 live tokens
   (`src/engine/miles_events.zig:1217 max_pending_enqueues`); past the ceiling the token is
@@ -1445,7 +1445,7 @@ and the registry caps in section 7) bound individual registries, not the process
    for those bytes.
 6. Pending v9 enqueue tokens are capped at 256 live
    (`src/engine/miles_events.zig:1217 max_pending_enqueues`,
-   `src/api/v9.zig:561 AIL_enqueue_event_start`): one map entry per start
+   `src/api/v9.zig:559 AIL_enqueue_event_start`): one map entry per start
    until the ceiling, past which the token is returned untracked with an
    error and no entry retained (`src/engine/miles_events.zig:1217 max_pending_enqueues`),
    removed only by end or cancel (`src/engine/miles_events.zig:1209 g_pending_enqueue`).
@@ -1666,7 +1666,7 @@ Fixed classes likely to recur where the same shape survives:
 - Allocation failure on the audio path. Group match collection allocated
   per call on the gameplay-frequency group operations; a failed heap spill
   now stops collecting, logs, and acts on the matches collected so far
-  (`src/api/v9.zig:414 GroupMatches`, `src/api/v9.zig:412 heap_failed`)
+  (`src/api/v9.zig:412 GroupMatches`, `src/api/v9.zig:410 heap_failed`)
   instead of stalling. A new per-call collection on that path without a
   no-alloc tier reopens it.
 - Byte equality for identity names. Bank, event, WAV marker, and RIB
