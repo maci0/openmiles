@@ -76,6 +76,11 @@ OpenMiles records notable changes using
   checked appends out of a second allocation, the ended-token ledger drops
   its head with one memmove, and `AIL_stricmp` folds short names into
   stack scratch instead of two page-allocator folds per compare.
+- Offline-mixer source omissions are now reported: a 16-bit source that
+  cannot be copied (and a lying-length ADPCM source) logs, sets
+  `AIL_last_error` naming the source, and group-match collection failures
+  log the cause, instead of the omitted source reading as silence from a
+  mix that still reports success.
 
 ## [0.14.12] - 2026-12-12
 

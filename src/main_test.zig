@@ -6800,6 +6800,25 @@ test "16-bit caller PCM is read little-endian from an unaligned buffer" {
     std.c.free(op2.?);
 }
 
+test "AIL_process_digital_audio reports a 16-bit source it cannot copy" {
+    // copyLePcm16Owned failing (its allocation, under a failing allocator)
+    // must not read as a successful mix of silence: the mix still returns
+    // what its other sources produce (nothing, for this one source), and
+    // AIL_last_error names the omitted source.
+    const saved = openmiles.global_allocator;
+    var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
+    openmiles.global_allocator = failing.allocator();
+    defer openmiles.global_allocator = saved;
+
+    var pcm = [_]i16{ 100, 200, 300, 400 };
+    var srcs = [_]openmiles.AILMIXINFO{.{}};
+    srcs[0].Info = .{ .format = 1, .bits = 16, .channels = 1, .rate = 8000, .data_len = pcm.len * 2, .data_ptr = @ptrCast(&pcm) };
+    var dest: [4]i16 = @splat(0);
+    const n = api_digital.AIL_process_digital_audio(@ptrCast(&dest), @intCast(dest.len * 2), 8000, 1, 1, @ptrCast(&srcs));
+    try testing.expectEqual(@as(i32, 0), n);
+    try testing.expectEqualStrings("AIL_process_digital_audio: cannot copy source 0 (8 bytes)", std.mem.span(api_digital.AIL_last_error()));
+}
+
 test "AIL_process_digital_audio frees a decode buffer of a source that runs out mid-mix" {
     // An 8-bit source is promoted to an owned 16-bit buffer the mixer frees.
     // Sources leave the mix partitions the moment they exhaust, before the

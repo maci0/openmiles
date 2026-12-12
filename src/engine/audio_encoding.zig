@@ -85,7 +85,13 @@ fn writeAdpcmWavHeader(
 pub fn copyLePcm16Owned(allocator: std.mem.Allocator, ptr: *const anyopaque, sample_count: usize, max_bytes: u64) ?[]i16 {
     if (@as(u64, @intCast(sample_count)) > max_bytes / 2) return null;
     const bytes: [*]const u8 = @ptrCast(ptr);
-    const out = allocator.alloc(i16, sample_count) catch return null;
+    const out = allocator.alloc(i16, sample_count) catch |err| {
+        // Null also answers an oversize request above, so name which and the
+        // size: the mixer (the one caller that omits rather than fails)
+        // reports only this log, not a last-error string.
+        log("copyLePcm16Owned: cannot allocate {d} bytes for {d} samples ({any})\n", .{ sample_count * @sizeOf(i16), sample_count, err });
+        return null;
+    };
     const src = bytes[0 .. sample_count * 2];
     if (builtin.cpu.arch.endian() == .little) {
         // Native little-endian (every claimed target): one memcpy, no swap

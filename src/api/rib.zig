@@ -861,6 +861,9 @@ pub fn AIL_compress_ASI(info_opt: ?*const openmiles.AILSOUNDINFO, ext: ?[*:0]con
     // without aligning to an i16 pointer (see audio_encoding).
     const total_samples: usize = @as(usize, info.data_len) / 2;
     const pcm_owned = openmiles.copyLePcm16Owned(openmiles.global_allocator, info.data_ptr.?, total_samples, openmiles.max_file_load_bytes) orelse {
+        // copyLePcm16Owned already logged an allocation failure; an
+        // oversize refusal logs nothing, so name it here too.
+        log("AIL_compress_ASI: cannot copy {d} samples ({d} bytes)\n", .{ total_samples, info.data_len });
         openmiles.setLastError(if (total_samples > openmiles.max_file_load_bytes / 2) "AIL_compress_ASI: source exceeds the size limit" else "AIL_compress_ASI: out of memory");
         return 0;
     };

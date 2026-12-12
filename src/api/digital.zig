@@ -742,8 +742,13 @@ fn decodeAdpcmSource(info: *const AILSOUNDINFO) ?MixSrc {
     if (info.data_ptr == null or info.data_len == 0 or info.samples == 0) return null;
     // Lying-length guard as in AIL_decompress_ADPCM: data_len is a header
     // value with no extent proof; past the load bound the slice would read
-    // past the caller's buffer before wrapAdpcmInWav runs.
-    if (@as(u64, info.data_len) > openmiles.max_file_load_bytes or @as(u64, info.samples) * 2 * 2 > openmiles.max_file_load_bytes) return null;
+    // past the caller's buffer before wrapAdpcmInWav runs. The refusal is
+    // logged like the decode failures below: an omitted source otherwise
+    // has no trace, and a lying length is the reportable case.
+    if (@as(u64, info.data_len) > openmiles.max_file_load_bytes or @as(u64, info.samples) * 2 * 2 > openmiles.max_file_load_bytes) {
+        log("decodeAdpcmSource: refusing ADPCM source ({d} bytes, {d} samples); past the {d}-byte size limit, that source is omitted from this mix\n", .{ info.data_len, info.samples, openmiles.max_file_load_bytes });
+        return null;
+    }
     const adpcm: []const u8 = @as([*]const u8, @ptrCast(@alignCast(info.data_ptr.?)))[0..info.data_len];
     const ch: u16 = @intCast(@max(1, @min(2, info.channels)));
     const block_size: u32 = if (info.block_size > 4 * @as(u32, ch)) info.block_size else 512;
@@ -847,6 +852,13 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
                     ms.s16 = owned16;
                     ms.owned = owned16;
                     ms.points = total / ms.channels;
+                } else {
+                    // Null here is copyLePcm16Owned refusing the size or
+                    // failing its allocation (the call site passed the
+                    // bound). An omitted source otherwise reads as silence
+                    // with the mix still reporting success, so name it.
+                    log("AIL_process_digital_audio: cannot copy {d} bytes of 16-bit source {d}; that source is omitted from this mix\n", .{ info.data_len, i });
+                    openmiles.setLastErrorFmt("AIL_process_digital_audio: cannot copy source {d} ({d} bytes)", .{ i, info.data_len });
                 }
             } else if (info.bits == 8) {
                 const u8d: [*]const u8 = @ptrCast(info.data_ptr.?);
