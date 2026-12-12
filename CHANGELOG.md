@@ -81,11 +81,14 @@ OpenMiles records notable changes using
 
 ### Changed
 
-- The C harness and header/example gates now also error on
-  float-to-int conversion (`-Wfloat-conversion` in `build.zig`,
-  `scripts/check_header.py`, `scripts/check_examples.py`), and the
-  Python linter runs the docstring codes the tree passes (DOC102,
-  DOC202, DOC402, DOC403, DOC502, D420, D421 in `ruff.toml`).
+- CI passes the previously suppressed `DOC402` and `float-conversion`
+  checks for the C test harnesses: the harness warning set gains
+  `-Wfloat-conversion` and drops the no-longer-needed suppressions
+  (`build.zig`), and the header/example gates now also error on
+  float-to-int conversion (`scripts/check_header.py`,
+  `scripts/check_examples.py`); the Python linter runs the docstring
+  codes the tree passes (DOC102, DOC202, DOC402, DOC403, DOC502, D420,
+  D421 in `ruff.toml`). No exported behaviour change.
 - MIDI rendering snapshots the channel map once per buffer instead of
   loading a slot per event; the map cannot change mid-callback, so
   every event resolves as before (`src/engine/midi.zig`). No exported

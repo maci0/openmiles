@@ -1216,8 +1216,15 @@ pub fn build(b: *std.Build) void {
     // The plugin-loading test reads zig-out/bin/plugins/mock.asi. A
     // cross-compile (-Dtarget=x86-windows) installs a PE image at that path,
     // so the test step re-installs its own-target copy first, else dlopen
-    // fails with NotElfFile after any Windows build.
+    // fails with NotElfFile after any Windows build. The per-root steps
+    // (test-main, and test-baseline-main) run that same plugin-loading test
+    // through `make test FILTER=...`, so they depend on the install too:
+    // without it a clean tree fails with MissingMockPlugin and names no
+    // step to run first. (test-baseline-main's conversion tests read no
+    // fixture, but sharing the dep keeps every root step self-sufficient.)
     if (!test_arch_blocked) test_step.dependOn(&install_mock.step);
+    if (!test_arch_blocked) test_main_step.dependOn(&install_mock.step);
+    if (!test_arch_blocked) test_baseline_main_step.dependOn(&install_mock.step);
 
     // Native RIB test. Reuses the musl-resolved test bundle (tb) to avoid the
     // glibc host crt1.o .sframe relocation the linker can't handle.

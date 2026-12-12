@@ -938,6 +938,9 @@ test "the effective configuration names the source, the version and the file" {
     try testing.expect(std.mem.endsWith(u8, line, "\n"));
     try testing.expectEqual(@as(usize, 1), std.mem.count(u8, line, "\n"));
     try testing.expect(std.mem.indexOf(u8, line, "enabled by the build default") != null);
+    // The mode is named so a figure or log read from this run cannot be
+    // mistaken for the shipped ReleaseFast build.
+    try testing.expect(std.mem.indexOf(u8, line, @tagName(builtin.mode)) != null);
     try testing.expect(std.mem.indexOf(u8, line, "mss_version") != null);
     try testing.expect(std.mem.indexOf(u8, line, "traces/config.log") != null);
 
