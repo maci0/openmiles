@@ -76,6 +76,16 @@ OpenMiles records notable changes using
   either side still takes the full fold, and no exported behaviour
   changes.
 
+### Changed
+
+- The release-version gate was red on a clean tree: consumer-facing
+  commits after `## [0.14.4]` was cut (`c6fdf0e` and earlier) landed
+  with entries only under `## [Unreleased]`, so `.version` still named
+  the cut release. `.version` is bumped past `0.14.4` in the same
+  commit as this section, with the `TEST_VERSION` fallback and the
+  SBOM regenerated to match (`build.zig.zon`, `tests/test_utils.h`,
+  `SBOM.cdx.json`).
+
 ## [0.14.4] - 2026-12-12
 
 ### Fixed
