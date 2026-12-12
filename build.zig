@@ -933,7 +933,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run tests");
     if (test_arch_blocked) {
         test_step.dependOn(&b.addFail(
-            b.fmt("error: zig build test is not supported on a {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the test binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the test binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the tests on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }),
+            b.fmt("error: zig build test is not supported for the {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the test binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the test binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the tests on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }),
         ).step);
     } else if (test_filter == null or rootMatchesFilter(b, "test_root.zig", test_filter.?)) {
         // A filtered run compiles and runs only the root(s) whose declared
@@ -988,7 +988,7 @@ pub fn build(b: *std.Build) void {
     const test_main_step = b.step("test-main", "Run the src/test_root.zig test binary only (FILTER picks this one)");
     if (test_arch_blocked) {
         test_main_step.dependOn(&b.addFail(
-            b.fmt("error: zig build test-main is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
+            b.fmt("error: zig build test-main is not supported for the {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
         ).step);
     } else {
         test_main_step.dependOn(&run_mod_tests.step);
@@ -996,7 +996,7 @@ pub fn build(b: *std.Build) void {
     const test_engine_step = b.step("test-engine", "Run the src/engine_test_root.zig test binary only (FILTER picks this one)");
     if (test_arch_blocked) {
         test_engine_step.dependOn(&b.addFail(
-            b.fmt("error: zig build test-engine is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
+            b.fmt("error: zig build test-engine is not supported for the {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
         ).step);
     } else {
         test_engine_step.dependOn(&run_engine_tests.step);
@@ -1059,7 +1059,7 @@ pub fn build(b: *std.Build) void {
     const run_engine_tests_baseline = b.addRunArtifact(engine_tests_baseline);
     if (test_arch_blocked) {
         test_baseline_step.dependOn(&b.addFail(
-            b.fmt("error: zig build test-baseline is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
+            b.fmt("error: zig build test-baseline is not supported for the {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
         ).step);
     } else {
         // Filtered runs compile only the matching root, as `test` does:
@@ -1079,7 +1079,7 @@ pub fn build(b: *std.Build) void {
     const test_baseline_main_step = b.step("test-baseline-main", "Run the baseline main test binary only");
     if (test_arch_blocked) {
         test_baseline_main_step.dependOn(&b.addFail(
-            b.fmt("error: zig build test-baseline-main is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
+            b.fmt("error: zig build test-baseline-main is not supported for the {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
         ).step);
     } else {
         test_baseline_main_step.dependOn(&run_mod_tests_baseline.step);
@@ -1087,7 +1087,7 @@ pub fn build(b: *std.Build) void {
     const test_baseline_engine_step = b.step("test-baseline-engine", "Run the baseline engine test binary only");
     if (test_arch_blocked) {
         test_baseline_engine_step.dependOn(&b.addFail(
-            b.fmt("error: zig build test-baseline-engine is not supported on a {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
+            b.fmt("error: zig build test-baseline-engine is not supported for the {s} target: the test binaries cannot compile there (see the test step above); run the tests on an x86 host", .{test_arch_name}),
         ).step);
     } else {
         test_baseline_engine_step.dependOn(&run_engine_tests_baseline.step);
@@ -1113,7 +1113,7 @@ pub fn build(b: *std.Build) void {
     });
     if (!test_arch_blocked) install_test_binaries.dependOn(&install_engine_tests.step);
     if (test_arch_blocked) {
-        const fail = b.addFail(b.fmt("error: zig build test is not supported on a {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the test binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the test binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the tests on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }));
+        const fail = b.addFail(b.fmt("error: zig build test is not supported for the {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the test binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the test binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the tests on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }));
         install_test_binaries.dependOn(&fail.step);
     }
 
@@ -1215,7 +1215,7 @@ pub fn build(b: *std.Build) void {
     // later `make harnesses` or test run could read a stale copy.
     if (!test_arch_blocked) harness_step.dependOn(&mock_asi.step);
     if (test_arch_blocked) {
-        const fail = b.addFail(b.fmt("error: zig build harnesses is not supported on a {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the harness binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the harness binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the harnesses on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }));
+        const fail = b.addFail(b.fmt("error: zig build harnesses is not supported for the {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the harness binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the harness binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the harnesses on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }));
         harness_step.dependOn(&fail.step);
     }
     // The plugin-loading test reads zig-out/bin/plugins/mock.asi. A
@@ -1259,7 +1259,7 @@ pub fn build(b: *std.Build) void {
     if (!test_arch_blocked) harness_step.dependOn(&native_rib_test.step);
     const install_harness_step = b.step("install-harness", "Install native_rib_test and plugins/mock.asi (what `make harnesses` runs)");
     if (test_arch_blocked) {
-        const fail = b.addFail(b.fmt("error: zig build install-harness is not supported on a {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the harness binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the harness binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the harnesses on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }));
+        const fail = b.addFail(b.fmt("error: zig build install-harness is not supported for the {s} target: Zig maps callconv(.winapi) by architecture and only x86/x86_64 map to a convention the harness binaries compile with (aarch64_win is unimplemented in stage2, thumb fails its pointer casts, and other arches hit unreachable in std.lang), so the harness binaries cannot compile. A plain `zig build` of the library on {s} succeeds; run the harnesses on an x86 host (see the aarch64 note in README.md).", .{ test_arch_name, test_arch_name }));
         install_harness_step.dependOn(&fail.step);
     }
     if (!test_arch_blocked) install_harness_step.dependOn(&install_mock.step);
@@ -1303,7 +1303,7 @@ pub fn build(b: *std.Build) void {
     const compile_all_step = b.step("compile-all", "Compile every artifact without installing or running anything");
     compile_all_step.dependOn(&lib.step);
     if (test_arch_blocked) {
-        const fail = b.addFail(b.fmt("error: zig build compile-all is not supported on a {s} target: the test and harness binaries cannot compile there (see the test step above); run it on an x86 host", .{test_arch_name}));
+        const fail = b.addFail(b.fmt("error: zig build compile-all is not supported for the {s} target: the test and harness binaries cannot compile there (see the test step above); run it on an x86 host", .{test_arch_name}));
         compile_all_step.dependOn(&fail.step);
     } else {
         compile_all_step.dependOn(&mod_tests.step);
