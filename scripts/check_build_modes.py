@@ -260,9 +260,6 @@ def missing_unoptimized_steps() -> list[str]:
     return list(_missing_steps[0] or ())
 
 
-def display_path(path: Path) -> str:
-    """Return `path` relative to the tree root, or the path itself."""
-    return rel_display(path)
 
 
 class _JudgeContext:
@@ -336,7 +333,7 @@ def _judge(ctx: _JudgeContext, lineno: int, cmd: str) -> list[str]:
 def problems_for(path: Path, text: str) -> list[str]:
     """Return every shipped-mode violation in one file's command lines."""
     problems = []
-    shown = display_path(path)
+    shown = rel_display(path)
     # An EXIT trap in a workflow run block whose `timing:` label names
     # a `zig build` command times every later command in that block:
     # the trap prints the figure for the step, so a non-shipped mode
