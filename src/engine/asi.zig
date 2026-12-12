@@ -24,7 +24,7 @@ const output_bits: u16 = 16;
 /// Most live ASI streams. Each holds an open decoder (a file handle and its
 /// decode buffers), freed only by its close, so an open-without-close loop
 /// must stop here; a real game streams a handful at once.
-pub const max_open_asi_streams: usize = 256;
+const max_open_asi_streams: usize = 256;
 var live_asi_streams: std.atomic.Value(usize) = .init(0);
 
 /// Built-in ASI (Audio Stream Interface) codec implementation backed by miniaudio.

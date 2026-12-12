@@ -1904,7 +1904,7 @@ fn storeStartupNs(value: i64) void {
     _ = startup_ns_seqlock.fetchAdd(1, .release);
 }
 
-pub fn ensureStartupTime() void {
+fn ensureStartupTime() void {
     if (startup_ns_ready.load(.acquire)) return;
     startup_ns_mutex.lockUncancelable(io);
     defer startup_ns_mutex.unlock(io);

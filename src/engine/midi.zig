@@ -66,7 +66,7 @@ fn tmlPitchBend(m: *tsf.tml_message) u16 {
 /// value: the table is built by the same `@floatFromInt(v) / 127.0` in
 /// `f32`, so a lookup returns those bits verbatim instead of dividing per
 /// note. (A stored reciprocal would change bits: 14 of 256 values differ.)
-pub const velocityGain: [256]f32 = blk: {
+const velocityGain: [256]f32 = blk: {
     var table: [256]f32 = undefined;
     for (&table, 0..) |*g, v| g.* = @as(f32, @floatFromInt(@as(u8, @intCast(v)))) / 127.0;
     break :blk table;
@@ -82,7 +82,7 @@ fn platformNowNs() i64 {
 /// drains (parked in a callback) must stop here; past it the displaced bank
 /// is closed by the swapping call instead of queued. A live swap queue holds
 /// the banks of at most a few in-flight swaps.
-pub const max_pending_bank_closes: usize = 16;
+const max_pending_bank_closes: usize = 16;
 
 pub const MidiDriver = struct {
     allocator: std.mem.Allocator,

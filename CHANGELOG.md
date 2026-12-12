@@ -43,6 +43,13 @@ OpenMiles records notable changes using
 
 ## [0.14.9] - 2026-12-12
 
+### Removed
+
+- Dead `fitsFolded` and test-only `writeFolded` from `src/utils/textkey.zig`
+  (with their sole-caller scratch helpers); the tests now assert through
+  `writeFoldedIfFits`, the one fold-into-buffer path production uses. No
+  caller-visible behaviour change.
+
 ### Fixed
 
 - Bare RIB providers are now bounded (`max_live_providers` in

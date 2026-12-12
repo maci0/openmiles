@@ -1042,8 +1042,8 @@ pub const max_pending_enqueues: usize = 256;
 /// repeat fell through to the untracked root enqueue and fired the event
 /// a second time. Bounded like the pending map: past the cap the oldest
 /// ended token is forgotten, so only a repeat arriving after 1024 other
-/// ends can enqueue again. `pub` so tests can prove the cap.
-pub const max_ended_enqueues: usize = 1024;
+/// ends can enqueue again.
+const max_ended_enqueues: usize = 1024;
 var g_ended_enqueue_tokens: std.ArrayListUnmanaged(i32) = .empty;
 
 /// Whether `token` was already ended or cancelled. Caller holds

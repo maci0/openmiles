@@ -69,10 +69,10 @@ pub const max_open_images: usize = 64;
 /// static loads). Loaded providers are already bounded by the tracked lists
 /// and the open-image registry; a bare handle is in neither, so an
 /// alloc-without-free loop must stop here. Real plugins hold one per load.
-pub const max_live_providers: usize = 8192;
+const max_live_providers: usize = 8192;
 var live_providers: std.atomic.Value(usize) = .init(0);
 
-pub const RIB_alloc_provider_handle_ptr = *const fn (i32) callconv(.c) HPROVIDER;
+const RIB_alloc_provider_handle_ptr = *const fn (i32) callconv(.c) HPROVIDER;
 
 const RIB_register_interface_ptr = *const fn (HPROVIDER, [*c]const u8, i32, [*c]RIB_INTERFACE_ENTRY) callconv(.c) usize;
 

@@ -136,18 +136,6 @@ const CpList = struct {
     }
 };
 
-fn isPageAllocator(allocator: std.mem.Allocator) bool {
-    // Compare vtable function pointers: the page vtable's alloc is the
-    // identity. (Reading `page_allocator.ptr` here is undefined: it is a
-    // zero-size singleton with no address to compare.)
-    return allocator.vtable.alloc == std.heap.page_allocator.vtable.alloc and allocator.vtable.resize == std.heap.page_allocator.vtable.resize;
-}
-
-fn scratchFor(allocator: std.mem.Allocator, text_len: usize) CpList {
-    if (isPageAllocator(allocator) and text_len <= 512) return CpList.initStack(allocator);
-    return CpList.initAlloc(allocator);
-}
-
 fn decomposeInto(cp: u21, out: *CpList) !void {
     if (cp >= Hangul.sbase and cp < Hangul.sbase + Hangul.scount) {
         const s_index = cp - Hangul.sbase;
@@ -256,37 +244,10 @@ fn composeAll(cps: []const u21, out: *CpList) !void {
     }
 }
 
-/// Identity key of `text` in `dest`: case-folded, NFC-normalized UTF-8,
-/// truncated on a codepoint boundary when `dest` is short (never a partial
-/// byte sequence, never a partial composed character). Returns the bytes
-/// written. Invalid UTF-8 passes through unchanged up to the same boundary
-/// cut: a legacy code-page name keeps the bytes every other path keeps. A
-/// truncated key proves identity only against a key truncated at the same
-/// codepoint from an input that continues identically there; callers that
-/// cannot show that must size `dest` for the whole key (see `allocFolded`).
-pub fn writeFolded(dest: []u8, text: []const u8) []const u8 {
-    var decomposed = scratchFor(std.heap.page_allocator, text.len);
-    defer decomposed.deinit();
-    var composed = scratchFor(std.heap.page_allocator, text.len);
-    defer composed.deinit();
-    foldNormalize(text, &decomposed, &composed) catch return copyPrefixBytes(dest, text);
-    return encodeInto(dest, composed.items(), true).?;
-}
-
 fn copyPrefixBytes(dest: []u8, text: []const u8) []const u8 {
     const n = @min(dest.len, text.len);
     @memcpy(dest[0..n], text[0..n]);
     return dest[0..n];
-}
-
-/// Whether `dest` holds the whole key of `text` (nothing was cut).
-pub fn fitsFolded(dest_len: usize, text: []const u8) bool {
-    var decomposed = scratchFor(std.heap.page_allocator, text.len);
-    defer decomposed.deinit();
-    var composed = scratchFor(std.heap.page_allocator, text.len);
-    defer composed.deinit();
-    foldNormalize(text, &decomposed, &composed) catch return dest_len >= text.len;
-    return encodedLen(composed.items()) <= dest_len;
 }
 
 /// Owned normalized key of `text`: decompose every codepoint (with
@@ -326,7 +287,7 @@ pub fn allocFolded(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
 /// Owned NFC form of `text` with case preserved. Caller frees. On OOM
 /// the error propagates; invalid UTF-8 falls back to a plain copy, as in
 /// `allocFolded`.
-pub fn allocNormalized(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
+fn allocNormalized(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
     return allocNormalizedImpl(allocator, text, false);
 }
 
@@ -3624,14 +3585,14 @@ test "compatibility forms stay distinct names" {
     try testing.expect(eqlFolded("\u{fb03}", "ffi"));
 }
 
-test "writeFolded never splits a character and invalid bytes pass through" {
+test "writeFoldedIfFits holds whole keys only and invalid bytes pass through" {
     var buf: [4]u8 = undefined;
-    const cut = writeFolded(&buf, "ab\u{1f600}cd");
-    try testing.expectEqualStrings("ab", cut);
+    // A truncated key would prove identity falsely, so a short buffer is null.
+    try testing.expect(writeFoldedIfFits(&buf, "ab\u{1f600}cd") == null);
     var wide_buf: [16]u8 = undefined;
-    try testing.expectEqualStrings("ab\u{1f600}", writeFolded(&wide_buf, "AB\u{1f600}"));
+    try testing.expectEqualStrings("ab\u{1f600}", writeFoldedIfFits(&wide_buf, "AB\u{1f600}").?);
     var legacy: [16]u8 = undefined;
-    try testing.expectEqualStrings("B\xf6se", writeFolded(&legacy, "B\xf6se"));
+    try testing.expectEqualStrings("B\xf6se", writeFoldedIfFits(&legacy, "B\xf6se").?);
     // Invalid UTF-8 keys as its bytes: identical bytes agree, differing
     // bytes do not fold (no decoder guessed a code page for them).
     try testing.expect(eqlFolded("B\xf6se", "B\xf6se"));
@@ -3653,12 +3614,12 @@ test "compareFoldedN folds case and normalization under a byte budget" {
     try testing.expect(compareFoldedN("B\xf6se", "b\xf6se", 4) != 0);
 }
 
-test "allocFolded keys match writeFolded" {
+test "allocFolded keys match writeFoldedIfFits" {
     const key = try allocFolded(testing.allocator, "CAF\u{c9}");
     defer testing.allocator.free(key);
     try testing.expectEqualStrings("caf\u{e9}", key);
     var buf: [64]u8 = undefined;
-    try testing.expectEqualStrings(key, writeFolded(&buf, "CAF\u{c9}"));
+    try testing.expectEqualStrings(key, writeFoldedIfFits(&buf, "CAF\u{c9}").?);
     try testing.expect(writeFoldedIfFits(&buf, "CAF\u{c9}") != null);
     try testing.expect(writeFoldedIfFits(buf[0..2], "CAF\u{c9}") == null);
 }
