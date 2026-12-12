@@ -258,6 +258,10 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
     // wrap before later checks could see it.
     if (total_per_ch > std.math.maxInt(u32)) return error.InvalidParam;
     const num_blocks: usize = total_per_ch / samples_per_block + @intFromBool(total_per_ch % samples_per_block != 0);
+    // Samples past the end encode as 0 in every block below; hoist the
+    // per-sample bounds checks into this remainder count (samples present
+    // in the last block; every earlier block is full).
+    const last_blk_samples: usize = if (num_blocks == 0) 0 else total_per_ch - (num_blocks - 1) * samples_per_block;
     // Reject inputs whose encoded size would not fit the 32-bit WAV size fields.
     const data_bytes: usize = num_blocks *| block_size;
     if (@as(u64, @intCast(data_bytes)) + adpcm_header_size > limits.max_file_load_bytes) return error.InvalidParam;
@@ -276,10 +280,14 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
     var sr: i32 = 0;
     for (0..num_blocks) |blk| {
         const blk_start = blk * samples_per_block;
+        // Present samples in this block: full except the last, which
+        // holds the remainder (total_per_ch % samples_per_block, or a
+        // full block when the total divides evenly).
+        const blk_present: usize = if (blk + 1 < num_blocks) samples_per_block else last_blk_samples;
         const blk_out = buf[o .. o + block_size];
         o += block_size;
         if (channels == 1) {
-            const init_s: i16 = if (blk_start < total_per_ch) pcm[blk_start] else 0;
+            const init_s: i16 = if (blk_present > 0) pcm[blk_start] else 0;
             var pred: i32 = init_s;
             std.mem.writeInt(i16, blk_out[0..2][0..2], init_s, .little);
             blk_out[2] = @intCast(sidx);
@@ -287,15 +295,15 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
             var si: usize = 1;
             var ob: usize = 4;
             while (ob < block_size) : (ob += 1) {
-                const s0: i16 = if (blk_start + si < total_per_ch) pcm[blk_start + si] else 0;
+                const s0: i16 = if (si < blk_present) pcm[blk_start + si] else 0;
                 si += 1;
-                const s1: i16 = if (blk_start + si < total_per_ch) pcm[blk_start + si] else 0;
+                const s1: i16 = if (si < blk_present) pcm[blk_start + si] else 0;
                 si += 1;
                 blk_out[ob] = imaEncode(s0, &pred, &sidx) | (imaEncode(s1, &pred, &sidx) << 4);
             }
         } else {
-            const il: i16 = if (blk_start < total_per_ch) pcm[blk_start * 2] else 0;
-            const ir: i16 = if (blk_start < total_per_ch) pcm[blk_start * 2 + 1] else 0;
+            const il: i16 = if (blk_present > 0) pcm[blk_start * 2] else 0;
+            const ir: i16 = if (blk_present > 0) pcm[blk_start * 2 + 1] else 0;
             var pl: i32 = il;
             var pr: i32 = ir;
             std.mem.writeInt(i16, blk_out[0..2][0..2], il, .little);
@@ -311,18 +319,19 @@ pub fn buildAdpcmWav(alloc: std.mem.Allocator, pcm: [*]const i16, total_per_ch: 
                 ob += 8;
             }) {
                 const base = blk_start + 1 + grp * 8;
+                const rel = base - blk_start;
                 for (0..4) |b| {
                     const si0 = base + b * 2;
                     const si1 = base + b * 2 + 1;
-                    const l0: i16 = if (si0 < total_per_ch) pcm[si0 * 2] else 0;
-                    const l1: i16 = if (si1 < total_per_ch) pcm[si1 * 2] else 0;
+                    const l0: i16 = if (rel + b * 2 < blk_present) pcm[si0 * 2] else 0;
+                    const l1: i16 = if (rel + b * 2 + 1 < blk_present) pcm[si1 * 2] else 0;
                     blk_out[ob + b] = imaEncode(l0, &pl, &sl) | (imaEncode(l1, &pl, &sl) << 4);
                 }
                 for (0..4) |b| {
                     const si0 = base + b * 2;
                     const si1 = base + b * 2 + 1;
-                    const r0: i16 = if (si0 < total_per_ch) pcm[si0 * 2 + 1] else 0;
-                    const r1: i16 = if (si1 < total_per_ch) pcm[si1 * 2 + 1] else 0;
+                    const r0: i16 = if (rel + b * 2 < blk_present) pcm[si0 * 2 + 1] else 0;
+                    const r1: i16 = if (rel + b * 2 + 1 < blk_present) pcm[si1 * 2 + 1] else 0;
                     blk_out[ob + 4 + b] = imaEncode(r0, &pr, &sr) | (imaEncode(r1, &pr, &sr) << 4);
                 }
             }
