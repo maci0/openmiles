@@ -17,6 +17,8 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const wide = @import("wide.zig");
+const logger = @import("logger.zig");
+const log = logger.log;
 const native_os = builtin.os.tag;
 
 /// std.DynLib's condition for its relocation-less ElfDynLib backend. It names
@@ -129,8 +131,14 @@ fn readSegmentFromFd(fd: ?*const std.Io.File, offset: u64, buf: []u8) anyerror!v
             std.Io.Threaded.global_single_threaded.io(),
             buf[got..],
             at_sum[0],
-        ) catch return error.ImageFixupFailed;
-        if (n == 0) return error.ImageFixupFailed; // truncated file
+        ) catch |err| {
+            log("dynlib: applyElfFixups: cannot read the image at offset {d} ({any})\n", .{ at_sum[0], err });
+            return error.ImageFixupFailed;
+        };
+        if (n == 0) {
+            log("dynlib: applyElfFixups: image ends at offset {d} (truncated file)\n", .{got});
+            return error.ImageFixupFailed;
+        }
         got += n;
     }
 }
@@ -138,7 +146,10 @@ fn readSegmentFromFd(fd: ?*const std.Io.File, offset: u64, buf: []u8) anyerror!v
 fn applyElfFixups(lib: *std.DynLib, path: []const u8) !void {
     const path_z = try std.heap.page_allocator.dupeSentinel(u8, path, 0);
     defer std.heap.page_allocator.free(path_z);
-    const fd = std.posix.openat(std.posix.AT.FDCWD, path_z, .{ .ACCMODE = .RDONLY }, 0) catch return error.ImageFixupFailed;
+    const fd = std.posix.openat(std.posix.AT.FDCWD, path_z, .{ .ACCMODE = .RDONLY }, 0) catch |err| {
+        log("dynlib: applyElfFixups: cannot open '{s}' for the fixup pass ({any})\n", .{ path, err });
+        return error.ImageFixupFailed;
+    };
     const file: std.Io.File = .{ .handle = fd, .flags = .{ .nonblocking = false } };
     defer file.close(std.Io.Threaded.global_single_threaded.io());
     try fixupImage(lib.inner.memory, .{ .fd = &file, .readAt = readSegmentFromFd });
@@ -152,9 +163,15 @@ fn applyElfFixups(lib: *std.DynLib, path: []const u8) !void {
 /// against the image before the pointer is formed.
 fn fixupImage(img: []align(@alignOf(std.elf.ElfN.Ehdr)) u8, seg: SegmentSource) !void {
     const base = @intFromPtr(img.ptr);
-    if (img.len < @sizeOf(std.elf.ElfN.Ehdr)) return error.ImageFixupFailed;
+    if (img.len < @sizeOf(std.elf.ElfN.Ehdr)) {
+        log("dynlib: fixupImage: mapped image is {d} bytes, shorter than an ELF header\n", .{img.len});
+        return error.ImageFixupFailed;
+    }
     const eh: *const std.elf.ElfN.Ehdr = @ptrCast(img.ptr);
-    if (!std.mem.eql(u8, &eh.ident.magic, std.elf.MAGIC)) return error.ImageFixupFailed;
+    if (!std.mem.eql(u8, &eh.ident.magic, std.elf.MAGIC)) {
+        log("dynlib: fixupImage: mapped image has no ELF magic; refusing the fixup pass\n", .{});
+        return error.ImageFixupFailed;
+    }
     // The walks cast the image to this host's ElfN structs, sound only for
     // this host's class and byte order. Another class has different field
     // offsets and another byte order swaps every multi-byte field; either,
@@ -162,20 +179,32 @@ fn fixupImage(img: []align(@alignOf(std.elf.ElfN.Ehdr)) u8, seg: SegmentSource) 
     // refused load. std's ElfDynLib mapper assumes the same, so such an image
     // never mapped successfully either: refuse it before any walk.
     const native_class: std.elf.CLASS = if (@sizeOf(usize) == 8) .@"64" else .@"32";
-    if (eh.ident.class != native_class) return error.ImageFixupFailed;
+    if (eh.ident.class != native_class) {
+        log("dynlib: fixupImage: ELF class {t} does not match this host ({t}); refusing\n", .{ eh.ident.class, native_class });
+        return error.ImageFixupFailed;
+    }
     const native_data: std.elf.DATA = switch (builtin.cpu.arch.endian()) {
         .little => .@"2LSB",
         .big => .@"2MSB",
     };
-    if (eh.ident.data != native_data) return error.ImageFixupFailed;
-    if (!programHeaderTableFits(eh, img.len)) return error.ImageFixupFailed;
+    if (eh.ident.data != native_data) {
+        log("dynlib: fixupImage: ELF byte order {t} does not match this host ({t}); refusing\n", .{ eh.ident.data, native_data });
+        return error.ImageFixupFailed;
+    }
+    if (!programHeaderTableFits(eh, img.len)) {
+        log("dynlib: fixupImage: program header table escapes the {d}-byte image; refusing\n", .{img.len});
+        return error.ImageFixupFailed;
+    }
 
     const phdrs: [*]align(1) const std.elf.ElfN.Phdr = @ptrFromInt(base + @as(usize, @intCast(eh.phoff)));
     var dynamic_vaddr: ?usize = null;
     for (phdrs[0..eh.phnum]) |ph| {
         switch (ph.type) {
             .LOAD => if (ph.flags.W) {
-                recopyWritableSegment(img, seg, ph) catch return error.ImageFixupFailed;
+                recopyWritableSegment(img, seg, ph) catch |err| {
+                    log("dynlib: fixupImage: cannot recopy writable segment at vaddr {d} ({any})\n", .{ ph.vaddr, err });
+                    return error.ImageFixupFailed;
+                };
             },
             .DYNAMIC => dynamic_vaddr = std.math.cast(usize, ph.vaddr) orelse return error.ImageFixupFailed,
             else => {},

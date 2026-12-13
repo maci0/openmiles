@@ -195,7 +195,11 @@ pub fn readWholeFile(path: []const u8) ![]u8 {
         log("readWholeFile: '{s}' ended after {d} of {d} bytes; refusing the truncated image\n", .{ path, n, buf.len });
         return error.ReadFailed;
     }
-    if (!sameLengthAfterRead(f, io, sz)) {
+    const unchanged = sameLengthAfterRead(f, io, sz) catch |err| {
+        log("readWholeFile: cannot re-stat '{s}' after its read ({any}); refusing the image\n", .{ path, err });
+        return error.ReadFailed;
+    };
+    if (!unchanged) {
         log("readWholeFile: '{s}' changed size during its read; refusing the image\n", .{path});
         return error.ReadFailed;
     }

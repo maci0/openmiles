@@ -2297,7 +2297,11 @@ pub const Sample = struct {
             log("Sample.loadFromFile: '{s}' ended after {d} of {d} bytes; refusing the truncated image\n", .{ path, n, size });
             return error.ReadFailed;
         }
-        if (!limits.sameLengthAfterRead(file, io, file_len)) {
+        const unchanged = limits.sameLengthAfterRead(file, io, file_len) catch |err| {
+            log("Sample.loadFromFile: cannot re-stat '{s}' after its read ({any}); refusing the truncated image\n", .{ path, err });
+            return error.ReadFailed;
+        };
+        if (!unchanged) {
             log("Sample.loadFromFile: '{s}' changed size during its read; refusing the truncated image\n", .{path});
             return error.ReadFailed;
         }

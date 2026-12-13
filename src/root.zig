@@ -409,7 +409,12 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
         if (n < size) {
             @memset(buf[n..size], 0);
         }
-        if (!sameLengthAfterRead(file, io, file_len)) {
+        const unchanged_dest = sameLengthAfterRead(file, io, file_len) catch |err| {
+            setFileErrorFmt("Read failed: cannot re-stat '{s}' after its read: {s}", .{ path, @errorName(err) });
+            @memset(buf[0..size], 0);
+            return null;
+        };
+        if (!unchanged_dest) {
             setFileErrorFmt("Read failed: '{s}' changed size during its read", .{path});
             @memset(buf[0..size], 0);
             return null;
@@ -428,7 +433,12 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
         if (n < size) {
             @memset(buf[n..size], 0);
         }
-        if (!sameLengthAfterRead(file, io, file_len)) {
+        const unchanged_buf = sameLengthAfterRead(file, io, file_len) catch |err| {
+            setFileErrorFmt("Read failed: cannot re-stat '{s}' after its read: {s}", .{ path, @errorName(err) });
+            std.c.free(buf);
+            return null;
+        };
+        if (!unchanged_buf) {
             setFileErrorFmt("Read failed: '{s}' changed size during its read", .{path});
             std.c.free(buf);
             return null;

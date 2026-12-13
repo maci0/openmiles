@@ -18,9 +18,11 @@ pub const max_file_load_bytes: u64 = 256 * 1024 * 1024;
 /// accepts a grown file's first `size_at_open` bytes as the whole image, so
 /// a file written concurrently with its load decodes truncated with no
 /// signal. Checked on the open handle after the read, before the image
-/// reaches a decoder. A stat failure is false: unprovable identity refuses.
-pub fn sameLengthAfterRead(file: anytype, io: anytype, size_at_open: u64) bool {
-    const now = file.length(io) catch return false;
+/// reaches a decoder. Returns `error.StatFailed` when the re-stat fails:
+/// the refusal is the same, but the caller's log must not pass a failed
+/// stat off as a size change. A length mismatch is false, not an error.
+pub fn sameLengthAfterRead(file: anytype, io: anytype, size_at_open: u64) !bool {
+    const now = file.length(io) catch return error.StatFailed;
     return now == size_at_open;
 }
 
@@ -70,9 +72,24 @@ test "sameLengthAfterRead accepts unchanged size and refuses grown or shrunk" {
     const f = try tmp.dir.createFile(io, "same.bin", .{});
     defer f.close(io);
     try f.writeStreamingAll(io, "abcd");
-    try testing.expect(sameLengthAfterRead(f, io, 4));
-    try testing.expect(!sameLengthAfterRead(f, io, 3));
-    try testing.expect(!sameLengthAfterRead(f, io, 5));
+    try testing.expect(try sameLengthAfterRead(f, io, 4));
+    try testing.expect(!(try sameLengthAfterRead(f, io, 3)));
+    try testing.expect(!(try sameLengthAfterRead(f, io, 5)));
+}
+
+test "sameLengthAfterRead reports a failed re-stat as StatFailed, never false" {
+    const io: std.Io = std.Io.Threaded.global_single_threaded.io();
+    // A stub whose length errors: sameLengthAfterRead must surface
+    // StatFailed so callers log the stat failure, not a phantom resize.
+    // (A real bad handle panics in std Debug: BADF is a programmer bug.)
+    const Stub = struct {
+        fn length(self: @This(), io_: std.Io) !u64 {
+            _ = self;
+            _ = io_;
+            return error.AccessDenied;
+        }
+    };
+    try testing.expectError(error.StatFailed, sameLengthAfterRead(Stub{}, io, 4));
 }
 
 test "isRegularKind accepts only a proven regular file" {
