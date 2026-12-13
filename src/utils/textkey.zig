@@ -188,15 +188,12 @@ fn encodedLen(cps: []const u21) usize {
     return total;
 }
 
-fn encodeInto(dest: []u8, cps: []const u21, truncate: bool) ?[]const u8 {
+fn encodeInto(dest: []u8, cps: []const u21) ?[]const u8 {
     var written: usize = 0;
     for (cps) |cp| {
         var buf: [4]u8 = undefined;
         const enc_len: usize = std.unicode.utf8Encode(cp, &buf) catch continue;
-        if (written + enc_len > dest.len) {
-            if (truncate) break;
-            return null;
-        }
+        if (written + enc_len > dest.len) return null;
         @memcpy(dest[written..][0..enc_len], buf[0..enc_len]);
         written += enc_len;
     }
@@ -273,7 +270,7 @@ fn allocNormalizedImpl(allocator: std.mem.Allocator, text: []const u8, fold_case
     defer composed.deinit();
     try composeAll(decomposed.items(), &composed);
     const out = try allocator.alloc(u8, encodedLen(composed.items()));
-    _ = encodeInto(out, composed.items(), false).?;
+    _ = encodeInto(out, composed.items()).?;
     return out;
 }
 
@@ -404,7 +401,7 @@ fn tryFolded(dest: []u8, text: []const u8) ?[]const u8 {
     defer composed.deinit();
     foldNormalize(text, &decomposed, &composed) catch return null;
     if (encodedLen(composed.items()) > dest.len) return null;
-    return encodeInto(dest, composed.items(), false);
+    return encodeInto(dest, composed.items());
 }
 
 /// Whether `a` and `b` agree after NFC normalization with case preserved:
@@ -460,7 +457,7 @@ fn tryNormalized(dest: []u8, text: []const u8) ?[]const u8 {
     canonicalOrder(decomposed.items());
     composeAll(decomposed.items(), &composed) catch return null;
     if (encodedLen(composed.items()) > dest.len) return null;
-    return encodeInto(dest, composed.items(), false);
+    return encodeInto(dest, composed.items());
 }
 
 fn hasNonAscii(text: []const u8) bool {
