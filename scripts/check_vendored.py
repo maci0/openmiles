@@ -375,6 +375,13 @@ def nested_problems(name):
             f"absent, so the bundled dr_* decoders gen_sbom.py inventories as MIT-0 "
             f"carry no stated grant"
         )
+    # c89atomic states no version macros, so its begin marker is the only
+    # stated extent gen_sbom.py inventories it from; absence leaves it unrecorded.
+    if "/* c89atomic.h begin */" not in (DEPS / name).read_text(errors="ignore"):
+        findings.append(
+            f"{name} NESTED-MISSING  states no c89atomic begin marker, so the "
+            f"bundled atomics header gen_sbom.py inventories is unchecked"
+        )
     return findings
 
 

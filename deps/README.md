@@ -9,6 +9,13 @@ OpenMiles uses single-file C headers as dependencies.
 - **Commit:** `9634bedb5b5a2ca38c1ee7108a9358a4e233f14d` (tag `0.11.25`)
 - **Purpose:** Cross-platform audio playback, mixing, and 3D spatialization.
 - **License:** MIT-0 / Public Domain (Dual-licensed)
+- **Bundled nested code:** [dr_wav](https://github.com/mackron/dr_libs)
+  v0.14.5, [dr_flac](https://github.com/mackron/dr_libs) v0.13.3, and
+  [dr_mp3](https://github.com/mackron/dr_libs) v0.7.3 as `ma_dr_*` sections,
+  plus [c89atomic](https://github.com/mackron/c89atomic) (unversioned; its
+  `c89atomic.h` begin/end markers bound the `ma_atomic_*` section). No
+  separate license banner, so the grant above covers them; the version
+  macros and markers are the SBOM record (`scripts/gen_sbom.py`).
 - **Local patches:** The digest in `SHA256SUMS` covers the patched
   bytes; reapply these after any upstream swap. Each is covered by a
   bit-exact test in `src/main_test.zig` (the `vendored PCM conversion`

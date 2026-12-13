@@ -620,12 +620,14 @@ def zig_component() -> dict[str, object]:
 # Only edges the manifests declare are recorded; the rest are leaves.
 DEPENDS_ON = {
     "yamllint": ("pyyaml", "pathspec"),
-    "miniaudio": ("dr_wav", "dr_flac", "dr_mp3"),
+    "miniaudio": ("dr_wav", "dr_flac", "dr_mp3", "c89atomic"),
 }
 
 
 # Third-party code nested in deps/miniaudio.h: dr_wav / dr_flac / dr_mp3 as
-# renamed ma_dr_* sections, each stating its version triple in macros; the
+# renamed ma_dr_* sections, each stating its version triple in macros, and
+# c89atomic as the ma_atomic_* section between its begin/end markers, which
+# states no version macros at all; the
 # sections carry no license banner, so their grant is the file-tail grant
 # (Public Domain / MIT-0) nested_licenses() reads from the bytes, checked
 # against GPL_COMPATIBLE like a top-level header's. The header digest in
@@ -662,11 +664,17 @@ NESTED_IN_MINIAUDIO = (
         "https://github.com/mackron/dr_libs",
         "Bundled MP3 decoder inside miniaudio.h",
     ),
+    (
+        "c89atomic",
+        "",
+        "https://github.com/mackron/c89atomic",
+        "Bundled atomics header inside miniaudio.h",
+    ),
 )
 
 
 def nested_components() -> list[dict[str, object]]:
-    """One component per dr_* decoder bundled inside deps/miniaudio.h."""
+    """One component per bundled section inside deps/miniaudio.h."""
     text = (DEPS / "miniaudio.h").read_text(encoding="utf-8", errors="replace")
     recorded, _malformed = read_sums()
     parent_digest = recorded.get("miniaudio.h")
@@ -685,16 +693,27 @@ def nested_components() -> list[dict[str, object]]:
     check_redistributable(licenses, "deps/miniaudio.h bundled dr_*")
     components = []
     for name, prefix, url, purpose in NESTED_IN_MINIAUDIO:
+        # c89atomic states no version macros: its begin/end markers are the
+        # sections's only stated extent, so inventory it unversioned under
+        # the parent digest rather than fail on a triple it never carries.
+        if not prefix and "/* c89atomic.h begin */" not in text:
+            sys.exit(
+                "error: deps/miniaudio.h states no c89atomic begin marker; "
+                "cannot inventory bundled c89atomic"
+            )
         parts = []
-        for suffix in ("MAJOR", "MINOR", "REVISION"):
-            m = re.search(rf"^#define\s+{prefix}_VERSION_{suffix}\s+(\d+)\s*$", text, re.MULTILINE)
-            if m is None:
-                sys.exit(
-                    f"error: deps/miniaudio.h states no {prefix}_VERSION_{suffix}; "
-                    f"cannot inventory bundled {name}"
+        if prefix:
+            for suffix in ("MAJOR", "MINOR", "REVISION"):
+                m = re.search(
+                    rf"^#define\s+{prefix}_VERSION_{suffix}\s+(\d+)\s*$", text, re.MULTILINE
                 )
-            parts.append(m.group(1))
-        version = ".".join(parts)
+                if m is None:
+                    sys.exit(
+                        f"error: deps/miniaudio.h states no {prefix}_VERSION_{suffix}; "
+                        f"cannot inventory bundled {name}"
+                    )
+                parts.append(m.group(1))
+        version = ".".join(parts) if parts else "unknown"
         components.append(
             {
                 "type": "library",

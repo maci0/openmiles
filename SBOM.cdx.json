@@ -273,6 +273,48 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:generic/c89atomic@unknown",
+      "name": "c89atomic",
+      "version": "unknown",
+      "scope": "required",
+      "description": "Bundled atomics header inside miniaudio.h",
+      "purl": "pkg:generic/c89atomic@unknown",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT-0"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f8859da6e15f77be1cb37323bc07ad90f485ffa6cbcd3da17cde31526822a9b9"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/mackron/c89atomic"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:file",
+          "value": "deps/miniaudio.h"
+        },
+        {
+          "name": "openmiles:hash-of",
+          "value": "deps/miniaudio.h"
+        },
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:pypi/pefile@2024.8.26",
       "name": "pefile",
       "version": "2024.8.26",
@@ -1280,7 +1322,8 @@
         "pkg:generic/TinyMidiLoader@0.7",
         "pkg:generic/dr_wav@0.14.5",
         "pkg:generic/dr_flac@0.13.3",
-        "pkg:generic/dr_mp3@0.7.3"
+        "pkg:generic/dr_mp3@0.7.3",
+        "pkg:generic/c89atomic@unknown"
       ]
     },
     {
@@ -1288,7 +1331,8 @@
       "dependsOn": [
         "pkg:generic/dr_wav@0.14.5",
         "pkg:generic/dr_flac@0.13.3",
-        "pkg:generic/dr_mp3@0.7.3"
+        "pkg:generic/dr_mp3@0.7.3",
+        "pkg:generic/c89atomic@unknown"
       ]
     },
     {
@@ -1309,6 +1353,10 @@
     },
     {
       "ref": "pkg:generic/dr_mp3@0.7.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:generic/c89atomic@unknown",
       "dependsOn": []
     },
     {

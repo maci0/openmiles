@@ -734,6 +734,16 @@ def contributing_problems(floor, pins):
             file=sys.stderr,
         )
         bad.append("CONTRIBUTING uv install")
+    zig_row = next((ln for ln in text.splitlines() if ln.startswith("| Zig |")), "")
+    if "ZIG_LINUX_SHA256" not in zig_row or "ZIG_WINDOWS_SHA256" not in zig_row:
+        print(
+            "CONTRIBUTING.md UNVERIFIED  the Zig row does not name the "
+            "ZIG_LINUX_SHA256/ZIG_WINDOWS_SHA256-verified tarballs both workflows "
+            "check before extraction; a bare download-page link names an "
+            "unverified fetch",
+            file=sys.stderr,
+        )
+        bad.append("CONTRIBUTING Zig install")
     # The setup block runs verbatim, so its hash checks must sit between
     # each download and its tar, scoped per tarball like the workflows:
     # an unscoped pair would let the uv check cover shellcheck's tar.
