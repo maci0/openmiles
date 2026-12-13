@@ -592,7 +592,7 @@ temp-directory resolution. Other environment variables have no effect.
 |----------|--------|---------|--------|
 | `OPENMILES_DEBUG` | `1`/`0`, `true`/`false`, `yes`/`no`, `on`/`off`, any case, surrounding whitespace ignored | logging on in a Debug build, off otherwise | Verbose trace to the debug log and to the debugger, capped at 64 MiB |
 | `OPENMILES_LOG_PATH` | a file path, absolute or relative to the current directory, at most 1023 bytes | `openmiles.log` in the current directory | Where the debug log is written |
-| `TMPDIR` | an absolute directory path of at most 778 bytes | unused on Windows, the game directory on other systems | Where the in-memory ASI plugin image is unpacked before it is loaded |
+| `TMPDIR` | an absolute directory path of at most 778 bytes | unused on Windows, `/tmp` on other systems | Where the in-memory ASI plugin image is unpacked before it is loaded |
 | `TMP`, then `TEMP` (Windows only) | a directory path, at most 259 UTF-16 units | the user profile directory | The same directory on Windows, through `GetTempPathW`; a `%TEMP%` too long to hold the image name is reported and the image goes to the game directory |
 
 Windows ignores `TMPDIR`. Other platforms ignore `TMP` and `TEMP`. On
@@ -616,9 +616,8 @@ temporary directory that proves unusable (the platform resolves none, it leaves
 no room for the image name under the path limit, or the image cannot be
 written there) is also reported on stderr: each case ends with the image
 unpacked into the game directory, and an operator whose `TMPDIR` is wrong
-would otherwise never learn why. An unset `TMPDIR` on other platforms is
-the same fallback silently: POSIX names no second variable to fall through
-to. On Windows the report names the cause it
+would otherwise never learn why. An unset `TMPDIR` on other platforms uses
+`/tmp` silently. On Windows the report names the cause it
 found, distinguishing a `%TEMP%` that does not fit `MAX_PATH`, one that will
 not convert to a path this build can use, and no temporary directory at all.
 

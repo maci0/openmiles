@@ -290,6 +290,21 @@ command -v od >/dev/null 2>&1 || {
   echo "error: od not found on PATH (needed to check that the DLL is a 32-bit PE)" >&2
   exit 1
 }
+command -v dd >/dev/null 2>&1 || {
+  echo "error: dd not found on PATH (needed to check that the DLL is a 32-bit PE)" >&2
+  exit 1
+}
+
+# PE field reads: hex bytes at a byte offset, for require_i386_pe below.
+# `od -j`/`-N` are GNU-only (BSD/macOS od has neither flag; its -j names a
+# label skip in blocks), so skip and count with `dd` instead, which every
+# BSD and GNU userland has, and dump the few bytes with plain `od -An -tx1`.
+pe_read() {
+  local off=${1} count=${2} f=${3} raw
+  raw=$(dd if="${f}" bs=1 skip="${off}" count="${count}" 2>/dev/null |
+    od -An -tx1 2>/dev/null) || return 1
+  printf '%s' "${raw//[[:space:]]/}"
+}
 
 # Timestamps: GNU `touch -d @epoch`; BSD touch takes only `-t`, with the epoch
 # read by `date -r` (BSD) or `date -d @` (GNU). Same instant either way, TZ is
@@ -401,22 +416,21 @@ done
 # release.yml checks with objdump; the README documents this script as the
 # local path, so it checks too.
 #
-# od, not `file` (output varies by locale and version); multi-byte fields are
-# assembled from hex by hand so big-endian hosts read the same values.
+# Checked byte fields (pe_read above), not `file` (output varies by locale
+# and version); multi-byte fields are assembled from hex by hand so
+# big-endian hosts read the same values.
 require_i386_pe() {
-  local f=${1} size sig_raw sig lfanew_raw lfanew_hex off pe_raw pe machine_raw machine opt_magic_raw opt_magic chars_raw chars_hex chars bit
+  local f=${1} size sig lfanew_hex off pe machine opt_magic chars_hex chars bit
   size=$(wc -c < "${f}")
   # DOS stub, then the little-endian 4-byte offset of the PE header at 0x3c.
   # Each od read is its own assignment so a failed read is not masked by the
   # whitespace strip after it.
-  sig_raw=$(od -An -tx1 -N2 "${f}" 2>/dev/null) || return 1
-  sig=${sig_raw//[[:space:]]/}
+  sig=$(pe_read 0 2 "${f}") || return 1
   if [ "${sig}" != "4d5a" ]; then
     echo "error: ${f} is not a PE image (no MZ signature at offset 0)" >&2
     return 1
   fi
-  lfanew_raw=$(od -An -tx1 -j60 -N4 "${f}" 2>/dev/null) || return 1
-  lfanew_hex=${lfanew_raw//[[:space:]]/}
+  lfanew_hex=$(pe_read 60 4 "${f}") || return 1
   if [ "${#lfanew_hex}" -ne 8 ]; then
     echo "error: ${f} is ${size} bytes, too short to hold a PE header" >&2
     return 1
@@ -427,15 +441,13 @@ require_i386_pe() {
     echo "error: ${f} has no PE header where its own header points (offset ${off})" >&2
     return 1
   fi
-  pe_raw=$(od -An -tx1 -j "${off}" -N4 "${f}" 2>/dev/null) || return 1
-  pe=${pe_raw//[[:space:]]/}
+  pe=$(pe_read "${off}" 4 "${f}") || return 1
   if [ "${pe}" != "50450000" ]; then
     echo "error: ${f} has no PE signature at offset ${off}" >&2
     return 1
   fi
   # IMAGE_FILE_MACHINE_I386, 0x014c, little-endian on disk.
-  machine_raw=$(od -An -tx1 -j $((off + 4)) -N2 "${f}" 2>/dev/null) || return 1
-  machine=${machine_raw//[[:space:]]/}
+  machine=$(pe_read $((off + 4)) 2 "${f}") || return 1
   if [ "${machine}" != "4c01" ]; then
     echo "error: ${f} is a PE image but not 32-bit x86 (machine 0x${machine})" >&2
     return 1
@@ -445,14 +457,12 @@ require_i386_pe() {
   # ASLR) and NX_COMPAT (0x0100, DEP) by default and the release workflow
   # asserts both with objdump; assert them here too so a linker bump that drops
   # them cannot ship through the local path.
-  opt_magic_raw=$(od -An -tx1 -j $((off + 24)) -N2 "${f}" 2>/dev/null) || return 1
-  opt_magic=${opt_magic_raw//[[:space:]]/}
+  opt_magic=$(pe_read $((off + 24)) 2 "${f}") || return 1
   if [ "${opt_magic}" != "0b01" ]; then
     echo "error: ${f} is not a PE32 image (optional-header magic 0x${opt_magic})" >&2
     return 1
   fi
-  chars_raw=$(od -An -tx1 -j $((off + 24 + 70)) -N2 "${f}" 2>/dev/null) || return 1
-  chars_hex=${chars_raw//[[:space:]]/}
+  chars_hex=$(pe_read $((off + 24 + 70)) 2 "${f}") || return 1
   if [ "${#chars_hex}" -ne 4 ]; then
     echo "error: ${f} is ${size} bytes, too short to hold DllCharacteristics" >&2
     return 1
@@ -464,10 +474,8 @@ require_i386_pe() {
   # (28 bytes, zero except the content-hash timestamp) with no CodeView record
   # (type 2) and no PDB path. So read the record and reject a CodeView type
   # instead of requiring a zero entry, which the shipped DLL never has.
-  dbg_rva_raw=$(od -An -tx1 -j $((off + 24 + 144)) -N4 "${f}" 2>/dev/null) || return 1
-  dbg_rva_hex=${dbg_rva_raw//[[:space:]]/}
-  dbg_sz_raw=$(od -An -tx1 -j $((off + 24 + 148)) -N4 "${f}" 2>/dev/null) || return 1
-  dbg_sz_hex=${dbg_sz_raw//[[:space:]]/}
+  dbg_rva_hex=$(pe_read $((off + 24 + 144)) 4 "${f}") || return 1
+  dbg_sz_hex=$(pe_read $((off + 24 + 148)) 4 "${f}") || return 1
   dbg_rva=$((16#${dbg_rva_hex:6:2} * 16777216 + 16#${dbg_rva_hex:4:2} * 65536 + 16#${dbg_rva_hex:2:2} * 256 + 16#${dbg_rva_hex:0:2}))
   dbg_sz=$((16#${dbg_sz_hex:6:2} * 16777216 + 16#${dbg_sz_hex:4:2} * 65536 + 16#${dbg_sz_hex:2:2} * 256 + 16#${dbg_sz_hex:0:2}))
   # A Debug build emits no Debug Directory at all (size 0, verified:
@@ -487,22 +495,17 @@ require_i386_pe() {
     # Map the RVA through the section table (after the optional header) to
     # the record on disk; IMAGE_DEBUG_TYPE_CODEVIEW = 2 is at byte 12 of the
     # 28-byte IMAGE_DEBUG_DIRECTORY.
-    nsec_raw=$(od -An -tx1 -j $((off + 6)) -N2 "${f}" 2>/dev/null) || return 1
-    nsec_hex=${nsec_raw//[[:space:]]/}
-    optsz_raw=$(od -An -tx1 -j $((off + 20)) -N2 "${f}" 2>/dev/null) || return 1
-    optsz_hex=${optsz_raw//[[:space:]]/}
+    nsec_hex=$(pe_read $((off + 6)) 2 "${f}") || return 1
+    optsz_hex=$(pe_read $((off + 20)) 2 "${f}") || return 1
     nsec=$((16#${nsec_hex:2:2} * 256 + 16#${nsec_hex:0:2}))
     optsz=$((16#${optsz_hex:2:2} * 256 + 16#${optsz_hex:0:2}))
     dbg_off=-1
     i=0
     while [ "${i}" -lt "${nsec}" ]; do
       sbase=$((off + 24 + optsz + i * 40))
-      va_raw=$(od -An -tx1 -j $((sbase + 12)) -N4 "${f}" 2>/dev/null) || return 1
-      va_hex=${va_raw//[[:space:]]/}
-      vs_raw=$(od -An -tx1 -j $((sbase + 8)) -N4 "${f}" 2>/dev/null) || return 1
-      vs_hex=${vs_raw//[[:space:]]/}
-      rp_raw=$(od -An -tx1 -j $((sbase + 20)) -N4 "${f}" 2>/dev/null) || return 1
-      rp_hex=${rp_raw//[[:space:]]/}
+      va_hex=$(pe_read $((sbase + 12)) 4 "${f}") || return 1
+      vs_hex=$(pe_read $((sbase + 8)) 4 "${f}") || return 1
+      rp_hex=$(pe_read $((sbase + 20)) 4 "${f}") || return 1
       va=$((16#${va_hex:6:2} * 16777216 + 16#${va_hex:4:2} * 65536 + 16#${va_hex:2:2} * 256 + 16#${va_hex:0:2}))
       vs=$((16#${vs_hex:6:2} * 16777216 + 16#${vs_hex:4:2} * 65536 + 16#${vs_hex:2:2} * 256 + 16#${vs_hex:0:2}))
       rp=$((16#${rp_hex:6:2} * 16777216 + 16#${rp_hex:4:2} * 65536 + 16#${rp_hex:2:2} * 256 + 16#${rp_hex:0:2}))
@@ -516,8 +519,7 @@ require_i386_pe() {
       echo "error: ${f} Debug Directory RVA ${dbg_rva} maps to no section" >&2
       return 1
     fi
-    typ_raw=$(od -An -tx1 -j $((dbg_off + 12)) -N4 "${f}" 2>/dev/null) || return 1
-    typ_hex=${typ_raw//[[:space:]]/}
+    typ_hex=$(pe_read $((dbg_off + 12)) 4 "${f}") || return 1
     typ=$((16#${typ_hex:6:2} * 16777216 + 16#${typ_hex:4:2} * 65536 + 16#${typ_hex:2:2} * 256 + 16#${typ_hex:0:2}))
     if [ "${typ}" -eq 2 ]; then
       echo "error: ${f} is not stripped (Debug Directory carries a CodeView record)" >&2

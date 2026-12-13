@@ -41,6 +41,20 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.21] - 2026-12-13
+
+### Fixed
+
+- `AIL_set_error` copies at most the stored error-string length, so a
+  null-terminated error string cannot run the copy past the global buffer;
+  the bounds test is deterministic (`2b73d65`, `ff7198a`).
+- A log path naming a device through an NTFS stream spelling (`"CON:stream"`)
+  is refused as a device, its stem ending at `:` as at `.` (`360cb4f`).
+- Active-sample polling, filter detach, and ended-token unmark each scan
+  once instead of rescanning or shifting the list tail (`621568a`).
+- `readWholeFile` logs the underlying open cause before narrowing it to
+  `FileOpenFailed` (`e30dd46`).
+
 ## [0.14.20] - 2026-12-13
 
 ### Fixed
@@ -55,6 +69,13 @@ OpenMiles records notable changes using
   (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`), as the
   Release process above prescribes. This change also lands the
   security-review fixes recorded under `## [0.14.17]` below.
+
+- The release packager's PE check now reads fields with `dd` + `od`
+  (`scripts/package_release.sh`): `od -j`/`-N` are GNU-only, so a BSD/macOS
+  host failed the check despite its `shasum`/`touch -t` fallbacks. A POSIX
+  `TMPDIR` unset now defaults to `/tmp` instead of the game directory
+  (`src/api/rib.zig`), matching `P_tmpdir`; a set-but-invalid `TMPDIR` is
+  still reported and refused.
 
 ## [0.14.19] - 2026-12-12
 
@@ -4443,7 +4464,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.20...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.21...HEAD
+[0.14.21]: https://github.com/maci0/openmiles/compare/v0.14.20...v0.14.21
 [0.14.20]: https://github.com/maci0/openmiles/compare/v0.14.19...v0.14.20
 [0.14.19]: https://github.com/maci0/openmiles/compare/v0.14.18...v0.14.19
 [0.14.18]: https://github.com/maci0/openmiles/compare/v0.14.17...v0.14.18

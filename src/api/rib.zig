@@ -249,12 +249,21 @@ fn tempDir(buf: []u8) ?[]const u8 {
             return null;
         };
     }
-    // TMPDIR per POSIX; the caller falls back to the game directory (the cwd
+    // TMPDIR per POSIX, /tmp when unset (the P_tmpdir default every POSIX
+    // libc defines); the caller falls back to the game directory (the cwd
     // under Wine). A set but unusable TMPDIR is reported, or the operator
-    // never learns why the image landed in the game directory. Unset is the
-    // same fallback silently: POSIX names no second variable to fall through
-    // to (as Windows does), so there is nothing misconfigured to report.
-    const tmp = std.c.getenv("TMPDIR") orelse return null;
+    // never learns why the image landed in the game directory. Unset keeps
+    // the silent /tmp default, so there is nothing misconfigured to report.
+    // A set empty TMPDIR is not the default case: it is reported and refused
+    // below, not silently replaced by /tmp.
+    const tmp = std.c.getenv("TMPDIR") orelse {
+        if (buf.len <= "/tmp".len) {
+            reportTempDir("the platform temporary directory", "is too long to use");
+            return null;
+        }
+        @memcpy(buf[0.."/tmp".len], "/tmp");
+        return appendSeparator(buf, buf[0.."/tmp".len]);
+    };
     return configuredTempDir(std.mem.span(@as([*:0]const u8, tmp)), buf);
 }
 
