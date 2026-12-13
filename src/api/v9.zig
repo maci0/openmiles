@@ -568,11 +568,11 @@ pub fn AIL_enqueue_event_context(token: ?*i32, system: ?*anyopaque) callconv(.wi
 pub fn AIL_enqueue_event_end_named(token: i32, name: ?*anyopaque) callconv(.winapi) u64 {
     return openmiles.miles_events.enqueueEventEndNamed(token, name);
 }
-pub fn AIL_enqueue_event_selection(token: ?*i32, selection: u32) callconv(.winapi) i32 {
-    return openmiles.miles_events.enqueueEventSelection(token, selection);
+pub fn AIL_enqueue_event_selection(token: ?*i32, _: u32) callconv(.winapi) i32 {
+    return if (token) |t| t.* else 0;
 }
-pub fn AIL_enqueue_event_filter(token: ?*i32, filter: u64) callconv(.winapi) i32 {
-    return openmiles.miles_events.enqueueEventFilter(token, filter);
+pub fn AIL_enqueue_event_filter(token: ?*i32, _: u64) callconv(.winapi) i32 {
+    return if (token) |t| t.* else 0;
 }
 pub fn AIL_enqueue_event_variablef(token: ?*i32, name: ?*anyopaque, value: f32) callconv(.winapi) i32 {
     return openmiles.miles_events.enqueueEventVariablef(token, name, value);
@@ -580,11 +580,11 @@ pub fn AIL_enqueue_event_variablef(token: ?*i32, name: ?*anyopaque, value: f32) 
 pub fn AIL_enqueue_event_buffer(token: ?*i32, user_buffer: ?*anyopaque, user_buffer_len: i32, _: i32) callconv(.winapi) i32 {
     return openmiles.miles_events.enqueueEventBuffer(token, user_buffer, user_buffer_len, 0);
 }
-pub fn AIL_enqueue_event_position(token: ?*i32, x: f32, y: f32, z: f32) callconv(.winapi) i32 {
-    return openmiles.miles_events.enqueueEventPosition(token, x, y, z);
+pub fn AIL_enqueue_event_position(token: ?*i32, _: f32, _: f32, _: f32) callconv(.winapi) i32 {
+    return if (token) |t| t.* else 0;
 }
-pub fn AIL_enqueue_event_velocity(token: ?*i32, x: f32, y: f32, z: f32, w: f32) callconv(.winapi) i32 {
-    return openmiles.miles_events.enqueueEventVelocity(token, x, y, z, w);
+pub fn AIL_enqueue_event_velocity(token: ?*i32, _: f32, _: f32, _: f32, _: f32) callconv(.winapi) i32 {
+    return if (token) |t| t.* else 0;
 }
 pub fn AIL_event_system_command_queue_remaining() callconv(.winapi) u32 {
     return openmiles.miles_events.eventSystemCommandQueueRemaining();

@@ -1357,12 +1357,6 @@ pub fn enqueueEventEndNamed(token: i32, name: ?*anyopaque) u64 {
     _ = pending.system;
     return enqueueParse(found.data, pending.user_buffer, pending.user_buffer_len, 0);
 }
-pub fn enqueueEventSelection(token: ?*i32, _: u32) i32 {
-    return tokenValue(token);
-}
-pub fn enqueueEventFilter(token: ?*i32, _: u64) i32 {
-    return tokenValue(token);
-}
 pub fn enqueueEventVariablef(token: ?*i32, name: ?*anyopaque, value: f32) i32 {
     const tok = tokenValue(token);
     const nm = name orelse return tok;
@@ -1390,12 +1384,6 @@ pub fn enqueueEventBuffer(token: ?*i32, user_buffer: ?*anyopaque, user_buffer_le
         p.user_buffer_len = user_buffer_len;
     }
     return tok;
-}
-pub fn enqueueEventPosition(token: ?*i32, _: f32, _: f32, _: f32) i32 {
-    return tokenValue(token);
-}
-pub fn enqueueEventVelocity(token: ?*i32, _: f32, _: f32, _: f32, _: f32) i32 {
-    return tokenValue(token);
 }
 pub fn eventSystemCommandQueueRemaining() u32 {
     g_pending_mutex.lockUncancelable(io);

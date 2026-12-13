@@ -299,6 +299,16 @@ fn stagedName(path: []const u8, buf: []u8) ![]const u8 {
 
 const staged_permissions: std.Io.File.Permissions = if (builtin.os.tag == .windows) .default_file else .fromMode(0o600);
 
+fn removeStaged(io: std.Io, tmp: []const u8, path: []const u8, why: []const u8, err: ?anyerror) void {
+    deleteFile(io, tmp) catch |del_err| {
+        if (err) |e| {
+            log("fs_compat: cannot remove staged neighbour '{s}' after {s} onto '{s}' ({any}: {any}); it stays on disk\n", .{ tmp, why, path, e, del_err });
+        } else {
+            log("fs_compat: cannot remove staged neighbour '{s}' after {s} '{s}' ({any}); it stays on disk\n", .{ tmp, why, path, del_err });
+        }
+    };
+}
+
 /// Write `bytes` whole to `path` through an exclusive staging neighbour in
 /// the same directory, renaming over `path` only once every byte is stored
 /// and synced. A short or failed write removes the neighbour and leaves any
@@ -326,23 +336,17 @@ pub fn writeWholeFile(io: std.Io, path: []const u8, bytes: []const u8) !usize {
     const len = writeLength(path, bytes.len);
     tmpf.writeStreamingAll(io, bytes[0..len]) catch |err| {
         tmpf.close(io);
-        deleteFile(io, tmp) catch |del_err| {
-            log("fs_compat: cannot remove staged neighbour '{s}' after a failed write onto '{s}' ({any}: {any}); it stays on disk\n", .{ tmp, path, err, del_err });
-        };
+        removeStaged(io, tmp, path, "a failed write", err);
         return err;
     };
     tmpf.sync(io) catch |err| {
         tmpf.close(io);
-        deleteFile(io, tmp) catch |del_err| {
-            log("fs_compat: cannot remove staged neighbour '{s}' after a failed sync onto '{s}' ({any}: {any}); it stays on disk\n", .{ tmp, path, err, del_err });
-        };
+        removeStaged(io, tmp, path, "a failed sync", err);
         return err;
     };
     tmpf.close(io);
     if (len != bytes.len) {
-        deleteFile(io, tmp) catch |del_err| {
-            log("fs_compat: cannot remove staged neighbour '{s}' after a short write onto '{s}' ({any}); it stays on disk\n", .{ tmp, path, del_err });
-        };
+        removeStaged(io, tmp, path, "a short write", null);
         return error.ShortWrite;
     }
     // Re-check the final component just before the rename: a symlink
@@ -352,17 +356,13 @@ pub fn writeWholeFile(io: std.Io, path: []const u8, bytes: []const u8) !usize {
     // itself, never its target, so the residual is a replaced link entry.
     if (std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false })) |st| {
         if (!limits.isRegularKind(st.kind)) {
-            deleteFile(io, tmp) catch |del_err| {
-                log("fs_compat: cannot remove staged neighbour '{s}' after refusing a link at '{s}' ({any}); it stays on disk\n", .{ tmp, path, del_err });
-            };
+            removeStaged(io, tmp, path, "refusing a link at", null);
             return error.PathAlreadyExists;
         }
     } else |err| switch (err) {
         error.FileNotFound => {},
         else => {
-            deleteFile(io, tmp) catch |del_err| {
-                log("fs_compat: cannot remove staged neighbour '{s}' after a failed stat of '{s}' ({any}); it stays on disk\n", .{ tmp, path, del_err });
-            };
+            removeStaged(io, tmp, path, "a failed stat of", null);
             return err;
         },
     }
@@ -373,9 +373,7 @@ pub fn writeWholeFile(io: std.Io, path: []const u8, bytes: []const u8) !usize {
     // staging neighbour shares the destination's directory, so both
     // paths are absolute together or relative together.
     (if (std.fs.path.isAbsolute(path)) std.Io.Dir.renameAbsolute(tmp, path, io) else std.Io.Dir.cwd().rename(tmp, std.Io.Dir.cwd(), path, io)) catch |err| {
-        deleteFile(io, tmp) catch |del_err| {
-            log("fs_compat: cannot remove staged neighbour '{s}' after a failed rename onto '{s}' ({any}); it stays on disk\n", .{ tmp, path, del_err });
-        };
+        removeStaged(io, tmp, path, "a failed rename onto", null);
         return err;
     };
     return len;
