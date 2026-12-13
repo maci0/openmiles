@@ -123,8 +123,10 @@ grown/short-read refusal, is the mitigation to test).
   rename or log-append regular-file gates. A caller-allocation claim
   (`AIL_mem_alloc_lock` / `AIL_mem_alloc_lock_info` / `MSS_alloc_info`)
   past the same 256 MiB bound is refused whole rather than reaching
-  `malloc`; an unterminated `AIL_set_error` string is bounded at the
-  error buffer instead of scanning past its allocation.
+  `malloc`; an unterminated caller string at any entry point that reads
+  one (including `AIL_set_error`, bounded at the error buffer) is
+  refused with that entry point's failure value instead of scanning
+  past its allocation.
 - Growth of the v9 pending-enqueue token map past its 256-live-token cap
   (`AIL_enqueue_event_start` entries removed only by end or cancel; past
   the ceiling a start returns its token untracked, with an error and no
