@@ -89,6 +89,18 @@ OpenMiles records notable changes using
   variable spelling and covers `test`, `test-shipped`, and
   `test-baseline` through one name.
 
+- Fix `make lint` failures: wrap the two 131-character workflow lines
+  (`ci.yml`/`release.yml` `GIT_CONFIG_*`/`GIT_TRACE*` unset loops, now
+  failing closed with `|| exit 1`) under yamllint's 120 limit, drop the
+  `|| return 1` `pe_read` calls in `scripts/package_release.sh` that
+  disabled errexit for `require_i386_pe` (SC2310; each read now rejects
+  on width/value), capture `zip -v`/`objdump --version` before `head`
+  so `pipefail` cannot SIGPIPE the version pins, clean the repeat
+  archive on every exit in `release.yml`, and clear the seven ruff
+  findings (extracted trap/judge helpers in `check_build_modes.py`,
+  `list.extend` in `check_test_skips.py`, scoped ignores and a
+  non-`token` loop name in the gate helpers).
+
 ### Changed
 
 - `RIB_type_string` now switches on the named closed set

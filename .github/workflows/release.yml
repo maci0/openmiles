@@ -111,7 +111,9 @@ jobs:
       - name: Pin SOURCE_DATE_EPOCH to the tagged commit
         run: |
           set -euo pipefail
-          for _omv in $(compgen -e GIT_ 2>/dev/null); do unset "${_omv}"; done; unset _omv
+          for _omv in $(compgen -e GIT_ 2>/dev/null); do
+            unset "${_omv}" || exit 1
+          done; unset _omv
           epoch=$(git log -1 --format=%ct)
           echo "SOURCE_DATE_EPOCH=${epoch}" >> "${GITHUB_ENV}"
 
@@ -474,8 +476,8 @@ jobs:
           # build via the Makefile's OBJDUMP_VERSION (check-pins enforces).
           objdump_version=$(sed -n 's/^OBJDUMP_VERSION := //p' Makefile)
           [ -n "${objdump_version}" ] || { echo "no OBJDUMP_VERSION in the Makefile" >&2; exit 1; }
-          objdump_version_line=$(objdump --version | head -1)
-          have=$(printf '%s\n' "${objdump_version_line}" | grep -oE '[0-9]+\.[0-9]+' | head -1)
+          objdump_version_line=$(objdump --version)
+          have=$(printf '%s\n' "${objdump_version_line}" | grep -oE '[0-9]+\.[0-9]+' | head -n 1)
           [ "${have}" = "${objdump_version}" ] \
             || { echo "objdump ${objdump_version} required, found ${have}" >&2; exit 1; }
           hdr=$(objdump -f "${dll}")
@@ -588,7 +590,8 @@ jobs:
           set -euo pipefail
           version=$(sed -n 's/^ZIP_VERSION := //p' Makefile)
           [ -n "${version}" ] || { echo "no ZIP_VERSION in the Makefile" >&2; exit 1; }
-          have=$(zip -v 2>/dev/null | sed -n 's/^This is Zip \([^ ]*\).*/\1/p' | head -1)
+          zip_v=$(zip -v 2>/dev/null)
+          have=$(printf '%s\n' "${zip_v}" | sed -n 's/^This is Zip \([^ ]*\).*/\1/p' | head -n 1)
           [ -n "${have}" ] || { echo "could not read zip version from 'zip -v'" >&2; exit 1; }
           [ "${have}" = "${version}" ] || { echo "zip ${version} required, found ${have}" >&2; exit 1; }
 
@@ -601,7 +604,8 @@ jobs:
       - name: Verify the archive is reproducible
         run: |
           _t0=${SECONDS}
-          trap 'echo "timing: check-archive-repro $((SECONDS - _t0))s"' EXIT
+          trap 'echo "timing: check-archive-repro $((SECONDS - _t0))s"; rm -f "${RUNNER_TEMP}/repeat.zip" \
+            "${RUNNER_TEMP}/repeat.zip.sha256"' EXIT
           set -euo pipefail
           # Package again and compare byte for byte: the archive must depend
           # only on the staged entries and their epoch, so host input (a

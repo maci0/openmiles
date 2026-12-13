@@ -368,17 +368,44 @@ def _line_segment(scan_raw: str, raw: str, raw_matches: list, matches: list, i: 
 
 
 def _trap_label(raw: str) -> tuple[bool, str | None]:
-    """Return (trap_timed, trap_label_step) for one raw line's EXIT-trap label."""
-    label = TIMING_RE.search(raw).group(1)  # type: ignore[union-attr]
+    """Trap-timing state a line sets: (times all later commands, label step)."""
+    if "trap" not in raw or not TIMING_RE.search(raw):
+        return False, None
+    label_m = TIMING_RE.search(raw)
+    label = label_m.group(1) if label_m else ""
     tokens = re.findall(r"[A-Za-z][\w-]*", label.split("$", 1)[0])
-    timed = "zig build" in raw
-    step: str | None = None
+    times_all = False
+    label_step: str | None = None
     if tokens[:2] == ["zig", "build"]:
-        timed = True
-        step = tokens[2] if len(tokens) > 2 else ""  # ruff: ignore[magic-value-comparison]
+        times_all = True
+        label_step = tokens[2] if len(tokens) > 2 else ""  # ruff: ignore[magic-value-comparison]
     elif tokens:
-        step = tokens[0]
-    return timed, step
+        label_step = tokens[0]
+    if "zig build" in raw:
+        times_all = True
+    return times_all, label_step
+
+
+def _judge_line(shown: str, raw: str, line: str, *, timed: bool, lineno: int) -> list[str]:
+    """Judge every `zig build` match on one command line."""
+    problems = []
+    scan_raw = _QUOTED_EXE_RE.sub(r"\2\3", raw)
+    raw_matches = list(ZIG_BUILD_RE.finditer(scan_raw))
+    matches = list(ZIG_BUILD_RE.finditer(line))
+    for i, m in enumerate(matches):
+        segment = _line_segment(scan_raw, raw, raw_matches, matches, i)
+        ctx = _JudgeContext(
+            shown,
+            raw,
+            timed=timed,
+            variable=bool(_VARIABLE_STEP_RE.search(segment)),
+            segment=segment,
+        )
+        problems += _judge(ctx, lineno, m.group(0))
+    if not matches and _VARIABLE_STEP_RE.search(raw):
+        ctx = _JudgeContext(shown, raw, timed=timed, variable=True)
+        problems += _judge(ctx, lineno, "zig build")
+    return problems
 
 
 def problems_for(path: Path, text: str) -> list[str]:
@@ -428,22 +455,7 @@ def problems_for(path: Path, text: str) -> list[str]:
         # Scan the exe-unquoted raw line (quoted flags stay, for the
         # segment search) so a quoted executable counts as a match
         # here as it does in the stripped line.
-        scan_raw = _QUOTED_EXE_RE.sub(r"\2\3", raw)
-        raw_matches = list(ZIG_BUILD_RE.finditer(scan_raw))
-        matches = list(ZIG_BUILD_RE.finditer(line))
-        for i, m in enumerate(matches):
-            segment = _line_segment(scan_raw, raw, raw_matches, matches, i)
-            ctx = _JudgeContext(
-                shown,
-                raw,
-                timed=timed,
-                variable=bool(_VARIABLE_STEP_RE.search(segment)),
-                segment=segment,
-            )
-            problems += _judge(ctx, lineno, m.group(0))
-        if not matches and _VARIABLE_STEP_RE.search(raw):
-            ctx = _JudgeContext(shown, raw, timed=timed, variable=True)
-            problems += _judge(ctx, lineno, "zig build")
+        problems += _judge_line(shown, raw, line, timed=timed, lineno=lineno)
     return problems
 
 

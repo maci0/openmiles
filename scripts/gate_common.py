@@ -401,7 +401,7 @@ def zig_unescape(name: str) -> str:
     return "".join(out)
 
 
-def version_scan(  # ruff: ignore[complex-structure]
+def version_scan(  # ruff: ignore[complex-structure, too-many-branches]
     prog: str, root: Path, argv: list[str]
 ) -> int | None:
     """Answer a sole --version (exit 0), reject a stray sole-flag (exit 2), else None.
@@ -422,10 +422,10 @@ def version_scan(  # ruff: ignore[complex-structure]
     # cluster; it names the whole token, as the shell gates name `-hv`.
     # `-h` alone is handled below, and a `-` cluster starting otherwise
     # (`-vh`) falls through to argparse's unrecognized-argument error.
-    for token in head:
-        if token.startswith("-h") and token != "-h":
+    for arg in head:
+        if arg.startswith("-h") and arg != "-h":
             try:
-                print(f"{prog}: {token} takes no other arguments", file=sys.stderr)
+                print(f"{prog}: {arg} takes no other arguments", file=sys.stderr)
             except BrokenPipeError:
                 sys.stdout = None  # type: ignore[assignment]
                 sys.exit(141)
