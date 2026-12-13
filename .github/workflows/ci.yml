@@ -66,6 +66,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          for _omv in $(compgen -e GIT_CONFIG_ 2>/dev/null; compgen -e GIT_TRACE 2>/dev/null); do unset "${_omv}"; done; unset _omv
           epoch=$(git log -1 --format=%ct)
           echo "SOURCE_DATE_EPOCH=${epoch}" >> "${GITHUB_ENV}"
 

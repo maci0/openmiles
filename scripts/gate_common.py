@@ -237,6 +237,16 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "PIP_NO_INDEX",
     ):
         env.pop(var, None)
+    # Ambient git config/trace steering, by prefix: GIT_CONFIG_COUNT/
+    # KEY_*/VALUE_* (and GIT_CONFIG_PARAMETERS) inject arbitrary config
+    # (`core.fsmonitor` runs on `git status`), GIT_CONFIG_GLOBAL/SYSTEM
+    # point at a crafted config file with the same effect, and the
+    # GIT_TRACE/GIT_TRACE2 family redirect trace output to an attacker
+    # file path on any verb (verified on this host). Location vars above
+    # name another repository; these name code or a write target.
+    for var in list(env):
+        if var.startswith(("GIT_CONFIG", "GIT_TRACE")):
+            env.pop(var, None)
     if extra:
         env.update(extra)
     return env

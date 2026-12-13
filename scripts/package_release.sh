@@ -195,7 +195,7 @@ if [ "${SOURCE_DATE_EPOCH+x}" = x ] && [ -z "${SOURCE_DATE_EPOCH}" ]; then
   echo "error: SOURCE_DATE_EPOCH is set but empty; run without SOURCE_DATE_EPOCH= to use the HEAD commit time, or set it to a non-negative integer epoch" >&2
   exit 2
 fi
-epoch=${SOURCE_DATE_EPOCH:-$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE -u GIT_CEILING_DIRECTORIES -u GIT_DISCOVERY_ACROSS_FILESYSTEM git log -1 --format=%ct 2>/dev/null || true)}
+epoch=${SOURCE_DATE_EPOCH:-$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE -u GIT_CEILING_DIRECTORIES -u GIT_DISCOVERY_ACROSS_FILESYSTEM -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_SYSTEM -u GIT_CONFIG_LOCAL -u GIT_CONFIG_NOSYSTEM -u GIT_TRACE -u GIT_TRACE2 -u GIT_TRACE2_EVENT -u GIT_TRACE2_PERF -u GIT_TRACE_PERFORMANCE -u GIT_TRACE_SETUP -u GIT_TRACE_PACK_ACCESS git log -1 --format=%ct 2>/dev/null || true)}
 if [ -z "${epoch}" ]; then
   echo "error: no commit time available; set SOURCE_DATE_EPOCH" >&2
   exit 1
@@ -240,6 +240,10 @@ unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_D
 # what the shipped DLL compiles against; the Makefile unexports them and
 # gate_common drops them for gate subprocesses, so drop them here too.
 unset CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_CFLAGS_LINK NIX_LDFLAGS SOURCE_DATE_EPOCH_LOCAL PKG_CONFIG PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSTEM_LIBRARY_PATH PKG_CONFIG_SYSTEM_INCLUDE_PATH PKG_CONFIG_ALLOW_SYSTEM_CFLAGS PKG_CONFIG_ALLOW_SYSTEM_LIBS PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONEXECUTABLE BUILD_PATH_PREFIX_MAP ZERO_AR_DATE TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT SHELLCHECK_OPTS
+# Ambient git config/trace steering: GIT_CONFIG_* injects arbitrary config
+# (`core.fsmonitor` runs on `git status`) and GIT_TRACE* writes trace to an
+# attacker path; drop both families before any git the packager runs.
+for _omv in $(compgen -e GIT_CONFIG_ 2>/dev/null; compgen -e GIT_TRACE 2>/dev/null); do unset "${_omv}" || exit 1; done; unset _omv
 
 command -v zip >/dev/null 2>&1 || {
   echo "error: zip not found on PATH (needed to build the release archive)" >&2

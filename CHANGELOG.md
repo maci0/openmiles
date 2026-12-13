@@ -45,6 +45,13 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- Ambient `GIT_CONFIG_*`/`GIT_TRACE*` environment no longer reaches any
+  gate `git`: injected config (`core.fsmonitor` runs on `git status`)
+  and trace-to-file redirection are dropped by `make`, the gate
+  subprocess environment, and both shell rebuild paths, as the
+  git-location variables already were. The Windows `OutputDebugString`
+  log sink is capped at the file log's cap instead of running uncapped.
+
 - The release-version gate was red on a clean tree: `## [0.14.21]` was
   cut in `75d34d8`, folding consumer-facing commits `2b73d65`,
   `360cb4f`, `621568a`, and `e30dd46` into its new section with no

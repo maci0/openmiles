@@ -124,8 +124,12 @@ unexport CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH 
 # out of recipe shells (`unexport` removes them from recipe environments;
 # the parse-time `$(shell)` below strips them itself, as `unexport` does
 # not reach `$(shell)` children, and an exported empty value is fatal to
-# git rather than ignored).
-unexport GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM
+# git rather than ignored). The GIT_CONFIG_*/GIT_TRACE* families are
+# dropped the same way: GIT_CONFIG_COUNT/KEY_*/VALUE_* and
+# GIT_CONFIG_GLOBAL/SYSTEM inject arbitrary config (`core.fsmonitor`
+# runs on `git status`), and the trace family writes to an attacker path
+# on any verb. `env -u` cannot glob, so the parse-time probe names them.
+unexport GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_LOCAL GIT_CONFIG_NOSYSTEM GIT_TRACE GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF GIT_TRACE_PERFORMANCE GIT_TRACE_SETUP GIT_TRACE_PACK_ACCESS
 
 # SOURCE_DATE_EPOCH defaults to the HEAD commit time, so archives and any
 # toolchain honoring it (__DATE__/__TIME__ in clang) stamp identically here and
@@ -136,7 +140,7 @@ unexport GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE
 # below would then refuse the very tree the comment promises to build with
 # a misleading set-but-empty error.
 ifeq ($(origin SOURCE_DATE_EPOCH),undefined)
-_HEAD_EPOCH := $(shell env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE -u GIT_CEILING_DIRECTORIES -u GIT_DISCOVERY_ACROSS_FILESYSTEM git log -1 --format=%ct 2>/dev/null)
+_HEAD_EPOCH := $(shell env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE -u GIT_CEILING_DIRECTORIES -u GIT_DISCOVERY_ACROSS_FILESYSTEM -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_SYSTEM -u GIT_CONFIG_LOCAL -u GIT_CONFIG_NOSYSTEM -u GIT_TRACE -u GIT_TRACE2 -u GIT_TRACE2_EVENT -u GIT_TRACE2_PERF -u GIT_TRACE_PERFORMANCE -u GIT_TRACE_SETUP -u GIT_TRACE_PACK_ACCESS git log -1 --format=%ct 2>/dev/null)
 ifneq ($(_HEAD_EPOCH),)
 SOURCE_DATE_EPOCH := $(_HEAD_EPOCH)
 endif

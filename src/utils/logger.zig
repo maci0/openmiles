@@ -10,10 +10,18 @@ const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 
 // Cap on the on-disk debug log. The file opens append-only (truncate = false),
 // so a long-running or repeatedly-loaded host would otherwise grow
-// openmiles.log without limit (multi-GB files seen in the field). At the cap,
-// console / OutputDebugString output continues but nothing more reaches disk.
+// openmiles.log without limit (multi-GB files seen in the field). At the cap
+// (and at max_debug_stream_units for the debug stream) console output
+// continues but nothing more reaches disk or the debug stream.
 // OPENMILES_DEBUG controls enabling; this only caps the file size.
 const max_log_bytes: u64 = 64 * 1024 * 1024; // 64 MiB
+
+// Cap on the Windows OutputDebugString sink, in wide units. The file sink
+// stops at max_log_bytes, but the debug stream previously ran uncapped:
+// a hostile asset name logged per record could grow every attached
+// debugger's buffer without limit. At the cap the stream goes silent;
+// file/console continue.
+const max_debug_stream_units: u64 = max_log_bytes;
 
 /// Log file when OPENMILES_LOG_PATH is unset; relative, so it lands in the
 /// current directory.
@@ -44,6 +52,10 @@ const max_log_body_bytes = max_log_record_bytes - stamp_bytes;
 
 var log_file: ?std.Io.File = null;
 var log_offset: u64 = 0;
+/// Wide units sent to the Windows debug stream so far this init; emit()
+/// advances it under `mutex` and stops the stream at
+/// max_debug_stream_units. Reset by deinit.
+var debug_stream_offset: u64 = 0;
 // Staged file writes, flushed when full or at deinit. emit() runs on game
 // and audio threads (hundreds of call sites, diagnostics from the render path
 // included); a synchronous writePositionalAll per record put a disk wait
@@ -515,6 +527,7 @@ pub fn deinit() void {
     emit_dropped_reported.store(false, .release);
     config_line_reported = false;
     wide_error_reported.store(false, .release);
+    debug_stream_offset = 0;
     // The flag describes the environment of the run just ended. Carried into
     // the next init, it would make a run that exported nothing print a
     // configuration line with no exporter to explain it.
@@ -988,8 +1001,12 @@ fn emit(out: []const u8) void {
         // sinks disagree. OutputDebugStringW has no encoding fallback, so the
         // cut is at the first non-character byte (a record opening with one
         // keeps only the marker).
-        if (wide.toWide(out, &w_buf)) |w| {
+        if (debug_stream_offset >= max_debug_stream_units) {
+            // Silent past the cap: per-record notices would themselves be
+            // unbounded output. File/console sinks continue.
+        } else if (wide.toWide(out, &w_buf)) |w| {
             OutputDebugStringW(w.ptr);
+            debug_stream_offset += w.len;
         } else |orig_err| {
             // The cut prefix is valid UTF-8, so its conversion can fail only
             // with NoSpaceLeft; emitting just "\n" would be meaningless. Emit
@@ -1004,6 +1021,7 @@ fn emit(out: []const u8) void {
             const lossy_len = cut.len + marker.len;
             if (wide.toWide(lossy[0..lossy_len], &w_buf)) |w| {
                 OutputDebugStringW(w.ptr);
+                debug_stream_offset += w.len;
             } else |cut_err| {
                 if (!wide_error_reported.load(.acquire)) {
                     wide_error_reported.store(true, .release);
@@ -1653,4 +1671,12 @@ test "openLog tightens a pre-existing world-readable log to owner-only" {
     defer f.close(t_io);
     const st = try f.stat(t_io);
     try testing.expectEqual(@as(u32, 0o600), st.permissions.toMode() & 0o777);
+}
+
+test "the debug-stream cap bounds wide units and deinit resets it" {
+    try testing.expect(max_debug_stream_units > 0);
+    try testing.expect(max_debug_stream_units <= max_log_bytes);
+    debug_stream_offset = max_debug_stream_units;
+    deinit();
+    try testing.expectEqual(@as(u64, 0), debug_stream_offset);
 }
