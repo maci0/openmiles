@@ -41,6 +41,51 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.22] - 2026-12-13
+
+### Fixed
+
+- The release-version gate was red on a clean tree: `## [0.14.21]` was
+  cut in `75d34d8`, folding consumer-facing commits `2b73d65`,
+  `360cb4f`, `621568a`, and `e30dd46` into its new section with no
+  CHANGELOG.md entry at or after them before the cut, so the pre-cut
+  check reports the section outrun by the code it claims to describe.
+  Consumer-facing commits `b6f26ef`, `c657a16`, and `928bb2b` then
+  landed after the cut and were folded into the frozen `0.14.21`
+  section. This section records them in the next version instead of
+  extending the cut section, and bumps `.version` past `0.14.21` in
+  the same change, with the `TEST_VERSION` fallback and the SBOM
+  regenerated to match (`build.zig.zon`, `tests/test_utils.h`,
+  `SBOM.cdx.json`), as the Release process above prescribes. The
+  changes recorded are the MIDI velocity clamp and filter `Order`
+  rounding (`b6f26ef`), the digital-driver re-open ceiling
+  (`c657a16`), and the sanitizer/linker hardening (`928bb2b`). This
+  entry also records the SF2 validator bound (`1ad462b`), a
+  consumer-facing commit in `src/engine/midi.zig` that landed after
+  the cut with no CHANGELOG.md entry at or after it, the gate-index
+  scrub (`f9a1aaf`, `scripts/gate_common.py`), and the Zig-download
+  verification and `c89atomic` SBOM inventory (`a3e65f3`, below).
+
+- The SF2 validator now bounds each region's summed address offsets
+  the way tsf sums them (preset generators merged over instrument
+  generators, coarse forms shifted by 15), refuses a zero-record
+  table and a terminal instrument/sample operand tsf would read past,
+  and refuses an empty extent whose summed end is zero (`1ad462b`).
+  A malformed SF2 whose preset and instrument offsets each fit alone
+  but together wrapped the start below zero previously reached tsf
+  unchecked; it is now refused at load.
+- A gate run directly no longer inherits ambient package-index
+  steering (`UV_INDEX*`, `PIP_INDEX_URL`, and siblings) into its
+  subprocesses: `deterministic_env` in `scripts/gate_common.py` drops
+  the index set beside the C/tar/git steering sets, and
+  `make check-pins` holds it there (`f9a1aaf`). No runtime behaviour
+  change.
+- The CONTRIBUTING Zig install row now names the pinned tarball and
+  its `sha256sum -c` verification against the Makefile pins, as CI
+  does, and the SBOM inventories the `c89atomic` section bundled in
+  `deps/miniaudio.h` (unversioned, under the parent digest) beside
+  the `dr_*` decoders (`a3e65f3`). No runtime behaviour change.
+
 ## [0.14.21] - 2026-12-13
 
 ### Fixed
@@ -4481,7 +4526,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.21...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.22...HEAD
+[0.14.22]: https://github.com/maci0/openmiles/compare/v0.14.21...v0.14.22
 [0.14.21]: https://github.com/maci0/openmiles/compare/v0.14.20...v0.14.21
 [0.14.20]: https://github.com/maci0/openmiles/compare/v0.14.19...v0.14.20
 [0.14.19]: https://github.com/maci0/openmiles/compare/v0.14.18...v0.14.19
