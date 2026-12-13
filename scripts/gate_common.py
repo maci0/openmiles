@@ -158,6 +158,11 @@ _PINNED_OR_DROPPED_ENV = frozenset(
         "UV_FIND_LINKS",
         "UV_DEFAULT_INDEX",
         "UV_NO_CONFIG",
+        "UV_CACHE_DIR",
+        "UV_TOOL_DIR",
+        "PIP_CACHE_DIR",
+        "PIP_TARGET",
+        "PIP_USER",
         "PIP_INDEX_URL",
         "PIP_EXTRA_INDEX_URL",
         "PIP_FIND_LINKS",
@@ -324,14 +329,16 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "GIT_DISCOVERY_ACROSS_FILESYSTEM",
     ):
         env.pop(var, None)
-    # Ambient package-index steering reaches any uv/pip a gate subprocess
-    # might spawn: UV_INDEX / UV_DEFAULT_INDEX and the PIP_* index
-    # variables widen resolution past the named index the same way CPATH
-    # widens a compile, so the direct and make paths must drop them here
-    # as the prescribed installs clear them. A separate loop: the set
-    # above is the five-copy ambient-steering list check-pins holds
-    # byte-equal across build.zig, the Makefile and the shell paths,
-    # which never resolve packages.
+    # Ambient package resolution steering reaches any uv/pip a gate
+    # subprocess might spawn: UV_INDEX / UV_DEFAULT_INDEX and the PIP_*
+    # index variables widen resolution past the named index the same way
+    # CPATH widens a compile, and UV_CACHE_DIR / UV_TOOL_DIR /
+    # PIP_CACHE_DIR / PIP_TARGET / PIP_USER point the cache, tool and
+    # install targets at ambient directories, so the direct and make
+    # paths must drop them here as the prescribed installs clear the
+    # index set. A separate loop: the set above is the five-copy
+    # ambient-steering list check-pins holds byte-equal across build.zig,
+    # the Makefile and the shell paths, which never resolve packages.
     for var in (
         "UV_INDEX",
         "UV_INDEX_URL",
@@ -339,6 +346,11 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "UV_FIND_LINKS",
         "UV_DEFAULT_INDEX",
         "UV_NO_CONFIG",
+        "UV_CACHE_DIR",
+        "UV_TOOL_DIR",
+        "PIP_CACHE_DIR",
+        "PIP_TARGET",
+        "PIP_USER",
         "PIP_INDEX_URL",
         "PIP_EXTRA_INDEX_URL",
         "PIP_FIND_LINKS",

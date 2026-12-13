@@ -133,6 +133,15 @@ unexport CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH 
 # on any verb. `env -u` cannot glob, so the parse-time probe names them.
 unexport GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_LOCAL GIT_CONFIG_NOSYSTEM GIT_TRACE GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF GIT_TRACE_PERFORMANCE GIT_TRACE_SETUP GIT_TRACE_PACK_ACCESS
 
+# Ambient uv/pip cache, tool and install-target steering (UV_CACHE_DIR,
+# UV_TOOL_DIR, PIP_CACHE_DIR, PIP_TARGET, PIP_USER) points resolution at an
+# ambient directory the way CPATH points a compile at an ambient header, so
+# a make-driven install must not inherit it either; gate_common drops the
+# same set for gate subprocesses, held by gate_index_env_problems. The
+# workflows export UV_CACHE_DIR deliberately for their run-scoped wheel
+# cache and clear or override it before any install they prescribe.
+unexport UV_CACHE_DIR UV_TOOL_DIR PIP_CACHE_DIR PIP_TARGET PIP_USER
+
 # SOURCE_DATE_EPOCH defaults to the HEAD commit time, so archives and any
 # toolchain honoring it (__DATE__/__TIME__ in clang) stamp identically here and
 # in CI (ci.yml pins the same value). Outside a git checkout it stays unset

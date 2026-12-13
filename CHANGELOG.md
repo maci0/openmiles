@@ -41,6 +41,16 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.30] - 2026-12-13
+
+### Fixed
+
+- Ambient uv/pip cache, tool and install-target steering
+  (`UV_CACHE_DIR`, `UV_TOOL_DIR`, `PIP_CACHE_DIR`, `PIP_TARGET`,
+  `PIP_USER`) is now dropped for gate subprocesses and unexported by
+  `make`, beside the index steering already cleared, so a poisoned
+  cache cannot satisfy a hash-pinned install without a fetch.
+
 ### Changed
 
 - Move the elapsed counters (`getMsCount`/`getUsCount` and the 64-bit
@@ -4788,7 +4798,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.29...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.30...HEAD
+[0.14.30]: https://github.com/maci0/openmiles/compare/v0.14.29...v0.14.30
 [0.14.29]: https://github.com/maci0/openmiles/compare/v0.14.28...v0.14.29
 [0.14.28]: https://github.com/maci0/openmiles/compare/v0.14.27...v0.14.28
 [0.14.27]: https://github.com/maci0/openmiles/compare/v0.14.26...v0.14.27
