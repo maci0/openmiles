@@ -1613,8 +1613,8 @@ const init_sample_default_rate: i32 = 11025;
 
 /// The rate getters report for Sample and Sample3D: the app-set rate, else
 /// the decoder's native rate, else the AIL_init_sample seed.
-fn resolvePlaybackRate(target_rate: ?f32, decoder: ?*ma.ma_decoder) i32 {
-    if (target_rate) |tr| return saturate.satI32(tr);
+fn resolvePlaybackRate(target_rate: ?i32, decoder: ?*ma.ma_decoder) i32 {
+    if (target_rate) |tr| return tr;
     // outputSampleRate is a u32 file-header value that can exceed i32.
     if (decoder) |d| return std.math.cast(i32, d.outputSampleRate) orelse std.math.maxInt(i32);
     return init_sample_default_rate;
@@ -1666,7 +1666,9 @@ pub const Sample = struct {
     // Default per wavefile.cpp (S->low_pass_cutoff = 1.0F).
     low_pass_cutoff_norm: f32 = 1.0,
     pitch: f32 = 1.0,
-    target_rate: ?f32 = null,
+    // App-set playback rate (Hz), exact: an f32 field lost whole Hz above
+    // 2^24 (16777217 read back as 16777216; maxInt(i32) as 2^31).
+    target_rate: ?i32 = null,
     loop_count: i32 = 1,
     loops_remaining: std.atomic.Value(i32) = .init(1),
     loop_start_frame: u64 = 0,
@@ -2038,7 +2040,7 @@ pub const Sample = struct {
         if (self.target_rate) |tr| {
             const native_rate = @as(f32, @floatFromInt(decoder.outputSampleRate));
             // As applyEffectivePitch: a reload keeps the v7 rate factor.
-            if (native_rate > 0) self.pitch = finiteSaturated((tr / native_rate) * self.v7_rate_factor);
+            if (native_rate > 0) self.pitch = finiteSaturated((@as(f32, @floatFromInt(tr)) / native_rate) * self.v7_rate_factor);
         } else if (self.v7_rate_factor != 1.0) {
             const native_rate = @as(f32, @floatFromInt(decoder.outputSampleRate));
             if (native_rate > 0) self.pitch = self.v7_rate_factor;
@@ -2328,7 +2330,7 @@ pub const Sample = struct {
         if (self.pcm_format) |fmt| {
             // Without an app-set rate, wrap at the seed rate
             // AIL_sample_playback_rate reports, so the two agree.
-            const rate: u32 = if (self.target_rate) |r| saturate.satU32(@floatCast(r)) else @intCast(init_sample_default_rate);
+            const rate: u32 = if (self.target_rate) |r| @intCast(r) else @intCast(init_sample_default_rate);
             const wav = try buildWavFromPcm(self.driver.allocator, raw, fmt.channels, rate, fmt.bits);
             // No errdefer free: loadFromOwnedMemory owns the image on failure too.
             try self.loadFromOwnedMemory(wav);
@@ -2365,7 +2367,7 @@ pub const Sample = struct {
             self.cleanupPlaybackState();
             const fmt = self.pcm_format orelse SamplePcmFormat{ .channels = 2, .bits = 16 };
             // Seed rate as in setAddress.
-            const rate: u32 = if (self.target_rate) |r| saturate.satU32(@floatCast(r)) else @intCast(init_sample_default_rate);
+            const rate: u32 = if (self.target_rate) |r| @intCast(r) else @intCast(init_sample_default_rate);
             try self.stream_src.init(fmt.bits, fmt.channels, rate, streamEobBridge, self);
             // Ring sized to n_buffers so every slot AIL_load_sample_buffer
             // accepts is storable.
@@ -3063,7 +3065,7 @@ pub const Sample = struct {
     pub fn applyEffectivePitch(self: *Sample) void {
         if (!self.is_initialized or self.decoder == null) return;
         const native: f32 = if (self.decoder) |d| @floatFromInt(d.outputSampleRate) else @floatFromInt(self.driver.engine_sample_rate);
-        const base = self.target_rate orelse native;
+        const base: f32 = if (self.target_rate) |tr| @floatFromInt(tr) else native;
         // The product can overflow (2x rate, 3e38 factor): saturate the pitch;
         // the stored factor stays verbatim.
         self.pitch = finiteSaturated(if (native > 0) (base / native) * self.v7_rate_factor else self.v7_rate_factor);
@@ -3078,7 +3080,7 @@ pub const Sample = struct {
     pub fn setPlaybackRate(self: *Sample, rate: i32) void {
         // SDK (AIL_API_set_sample_playback_rate) ignores a rate <= 0.
         if (rate <= 0) return;
-        self.target_rate = @floatFromInt(rate);
+        self.target_rate = rate;
         self.applyEffectivePitch();
     }
 
@@ -3316,7 +3318,7 @@ pub const Sample3D = struct {
     volume: f32 = 1.0,
     original_volume: i32 = 127,
     pitch: f32 = 1.0,
-    target_rate: ?f32 = null,
+    target_rate: ?i32 = null,
     loop_count: i32 = 1,
     loops_remaining: std.atomic.Value(i32) = .init(1),
     loop_start_frame: u64 = 0,
@@ -3508,7 +3510,7 @@ pub const Sample3D = struct {
             // finiteSaturated as in Sample.finishDecoderLoad: tr/native can
             // overflow f32 (rate maxInt(i32) over a 1 Hz file) and an
             // infinite pitch would poison the voice for its life.
-            if (native_rate > 0) self.pitch = finiteSaturated(tr / native_rate);
+            if (native_rate > 0) self.pitch = finiteSaturated(@as(f32, @floatFromInt(tr)) / native_rate);
         }
 
         self.applyVolume();
@@ -3815,12 +3817,11 @@ pub const Sample3D = struct {
     pub fn setPlaybackRate(self: *Sample3D, rate: i32) void {
         // SDK ignores a rate <= 0 (as Sample.setPlaybackRate).
         if (rate <= 0) return;
-        const tr = @as(f32, @floatFromInt(rate));
-        self.target_rate = tr;
+        self.target_rate = rate;
         if (self.is_initialized) {
             if (self.decoder) |d| {
                 const native_rate = @as(f32, @floatFromInt(d.outputSampleRate));
-                if (native_rate > 0) self.pitch = finiteSaturated(tr / native_rate);
+                if (native_rate > 0) self.pitch = finiteSaturated(@as(f32, @floatFromInt(rate)) / native_rate);
                 ma.ma_sound_set_pitch(&self.sound, self.pitch);
             }
         }

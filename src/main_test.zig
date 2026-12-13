@@ -2726,7 +2726,7 @@ test "Sample setPlaybackRate" {
     defer sample.deinit();
 
     sample.setPlaybackRate(22050);
-    try testing.expectEqual(@as(?f32, 22050.0), sample.target_rate);
+    try testing.expectEqual(@as(?i32, 22050), sample.target_rate);
 }
 
 test "Sequence startTempoFade instant" {
@@ -8615,14 +8615,22 @@ test "Sample setPlaybackRate ignores rate <= 0 (SDK behavior)" {
     defer sample.deinit();
 
     sample.setPlaybackRate(22050);
-    try testing.expectEqual(@as(?f32, 22050.0), sample.target_rate);
+    try testing.expectEqual(@as(?i32, 22050), sample.target_rate);
 
     // SDK (AIL_API_set_sample_playback_rate): rate <= 0 is ignored, leaving the
     // current rate unchanged, not stored as 0.
     sample.setPlaybackRate(0);
-    try testing.expectEqual(@as(?f32, 22050.0), sample.target_rate);
+    try testing.expectEqual(@as(?i32, 22050), sample.target_rate);
     sample.setPlaybackRate(-100);
-    try testing.expectEqual(@as(?f32, 22050.0), sample.target_rate);
+    try testing.expectEqual(@as(?i32, 22050), sample.target_rate);
+
+    // Rates past f32's exact integers stay exact (an f32 field read
+    // 16777217 back as 16777216 and maxInt(i32) as saturated 2^31).
+    sample.setPlaybackRate(16777217);
+    try testing.expectEqual(@as(?i32, 16777217), sample.target_rate);
+    try testing.expectEqual(@as(i32, 16777217), sample.playbackRate());
+    sample.setPlaybackRate(std.math.maxInt(i32));
+    try testing.expectEqual(std.math.maxInt(i32), sample.playbackRate());
 }
 
 test "playback rate and rate_factor compose into the pitch (not overwrite)" {
@@ -8925,7 +8933,7 @@ test "Sample3D setPlaybackRate" {
     defer s.deinit();
 
     s.setPlaybackRate(22050);
-    try testing.expectEqual(@as(?f32, 22050.0), s.target_rate);
+    try testing.expectEqual(@as(?i32, 22050), s.target_rate);
 }
 
 test "Sample3D getMsPosition returns zeros when uninitialized" {

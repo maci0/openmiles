@@ -200,7 +200,7 @@ pub fn AIL_sample_ms_lookup(s_opt: ?*Sample, milliseconds: i32, actualms: ?*i32)
     // repairs neither; satU32 would still saturate a long position alike,
     // but the intermediate must stay the engine's f64 effective rate.
     const native = @as(f64, @floatFromInt(d.outputSampleRate));
-    const base: f64 = if (s.target_rate) |tr| @as(f64, tr) else native;
+    const base: f64 = if (s.target_rate) |tr| @floatFromInt(tr) else native;
     const effective = base * @as(f64, s.v7_rate_factor);
     const datarate = effective * @as(f64, @floatFromInt(s.bytesPerFrame())); // bytes/sec
     const datapos = datarate * @as(f64, @floatFromInt(milliseconds)) / 1000.0;

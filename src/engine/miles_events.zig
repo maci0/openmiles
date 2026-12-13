@@ -797,7 +797,10 @@ pub fn setInstanceStartOffsetAt(inst: *SoundInstance, now: u64, offset: i32, is_
         @intCast(@max(offset, 0))
     else blk: {
         const rate: i64 = 44100;
-        break :blk @intCast(@divTrunc(@max(@as(i64, offset), 0) * 1000, rate));
+        // Round to nearest (22073 samples is 500.5 ms): truncation made the
+        // instance expire up to a ms early, half a ms of samples set back.
+        const samples: i64 = @max(@as(i64, offset), 0);
+        break :blk @intCast(@divTrunc(samples * 1000 + @divTrunc(rate, 2), rate));
     };
     const anchor: u64 = if (inst.paused) inst.paused_at_ms else now;
     inst.start_ms = if (anchor >= off_ms) anchor - off_ms else 0;
@@ -1608,6 +1611,29 @@ test "glob: '?' consumes one character, '*' any run" {
     // ASCII behavior is unchanged: every retry position is already a boundary.
     try testing.expect(globMatch("*bcd", "abcd"));
     try testing.expect(!globMatch("*bce", "abcd"));
+}
+
+test "setInstanceStartOffsetAt rounds a samples offset to nearest ms" {
+    var inst: SoundInstance = .{
+        .queued_id = 0,
+        .instance_id = 0,
+        .status = .playing,
+        .start_ms = 0,
+        .duration_ms = 0,
+        .sound_name = @constCast(@as([:0]const u8, "")),
+        .labels = @constCast(@as([:0]const u8, "")),
+        .user_buffer = null,
+        .user_buffer_len = 0,
+    };
+    // 22073 samples at 44.1 kHz is 500.5 ms -> 501 (truncation gave 500).
+    setInstanceStartOffsetAt(&inst, 10000, 22073, 0);
+    try testing.expectEqual(@as(u64, 10000 - 501), inst.start_ms);
+    // 22072 samples is 500.49 ms -> 500.
+    setInstanceStartOffsetAt(&inst, 10000, 22072, 0);
+    try testing.expectEqual(@as(u64, 10000 - 500), inst.start_ms);
+    // Negative offsets clamp to the start, as before.
+    setInstanceStartOffsetAt(&inst, 10000, -22073, 0);
+    try testing.expectEqual(@as(u64, 10000), inst.start_ms);
 }
 
 test "installSystem and appendSystem are idempotent" {

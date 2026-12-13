@@ -1767,7 +1767,9 @@ pub const Sequence = struct {
         // timeMs / msPerFrame (msPerFrame = 1000/rate), so rate 0 reports 0.
         if (pCursor) |c| {
             const rate = self.driver.sample_rate.load(.acquire);
-            c.* = if (rate == 0) 0 else saturate.satU64(self.timeMs() * @as(f64, @floatFromInt(rate)) / 1000.0);
+            // Round (satU64 truncates): 1.9 ms at 44100 is 83.79 frames; the
+            // cursor flooring it disagrees with msPosition's rounded ms.
+            c.* = if (rate == 0) 0 else saturate.satU64(@round(self.timeMs() * @as(f64, @floatFromInt(rate)) / 1000.0));
         }
         return ma.MA_SUCCESS;
     }
@@ -1777,7 +1779,7 @@ pub const Sequence = struct {
         const self: *Sequence = @ptrFromInt(@intFromPtr(pDataSource.?) - @offsetOf(Sequence, "data_source"));
         if (pLength) |l| {
             const rate = self.driver.sample_rate.load(.acquire);
-            l.* = if (rate == 0) 0 else saturate.satU64(self.totalMs() * @as(f64, @floatFromInt(rate)) / 1000.0);
+            l.* = if (rate == 0) 0 else saturate.satU64(@round(self.totalMs() * @as(f64, @floatFromInt(rate)) / 1000.0));
         }
         return ma.MA_SUCCESS;
     }
