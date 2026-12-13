@@ -48,6 +48,10 @@ OpenMiles uses single-file C headers as dependencies.
   the `smpl` float conversion) refuses a count whose byte size overflows
   `size_t` instead of mallocating undersized on 32-bit, and a missing
   `phdr` table refuses the load instead of a negative preset count.
+  A `GenInstrument` naming the terminal inst record and a `GenSampleID`
+  past the shdr table are skipped in both the region count and the
+  build: upstream dereferenced both as table entries and read heap
+  past the allocation as sample bounds.
 
 ## tml.h (TinyMidiLoader)
 - **Package:** TinyMidiLoader
@@ -60,6 +64,9 @@ OpenMiles uses single-file C headers as dependencies.
   bytes; reapply after any upstream swap. The message-array growth
   refuses a count whose byte size overflows `size_t` instead of
   reallocating undersized on 32-bit and writing the next event past it.
+  The header check refuses zero division (ticks per beat), not only
+  zero tracks: upstream's `&&` admitted it, and the milliseconds-per-tick
+  division by zero makes the event-time cast undefined.
 
 ## tsf_tml.h, windows_stub.h
 Both are first-party, not vendored: `tsf_tml.h` is the translation unit

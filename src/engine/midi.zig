@@ -528,6 +528,11 @@ pub const MidiDriver = struct {
             const size: usize = std.mem.readInt(u32, image[pos + 4 ..][0..4], .little);
             const body = pos + 8;
             if (body +| size > riff_end) break;
+            // A LIST smaller than its 4-byte type is refused, not skipped:
+            // tsf subtracts the type from the size (underflow) and walks the
+            // tables anyway, so skipping here validated different tables
+            // than tsf parsed. Refusing keeps the two walks on one image.
+            if (std.mem.eql(u8, id, "LIST") and size < 4) return false;
             if (std.mem.eql(u8, id, "LIST") and size >= 4 and std.mem.eql(u8, image[body..][0..4], "sdta") and smpl_samples == null) {
                 var sub = body + 4;
                 const sub_end = body + size;
@@ -540,7 +545,11 @@ pub const MidiDriver = struct {
                         smpl_samples = @intCast(sub_size / 2);
                         break;
                     }
-                    sub += 8 + sub_size + (sub_size & 1);
+                    // No RIFF word-alignment pad: tsf's walk advances by the
+                    // declared size alone, so mirroring it keeps this
+                    // validator on the tables tsf actually parses. An odd
+                    // chunk desyncs both walks together (tsf then refuses).
+                    sub += 8 + sub_size;
                 }
             }
             if (std.mem.eql(u8, id, "LIST") and size >= 4 and std.mem.eql(u8, image[body..][0..4], "pdta")) {
@@ -553,10 +562,10 @@ pub const MidiDriver = struct {
                     if (sub_body +| sub_size > sub_end) break;
                     const payload = image[sub_body .. sub_body + sub_size];
                     if (std.mem.eql(u8, sub_id, "phdr")) phdr = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "pbag")) pbag = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "pgen")) pgen = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "inst")) inst = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "ibag")) ibag = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "igen")) igen = .{ .data = payload, .seen = true } else if (std.mem.eql(u8, sub_id, "shdr")) shdr = .{ .data = payload, .seen = true };
-                    sub += 8 + sub_size + (sub_size & 1);
+                    sub += 8 + sub_size;
                 }
             }
-            pos += 8 + size + (size & 1);
+            pos += 8 + size;
         }
         // tsf builds presets only when every indexed table exists and reads
         // only whole-record tables, so it refuses a missing or ragged table

@@ -610,6 +610,23 @@ test "MidiDriver refuses a soundfont naming a sample past the shdr table" {
     try testing.expectEqual(good_ptr, @intFromPtr(driver.soundfont.?));
 }
 
+test "MidiDriver refuses a soundfont whose pdta LIST size underflows tsf" {
+    // A pdta LIST declaring size 2 (< its 4-byte type): tsf subtracts the
+    // type and walks the tables on an underflowed size, while a validator
+    // that skips size<4 LISTs would approve a different image than tsf
+    // parses. The bank (here naming sample 9999) is refused up front.
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+
+    var image: [4096]u8 = undefined;
+    const len = minimalSf2(&image, 9999);
+    const pdta_at = std.mem.indexOf(u8, image[0..len], "pdta") orelse unreachable;
+    std.mem.writeInt(u32, image[pdta_at - 4 ..][0..4], 2, .little);
+    try testing.expectError(error.SoundFontLoadFailed, driver.loadSoundfontImage(image[0..len].ptr, @intCast(len)));
+    try testing.expect(driver.soundfont == null);
+}
+
 /// Patch the one sample header of a `minimalSf2` image: start/end and the
 /// loop points, in 16-bit sample units. The fixture's `smpl` chunk carries
 /// four samples, so an end of 2 leaves the headroom the render step needs.
@@ -9897,6 +9914,22 @@ test "dls_container xmiImageSize spans FORM+CAT groups" {
     // trailing DLS bank as music).
     const truncated_track = "MThd" ++ "\x00\x00\x00\x06" ++ "\x00\x01" ++ "\x00\x01" ++ "\x01\xE0" ++ "MTrk" ++ "\x00\x00\x00\x64" ++ "1234";
     try testing.expectEqual(@as(usize, 0), openmiles.dls_container.xmiImageSize(truncated_track));
+}
+
+test "a MIDI header with zero division is refused, not timed at infinity" {
+    // Division (ticks per beat) 0 with a note-on track: upstream tml
+    // admitted it (`num_tracks <= 0 && division <= 0`) and divided by
+    // zero for milliseconds-per-tick, whose NaN cast to int is
+    // undefined (aborts in Debug/sanitizer builds). The load refuses.
+    const driver = try openmiles.MidiDriver.init(testing.allocator);
+    defer driver.deinit();
+    const seq = try openmiles.Sequence.init(driver);
+    defer seq.deinit();
+    const zero_div = "MThd" ++ "\x00\x00\x00\x06" ++ "\x00\x00" ++ "\x00\x01" ++ "\x00\x00" ++ "MTrk" ++ "\x00\x00\x00\x04" ++ "\x00\x90\x3C\x64";
+    try testing.expectError(error.MidiLoadFailed, seq.loadMidi(zero_div, 0));
+    // Zero tracks is refused too: no timing-bearing file names no events.
+    const zero_trk = "MThd" ++ "\x00\x00\x00\x06" ++ "\x00\x00" ++ "\x00\x00" ++ "\x00\x78";
+    try testing.expectError(error.MidiLoadFailed, seq.loadMidi(zero_trk, 0));
 }
 
 test "dls_container splits a merged XMI+DLS image" {

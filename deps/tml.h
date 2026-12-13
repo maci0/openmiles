@@ -401,7 +401,12 @@ TMLDEF tml_message* tml_load(struct tml_stream* stream)
 	if (midi_header[12] & 0x80) { TML_ERROR("File uses unsupported SMPTE timing"); return messages; }
 	num_tracks = (int)(midi_header[10] << 8) | midi_header[11];
 	division = (int)(midi_header[12] << 8) | midi_header[13]; //division is ticks per beat (quarter-note)
-	if (num_tracks <= 0 && division <= 0) { TML_ERROR("Doesn't look like a MIDI file: invalid track or division values"); return messages; }
+	// Local patch (see deps/README.md): the upstream `&&` admitted
+	// division==0 with tracks present, and 500000/(1000.0*0) is +inf, so
+	// (ticks - tempo_ticks) * ticks2time is NaN at tick 0 and its cast
+	// to int is undefined (aborts under sanitizers). A zero division
+	// names no ticks-per-beat timing; refuse it outright.
+	if (num_tracks <= 0 || division <= 0) { TML_ERROR("Doesn't look like a MIDI file: invalid track or division values"); return messages; }
 
 	// Allocate temporary tracks array for parsing
 	tracks = (struct tml_track*)TML_MALLOC(sizeof(struct tml_track) * num_tracks);

@@ -97,6 +97,14 @@ OpenMiles records notable changes using
   at parse/entry time by `make`, `scripts/gate_common.py` gates, and
   `scripts/check_all_versions.sh` too, with the same bound named; the
   unset default (HEAD commit time, 0 for gate subprocesses) is unchanged.
+- A MIDI file with a zero header division (ticks per beat) is refused
+  instead of dividing by zero for milliseconds-per-tick, whose undefined
+  cast aborted sanitizer builds
+- A SoundFont whose pdta LIST declares a size under its type, or whose
+  chunks carry RIFF pad bytes tsf does not skip, is refused up front
+  instead of validated as a different image than tsf parses; tsf itself
+  now skips sample and instrument indexes past their tables instead of
+  reading heap past the allocation as sample bounds
 
 ### Changed
 
