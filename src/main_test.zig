@@ -1505,7 +1505,13 @@ test "setLastError and clearLastError" {
 }
 
 test "AIL_set_error bounds an unterminated caller string" {
-    var storage: [64]u8 = @splat(120);
+    // The byte after the 64 must be 0, or the bounded copy reads stack
+    // padding past the array: on x86_64 that padding happened to hold a
+    // zero at 64, on x86 the copy found text 69-73 bytes in and the
+    // stored length outgrew the caller's string. Anchor the terminator
+    // adjacent, as a caller whose buffer abuts a NUL would spell it.
+    var storage: [65]u8 = @splat(120);
+    storage[64] = 0;
     api_digital.AIL_set_error(@ptrCast(&storage));
     defer openmiles.clearLastError();
     try testing.expectEqual(@as(usize, 64), std.mem.sliceTo(&openmiles.last_error_buf, 0).len);
