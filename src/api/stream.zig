@@ -6,7 +6,6 @@ const openmiles = @import("openmiles");
 const log = openmiles.log;
 const Sample = openmiles.Sample;
 const DigitalDriver = openmiles.DigitalDriver;
-const boundedAttrName = @import("filter.zig").boundedAttrName;
 
 // Legacy 3.x AIL_open_stream_ex(dig, filename, stream_mem, flags) @16: opens
 // like AIL_open_stream and ignores the flags (they selected DirectSound buffer
@@ -31,7 +30,10 @@ pub fn AIL_open_stream(driver_opt: ?*DigitalDriver, filename_opt: ?[*:0]const u8
         openmiles.setLastError("AIL_open_stream: driver is null");
         return null;
     };
-    const file_str = if (filename_opt) |ptr| std.mem.span(ptr) else "<null>";
+    const file_str = if (filename_opt) |ptr| (openmiles.boundedCString(ptr, std.fs.max_path_bytes) orelse {
+        openmiles.setLastError("Failed to open stream file");
+        return null;
+    }) else "<null>";
     log("AIL_open_stream(driver={*}, filename='{s}', stream_mem={d})\n", .{ driver, file_str, stream_mem });
     const s = openmiles.Sample.init(driver) catch |err| {
         log("AIL_open_stream: Failed to init Sample ({any})\n", .{err});
@@ -375,12 +377,15 @@ pub fn AIL_set_stream_processor(s_opt: ?*Sample, stage: i32, processor: ?*anyopa
 pub fn AIL_filter_stream_attribute(s_opt: ?*Sample, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const s = s_opt orelse return;
     const out: *f32 = @ptrCast(@alignCast(val));
-    out.* = s.filterAttribute(boundedAttrName(name) orelse "");
+    out.* = s.filterAttribute(openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse {
+        out.* = 0.0;
+        return;
+    });
 }
 pub fn AIL_set_filter_stream_preference(s_opt: ?*Sample, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const s = s_opt orelse return;
     const v: *const f32 = @ptrCast(@alignCast(val));
-    s.setFilterAttribute(boundedAttrName(name) orelse "", v.*);
+    s.setFilterAttribute(openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse return, v.*);
 }
 
 // --- 6.5/6.6-only stream attribute APIs --------------------------------------

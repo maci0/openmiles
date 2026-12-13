@@ -5,7 +5,6 @@ const openmiles = @import("openmiles");
 const log = openmiles.log;
 const DigitalDriver = openmiles.DigitalDriver;
 const Provider = openmiles.Provider;
-const boundedAttrName = @import("filter.zig").boundedAttrName;
 
 /// Attribute-name identity, as every other name registry in the tree
 /// (bank/event names, filter properties, RIB entries): case-folded plus
@@ -363,7 +362,7 @@ pub fn AIL_3D_sample_exclusion(s: ?*anyopaque) callconv(.winapi) f32 {
 pub fn AIL_set_3D_sample_preference(s: ?*anyopaque, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const p = s orelse return;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(p));
-    const n = boundedAttrName(name) orelse "";
+    const n = openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse return;
     if (attrEql(n, "Obstruction")) {
         const v: *const f32 = @ptrCast(@alignCast(val));
         sample.setObstruction(v.*);
@@ -427,7 +426,7 @@ pub fn AIL_set_3D_sample_preference(s: ?*anyopaque, name: [*:0]const u8, val: *a
 pub fn AIL_3D_sample_attribute(s: ?*anyopaque, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const sp = s orelse return;
     const sample: *openmiles.Sample3D = @ptrCast(@alignCast(sp));
-    const n = boundedAttrName(name) orelse "";
+    const n = openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse return;
     if (attrEql(n, "Obstruction")) {
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = sample.obstruction;
@@ -633,7 +632,7 @@ fn providerDriver(provider: *anyopaque) ?*DigitalDriver {
 }
 pub fn AIL_3D_provider_attribute(provider: *anyopaque, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const dig = providerDriver(provider) orelse return;
-    const n = boundedAttrName(name) orelse "";
+    const n = openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse return;
     if (attrEql(n, "Rolloff factor")) {
         const v: *f32 = @ptrCast(@alignCast(val));
         v.* = dig.rolloffFactor();
@@ -660,7 +659,7 @@ pub fn AIL_3D_provider_attribute(provider: *anyopaque, name: [*:0]const u8, val:
 }
 pub fn AIL_set_3D_provider_preference(provider: *anyopaque, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const dig = providerDriver(provider) orelse return;
-    const n = boundedAttrName(name) orelse "";
+    const n = openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse return;
     // Delegate to the AIL_set_3D_*_factor setters so these also propagate to
     // live samples (ma rolloff / doppler).
     if (attrEql(n, "Rolloff factor")) {

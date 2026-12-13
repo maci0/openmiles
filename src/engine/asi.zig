@@ -99,9 +99,13 @@ const ASI_Stream_Impl = struct {
 const ASI_stream = anyopaque;
 
 fn openmiles_ASI_stream_open(file_tag: u32, filename: [*:0]const u8, open_flags: u32) callconv(.c) ?*ASI_stream {
-    log("openmiles.ASI_stream_open: {s} (tag={d}, flags={d})\n", .{ filename, file_tag, open_flags });
-    const stream = ASI_Stream_Impl.open(std.mem.span(filename)) catch |err| {
-        log("ASI_stream_open('{s}', tag={d}): failed ({any})\n", .{ filename, file_tag, err });
+    const bounded_name = limits.boundedCString(filename, std.fs.max_path_bytes) orelse {
+        log("openmiles.ASI_stream_open: file name has no terminator within the path limit (tag={d}, flags={d})\n", .{ file_tag, open_flags });
+        return null;
+    };
+    log("openmiles.ASI_stream_open: {s} (tag={d}, flags={d})\n", .{ bounded_name, file_tag, open_flags });
+    const stream = ASI_Stream_Impl.open(bounded_name) catch |err| {
+        log("ASI_stream_open('{s}', tag={d}): failed ({any})\n", .{ bounded_name, file_tag, err });
         return null;
     };
     return @ptrCast(stream);
@@ -148,7 +152,7 @@ fn openmiles_ASI_stream_seek(stream: *ASI_stream, pos: i32) callconv(.c) i32 {
 
 fn openmiles_ASI_stream_attribute(stream: *ASI_stream, name: [*:0]const u8) callconv(.c) i32 {
     const s: *ASI_Stream_Impl = @ptrCast(@alignCast(stream));
-    const attr = std.mem.span(name);
+    const attr = limits.boundedCString(name, limits.max_caller_string_bytes) orelse return 0;
     // Attribute names are identity keys like every other name registry
     // (textkey: full case folding plus NFC), so a game asking "output bits"
     // gets the same answer as "OUTPUT BITS" instead of a silent 0.

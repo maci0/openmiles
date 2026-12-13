@@ -49,23 +49,19 @@ OpenMiles records notable changes using
   upstream repositories (`pkg:github/...`), and the unversioned
   `c89atomic` section no longer claims a fabricated `@unknown` release.
   `deps/README.md` records the SFZero credit in `tsf.h`'s banner.
-
-## [0.14.25] - 2026-12-13
-
-### Fixed
-
+- Attribute-name entry points (`AIL_filter_attribute`,
+  `AIL_set_filter_attribute`, the stream/v7/stage/DLS/3D forms, and
+  `AIL_find_filter`) read the game-supplied name with the bounded
+  terminator search (`boundedCString` in `src/utils/limits.zig`, capped at
+  64 KiB) instead of an unbounded `std.mem.span`: an unterminated name
+  used to scan past the caller's buffer and now reads as an unknown
+  attribute (0 / no-op / not found).
 - Serialize `MidiDriver` soundfont loads and unloads under
   `soundfont_mutex`: a concurrent repeat load of the same file or image no
   longer passes the already-loaded check twice and installs a second bank
   (closing the handle the game holds and resetting the reference count),
   and a racing unload/load cannot interleave between the check and the
   swap. `AIL_DLS_get_info` reads the recorded size through the same lock.
-- Attribute-name entry points (`AIL_filter_attribute`,
-  `AIL_set_filter_attribute`, the stream/v7/stage/DLS/3D forms, and
-  `AIL_find_filter`) now read the game-supplied name with a bounded
-  terminator search (`boundedPluginString`) instead of an unbounded
-  `std.mem.span`: an unterminated name used to scan past the caller's
-  buffer and now reads as an unknown attribute (0 / no-op / not found).
 - `AIL_process_digital_audio` copies/decodes only the source prefix the
   output can reach, not each whole source. Output bytes unchanged.
 - A lying IMA ADPCM `fact` sample count no longer sizes allocations or
@@ -75,6 +71,20 @@ OpenMiles records notable changes using
 - A repeated `AIL_start_sample` from two threads at once claimed one play
   per thread, rewinding the voice and firing SOB twice; the start claim
   is now one compare-exchange, so concurrent duplicates start once.
+
+## [0.14.25] - 2026-12-13
+
+### Fixed
+
+- Caller C strings no longer scan unbounded: every entry point that read a
+  filename, event/sound/bank name, label query, or attribute name with
+  `std.mem.span` now uses a bounded terminator search (`boundedCString`
+  in `src/utils/limits.zig`, capped at `std.fs.max_path_bytes` for paths
+  and 64 KiB for identity strings). An unterminated or over-long string
+  refuses with the entry point's failure value instead of faulting or
+  leaking past the caller's allocation, and the several log lines that
+  formatted the raw pointer read the bounded slice. Game-supplied names
+  now match the bound plugin-supplied names already had.
 
 ## [0.14.24] - 2026-12-13
 

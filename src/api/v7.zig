@@ -22,7 +22,6 @@ const Redbook = openmiles.Redbook;
 const MidiDriver = openmiles.MidiDriver;
 const AILSOUNDINFO = openmiles.AILSOUNDINFO;
 const speaker = openmiles.speaker;
-const boundedAttrName = @import("filter.zig").boundedAttrName;
 
 // Guards the D3D speaker/receiver configuration below. The getters hand out
 // raw pointers into these arrays (SDK ABI), so a caller reading through one
@@ -473,7 +472,10 @@ pub fn AIL_find_filter(name: [*:0]const u8, ret: ?*?*openmiles.Provider) callcon
     // Identity compare per textkey, as bank/event/filter names: a
     // differently cased or decomposed spelling of the enumerated name
     // finds the same filter, where byte equality missed it.
-    if (!openmiles.textkey.eqlFolded(boundedAttrName(name) orelse "", std.mem.span(openmiles.builtin_filter_name))) {
+    if (!openmiles.textkey.eqlFolded(openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse {
+        if (ret) |rp| rp.* = null;
+        return 0;
+    }, std.mem.span(openmiles.builtin_filter_name))) {
         if (ret) |rp| rp.* = null;
         return 0;
     }
@@ -511,12 +513,15 @@ pub fn AIL_sample_stage_attribute(s_opt: ?*Sample, name: [*:0]const u8, val: *an
     // api/v8.zig), so this reads exactly like AIL_filter_sample_attribute.
     const s = s_opt orelse return;
     const out: *f32 = @ptrCast(@alignCast(val));
-    out.* = s.filterAttribute(boundedAttrName(name) orelse "");
+    out.* = s.filterAttribute(openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse {
+        out.* = 0.0;
+        return;
+    });
 }
 pub fn AIL_set_sample_stage_preference(s_opt: ?*Sample, name: [*:0]const u8, val: *const anyopaque) callconv(.winapi) void {
     const s = s_opt orelse return;
     const v: *const f32 = @ptrCast(@alignCast(val));
-    s.setFilterAttribute(boundedAttrName(name) orelse "", v.*);
+    s.setFilterAttribute(openmiles.boundedCString(name, openmiles.max_caller_string_bytes) orelse return, v.*);
 }
 pub fn AIL_enumerate_sample_stage_attributes(s_opt: ?*Sample, next: *?*anyopaque, dest: *anyopaque) callconv(.winapi) i32 {
     // A sample with an attached filter enumerates its Cutoff/Order, as
@@ -907,7 +912,11 @@ pub fn RIB_load_static_provider_library(main_fn: ?*anyopaque, description: [*:0]
     defer if (owned) provider.deinit();
     // The provider's name is the caller's description; the static entry point
     // has no library path to take a basename from.
-    const name = openmiles.global_allocator.*.dupeSentinel(u8, std.mem.span(description), 0) catch {
+    const description_slice = openmiles.boundedCString(description, openmiles.max_caller_string_bytes) orelse {
+        openmiles.setLastError(fail_msg);
+        return null;
+    };
+    const name = openmiles.global_allocator.*.dupeSentinel(u8, description_slice, 0) catch {
         openmiles.setLastError(fail_msg);
         return null;
     };
@@ -915,7 +924,7 @@ pub fn RIB_load_static_provider_library(main_fn: ?*anyopaque, description: [*:0]
     provider.name = name;
     const status = openmiles.callStaticRibMain(provider, rib_main, 1);
     if (status == 0) {
-        log("RIB_load_static_provider_library: RIB_Main for '{s}' reported failure (returned 0)\n", .{std.mem.span(description)});
+        log("RIB_load_static_provider_library: RIB_Main for '{s}' reported failure (returned 0)\n", .{description_slice});
         openmiles.setLastError(fail_msg);
         return null;
     }

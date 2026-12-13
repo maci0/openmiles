@@ -55,7 +55,7 @@ pub fn AIL_add_clear_state_event_step(event: ?*anyopaque) callconv(.winapi) i32 
 }
 pub fn AIL_add_exec_event_event_step(a0: ?*anyopaque, event_name: ?[*:0]const u8) callconv(.winapi) i32 {
     const e: *openmiles.event.EventConstruct = @ptrCast(@alignCast(a0 orelse return 0));
-    const name = if (event_name) |p| std.mem.span(p) else "";
+    const name = if (event_name) |p| (openmiles.boundedCString(p, openmiles.max_caller_string_bytes) orelse return 0) else "";
     return if (e.addOneString(.exec_event, name)) 1 else 0;
 }
 pub fn AIL_add_ramp_event_step(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a3: f32, a4: ?*anyopaque, a5: i32, a6: i32, a7: i32) callconv(.winapi) i32 {
@@ -120,7 +120,7 @@ pub fn AIL_file_size_info(filename: ?*anyopaque, caller: ?*anyopaque, line: u32)
 fn findBankAsset(bank_opt: ?*anyopaque, name_opt: ?*anyopaque, kind: openmiles.soundbank.AssetKind) ?*anyopaque {
     const bank: *openmiles.Bank = @ptrCast(@alignCast(bank_opt orelse return null));
     const name_p = name_opt orelse return null;
-    const name = std.mem.span(@as([*:0]const u8, @ptrCast(name_p)));
+    const name = openmiles.boundedCString(@ptrCast(name_p), openmiles.max_caller_string_bytes) orelse return null;
     return @ptrCast(@constCast(bank.assetData(kind, name) orelse return null));
 }
 pub fn AIL_find_environment_preset(bank: ?*anyopaque, name: ?*anyopaque) callconv(.winapi) ?*anyopaque {
@@ -213,7 +213,7 @@ pub fn AIL_sleep(ms: u32) callconv(.winapi) void {
 // MILESBANKSOUNDINFO* out_info) @16: fills info + path, returns buffer requirement.
 pub fn AIL_sound_asset_info(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a3: ?*anyopaque) callconv(.winapi) i32 {
     const b: *openmiles.Bank = @ptrCast(@alignCast(a0 orelse return 0));
-    const nm = std.mem.span(@as([*:0]const u8, @ptrCast(a1 orelse return 0)));
+    const nm = openmiles.boundedCString(@ptrCast(a1 orelse return 0), openmiles.max_caller_string_bytes) orelse return 0;
     const out_fn: ?[*]u8 = if (a2) |p| @ptrCast(p) else null;
     const out_info: ?[*]u8 = if (a3) |p| @ptrCast(@alignCast(p)) else null;
     return b.soundAssetInfo(nm, out_fn, out_info);
@@ -595,7 +595,7 @@ pub fn AIL_set_event_sample_functions(_: ?*anyopaque, _: ?*anyopaque) callconv(.
 // --- Event-step builders (event VM bytecode) ---
 pub fn AIL_add_enable_limit_event_step(a0: ?*anyopaque, a1: ?*anyopaque) callconv(.winapi) i32 {
     const e: *openmiles.event.EventConstruct = @ptrCast(@alignCast(a0 orelse return 0));
-    const name = if (a1) |p| std.mem.span(@as([*:0]const u8, @ptrCast(p))) else "";
+    const name = if (a1) |p| (openmiles.boundedCString(@ptrCast(p), openmiles.max_caller_string_bytes) orelse return 0) else "";
     return if (e.addOneString(.enable_limit, name)) 1 else 0;
 }
 pub fn AIL_add_move_var_event_step(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a3: ?*anyopaque, a4: ?*anyopaque) callconv(.winapi) i32 {

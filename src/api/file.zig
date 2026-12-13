@@ -28,8 +28,11 @@ pub fn AIL_file_type(data: ?*anyopaque, len: u32) callconv(.winapi) i32 {
     return openmiles.detectFileType(d, len);
 }
 pub fn AIL_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32) callconv(.winapi) i32 {
-    const path = std.mem.span(filename);
     openmiles.clearFileError();
+    const path = openmiles.boundedCString(filename, std.fs.max_path_bytes) orelse {
+        openmiles.setFileError("File name too long");
+        return 0;
+    };
     // The ABI's (pointer, len) has no extent proof: refuse a len past the
     // whole-file load bound before the slice reads past the caller's buffer,
     // as the read side and Sample.load do. A name built from level/save

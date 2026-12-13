@@ -264,7 +264,11 @@ fn tempDir(buf: []u8) ?[]const u8 {
         @memcpy(buf[0.."/tmp".len], "/tmp");
         return appendSeparator(buf, buf[0.."/tmp".len]);
     };
-    return configuredTempDir(std.mem.span(@as([*:0]const u8, tmp)), buf);
+    const tmp_slice = openmiles.boundedCString(@ptrCast(tmp), std.fs.max_path_bytes) orelse {
+        reportTempDir("TMPDIR", "is too long to use");
+        return null;
+    };
+    return configuredTempDir(tmp_slice, buf);
 }
 
 /// Validate a configured temp directory and copy it into `buf` with a trailing

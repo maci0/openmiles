@@ -68,9 +68,15 @@ pub fn startupUseCount() i32 {
 }
 pub fn AIL_set_redist_directory(path: [*:0]const u8) callconv(.winapi) [*:0]const u8 {
     // SDK returns char*, the stored redist directory, so callers can read it
-    // back (a void return leaves EAX undefined).
-    log("AIL_set_redist_directory(path={s})\n", .{path});
-    openmiles.setRedistDirectory(std.mem.span(path));
+    // back (a void return leaves EAX undefined). An unterminated or over-long
+    // path is refused before any scan or log of it: keep the previous
+    // directory, as setRedistDirectory refuses an over-long one.
+    const bounded = openmiles.boundedCString(path, std.fs.max_path_bytes) orelse {
+        openmiles.setLastError("AIL_set_redist_directory: path has no terminator within the path limit");
+        return openmiles.redistDirectoryZ();
+    };
+    log("AIL_set_redist_directory(path={s})\n", .{bounded});
+    openmiles.setRedistDirectory(bounded);
     return openmiles.redistDirectoryZ();
 }
 pub fn AIL_last_error() callconv(.winapi) [*:0]const u8 {
@@ -122,8 +128,11 @@ pub fn AIL_set_named_sample_file(s_opt: ?*Sample, file_type: [*:0]const u8, file
         openmiles.setLastError("AIL_set_named_sample_file: sample is null");
         return 0;
     };
-    log("AIL_set_named_sample_file(s={*}, type={s}, image={*}, size={d}, flags={d})\n", .{ s, file_type, file_image, size, flags });
-    const ft = std.mem.span(file_type);
+    const ft = openmiles.boundedCString(file_type, openmiles.max_caller_string_bytes) orelse {
+        openmiles.setLastError("AIL_set_named_sample_file: type string has no terminator within the limit");
+        return 0;
+    };
+    log("AIL_set_named_sample_file(s={*}, type={s}, image={*}, size={d}, flags={d})\n", .{ s, ft, file_image, size, flags });
     const is_raw = std.ascii.eqlIgnoreCase(ft, "raw") or
         std.ascii.eqlIgnoreCase(ft, ".raw") or
         std.ascii.eqlIgnoreCase(ft, "pcm") or
@@ -1121,7 +1130,10 @@ pub fn AIL_WAV_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32, r
         openmiles.setFileErrorFmt("AIL_WAV_file_write: rate {d} is not positive", .{rate});
         return 0;
     }
-    const out_path = std.mem.span(filename);
+    const out_path = openmiles.boundedCString(filename, std.fs.max_path_bytes) orelse {
+        openmiles.setFileError("File name too long");
+        return 0;
+    };
     // (pointer, len) has no extent proof: a len past the whole-file load bound
     // lies about a shorter buffer, so refuse it before reading past the
     // allocation, as Sample.load and AIL_compress_ADPCM do. The `..` refusal is

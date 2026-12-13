@@ -254,7 +254,7 @@ pub fn AIL_WAV_marker_by_index(wav_image: ?*const anyopaque, n: i32, name: ?*?[*
 pub fn AIL_WAV_marker_by_name(wav_image: ?*const anyopaque, name: ?[*:0]const u8) callconv(.winapi) i32 {
     const raw = wav_image orelse return -1;
     const want = name orelse return -1;
-    const want_s = std.mem.span(want);
+    const want_s = openmiles.boundedCString(want, openmiles.max_caller_string_bytes) orelse return -1;
     const p: [*]const u8 = @ptrCast(raw);
     const len = wavImageLen(p) orelse return -1;
     const img = p[0..len];
@@ -287,7 +287,7 @@ pub fn AIL_add_cache_sounds_event_step(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*a
 }
 pub fn AIL_add_comment_event_step(event: ?*anyopaque, comment: ?[*:0]const u8) callconv(.winapi) i32 {
     const e: *EventConstruct = @ptrCast(@alignCast(event orelse return 0));
-    const c = if (comment) |p| std.mem.span(p) else "";
+    const c = if (comment) |p| (openmiles.boundedCString(p, openmiles.max_caller_string_bytes) orelse return 0) else "";
     return if (e.addComment(c)) 1 else 0;
 }
 pub fn AIL_add_control_sounds_event_step(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque, a3: ?*anyopaque, a4: ?*anyopaque, a5: ?*anyopaque, a6: i32, a7: f32, a8: i32, a9: i32) callconv(.winapi) i32 {
@@ -442,7 +442,7 @@ pub fn AIL_enumerate_sound_presets(bank: ?*anyopaque, next: ?*anyopaque, list: ?
 // voice suffixes by filename, otherwise delegate to AIL_file_type(data, size).
 pub fn AIL_file_type_named(data: ?*anyopaque, filename: ?[*:0]const u8, size: u32) callconv(.winapi) i32 {
     if (filename) |fp| {
-        const name = std.mem.span(fp);
+        const name = openmiles.boundedCString(fp, std.fs.max_path_bytes) orelse "";
         if (std.ascii.endsWithIgnoreCase(name, ".v12")) return @backingInt(openmiles.FileType.v12_voice);
         if (std.ascii.endsWithIgnoreCase(name, ".v24")) return @backingInt(openmiles.FileType.v24_voice);
         if (std.ascii.endsWithIgnoreCase(name, ".v29")) return @backingInt(openmiles.FileType.v29_voice);
@@ -464,7 +464,7 @@ pub fn AIL_filter_property(lib: ?*anyopaque, name_p: ?*anyopaque, before_value: 
     // touching the buffers.
     const lib_p = lib orelse return RIB_NOT_FOUND;
     const nm = name_p orelse return RIB_NOT_FOUND;
-    const name = std.mem.span(@as([*:0]const u8, @ptrCast(nm)));
+    const name = openmiles.boundedCString(@ptrCast(nm), openmiles.max_caller_string_bytes) orelse return RIB_NOT_FOUND;
     const prov: *openmiles.Provider = @ptrCast(@alignCast(lib_p));
     const f = openmiles.filterForProvider(prov) orelse return RIB_NOT_FOUND;
     return filterPropertyOn(f, name, before_value, new_value, after_value);
@@ -498,7 +498,7 @@ pub fn AIL_get_event_contents(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque)
     // (SoundBank* bank, char const* name, U8 const** out_event)
     const b: *openmiles.Bank = @ptrCast(@alignCast(a0 orelse return 0));
     const name_p = a1 orelse return 0;
-    const name = std.mem.span(@as([*:0]const u8, @ptrCast(name_p)));
+    const name = openmiles.boundedCString(@ptrCast(name_p), openmiles.max_caller_string_bytes) orelse return 0;
     const out: *?[*]const u8 = @ptrCast(@alignCast(a2 orelse return 0));
     if (b.findEventContents(name)) |ev| {
         out.* = ev;
@@ -716,7 +716,10 @@ pub fn AIL_next_event_step(event_string: ?*const anyopaque, step_out: ?*?*openmi
 pub fn AIL_open_soundbank(filename: ?*anyopaque, name: ?*anyopaque) callconv(.winapi) ?*anyopaque {
     const fn_ptr = filename orelse return null;
     const fname: [*:0]const u8 = @ptrCast(fn_ptr);
-    const fname_slice = std.mem.span(fname);
+    const fname_slice = openmiles.boundedCString(fname, std.fs.max_path_bytes) orelse {
+        openmiles.setLastError("Failed to read sound bank file");
+        return null;
+    };
     // Read the file via the configured callbacks / filesystem.
     const image = openmiles.readWholeFile(fname_slice) catch |err| {
         log("AIL_open_soundbank: read '{s}' failed ({any})\n", .{ fname_slice, err });
@@ -739,7 +742,10 @@ pub fn AIL_open_soundbank(filename: ?*anyopaque, name: ?*anyopaque) callconv(.wi
     // length are real alphabet, not the cut.
     if (name) |np| {
         const want: [*:0]const u8 = @ptrCast(np);
-        const want_s = std.mem.span(want);
+        const want_s = openmiles.boundedCString(want, openmiles.max_caller_string_bytes) orelse {
+            openmiles.setLastError("Failed to open sound bank");
+            return null;
+        };
         const have_s = bank.nameField();
         const width = openmiles.soundbank.bank_name_field_bytes;
         // A caller name longer than the field differs past it, unless the
@@ -889,7 +895,7 @@ fn sampleStageProperty(sample: ?*anyopaque, stage: i32, name_p: ?*anyopaque, bef
     if (stage < sp_filter_first or stage > sp_filter_last) return RIB_NOT_FOUND;
     const sm: *Sample = @ptrCast(@alignCast(smp));
     const f = sm.attached_filter orelse return RIB_NOT_FOUND;
-    const name = std.mem.span(@as([*:0]const u8, @ptrCast(nm)));
+    const name = openmiles.boundedCString(@ptrCast(nm), openmiles.max_caller_string_bytes) orelse return RIB_NOT_FOUND;
     return filterPropertyOn(f, name, before_value, new_value, after_value);
 }
 // v7 uses a 6-argument @24 form; 8.x and later take the 7-arg @28 form. 6.x
@@ -1131,7 +1137,6 @@ pub fn AIL_set_sample_speaker_scale_factors(s_opt: ?*Sample, dest_speaker_indexe
 }
 pub fn AIL_sound_asset_filename(_: ?*anyopaque, _: i32) callconv(.winapi) void {}
 pub fn AIL_stricmp(a: ?*anyopaque, b: ?*anyopaque) callconv(.winapi) i32 {
-    // Both operands are NUL-terminated: the compare stops well before the bound.
     return AIL_strnicmp(a, b, std.math.maxInt(u32));
 }
 pub fn AIL_strnicmp(a: ?*anyopaque, b: ?*anyopaque, n: u32) callconv(.winapi) i32 {
@@ -1140,8 +1145,15 @@ pub fn AIL_strnicmp(a: ?*anyopaque, b: ?*anyopaque, n: u32) callconv(.winapi) i3
     // Identity compare per textkey: full case folding plus NFC, so accented
     // uppercase, decomposed spellings, and Kelvin K agree with their folded
     // forms. `n` bounds bytes of the folded form. Invalid UTF-8 (legacy
-    // code-page bytes) falls back to a byte compare in textkey.
-    return openmiles.textkey.compareFoldedN(std.mem.span(pa), std.mem.span(pb), @intCast(n));
+    // code-page bytes) falls back to a byte compare in textkey. Each operand
+    // is scanned only within the caller-string bound: an unterminated
+    // operand refuses as equal (0, the null-operand answer) instead of
+    // scanning past its allocation. The terminator need not sit within
+    // `n`: strnicmp over the first `n` bytes of a longer string compares
+    // them without ever reaching the NUL.
+    const sa = openmiles.boundedCString(pa, openmiles.max_caller_string_bytes) orelse return 0;
+    const sb = openmiles.boundedCString(pb, openmiles.max_caller_string_bytes) orelse return 0;
+    return openmiles.textkey.compareFoldedN(sa, sb, @intCast(n));
 }
 pub fn AIL_sys_debug(_: ?*anyopaque) callconv(.c) void {}
 pub fn AIL_unapply_environment_preset(a0: ?*anyopaque, a1: ?*anyopaque, a2: ?*anyopaque) callconv(.winapi) i32 {
@@ -1211,7 +1223,7 @@ pub fn AIL_register_trace_callback_v8(a0: ?*anyopaque, a1: ?*anyopaque) callconv
 // @12: writes "*<bankfile><soundfile>", returns the sound's DataLen (hlbank.cpp).
 pub fn AIL_sound_asset_filename_v8(bank: ?*anyopaque, name: ?*anyopaque, out: ?*anyopaque) callconv(.winapi) i32 {
     const b: *openmiles.Bank = @ptrCast(@alignCast(bank orelse return -1));
-    const nm = std.mem.span(@as([*:0]const u8, @ptrCast(name orelse return -1)));
+    const nm = openmiles.boundedCString(@ptrCast(name orelse return -1), openmiles.max_caller_string_bytes) orelse return -1;
     const o: [*]u8 = @ptrCast(out orelse return -1);
     return b.soundAssetFilename(nm, o);
 }

@@ -12,7 +12,7 @@ const Sample = openmiles.Sample;
 
 // AIL_open_library(char const *name, U32 flags) -> HLIB   (@8)
 pub fn AIL_open_library(name: ?[*:0]const u8, flags: u32) callconv(.winapi) ?*anyopaque {
-    if (name) |n| log("AIL_open_library(name={s}, flags={d})\n", .{ n, flags }) else log("AIL_open_library(name=null, flags={d})\n", .{flags});
+    if (name) |n| log("AIL_open_library(name={s}, flags={d})\n", .{ openmiles.boundedCString(n, openmiles.max_caller_string_bytes) orelse "<unterminated>", flags }) else log("AIL_open_library(name=null, flags={d})\n", .{flags});
     return null; // No embedded library container is mounted.
 }
 

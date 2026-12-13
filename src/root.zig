@@ -63,6 +63,8 @@ pub const unitToMidi127 = @import("utils/saturate.zig").unitToMidi127;
 /// the tests.
 pub const max_file_load_bytes: u64 = @import("utils/limits.zig").max_file_load_bytes;
 pub const sameLengthAfterRead = @import("utils/limits.zig").sameLengthAfterRead;
+pub const max_caller_string_bytes: usize = @import("utils/limits.zig").max_caller_string_bytes;
+pub const boundedCString = @import("utils/limits.zig").boundedCString;
 pub const speaker = @import("utils/speaker.zig");
 pub const atomic64 = @import("utils/atomic64.zig");
 pub const ceilings = @import("utils/ceilings.zig");
@@ -376,7 +378,10 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
         };
         return @ptrCast(buf.ptr);
     }
-    const path = std.mem.span(filename);
+    const path = boundedCString(filename, std.fs.max_path_bytes) orelse {
+        setFileError("File name too long");
+        return null;
+    };
     const file = fs_compat.openFile(io, path, .{}) catch |err| {
         setOpenFileError(err, path);
         return null;
@@ -465,7 +470,10 @@ pub fn ailFileSize(filename: [*:0]const u8) u32 {
         }
         return size;
     }
-    const path = std.mem.span(filename);
+    const path = boundedCString(filename, std.fs.max_path_bytes) orelse {
+        setFileError("File name too long");
+        return 0;
+    };
     const file = fs_compat.openFile(io, path, .{}) catch |err| {
         setOpenFileError(err, path);
         return 0;

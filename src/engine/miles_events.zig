@@ -25,6 +25,7 @@ const textkey = @import("../utils/textkey.zig");
 const event_mod = @import("event.zig");
 const soundbank = @import("soundbank.zig");
 const alloc_mod = @import("../utils/allocator.zig");
+const limits = @import("../utils/limits.zig");
 
 // MILESEVENT_ENQUEUE_* flags (mss.h).
 pub const ENQUEUE_FREE_EVENT: i32 = 0x2;
@@ -706,7 +707,7 @@ fn applyCacheStep(load: anytype, add: bool) void {
     var k: usize = 0;
     while (k < n) : (k += 1) {
         const p = list[k] orelse continue;
-        const name = std.mem.span(@as([*:0]const u8, @ptrCast(p)));
+        const name = limits.boundedCString(@ptrCast(p), limits.max_caller_string_bytes) orelse continue;
         if (add) cacheAdd(name) else cacheRemove(name);
     }
 }
@@ -1106,7 +1107,7 @@ pub fn resolveSystem(ctx: usize) ?*EventSystem {
 pub fn setVar(sys: *EventSystem, name: [*:0]const u8, is_float: bool, ival: i32, fval: f32) void {
     const value: Var = .{ .is_float = is_float, .i = ival, .f = fval };
     var probe: NameKey = undefined;
-    probe.init(std.mem.span(name));
+    probe.init(limits.boundedCString(name, limits.max_caller_string_bytes) orelse return);
     defer probe.deinit();
     if (sys.vars.getPtr(probe.key)) |slot| {
         slot.* = value;
@@ -1136,7 +1137,7 @@ pub fn setVar(sys: *EventSystem, name: [*:0]const u8, is_float: bool, ival: i32,
 pub fn getVar(ctx: usize, name: [*:0]const u8, is_float: bool, out: *anyopaque) i32 {
     const sys = resolveSystem(ctx) orelse return 0;
     var probe: NameKey = undefined;
-    probe.init(std.mem.span(name));
+    probe.init(limits.boundedCString(name, limits.max_caller_string_bytes) orelse return 0);
     defer probe.deinit();
     const vd = sys.vars.get(probe.key) orelse return 0;
     if (vd.is_float != is_float) return 0;
@@ -1325,7 +1326,10 @@ pub fn enqueueEventEndNamed(token: i32, name: ?*anyopaque) u64 {
         enqueueEventCancel(token);
         return 0;
     };
-    const event_name = std.mem.span(@as([*:0]const u8, @ptrCast(nm)));
+    const event_name = limits.boundedCString(@ptrCast(nm), limits.max_caller_string_bytes) orelse {
+        enqueueEventCancel(token);
+        return 0;
+    };
     // Claim the token under the lock, once: a repeat end (retry, double
     // finish, or a racing second thread) finds the ended mark and returns
     // 0 instead of enqueueing the event again against the root system.

@@ -264,7 +264,13 @@ pub const EventConstruct = struct {
     // A C-string argument passed through the C ABI as an opaque pointer.
     fn fieldCStr(self: *EventConstruct, p: ?*const anyopaque) void {
         if (p) |ptr| {
-            self.fieldStr(std.mem.span(@as([*:0]const u8, @ptrCast(ptr))));
+            // An unterminated field refuses the step (failed flag) instead of
+            // scanning past the caller's allocation into the field text.
+            const s = file_limits.boundedCString(@ptrCast(ptr), file_limits.max_caller_string_bytes) orelse {
+                self.failed = true;
+                return;
+            };
+            self.fieldStr(s);
         } else {
             self.fieldStr("");
         }

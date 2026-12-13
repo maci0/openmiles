@@ -178,7 +178,7 @@ pub fn MilesEnqueueEventContext(context: ?*anyopaque, event: ?[*]const u8, user_
     return ev.enqueueParse(event, user_buffer, user_buffer_len, flags);
 }
 pub fn MilesEnqueueEventByName(name: ?[*:0]const u8) callconv(.winapi) u64 {
-    const nm = std.mem.span(name orelse return 0);
+    const nm = openmiles.boundedCString(name orelse return 0, openmiles.max_caller_string_bytes) orelse return 0;
     // The event string belongs to its bank: hold the bank for the whole parse
     // so a concurrent MilesReleaseSoundBank cannot free it mid-walk.
     const found = openmiles.soundbank.containerFindEventOwned(nm) orelse return 0;
@@ -206,7 +206,8 @@ pub fn MilesClearEventQueue() callconv(.winapi) void {
 
 pub fn MilesStartSoundInstance(_: ?*anyopaque, sound_name: ?[*:0]const u8, _: u32, _: i32, labels: ?[*:0]const u8, user_buffer: ?*anyopaque, user_buffer_len: i32, _: i32) callconv(.winapi) u64 {
     const nm = sound_name orelse return 0;
-    const lbl: []const u8 = if (labels) |p| std.mem.span(p) else "";
+    const bounded_nm = openmiles.boundedCString(nm, openmiles.max_caller_string_bytes) orelse return 0;
+    const lbl: []const u8 = if (labels) |p| (openmiles.boundedCString(p, openmiles.max_caller_string_bytes) orelse return 0) else "";
     // Id and instance are one allocation of state: a separate id lock would
     // let another enqueue publish a higher id first and reorder the
     // enumerate walk.
@@ -215,7 +216,7 @@ pub fn MilesStartSoundInstance(_: ?*anyopaque, sound_name: ?[*:0]const u8, _: u3
     const qid = ev.nextId();
     // The caller's handle is the instance ID (AILSOUNDINSTANCE's); the queue
     // ID belongs to MilesEnqueueEvent and names the step's batch.
-    return ev.createInstance(qid, std.mem.span(nm), lbl, user_buffer, user_buffer_len);
+    return ev.createInstance(qid, bounded_nm, lbl, user_buffer, user_buffer_len);
 }
 pub fn MilesStopSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.winapi) u64 {
     ev.stateLock();
@@ -224,15 +225,22 @@ pub fn MilesStopSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.wi
     // an instance's UsedSound (its owned sound_name) as the label query, and
     // destroying it zeroes the buffer, so every later instance matches an
     // empty query and stops. Snapshot the query before destroying anything.
-    const owned: ?[:0]u8 = if (labels) |l| (openmiles.global_allocator.*.dupeSentinel(u8, std.mem.span(l), 0) catch |err| {
-        // Falling back to the caller's pointer reintroduces the aliasing
-        // above: refuse visibly rather than silently stop everything.
-        log("MilesStopSoundInstances: cannot snapshot the label query ({any}); no instances stopped\n", .{err});
-        openmiles.setLastError("MilesStopSoundInstances: cannot snapshot the label query; no instances stopped");
-        return 0;
-    }) else null;
+    const owned: ?[:0]u8 = if (labels) |l| blk: {
+        const bounded = openmiles.boundedCString(l, openmiles.max_caller_string_bytes) orelse {
+            log("MilesStopSoundInstances: label query has no terminator within the limit; no instances stopped\n", .{});
+            openmiles.setLastError("MilesStopSoundInstances: label query has no terminator within the limit; no instances stopped");
+            return 0;
+        };
+        break :blk (openmiles.global_allocator.*.dupeSentinel(u8, bounded, 0) catch |err| {
+            // Falling back to the caller's pointer reintroduces the aliasing
+            // above: refuse visibly rather than silently stop everything.
+            log("MilesStopSoundInstances: cannot snapshot the label query ({any}); no instances stopped\n", .{err});
+            openmiles.setLastError("MilesStopSoundInstances: cannot snapshot the label query; no instances stopped");
+            return 0;
+        });
+    } else null;
     defer if (owned) |q| openmiles.global_allocator.*.free(q);
-    const query: []const u8 = if (owned) |q| q else if (labels) |p| std.mem.span(p) else "";
+    const query: []const u8 = if (owned) |q| q else "";
     // The query is read only from the snapshot above; the compaction
     // itself is the owner's.
     return ev.stopInstances(query, filter);
@@ -240,13 +248,13 @@ pub fn MilesStopSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.wi
 pub fn MilesPauseSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.winapi) u64 {
     ev.stateLock();
     defer ev.stateUnlock();
-    const query: []const u8 = if (labels) |p| std.mem.span(p) else "";
+    const query: []const u8 = if (labels) |p| (openmiles.boundedCString(p, openmiles.max_caller_string_bytes) orelse return 0) else "";
     return ev.pauseInstances(query, filter, openmiles.getMsCount64());
 }
 pub fn MilesResumeSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.winapi) u64 {
     ev.stateLock();
     defer ev.stateUnlock();
-    const query: []const u8 = if (labels) |p| std.mem.span(p) else "";
+    const query: []const u8 = if (labels) |p| (openmiles.boundedCString(p, openmiles.max_caller_string_bytes) orelse return 0) else "";
     return ev.resumeInstances(query, filter, openmiles.getMsCount64());
 }
 pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque, status: i32, labels: ?[*:0]const u8, search_for_id: u64, out_info: ?*anyopaque) callconv(.winapi) i32 {
@@ -281,7 +289,7 @@ pub fn MilesEnumerateSoundInstances(system: ?*anyopaque, io_next: ?*?*anyopaque,
     // or before the cursor cannot match again on this walk, so each entry
     // gets one glob attempt per walk, not O(N^2). The suffix scan itself
     // is the owner's; this wrapper keeps the cursor/id arithmetic.
-    const query: []const u8 = if (labels) |p| std.mem.span(p) else "";
+    const query: []const u8 = if (labels) |p| (openmiles.boundedCString(p, openmiles.max_caller_string_bytes) orelse return 0) else "";
     const inst = ev.findNextInstance(after_id, query, filter, now) orelse return 0;
     // The cursor is a pointer, so the id travels as usize, not u64:
     // @ptrFromInt on a 64-bit id does not compile for the shipped 32-bit x86
@@ -336,7 +344,7 @@ pub fn MilesSetSoundLabelLimits(system: ?*anyopaque, sound_limits: ?[*:0]const u
     // Return 1: the SDK reports success for an accepted limits string, and a
     // partially applied one is applied. Dropped caps are named in the log and
     // AIL_last_error.
-    const dropped = ev.setLimits(if (sound_limits) |p| std.mem.span(p) else "");
+    const dropped = ev.setLimits(if (sound_limits) |p| (openmiles.boundedCString(p, openmiles.max_caller_string_bytes) orelse return 0) else "");
     if (dropped > 0) {
         openmiles.setLastErrorFmt("MilesSetSoundLabelLimits: {d} limit entries were malformed and are not enforced", .{dropped});
     }
@@ -346,7 +354,10 @@ pub fn MilesSetSoundLabelLimits(system: ?*anyopaque, sound_limits: ?[*:0]const u
 // --- sound banks / events ----------------------------------------------------
 
 pub fn MilesAddSoundBank(filename: ?[*:0]const u8, name: ?[*:0]const u8) callconv(.winapi) ?*anyopaque {
-    const fname = std.mem.span(filename orelse return null);
+    const fname = openmiles.boundedCString(filename orelse return null, std.fs.max_path_bytes) orelse {
+        openmiles.setLastError("Failed to read sound bank file");
+        return null;
+    };
     const image = openmiles.readWholeFile(fname) catch |err| {
         // Same signal as AIL_open_soundbank: a silent null gives the game (and
         // the log) no reason for the failed load.
@@ -374,14 +385,14 @@ pub fn MilesReleaseSoundBank(bank: ?*anyopaque) callconv(.winapi) i32 {
 }
 pub fn MilesFindEvent(bank: ?*anyopaque, event_name: ?[*:0]const u8) callconv(.winapi) ?[*]const u8 {
     const b: *openmiles.Bank = @ptrCast(@alignCast(bank orelse return null));
-    const name = std.mem.span(event_name orelse return null);
+    const name = openmiles.boundedCString(event_name orelse return null, openmiles.max_caller_string_bytes) orelse return null;
     return b.findEventContents(name);
 }
 // MilesGetEventLength(name): find the event across loaded banks, locate its first
 // start_sound step, and return that sound's playback duration in ms
 // (Container_GetEvent -> first start sound -> Container_GetSound.DurationMs).
 pub fn MilesGetEventLength(event_name: ?[*:0]const u8) callconv(.winapi) i32 {
-    const name = std.mem.span(event_name orelse return 0);
+    const name = openmiles.boundedCString(event_name orelse return 0, openmiles.max_caller_string_bytes) orelse return 0;
     // Held for the walk: a concurrent release would free the bank metadata
     // the steps are read from.
     const found = openmiles.soundbank.containerFindEventOwned(name) orelse return 0;

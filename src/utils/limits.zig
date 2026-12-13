@@ -40,6 +40,27 @@ pub fn isRegularKind(kind: std.Io.File.Kind) bool {
     return kind == .file;
 }
 
+/// Longest caller C string any entry point accepts, terminator included:
+/// paths fit `std.fs.max_path_bytes`, identity strings (event/sound/bank
+/// names, labels, attribute names) fit 64 KiB. A longer, or unterminated,
+/// string is refused rather than scanned with `std.mem.span`, which reads
+/// until a NUL byte and faults or leaks past the caller's allocation when
+/// none is in reach. The scan is byte-wise, so it never reads past the
+/// terminator it returns and never forms an extent slice of `max_bytes`
+/// (the optimizer could read that whole extent, as `AIL_set_error`
+/// records). `max_bytes` counts the terminator: a string whose NUL sits
+/// at index `max_bytes` is refused.
+pub const max_caller_string_bytes: usize = 65536;
+
+pub fn boundedCString(ptr: [*:0]const u8, max_bytes: usize) ?[]const u8 {
+    const bytes: [*]const u8 = ptr;
+    var n: usize = 0;
+    while (n < max_bytes) : (n += 1) {
+        if (bytes[n] == 0) return bytes[0..n];
+    }
+    return null;
+}
+
 const testing = std.testing;
 
 test "sameLengthAfterRead accepts unchanged size and refuses grown or shrunk" {
@@ -63,4 +84,18 @@ test "isRegularKind accepts only a proven regular file" {
     // (non-surrogate reparse point) stats as `.unknown` there, and the
     // checks built on this predicate must refuse a link.
     try testing.expect(!isRegularKind(.unknown));
+}
+
+test "boundedCString refuses an unterminated or over-long string" {
+    // A caller string with no NUL in reach must refuse, not scan past the
+    // caller's allocation. A terminator inside the bound still reads whole;
+    // one at the bound itself (index == max_bytes) refuses.
+    var unterminated: [64]u8 = undefined;
+    @memset(&unterminated, 'a');
+    try testing.expect(boundedCString(@ptrCast(&unterminated), 16) == null);
+    var terminated: [64]u8 = undefined;
+    @memset(&terminated, 'b');
+    terminated[3] = 0;
+    try testing.expectEqualStrings("bbb", boundedCString(@ptrCast(&terminated), 16).?);
+    try testing.expect(boundedCString(@ptrCast(&terminated), 3) == null);
 }

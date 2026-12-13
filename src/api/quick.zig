@@ -44,13 +44,17 @@ fn newQuickSample(d: *DigitalDriver, what: []const u8) ?*Sample {
 // when it installed any, off disk otherwise. A failure sets the last error and
 // releases the partial sample.
 fn loadQuickSample(d: *DigitalDriver, filename: [*:0]const u8) ?*Sample {
+    const bounded_name = openmiles.boundedCString(filename, std.fs.max_path_bytes) orelse {
+        openmiles.setLastError("AIL_quick_load: file name has no terminator within the path limit");
+        return null;
+    };
     const s = newQuickSample(d, "Failed to allocate sample for quick load") orelse return null;
     if (openmiles.currentFileCallbacks() != null) {
         if (openmiles.fileCallbackReadAll(d.allocator, filename)) |b| {
             // loadFromOwnedMemory frees `b` on failure; success owns it.
             s.loadFromOwnedMemory(b) catch |err| {
-                log("AIL_quick_load: decoding '{s}' failed ({any})\n", .{ filename, err });
-                openmiles.setLastErrorFmt("AIL_quick_load: cannot decode '{s}' ({any})", .{ filename, err });
+                log("AIL_quick_load: decoding '{s}' failed ({any})\n", .{ bounded_name, err });
+                openmiles.setLastErrorFmt("AIL_quick_load: cannot decode '{s}' ({any})", .{ bounded_name, err });
                 s.deinit();
                 return null;
             };
@@ -59,22 +63,26 @@ fn loadQuickSample(d: *DigitalDriver, filename: [*:0]const u8) ?*Sample {
             // The app replaced the filesystem: a read it cannot serve fails the
             // load rather than falling through to an unrelated same-named file
             // on disk.
-            log("AIL_quick_load: callback read of '{s}' failed ({any})\n", .{ filename, err });
-            openmiles.setLastErrorFmt("AIL_quick_load: callback cannot read '{s}' ({any})", .{ filename, err });
+            log("AIL_quick_load: callback read of '{s}' failed ({any})\n", .{ bounded_name, err });
+            openmiles.setLastErrorFmt("AIL_quick_load: callback cannot read '{s}' ({any})", .{ bounded_name, err });
             s.deinit();
             return null;
         }
     }
-    s.loadFromFile(std.mem.span(filename)) catch |err| {
-        log("AIL_quick_load: reading '{s}' failed ({any})\n", .{ filename, err });
-        openmiles.setLastErrorFmt("AIL_quick_load: cannot read '{s}' ({any})", .{ filename, err });
+    s.loadFromFile(bounded_name) catch |err| {
+        log("AIL_quick_load: reading '{s}' failed ({any})\n", .{ bounded_name, err });
+        openmiles.setLastErrorFmt("AIL_quick_load: cannot read '{s}' ({any})", .{ bounded_name, err });
         s.deinit();
         return null;
     };
     return s;
 }
 pub fn AIL_quick_load(filename: [*:0]const u8) callconv(.winapi) ?*Sample {
-    log("AIL_quick_load(filename={s})\n", .{filename});
+    const bounded_name = openmiles.boundedCString(filename, std.fs.max_path_bytes) orelse {
+        openmiles.setLastError("AIL_quick_load: file name has no terminator within the path limit");
+        return null;
+    };
+    log("AIL_quick_load(filename={s})\n", .{bounded_name});
     openmiles.clearLastError();
     const d = openmiles.lastDigitalDriver() orelse {
         openmiles.setLastError("AIL_quick_load: no digital driver is open");
@@ -131,7 +139,7 @@ pub fn AIL_quick_load_named_mem(data: ?*anyopaque, filename: ?[*:0]const u8, siz
         return null;
     };
     if (filename) |f| {
-        log("AIL_quick_load_named_mem(data={*}, filename={s}, size={d})\n", .{ d, f, size });
+        log("AIL_quick_load_named_mem(data={*}, filename={s}, size={d})\n", .{ d, openmiles.boundedCString(f, std.fs.max_path_bytes) orelse "<unterminated>", size });
     } else {
         log("AIL_quick_load_named_mem(data={*}, filename=null, size={d})\n", .{ d, size });
     }

@@ -8286,6 +8286,33 @@ test "AIL_file_size refuses a file past the load bound like AIL_file_read" {
     try testing.expect(std.mem.indexOf(u8, std.mem.span(api_file.AIL_file_error()), "oversized") != null);
 }
 
+test "unterminated caller strings refuse instead of scanning past the allocation" {
+    // The string ends at a no-access page with no NUL in reach: an unbounded
+    // span scan faults there (measured before the bound). Each entry point
+    // must refuse with its failure value and never read the guard page.
+    const page = std.heap.pageSize();
+    const region = try std.heap.page_allocator.alignedAlloc(u8, .fromByteUnits(std.heap.page_size_min), page * 40);
+    defer std.heap.page_allocator.free(region);
+    const guard_at = region.len - page;
+    const guard: []align(std.heap.page_size_min) u8 = @alignCast(region[guard_at..]);
+    try std.process.protectMemory(guard, .{});
+    defer std.process.protectMemory(guard, .{ .read = true, .write = true }) catch unreachable;
+    const storage = region[guard_at - std.fs.max_path_bytes .. guard_at];
+    @memset(storage, 'a');
+    const raw: [*:0]const u8 = @ptrCast(storage.ptr);
+
+    defer openmiles.clearFileError();
+    try testing.expectEqual(@as(u32, 0), api_file.AIL_file_size(raw));
+    try testing.expect(@intFromPtr(api_file.AIL_file_read(raw, null)) == 0);
+    try testing.expectEqual(@as(i32, 0), api_file.AIL_file_write(raw, @ptrCast(@constCast(&storage[0])), 1));
+    const wide = region[guard_at - openmiles.max_caller_string_bytes .. guard_at];
+    @memset(wide, 'a');
+    const wide_raw: [*:0]const u8 = @ptrCast(wide.ptr);
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_stricmp(@constCast(wide_raw), @constCast("a")));
+    try testing.expectEqual(@as(i32, 0), api_v8.AIL_strnicmp(@constCast(wide_raw), @constCast("a"), 4));
+    _ = api_digital.AIL_set_redist_directory(wide_raw);
+}
+
 test "injected short writes store only the named prefix" {
     // The temp image is the only file the library writes; a short write would
     // be loaded as a module the caller never handed over. The write shares the
