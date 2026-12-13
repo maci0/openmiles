@@ -41,6 +41,26 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.34] - 2026-12-13
+
+### Fixed
+
+- The Darwin-target refusal in `build.zig` now names every Darwin OS it
+  refuses (macOS, iOS, tvOS, watchOS, visionOS), matching the
+  `isDarwin()` check it guards, instead of reporting an iOS/tvOS/
+  watchOS/visionOS target as an untested macOS build.
+- The mixer source-points cast now states the bound that lets it fit
+  `usize` on 32-bit x86-windows (`bd9cc3b`, recorded here after the
+  `0.14.33` cut). No behaviour change.
+
+### Changed
+
+- Name division rounding and positive index guards (`dc7bdcf`, landed
+  after the `0.14.32` cut with no entry before the `0.14.33` cut) and
+  collapse copied fold, lookup, and fixture blocks (`dab0b30`):
+  `@divFloor` spellings, `idx < len` guards, `routedChannel`, and
+  `zeroWav16`. No behaviour change intended.
+
 ## [0.14.33] - 2026-12-13
 
 ### Fixed
@@ -4869,7 +4889,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.33...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.34...HEAD
+[0.14.34]: https://github.com/maci0/openmiles/compare/v0.14.33...v0.14.34
 [0.14.33]: https://github.com/maci0/openmiles/compare/v0.14.32...v0.14.33
 [0.14.32]: https://github.com/maci0/openmiles/compare/v0.14.31...v0.14.32
 [0.14.31]: https://github.com/maci0/openmiles/compare/v0.14.30...v0.14.31

@@ -659,7 +659,7 @@ pub fn build(b: *std.Build) void {
     // take the same CoreAudio path, so the macos-only check let them
     // through to a misleading off-target header error.
     if (target.result.os.tag.isDarwin()) {
-        std.debug.print("error: native macOS builds are untested and need the macOS SDK (CoreAudio/miniaudio); build for x86-windows or Linux, or run under Wine on macOS (see README.md)\n", .{});
+        std.debug.print("error: native Darwin builds are untested and need the macOS SDK (CoreAudio/miniaudio); build for x86-windows or Linux, or run under Wine on macOS (see README.md)\n", .{});
         std.process.exit(1);
     }
     const optimize = b.standardOptimizeOption(.{});
