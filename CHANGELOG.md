@@ -41,6 +41,16 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+### Changed
+
+- Move the elapsed counters (`getMsCount`/`getUsCount` and the 64-bit
+  forms, with `useVirtualClock`/`useRealClock` and the startup-time base)
+  from `src/root.zig` into the leaf `src/utils/clock.zig`, following the
+  `limits.zig`/`error_state.zig` pattern. `src/engine/miles_events.zig`
+  no longer imports the root hub (it needed only `getMsCount64`, for the
+  instance stamp the api/ expiry polls pass in); `src/root.zig` re-exports
+  every moved name under its public spelling. No behaviour change.
+
 ## [0.14.29] - 2026-12-13
 
 ### Fixed

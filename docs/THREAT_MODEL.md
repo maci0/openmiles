@@ -866,9 +866,9 @@ point, which hands the path to the OS loader; the fifth takes a function
 pointer and never touches a path. A v3 or v4 build (`-Dmss-version` below
 `first_plugin_version`, `src/root.zig:76 first_plugin_version`) runs none of
 the directory scans: the startup, redist, and application scans are gated
-in `startup` (`src/root.zig:1737 first_plugin_version`), in redist
+in `startup` (`src/root.zig:1644 first_plugin_version`), in redist
 recording (`src/root.zig:1335 first_plugin_version`), and at driver open
-(`src/root.zig:1811 first_plugin_version`), and
+(`src/root.zig:1718 first_plugin_version`), and
 `RIB_load_application_providers` (entry 4 below) is exported only from v5
 (`.ver = 50` at `src/main.zig:140 RIB_load_application_providers`), so no
 scan runs there either. The direct loads (3, 5) gate on their own export
@@ -881,7 +881,7 @@ version.
    records a game-supplied directory, and `loadAllAsi` scans it
    (`src/engine/digital.zig:1278 loadAllAsi`) on a directory change
    (`src/root.zig:1342 loadAllAsi`) and when a digital driver opens
-   (`src/root.zig:1817 loadAllAsi`). The game may name any path, so a redist
+   (`src/root.zig:1724 loadAllAsi`). The game may name any path, so a redist
    directory pointing at a download or per-user shared folder extends plugin
    execution to every plugin extension found there.
 3. `RIB_load_provider_library` (`src/api/rib.zig:644 RIB_load_provider_library`,
@@ -1158,7 +1158,7 @@ Controls present:
   `openmiles.randomNameBytes`, which draws from the run's seeded PRNG under a
   simulation and otherwise from `io.randomSecure`; failure to obtain entropy
   fails closed, never falling back to a guessable name
-  (`src/root.zig:1585 randomNameBytes`, called from
+  (`src/root.zig:1591 randomNameBytes`, called from
   `src/api/rib.zig:400 randomNameBytes`).
 - The file is created with `.exclusive = true` (`src/api/rib.zig:511 exclusive`),
   so a planted name cannot be opened for overwrite and a racing replacement

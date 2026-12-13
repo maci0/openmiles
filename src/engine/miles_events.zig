@@ -11,13 +11,13 @@
 //! the Miles* ABI through `enqueueParse`.
 
 const std = @import("std");
-// Leaf import, not the root hub: the error setters come from their utils
-// owner (asi.zig/filter.zig pattern). The hub import stays only for
-// getMsCount64: its elapsed-since-startup base (rebased by the virtual-clock
-// installs in root.zig) is the domain the api/ expiry polls pass in, so the
-// stamp must read that same base, not the raw leaf clock.
+// Leaf imports, not the root hub: the error setters come from their utils
+// owner (asi.zig/filter.zig pattern), and getMsCount64 from the clock leaf
+// (its elapsed-since-startup base lives there with the virtual-clock
+// installs that re-base it), so this file does not pull in the hub that
+// re-exports it.
 // io is the single-threaded global, as in input.zig.
-const root = @import("../root.zig");
+const clock_leaf = @import("../utils/clock.zig");
 const error_state = @import("../utils/error_state.zig");
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 const log = @import("../utils/logger.zig").log;
@@ -1065,7 +1065,7 @@ pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []c
         .queued_id = queued_id,
         .instance_id = nextId(),
         .status = .pending,
-        .start_ms = root.getMsCount64(),
+        .start_ms = clock_leaf.getMsCount64(),
         .duration_ms = dur,
         .sound_name = name,
         .labels = labels,
