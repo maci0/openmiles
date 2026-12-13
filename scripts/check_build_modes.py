@@ -91,7 +91,13 @@ UNOPTIMIZED_OK = frozenset({"test", "test-main", "test-engine", "compile-all"})
 # the pre-5.0 surface, never shipped at any optimize mode, so no
 # -Doptimize=ReleaseFast can make it a shipped figure; the suite-not-
 # shipped problem it would otherwise trip is named by its make target.
-UNOPTIMIZED_VERSION = "4"
+# The exempt spellings, token-bounded: `-Dmss-version=4` only as the whole
+# option value (`4x`/`44` name other surfaces build.zig rejects, so they
+# exempt nothing), and `-Dsanitize` only bare or `=true` (`=false` builds
+# unsanitized Debug, so exempting it would pass a shipped run in Debug).
+# The underscore spelling `-Dmss_version=4` build.zig also accepts counts.
+_UNOPTIMIZED_VERSION_RE = re.compile(r"-Dmss[-_]version=4(?:\s|$|[;&|])")
+_SANITIZE_RE = re.compile(r"-Dsanitize(?:=true)?(?:\s|$|[;&|])")
 # `test-binaries` builds both test roots only to read their embedded
 # names (check_test_collection.py); it runs nothing and takes no figure.
 # ReleaseFast dead-strips names the optimizer elides, so the collection
@@ -336,7 +342,8 @@ def _judge(ctx: _JudgeContext, lineno: int, cmd: str) -> list[str]:
     problems: list[str] = []
     if opt is not None:
         exempt = not ctx.timed and (
-            "-Dsanitize" in ctx.segment or (opt.group(1) == "Debug" and step in UNOPTIMIZED_OK)
+            _SANITIZE_RE.search(ctx.segment) is not None
+            or (opt.group(1) == "Debug" and step in UNOPTIMIZED_OK)
         )
         if opt.group(1) != SHIPPED and not exempt:
             problems.append(
@@ -352,7 +359,8 @@ def _judge(ctx: _JudgeContext, lineno: int, cmd: str) -> list[str]:
         # below), still needs the shipped mode; an untimed named use
         # with its own mode marker adds nothing.
         named_use = (
-            "-Dsanitize" in ctx.segment or f"-Dmss-version={UNOPTIMIZED_VERSION}" in ctx.segment
+            _SANITIZE_RE.search(ctx.segment) is not None
+            or _UNOPTIMIZED_VERSION_RE.search(ctx.segment) is not None
         )
         if step == UNOPTIMIZED_COLLECTION_STEP and not ctx.timed:
             named_use = True

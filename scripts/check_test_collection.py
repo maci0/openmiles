@@ -94,6 +94,24 @@ def declared_tests():
     return names
 
 
+def duplicate_tests(declared):
+    """Names with more than one declaration site.
+
+    The collection check matches by name suffix, so two declarations of
+    one name mask each other: the collected copy satisfies the set
+    comparison while the other site runs nowhere (a dropped import or a
+    second test_root that never reaches it), and `zig build test` stays
+    green. A duplicate is also a filter ambiguity: `-Dtest-filter`
+    runs whichever copies the selected roots collect. Fail per extra
+    site so each declaration is accounted on its own.
+    """
+    return [
+        (name, where)
+        for name, places in sorted(declared.items())
+        for where in places[1:]
+    ]
+
+
 def anonymous_tests() -> list[str]:
     """Locations of anonymous/decl-ref tests the name gates cannot see."""
     places = []
@@ -262,7 +280,8 @@ def main(argv=None):
     # Fail by location: name the test `test "..."` so this gate and the
     # -Dtest-filter scan can account for it.
     anonymous = anonymous_tests()
-    failed = bool(missing or extra or anonymous)
+    duplicates = duplicate_tests(declared)
+    failed = bool(missing or extra or anonymous or duplicates)
     # Findings are errors, not data: stderr, so stdout stays pipable (as in
     # the hard errors above). The summary joins them when failing.
     stream = sys.stderr if failed else sys.stdout
@@ -271,6 +290,12 @@ def main(argv=None):
         print(f"MISSING {name!r} declared in {where}; no test binary ran it", file=stream)
     for name in extra:
         print(f"EXTRA {name!r} ran but no source under src/ declares it", file=stream)
+    for name, where in duplicates:
+        print(
+            f"DUPLICATE {name!r} also declared in {where}; "
+            "rename one so each declaration is collected on its own",
+            file=stream,
+        )
     for place in anonymous:
         print(
             f"ANONYMOUS {place}: test has no string name and runs "
@@ -279,7 +304,7 @@ def main(argv=None):
         )
     print(
         f"{len(declared) - len(missing)}/{len(declared)} declared tests collected; "
-        f"{len(missing)} missing, {len(extra)} undeclared",
+        f"{len(missing)} missing, {len(extra)} undeclared, {len(duplicates)} duplicate",
         file=stream,
     )
     return 1 if failed else 0
