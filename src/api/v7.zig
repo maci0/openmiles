@@ -5,8 +5,12 @@
 //! `mss.h` signatures. The `src/main.zig` table gates them at `.ver = 70`
 //! for the selected `-Dmss-version`.
 //!
-//! Output-filter providers and pipeline-stage processors lack engine
-//! equivalents. Stubs return safe defaults so v7 titles link and run.
+//! Output-filter providers lack an engine equivalent and return safe
+//! defaults (`AIL_digital_output_filter` null, the attribute and
+//! preference calls no-ops) so v7 titles link and run. Pipeline-stage
+//! properties route filter stages to the sample's attached filter
+//! (`AIL_sample_stage_property` in api/v8.zig, `AIL_sample_stage_attribute`
+//! below); the processor getters return the callback the setter stored.
 
 const std = @import("std");
 const openmiles = @import("openmiles");

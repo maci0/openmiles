@@ -37,7 +37,7 @@ Major API groups by historical MSS version and **OpenMiles** support.
 | Volume / Panning Control | v2 | 🟢 | 🟢 | 🟢 | 🟢 Full | |
 | Memory Image Loading | v3 | 🔴 | 🟢 | 🟢 | 🟢 Full | |
 | Streaming (File-based) | v3 | 🔴 | 🟢 | 🟢 | 🟢 Full | |
-| Input API | v5 (5.0g) | 🔴 | 🔴 | 🟢 | 🟢 Full | Recording via miniaudio capture device |
+| Input API | v5 (5.0g) | 🔴 | 🔴 | 🟢 | 🟢 Full | Recording via miniaudio capture device; the v6 spellings (`AIL_open_input` and peers) export from 6.0 builds, while the 5.0g spellings (`AIL_input_open`/`AIL_input_close`) are in `never_export`, so no v5 build exports this API |
 | Compression API | v4 (ADPCM), v5 (ASI) | 🔴 | 🔴 | 🟢 | 🟢 Full | IMA-ADPCM WAV encode via the bundled encoder, decode by wrapping the raw blocks in a WAV for miniaudio |
 | Filter API | v6 | 🔴 | 🔴 | 🟢 | 🟢 Full | Low-pass filter via miniaudio ma_lpf_node; real-time cutoff/order control |
 

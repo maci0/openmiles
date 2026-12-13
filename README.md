@@ -696,7 +696,7 @@ lifecycle against MSS SDK `wavefile.cpp`/`m3d.cpp`/`mssstrm.cpp`) in
 | Category | Status |
 |----------|--------|
 | Core System | Mostly implemented (some Windows/hardware-specific APIs are no-ops) |
-| Digital Audio (Samples & Streams) | Playback fully implemented; the per-object processor callbacks and the auto-service/buffer-size queries are stubs |
+| Digital Audio (Samples & Streams) | Playback fully implemented; the per-object processor callbacks are stored but not invoked, `AIL_auto_service_stream` is a no-op, and `AIL_minimum_sample_buffer_size` approximates the SDK hardware-derived size |
 | MIDI / XMIDI | Core playback fully implemented; DLS/SF2 loaded via TinySoundFont |
 | 3D Positional Audio | Fully implemented |
 | RIB / ASI Plugin System | Fully implemented |

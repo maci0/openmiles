@@ -133,7 +133,7 @@ external `.asi` never takes over that call. v3 and v4 builds scan nothing.
 
 | Filter Type | Original Plugin | OpenMiles Built-in | Status |
 |-------------|----------------|-------------------|--------|
-| Low-pass Filter | `Msslowp.flt` | miniaudio `ma_lpf_node` | Openable and tunable through the Filter API; filtered sample playback needs an attached filter, which no export attaches (see below) |
+| Low-pass Filter | `Msslowp.flt` | miniaudio `ma_lpf_node` | Openable and tunable through the Filter API; no export attaches an opened filter to a sample, so filtered playback goes through `AIL_set_sample_low_pass_cut_off`, which drives a built-in per-sample low-pass node (see below) |
 | Environmental Reverb | `Mssreverb.flt` | Not implemented as a `.flt` plugin | Per-sample reverb available via `AIL_set_sample_reverb` (ma_delay_node) |
 | General DSP | `Mssdsp.flt` | Not implemented | An external `.flt` can supplement the provider |
 
