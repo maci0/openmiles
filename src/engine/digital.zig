@@ -1455,6 +1455,12 @@ pub const DigitalDriver = struct {
             const playing = blk: {
                 if (s.is_done.load(.acquire)) break :blk false;
                 if (s.is_paused.load(.acquire)) break :blk @TypeOf(s.*) == Sample;
+                // Not started cannot be playing (status() applies the same
+                // rule): idle handles skip even the is_initialized test and
+                // the status probe on this per-frame poll. Started but
+                // uninitialized can only arise mid-teardown, also not
+                // playing; status() would report stopped/done there.
+                if (!s.is_started.load(.acquire)) break :blk false;
                 if (!s.is_initialized) break :blk false;
                 break :blk s.status() == .playing;
             };

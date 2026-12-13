@@ -9,6 +9,7 @@ const ma = @import("ma_c");
 const log = @import("../utils/logger.zig").log;
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
 const removeFirst = @import("../utils/list.zig").removeFirst;
+const indexOfFirst = @import("../utils/list.zig").indexOfFirst;
 const handle_registry = @import("../utils/handle_registry.zig");
 const textkey = @import("../utils/textkey.zig");
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
@@ -269,9 +270,9 @@ pub const Filter = struct {
         // steal the sample from its current filter and clearing the
         // back-reference would leave that filter tracking a sample it no
         // longer names, freed without its routing restored.
-        for (self.attached_samples.items) |tracked| {
-            if (tracked == sample) break;
-        } else return true;
+        // One scan finds the entry; the unlink below reuses its index
+        // instead of rescanning the list inside removeFirst.
+        const tracked_idx = indexOfFirst(&self.attached_samples, sample) orelse return true;
         if (sample.is_initialized) {
             // Target excludes this filter (outputTarget would return it
             // while the back-reference is still set).
@@ -293,7 +294,7 @@ pub const Filter = struct {
             }
         }
         sample.attached_filter = null;
-        removeFirst(&self.attached_samples, sample);
+        _ = self.attached_samples.swapRemove(tracked_idx);
         return true;
     }
 

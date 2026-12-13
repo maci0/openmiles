@@ -1255,7 +1255,10 @@ fn markEnded(token: i32) void {
 /// g_pending_mutex.
 fn unmarkEnded(token: i32) void {
     if (std.mem.indexOfScalar(i32, g_ended_enqueue_tokens.items, token)) |idx| {
-        _ = g_ended_enqueue_tokens.orderedRemove(idx);
+        // swapRemove, not orderedRemove: the ledger is membership-only
+        // (endedBefore scans it), so order carries no meaning and the
+        // O(n) tail shift per unmark is pure cost.
+        _ = g_ended_enqueue_tokens.swapRemove(idx);
     }
 }
 

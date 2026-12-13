@@ -19,6 +19,16 @@ pub fn removeFirst(list: anytype, item: anytype) void {
     }
 }
 
+/// Index of the first entry equal to `item`, if any. Lets a caller do its
+/// own removal with the index it already found instead of scanning the
+/// list a second time to unlink the same entry.
+pub fn indexOfFirst(list: anytype, item: anytype) ?usize {
+    for (list.items, 0..) |entry, i| {
+        if (entry == item) return i;
+    }
+    return null;
+}
+
 /// Unlink the entry at `index`, passing `fixup` the entry swapRemove moved
 /// into the hole so the caller can re-index it.
 ///
@@ -48,6 +58,16 @@ test "removeFirst drops only the first match and leaves a miss unchanged" {
     try testing.expectEqual(@as(usize, 0), list.items.len);
     removeFirst(&list, 10); // empty: no-op, no panic
     try testing.expectEqual(@as(usize, 0), list.items.len);
+}
+
+test "indexOfFirst returns the first match index or null" {
+    var list: std.ArrayListUnmanaged(u32) = .empty;
+    defer list.deinit(testing.allocator);
+    try testing.expectEqual(@as(?usize, null), indexOfFirst(&list, 20));
+    try list.appendSlice(testing.allocator, &.{ 10, 20, 20, 30 });
+    try testing.expectEqual(@as(?usize, 1), indexOfFirst(&list, 20));
+    try testing.expectEqual(@as(?usize, 3), indexOfFirst(&list, 30));
+    try testing.expectEqual(@as(?usize, null), indexOfFirst(&list, 99));
 }
 
 test "removeAt fixup fires only when another entry moved into the hole" {
