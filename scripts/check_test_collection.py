@@ -45,6 +45,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 from gate_common import (
@@ -111,7 +112,7 @@ def embedded_names(data):
     names = set()
     for raw in EMBEDDED_NAME.findall(data):
         try:
-            names.add(raw.decode("utf-8"))
+            names.add(unicodedata.normalize("NFC", raw.decode("utf-8")))
         except UnicodeDecodeError:  # ruff: ignore[try-except-in-loop]
             continue
     return names
@@ -235,7 +236,9 @@ def main(argv=None):
 
     declared = declared_tests()
     if args.no_run:
-        collected = {line.strip() for line in sys.stdin if line.strip()}
+        collected = {
+            unicodedata.normalize("NFC", line.strip()) for line in sys.stdin if line.strip()
+        }
     else:
         binaries = [Path(a) for a in args.binaries] or pick_test_binaries()
         collected = collected_names(binaries)

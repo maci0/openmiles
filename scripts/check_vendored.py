@@ -25,6 +25,7 @@ that changing a digest is a conscious act.
 import hashlib
 import re
 import sys
+import unicodedata
 from typing import NamedTuple
 
 from gate_common import ROOT, gate_parser, main_guard, rel_display
@@ -113,7 +114,10 @@ SHIPPED_ROW_RE = re.compile(
 # grants: split on "/", drop from the first "(", giving the tokens gen_sbom.py
 # writes into SBOM.cdx.json.
 def license_tokens(declared):
-    return {t.split("(", 1)[0].strip().lower() for t in declared.split("/") if t.strip()}
+    # casefold, not lower: the tokens are compared case-insensitively
+    # (gen_sbom.py writes them the same way), and lower misses the
+    # expansions casefold folds (sharp s, Kelvin sign) that textkey folds.
+    return {t.split("(", 1)[0].strip().casefold() for t in declared.split("/") if t.strip()}
 
 
 # A repository URL is "https://host/owner/repo"; anything shorter is a page,
@@ -290,7 +294,10 @@ def source_problems(name, source):
     else:
         match = SOURCE_URL_RE.match(source)
         parts = [p for p in match.group("path").split("/") if p] if match else []
-        host = match.group("host").lower() if match else ""
+        # casefold, matching textkey's identity fold: a Kelvin sign or
+        # sharp s in a host/repo spelling folds the same way a bank name
+        # does, where lower would leave it distinct.
+        host = match.group("host").casefold() if match else ""
         repo = f"{host}/{'/'.join(parts[:2]).removesuffix('.git')}" if parts else ""
         if match is None:
             problem = f"{name} BADSOURCE  source {source!r} is not an absolute URL"
@@ -301,7 +308,7 @@ def source_problems(name, source):
             problem = f"{name} BADSOURCE  source host {host!r} is not one of {allowed}"
         elif len(parts) < SOURCE_PATH_PARTS:
             problem = f"{name} BADSOURCE  source {source!r} names no repository"
-        elif repo.lower() not in {r.lower() for r in SOURCE_REPOS}:
+        elif repo.casefold() not in {r.casefold() for r in SOURCE_REPOS}:
             allowed = ", ".join(sorted(SOURCE_REPOS))
             problem = f"{name} BADSOURCE  source repository {repo!r} is not one of {allowed}"
     return [problem] if problem else []
@@ -341,7 +348,7 @@ def entry_problems(name, entry):
             )
         if entry.license is not None:
             stated_license = banner_license(DEPS / name)
-            if stated_license is not None and stated_license.lower() not in license_tokens(
+            if stated_license is not None and stated_license.casefold() not in license_tokens(
                 entry.license
             ):
                 findings.append(
@@ -480,6 +487,9 @@ def read_sums():
 
     Malformed lines are returned, not printed, so they reach the problems
     list the exit status comes from; printing them here left the gate green.
+    Names are NFC: macOS spells on-disk filenames in NFD while SHA256SUMS
+    (authored in an editor) carries NFC, and the two spellings name one
+    vendored file (the write side applies the same NFC, below).
     """
     recorded = {}
     malformed = []
@@ -491,7 +501,7 @@ def read_sums():
         if len(parts) != SUMS_FIELDS or len(parts[0]) != DIGEST_HEX_CHARS:
             malformed.append(f"SHA256SUMS:{lineno} MALFORMED  {raw!r}")
             continue
-        recorded[parts[1].strip().lstrip("*")] = parts[0]
+        recorded[unicodedata.normalize("NFC", parts[1].strip().lstrip("*"))] = parts[0]
     return recorded, malformed
 
 
@@ -511,7 +521,7 @@ def main():  # ruff: ignore[complex-structure]
     args = parser.parse_args()
 
     files = vendored_files()
-    on_disk = {p.name: digest(p) for p in files}
+    on_disk = {unicodedata.normalize("NFC", p.name): digest(p) for p in files}
 
     nested = [
         f"{name}/ UNINVENTORIED  a subdirectory of deps/ carries no digest, "

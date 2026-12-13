@@ -10,6 +10,7 @@ import signal
 import string
 import subprocess
 import sys
+import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 
@@ -380,6 +381,10 @@ def zig_unescape(name: str) -> str:
     escaped character, so it reports as missing, not as a pass. Folding
     every escape to its second character would read `\n` as `n` and a
     doubled backslash as one backslash only by accident of position.
+
+    The result is NFC: a name authored in NFD (macOS editors) and the
+    runner's spelling (or a captured listing) name one test, and every
+    consumer of this fold compares names by equality.
     """
     simple = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", '"': '"', "'": "'"}
     out: list[str] = []
@@ -414,7 +419,7 @@ def zig_unescape(name: str) -> str:
         else:
             out.append(name[i])
             i += 1
-    return "".join(out)
+    return unicodedata.normalize("NFC", "".join(out))
 
 
 def version_scan(  # ruff: ignore[complex-structure, too-many-branches]

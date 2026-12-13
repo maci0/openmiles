@@ -785,7 +785,7 @@ def dependency_graph(root_ref: str, components: list[dict[str, object]]) -> list
     """
     by_name = {}
     for component in components:
-        by_name.setdefault(component["name"].lower(), []).append(component["bom-ref"])
+        by_name.setdefault(component["name"].casefold(), []).append(component["bom-ref"])
     shipped = [
         c["bom-ref"]
         for c in components
@@ -797,7 +797,7 @@ def dependency_graph(root_ref: str, components: list[dict[str, object]]) -> list
     graph = [{"ref": root_ref, "dependsOn": shipped}]
     for component in components:
         depends = []
-        for target in DEPENDS_ON.get(component["name"].lower(), ()):
+        for target in DEPENDS_ON.get(component["name"].casefold(), ()):
             refs = by_name.get(target)
             if not refs:
                 sys.exit(f"error: {component['name']} depends on {target}, which no manifest pins")
