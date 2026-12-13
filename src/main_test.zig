@@ -2109,6 +2109,35 @@ test "AIL_WAV_info walks past a zero-size chunk to reach data" {
     try testing.expectEqual(@as(u32, 44100), info.rate);
 }
 
+test "wavSourceFormat finds fmt after a zero-size chunk" {
+    // Same walk contract as wavInfoBounded: a zero-size chunk before `fmt `
+    // advances by its header alone; stopping there reports no source
+    // format, so AIL_sample_granularity falls back instead of the file's
+    // bytes-per-frame (stereo 16-bit = 4).
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const s = try openmiles.Sample.init(drv);
+    defer s.deinit();
+    const pcm: [128]u8 align(2) = @splat(0);
+    const wav_st = try openmiles.buildWavFromPcm(testing.allocator, &pcm, 2, 44100, 16);
+    defer testing.allocator.free(wav_st);
+    // Insert a zero-size JUNK chunk after the RIFF/WAVE header (offset 12),
+    // shifting fmt/data right by its 8-byte header; fix the RIFF body size.
+    var buf: [512]u8 = undefined;
+    @memcpy(buf[0..12], wav_st[0..12]);
+    @memcpy(buf[12..20], "JUNK\x00\x00\x00\x00");
+    @memcpy(buf[20 .. 20 + (wav_st.len - 12)], wav_st[12..]);
+    const total = 20 + (wav_st.len - 12);
+    const body: u32 = @intCast(total - 8);
+    std.mem.writeInt(u32, buf[4..8][0..4], body, .little);
+    try s.loadFromMemory(buf[0..total], false);
+    // Assert src_bpf directly: AIL_sample_granularity falls back to the
+    // decoded frame size (also 4 for stereo-16), which would mask a walk
+    // that stopped at the zero-size chunk.
+    try testing.expectEqual(@as(u32, 4), s.src_bpf);
+    try testing.expectEqual(@as(u32, 4), api_digital.AIL_sample_granularity(s));
+}
+
 test "mssVolumeToGain boundary values" {
     try testing.expectEqual(@as(f32, 0.0), openmiles.mssVolumeToGain(0));
     try testing.expectEqual(@as(f32, 0.0), openmiles.mssVolumeToGain(-5));

@@ -336,7 +336,13 @@ pub fn wavInfoBounded(raw: [*]const u8, max_len: usize, info: *anyopaque) i32 {
             break;
         }
         const next = offset +| chunk_size +| (chunk_size & 1); // pad to even (saturating)
-        if (next < offset - 8) break; // wrap only; next == offset is a zero-size chunk
+        // Wrap guard: `offset` here is already past the chunk header, so a
+        // wrapped `next` lands below the header start (old offset - 8 =
+        // current offset), not below `offset - 8`. The old bound let a
+        // 32-bit wrap to a value in [header_start, offset) re-enter the
+        // walk above the current chunk instead of stopping. `next ==
+        // offset` is a zero-size chunk and still advances by the header.
+        if (next < offset) break;
         offset = next;
     }
     if (data_ptr == null) return 0;

@@ -1598,7 +1598,10 @@ fn wavSourceFormat(data: []const u8) WavSourceFormat {
             return out;
         }
         const next = off +| csize +| (csize & 1);
-        if (next <= off) return out;
+        // `off` is past the chunk header, so only a wrap below it stalls
+        // the walk; a zero-size chunk (`next == off`) advances by its
+        // header alone and must not stop the search for `fmt `.
+        if (next < off) return out;
         off = next;
     }
     return out;
