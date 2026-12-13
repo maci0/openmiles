@@ -172,10 +172,15 @@ fn findChunk(img: []const u8, fourcc: *const [4]u8) ?ChunkRange {
     return null;
 }
 
-/// Name for cue `id` from `list`'s adtl/labl chunks, or null. The slice points
-/// into the image (NUL-terminated there). Taking the caller's LIST range,
-/// invariant over a marker-by-name scan, keeps that scan to one chunk walk.
-fn cueLabel(img: []const u8, list: ChunkRange, id: u32) ?[*:0]const u8 {
+/// Name for cue `id` from `list`'s adtl/labl chunks, or null. The slice
+/// points into the image and ends at its in-chunk NUL. Returning the
+/// bounded slice (not a `[*:0]` for a later `mem.span`) keeps a lying RIFF
+/// length from driving a terminator scan past the caller's buffer in the
+/// by-name compare; the by-index caller re-derives the sentinel pointer
+/// from the slice, whose NUL is inside the chunk. Taking the caller's LIST
+/// range, invariant over a marker-by-name scan, keeps that scan to one
+/// chunk walk.
+fn cueLabel(img: []const u8, list: ChunkRange, id: u32) ?[]const u8 {
     if (list.len < 4 or !std.mem.eql(u8, img[list.off..][0..4], "adtl")) return null;
     var i: usize = list.off + 4;
     const end = list.off + list.len;
@@ -190,8 +195,8 @@ fn cueLabel(img: []const u8, list: ChunkRange, id: u32) ?[*:0]const u8 {
             if (lid == id) {
                 const str_start = data + 4;
                 // Require a NUL terminator within the chunk.
-                if (std.mem.indexOfScalar(u8, img[str_start .. data + csz], 0) != null)
-                    return @ptrCast(img.ptr + str_start);
+                if (std.mem.indexOfScalar(u8, img[str_start .. data + csz], 0)) |nul|
+                    return img[str_start .. str_start + nul];
             }
         }
         i = data + @as(usize, csz) + (csz & 1);
@@ -247,7 +252,7 @@ pub fn AIL_WAV_marker_by_index(wav_image: ?*const anyopaque, n: i32, name: ?*?[*
     const img = p[0..len];
     const cue = findCueChunk(img) orelse return -1;
     const c = wavCueAt(img, cue, cueCountOf(img, cue), @intCast(n)) orelse return -1;
-    if (name) |np| np.* = if (findChunk(img, "LIST")) |list| cueLabel(img, list, c.id) else null;
+    if (name) |np| np.* = if (findChunk(img, "LIST")) |list| if (cueLabel(img, list, c.id)) |lbl| @as([*:0]const u8, @ptrCast(lbl.ptr)) else null else null;
     return @intCast(@min(c.offset, std.math.maxInt(i32)));
 }
 
@@ -272,7 +277,7 @@ pub fn AIL_WAV_marker_by_name(wav_image: ?*const anyopaque, name: ?[*:0]const u8
             // Identity compare per textkey, as bank/event names: a marker
             // authored precomposed must answer a decomposed (or differently
             // cased) query, and byte equality would miss it.
-            if (openmiles.textkey.eqlFolded(std.mem.span(label), want_s)) return @intCast(@min(c.offset, std.math.maxInt(i32)));
+            if (openmiles.textkey.eqlFolded(label, want_s)) return @intCast(@min(c.offset, std.math.maxInt(i32)));
         }
     }
     return -1;

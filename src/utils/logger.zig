@@ -475,11 +475,24 @@ pub fn init() void {
             setDefaultLogPath();
         }
     } else {
+        // Bounded like TMPDIR and the Windows reads above: an unterminated
+        // or oversized export must not drive `std.mem.span` past the
+        // environment block. OPENMILES_DEBUG refuses without echoing (the
+        // Windows too-long arm); OPENMILES_LOG_PATH refuses via the
+        // >= max_log_path_bytes arm, so both report the same way.
         if (std.c.getenv("OPENMILES_DEBUG")) |val_ptr| {
-            applyDebugEnvValue(std.mem.span(@as([*:0]const u8, val_ptr)));
+            if (limits.boundedCString(@ptrCast(val_ptr), max_echoed_debug_value + 2)) |val| {
+                applyDebugEnvValue(val);
+            } else {
+                reportDebugIgnored(std.fmt.comptimePrint("longer than {d} characters", .{max_echoed_debug_value + 1}));
+            }
         }
         if (std.c.getenv("OPENMILES_LOG_PATH")) |val_ptr| {
-            applyLogPath(std.mem.span(@as([*:0]const u8, val_ptr)));
+            if (limits.boundedCString(@ptrCast(val_ptr), max_log_path_bytes)) |val| {
+                applyLogPath(val);
+            } else {
+                applyLogPath(&@as([max_log_path_bytes]u8, @splat('x')));
+            }
         }
     }
 
