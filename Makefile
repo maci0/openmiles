@@ -577,9 +577,10 @@ check-install-set: check-toolchain
 	  *) echo "note: unknown host '`uname -s`'; native install-set skipped (asserted on Linux and Windows hosts)" >&2; exit 0 ;; \
 	esac; \
 	[ -f "$$prefix/$$lib" ] || { echo "error: native install carries no $$lib" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; }; \
-	import_lib=$$(find "$$prefix/lib" -type f -name '*.lib' 2>/dev/null | tr '\\' '/' | sed "s|^$$prefix/||"); \
+	import_lib=$$(find "$$prefix/lib" -type f -name '*.lib' 2>/dev/null | tr '\\' '/' | sed "s|^$$prefix/||" | LC_ALL=C sort); \
 	want=$$(printf 'include/mss.h\n%s\n' "$$lib"); \
 	if [ -n "$$import_lib" ]; then want=$$(printf '%s%s\n' "$$want" "$$import_lib"); fi; \
+	want=$$(printf '%s\n' "$$want" | LC_ALL=C sort); \
 	if [ "$$installed" != "$$want" ]; then echo "error: native install set mismatch (expected: include/mss.h, $$lib$$(printf '%s' "$$import_lib" | sed 's/^/, /'))" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; fi; \
 	echo "native install set exact: include/mss.h, $$lib$$(printf '%s' "$$import_lib" | sed 's/^/, /')"; \
 	if ! out=$$(zig build --prefix "$$prefix" -Doptimize=ReleaseFast 2>&1); then printf '%s\n' "$$out" >&2; echo "error: ReleaseFast install build failed" >&2; exit 1; fi; \
