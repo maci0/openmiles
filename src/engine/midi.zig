@@ -529,6 +529,11 @@ pub const MidiDriver = struct {
         // tsf builds presets only when every indexed table exists and reads
         // only whole-record tables, so it refuses a missing or ragged table
         // itself. pmod and imod are never dereferenced, so not required.
+        // A zero-record table is not refused by tsf: it mallocs zero bytes
+        // and walks bag/gen/index chains from the result (phdr alone is
+        // saved by its `phdrNum < 1` check), so each table must hold at
+        // least its terminal record; the count check below refuses zero
+        // wherever every table is present.
         const Table = struct {
             data: []const u8,
             rec_size: usize,
@@ -553,7 +558,13 @@ pub const MidiDriver = struct {
         var counts: [required.len]usize = undefined;
         for (required, 0..) |t, i| {
             counts[i] = t.count() orelse return true;
-            if (counts[i] == 0) return true;
+        }
+        // Zero records in any table: tsf mallocs zero bytes for it and
+        // walks chains from the result, so refuse here like the zero phdr
+        // the existing test covers (tsf's phdr-only guard does not cover
+        // pbag/pgen/inst/ibag/igen/shdr).
+        for (counts) |c| {
+            if (c == 0) return false;
         }
         const phdr_t = required[0];
         const pbag_t = required[1];
@@ -594,12 +605,15 @@ pub const MidiDriver = struct {
         if (!IndexChain.ok(inst_t, n_inst, 20, n_ibag)) return false;
         if (!IndexChain.ok(ibag_t, n_ibag, 0, n_igen + 1)) return false;
         // The two generator operands tsf turns into table lookups. It bounds
-        // Instrument itself but not sample (the read above).
+        // Instrument itself but not sample (the read above). Both must name
+        // a real record, not the terminal one: tsf reads the record after
+        // the named one (`pinst[1].instBagNdx`, `nextShdr`) without a check,
+        // so a terminal operand dereferences one record past the table.
         for (0..n_pgen) |r| {
-            if (pgen_t.u16at(r, 0) == 41 and pgen_t.u16at(r, 2) >= n_inst) return false;
+            if (pgen_t.u16at(r, 0) == 41 and pgen_t.u16at(r, 2) >= n_inst - 1) return false;
         }
         for (0..n_igen) |r| {
-            if (igen_t.u16at(r, 0) == 53 and igen_t.u16at(r, 2) >= n_shdr) return false;
+            if (igen_t.u16at(r, 0) == 53 and igen_t.u16at(r, 2) >= n_shdr - 1) return false;
         }
         // Sample extents tsf trusts at render time. Its region fixup adds a
         // sample's start/end/loop offsets to the zone's address generators
@@ -610,9 +624,15 @@ pub const MidiDriver = struct {
         // `end++` makes even `count - 1` read past), and a negative address
         // offset wraps the start below zero into a wild read. So bound every
         // non-terminal sample header to the `smpl` data less the two samples
-        // that step needs, and the signed address offsets likewise. tsf
-        // refuses a bank with no `smpl` chunk itself, so its headers are left
-        // alone.
+        // that step needs in signed arithmetic, and validate each region
+        // tsf would build (preset zone x instrument zone, global zones
+        // included) with every address offset from both levels summed the
+        // way tsf sums them (preset gens merged over instrument gens,
+        // coarse forms shifted by 15). Summing matters: a preset offset
+        // and an instrument offset can each stay inside the samples alone
+        // and together wrap the start below zero, and a coarse unit is
+        // 32768 samples. tsf refuses a bank with no `smpl` chunk itself,
+        // so its headers are left alone.
         if (smpl_samples) |n_smpl| {
             const u32at = struct {
                 fn f(t: Table, record: usize, off: usize) u32 {
@@ -627,23 +647,114 @@ pub const MidiDriver = struct {
                 if (n_smpl < 2 or start > n_smpl - 2 or end > n_smpl - 2) return false;
                 if (end_loop != 0 and (start_loop > end or end_loop > end)) return false;
             }
-            for (0..n_igen) |r| {
-                switch (igen_t.u16at(r, 0)) {
-                    // Start/End/StartLoop/EndLoop address offsets: signed
-                    // amounts added to the sample header in unsigned math.
-                    0, 1, 2, 3 => {
-                        const amt: i16 = @bitCast(igen_t.u16at(r, 2));
-                        // Shdr fields are at most n_smpl - 2 (checked above
-                        // for every nameable sample), so bound the offset's
-                        // magnitude by that: a larger negative wraps the
-                        // unsigned sum past the buffer, a larger positive
-                        // pushes an inside start past the clamped end into
-                        // the interpolation read.
-                        const bound: i64 = @as(i64, @intCast(n_smpl)) - 2;
-                        const amt64: i64 = amt;
-                        if (amt64 < -bound or amt64 > bound) return false;
-                    },
-                    else => {},
+            // Per-region summed validation, mirroring tsf's preset walk with
+            // the same global-zone rule (a preset/instrument's first bag is
+            // global when it holds more than one bag and its first bag has
+            // no Instrument/SampleID generator). Each generator list is
+            // applied with tsf's `amount != 0` gate: a zero amount applies
+            // nothing, so it cannot move an extent.
+            const bound: i64 = @as(i64, @intCast(n_smpl)) - 2;
+            const Offsets = struct { start: i64 = 0, end: i64 = 0, loop_start: i64 = 0, loop_end: i64 = 0 };
+            const applyGens = struct {
+                fn f(table: Table, first: usize, last: usize, out: *Offsets) void {
+                    for (first..last) |r| {
+                        const raw = table.u16at(r, 2);
+                        if (raw == 0) continue;
+                        const amt_signed: i16 = @bitCast(raw);
+                        const amt: i64 = amt_signed;
+                        switch (table.u16at(r, 0)) {
+                            0 => out.start += amt,
+                            1 => out.end += amt,
+                            2 => out.loop_start += amt,
+                            3 => out.loop_end += amt,
+                            4 => out.start += amt << 15,
+                            12 => out.end += amt << 15,
+                            45 => out.loop_start += amt << 15,
+                            50 => out.loop_end += amt << 15,
+                            else => {},
+                        }
+                    }
+                }
+            }.f;
+            const findGen = struct {
+                fn f(table: Table, first: usize, last: usize, oper: u16) ?u16 {
+                    for (first..last) |r| {
+                        if (table.u16at(r, 0) == oper) return table.u16at(r, 2);
+                    }
+                    return null;
+                }
+            }.f;
+            for (0..n_phdr - 1) |p| {
+                const p_bag_lo: usize = phdr_t.u16at(p, 24);
+                const p_bag_hi: usize = phdr_t.u16at(p + 1, 24);
+                var p_off = Offsets{};
+                var p_from = p_bag_lo;
+                if (p_bag_hi -| p_bag_lo > 1 and findGen(pgen_t, pbag_t.u16at(p_bag_lo, 0), pbag_t.u16at(p_bag_lo + 1, 0), 41) == null) {
+                    applyGens(pgen_t, pbag_t.u16at(p_bag_lo, 0), pbag_t.u16at(p_bag_lo + 1, 0), &p_off);
+                    p_from = p_bag_lo + 1;
+                }
+                var pb = p_from;
+                while (pb < p_bag_hi) : (pb += 1) {
+                    const pg_lo: usize = pbag_t.u16at(pb, 0);
+                    const pg_hi: usize = pbag_t.u16at(pb + 1, 0);
+                    const inst_idx = findGen(pgen_t, pg_lo, pg_hi, 41) orelse continue;
+                    if (inst_idx >= n_inst - 1) continue;
+                    var zone = p_off;
+                    applyGens(pgen_t, pg_lo, pg_hi, &zone);
+                    const i_bag_lo: usize = inst_t.u16at(inst_idx, 20);
+                    const i_bag_hi: usize = inst_t.u16at(inst_idx + 1, 20);
+                    var i_off = Offsets{};
+                    var i_from = i_bag_lo;
+                    if (i_bag_hi -| i_bag_lo > 1 and findGen(igen_t, ibag_t.u16at(i_bag_lo, 0), ibag_t.u16at(i_bag_lo + 1, 0), 53) == null) {
+                        applyGens(igen_t, ibag_t.u16at(i_bag_lo, 0), ibag_t.u16at(i_bag_lo + 1, 0), &i_off);
+                        i_from = i_bag_lo + 1;
+                    }
+                    var ib = i_from;
+                    while (ib < i_bag_hi) : (ib += 1) {
+                        const ig_lo: usize = ibag_t.u16at(ib, 0);
+                        const ig_hi: usize = ibag_t.u16at(ib + 1, 0);
+                        const shdr_idx = findGen(igen_t, ig_lo, ig_hi, 53) orelse continue;
+                        if (shdr_idx >= n_shdr - 1) continue;
+                        var total = zone;
+                        total.start += i_off.start;
+                        total.end += i_off.end;
+                        total.loop_start += i_off.loop_start;
+                        total.loop_end += i_off.loop_end;
+                        applyGens(igen_t, ig_lo, ig_hi, &total);
+                        const sh = required[6];
+                        const s0: i64 = @intCast(std.mem.readInt(u32, sh.data[shdr_idx * 46 + 20 ..][0..4], .little));
+                        const e0: i64 = @intCast(std.mem.readInt(u32, sh.data[shdr_idx * 46 + 24 ..][0..4], .little));
+                        const sl0: i64 = @intCast(std.mem.readInt(u32, sh.data[shdr_idx * 46 + 28 ..][0..4], .little));
+                        const el0: i64 = @intCast(std.mem.readInt(u32, sh.data[shdr_idx * 46 + 32 ..][0..4], .little));
+                        const start = s0 + total.start;
+                        const end = e0 + total.end;
+                        if (start < 0 or start > bound or end < 0 or end > bound) return false;
+                        // tsf reads a summed end of zero as "the whole
+                        // converted buffer" (`end = fontSampleCount`), and
+                        // its interpolation step then reads one float past
+                        // that allocation. An empty extent refuses.
+                        if (end == 0) return false;
+                        // tsf's loop fixup, in its unsigned arithmetic:
+                        // region.start is already in bounds by the check
+                        // above. Loop adjustment applies only when the
+                        // named end_loop header field is nonzero (tsf
+                        // compares the sample header's loop end there);
+                        // tsf clamps loop_end to end and loop_start to
+                        // end_loop, then render reads within
+                        // [start, end] when a loop-start lands before the
+                        // region start in unsigned math it wraps past end.
+                        if (el0 != 0) {
+                            const ls: i64 = sl0 + total.loop_start;
+                            const le: i64 = el0 + total.loop_end;
+                            if (ls < 0 or le < 0) return false;
+                            const le_clamped: i64 = @min(le, @min(end, bound));
+                            if (le_clamped < start) {
+                                if (ls >= start) return false;
+                            } else if (ls < start or ls > le_clamped) {
+                                return false;
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -629,11 +629,122 @@ fn patchZoneOffset(image: []u8, oper: u16, amount: i16) void {
     std.mem.writeInt(u16, image[rec + 6 ..][0..2], 0, .little);
 }
 
-// A sample header naming samples past the `smpl` data is an out-of-bounds
-// read inside the vendored tsf at render time: it clamps the sample end to
-// the converted count, and the interpolation step then reads one float
-// past the allocation, so the load refuses the bank up front and keeps the
-// bank in place. An end leaving that headroom loads.
+/// Insert one preset-zone generator record (`oper`, `amount`) before the
+/// fixture's single Instrument generator, growing the pgen chunk (and the
+/// RIFF and pdta sizes covering it) by one record and pointing the terminal
+/// pbag's gen index past both records. Returns the grown image length.
+fn insertPresetGenerator(image: []u8, len: usize, oper: u16, amount: i16) usize {
+    const pgen_at = std.mem.indexOf(u8, image[0..len], "pgen") orelse unreachable;
+    const rec = pgen_at + 8;
+    var i: usize = len;
+    while (i > rec) : (i -= 1) image[i + 3] = image[i - 1];
+    std.mem.writeInt(u16, image[rec..][0..2], oper, .little);
+    std.mem.writeInt(u16, image[rec + 2 ..][0..2], @bitCast(amount), .little);
+    std.mem.writeInt(u16, image[rec + 4 ..][0..2], 41, .little);
+    std.mem.writeInt(u16, image[rec + 6 ..][0..2], 0, .little);
+    const pgen_size = std.mem.readInt(u32, image[pgen_at + 4 ..][0..4], .little);
+    std.mem.writeInt(u32, image[pgen_at + 4 ..][0..4], pgen_size + 4, .little);
+    const riff_size = std.mem.readInt(u32, image[4..8], .little);
+    std.mem.writeInt(u32, image[4..8], riff_size + 4, .little);
+    const pdta_at = std.mem.indexOf(u8, image[0..len], "pdta") orelse unreachable;
+    const pdta_size = std.mem.readInt(u32, image[pdta_at - 4 ..][0..4], .little);
+    std.mem.writeInt(u32, image[pdta_at - 4 ..][0..4], pdta_size + 4, .little);
+    const pbag_at = std.mem.indexOf(u8, image[0..len], "pbag") orelse unreachable;
+    std.mem.writeInt(u16, image[pbag_at + 8 + 4 ..][0..2], 2, .little);
+    return len + 4;
+}
+
+// tsf applies every address generator, at preset and instrument level and
+// coarse (<<15) forms included, to the zoneRegion sample extent unchecked:
+// a coarse start offset of one unit is 32768 samples, past the whole
+// fixture buffer, and a preset-level start offset merges into every zone
+// the same way. Each offset alone can stay inside the smpl data while
+// preset and instrument offsets together leave it, because tsf sums them.
+// The load refuses extents the sums leave the samples; sums landing
+// inside load.
+test "MidiDriver refuses a soundfont whose coarse or preset address offsets leave the samples" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+
+    var image: [4096]u8 = undefined;
+    const good_len = minimalSf2(&image, 0);
+    patchSampleExtent(image[0..good_len], 1, 2, 0, 0);
+    patchZoneOffset(image[0..good_len], 45, 0);
+    const good = try driver.loadSoundfontImage(image[0..good_len].ptr, @intCast(good_len));
+    const good_ptr: usize = @intFromPtr(good);
+
+    // Coarse start offset (oper 4, <<15): +32768 lands past the buffer.
+    var evil: [4096]u8 = undefined;
+    const evil_len = minimalSf2(&evil, 0);
+    patchSampleExtent(evil[0..evil_len], 1, 2, 0, 0);
+    patchZoneOffset(evil[0..evil_len], 4, 1);
+    try testing.expectError(error.SoundFontLoadFailed, driver.loadSoundfontImage(evil[0..evil_len].ptr, @intCast(evil_len)));
+    try testing.expectEqual(good_ptr, @intFromPtr(driver.soundfont.?));
+
+    // Preset-level fine start offset (oper 0 in pgen) -2 on a start of 1
+    // wraps below zero at render.
+    var evil2: [4096]u8 = undefined;
+    const evil2_len = minimalSf2(&evil2, 0);
+    patchSampleExtent(evil2[0..evil2_len], 1, 2, 0, 0);
+    const evil2_grown = insertPresetGenerator(&evil2, evil2_len, 0, -2);
+    try testing.expectError(error.SoundFontLoadFailed, driver.loadSoundfontImage(evil2[0..evil2_grown].ptr, @intCast(evil2_grown)));
+    try testing.expectEqual(good_ptr, @intFromPtr(driver.soundfont.?));
+
+    // Preset -1 and instrument -1 each leave a start of 1 inside the
+    // samples alone; summed they wrap it below zero.
+    var evil3: [4096]u8 = undefined;
+    const evil3_len = minimalSf2(&evil3, 0);
+    patchSampleExtent(evil3[0..evil3_len], 1, 2, 0, 0);
+    patchZoneOffset(evil3[0..evil3_len], 0, -1);
+    const evil3_grown = insertPresetGenerator(&evil3, evil3_len, 0, -1);
+    try testing.expectError(error.SoundFontLoadFailed, driver.loadSoundfontImage(evil3[0..evil3_grown].ptr, @intCast(evil3_grown)));
+    try testing.expectEqual(good_ptr, @intFromPtr(driver.soundfont.?));
+}
+
+// A sample header with start and end both zero gives a region extent of
+// zero, which tsf's fixup turns into the whole converted buffer
+// (`end = fontSampleCount`), so the interpolation step reads one float
+// past it at render. The load refuses the empty extent with the samples.
+test "MidiDriver refuses a soundfont whose sample extent is empty" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+    var evil: [4096]u8 = undefined;
+    const evil_len = minimalSf2(&evil, 0);
+    patchSampleExtent(evil[0..evil_len], 0, 0, 0, 0);
+    try testing.expectError(error.SoundFontLoadFailed, driver.loadSoundfontImage(evil[0..evil_len].ptr, @intCast(evil_len)));
+}
+
+// An Instrument generator naming the terminal inst record makes tsf read
+// `pinst[1].instBagNdx` one record past its inst table. The load refuses
+// terminal-record operands; naming a real instrument loads above.
+test "MidiDriver refuses a soundfont naming the terminal instrument" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+    var evil: [4096]u8 = undefined;
+    const evil_len = minimalSf2(&evil, 0);
+    const pgen_at = std.mem.indexOf(u8, evil[0..evil_len], "pgen") orelse unreachable;
+    std.mem.writeInt(u16, evil[pgen_at + 8 + 2 ..][0..2], 1, .little);
+    try testing.expectError(error.SoundFontLoadFailed, driver.loadSoundfontImage(evil[0..evil_len].ptr, @intCast(evil_len)));
+}
+
+// An empty pbag chunk (zero records) would make tsf walk its preset bags
+// from a zero-size allocation. The load refuses it and keeps any bank in
+// place. Zeroing the pbag chunk size in an otherwise valid image reaches
+// that path.
+test "MidiDriver refuses a soundfont with an empty pbag table" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+    var image: [4096]u8 = undefined;
+    const len = minimalSf2(&image, 0);
+    const pbag_at = std.mem.indexOf(u8, image[0..len], "pbag") orelse unreachable;
+    std.mem.writeInt(u32, image[pbag_at + 4 ..][0..4], 0, .little);
+    try testing.expectError(error.SoundFontLoadFailed, driver.loadSoundfontImage(image[0..len].ptr, @intCast(len)));
+}
+
 // An empty phdr chunk (zero records) would make the vendored tsf compute a
 // preset count of -1 and malloc that as a huge size_t; the load refuses it
 // and keeps any bank in place. Zeroing the phdr chunk size in an otherwise
