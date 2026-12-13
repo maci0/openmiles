@@ -617,6 +617,8 @@ check-install-set: check-toolchain
 	      readelf -dW "$$mock" | grep -q 'BIND_NOW' || { echo "error: bin/plugins/mock.asi lacks BIND_NOW (full RELRO lost)" >&2; exit 1; }; \
 	      if readelf -dW "$$mock" | grep -q 'TEXTREL'; then echo "error: bin/plugins/mock.asi has TEXTREL dynamic relocations (text segment must stay read-only)" >&2; exit 1; fi; \
 	      echo "ELF hardening exact: GNU_RELRO, BIND_NOW, non-executable GNU_STACK, no TEXTREL on bin/plugins/mock.asi"; \
+	    else \
+	      echo "error: install-harness installed no bin/plugins/mock.asi; its ELF hardening is asserted here, not skipped" >&2; exit 1; \
 	    fi ;; \
 	  *) echo "note: $$lib is not an ELF shared object; ELF hardening (GNU_RELRO, BIND_NOW, GNU_STACK, TEXTREL) skipped here (asserted only on a .so install, e.g. the Ubuntu CI leg)" ;; \
 	esac
