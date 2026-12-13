@@ -216,7 +216,7 @@ pub fn AIL_DLS_get_info(driver_opt: ?*MidiDriver, info: ?*anyopaque, percent_cpu
         var out: AILDLSINFO = .{};
         const desc = "OpenMiles DLS (TinySoundFont)";
         @memcpy(out.Description[0..desc.len], desc);
-        const cur: i32 = openmiles.satI32(@floatFromInt(driver.soundfont_size_bytes));
+        const cur: i32 = openmiles.satI32(@floatFromInt(driver.soundfontSize()));
         out.CurrentDLSMemory = cur;
         out.LargestSize = cur;
         out.MaxDLSMemory = std.math.maxInt(i32); // no fixed DLS memory cap
@@ -566,10 +566,10 @@ pub fn DLSSetAttribute(driver_opt: ?*MidiDriver, name: [*:0]const u8, val: *anyo
 }
 pub fn DLSUnloadAll(driver_opt: ?*MidiDriver) callconv(.c) void {
     const driver = driver_opt orelse return;
-    driver.swapSoundfont(null, true);
-    // Also drop the reported size: AIL_DLS_get_info always returns it, so a
-    // released bank must not keep reporting its length.
-    driver.clearSoundfontSource();
+    // One hold clears the source (reported size included, so AIL_DLS_get_info
+    // stops reporting a released bank) and publishes the empty bank; a
+    // repeat load racing this unload cannot interleave between the two.
+    driver.unloadAllSoundfont();
 }
 pub fn DLSUnloadFile(driver_opt: ?*MidiDriver, bank: *anyopaque) callconv(.c) void {
     AIL_DLS_unload(driver_opt, bank);

@@ -232,13 +232,19 @@ pub const MidiDriver = struct {
         // the lock across the wait deadlocks (render blocks on the mutex, this
         // thread on the render's claim).
         self.soundfont_mutex.lockUncancelable(io);
+        const displaced = self.publishSoundfontLocked(next, next_owned);
+        self.soundfont_mutex.unlock(io);
+        self.closeWhenIdle(displaced);
+    }
+
+    /// Publish under `soundfont_mutex` (held by the caller); returns the
+    /// displaced owned bank to close once in-flight renders finish.
+    fn publishSoundfontLocked(self: *MidiDriver, next: ?*tsf.tsf, next_owned: bool) ?*tsf.tsf {
         const previous = @atomicLoad(?*tsf.tsf, &self.soundfont, .acquire);
         const previous_owned = self.owns_soundfont;
         @atomicStore(?*tsf.tsf, &self.soundfont, next, .release);
         self.owns_soundfont = next_owned;
-        const displaced: ?*tsf.tsf = if (previous != next and previous_owned) previous else null;
-        self.soundfont_mutex.unlock(io);
-        self.closeWhenIdle(displaced);
+        return if (previous != next and previous_owned) previous else null;
     }
 
     /// Close `candidate` (and any bank an earlier swap could not close) once no
@@ -367,13 +373,29 @@ pub const MidiDriver = struct {
     /// load, not a repeat. The reported size goes too: AIL_DLS_get_info returns
     /// it unconditionally, so a stale length would report an unloaded bank's
     /// size whenever the new one's cannot be read.
-    pub fn clearSoundfontSource(self: *MidiDriver) void {
+    /// Caller holds `soundfont_mutex`; the load/unload paths publish and
+    /// clear in one hold instead.
+    fn clearSoundfontSourceLocked(self: *MidiDriver) void {
         if (self.soundfont_path) |p| self.allocator.free(p);
         self.soundfont_path = null;
         self.soundfont_image_ptr = 0;
         self.soundfont_image_size = 0;
         self.soundfont_size_bytes = 0;
         self.soundfont_refs = 0;
+    }
+
+    pub fn clearSoundfontSource(self: *MidiDriver) void {
+        self.soundfont_mutex.lockUncancelable(io);
+        defer self.soundfont_mutex.unlock(io);
+        self.clearSoundfontSourceLocked();
+    }
+
+    /// The loaded bank's recorded size, read under the mutex that guards it,
+    /// so AIL_DLS_get_info cannot tear against a concurrent load/unload.
+    pub fn soundfontSize(self: *MidiDriver) u32 {
+        self.soundfont_mutex.lockUncancelable(io);
+        defer self.soundfont_mutex.unlock(io);
+        return self.soundfont_size_bytes;
     }
 
     /// The bank already loaded from `filename` (resolved as loadSoundfont
@@ -399,6 +421,8 @@ pub const MidiDriver = struct {
     /// reading, so a second load neither rereads the file nor closes the bank
     /// the game holds and returns a second copy.
     pub fn retainSoundfontForFile(self: *MidiDriver, filename: []const u8) ?*anyopaque {
+        self.soundfont_mutex.lockUncancelable(io);
+        defer self.soundfont_mutex.unlock(io);
         const sf = self.soundfontFromFilename(filename) orelse return null;
         self.soundfont_refs += 1;
         return @ptrCast(sf);
@@ -409,6 +433,8 @@ pub const MidiDriver = struct {
     /// clears the record as it installs one.
     pub fn adoptSoundfontFilename(self: *MidiDriver, filename: []const u8) !void {
         const resolved = try fs_compat.dupeResolvedPathZ(self.allocator, filename);
+        self.soundfont_mutex.lockUncancelable(io);
+        defer self.soundfont_mutex.unlock(io);
         if (self.soundfont_path) |p| self.allocator.free(p);
         self.soundfont_path = resolved;
     }
@@ -417,6 +443,8 @@ pub const MidiDriver = struct {
     /// load of the same buffer is a repeat. Call after the bank is in place,
     /// since a load clears the record as it installs one.
     pub fn adoptSoundfontImage(self: *MidiDriver, data: [*c]const u8, size: u32) void {
+        self.soundfont_mutex.lockUncancelable(io);
+        defer self.soundfont_mutex.unlock(io);
         self.soundfont_image_ptr = @intFromPtr(data);
         self.soundfont_image_size = size;
     }
@@ -441,6 +469,8 @@ pub const MidiDriver = struct {
     /// this bank. Refs are untouched, so the bank still closes on the last
     /// matching unload.
     pub fn forgetSoundfontImage(self: *MidiDriver, data: [*c]const u8, size: u32) void {
+        self.soundfont_mutex.lockUncancelable(io);
+        defer self.soundfont_mutex.unlock(io);
         if (self.soundfont_image_ptr != @intFromPtr(data)) return;
         if (self.soundfont_image_size != size) return;
         self.soundfont_image_ptr = 0;
@@ -764,6 +794,21 @@ pub const MidiDriver = struct {
     }
 
     pub fn loadSoundfont(self: *MidiDriver, filename: []const u8) !void {
+        // The repeat check, the tsf load and the install run in one hold, so
+        // concurrent repeat loads cannot each pass the check and load a
+        // second bank (the first install then records refs=1 under the
+        // second, leaking it). The displaced close waits outside: it locks
+        // again and may wait on renders.
+        self.soundfont_mutex.lockUncancelable(io);
+        const displaced = self.loadSoundfontLocked(filename) catch |err| {
+            self.soundfont_mutex.unlock(io);
+            return err;
+        };
+        self.soundfont_mutex.unlock(io);
+        self.closeWhenIdle(displaced);
+    }
+
+    fn loadSoundfontLocked(self: *MidiDriver, filename: []const u8) !?*tsf.tsf {
         const path_z = try fs_compat.dupeResolvedPathZ(self.allocator, filename);
         const already = if (self.soundfont_path) |p| fs_compat.pathEql(p, path_z) and self.currentSoundfont() != null else false;
         if (already) {
@@ -773,7 +818,7 @@ pub const MidiDriver = struct {
             log("loadSoundfont: '{s}' is already loaded; the bank in place is kept\n", .{filename});
             self.allocator.free(path_z);
             self.soundfont_refs += 1;
-            return;
+            return null;
         }
         // Read here, not via tsf_load_filename: its fopen reads the name in
         // the process ANSI code page on Windows, so a bank under
@@ -812,24 +857,40 @@ pub const MidiDriver = struct {
         // Configure before publishing: a render the moment the swap lands
         // reads the output format, so setting it afterwards races that render.
         tsf.tsf_set_output(loaded, tsf.TSF_STEREO_INTERLEAVED, saturate.satI32(@floatFromInt(self.sample_rate.load(.acquire))), 0);
-        self.swapSoundfont(loaded, true);
-        self.clearSoundfontSource();
+        const displaced = self.publishSoundfontLocked(loaded, true);
+        self.clearSoundfontSourceLocked();
         self.soundfont_path = path_z;
         self.soundfont_refs = 1;
         // AIL_DLS_get_info reports the image size; record it rather than
         // re-stat the file. `image.len` is already within readWholeFile's
         // cap; the u32 clamp is the only step a stat length would need.
         self.soundfont_size_bytes = @intCast(@min(image.len, @as(usize, std.math.maxInt(u32))));
+        return displaced;
     }
 
     /// Load a DLS/SF2 image, or return the bank already loaded from this
     /// buffer. The first load's handle stays live, so a retried memory load
     /// cannot leave the game holding a closed one.
     pub fn loadSoundfontImage(self: *MidiDriver, data: [*c]const u8, size: u32) !*tsf.tsf {
+        // As in loadSoundfont: one hold covers the repeat check, the tsf
+        // load and the install; the displaced close waits outside it.
+        self.soundfont_mutex.lockUncancelable(io);
+        const installed = self.loadSoundfontImageLocked(data, size) catch |err| {
+            self.soundfont_mutex.unlock(io);
+            return err;
+        };
+        self.soundfont_mutex.unlock(io);
+        self.closeWhenIdle(installed.displaced);
+        return installed.bank;
+    }
+
+    const InstalledBank = struct { bank: *tsf.tsf, displaced: ?*tsf.tsf };
+
+    fn loadSoundfontImageLocked(self: *MidiDriver, data: [*c]const u8, size: u32) !InstalledBank {
         if (self.soundfontFromImage(data, size)) |sf| {
             log("loadSoundfontImage: this image is already loaded; the bank in place is kept\n", .{});
             self.soundfont_refs += 1;
-            return sf;
+            return .{ .bank = sf, .displaced = null };
         }
         // C `int` length limit, as in loadSoundfont.
         if (size > std.math.maxInt(c_int)) {
@@ -858,14 +919,15 @@ pub const MidiDriver = struct {
         // half speed. Set before publishing, as in the file path.
         self.adoptOutputRate();
         tsf.tsf_set_output(bank, tsf.TSF_STEREO_INTERLEAVED, saturate.satI32(@floatFromInt(self.sample_rate.load(.acquire))), 0);
-        self.swapSoundfont(bank, true);
-        self.clearSoundfontSource();
-        self.adoptSoundfontImage(data, size);
+        const displaced = self.publishSoundfontLocked(bank, true);
+        self.clearSoundfontSourceLocked();
+        self.soundfont_image_ptr = @intFromPtr(data);
+        self.soundfont_image_size = size;
         self.soundfont_refs = 1;
         // `size` is already u32, recorded verbatim; the file path records the
         // same number from the image it read.
         self.soundfont_size_bytes = size;
-        return bank;
+        return .{ .bank = bank, .displaced = displaced };
     }
 
     /// Take the output rate from the open playback device, if any. A
@@ -891,21 +953,36 @@ pub const MidiDriver = struct {
 
     pub fn unloadDLS(self: *MidiDriver, bank: *anyopaque) void {
         const sf: *tsf.tsf = @ptrCast(@alignCast(bank));
-        if (self.currentSoundfont()) |current_sf| {
-            if (current_sf == sf) {
-                // An unanswered load keeps the bank: the game may still hold
-                // the first load's handle.
-                if (self.soundfont_refs > 1) {
-                    self.soundfont_refs -= 1;
-                    return;
-                }
-                self.swapSoundfont(null, true);
-                self.clearSoundfontSource();
-                // AIL_DLS_get_info reports the size unconditionally, so a
-                // released bank must not keep reporting its length.
-                self.soundfont_size_bytes = 0;
+        // Check, decrement-or-clear and publish in one hold, so a repeat
+        // load cannot take a reference (or install a replacement) between
+        // the check and the swap; the close itself runs after the unlock,
+        // as in `swapSoundfont`.
+        self.soundfont_mutex.lockUncancelable(io);
+        var displaced: ?*tsf.tsf = null;
+        var close_outside = false;
+        if (self.currentSoundfont() == sf) {
+            // An unanswered load keeps the bank: the game may still hold
+            // the first load's handle.
+            if (self.soundfont_refs > 1) {
+                self.soundfont_refs -= 1;
+            } else {
+                self.clearSoundfontSourceLocked();
+                displaced = self.publishSoundfontLocked(null, true);
+                close_outside = true;
             }
         }
+        self.soundfont_mutex.unlock(io);
+        if (close_outside) self.closeWhenIdle(displaced);
+    }
+
+    /// Drop the bank and its source record in one hold, so a repeat load
+    /// racing the unload cannot interleave between the swap and the clear.
+    pub fn unloadAllSoundfont(self: *MidiDriver) void {
+        self.soundfont_mutex.lockUncancelable(io);
+        self.clearSoundfontSourceLocked();
+        const displaced = self.publishSoundfontLocked(null, true);
+        self.soundfont_mutex.unlock(io);
+        self.closeWhenIdle(displaced);
     }
 };
 

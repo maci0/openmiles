@@ -45,6 +45,12 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- Serialize `MidiDriver` soundfont loads and unloads under
+  `soundfont_mutex`: a concurrent repeat load of the same file or image no
+  longer passes the already-loaded check twice and installs a second bank
+  (closing the handle the game holds and resetting the reference count),
+  and a racing unload/load cannot interleave between the check and the
+  swap. `AIL_DLS_get_info` reads the recorded size through the same lock.
 - Attribute-name entry points (`AIL_filter_attribute`,
   `AIL_set_filter_attribute`, the stream/v7/stage/DLS/3D forms, and
   `AIL_find_filter`) now read the game-supplied name with a bounded

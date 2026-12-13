@@ -11989,6 +11989,38 @@ test "DLS unload C-ABI variants free a loaded soundfont" {
     }
 }
 
+test "MidiDriver concurrent repeat loads of one image keep one bank" {
+    const hm = try openmiles.MidiDriver.init(testing.allocator);
+    defer hm.deinit();
+    var image: [4096]u8 = undefined;
+    const image_len = minimalSf2(&image, 0);
+    const threads = 8;
+    var results: [threads]?*anyopaque = @splat(null);
+    var errs: [threads]?anyerror = @splat(null);
+    var ths: [threads]std.Thread = undefined;
+    var go: std.atomic.Value(bool) = .init(false);
+    for (&ths, &results, &errs) |*th, *res, *err| {
+        th.* = try std.Thread.spawn(.{}, struct {
+            fn run(driver: *openmiles.MidiDriver, img: [*]u8, len: usize, gate: *std.atomic.Value(bool), out: *?*anyopaque, err_slot: *?anyerror) void {
+                while (!gate.load(.acquire)) std.atomic.spinLoopHint();
+                out.* = driver.loadSoundfontImage(img, @intCast(len)) catch |e| {
+                    err_slot.* = e;
+                    return;
+                };
+            }
+        }.run, .{ hm, &image, image_len, &go, res, err });
+    }
+    go.store(true, .release);
+    for (&ths) |*th| th.join();
+    for (errs) |e| if (e) |x| return x;
+    const first = results[0].?;
+    for (results) |r| try testing.expectEqual(first, r.?);
+    try testing.expectEqual(@as(u32, threads), hm.soundfont_refs);
+    var n: usize = 0;
+    while (n < threads) : (n += 1) hm.unloadDLS(first);
+    try testing.expectEqual(@as(?*openmiles.tsf.tsf, null), hm.soundfont);
+}
+
 fn noopTimerCb(_: u32) callconv(.winapi) void {}
 
 test "release_all_timers frees registered timers and registration still works" {
