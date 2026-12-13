@@ -452,7 +452,14 @@ test "coverage: 3d.zig exports" {
     var eax_env: i32 = 0;
     td.AIL_3D_provider_attribute(dp, "EAX environment selection", @ptrCast(&eax_env));
     try testing.expectEqual(@as(i32, -1), eax_env);
-    _ = td.AIL_set_3D_provider_preference(dp, "x", sc());
+    // Preference setter: an unknown name is a no-op (rolloff stays 2.0 from
+    // the setter above), and a known name delegates to the factor setter,
+    // so the getter reads the new value back rather than the default.
+    td.AIL_set_3D_provider_preference(dp, "x", sc());
+    try testing.expectEqual(@as(f32, 2.0), td.AIL_3D_rolloff_factor(drv));
+    var pref_factor: f32 = 3.0;
+    td.AIL_set_3D_provider_preference(dp, "Rolloff factor", @ptrCast(&pref_factor));
+    try testing.expectEqual(@as(f32, 3.0), td.AIL_3D_rolloff_factor(drv));
     // The enumeration must yield every name provider_attribute answers,
     // including the read-only pair above: a walk that sizes its UI from this
     // list otherwise never discovers them.
@@ -1693,7 +1700,10 @@ test "coverage: v7.zig unified exports" {
     try testing.expectApproxEqAbs(@as(f32, 0.25), recv_arr[0].direction.x, 1e-6);
     try testing.expectEqual(@as(i32, 5), recv_arr[0].n_speakers_affected);
     v7.AIL_set_listener_relative_receiver_array(drv, null, 0);
-    _ = v7.AIL_listener_relative_receiver_array(drv, &i32o);
+    // Cleared count is a real 0 store, not a stale count the getter left
+    // alone: poison the out-param first so a no-op getter fails here.
+    i32o = -777;
+    try testing.expect(v7.AIL_listener_relative_receiver_array(drv, &i32o) != null);
     try testing.expectEqual(@as(i32, 0), i32o);
     try testing.expectEqual(@as(?*anyopaque, null), v7.AIL_listener_relative_receiver_array(null, &i32o));
     try testing.expectEqual(@as(i32, 0), i32o);
@@ -1713,7 +1723,10 @@ test "coverage: v7.zig unified exports" {
     // here and restore the power this test found.
     const falloff_before = falloff;
     v7.AIL_set_speaker_configuration(drv, null, 0, 0.42);
-    _ = v7.AIL_speaker_configuration(drv, &phys, &logical_c, &falloff, sc());
+    // Poison falloff first: the getter must store the new power, not leave
+    // the caller's sentinel (or a previous test's leftover) in place.
+    falloff = -777;
+    try testing.expect(v7.AIL_speaker_configuration(drv, &phys, &logical_c, &falloff, sc()) != null);
     try testing.expectApproxEqAbs(@as(f32, 0.42), falloff, 1e-6);
     v7.AIL_set_speaker_configuration(drv, null, 0, falloff_before);
     // Null driver: NULL return and every out-param untouched (the setter

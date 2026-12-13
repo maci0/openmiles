@@ -233,3 +233,23 @@ test "split halves round-trip and RMW" {
     b.store(0xFFFF_FFFF_0000_0001, .release);
     try std.testing.expectEqual(@as(u64, 0xFFFF_FFFF_0000_0001), b.load(.acquire));
 }
+
+test "AtomicU64 load/store round-trip and cmpxchgWeak failure arm" {
+    // A store that never lands, or a compare-exchange that always
+    // reports success, reads back a stale value: MIDI times and the
+    // volume fade key ride on these, so pin the round-trip and the
+    // wrong-expected arm (reports the actual value, stores nothing)
+    // alongside the success arm (stores, reports null).
+    var v: AtomicU64 = .{};
+    try std.testing.expectEqual(@as(u64, 0), v.load(.acquire));
+    v.store(0xDEAD_BEEF_CAFE_F00D, .release);
+    try std.testing.expectEqual(@as(u64, 0xDEAD_BEEF_CAFE_F00D), v.load(.acquire));
+    try std.testing.expectEqual(@as(?u64, 0xDEAD_BEEF_CAFE_F00D), v.cmpxchgWeak(0, 42, .acq_rel, .acquire));
+    try std.testing.expectEqual(@as(u64, 0xDEAD_BEEF_CAFE_F00D), v.load(.acquire));
+    try std.testing.expectEqual(@as(?u64, null), v.cmpxchgWeak(0xDEAD_BEEF_CAFE_F00D, 42, .acq_rel, .acquire));
+    try std.testing.expectEqual(@as(u64, 42), v.load(.acquire));
+    // claim: first caller wins the key, second sees it already held.
+    try std.testing.expect(v.claim(99));
+    try std.testing.expect(!v.claim(99));
+    try std.testing.expectEqual(@as(u64, 99), v.load(.acquire));
+}

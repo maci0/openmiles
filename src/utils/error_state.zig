@@ -129,3 +129,43 @@ pub fn lastErrorSnapshot() [*:0]const u8 {
 pub fn lastFileErrorSnapshot() [*:0]const u8 {
     return snapshotError(&last_file_error_buf, &last_file_error_snapshot);
 }
+
+test "setLastError stores, clears, reports too-long, and scrubs controls" {
+    // AIL_last_error hands the caller this buffer verbatim: a message
+    // that silently truncates, survives clear, or keeps a control/bidi
+    // character reads as a different error in a game log or UI. Pin
+    // each arm: store, clear, too-long placeholder, control scrub.
+    setLastError("disk gone");
+    try std.testing.expectEqualStrings("disk gone", std.mem.span(lastErrorSnapshot()));
+    clearLastError();
+    try std.testing.expectEqualStrings("", std.mem.span(lastErrorSnapshot()));
+    // Over the 255-byte buffer: reports too long, not a cut prefix that
+    // reads as the whole message.
+    var long_msg: [600]u8 = @splat('x');
+    setLastErrorFmt("file {s} missing", .{long_msg[0..]});
+    try std.testing.expectEqualStrings("Error message too long", std.mem.span(lastErrorSnapshot()));
+    // A raw control/bidi byte in a caller path is scrubbed to '.'.
+    setLastError("bad\x01name");
+    try std.testing.expectEqualStrings("bad.name", std.mem.span(lastErrorSnapshot()));
+    clearLastError();
+}
+
+test "setFileError family: store, clear, and open-error names the path" {
+    setFileError("File not found");
+    try std.testing.expectEqualStrings("File not found", std.mem.span(lastFileErrorSnapshot()));
+    clearFileError();
+    try std.testing.expectEqualStrings("", std.mem.span(lastFileErrorSnapshot()));
+    setOpenFileError(error.FileNotFound, "gone.wav");
+    try std.testing.expectEqualStrings("File not found", std.mem.span(lastFileErrorSnapshot()));
+    setOpenFileError(error.AccessDenied, "locked.wav");
+    try std.testing.expectEqualStrings("File access denied", std.mem.span(lastFileErrorSnapshot()));
+    setOpenFileError(error.IsDir, "somedir");
+    try std.testing.expectEqualStrings("Path is a directory, not a file: 'somedir'", std.mem.span(lastFileErrorSnapshot()));
+    // Unrecognised errors carry the error name and path, never a bare
+    // "File not found" that misleads the caller.
+    setOpenFileError(error.OutOfMemory, "big.wav");
+    try std.testing.expectEqualStrings("Out of memory", std.mem.span(lastFileErrorSnapshot()));
+    setFileErrorFmt("open {s} failed", .{"x.wav"});
+    try std.testing.expectEqualStrings("open x.wav failed", std.mem.span(lastFileErrorSnapshot()));
+    clearFileError();
+}
