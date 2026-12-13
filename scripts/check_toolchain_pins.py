@@ -171,11 +171,12 @@ QUOTED_RE = re.compile(r'"(-W[A-Za-z0-9=-]+|-std=[A-Za-z0-9]+|-D_FORTIFY_SOURCE=
 # drops for gate subprocesses, the Makefile unexports, and both shell
 # rebuild paths unset, plus the ambient tar-steering set (TAR_OPTIONS and
 # the GZIP/XZ_DEFAULTS/XZ_OPT its gzip/xz children read; GNU tar parses
-# TAR_OPTIONS before the command line). All named literals in five files;
-# held to the same set here so an addition in one place cannot silently
-# widen the others' surface (a make-driven, direct and gate build must
-# compile and extract identically; the tar names ride the same lists so a
-# tar variable added to one copy only fails here too).
+# TAR_OPTIONS before the command line) and the zip-steering set (ZIPOPT
+# changes Info-ZIP's compression, ZIP its archive path). All named literals
+# in five files; held to the same set here so an addition in one place
+# cannot silently widen the others' surface (a make-driven, direct and
+# gate build must compile and extract identically; the tar and zip names
+# ride the same lists so one added to one copy only fails here too).
 AMBIENT_STEERING = (
     "CFLAGS",
     "CPPFLAGS",
@@ -209,6 +210,8 @@ AMBIENT_STEERING = (
     "XZ_DEFAULTS",
     "XZ_OPT",
     "SHELLCHECK_OPTS",
+    "ZIPOPT",
+    "ZIP",
 )
 AMBIENT_BUILD_ZIG_RE = re.compile(
     r"Refusing names the variable instead of building(?P<body>.*?)\) \|name\| \{", re.DOTALL

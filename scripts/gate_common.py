@@ -205,6 +205,12 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         # findings wholesale), so a gate subprocess must not inherit it;
         # the shellcheck invocations also pass --norc, for the rc-file half.
         "SHELLCHECK_OPTS",
+        # Info-ZIP reads ZIPOPT (flags, e.g. -0 changes compression) and
+        # ZIP (the archive path) on every run, so a gate subprocess must
+        # not inherit them; the Makefile unexports and the shell paths
+        # unset the same set.
+        "ZIPOPT",
+        "ZIP",
         "GIT_DIR",
         "GIT_WORK_TREE",
         "GIT_INDEX_FILE",

@@ -722,6 +722,12 @@ pub fn build(b: *std.Build) void {
         // ambient value must not silently loosen a verdict a raw
         // `zig build` path would then disagree with.
                               "SHELLCHECK_OPTS",
+        // Zip steering: Info-ZIP reads ZIPOPT (flags; e.g. -0 changes
+        // compression, verified) and ZIP (the archive path) on every
+        // run, so a raw `zig build` must not inherit them for any
+        // packaging it stages; the Makefile unexports and gate_common
+        // drops the same set.
+            "ZIPOPT",                         "ZIP",
     }) |name| {
         if (b.graph.environ_map.get(name) != null) {
             std.debug.print("error: {s} is set in the environment; unset it so the pinned toolchain builds without redirected caches, a substituted stdlib/libc, or ambient C-steering (the Makefile and gates drop the same set for the same reason)\n", .{name});

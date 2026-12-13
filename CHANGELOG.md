@@ -41,6 +41,23 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.23] - 2026-12-13
+
+### Fixed
+
+- Ambient `ZIPOPT`/`ZIP` Info-ZIP steering now rides the canonical
+  ambient set held to one list across `build.zig`, `Makefile`,
+  `gate_common.py`, `package_release.sh`, and `check_all_versions.sh`:
+  `ZIPOPT=-0` changed archive compression (verified: steered bytes
+  differ) and `ZIP` names the archive path, so a raw `zig build` refuses
+  both, `make` unexports them, and gate subprocesses drop them, as the
+  packager already unset them locally. `make check-install-set` now
+  reads back the installed test mock plugin's ELF hardening
+  (`bin/plugins/mock.asi`: `GNU_RELRO`, `BIND_NOW`, non-executable
+  `GNU_STACK`, no `TEXTREL`) beside the shipped library's, so a bump
+  dropping its stated RELRO flags fails the gate instead of shipping a
+  partial-RELRO test plugin unnoticed.
+
 ## [0.14.22] - 2026-12-13
 
 ### Fixed
@@ -4558,7 +4575,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.22...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.23...HEAD
+[0.14.23]: https://github.com/maci0/openmiles/compare/v0.14.22...v0.14.23
 [0.14.22]: https://github.com/maci0/openmiles/compare/v0.14.21...v0.14.22
 [0.14.21]: https://github.com/maci0/openmiles/compare/v0.14.20...v0.14.21
 [0.14.20]: https://github.com/maci0/openmiles/compare/v0.14.19...v0.14.20

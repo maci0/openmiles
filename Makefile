@@ -104,8 +104,10 @@ unexport ZIG_GLOBAL_CACHE_DIR ZIG_LOCAL_CACHE_DIR ZIG_LOCAL_PKG_DIR ZIG_LIB_DIR 
 # on the command line instead. build.zig refuses the same list, so raw
 # `zig build` agrees with make, and gate_common drops the same set for
 # gate subprocesses; unexport them so a make-driven build compiles
-# identically on every host.
-unexport CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_CFLAGS_LINK NIX_LDFLAGS SOURCE_DATE_EPOCH_LOCAL PKG_CONFIG PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSTEM_LIBRARY_PATH PKG_CONFIG_SYSTEM_INCLUDE_PATH PKG_CONFIG_ALLOW_SYSTEM_CFLAGS PKG_CONFIG_ALLOW_SYSTEM_LIBS PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONEXECUTABLE BUILD_PATH_PREFIX_MAP ZERO_AR_DATE TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT SHELLCHECK_OPTS
+# identically on every host. ZIPOPT/ZIP ride this line too: Info-ZIP
+# reads them on every run (ZIPOPT=-0 changes compression, ZIP names the
+# archive), so a make-driven packaging must not inherit them either.
+unexport CFLAGS CPPFLAGS LDFLAGS CC CXX CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH NIX_CFLAGS_COMPILE NIX_CFLAGS_LINK NIX_LDFLAGS SOURCE_DATE_EPOCH_LOCAL PKG_CONFIG PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSTEM_LIBRARY_PATH PKG_CONFIG_SYSTEM_INCLUDE_PATH PKG_CONFIG_ALLOW_SYSTEM_CFLAGS PKG_CONFIG_ALLOW_SYSTEM_LIBS PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONEXECUTABLE BUILD_PATH_PREFIX_MAP ZERO_AR_DATE TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT SHELLCHECK_OPTS ZIPOPT ZIP
 
 # Ambient tar steering reaches every `tar` the build runs (check-repro's
 # `git archive | tar -xf` mirror): GNU tar parses TAR_OPTIONS before the
@@ -529,9 +531,13 @@ check-tests-collected: check-interpreter
 # (GNU_RELRO, BIND_NOW, RW GNU_STACK, no TEXTREL): build.zig states those flags, but
 # a named opt-out or a Zig bump that dropped them would ship silently
 # where `make check-install-set` is the only ELF gate (release.yml
-# asserts the PE bits, not these). readelf is probed at the Makefile's
-# OBJDUMP_VERSION pin, like objdump: its output wording is the
-# assertion, so a binutils bump must re-pin it.
+# asserts the PE bits, not these). The installed test mock plugin
+# (bin/plugins/mock.asi, from `zig build install-harness`) is asserted
+# the same way when present: build.zig states the same flags on it, but
+# nothing read the image back, so a bump dropping its RELRO shipped a
+# partial-RELRO test plugin beside a hardened library unnoticed.
+# readelf is probed at the Makefile's OBJDUMP_VERSION pin, like objdump:
+# its output wording is the assertion, so a binutils bump must re-pin it.
 check-install-set: check-toolchain
 	@mkdir -p zig-out && prefix=$$(mktemp -d zig-out/install-set.XXXXXX) || exit 1; trap 'rm -rf "$$prefix"' EXIT; \
 	if ! out=$$(zig build --prefix "$$prefix" -Doptimize=ReleaseFast 2>&1); then printf '%s\n' "$$out" >&2; echo "error: native install build failed" >&2; exit 1; fi; \
@@ -549,6 +555,7 @@ check-install-set: check-toolchain
 	if [ "$$installed" != "$$want" ]; then echo "error: native install set mismatch (expected: include/mss.h, $$lib$$(printf '%s' "$$import_lib" | sed 's/^/, /'))" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; fi; \
 	echo "native install set exact: include/mss.h, $$lib$$(printf '%s' "$$import_lib" | sed 's/^/, /')"; \
 	if ! out=$$(zig build --prefix "$$prefix" -Doptimize=ReleaseFast 2>&1); then printf '%s\n' "$$out" >&2; echo "error: ReleaseFast install build failed" >&2; exit 1; fi; \
+	if ! out=$$(zig build install-harness --prefix "$$prefix" -Doptimize=ReleaseFast 2>&1); then printf '%s\n' "$$out" >&2; echo "error: install-harness build failed" >&2; exit 1; fi; \
 	case "$$lib" in \
 	  *.so) \
 	    elf="$$prefix/$$lib"; \
@@ -564,7 +571,20 @@ check-install-set: check-toolchain
 	    esac; \
 	    readelf -dW "$$elf" | grep -q 'BIND_NOW' || { echo "error: $$lib lacks BIND_NOW (full RELRO lost)" >&2; exit 1; }; \
 	    if readelf -dW "$$elf" | grep -q 'TEXTREL'; then echo "error: $$lib has TEXTREL dynamic relocations (text segment must stay read-only)" >&2; exit 1; fi; \
-	    echo "ELF hardening exact: GNU_RELRO, BIND_NOW, non-executable GNU_STACK, no TEXTREL on $$lib" ;; \
+	    echo "ELF hardening exact: GNU_RELRO, BIND_NOW, non-executable GNU_STACK, no TEXTREL on $$lib"; \
+	    mock="$$prefix/bin/plugins/mock.asi"; \
+	    if [ -f "$$mock" ]; then \
+	      mprog=`readelf -lW "$$mock"`; \
+	      printf '%s\n' "$$mprog" | grep -q 'GNU_RELRO' || { echo "error: bin/plugins/mock.asi has no GNU_RELRO segment (full RELRO lost)" >&2; exit 1; }; \
+	      mstack=`printf '%s\n' "$$mprog" | grep 'GNU_STACK'`; \
+	      [ -n "$$mstack" ] || { echo "error: bin/plugins/mock.asi has no GNU_STACK segment" >&2; exit 1; }; \
+	      case "$$mstack" in \
+	        *RWE*) echo "error: bin/plugins/mock.asi GNU_STACK is executable (RWE)" >&2; exit 1 ;; \
+	      esac; \
+	      readelf -dW "$$mock" | grep -q 'BIND_NOW' || { echo "error: bin/plugins/mock.asi lacks BIND_NOW (full RELRO lost)" >&2; exit 1; }; \
+	      if readelf -dW "$$mock" | grep -q 'TEXTREL'; then echo "error: bin/plugins/mock.asi has TEXTREL dynamic relocations (text segment must stay read-only)" >&2; exit 1; fi; \
+	      echo "ELF hardening exact: GNU_RELRO, BIND_NOW, non-executable GNU_STACK, no TEXTREL on bin/plugins/mock.asi"; \
+	    fi ;; \
 	  *) echo "note: $$lib is not an ELF shared object; ELF hardening (GNU_RELRO, BIND_NOW, GNU_STACK, TEXTREL) skipped here (asserted only on a .so install, e.g. the Ubuntu CI leg)" ;; \
 	esac
 
