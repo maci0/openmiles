@@ -2730,6 +2730,39 @@ test "Sequence startTempoFade gradual" {
     try testing.expectEqual(@as(f64, 1000.0), seq.tempo_fade_duration_ms);
 }
 
+test "Sequence repeated startTempoFade does not rebase the fade" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+
+    const seq = try openmiles.Sequence.init(driver);
+    defer seq.deinit();
+
+    seq.startTempoFade(240, 1000);
+    // Halfway through, a duplicate delivery of the same request (retry,
+    // double-click, replayed call) must leave the fade it already runs
+    // untouched: rebasing from the current ratio with elapsed reset would
+    // stretch the transition past its requested duration.
+    seq.tempo_fade_elapsed_ms = 500;
+    seq.tempo_ratio = 1.5;
+    seq.startTempoFade(240, 1000);
+    try testing.expectEqual(@as(i32, 240), seq.user_bpm);
+    try testing.expect(seq.tempo_fade_active);
+    try testing.expectEqual(@as(f64, 1.0), seq.tempo_fade_start_ratio);
+    try testing.expectEqual(@as(f64, 2.0), seq.tempo_fade_target_ratio);
+    try testing.expectEqual(@as(f64, 500.0), seq.tempo_fade_elapsed_ms);
+    try testing.expectEqual(@as(f64, 1000.0), seq.tempo_fade_duration_ms);
+    try testing.expectEqual(@as(f64, 1.5), seq.tempo_ratio);
+
+    // A different target is a new request: it rebases from the current
+    // ratio as before.
+    seq.startTempoFade(180, 1000);
+    try testing.expectEqual(@as(i32, 180), seq.user_bpm);
+    try testing.expectEqual(@as(f64, 1.5), seq.tempo_fade_start_ratio);
+    try testing.expectEqual(@as(f64, 1.5), seq.tempo_fade_target_ratio);
+    try testing.expectEqual(@as(f64, 0.0), seq.tempo_fade_elapsed_ms);
+}
+
 test "Sample3D setObstruction and setOcclusion" {
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
@@ -9529,6 +9562,30 @@ test "Sequence setVolume boundary values" {
 
     seq.setVolume(-1, 0);
     try testing.expectEqual(@as(i32, 0), seq.getVolume());
+}
+
+test "Sequence repeated faded setVolume does not re-arm the fade" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+
+    const seq = try openmiles.Sequence.init(driver);
+    defer seq.deinit();
+
+    seq.setVolume(64, 1000);
+    // A duplicate delivery of the same faded set must not re-arm the fade
+    // from the now-current volume over the full duration again.
+    seq.setVolume(64, 1000);
+    try testing.expectEqual(@as(i32, 64), seq.getVolume());
+    try testing.expect(seq.volume_fade_key.load(.acquire) != 0);
+
+    // A different duration is a new request and re-arms.
+    seq.setVolume(64, 500);
+    try testing.expectEqual(@as(u64, (@as(u64, 500) << 32) | 64), seq.volume_fade_key.load(.acquire));
+
+    // An instant set clears the fade record, so the next faded set arms.
+    seq.setVolume(64, 0);
+    try testing.expectEqual(@as(u64, 0), seq.volume_fade_key.load(.acquire));
 }
 
 // DLS/XMI container split-join (AIL_find_DLS / AIL_extract_DLS / AIL_merge_*).

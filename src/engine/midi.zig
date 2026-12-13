@@ -1079,6 +1079,14 @@ pub const Sequence = struct {
     // the game thread while getVolume reads from any thread, neither under
     // state_mutex.
     volume_bits: std.atomic.Value(u32) = .init(@as(u32, 0x3f800000)), // bits of 1.0f
+    // The faded setVolume currently running, packed (duration, target
+    // volume) into one atomic so concurrent duplicates claim it with a
+    // single compare-exchange and only the claimer arms the miniaudio
+    // fade: a repeat must not re-arm from the converged volume over the
+    // full duration again. 0 = no fade (ms > 0 always packs nonzero).
+    // Atomic, not mutex-guarded, like volume_bits: setVolume stays off
+    // state_mutex so a call from an audio-thread callback cannot deadlock.
+    volume_fade_key: std.atomic.Value(u64) = .init(0),
 
     tempo: i32 = 120,
     user_bpm: i32 = 0, // explicitly set by AIL_set_sequence_tempo (0 = follow MIDI file)
@@ -1297,6 +1305,16 @@ pub const Sequence = struct {
                 self.tempo_ratio = 1.0;
             }
             self.tempo_fade_active = false;
+            return;
+        }
+        // A repeat of the fade already running (a retried or replayed
+        // AIL_set_sequence_tempo) is the same logical operation: rebasing
+        // from the current ratio and resetting elapsed would stretch the
+        // transition past the requested duration on every duplicate. Keep
+        // the running fade; a different target or duration is a new fade.
+        if (self.tempo_fade_active and self.user_bpm == target_bpm and
+            self.tempo_fade_duration_ms == @as(f64, @floatFromInt(duration_ms)))
+        {
             return;
         }
         self.user_bpm = target_bpm;
@@ -1998,6 +2016,26 @@ pub const Sequence = struct {
     pub fn setVolume(self: *Sequence, volume: i32, ms: i32) void {
         const new_vol = mss_math.mssVolumeToGain(volume);
         self.volume_bits.store(@bitCast(new_vol), .release);
+        // The packed key is the dedup token for the fade below: a repeat
+        // of the same call (sequential or concurrent) keeps the running
+        // fade instead of re-arming from the current volume over the full
+        // duration. Claimed before the initialized check so a faded set
+        // made before the sound exists (applied as gain at init) is not
+        // re-armed by a repeat after init. An instant set clears the key,
+        // so the next faded set arms.
+        if (ms > 0) {
+            const key = (@as(u64, @intCast(@as(u32, @bitCast(ms)))) << 32) |
+                @as(u64, @intCast(@as(u32, @bitCast(volume))));
+            var prev = self.volume_fade_key.load(.acquire);
+            while (prev != key) {
+                if (self.volume_fade_key.cmpxchgWeak(prev, key, .acq_rel, .acquire)) |seen| {
+                    prev = seen;
+                } else break;
+            }
+            if (prev == key) return;
+        } else {
+            self.volume_fade_key.store(0, .release);
+        }
         if (self.is_initialized) {
             if (ms > 0) {
                 ma.ma_sound_set_fade_in_milliseconds(&self.sound, -1, new_vol, @intCast(ms));

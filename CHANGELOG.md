@@ -45,6 +45,9 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- A repeated faded `AIL_set_sequence_tempo` or `AIL_set_sequence_volume`
+  no longer rebases or re-arms the running fade; a duplicate of the same
+  request keeps the transition in progress.
 - A padded `OPENMILES_LOG_PATH` (`" /tmp/om.log "`) is now trimmed before
   use, as `OPENMILES_DEBUG` and `TMPDIR` already trim theirs, instead of
   naming a file carrying the launcher's spaces; the length limit applies
