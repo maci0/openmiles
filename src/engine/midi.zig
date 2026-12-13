@@ -18,6 +18,7 @@ const fs_compat = @import("../utils/fs_compat.zig");
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
 const limits = @import("../utils/limits.zig");
 const atomic64 = @import("../utils/atomic64.zig");
+const alloc_mod = @import("../utils/allocator.zig");
 // MsPosition owner (filter.zig pattern): taken from digital.zig directly,
 // not through the root hub's Sample alias, so the one MsPosition type is
 // shared without routing the sibling import through root.zig.
@@ -785,7 +786,7 @@ pub const MidiDriver = struct {
             self.allocator.free(path_z);
             return error.SoundFontLoadFailed;
         };
-        defer root.global_allocator.free(image);
+        defer alloc_mod.global_allocator.free(image);
         // tsf_load_memory takes a C `int`; a larger bank cannot go through
         // it, and truncating would hand tsf a header without its chunks.
         if (image.len > std.math.maxInt(c_int)) {

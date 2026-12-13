@@ -897,7 +897,7 @@ pub fn RIB_load_static_provider_library(main_fn: ?*anyopaque, description: [*:0]
     const fn_ptr = main_fn orelse return null;
     const rib_main: openmiles.RIB_Main_ptr = @ptrCast(@alignCast(fn_ptr));
     const fail_msg = "Failed to load static provider library";
-    const provider = openmiles.Provider.init(openmiles.global_allocator) catch |err| {
+    const provider = openmiles.Provider.init(openmiles.global_allocator.*) catch |err| {
         log("RIB_load_static_provider_library: allocation failed ({any})\n", .{err});
         openmiles.setLastError(fail_msg);
         return null;
@@ -906,11 +906,11 @@ pub fn RIB_load_static_provider_library(main_fn: ?*anyopaque, description: [*:0]
     defer if (owned) provider.deinit();
     // The provider's name is the caller's description; the static entry point
     // has no library path to take a basename from.
-    const name = openmiles.global_allocator.dupeSentinel(u8, std.mem.span(description), 0) catch {
+    const name = openmiles.global_allocator.*.dupeSentinel(u8, std.mem.span(description), 0) catch {
         openmiles.setLastError(fail_msg);
         return null;
     };
-    openmiles.global_allocator.free(provider.name);
+    openmiles.global_allocator.*.free(provider.name);
     provider.name = name;
     const status = openmiles.callStaticRibMain(provider, rib_main, 1);
     if (status == 0) {

@@ -116,7 +116,7 @@ const MemStream = struct {
             openmiles.setLastError("Cannot allocate the memory stream: too many live streams");
             return null;
         }
-        const m = openmiles.global_allocator.create(MemStream) catch {
+        const m = openmiles.global_allocator.*.create(MemStream) catch {
             ceilings.releaseSlot(&live_mem_streams);
             openmiles.setLastError("Cannot allocate the memory stream");
             return null;
@@ -370,7 +370,7 @@ pub fn AIL_create_event() callconv(.winapi) ?*anyopaque {
         log("AIL_create_event: refusing an event construct: {d} are already open (the ceiling); close one before creating another\n", .{max_open_event_constructs});
         return null;
     }
-    const e = EventConstruct.create(openmiles.global_allocator) orelse {
+    const e = EventConstruct.create(openmiles.global_allocator.*) orelse {
         ceilings.releaseSlot(&live_event_constructs);
         return null;
     };
@@ -553,19 +553,19 @@ pub fn AIL_mem_close(mem: ?*anyopaque, data_out: ?*?*anyopaque, size_out: ?*u32)
             d.* = null;
         }
     }
-    if (m.owns) openmiles.global_allocator.free(m.buf);
-    openmiles.global_allocator.destroy(m);
+    if (m.owns) openmiles.global_allocator.*.free(m.buf);
+    openmiles.global_allocator.*.destroy(m);
     return ret;
 }
 // Real MSS: AIL_mem_create() @0: an empty, growable in-memory write stream
 // (writes append and grow the buffer; see AIL_mem_close).
 pub fn AIL_mem_create() callconv(.winapi) ?*anyopaque {
-    const buf = openmiles.global_allocator.alloc(u8, 0) catch {
+    const buf = openmiles.global_allocator.*.alloc(u8, 0) catch {
         openmiles.setLastError("AIL_mem_create: cannot allocate the stream");
         return null;
     };
     const m = MemStream.create(buf, 0, true, true) orelse {
-        openmiles.global_allocator.free(buf);
+        openmiles.global_allocator.*.free(buf);
         return null;
     };
     return @ptrCast(m);
@@ -677,7 +677,7 @@ pub fn AIL_mem_write(mem: ?*anyopaque, src: ?*anyopaque, n: i32) callconv(.winap
         const new_cap = @max(capped_want, m.buf.len *| 2);
         const new_cap_capped = @min(new_cap, @as(usize, @intCast(openmiles.max_file_load_bytes)));
         if (new_cap_capped > m.buf.len) {
-            if (openmiles.global_allocator.realloc(m.buf, new_cap_capped)) |nb| {
+            if (openmiles.global_allocator.*.realloc(m.buf, new_cap_capped)) |nb| {
                 m.buf = nb;
             } else |err| {
                 // m.err reaches only a caller asking AIL_mem_error; log the
@@ -723,8 +723,8 @@ pub fn AIL_open_soundbank(filename: ?*anyopaque, name: ?*anyopaque) callconv(.wi
         openmiles.setLastError("Failed to read sound bank file");
         return null;
     };
-    defer openmiles.global_allocator.free(image);
-    const bank = openmiles.soundbank.loadFromMemory(openmiles.global_allocator, fname_slice, image) catch |err| {
+    defer openmiles.global_allocator.*.free(image);
+    const bank = openmiles.soundbank.loadFromMemory(openmiles.global_allocator.*, fname_slice, image) catch |err| {
         log("AIL_open_soundbank: parse '{s}' failed ({any})\n", .{ fname_slice, err });
         openmiles.setLastError("Failed to open sound bank");
         return null;

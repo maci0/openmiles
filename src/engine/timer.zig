@@ -1,15 +1,27 @@
 //! Periodic timer callbacks on a background thread (inline under a virtual clock).
 
 const std = @import("std");
-// Hub import kept for the timer registry and allocator; clock, list and
-// handle-registry leaves are taken directly so this file does not reach
-// them via the hub. io is the single-threaded global, as in input.zig.
-const root = @import("../root.zig");
+// No hub import: the timer registry lives here (its owner), so this file
+// does not import root.zig back. root.zig re-exports the registry and
+// delegates the bulk operations below. io is the single-threaded global,
+// as in input.zig.
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 const handle_registry = @import("../utils/handle_registry.zig");
 const log = @import("../utils/logger.zig").log;
 const clock_mod = @import("../utils/clock.zig");
 const removeFirst = @import("../utils/list.zig").removeFirst;
+const alloc_mod = @import("../utils/allocator.zig");
+
+/// Most registered timers. Each registration appends a live timer (and,
+/// once started, a thread) freed only by release, so a
+/// register-without-release loop must stop at this ceiling.
+pub const max_registered_timers: usize = 256;
+
+/// The timer registry, owned here so Timer.init/deinit need no root hub
+/// import. root.zig re-exports these names so `openmiles.global_timers`
+/// and `.max_registered_timers` keep their spellings for api/ and tests.
+pub var global_timers: std.ArrayList(*Timer) = .empty;
+pub var global_timers_mutex: std.Io.Mutex = .init;
 
 /// High-resolution periodic timer callbacks on a dedicated background thread.
 /// Under a virtual clock no thread is spawned; tick() fires the callback from
@@ -55,13 +67,13 @@ pub const Timer = struct {
             .callback = callback,
             .allocator = allocator,
         };
-        root.global_timers_mutex.lockUncancelable(io);
-        defer root.global_timers_mutex.unlock(io);
-        if (root.global_timers.items.len >= root.max_registered_timers) {
-            log("Timer.init: {d} timers are already registered (the ceiling); no timer was created\n", .{root.global_timers.items.len});
+        global_timers_mutex.lockUncancelable(io);
+        defer global_timers_mutex.unlock(io);
+        if (global_timers.items.len >= max_registered_timers) {
+            log("Timer.init: {d} timers are already registered (the ceiling); no timer was created\n", .{global_timers.items.len});
             return error.TooManyTimers;
         }
-        try root.global_timers.append(root.global_allocator, self);
+        try global_timers.append(alloc_mod.global_allocator, self);
         handle_registry.trackLiveHandle(.timer, @intFromPtr(self));
         return self;
     }
@@ -107,9 +119,9 @@ pub const Timer = struct {
     /// it and destroys it on the way out. Taken after state_mutex is released
     /// so the callers' global->state nesting order never inverts.
     fn unlinkFromGlobalList(self: *Timer, free_self: bool) void {
-        root.global_timers_mutex.lockUncancelable(io);
-        defer root.global_timers_mutex.unlock(io);
-        removeFirst(&root.global_timers, self);
+        global_timers_mutex.lockUncancelable(io);
+        defer global_timers_mutex.unlock(io);
+        removeFirst(&global_timers, self);
         if (free_self) self.allocator.destroy(self);
     }
     pub fn start(self: *Timer) void {
@@ -236,3 +248,61 @@ pub const Timer = struct {
         }
     }
 };
+
+// --- Registry bulk operations ---
+// Moved here from root.zig with the registry. root.zig delegates its
+// `openmiles.startAllTimers` etc. spellings to these. start()/stop() join
+// a timer thread, which may be in a game callback calling AIL_register_timer
+// (takes global_timers_mutex): holding the lock across the join deadlocks.
+// So each of these snapshots the registry under the lock and works per
+// timer with it released; the snapshot stays valid because deinit unlinks
+// and frees a timer under the same lock. Exception: releaseAllTimers
+// detaches the list first and relies on shutdown being single-threaded.
+pub fn startAllTimers() void {
+    const snapshot = snapshotTimers(alloc_mod.global_allocator, "startAllTimers") orelse return;
+    defer alloc_mod.global_allocator.free(snapshot);
+    for (snapshot) |t| t.start();
+}
+
+pub fn stopAllTimers() void {
+    const snapshot = snapshotTimers(alloc_mod.global_allocator, "stopAllTimers") orelse return;
+    defer alloc_mod.global_allocator.free(snapshot);
+    for (snapshot) |t| t.stop();
+}
+
+/// Run one period of every running timer's callback and advance virtual time
+/// one period per timer. Under a virtual clock a started timer has no thread
+/// and never fires itself, so this is how a simulation that called
+/// AIL_start_all_timers reaches them: the stepping counterpart of
+/// startAllTimers/stopAllTimers. No-op without a virtual clock.
+pub fn tickAllTimers() void {
+    if (!clock_mod.clock.isVirtual()) return;
+    const snapshot = snapshotTimers(alloc_mod.global_allocator, "tickAllTimers") orelse return;
+    defer alloc_mod.global_allocator.free(snapshot);
+    for (snapshot) |t| t.tick();
+}
+
+pub fn releaseAllTimers() void {
+    global_timers_mutex.lockUncancelable(io);
+    const snapshot = alloc_mod.global_allocator.dupe(*Timer, global_timers.items) catch |err| {
+        global_timers_mutex.unlock(io);
+        log("releaseAllTimers: cannot snapshot the timer list ({any}); timers left registered\n", .{err});
+        return;
+    };
+    global_timers.items.len = 0;
+    global_timers_mutex.unlock(io);
+    defer alloc_mod.global_allocator.free(snapshot);
+    // deinit, not stop + destroy: a timer that self-stopped in its callback
+    // still owns an unjoined thread, and stop() alone frees the struct while
+    // that run loop unwinds through it.
+    for (snapshot) |t| t.deinit();
+}
+
+fn snapshotTimers(allocator: std.mem.Allocator, caller: []const u8) ?[]*Timer {
+    global_timers_mutex.lockUncancelable(io);
+    defer global_timers_mutex.unlock(io);
+    return allocator.dupe(*Timer, global_timers.items) catch |err| {
+        log("{s}: cannot snapshot the timer list ({any}); the registry is unchanged\n", .{ caller, err });
+        return null;
+    };
+}

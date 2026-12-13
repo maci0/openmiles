@@ -513,8 +513,8 @@ test "fuzz: invoke every export with adversarial inputs" {
             // A copy: getRedistDirectory returns the shared buffer, which the set
             // below rewrites, so a borrowed slice would restore the new value.
             var no_redist: [0]u8 = .{};
-            const old_redist = openmiles.getRedistDirectoryCopy(openmiles.global_allocator) catch no_redist[0..];
-            defer openmiles.global_allocator.free(old_redist);
+            const old_redist = openmiles.getRedistDirectoryCopy(openmiles.global_allocator.*) catch no_redist[0..];
+            defer openmiles.global_allocator.*.free(old_redist);
             var old_redist_z: [std.fs.max_path_bytes]u8 = undefined;
             const old_len = @min(old_redist.len, old_redist_z.len - 1);
             @memcpy(old_redist_z[0..old_len], old_redist[0..old_len]);

@@ -419,14 +419,14 @@ const GroupMatches = struct {
         }
         if (self.heap.items.len == 0) {
             // First overflow: move the stack tier to the heap once.
-            self.heap.appendSlice(openmiles.global_allocator, self.stack[0..self.len]) catch |err| {
+            self.heap.appendSlice(openmiles.global_allocator.*, self.stack[0..self.len]) catch |err| {
                 log("AIL_start/stop/resume/end_sample_group cannot collect group matches: moving {d} matches to the heap failed ({any}); the action applies to none collected\n", .{ self.len, err });
                 self.heap_failed = true;
                 return;
             };
             self.len = self.heap.items.len;
         }
-        self.heap.append(openmiles.global_allocator, s) catch |err| {
+        self.heap.append(openmiles.global_allocator.*, s) catch |err| {
             log("AIL_start/stop/resume/end_sample_group cannot collect a group match ({any}); remaining matches are skipped\n", .{err});
             self.heap_failed = true;
             return;
@@ -440,7 +440,7 @@ const GroupMatches = struct {
     }
 
     fn deinit(self: *GroupMatches) void {
-        self.heap.deinit(openmiles.global_allocator);
+        self.heap.deinit(openmiles.global_allocator.*);
     }
 };
 

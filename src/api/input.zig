@@ -5,7 +5,7 @@ const log = openmiles.log;
 
 fn openInput(comptime caller: []const u8, log_success: bool) ?*openmiles.Input {
     openmiles.clearLastError();
-    const input = openmiles.Input.init(openmiles.global_allocator) catch |err| {
+    const input = openmiles.Input.init(openmiles.global_allocator.*) catch |err| {
         log(caller ++ " failed: {any}\n", .{err});
         openmiles.setLastError("Failed to open input device");
         return null;

@@ -1701,7 +1701,7 @@ test "AIL_destroy_wave_synthesizer releases the device it takes" {
     openmiles.setLastMidiDriver(null);
     _ = openmiles.openMidiDriver() orelse return error.NoDriver;
     const before = openmiles.liveMidiDriverCount();
-    const synth = openmiles.MidiDriver.init(openmiles.global_allocator) catch return error.NoDriver;
+    const synth = openmiles.MidiDriver.init(openmiles.global_allocator.*) catch return error.NoDriver;
     try testing.expectEqual(before + 1, openmiles.liveMidiDriverCount());
     md.AIL_destroy_wave_synthesizer(synth);
     try testing.expectEqual(before, openmiles.liveMidiDriverCount());

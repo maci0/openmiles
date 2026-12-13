@@ -244,12 +244,12 @@ pub fn AIL_list_MIDI(midi: ?*const anyopaque, midi_size: u32, lst: ?*?*anyopaque
         const format = std.mem.readInt(u16, data[8..10], .big);
         const tracks = std.mem.readInt(u16, data[10..12], .big);
         const division = std.mem.readInt(u16, data[12..14], .big);
-        text = std.fmt.allocPrintSentinel(openmiles.global_allocator, "Standard MIDI File\nFormat: {d}\nTracks: {d}\nDivision: {d} ticks/quarter\n", .{ format, tracks, division }, 0) catch {
+        text = std.fmt.allocPrintSentinel(openmiles.global_allocator.*, "Standard MIDI File\nFormat: {d}\nTracks: {d}\nDivision: {d} ticks/quarter\n", .{ format, tracks, division }, 0) catch {
             openmiles.setLastError("AIL_list_MIDI: cannot format the listing");
             return 0;
         };
     } else if (std.mem.eql(u8, data[0..4], "FORM")) {
-        text = std.fmt.allocPrintSentinel(openmiles.global_allocator, "XMIDI sequence\nSize: {d} bytes\n", .{midi_size}, 0) catch {
+        text = std.fmt.allocPrintSentinel(openmiles.global_allocator.*, "XMIDI sequence\nSize: {d} bytes\n", .{midi_size}, 0) catch {
             openmiles.setLastError("AIL_list_MIDI: cannot format the listing");
             return 0;
         };
@@ -257,7 +257,7 @@ pub fn AIL_list_MIDI(midi: ?*const anyopaque, midi_size: u32, lst: ?*?*anyopaque
         openmiles.setLastError("AIL_list_MIDI: unrecognized MIDI image");
         return 0;
     }
-    defer openmiles.global_allocator.free(text);
+    defer openmiles.global_allocator.*.free(text);
 
     // C-allocate only with an out-pointer: otherwise nobody could free it.
     if (lst) |pp| {
@@ -484,7 +484,7 @@ pub fn AIL_create_wave_synthesizer(dig_opt: ?*DigitalDriver, mdi: ?*MidiDriver, 
     _ = dig;
     _ = mdi;
     _ = polyphony;
-    const driver = MidiDriver.init(openmiles.global_allocator) catch |err| {
+    const driver = MidiDriver.init(openmiles.global_allocator.*) catch |err| {
         log("AIL_create_wave_synthesizer: MidiDriver.init failed ({any})\n", .{err});
         openmiles.setLastError("Failed to create wave synthesizer");
         return null;

@@ -19,6 +19,7 @@ const log = @import("../utils/logger.zig").log;
 const textkey = @import("../utils/textkey.zig");
 const event_mod = @import("event.zig");
 const soundbank = @import("soundbank.zig");
+const alloc_mod = @import("../utils/allocator.zig");
 
 // MILESEVENT_ENQUEUE_* flags (mss.h).
 pub const ENQUEUE_FREE_EVENT: i32 = 0x2;
@@ -314,7 +315,7 @@ const NameKey = struct {
         // Too long for the stack. A failed copy leaves the key empty, so the
         // name reads as absent (as after a failed insert). Log it: otherwise
         // an OOM miss is indistinguishable from a name never registered.
-        const dup = textkey.allocFolded(root.global_allocator, name) catch |err| {
+        const dup = textkey.allocFolded(alloc_mod.global_allocator, name) catch |err| {
             log("MilesEvents: cannot copy the probe key for a {d}-byte name ({any}); it reads as absent\n", .{ name.len, err });
             return;
         };
@@ -323,13 +324,13 @@ const NameKey = struct {
     }
 
     fn deinit(self: *NameKey) void {
-        if (self.heap) |h| root.global_allocator.free(h);
+        if (self.heap) |h| alloc_mod.global_allocator.free(h);
     }
 };
 
 /// An owned folded copy of `name`, for a registry key.
 fn lowerDupe(name: []const u8) ?[]u8 {
-    return textkey.allocFolded(root.global_allocator, name) catch |err| {
+    return textkey.allocFolded(alloc_mod.global_allocator, name) catch |err| {
         log("MilesEvents: cannot copy registry key '{s}' ({any}); the entry is not stored\n", .{ name, err });
         return null;
     };
@@ -361,12 +362,12 @@ fn cacheAdd(name: []const u8) void {
     while (g_cached.count() >= max_cached_sounds) {
         var it = g_cached.keyIterator();
         const victim = it.next() orelse break;
-        if (g_cached.fetchRemove(victim.*)) |kv| root.global_allocator.free(kv.key);
+        if (g_cached.fetchRemove(victim.*)) |kv| alloc_mod.global_allocator.free(kv.key);
     }
     const key = lowerDupe(name) orelse return;
-    g_cached.put(root.global_allocator, key, {}) catch |err| {
+    g_cached.put(alloc_mod.global_allocator, key, {}) catch |err| {
         log("MilesEvents: cannot cache name '{s}' ({any}); it is not cached\n", .{ name, err });
-        root.global_allocator.free(key);
+        alloc_mod.global_allocator.free(key);
     };
 }
 fn cacheRemove(name: []const u8) void {
@@ -374,13 +375,13 @@ fn cacheRemove(name: []const u8) void {
     probe.init(name);
     defer probe.deinit();
     if (g_cached.fetchRemove(probe.key)) |kv| {
-        root.global_allocator.free(kv.key);
+        alloc_mod.global_allocator.free(kv.key);
     }
 }
 pub fn cacheClear() void {
     var it = g_cached.keyIterator();
-    while (it.next()) |k| root.global_allocator.free(k.*);
-    g_cached.deinit(root.global_allocator);
+    while (it.next()) |k| alloc_mod.global_allocator.free(k.*);
+    g_cached.deinit(alloc_mod.global_allocator);
     g_cached = .empty;
 }
 
@@ -411,34 +412,34 @@ fn persistAdd(name: []const u8) void {
     const key = lowerDupe(probe.key) orelse return;
     // Index first: a failed append rolls the index entry back out, so the two
     // stores never disagree on what is recorded.
-    g_persist_index.put(root.global_allocator, key, {}) catch |err| {
+    g_persist_index.put(alloc_mod.global_allocator, key, {}) catch |err| {
         log("MilesEvents: cannot record persist '{s}' ({any}); the persist is not recorded\n", .{ name, err });
-        root.global_allocator.free(key);
+        alloc_mod.global_allocator.free(key);
         return;
     };
-    errdefer if (g_persist_index.fetchRemove(key)) |kv| root.global_allocator.free(kv.key);
+    errdefer if (g_persist_index.fetchRemove(key)) |kv| alloc_mod.global_allocator.free(kv.key);
     // `dup` stays verbatim for enumeration ("SAVE1" enumerates as given,
     // dedups as "save1"); the index key above is the lowercased copy it owns.
-    const dup = root.global_allocator.dupeSentinel(u8, name, 0) catch |err| {
+    const dup = alloc_mod.global_allocator.dupeSentinel(u8, name, 0) catch |err| {
         log("MilesEvents: cannot copy persist name '{s}' ({any}); the persist is not recorded\n", .{ name, err });
         return;
     };
-    g_persists.append(root.global_allocator, dup) catch |err| {
+    g_persists.append(alloc_mod.global_allocator, dup) catch |err| {
         log("MilesEvents: cannot record persist '{s}' ({any}); the persist is not recorded\n", .{ name, err });
-        root.global_allocator.free(dup);
+        alloc_mod.global_allocator.free(dup);
     };
 }
 pub fn persistClear() void {
-    for (g_persists.items) |n| root.global_allocator.free(n);
+    for (g_persists.items) |n| alloc_mod.global_allocator.free(n);
     // deinit, not clearRetainingCapacity: the backing array at the 65536
     // ceiling (512 KiB of pointers) must not outlive the cleared state
     // until the next persist grows it again; `g_instances` clears the
     // same way in shutdownAllSystems.
-    g_persists.deinit(root.global_allocator);
+    g_persists.deinit(alloc_mod.global_allocator);
     g_persists = .empty;
     var it = g_persist_index.keyIterator();
-    while (it.next()) |k| root.global_allocator.free(k.*);
-    g_persist_index.deinit(root.global_allocator);
+    while (it.next()) |k| alloc_mod.global_allocator.free(k.*);
+    g_persist_index.deinit(alloc_mod.global_allocator);
     g_persist_index = .empty;
 }
 
@@ -450,8 +451,8 @@ var g_limits: std.StringHashMapUnmanaged(u32) = .empty;
 
 pub fn limitsClear() void {
     var it = g_limits.keyIterator();
-    while (it.next()) |k| root.global_allocator.free(k.*);
-    g_limits.deinit(root.global_allocator);
+    while (it.next()) |k| alloc_mod.global_allocator.free(k.*);
+    g_limits.deinit(alloc_mod.global_allocator);
     g_limits = .empty;
 }
 /// Install the per-label concurrent-sound caps from `"label count:label2 count2"`.
@@ -502,8 +503,8 @@ pub fn setLimits(limits_str: []const u8) u32 {
             dropped += 1;
             continue;
         };
-        g_limits.put(root.global_allocator, key, count) catch |err| {
-            root.global_allocator.free(key);
+        g_limits.put(alloc_mod.global_allocator, key, count) catch |err| {
+            alloc_mod.global_allocator.free(key);
             log("MilesSetSoundLabelLimits: cannot store the cap for label '{s}' ({any}); the cap is not applied\n", .{ label, err });
             dropped += 1;
         };
@@ -762,9 +763,9 @@ pub fn expireAndReapInstances(now: u64) u32 {
 }
 
 pub fn destroyInstance(inst: *SoundInstance) void {
-    root.global_allocator.free(inst.sound_name);
-    root.global_allocator.free(inst.labels);
-    root.global_allocator.destroy(inst);
+    alloc_mod.global_allocator.free(inst.sound_name);
+    alloc_mod.global_allocator.free(inst.labels);
+    alloc_mod.global_allocator.destroy(inst);
 }
 
 // Queue/instance sweeps and counts the Miles* ABI delegates to, so
@@ -963,22 +964,22 @@ pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []c
     const cut = std.mem.indexOfScalar(u8, soundname_full, ':') orelse soundname_full.len;
     const sound = soundname_full[0..cut];
     const dur: u32 = soundbank.containerSoundDurationMs(sound) orelse 0;
-    const name = root.global_allocator.dupeSentinel(u8, sound, 0) catch |err| {
+    const name = alloc_mod.global_allocator.dupeSentinel(u8, sound, 0) catch |err| {
         log("MilesEvents: cannot copy sound name '{s}' ({any}); the instance is not created\n", .{ sound, err });
         root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
         return 0;
     };
-    const labels = root.global_allocator.dupeSentinel(u8, labels_in, 0) catch |err| {
+    const labels = alloc_mod.global_allocator.dupeSentinel(u8, labels_in, 0) catch |err| {
         log("MilesEvents: cannot copy labels for '{s}' ({any}); the instance is not created\n", .{ sound, err });
         root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
-        root.global_allocator.free(name);
+        alloc_mod.global_allocator.free(name);
         return 0;
     };
-    const inst = root.global_allocator.create(SoundInstance) catch |err| {
+    const inst = alloc_mod.global_allocator.create(SoundInstance) catch |err| {
         log("MilesEvents: cannot allocate an instance for '{s}' ({any}); the instance is not created\n", .{ sound, err });
         root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
-        root.global_allocator.free(name);
-        root.global_allocator.free(labels);
+        alloc_mod.global_allocator.free(name);
+        alloc_mod.global_allocator.free(labels);
         return 0;
     };
     inst.* = .{
@@ -992,7 +993,7 @@ pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []c
         .user_buffer = user_buffer,
         .user_buffer_len = ubl,
     };
-    g_instances.append(root.global_allocator, inst) catch |err| {
+    g_instances.append(alloc_mod.global_allocator, inst) catch |err| {
         log("MilesEvents: cannot track instance for '{s}' ({any}); the instance is not created\n", .{ sound, err });
         root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
         destroyInstance(inst);
@@ -1120,10 +1121,10 @@ pub fn setVar(sys: *EventSystem, name: [*:0]const u8, is_float: bool, ival: i32,
         return;
     }
     const key = lowerDupe(probe.key) orelse return;
-    sys.vars.put(root.global_allocator, key, value) catch |err| {
+    sys.vars.put(alloc_mod.global_allocator, key, value) catch |err| {
         log("MilesEvents: cannot store variable '{s}' ({any}); the variable is not set\n", .{ name, err });
         root.setLastErrorFmt("MilesEvents: cannot store variable '{s}' ({any})", .{ name, err });
-        root.global_allocator.free(key);
+        alloc_mod.global_allocator.free(key);
     };
 }
 
@@ -1146,9 +1147,9 @@ pub fn getVar(ctx: usize, name: [*:0]const u8, is_float: bool, out: *anyopaque) 
 
 pub fn freeSystem(sys: *EventSystem) void {
     var it = sys.vars.keyIterator();
-    while (it.next()) |k| root.global_allocator.free(k.*);
-    sys.vars.deinit(root.global_allocator);
-    root.global_allocator.destroy(sys);
+    while (it.next()) |k| alloc_mod.global_allocator.free(k.*);
+    sys.vars.deinit(alloc_mod.global_allocator);
+    alloc_mod.global_allocator.destroy(sys);
 }
 
 /// Release every Miles event-system allocation: tracked instances, the
@@ -1163,7 +1164,7 @@ pub fn shutdownAllSystems() void {
     // deinit, not clearRetainingCapacity (which leaks the backing array):
     // it returns the array to the allocator installed here, the one that
     // grew it even when a caller swaps allocators around this call.
-    g_instances.deinit(root.global_allocator);
+    g_instances.deinit(alloc_mod.global_allocator);
     // deinit leaves items undefined, and every walk (enumeration, label
     // eviction) reads it before the next append: those walks need an empty
     // slice, not the undefined pointer `.empty` carries.
@@ -1243,7 +1244,7 @@ fn markEnded(token: i32) void {
         @memmove(g_ended_enqueue_tokens.items[0..keep], g_ended_enqueue_tokens.items[1..][0..keep]);
         g_ended_enqueue_tokens.shrinkRetainingCapacity(keep);
     }
-    g_ended_enqueue_tokens.append(root.global_allocator, token) catch |err| {
+    g_ended_enqueue_tokens.append(alloc_mod.global_allocator, token) catch |err| {
         // Losing the ledger entry only reopens the duplicate this guards
         // against; the enqueue itself still proceeds.
         log("enqueueEventEndNamed: cannot record ended token {d} ({any}); a repeat end may enqueue again\n", .{ token, err });
@@ -1269,9 +1270,9 @@ fn unmarkEnded(token: i32) void {
 pub fn clearPendingEnqueues() void {
     g_pending_mutex.lockUncancelable(io);
     defer g_pending_mutex.unlock(io);
-    g_pending_enqueue.deinit(root.global_allocator);
+    g_pending_enqueue.deinit(alloc_mod.global_allocator);
     g_pending_enqueue = .empty;
-    g_ended_enqueue_tokens.deinit(root.global_allocator);
+    g_ended_enqueue_tokens.deinit(alloc_mod.global_allocator);
     g_ended_enqueue_tokens = .empty;
 }
 
@@ -1292,7 +1293,7 @@ pub fn enqueueEventStart() i32 {
         root.setLastErrorFmt("enqueueEventStart: too many pending builder tokens ({d} live)", .{max_pending_enqueues});
         return token;
     }
-    g_pending_enqueue.put(root.global_allocator, token, .{}) catch |err| {
+    g_pending_enqueue.put(alloc_mod.global_allocator, token, .{}) catch |err| {
         log("enqueueEventStart: cannot record token {d} ({any}); the event will use the root system\n", .{ token, err });
         root.setLastErrorFmt("enqueueEventStart: cannot record token {d} ({any})", .{ token, err });
     };
@@ -1434,7 +1435,7 @@ test "event name registries stay bounded past their caps" {
 }
 
 test "event variables stay bounded past their cap" {
-    const sys = try root.global_allocator.create(EventSystem);
+    const sys = try alloc_mod.global_allocator.create(EventSystem);
     sys.* = .{};
     defer freeSystem(sys);
     var buf: [25:0]u8 = @splat(0);
@@ -1454,9 +1455,9 @@ test "event variables stay bounded past their cap" {
 }
 
 test "setVar refuses new names past max_vars_per_system but updates stored ones" {
-    const saved = root.global_allocator;
-    root.global_allocator = testing.allocator;
-    defer root.global_allocator = saved;
+    const saved = alloc_mod.global_allocator;
+    alloc_mod.global_allocator = testing.allocator;
+    defer alloc_mod.global_allocator = saved;
     const sys = try testing.allocator.create(EventSystem);
     sys.* = .{};
     defer freeSystem(sys);

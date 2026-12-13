@@ -1,8 +1,8 @@
 //! ASI plugin stream decoder: decoded plugin output presented as a miniaudio source.
 
 const std = @import("std");
-// Hub import kept for the allocator and readWholeFile; leaf-only
-// needs (log, fs, ceiling, result text, handle registry) come from their
+// Hub import kept only for readWholeFile; leaf-only needs (log, fs,
+// ceiling, result text, handle registry, allocator) come from their
 // utils owners so this file does not reach them through the hub
 // (root.zig pattern), and RIB_INTERFACE_ENTRY from its rib/ owner
 // (filter.zig pattern). io is the single-threaded global, as in input.zig.
@@ -17,6 +17,7 @@ const limits = @import("../utils/limits.zig");
 const ceilings = @import("../utils/ceilings.zig");
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
 const audio_encoding = @import("audio_encoding.zig");
+const alloc_mod = @import("../utils/allocator.zig");
 
 // Match Miles' MP3 decoder: 16-bit PCM at the source's channels and rate
 // (OUTPUT CHANNELS and OUTPUT RATE attributes). ASI process and seek use raw
@@ -56,8 +57,8 @@ const ASI_Stream_Impl = struct {
             return error.TooManyStreams;
         }
         errdefer ceilings.releaseSlot(&live_asi_streams);
-        const self = try root.global_allocator.create(ASI_Stream_Impl);
-        errdefer root.global_allocator.destroy(self);
+        const self = try alloc_mod.global_allocator.create(ASI_Stream_Impl);
+        errdefer alloc_mod.global_allocator.destroy(self);
         self.* = .{ .decoder = undefined };
         // One bounded whole-file read, the same cap every loader uses.
         // readWholeFile refuses an empty or past-cap stat, a short read,
@@ -67,7 +68,7 @@ const ASI_Stream_Impl = struct {
             log("ASI_Stream_Impl.open: cannot read '{s}' ({any})\n", .{ filename, err });
             return error.DecoderInitFailed;
         };
-        errdefer root.global_allocator.free(self.image);
+        errdefer alloc_mod.global_allocator.free(self.image);
         // Channels and rate 0: the decoder's own, so callers sizing buffers
         // from the source format get the source's frames (not 44100 Hz stereo).
         var config = ma.ma_decoder_config_init(ma.ma_format_s16, 0, 0);
@@ -90,8 +91,8 @@ const ASI_Stream_Impl = struct {
         }
         ceilings.releaseSlot(&live_asi_streams);
         _ = ma.ma_decoder_uninit(&self.decoder);
-        root.global_allocator.free(self.image);
-        root.global_allocator.destroy(self);
+        alloc_mod.global_allocator.free(self.image);
+        alloc_mod.global_allocator.destroy(self);
     }
 };
 

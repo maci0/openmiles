@@ -3318,7 +3318,7 @@ test "teardown closes every MIDI device, not only the current one" {
     defer openmiles.closeAllDrivers();
     openmiles.setLastMidiDriver(null);
     const first = openmiles.openMidiDriver() orelse return error.NoDriver;
-    const second = openmiles.MidiDriver.init(openmiles.global_allocator) catch return error.NoDriver;
+    const second = openmiles.MidiDriver.init(openmiles.global_allocator.*) catch return error.NoDriver;
     try testing.expectEqual(second, openmiles.lastMidiDriver().?);
     try testing.expect(first != second);
     try testing.expectEqual(2, openmiles.liveMidiDriverCount());
@@ -3738,10 +3738,10 @@ test "a freed provider handle is unlinked from every driver list with no allocat
     var fba_buf: [4096]u8 = undefined;
     var fba = std.heap.FixedBufferAllocator.init(&fba_buf);
     var failing = std.testing.FailingAllocator.init(fba.allocator(), .{ .fail_index = 0 });
-    const saved = openmiles.global_allocator;
-    openmiles.global_allocator = failing.allocator();
+    const saved = openmiles.global_allocator.*;
+    openmiles.global_allocator.* = failing.allocator();
     api_rib.RIB_free_provider_handle(p);
-    openmiles.global_allocator = saved;
+    openmiles.global_allocator.* = saved;
 
     try testing.expectEqual(@as(usize, 0), first_driver.providers.items.len);
 }
@@ -5240,7 +5240,7 @@ test "timer can stop itself from inside its callback without deadlocking" {
         }
     };
     H.counter = &fired;
-    const t = try T.init(openmiles.global_allocator, H.cb);
+    const t = try T.init(openmiles.global_allocator.*, H.cb);
     defer t.deinit();
     H.timer_ptr = t;
     t.setPeriodUs(1_000);
@@ -7107,10 +7107,10 @@ test "AIL_process_digital_audio reports a 16-bit source it cannot copy" {
     // must not read as a successful mix of silence: the mix still returns
     // what its other sources produce (nothing, for this one source), and
     // AIL_last_error names the omitted source.
-    const saved = openmiles.global_allocator;
+    const saved = openmiles.global_allocator.*;
     var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
-    openmiles.global_allocator = failing.allocator();
-    defer openmiles.global_allocator = saved;
+    openmiles.global_allocator.* = failing.allocator();
+    defer openmiles.global_allocator.* = saved;
 
     var pcm = [_]i16{ 100, 200, 300, 400 };
     var srcs = [_]openmiles.AILMIXINFO{.{}};
@@ -7126,9 +7126,9 @@ test "AIL_process_digital_audio frees a decode buffer of a source that runs out 
     // Sources leave the mix partitions the moment they exhaust, before the
     // sweep that frees the buffers runs, so without a free at the drop the
     // buffer leaks once per mix call, on the caller's most repeated path.
-    const saved = openmiles.global_allocator;
-    openmiles.global_allocator = testing.allocator;
-    defer openmiles.global_allocator = saved;
+    const saved = openmiles.global_allocator.*;
+    openmiles.global_allocator.* = testing.allocator;
+    defer openmiles.global_allocator.* = saved;
 
     // Long 16-bit source sets the output length; the short 8-bit one exhausts
     // after 2 points and is dropped from the partition.
@@ -7671,7 +7671,7 @@ test "Timer concurrent start/stop never runs overlapping loops" {
             }
         }
     };
-    const timer = try openmiles.Timer.init(openmiles.global_allocator, CB.cb);
+    const timer = try openmiles.Timer.init(openmiles.global_allocator.*, CB.cb);
     defer timer.deinit();
     // 1ms period. A start/stop pair can legitimately fire zero times: the
     // run loop checks is_running before its first callback, so a stop()
@@ -7740,7 +7740,7 @@ test "Timer restart while a self-stopped callback is still running keeps one loo
             timer.start();
         }
     };
-    const timer = try openmiles.Timer.init(openmiles.global_allocator, CB.cb);
+    const timer = try openmiles.Timer.init(openmiles.global_allocator.*, CB.cb);
     defer timer.deinit();
     CB.timer = timer;
     timer.setPeriodUs(200);
@@ -7782,7 +7782,7 @@ test "Timer restart from inside its own callback resumes the same loop" {
             _ = active.fetchSub(1, .acq_rel);
         }
     };
-    const timer = try openmiles.Timer.init(openmiles.global_allocator, CB.cb);
+    const timer = try openmiles.Timer.init(openmiles.global_allocator.*, CB.cb);
     defer timer.deinit();
     CB.timer = timer;
     timer.setPeriodUs(200);
@@ -8025,7 +8025,7 @@ test "injected file faults reach the whole-file read path" {
     const path = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}bank.mbnk", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
 
     const whole = try openmiles.readWholeFile(path);
-    defer openmiles.global_allocator.free(whole);
+    defer openmiles.global_allocator.*.free(whole);
     try testing.expectEqualStrings(body, whole);
 
     const Faults = struct {
@@ -8067,7 +8067,7 @@ test "injected file faults reach the whole-file read path" {
 
     openmiles.fs_compat.fault = null;
     const again = try openmiles.readWholeFile(path);
-    defer openmiles.global_allocator.free(again);
+    defer openmiles.global_allocator.*.free(again);
     try testing.expectEqualStrings(body, again);
 }
 
@@ -8219,7 +8219,7 @@ test "injected short writes store only the named prefix" {
     f2.close(io);
 
     const round_trip = try openmiles.readWholeFile(abs);
-    defer openmiles.global_allocator.free(round_trip);
+    defer openmiles.global_allocator.*.free(round_trip);
     try testing.expectEqualStrings(body, round_trip);
 }
 
@@ -8253,8 +8253,8 @@ test "injected delete failures and the absolute temp-image create reach the seam
     // Unfaulted: the absolute create, the write, and the delete all pass.
     // The absolute form is what AIL_open_ASI_provider builds from the temp
     // directory, so the path has to be one for the call to mean anything.
-    const cwd_z = try std.process.currentPathAlloc(io, openmiles.global_allocator);
-    defer openmiles.global_allocator.free(cwd_z);
+    const cwd_z = try std.process.currentPathAlloc(io, openmiles.global_allocator.*);
+    defer openmiles.global_allocator.*.free(cwd_z);
     var abs_buf: [512]u8 = undefined;
     const abs = try std.fmt.bufPrint(&abs_buf, "{s}{c}{s}", .{ cwd_z, std.fs.path.sep, rel });
     const f = try openmiles.fs_compat.createFileAbsolute(io, abs, .{ .exclusive = true });
@@ -12019,9 +12019,9 @@ test "Miles event-system variables roundtrip on default and named systems" {
 // repeat. Only the leak-checked allocator shows it; the map holds one entry
 // either way.
 test "Miles label limits take a repeated label once and leak no name" {
-    const saved = openmiles.global_allocator;
-    openmiles.global_allocator = testing.allocator;
-    defer openmiles.global_allocator = saved;
+    const saved = openmiles.global_allocator.*;
+    openmiles.global_allocator.* = testing.allocator;
+    defer openmiles.global_allocator.* = saved;
     // Registered after the allocator swap, so the instances the eviction walk
     // allocates are freed while testing.allocator is still installed.
     api_miles.MilesShutdownEventSystem();
@@ -12146,9 +12146,9 @@ test "Miles empty-state queries return documented empty values" {
 
 test "Miles event system frees all systems and variables (no leaks)" {
     // Route the module's allocations through the leak-checked test allocator.
-    const saved = openmiles.global_allocator;
-    openmiles.global_allocator = testing.allocator;
-    defer openmiles.global_allocator = saved;
+    const saved = openmiles.global_allocator.*;
+    openmiles.global_allocator.* = testing.allocator;
+    defer openmiles.global_allocator.* = saved;
 
     const root_sys = api_miles.MilesStartupEventSystem(null, 0, null, 0);
     try testing.expect(root_sys != null);
@@ -12212,9 +12212,9 @@ test "AIL_shutdown releases Miles event-system state" {
 test "MilesAddEventSystem refuses systems past its ceiling" {
     // Systems are freed only at shutdown, so an add-without-shutdown loop
     // must stop at max_event_systems instead of growing the list unbounded.
-    const saved = openmiles.global_allocator;
-    openmiles.global_allocator = testing.allocator;
-    defer openmiles.global_allocator = saved;
+    const saved = openmiles.global_allocator.*;
+    openmiles.global_allocator.* = testing.allocator;
+    defer openmiles.global_allocator.* = saved;
     defer api_miles.MilesShutdownEventSystem();
 
     try testing.expect(api_miles.MilesStartupEventSystem(null, 0, null, 0) != null);
@@ -12477,7 +12477,7 @@ test "MilesFindEvent and MilesReleaseSoundBank operate on a loaded bank" {
     const n = buildEventBank(&img);
     // The file-read path (readWholeFile) is shared with AIL_open_soundbank and is
     // fuzzed; this test covers the C-ABI query/release on a directly-loaded bank.
-    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "syn.mbnk", img[0..n]);
+    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator.*, "syn.mbnk", img[0..n]);
     const bptr: ?*anyopaque = @ptrCast(bank);
     const ev = api_miles.MilesFindEvent(bptr, "boom") orelse return error.NoEvent;
     try testing.expectEqualStrings("9;4;<;", std.mem.span(@as([*:0]const u8, @ptrCast(ev))));
@@ -12491,8 +12491,8 @@ test "MilesGetEventSystemState reports the live loaded-bank count" {
     var state: api_miles.MILESEVENTSTATE = undefined;
     api_miles.MilesGetEventSystemState(null, &state);
     const base = state.LoadedBankCount; // order-independent baseline
-    const b1 = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "a.mbnk", img[0..n]);
-    const b2 = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "b.mbnk", img[0..n]);
+    const b1 = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator.*, "a.mbnk", img[0..n]);
+    const b2 = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator.*, "b.mbnk", img[0..n]);
     api_miles.MilesGetEventSystemState(null, &state);
     try testing.expectEqual(base + 2, state.LoadedBankCount);
     b1.deinit();
@@ -12520,8 +12520,8 @@ test "the bank name check compares over the field, not the caller's length" {
             f.close(openmiles.io);
             var path_buf: [256]u8 = undefined;
             const path = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}n.mbnk", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
-            const path_z: [:0]u8 = try openmiles.global_allocator.dupeSentinel(u8, path, 0);
-            defer openmiles.global_allocator.free(path_z);
+            const path_z: [:0]u8 = try openmiles.global_allocator.*.dupeSentinel(u8, path, 0);
+            defer openmiles.global_allocator.*.free(path_z);
 
             const before = openmiles.soundbank.loadedCount();
             // The name the field spells, in a spelling the field is one byte
@@ -12572,8 +12572,8 @@ test "opening the same soundbank file twice loads one bank" {
     }
     var path_buf: [256]u8 = undefined;
     const path = try std.fmt.bufPrint(&path_buf, ".zig-cache{c}tmp{c}{s}{c}once.mbnk", .{ std.fs.path.sep, std.fs.path.sep, &tmp.sub_path, std.fs.path.sep });
-    const path_z: [:0]u8 = try openmiles.global_allocator.dupeSentinel(u8, path, 0);
-    defer openmiles.global_allocator.free(path_z);
+    const path_z: [:0]u8 = try openmiles.global_allocator.*.dupeSentinel(u8, path, 0);
+    defer openmiles.global_allocator.*.free(path_z);
 
     const before = openmiles.soundbank.loadedCount();
     const first = api_v8.AIL_open_soundbank(@ptrCast(path_z.ptr), null) orelse return error.OpenFailed;
@@ -12601,7 +12601,7 @@ test "opening the same soundbank file twice loads one bank" {
 test "AIL_get_event_contents returns the event bytecode pointer" {
     var img: [128]u8 = undefined;
     const n = buildEventBank(&img);
-    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "syn.mbnk", img[0..n]);
+    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator.*, "syn.mbnk", img[0..n]);
     defer bank.deinit();
     const bptr: ?*anyopaque = @ptrCast(bank);
     var ev: ?[*]const u8 = null;
@@ -12631,7 +12631,7 @@ test "AIL_sound_asset_filename formats *<bank><sound> and returns DataLen" {
     const total: i32 = 129;
     std.mem.writeInt(i32, img[8..12], total, .little);
 
-    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "guns.mbnk", img[0..@intCast(total)]);
+    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator.*, "guns.mbnk", img[0..@intCast(total)]);
     defer bank.deinit();
     var out: [128]u8 = undefined;
     const dl = api_v8.AIL_sound_asset_filename_v8(@ptrCast(bank), cstr("shot"), @ptrCast(&out));
@@ -12681,7 +12681,7 @@ test "AIL_sound_asset_info copies MILESBANKSOUNDINFO and returns buffer requirem
     const total: i32 = 145;
     std.mem.writeInt(i32, img[8..12], total, .little);
 
-    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "guns.mbnk", img[0..@intCast(total)]);
+    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator.*, "guns.mbnk", img[0..@intCast(total)]);
     defer bank.deinit();
     var fnbuf: [128]u8 = undefined;
     var info: [44]u8 = undefined;
@@ -12725,7 +12725,7 @@ test "MilesGetEventLength resolves first start-sound duration via the container"
     std.mem.writeInt(u32, img[336..340], 4500, .little);
     std.mem.writeInt(i32, img[8..12], 344, .little); // meta_size
 
-    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "fx.mbnk", img[0..344]);
+    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator.*, "fx.mbnk", img[0..344]);
     defer bank.deinit();
     try testing.expectEqual(@as(i32, 4500), api_miles.MilesGetEventLength("evt"));
     try testing.expectEqual(@as(i32, 0), api_miles.MilesGetEventLength("missing"));
@@ -12737,7 +12737,7 @@ test "Miles sound instance lifecycle: enqueue, enumerate, process, stop" {
     // Bank with sound "boom" of 4500 ms.
     var img = boomBankImage();
     std.mem.writeInt(u32, img[116..120], 4500, .little); // DurationMs at Sound+36
-    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "fx.mbnk", img[0..120]);
+    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator.*, "fx.mbnk", img[0..120]);
     defer bank.deinit();
 
     // A start-sound event referencing "boom".
@@ -12775,7 +12775,7 @@ test "Miles stop by label stops only matching instances" {
 
     var img = boomBankImage();
     std.mem.writeInt(u32, img[116..120], 4500, .little);
-    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "fx2.mbnk", img[0..120]);
+    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator.*, "fx2.mbnk", img[0..120]);
     defer bank.deinit();
 
     // Instances carry the label they were started with; the stop query below
@@ -13205,7 +13205,7 @@ test "an instance enumeration walk survives stopping instances mid-walk" {
 test "container resolves bank-prefixed sound names (Container_GetSound)" {
     var img = boomBankImage();
     std.mem.writeInt(u32, img[116..120], 4500, .little); // DurationMs at Sound+36
-    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "fx.mbnk", img[0..120]);
+    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator.*, "fx.mbnk", img[0..120]);
     defer bank.deinit();
     // "<bank>/<sound>" and the bare name both resolve; an unknown name does not.
     try testing.expectEqual(@as(?u32, 4500), openmiles.soundbank.containerSoundDurationMs("fx/boom"));
@@ -13278,7 +13278,7 @@ test "MilesEnqueueEventByName resolves the event from the container and enqueues
     @memcpy(img[100 .. 100 + elen], etext.ptr[0..elen]);
     std.mem.writeInt(u32, img[336..340], 2000, .little); // DurationMs at Sound+36
     std.mem.writeInt(i32, img[8..12], 344, .little);
-    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "amb.mbnk", img[0..344]);
+    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator.*, "amb.mbnk", img[0..344]);
     defer bank.deinit();
 
     // Enqueue by name -> creates a "boom" instance with the event's labels.
@@ -13321,7 +13321,7 @@ test "a repeated enqueue end enqueues the event only once" {
     @memcpy(img[82..87], "boom\x00");
     @memcpy(img[100 .. 100 + elen], etext.ptr[0..elen]);
     std.mem.writeInt(i32, img[8..12], 344, .little);
-    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator, "amb2.mbnk", img[0..344]);
+    const bank = try openmiles.soundbank.loadFromMemory(openmiles.global_allocator.*, "amb2.mbnk", img[0..344]);
     defer bank.deinit();
 
     const name: [*:0]const u8 = "evt";
@@ -15379,7 +15379,7 @@ test "a file that grows under its reader is refused, not decoded truncated" {
     try testing.expect(@intFromPtr(api_file.AIL_file_read(path_z.ptr, &dest)) == @intFromPtr(&dest));
     openmiles.fs_compat.fault = null;
     const whole = try openmiles.readWholeFile(path);
-    defer openmiles.global_allocator.free(whole);
+    defer openmiles.global_allocator.*.free(whole);
     try testing.expectEqualStrings(body, whole);
 }
 

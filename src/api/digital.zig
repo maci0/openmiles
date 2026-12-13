@@ -761,12 +761,12 @@ fn decodeAdpcmSource(info: *const AILSOUNDINFO) ?MixSrc {
     const adpcm: []const u8 = @as([*]const u8, @ptrCast(@alignCast(info.data_ptr.?)))[0..info.data_len];
     const ch: u16 = @intCast(@max(1, @min(2, info.channels)));
     const block_size: u32 = if (info.block_size > 4 * @as(u32, ch)) info.block_size else 512;
-    const wav = openmiles.wrapAdpcmInWav(openmiles.global_allocator, adpcm, block_size, ch, info.rate, info.samples) catch |err| {
+    const wav = openmiles.wrapAdpcmInWav(openmiles.global_allocator.*, adpcm, block_size, ch, info.rate, info.samples) catch |err| {
         log("decodeAdpcmSource: wrapping {d} ADPCM bytes failed ({any}); that source is omitted from this mix\n", .{ adpcm.len, err });
         return null;
     };
-    defer openmiles.global_allocator.free(wav);
-    const pcm = openmiles.decodeWavToPcm(openmiles.global_allocator, wav) catch |err| {
+    defer openmiles.global_allocator.*.free(wav);
+    const pcm = openmiles.decodeWavToPcm(openmiles.global_allocator.*, wav) catch |err| {
         log("decodeAdpcmSource: {d} byte ADPCM image failed to decode ({any})\n", .{ wav.len, err });
         return null;
     };
@@ -794,7 +794,7 @@ fn widenU8Prefix(part: []MixCursor, dest_points: usize, dest_rate: u64) void {
         const last_pos: u64 = @min(last_frame *| c.src.rate / dest_rate, std.math.maxInt(usize));
         const total = c.src.points * @as(usize, c.src.channels);
         const needed: usize = @min(last_pos *| c.src.channels +| c.src.channels, total);
-        const buf = openmiles.global_allocator.alloc(i16, needed) catch {
+        const buf = openmiles.global_allocator.*.alloc(i16, needed) catch {
             // The source must be dropped (the mix reads 16-bit); log the
             // allocation size so it does not look as if it was never queued.
             log("AILMIXINFO mixer: cannot allocate {d} bytes to widen an 8-bit source; that source is omitted from this mix\n", .{needed * @sizeOf(i16)});
@@ -836,10 +836,10 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
     var nmono: usize = 0;
     defer {
         for (stereo[0..nstereo]) |c| {
-            if (c.src.owned) |owned_buf| openmiles.global_allocator.free(owned_buf);
+            if (c.src.owned) |owned_buf| openmiles.global_allocator.*.free(owned_buf);
         }
         for (mono[0..nmono]) |c| {
-            if (c.src.owned) |owned_buf| openmiles.global_allocator.free(owned_buf);
+            if (c.src.owned) |owned_buf| openmiles.global_allocator.*.free(owned_buf);
         }
     }
 
@@ -857,7 +857,7 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
                 // Caller buffer is byte data: copy it out little-endian (see
                 // copyLePcm16Owned) rather than casting to an i16 slice.
                 const total = info.data_len / 2;
-                if (openmiles.copyLePcm16Owned(openmiles.global_allocator, info.data_ptr.?, total, openmiles.max_file_load_bytes)) |owned16| {
+                if (openmiles.copyLePcm16Owned(openmiles.global_allocator.*, info.data_ptr.?, total, openmiles.max_file_load_bytes)) |owned16| {
                     ms.s16 = owned16;
                     ms.owned = owned16;
                     ms.points = total / ms.channels;
@@ -881,7 +881,7 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
         // A zero-point source contributes nothing: drop it now (freeing any
         // owned decode buffer) so the mix loop never visits it.
         if (ms.points == 0) {
-            if (ms.owned) |owned| openmiles.global_allocator.free(owned);
+            if (ms.owned) |owned| openmiles.global_allocator.*.free(owned);
             continue;
         }
         const cursor: MixCursor = .{ .src = ms, .step_q = ms.rate / dest_rate, .step_r = ms.rate % dest_rate };
@@ -931,7 +931,7 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
             // sweep over [0, nstereo): free its owned decode buffer here or it
             // leaks on every mix that outruns the shortest source.
             if (c.pos >= c.src.points) {
-                if (c.src.owned) |owned_buf| openmiles.global_allocator.free(owned_buf);
+                if (c.src.owned) |owned_buf| openmiles.global_allocator.*.free(owned_buf);
                 nstereo -= 1;
                 stereo[si] = stereo[nstereo];
                 continue;
@@ -946,7 +946,7 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
         while (mi < nmono) {
             const c = &mono[mi];
             if (c.pos >= c.src.points) {
-                if (c.src.owned) |owned_buf| openmiles.global_allocator.free(owned_buf);
+                if (c.src.owned) |owned_buf| openmiles.global_allocator.*.free(owned_buf);
                 nmono -= 1;
                 mono[mi] = mono[nmono];
                 continue;
@@ -1132,12 +1132,12 @@ pub fn AIL_WAV_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32, r
     };
     const bits: u16 = if (format & @as(i32, @bitCast(openmiles.dig_f_16bits_mask)) != 0) 16 else 8;
     const pcm_data: []const u8 = @as([*]const u8, @ptrCast(@alignCast(data)))[0..len];
-    const wav = openmiles.buildWavFromPcm(openmiles.global_allocator, pcm_data, channels, @intCast(rate), bits) catch |err| {
+    const wav = openmiles.buildWavFromPcm(openmiles.global_allocator.*, pcm_data, channels, @intCast(rate), bits) catch |err| {
         log("AIL_WAV_file_write('{s}', {d} bytes): cannot build a WAV ({any})\n", .{ out_path, pcm_data.len, err });
         openmiles.setFileErrorFmt("AIL_WAV_file_write: cannot build a WAV for '{s}'", .{out_path});
         return 0;
     };
-    defer openmiles.global_allocator.free(wav);
+    defer openmiles.global_allocator.*.free(wav);
     const io = openmiles.io;
     // Staged like AIL_file_write: a failed or short write stores nothing, so
     // an injected short write is reported and any previous file is intact.
@@ -1207,12 +1207,12 @@ pub fn AIL_compress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, outsi
     }
     // The encoder works on 16-bit samples; promote 8-bit unsigned PCM (128 = 0).
     var pcm16_owned: ?[]i16 = null;
-    defer if (pcm16_owned) |p| openmiles.global_allocator.free(p);
+    defer if (pcm16_owned) |p| openmiles.global_allocator.*.free(p);
     const pcm: [*]const i16 = blk: {
         if (info.bits == 8) {
             const u8data: [*]const u8 = @ptrCast(info.data_ptr.?);
             const n: usize = info.data_len;
-            const tmp = openmiles.global_allocator.alloc(i16, n) catch {
+            const tmp = openmiles.global_allocator.*.alloc(i16, n) catch {
                 openmiles.setLastErrorFmt("AIL_compress_ADPCM: cannot allocate {d} bytes for the 16-bit source", .{n * 2});
                 return 0;
             };
@@ -1221,19 +1221,19 @@ pub fn AIL_compress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, outsi
             break :blk tmp.ptr;
         }
         // 16-bit LE PCM from a caller buffer: copy out (see copyLePcm16Owned).
-        const tmp16 = openmiles.copyLePcm16Owned(openmiles.global_allocator, info.data_ptr.?, @as(usize, info.data_len) / 2, openmiles.max_file_load_bytes) orelse {
+        const tmp16 = openmiles.copyLePcm16Owned(openmiles.global_allocator.*, info.data_ptr.?, @as(usize, info.data_len) / 2, openmiles.max_file_load_bytes) orelse {
             openmiles.setLastError("AIL_compress_ADPCM: cannot allocate the 16-bit source copy");
             return 0;
         };
         pcm16_owned = tmp16;
         break :blk tmp16.ptr;
     };
-    const wav = openmiles.buildAdpcmWav(openmiles.global_allocator, pcm, total_per_ch, channels, info.rate) catch |err| {
+    const wav = openmiles.buildAdpcmWav(openmiles.global_allocator.*, pcm, total_per_ch, channels, info.rate) catch |err| {
         log("AIL_compress_ADPCM({d} bytes, {d} ch, rate {d}): cannot encode ({any})\n", .{ info.data_len, channels, info.rate, err });
         openmiles.setLastError("AIL_compress_ADPCM: cannot encode the PCM source");
         return 0;
     };
-    defer openmiles.global_allocator.free(wav);
+    defer openmiles.global_allocator.*.free(wav);
     const out_ptr: [*]u8 = @ptrCast(std.c.malloc(wav.len) orelse {
         openmiles.setLastError("Cannot allocate the output buffer");
         return 0;
@@ -1271,13 +1271,13 @@ pub fn AIL_decompress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, out
     // it (block_size/channels/rate come from the AILSOUNDINFO).
     const src_channels: u16 = @intCast(@max(1, @min(2, info.channels)));
     const block_size: u32 = if (info.block_size > 4 * @as(u32, src_channels)) info.block_size else 512;
-    const adpcm_wav = openmiles.wrapAdpcmInWav(openmiles.global_allocator, adpcm, block_size, src_channels, info.rate, info.samples) catch |err| {
+    const adpcm_wav = openmiles.wrapAdpcmInWav(openmiles.global_allocator.*, adpcm, block_size, src_channels, info.rate, info.samples) catch |err| {
         log("AIL_decompress_ADPCM: wrapping {d} ADPCM blocks failed ({any})\n", .{ info.data_len, err });
         openmiles.setLastError("Failed to wrap ADPCM image for decoding");
         return 0;
     };
-    defer openmiles.global_allocator.free(adpcm_wav);
-    const pcm = openmiles.decodeWavToPcm(openmiles.global_allocator, adpcm_wav) catch |err| {
+    defer openmiles.global_allocator.*.free(adpcm_wav);
+    const pcm = openmiles.decodeWavToPcm(openmiles.global_allocator.*, adpcm_wav) catch |err| {
         switch (err) {
             error.DecoderInitFailed => openmiles.setLastError("Failed to open ADPCM image for decoding"),
             error.DecodeFailed => openmiles.setLastError("ADPCM decode failed mid-stream"),
@@ -1286,7 +1286,7 @@ pub fn AIL_decompress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, out
         }
         return 0;
     };
-    defer openmiles.global_allocator.free(pcm.samples);
+    defer openmiles.global_allocator.*.free(pcm.samples);
     const channels = pcm.channels;
     const rate = pcm.rate;
     const decoded: []const u8 = std.mem.sliceAsBytes(pcm.samples);
@@ -1299,11 +1299,11 @@ pub fn AIL_decompress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, out
     const target_bytes: usize = @intCast(@min(@as(u64, info.samples) *| @as(u64, channels) *| 2, std.math.maxInt(usize)));
     const kept = @min(decoded.len, target_bytes);
     var resized: ?[]u8 = null;
-    defer if (resized) |r| openmiles.global_allocator.free(r);
+    defer if (resized) |r| openmiles.global_allocator.*.free(r);
     if (kept != target_bytes) {
         // Without the zero-extension the output silently falls short of
         // info->samples, so its allocation failure fails the call.
-        resized = openmiles.global_allocator.alloc(u8, target_bytes) catch {
+        resized = openmiles.global_allocator.*.alloc(u8, target_bytes) catch {
             log("AIL_decompress_ADPCM: cannot zero-extend to {d} bytes (short by {d})\n", .{ target_bytes, target_bytes - kept });
             openmiles.setLastError("AIL_decompress_ADPCM: cannot allocate the zero-extended output");
             return 0;

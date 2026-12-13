@@ -12,7 +12,7 @@ const Provider = openmiles.Provider;
 
 pub fn RIB_alloc_provider_handle(module: *anyopaque) callconv(.c) ?*Provider {
     log("RIB_alloc_provider_handle(module={*})\n", .{module});
-    return Provider.init(openmiles.global_allocator) catch |err| {
+    return Provider.init(openmiles.global_allocator.*) catch |err| {
         log("RIB_alloc_provider_handle(module={*}): Provider.init failed ({any})\n", .{ module, err });
         openmiles.setLastError("Failed to allocate provider handle");
         return null;
@@ -575,13 +575,13 @@ pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.wina
     // Load (runs the DLL's RIB_Main). On success the Provider owns the temp
     // image and deletes it on release, after unload: Windows cannot delete a
     // loaded DLL.
-    const p = openmiles.Provider.load(openmiles.global_allocator, path) catch |err| {
+    const p = openmiles.Provider.load(openmiles.global_allocator.*, path) catch |err| {
         log("AIL_open_ASI_provider: loading '{s}' failed ({any})\n", .{ path, err });
         deleteTempImage(path);
         openmiles.setLastError("Failed to load ASI provider image");
         return null;
     };
-    p.temp_path = openmiles.global_allocator.dupeSentinel(u8, path, 0) catch |err| {
+    p.temp_path = openmiles.global_allocator.*.dupeSentinel(u8, path, 0) catch |err| {
         // Unrecorded, the temp image could never be deleted: fail the open.
         log("AIL_open_ASI_provider: cannot record temp path '{s}' ({any})\n", .{ path, err });
         p.deinit();
@@ -657,7 +657,7 @@ pub fn RIB_load_provider_library(path: [*:0]const u8) callconv(.c) ?*Provider {
         log("RIB_load_provider_library: '{s}' is already loaded; returning the loaded provider\n", .{span_path});
         return existing;
     }
-    const p = openmiles.Provider.load(openmiles.global_allocator, span_path) catch |err| {
+    const p = openmiles.Provider.load(openmiles.global_allocator.*, span_path) catch |err| {
         log("RIB_load_provider_library: loading '{s}' failed ({any})\n", .{ span_path, err });
         openmiles.setLastError("Failed to load provider library");
         return null;
@@ -869,14 +869,14 @@ pub fn AIL_compress_ASI(info_opt: ?*const openmiles.AILSOUNDINFO, ext: ?[*:0]con
     // Caller buffer is byte data: copyLePcm16Owned reads it little-endian
     // without aligning to an i16 pointer (see audio_encoding).
     const total_samples: usize = @as(usize, info.data_len) / 2;
-    const pcm_owned = openmiles.copyLePcm16Owned(openmiles.global_allocator, info.data_ptr.?, total_samples, openmiles.max_file_load_bytes) orelse {
+    const pcm_owned = openmiles.copyLePcm16Owned(openmiles.global_allocator.*, info.data_ptr.?, total_samples, openmiles.max_file_load_bytes) orelse {
         // copyLePcm16Owned already logged an allocation failure; an
         // oversize refusal logs nothing, so name it here too.
         log("AIL_compress_ASI: cannot copy {d} samples ({d} bytes)\n", .{ total_samples, info.data_len });
         openmiles.setLastError(if (total_samples > openmiles.max_file_load_bytes / 2) "AIL_compress_ASI: source exceeds the size limit" else "AIL_compress_ASI: out of memory");
         return 0;
     };
-    defer openmiles.global_allocator.free(pcm_owned);
+    defer openmiles.global_allocator.*.free(pcm_owned);
     const pcm: [*]const i16 = pcm_owned.ptr;
     const total_per_ch: usize = total_samples / @as(usize, channels);
     // Under one frame, buildAdpcmWav returns a header-only image that would
@@ -885,12 +885,12 @@ pub fn AIL_compress_ASI(info_opt: ?*const openmiles.AILSOUNDINFO, ext: ?[*:0]con
         openmiles.setLastError("AIL_compress_ASI: source holds less than one sample frame");
         return 0;
     }
-    const wav = openmiles.buildAdpcmWav(openmiles.global_allocator, pcm, total_per_ch, channels, info.rate) catch |err| {
+    const wav = openmiles.buildAdpcmWav(openmiles.global_allocator.*, pcm, total_per_ch, channels, info.rate) catch |err| {
         log("AIL_compress_ASI: encoding {d} samples failed ({any})\n", .{ total_per_ch, err });
         openmiles.setLastError("AIL_compress_ASI: cannot encode the PCM source");
         return 0;
     };
-    defer openmiles.global_allocator.free(wav);
+    defer openmiles.global_allocator.*.free(wav);
     // C-allocated only for a non-null out-pointer; otherwise no one frees it.
     if (outdata) |pp| {
         const buf: [*]u8 = @ptrCast(std.c.malloc(wav.len) orelse {
@@ -936,7 +936,7 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
     const pcm_bytes_per_frame: usize = @as(usize, channels) * 2;
 
     var all_pcm: std.ArrayListUnmanaged(u8) = .empty;
-    defer all_pcm.deinit(openmiles.global_allocator);
+    defer all_pcm.deinit(openmiles.global_allocator.*);
     // Reserve the decoder-reported s16 PCM size to avoid realloc copies, as
     // decodeWavToPcm does. The frame count is header-derived (a kilobyte can
     // claim hours), so cap the hint at the decoded bound: the loop's cap
@@ -948,7 +948,7 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
     }
     if (length_frames > 0) {
         const hint: u64 = @min(@min(length_frames *| @as(u64, pcm_bytes_per_frame), std.math.maxInt(usize)), openmiles.max_file_load_bytes);
-        all_pcm.ensureTotalCapacity(openmiles.global_allocator, @intCast(hint)) catch |err| {
+        all_pcm.ensureTotalCapacity(openmiles.global_allocator.*, @intCast(hint)) catch |err| {
             log("AIL_decompress_ASI: reserving {d} bytes failed ({any}); the decode grows on demand\n", .{ hint, err });
         };
     }
@@ -961,7 +961,7 @@ pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]con
         const want: usize = if (spare >= chunk_bytes) chunk_bytes else blk: {
             if (spare == 0) {
                 const grow: usize = @min(@max(all_pcm.items.len, chunk_bytes), openmiles.max_file_load_bytes -| all_pcm.items.len);
-                all_pcm.ensureTotalCapacity(openmiles.global_allocator, all_pcm.items.len + grow) catch {
+                all_pcm.ensureTotalCapacity(openmiles.global_allocator.*, all_pcm.items.len + grow) catch {
                     openmiles.setLastError("AIL_decompress_ASI: out of memory");
                     return 0;
                 };

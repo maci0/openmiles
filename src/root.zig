@@ -19,12 +19,14 @@
 //! misplaced: take the leaf by path and keep the edge one-way.
 //!
 //! This file is the public surface and holds the process-wide state every
-//! layer shares: the allocator, the two error buffers, the custom file-I/O
-//! callbacks, and the provider, timer, driver, and sequence registries.
-//! Engine modules reach them via `@import("../root.zig")`, so root and engine
-//! reference each other at file level. Keeping the registries here rather
-//! than in `engine/` lets a driver module publish to the timer and sequence
-//! registries without importing those modules back.
+//! layer shares: the two error buffers, the custom file-I/O callbacks, and
+//! the provider, driver, and sequence registries. The allocator
+//! (utils/allocator.zig) and the timer registry (engine/timer.zig) live
+//! with their owners and are re-exported here. Engine modules reach the
+//! remaining state via `@import("../root.zig")`, so root and engine still
+//! reference each other at file level for those registries. Keeping them
+//! here rather than in `engine/` lets a driver module publish to the
+//! sequence registry without importing that module back.
 //!
 //! Sections, each under a `// ---` banner: re-exports, constants, shared
 //! state.
@@ -281,21 +283,11 @@ pub const sample_3d_attr_names = [_][*:0]const u8{
 };
 
 // --- Allocator ---
-// Here so every module reaches it via `openmiles` without a bidirectional
-// dependency on main.zig.
-
-// Debug builds keep the DebugAllocator (double-free/leak diagnostics; the
-// test suite swaps allocators per test). Other modes use the SMP allocator:
-// no per-allocation safety checks or bucket metadata, and thread-safe for
-// the multi-threaded timer/driver callbacks. No figure is recorded here: a
-// past ~2.5x (ReleaseFast) / ~30x (ReleaseSafe) alloc/free claim had no
-// harness, base or hardware kept, so it decides nothing. Neither instance
-// is ever deinit'd, so the swap loses no leak report.
-var gpa_instance: std.heap.DebugAllocator(.{}) = .init;
-pub var global_allocator: std.mem.Allocator = if (builtin.mode == .debug)
-    gpa_instance.allocator()
-else
-    std.heap.smp_allocator;
+// Defined in utils/allocator.zig (a std leaf) so pure engine files can
+// name it without importing this hub. Re-exported as a pointer (the
+// clock pattern below) so swaps stay visible: read/write it as
+// `openmiles.global_allocator.*`.
+pub const global_allocator = &@import("utils/allocator.zig").global_allocator;
 
 // --- Error state ---
 
@@ -578,7 +570,7 @@ pub fn readWholeFile(path: []const u8) ![]u8 {
         if (path.len >= zbuf.len) return error.NameTooLong;
         @memcpy(zbuf[0..path.len], path);
         zbuf[path.len] = 0;
-        return fileCallbackReadAll(global_allocator, @ptrCast(&zbuf));
+        return fileCallbackReadAll(global_allocator.*, @ptrCast(&zbuf));
     }
     const f = fs_compat.openFile(io, path, .{}) catch |err| switch (err) {
         error.FileNotFound => return error.FileNotFound,
@@ -882,7 +874,7 @@ pub fn freePluginNames(allocator: std.mem.Allocator, names: *const std.ArrayList
 }
 
 pub fn loadApplicationProviders(dir: []const u8) i32 {
-    const alloc = global_allocator;
+    const alloc = global_allocator.*;
     var count: i32 = 0;
     const names = sortedPluginNames(alloc, dir) catch |err| {
         log("loadApplicationProviders: failed to open directory '{s}': {any}\n", .{ dir, err });
@@ -978,7 +970,7 @@ pub fn adoptPlugin(p: *Provider, owned: ?*std.ArrayList(*Provider)) bool {
         p.deinit();
         return false;
     }
-    global_providers.append(global_allocator, p) catch |err| {
+    global_providers.append(global_allocator.*, p) catch |err| {
         log("plugin load: cannot track loaded plugin '{s}' ({any}); it is unloaded\n", .{ p.source_path orelse "?", err });
         p.deinit();
         return false;
@@ -1132,14 +1124,14 @@ pub fn unpublishProvider(p: *Provider) void {
 }
 
 // --- Timer state ---
-
-pub var global_timers: std.ArrayList(*Timer) = .empty;
-pub var global_timers_mutex: std.Io.Mutex = .init;
-
-/// Most registered timers. Each registration appends a live timer (and,
-/// once started, a thread) freed only by release, so a
-/// register-without-release loop must stop at this ceiling.
-pub const max_registered_timers: usize = 256;
+// The registry, its ceiling, and the bulk operations live in
+// engine/timer.zig (their owner), so Timer no longer imports this hub.
+// Re-exported here so `openmiles.global_timers` / `.max_registered_timers`
+// keep their spellings for api/ and the tests.
+const timer_mod = @import("engine/timer.zig");
+pub const global_timers = &timer_mod.global_timers;
+pub const global_timers_mutex = &timer_mod.global_timers_mutex;
+pub const max_registered_timers: usize = timer_mod.max_registered_timers;
 
 /// Most tracked (unreleased) sequences. Orphans of a closed driver stay
 /// tracked until the game releases them, so a close/reopen loop that never
@@ -1170,60 +1162,25 @@ pub const max_tracked_midi_drivers: usize = 64;
 /// another unbounded-by-API counter.
 pub const max_digital_driver_refs: usize = 1_000_000;
 
-// start()/stop() join a timer thread, which may be in a game callback
-// calling AIL_register_timer (takes global_timers_mutex): holding the lock
-// across the join deadlocks. So each of these snapshots the registry under
-// the lock and works per timer with it released; the snapshot stays valid
-// because deinit unlinks and frees a timer under the same lock. Exception:
-// releaseAllTimers detaches the list first and relies on shutdown being
-// single-threaded.
+// Bulk operations live with the registry in engine/timer.zig; these
+// delegate at the current global_allocator so tests swapping it keep
+// working. Locking/snapshot rationale lives there.
 pub fn startAllTimers() void {
-    const snapshot = snapshotTimers("startAllTimers") orelse return;
-    defer global_allocator.free(snapshot);
-    for (snapshot) |t| t.start();
+    timer_mod.startAllTimers();
 }
 
 pub fn stopAllTimers() void {
-    const snapshot = snapshotTimers("stopAllTimers") orelse return;
-    defer global_allocator.free(snapshot);
-    for (snapshot) |t| t.stop();
+    timer_mod.stopAllTimers();
 }
 
 /// Run one period of every running timer's callback and advance virtual time
-/// one period per timer. Under a virtual clock a started timer has no thread
-/// and never fires itself, so this is how a simulation that called
-/// AIL_start_all_timers reaches them: the stepping counterpart of
-/// startAllTimers/stopAllTimers. No-op without a virtual clock.
+/// one period per timer. No-op without a virtual clock.
 pub fn tickAllTimers() void {
-    if (!clock.isVirtual()) return;
-    const snapshot = snapshotTimers("tickAllTimers") orelse return;
-    defer global_allocator.free(snapshot);
-    for (snapshot) |t| t.tick();
+    timer_mod.tickAllTimers();
 }
 
 pub fn releaseAllTimers() void {
-    global_timers_mutex.lockUncancelable(io);
-    const snapshot = global_allocator.dupe(*Timer, global_timers.items) catch |err| {
-        global_timers_mutex.unlock(io);
-        log("releaseAllTimers: cannot snapshot the timer list ({any}); timers left registered\n", .{err});
-        return;
-    };
-    global_timers.items.len = 0;
-    global_timers_mutex.unlock(io);
-    defer global_allocator.free(snapshot);
-    // deinit, not stop + destroy: a timer that self-stopped in its callback
-    // still owns an unjoined thread, and stop() alone frees the struct while
-    // that run loop unwinds through it.
-    for (snapshot) |t| t.deinit();
-}
-
-fn snapshotTimers(caller: []const u8) ?[]*Timer {
-    global_timers_mutex.lockUncancelable(io);
-    defer global_timers_mutex.unlock(io);
-    return global_allocator.dupe(*Timer, global_timers.items) catch |err| {
-        log("{s}: cannot snapshot the timer list ({any}); the registry is unchanged\n", .{ caller, err });
-        return null;
-    };
+    timer_mod.releaseAllTimers();
 }
 
 // --- Driver state ---
@@ -1308,7 +1265,7 @@ pub fn registerDriver(driver: *DigitalDriver) bool {
         log("registerDriver: refusing a driver: {d} drivers are already tracked (the ceiling); close one before opening another\n", .{known_drivers.items.len});
         return false;
     }
-    known_drivers.append(global_allocator, driver) catch |err| {
+    known_drivers.append(global_allocator.*, driver) catch |err| {
         log("registerDriver: driver table allocation failed ({any}); this handle cannot be tracked\n", .{err});
         return false;
     };
@@ -1374,7 +1331,7 @@ pub fn registerMidiDriver(driver: *MidiDriver) bool {
         log("registerMidiDriver: refusing a driver: {d} MIDI drivers are already tracked (the ceiling); close one before opening another\n", .{known_midi_drivers.items.len});
         return false;
     }
-    known_midi_drivers.append(global_allocator, driver) catch |err| {
+    known_midi_drivers.append(global_allocator.*, driver) catch |err| {
         log("registerMidiDriver: driver table allocation failed ({any}); this handle cannot be tracked\n", .{err});
         return false;
     };
@@ -1422,8 +1379,8 @@ pub fn closeAllDrivers() void {
     // claim would read every handle as already closed.
     for (midi_drivers.items) |m| destroyMidiDriver(m);
     for (digital_drivers.items) |d| destroyDigitalDriver(d);
-    midi_drivers.deinit(global_allocator);
-    digital_drivers.deinit(global_allocator);
+    midi_drivers.deinit(global_allocator.*);
+    digital_drivers.deinit(global_allocator.*);
 }
 
 /// AIL_serve: the game's per-frame tick. The mixer runs on the audio thread;
@@ -1531,7 +1488,7 @@ pub fn registerSequence(seq: *Sequence) bool {
         log("registerSequence: {d} sequences are already tracked (the ceiling); this handle cannot be tracked\n", .{global_sequences.items.len});
         return false;
     }
-    global_sequences.append(global_allocator, seq) catch |err| {
+    global_sequences.append(global_allocator.*, seq) catch |err| {
         log("registerSequence: sequence table allocation failed ({any}); this handle cannot be tracked\n", .{err});
         return false;
     };
@@ -2019,7 +1976,7 @@ pub fn startup() void {
     log("startup: ensureStartupTime\n", .{});
     ensureStartupTime();
     log("startup: Provider.init\n", .{});
-    const p = Provider.init(global_allocator) catch |err| {
+    const p = Provider.init(global_allocator.*) catch |err| {
         log("startup: Provider.init FAILED ({any})\n", .{err});
         // AIL_startup returns a use count regardless, so a failed bring-up
         // would look like success with every later provider query answering
@@ -2089,7 +2046,7 @@ pub fn shutdown() void {
     provider_mutex.lockUncancelable(io);
     defer provider_mutex.unlock(io);
     for (global_providers.items) |p| p.deinit();
-    global_providers.deinit(global_allocator);
+    global_providers.deinit(global_allocator.*);
     global_providers = .empty;
     logger.deinit();
 }
@@ -2115,7 +2072,7 @@ pub fn openDigitalDriver(frequency: u32, bits: i32, channels: i32) ?*DigitalDriv
         return existing;
     }
     const ch: u32 = if (channels <= 0) 2 else @intCast(channels);
-    const driver = DigitalDriver.init(global_allocator, frequency, bits, ch) catch |err| {
+    const driver = DigitalDriver.init(global_allocator.*, frequency, bits, ch) catch |err| {
         log("openDigitalDriver: DigitalDriver.init failed: {any}\n", .{err});
         setLastError("Failed to initialize digital driver");
         return null;
@@ -2125,7 +2082,7 @@ pub fn openDigitalDriver(frequency: u32, bits: i32, channels: i32) ?*DigitalDriv
     // outlives AIL_shutdown).
     last_digital_driver.store(driver, .release);
     if (mss_version < first_plugin_version) return driver;
-    const rd = getRedistDirectoryCopy(global_allocator) catch |err| {
+    const rd = getRedistDirectoryCopy(global_allocator.*) catch |err| {
         log("openDigitalDriver: cannot snapshot the redist directory ({any}); no plugins were scanned\n", .{err});
         return driver;
     };
@@ -2187,7 +2144,7 @@ pub fn openMidiDriver() ?*MidiDriver {
     driver_create_mutex.lockUncancelable(io);
     defer driver_create_mutex.unlock(io);
     if (lastMidiDriver()) |existing| return existing;
-    return MidiDriver.init(global_allocator) catch |err| {
+    return MidiDriver.init(global_allocator.*) catch |err| {
         log("openMidiDriver: {any}\n", .{err});
         setLastError("Failed to initialize MIDI driver");
         return null;

@@ -32,8 +32,8 @@ pub fn AIL_DLS_load_file(driver_opt: ?*MidiDriver, filename: [*:0]const u8, flag
         // A file the driver already has is that bank, whatever the route:
         // rereading would close the bank the game holds and return a copy.
         if (driver.retainSoundfontForFile(name)) |existing| return existing;
-        if (openmiles.fileCallbackReadAll(openmiles.global_allocator, filename)) |b| {
-            defer openmiles.global_allocator.free(b);
+        if (openmiles.fileCallbackReadAll(openmiles.global_allocator.*, filename)) |b| {
+            defer openmiles.global_allocator.*.free(b);
             // tsf_load_memory takes a C `int`; a larger buffer is bogus, not
             // truncatable (see AIL_DLS_load_memory).
             if (b.len > std.math.maxInt(c_int)) {
@@ -260,7 +260,7 @@ pub fn AIL_DLS_open(_: ?*MidiDriver, _: ?*DigitalDriver, libname: ?[*:0]const u8
     // MidiDriver.init publishes itself as last_midi_driver; keep the previous
     // one so the failure path can restore it rather than leave none current.
     const prev_driver = openmiles.lastMidiDriver();
-    const driver = openmiles.MidiDriver.init(openmiles.global_allocator) catch |err| {
+    const driver = openmiles.MidiDriver.init(openmiles.global_allocator.*) catch |err| {
         log("AIL_DLS_open: driver init failed ({any})\n", .{err});
         openmiles.setLastError("Failed to initialize DLS device");
         return null;
@@ -443,11 +443,11 @@ pub fn AIL_list_DLS(dls: ?*const anyopaque, lst: ?*?*anyopaque, lst_size: ?*u32,
         }
     }
     const title_slice = if (title) |t| std.mem.span(t) else "DLS";
-    const text = std.fmt.allocPrintSentinel(openmiles.global_allocator, "{s}\nDLS bank: {d} bytes, {d} instrument(s)\n", .{ title_slice, sz, instruments }, 0) catch {
+    const text = std.fmt.allocPrintSentinel(openmiles.global_allocator.*, "{s}\nDLS bank: {d} bytes, {d} instrument(s)\n", .{ title_slice, sz, instruments }, 0) catch {
         openmiles.setLastError("AIL_list_DLS: cannot format the listing");
         return 0;
     };
-    defer openmiles.global_allocator.free(text);
+    defer openmiles.global_allocator.*.free(text);
     // Allocated only for a given out-pointer; otherwise nobody could free it.
     if (lst) |pp| pp.* = cmemdup(text[0 .. text.len + 1]) orelse {
         openmiles.setLastError("AIL_list_DLS: cannot allocate the listing");

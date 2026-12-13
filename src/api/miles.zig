@@ -73,11 +73,11 @@ pub fn MilesStartupEventSystem(driver: ?*anyopaque, command_buf_len: i32, memory
     ev.stateLock();
     defer ev.stateUnlock();
     if (ev.resolveSystem(0)) |r| return @ptrCast(r);
-    const sys = openmiles.global_allocator.create(ev.EventSystem) catch |err| {
+    const sys = openmiles.global_allocator.*.create(ev.EventSystem) catch |err| {
         openmiles.setLastErrorFmt("MilesStartupEventSystem: cannot allocate the event system ({any})", .{err});
         return null;
     };
-    errdefer openmiles.global_allocator.destroy(sys);
+    errdefer openmiles.global_allocator.*.destroy(sys);
     sys.* = .{ .driver = driver, .command_buffer_size = command_buf_len };
     // A startup after a shutdown is a fresh system: carried-over registries
     // would answer the new run's cache/persist queries with the previous
@@ -102,12 +102,12 @@ pub fn MilesAddEventSystem(driver: ?*anyopaque) callconv(.winapi) ?*anyopaque {
         openmiles.setLastErrorFmt("MilesAddEventSystem: too many event systems ({d} live)", .{system_count});
         return null;
     }
-    const sys = openmiles.global_allocator.create(ev.EventSystem) catch |err| {
+    const sys = openmiles.global_allocator.*.create(ev.EventSystem) catch |err| {
         openmiles.setLastErrorFmt("MilesAddEventSystem: cannot allocate the event system ({any})", .{err});
         return null;
     };
     sys.* = .{ .driver = driver };
-    errdefer openmiles.global_allocator.destroy(sys);
+    errdefer openmiles.global_allocator.*.destroy(sys);
     // Fresh start as above: a system added after a shutdown must not inherit
     // the cleared run's registries.
     if (ev.systemCount() == 0) ev.cacheClear();
@@ -224,14 +224,14 @@ pub fn MilesStopSoundInstances(labels: ?[*:0]const u8, filter: u64) callconv(.wi
     // an instance's UsedSound (its owned sound_name) as the label query, and
     // destroying it zeroes the buffer, so every later instance matches an
     // empty query and stops. Snapshot the query before destroying anything.
-    const owned: ?[:0]u8 = if (labels) |l| (openmiles.global_allocator.dupeSentinel(u8, std.mem.span(l), 0) catch |err| {
+    const owned: ?[:0]u8 = if (labels) |l| (openmiles.global_allocator.*.dupeSentinel(u8, std.mem.span(l), 0) catch |err| {
         // Falling back to the caller's pointer reintroduces the aliasing
         // above: refuse visibly rather than silently stop everything.
         log("MilesStopSoundInstances: cannot snapshot the label query ({any}); no instances stopped\n", .{err});
         openmiles.setLastError("MilesStopSoundInstances: cannot snapshot the label query; no instances stopped");
         return 0;
     }) else null;
-    defer if (owned) |q| openmiles.global_allocator.free(q);
+    defer if (owned) |q| openmiles.global_allocator.*.free(q);
     const query: []const u8 = if (owned) |q| q else if (labels) |p| std.mem.span(p) else "";
     // The query is read only from the snapshot above; the compaction
     // itself is the owner's.
@@ -354,8 +354,8 @@ pub fn MilesAddSoundBank(filename: ?[*:0]const u8, name: ?[*:0]const u8) callcon
         openmiles.setLastError("Failed to read sound bank file");
         return null;
     };
-    defer openmiles.global_allocator.free(image);
-    const bank = openmiles.soundbank.loadFromMemory(openmiles.global_allocator, fname, image) catch |err| {
+    defer openmiles.global_allocator.*.free(image);
+    const bank = openmiles.soundbank.loadFromMemory(openmiles.global_allocator.*, fname, image) catch |err| {
         // Same signal as AIL_open_soundbank: the parse error names which check
         // rejected the bank (NotABank / BadVersion / BadMetaSize / BadAssetTable).
         log("MilesAddSoundBank: parse '{s}' failed ({any})\n", .{ fname, err });

@@ -28,6 +28,7 @@ comptime {
     _ = @import("engine/timer.zig");
     _ = @import("engine/xmidi.zig");
     _ = @import("rib/provider.zig");
+    _ = @import("utils/allocator.zig");
     _ = @import("utils/atomic64.zig");
     _ = @import("utils/ceilings.zig");
     _ = @import("utils/clock.zig");
