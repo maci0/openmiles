@@ -891,9 +891,10 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
                 if (openmiles.copyLePcm16Owned(openmiles.global_allocator.*, info.data_ptr.?, @intCast(copied), openmiles.max_file_load_bytes)) |owned16| {
                     ms.s16 = owned16;
                     ms.owned = owned16;
-                    // copied <= total (info.data_len/2, a usize on this target),
-                    // bounded by the load bound and owned16.len == copied,
-                    // so the cast fits usize on the 32-bit target.
+                    // copied <= total (info.data_len/2), bounded by the load
+                    // bound via the data_len guard above (<= max/2) and
+                    // owned16.len == copied, so the cast fits usize on the
+                    // 32-bit x86-windows target.
                     ms.points = @intCast(copied / ms.channels);
                 } else {
                     // Null here is copyLePcm16Owned refusing the size or
