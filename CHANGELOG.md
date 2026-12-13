@@ -45,10 +45,15 @@ OpenMiles records notable changes using
 
 ### Fixed
 
-- 32-bit x86 targets (`x86-linux`, `x86-windows`) build again: the
+- 32-bit x86 targets (`x86-linux`, `x86-windows`) build again, for every
+  `-Dmss-version` (3, 4, 5, 6, 6.0, 6.1, 6.5, 6.6, 7, 8, 9): the
   sequence volume-fade key used a 64-bit atomic that does not compile
   without native 64-bit atomics, and a mixer source length assigned a
-  `u64` count to a `usize` field. The Darwin refusal now covers every
+  `u64` count to a `usize` field. `Sequence.volume_fade_key` moves to
+  the split-halves `AtomicU64.claim` seeklock, so a repeated faded
+  `AIL_set_sequence_volume` still arms only one fade, and
+  `AIL_process_digital_audio` casts the copied-points count to `usize`
+  (it is bounded by the source length). The Darwin refusal now covers every
   Darwin OS (ios/tvos/watchos/visionos), not only macos.
 - Playback rates stay exact and frame conversions round to nearest:
   the app-set rate is held as an integer (`target_rate`) instead of

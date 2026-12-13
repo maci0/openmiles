@@ -2124,13 +2124,7 @@ pub const Sequence = struct {
         if (ms > 0) {
             const key = (@as(u64, @intCast(@as(u32, @bitCast(ms)))) << 32) |
                 @as(u64, @intCast(@as(u32, @bitCast(volume))));
-            var prev = self.volume_fade_key.load(.acquire);
-            while (prev != key) {
-                if (self.volume_fade_key.cmpxchgWeak(prev, key, .acq_rel, .acquire)) |seen| {
-                    prev = seen;
-                } else break;
-            }
-            if (prev == key) return;
+            if (!self.volume_fade_key.claim(key)) return;
         } else {
             self.volume_fade_key.store(0, .release);
         }

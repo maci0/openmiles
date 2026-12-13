@@ -163,7 +163,7 @@ test "CapturedOnceI64 captures once and keeps all 64 bits" {
     try std.testing.expectEqual(@as(i64, -2), neg.read());
 }
 
-/// `u64` twin of `AtomicI64`, for bit-stored f64 fields.
+/// `u64` twin of `AtomicI64`, for bit-stored f64 fields and packed keys.
 pub const AtomicU64 = struct {
     bits: Bits = .{},
 
@@ -196,6 +196,20 @@ pub const AtomicU64 = struct {
         self.bits.writeHalves(new_value);
         self.bits.seq.store(gen + 2, .release);
         return null;
+    }
+
+    /// True when this call claimed the value (the key was absent); false
+    /// when it already held `v`. Spins under contention like `store`.
+    pub fn claim(self: *AtomicU64, v: u64) bool {
+        const gen = self.bits.claimWrite();
+        const old = self.bits.readHalves();
+        if (old == v) {
+            self.bits.seq.store(gen + 2, .release);
+            return false;
+        }
+        self.bits.writeHalves(v);
+        self.bits.seq.store(gen + 2, .release);
+        return true;
     }
 };
 
