@@ -5,6 +5,7 @@
 #include "test_utils.h"
 
 #define SMP_PLAYING 4
+#define SEQ_PLAYING 4
 
 /* PASSED goes to stdout with the report; FAILED goes to stderr, as in the
  * sibling harnesses, so a piped run's stdout stays the passing report. */
@@ -80,6 +81,7 @@ int play_test_main(int argc, char** argv) {
     t_AIL_release_sequence_handle p_AIL_release_sequence_handle;
     t_AIL_init_sequence p_AIL_init_sequence;
     t_AIL_start_sequence p_AIL_start_sequence;
+    t_AIL_sequence_status p_AIL_sequence_status;
     t_AIL_release_timer_handle p_AIL_release_timer_handle;
     t_AIL_DLS_load_file p_AIL_DLS_load_file;
     t_AIL_allocate_3D_sample_handle p_AIL_allocate_3D_sample_handle;
@@ -125,6 +127,7 @@ int play_test_main(int argc, char** argv) {
     LOAD_FUNC_OPT(AIL_release_sequence_handle, 4);
     LOAD_FUNC_OPT(AIL_init_sequence, 12);
     LOAD_FUNC_OPT(AIL_start_sequence, 4);
+    LOAD_FUNC_OPT(AIL_sequence_status, 4);
     LOAD_FUNC_OPT(AIL_DLS_load_file, 12);
     /* The 3D sample handle surface stops at 6.6 and the quick API at 7.0;
      * sections 3 and 6 run only where they exist. */
@@ -192,7 +195,8 @@ int play_test_main(int argc, char** argv) {
     printf("4. MIDI Test\n");
     void* midi = p_AIL_open_XMIDI_driver ? p_AIL_open_XMIDI_driver(0) : NULL;
     if (!midi || !p_AIL_allocate_sequence_handle || !p_AIL_init_sequence ||
-        !p_AIL_start_sequence || !p_AIL_release_sequence_handle ||
+        !p_AIL_start_sequence || !p_AIL_sequence_status ||
+        !p_AIL_release_sequence_handle ||
         !p_AIL_DLS_load_file || !p_AIL_close_XMIDI_driver) {
         printf("SKIPPED: this build exports no sequence surface; test a -Dmss-version=61 or 70 build\n");
     } else {
@@ -211,6 +215,20 @@ int play_test_main(int argc, char** argv) {
         TEST_ASSERT(seq != NULL, "Allocate Sequence Handle");
         TEST_ASSERT(p_AIL_init_sequence(seq, mdata, (int)msz) == 1, "Init Sequence");
         p_AIL_start_sequence(seq);
+        /* A start that never plays reports SEQ_DONE forever; assert the
+         * playing status, or a silent sequence passes (section 2 does
+         * this for samples). Poll briefly, as section 5 polls its timer:
+         * a service cycle may precede the status landing. */
+        {
+            unsigned int seq_status = p_AIL_sequence_status(seq);
+            int seq_waited = 0;
+            while (seq_status != SEQ_PLAYING && seq_waited < 500) {
+                Sleep(10);
+                seq_waited++;
+                seq_status = p_AIL_sequence_status(seq);
+            }
+            TEST_ASSERT(seq_status == SEQ_PLAYING, "Sequence playing status");
+        }
         p_AIL_release_sequence_handle(seq);
         free(mdata);
         p_AIL_close_XMIDI_driver(midi);

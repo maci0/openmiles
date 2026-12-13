@@ -44,6 +44,7 @@ int play_test_main(int argc, char** argv) {
     t_AIL_init_sequence p_AIL_init_sequence;
     t_AIL_start_sequence p_AIL_start_sequence;
     t_AIL_stop_sequence p_AIL_stop_sequence;
+    t_AIL_sequence_status p_AIL_sequence_status;
     t_AIL_DLS_load_file p_AIL_DLS_load_file;
 
     LOAD_FUNC_EX(AIL_startup, 0);
@@ -62,10 +63,12 @@ int play_test_main(int argc, char** argv) {
     LOAD_FUNC_OPT(AIL_init_sequence, 12);
     LOAD_FUNC_OPT(AIL_start_sequence, 4);
     LOAD_FUNC_OPT(AIL_stop_sequence, 4);
+    LOAD_FUNC_OPT(AIL_sequence_status, 4);
     LOAD_FUNC_OPT(AIL_DLS_load_file, 12);
 
     if (!p_AIL_open_XMIDI_driver || !p_AIL_allocate_sequence_handle ||
         !p_AIL_init_sequence || !p_AIL_start_sequence || !p_AIL_stop_sequence ||
+        !p_AIL_sequence_status ||
         !p_AIL_release_sequence_handle || !p_AIL_DLS_load_file ||
         !p_AIL_close_XMIDI_driver) {
         printf("SKIPPED: this build exports no sequence surface; test a -Dmss-version=61 or 70 build\n");
@@ -154,6 +157,32 @@ int play_test_main(int argc, char** argv) {
 
     printf("Starting MIDI playback...\n");
     p_AIL_start_sequence(seq);
+    /* A start that never sets is_playing (ma_sound_start or sound init
+     * refused) reports SEQ_DONE forever and silences the sequence; the
+     * harness must catch that, as play_test's stream poll does. SEQ_PLAYING
+     * is set synchronously on a successful start, so one read suffices;
+     * the poll only absorbs a service-cycle delay before it lands. */
+    {
+        unsigned int status = p_AIL_sequence_status(seq);
+        int waited = 0;
+        while (status != 4 && waited < 500) {
+            Sleep(10);
+            waited++;
+            status = p_AIL_sequence_status(seq);
+        }
+        if (status != 4) {
+            fprintf(stderr, "FAILED: sequence never reported playing after start (status %u)\n", status);
+            p_AIL_stop_sequence(seq);
+            p_AIL_release_sequence_handle(seq);
+            free(data);
+            p_AIL_close_XMIDI_driver(midi);
+            p_AIL_close_digital_driver(dig);
+            p_AIL_shutdown();
+            FreeLibrary(mss);
+            return 1;
+        }
+        printf("Sequence playing.\n");
+    }
 
     p_AIL_stop_sequence(seq);
     p_AIL_release_sequence_handle(seq);

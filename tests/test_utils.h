@@ -163,6 +163,7 @@ typedef void (__stdcall *t_AIL_release_sequence_handle)(void*);
 typedef int (__stdcall *t_AIL_init_sequence)(void*, const void*, int);
 typedef void (__stdcall *t_AIL_start_sequence)(void*);
 typedef void (__stdcall *t_AIL_stop_sequence)(void*);
+typedef unsigned int (__stdcall *t_AIL_sequence_status)(void*);
 typedef void* (__stdcall *t_AIL_DLS_load_file)(void*, const char*, unsigned int);
 
 typedef void* (__stdcall *t_AIL_allocate_3D_sample_handle)(void*);

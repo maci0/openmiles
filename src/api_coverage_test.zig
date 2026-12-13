@@ -93,14 +93,22 @@ test "coverage: digital.zig exports" {
     const us1 = dg.AIL_us_count();
     try testing.expect(dg.AIL_us_count() >= us1);
     dg.AIL_delay(0);
+    // lock/unlock and lock_mutex/unlock_mutex are documented no-ops (the
+    // engine is single-threaded at the API boundary); there is no state
+    // to observe, so the call is the contract: balanced pairs must not
+    // deadlock, crash, or disturb the counters around them.
     dg.AIL_lock();
     dg.AIL_unlock();
     dg.AIL_lock_mutex();
     dg.AIL_unlock_mutex();
+    try testing.expect(dg.AIL_ms_count() >= ms1);
     try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_background());
     try testing.expectEqual(@as(i32, 1), dg.AIL_MMX_available());
     try testing.expectEqual(@as(?*anyopaque, null), dg.AIL_HWND());
     dg.AIL_serve();
+    // AIL_serve with no driver open is a no-op, not a deref of the null
+    // last-driver slot. That it actually ticks an open driver is pinned
+    // in main_test ("AIL_serve advances auto-updated 3D sources...").
     // Redist directory round-trips through the returned stored pointer.
     try testing.expectEqualStrings("x", std.mem.span(dg.AIL_set_redist_directory("x")));
     // Reset: this global is shared with the test binary's other files, and
