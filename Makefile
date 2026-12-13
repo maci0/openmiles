@@ -457,8 +457,11 @@ cross: check-toolchain
 # zig-out/lib: successive targets share one library name there, so the
 # last target (thumb-linux) would otherwise leave a foreign-arch
 # libmss32.so at the native path and CI's artifact upload would ship it
-# whenever a later step did not reinstall the native library.
-CROSS_TARGETS := aarch64-linux aarch64-windows riscv64-linux arm-linux-musleabihf thumb-linux-musleabihf
+# whenever a later step did not reinstall the native library. The trailing
+# 32-bit x86 targets are the README-claimed full-suite pair (x86-linux)
+# and the shipped DLL arch (x86-windows): both broke on 64-bit-only
+# atomics/casts when only the non-x86 list was gated.
+CROSS_TARGETS := aarch64-linux aarch64-windows riscv64-linux arm-linux-musleabihf thumb-linux-musleabihf x86-linux x86-windows
 cross-targets: check-toolchain
 	@mkdir -p zig-out && prefix=$$(mktemp -d zig-out/cross-targets.XXXXXX) || exit 1; trap 'rm -rf "$$prefix" "$$outdir"' EXIT; \
 	outdir=$$(mktemp -d zig-out/cross-targets-out.XXXXXX) || exit 1; \

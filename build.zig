@@ -653,9 +653,12 @@ pub fn build(b: *std.Build) void {
     // -Dtarget/-Dcpu/-Dofmt/-Ddynamic-linker is present.
     const target = b.standardTargetOptions(.{ .default_target = .{ .cpu_model = .baseline } });
     // Native macOS is untested and needs the macOS SDK for CoreAudio
-    // (`CoreAudio/CoreAudio.h` via miniaudio): refuse a macOS target by
-    // name here, on any host, rather than failing deep in vendored headers.
-    if (target.result.os.tag == .macos) {
+    // (`CoreAudio/CoreAudio.h` via miniaudio): refuse every Darwin target
+    // by name here, on any host, rather than failing deep in vendored
+    // headers. The sibling Darwin OSes (ios, tvos, watchos, visionos)
+    // take the same CoreAudio path, so the macos-only check let them
+    // through to a misleading off-target header error.
+    if (target.result.os.tag.isDarwin()) {
         std.debug.print("error: native macOS builds are untested and need the macOS SDK (CoreAudio/miniaudio); build for x86-windows or Linux, or run under Wine on macOS (see README.md)\n", .{});
         std.process.exit(1);
     }

@@ -41,6 +41,25 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.31] - 2026-12-13
+
+### Fixed
+
+- 32-bit x86 targets (`x86-linux`, `x86-windows`) build again: the
+  sequence volume-fade key used a 64-bit atomic that does not compile
+  without native 64-bit atomics, and a mixer source length assigned a
+  `u64` count to a `usize` field. The Darwin refusal now covers every
+  Darwin OS (ios/tvos/watchos/visionos), not only macos.
+- Playback rates stay exact and frame conversions round to nearest:
+  the app-set rate is held as an integer (`target_rate`) instead of
+  an `f32`, which lost whole Hz above 2^24 (16777217 read back as
+  16777216, `maxInt(i32)` as 2^31), and the sequence cursor/length
+  and the instance start-offset conversions round instead of
+  truncating (1.9 ms at 44100 is 83.79 frames, 22073 samples is
+  500.5 ms). Recorded here, in the next version after the
+  `0.14.30` cut, for the change that landed before that cut with
+  no entry (`b63e4eb`).
+
 ## [0.14.30] - 2026-12-13
 
 ### Fixed
@@ -4814,7 +4833,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.30...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.31...HEAD
+[0.14.31]: https://github.com/maci0/openmiles/compare/v0.14.30...v0.14.31
 [0.14.30]: https://github.com/maci0/openmiles/compare/v0.14.29...v0.14.30
 [0.14.29]: https://github.com/maci0/openmiles/compare/v0.14.28...v0.14.29
 [0.14.28]: https://github.com/maci0/openmiles/compare/v0.14.27...v0.14.28

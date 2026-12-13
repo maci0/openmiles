@@ -176,6 +176,27 @@ pub const AtomicU64 = struct {
         _ = order;
         self.bits.storeBits(v);
     }
+
+    pub fn cmpxchgWeak(self: *AtomicU64, expected: u64, new_value: u64, success_order: std.builtin.AtomicOrder, failure_order: std.builtin.AtomicOrder) ?u64 {
+        _ = success_order;
+        _ = failure_order;
+        // Weak CAS as a load + conditional store under the same seq lock
+        // updateBits takes: a concurrent writer bumps the generation, so
+        // the expected check inside the lock never stores over a value
+        // that changed after the load. Spurious failure (null return
+        // shape is success-with-actual) is not offered: callers loop on
+        // a non-null return, so returning the observed value here lets
+        // them retry.
+        const gen = self.bits.claimWrite();
+        const old = self.bits.readHalves();
+        if (old != expected) {
+            self.bits.seq.store(gen + 2, .release);
+            return old;
+        }
+        self.bits.writeHalves(new_value);
+        self.bits.seq.store(gen + 2, .release);
+        return null;
+    }
 };
 
 fn updateBits(self: *Bits, op: enum { swap, sub }, v: u64) u64 {

@@ -1165,7 +1165,9 @@ pub const Sequence = struct {
     // full duration again. 0 = no fade (ms > 0 always packs nonzero).
     // Atomic, not mutex-guarded, like volume_bits: setVolume stays off
     // state_mutex so a call from an audio-thread callback cannot deadlock.
-    volume_fade_key: std.atomic.Value(u64) = .init(0),
+    // Split-halves atomic, not std.atomic.Value(u64): the latter does not
+    // compile for x86-windows / x86-linux (see utils/atomic64.zig).
+    volume_fade_key: atomic64.AtomicU64 = .{},
 
     tempo: i32 = 120,
     user_bpm: i32 = 0, // explicitly set by AIL_set_sequence_tempo (0 = follow MIDI file)
