@@ -45,7 +45,7 @@ printf '%s  %s\n' "$sha256" /tmp/zig.tar.xz | sha256sum -c -
 mkdir -p ~/.local/zig-dist
 tar -xJf /tmp/zig.tar.xz -C ~/.local/zig-dist --strip-components=1 --no-same-owner --no-same-permissions
 mkdir -p ~/.local/bin   # a clean machine may not have it yet; `install` fails without it
-install -m 0755 ~/.local/zig-dist/zig ~/.local/bin/zig   # keep lib/ beside it; add ~/.local/bin to PATH
+ln -sf ~/.local/zig-dist/zig ~/.local/bin/zig   # symlink, not a copy: zig finds lib/ beside the real binary, so a copied exe fails with 'unable to find zig installation directory'; add ~/.local/bin to PATH
 
 version=$(sed -n 's/^UV_VERSION := //p' Makefile)
 sha256=$(sed -n 's/^UV_SHA256 := //p' Makefile)
@@ -80,23 +80,18 @@ gate fails closed on shallow clones (`git clone --depth 1`). Run
 `make parity` diffs each swept `-Dmss-version` build against a copyrighted
 reference DLL under `references/`. These DLLs are undistributed, so CI and
 `make check` omit parity. Its one third-party Python package is declared in
-`scripts/requirements.txt`. Create a venv because `uv pip install` requires
-one. Activate it so `make parity` and `scripts/check_all_versions.sh` find
-its `python3` (`python.exe` on Windows) on PATH.
+`scripts/requirements.txt`. `make setup-parity` creates the gitignored
+`.venv/` with it (needs uv; the recipe clears the ambient index
+environment and closes config, so resolution cannot fall through past
+PyPI). Activate `.venv` so `make parity` and
+`scripts/check_all_versions.sh` find its `python3` (`python.exe` on
+Windows) on PATH, and `deactivate` when done.
 
 ```bash
-UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= uv venv --no-config .venv --python 3.12 --no-python-downloads --clear
+make setup-parity
 source .venv/bin/activate        # POSIX shells (Linux/macOS/MSYS2/Git Bash)
 # .venv\Scripts\activate.bat    # Windows cmd; .venv/Scripts/Activate.ps1 in PowerShell
-UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt
 ```
-
-The empty assignments clear an ambient index environment, so resolution
-cannot fall through past PyPI; `--default-index` alone does not close an
-extra index (PowerShell: clear those variables with
-`Remove-Item Env:UV_INDEX` etc., or set each to an empty string).
-
-Run `deactivate` when done. `.venv/` is gitignored.
 
 The build installs optional `test_media/` (`test.wav`, `test.mid`,
 `test.sf2`) beside the test binaries. Tests that need it skip when it is

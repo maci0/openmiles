@@ -250,8 +250,17 @@ TEST1_FILTER := $(strip $(wordlist 2,999,$(MAKECMDGOALS)))
 # filter word. One rule per word, not one rule naming every word: a word
 # containing `%` would turn a multi-target rule into a pattern rule and
 # swallow the other words' targets. The filter reaches the recipe quoted
-# from the environment, never as recipe text.
+# from the environment, never as recipe text. A word naming a real target
+# (help, clean, test, ...) is refused instead of stubbed: stubbing it
+# overrode that target's recipe, so `make test1 clean` silently replaced
+# clean with a no-op and `make test1 help` ran the filter first and help
+# second; use FILTER= for a filter word that collides with a target name.
 ifneq ($(filter test1,$(MAKECMDGOALS)),)
+_T1_REAL := all build check check-build-modes check-config check-examples check-header check-host-tools check-install-set check-interpreter check-parity-tools check-pins check-python check-release-archive check-release-version check-repro check-sbom check-setup check-tests-collected check-test-skips check-threat-model check-toolchain check-vendored check-versions check-workflow-shell check-yaml clean compile-all cross cross-targets format harnesses help lint list-tests parity sanitize setup setup-parity setup-tools test test1 test-baseline test-shipped test-v4 update-sbom update-threat-model
+ifneq ($(filter $(_T1_REAL),$(wordlist 2,999,$(MAKECMDGOALS))),)
+$(error test1 filter word names a real target (only the first collision is named; use FILTER='<substring>' with make test for such a filter): $(firstword $(filter $(_T1_REAL),$(wordlist 2,999,$(MAKECMDGOALS)))))
+endif
+undefine _T1_REAL 2>/dev/null || true
 define _t1_stub
 .PHONY: $(1)
 $(1):
@@ -981,7 +990,7 @@ check-host-tools:
 check-parity-tools:
 	@[ -n "$(PYTHON)" ] || { echo "error: neither python3 nor python found on PATH; the scripts/*.py gates need one" >&2; exit 1; }
 	@if command -v sha256sum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then printf '%s  %s\n' "$(REQUIREMENTS_SHA256)" scripts/requirements.txt | shasum -a 256 -c - >/dev/null; else echo "error: neither sha256sum nor shasum found on PATH (needed to verify scripts/requirements.txt)" >&2; exit 1; fi || { echo "error: scripts/requirements.txt digest does not match REQUIREMENTS_SHA256; bump it with the pefile pin" >&2; exit 1; }
-	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; 'UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= uv venv --no-config --python $(PYTHON_VERSION) --no-python-downloads --clear', then activate '.venv' (.venv/Scripts/activate.bat on Windows, '.venv/bin/activate' elsewhere), 'UV_INDEX= UV_INDEX_URL= UV_EXTRA_INDEX_URL= UV_FIND_LINKS= UV_DEFAULT_INDEX= uv pip install --no-config --require-hashes --default-index https://pypi.org/simple -r scripts/requirements.txt'" >&2; exit 1; }
+	@$(PYTHON) scripts/check_exports.py --check-deps >/dev/null 2>&1 || { echo "error: pefile not found; run 'make setup-parity' (needs uv $(UV_VERSION)), then activate '.venv' (.venv/Scripts/activate.bat on Windows, '.venv/bin/activate' elsewhere), then re-run 'make parity'" >&2; exit 1; }
 
 # Verify the Zig pin before trusting `zig fmt`.
 lint: check-toolchain check-host-tools check-interpreter
