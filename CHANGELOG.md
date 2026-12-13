@@ -45,6 +45,10 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- A padded `OPENMILES_LOG_PATH` (`" /tmp/om.log "`) is now trimmed before
+  use, as `OPENMILES_DEBUG` and `TMPDIR` already trim theirs, instead of
+  naming a file carrying the launcher's spaces; the length limit applies
+  to the trimmed path.
 - Ambient `GIT_CONFIG_*`/`GIT_TRACE*` environment no longer reaches any
   gate `git`: injected config (`core.fsmonitor` runs on `git status`)
   and trace-to-file redirection are dropped by `make`, the gate

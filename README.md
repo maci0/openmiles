@@ -591,7 +591,7 @@ temp-directory resolution. Other environment variables have no effect.
 | Variable | Values | Default | Effect |
 |----------|--------|---------|--------|
 | `OPENMILES_DEBUG` | `1`/`0`, `true`/`false`, `yes`/`no`, `on`/`off`, any case, surrounding whitespace ignored | logging on in a Debug build, off otherwise | Verbose trace to the debug log and to the debugger, capped at 64 MiB |
-| `OPENMILES_LOG_PATH` | a file path, absolute or relative to the current directory, at most 1023 bytes | `openmiles.log` in the current directory | Where the debug log is written |
+| `OPENMILES_LOG_PATH` | a file path, absolute or relative to the current directory, at most 1023 bytes, surrounding whitespace ignored | `openmiles.log` in the current directory | Where the debug log is written |
 | `TMPDIR` | an absolute directory path of at most 778 bytes | unused on Windows, `/tmp` on other systems | Where the in-memory ASI plugin image is unpacked before it is loaded |
 | `TMP`, then `TEMP` (Windows only) | a directory path, at most 259 UTF-16 units | the user profile directory | The same directory on Windows, through `GetTempPathW`; a `%TEMP%` too long to hold the image name is reported and the image goes to the game directory |
 
@@ -610,8 +610,9 @@ default that stayed in place is visible beside the refusal. A rejected
 `TMPDIR` is reported only on the first open that consults it; later opens in
 the same process fall back silently. A `TMPDIR` that is empty, too long, or not absolute is reported the
 same way and the image goes to the game directory instead; surrounding
-whitespace in `TMPDIR` is trimmed first, as for `OPENMILES_DEBUG`, so
-padding does not make an absolute path read as relative. An accepted
+whitespace in `TMPDIR` and `OPENMILES_LOG_PATH` is trimmed first, as for
+`OPENMILES_DEBUG`, so padding does not make an absolute path read as
+relative or name a different file. An accepted
 temporary directory that proves unusable (the platform resolves none, it leaves
 no room for the image name under the path limit, or the image cannot be
 written there) is also reported on stderr: each case ends with the image

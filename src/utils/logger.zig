@@ -224,13 +224,13 @@ fn applyLogPath(value: []const u8) void {
     // Whitespace-only is the same broken export as empty (a launcher padding
     // `OPENMILES_LOG_PATH=`), not a file named " ": the DEBUG sibling trims
     // and refuses it, and a spaces-only name would create that file instead
-    // of reporting the misconfiguration. Surrounding padding on a real path
-    // is kept when installed below (a leading space can start a legitimate
-    // POSIX file name), but the device check reads the trimmed path: Windows
-    // strips trailing dot/space from a component, so "NUL " or " NUL" must
-    // not slip past it into an open of the device.
+    // of reporting the misconfiguration. Surrounding padding is trimmed
+    // before use, as for OPENMILES_DEBUG and TMPDIR: a padded
+    // `OPENMILES_LOG_PATH=" /tmp/om.log "` from a launcher that quotes or
+    // pads its exports names `/tmp/om.log`, not a file with those spaces,
+    // and must not slip past the device check trimmed-only.
     const trimmed = std.mem.trim(u8, value, " \t\r\n");
-    if (trimmed.len == 0 and value.len != 0) {
+    if (trimmed.len == 0) {
         std.debug.print(
             "openmiles: ignoring OPENMILES_LOG_PATH (empty); using {s} in the current directory\n",
             .{default_log_name},
@@ -238,7 +238,7 @@ fn applyLogPath(value: []const u8) void {
         setDefaultLogPath();
         return;
     }
-    if (value.len != 0 and value.len < max_log_path_bytes and isDeviceLogPath(trimmed)) {
+    if (trimmed.len < max_log_path_bytes and isDeviceLogPath(trimmed)) {
         var buf: [max_log_path_bytes]u8 = undefined;
         std.debug.print(
             "openmiles: ignoring OPENMILES_LOG_PATH='{s}': names a device, not a regular file; using {s} in the current directory\n",
@@ -247,16 +247,16 @@ fn applyLogPath(value: []const u8) void {
         setDefaultLogPath();
         return;
     }
-    if (value.len == 0 or value.len >= max_log_path_bytes) {
+    if (trimmed.len >= max_log_path_bytes) {
         std.debug.print(
-            "openmiles: ignoring OPENMILES_LOG_PATH ({s}); using {s} in the current directory\n",
-            .{ if (value.len == 0) "empty" else "too long", default_log_name },
+            "openmiles: ignoring OPENMILES_LOG_PATH (too long); using {s} in the current directory\n",
+            .{default_log_name},
         );
         setDefaultLogPath();
         return;
     }
-    @memcpy(log_path_buf[0..value.len], value);
-    log_path_len = value.len;
+    @memcpy(log_path_buf[0..trimmed.len], trimmed);
+    log_path_len = trimmed.len;
 }
 
 /// Copy `text` into `dest` scrubbed like a log record (control, bidi, and
@@ -1105,6 +1105,11 @@ test "OPENMILES_LOG_PATH selects the file and rejects an empty or oversized valu
     }
     applyLogPath(&@as([max_log_path_bytes]u8, @splat('p')));
     try testing.expectEqualStrings(default_log_name, logPath());
+    // Surrounding padding is trimmed before use, as for OPENMILES_DEBUG and
+    // TMPDIR: a padded export names the trimmed path, not a file whose name
+    // carries the launcher's spaces.
+    applyLogPath(" \t/var/tmp/openmiles.log\r\n");
+    try testing.expectEqualStrings("/var/tmp/openmiles.log", logPath());
     applyLogPath("/var/tmp/openmiles.log");
     try testing.expectEqualStrings("/var/tmp/openmiles.log", logPath());
     // Boundary: one byte under the buffer is the longest path the README

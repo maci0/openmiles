@@ -719,8 +719,10 @@ convertibility at `src/api/rib.zig:222 GetTempPathW`.
   documented set is refused, not read as off, so a typo cannot silently
   suppress the only trace a failure leaves (`src/utils/logger.zig:122 parseDebugFlag`).
 - `OPENMILES_LOG_PATH` (`src/utils/logger.zig:453 GetEnvironmentVariableW`):
-  chooses the debug log file. Unset, empty, or 1024 bytes or longer keeps
-  `openmiles.log` in the current directory. A value naming a device is
+  chooses the debug log file. Surrounding whitespace is trimmed before use,
+  as for `OPENMILES_DEBUG` and `TMPDIR`. Unset, empty (after trimming), or
+  1024 bytes or longer keeps `openmiles.log` in the current directory. A
+  value naming a device is
   refused lexically, before any open, and keeps the default: a DOS/Windows
   device stem (`CON`, `PRN`, `AUX`, `NUL`, `CLOCK$`, `COM1`-`COM9`,
   `LPT1`-`LPT9`) or a `/dev` node (`null`, `zero`, `full`, `stdout`,

@@ -327,12 +327,20 @@ def version_scan(  # ruff: ignore[complex-structure]
     """
     head = argv[: argv.index("--")] if "--" in argv else list(argv)
     if argv == ["--version"]:
+        # `.version` by name, as check_release_version.py reads it: the first
+        # quoted string in the file breaks if a quoted field ever precedes it.
+        match = re.search(
+            r'^\s*\.version\s*=\s*"([^"]*)"',
+            (root / "build.zig.zon").read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+        if match is None:
+            print(f"{prog}: no .version in build.zig.zon", file=sys.stderr)
+            _die(1)
         # The print itself can raise on an unbuffered full sink; a failed
         # write exits 1 here, never 120 at shutdown.
         try:
-            print(
-                f"{prog} {(root / 'build.zig.zon').read_text(encoding='utf-8').split(chr(34))[1]}"
-            )
+            print(f"{prog} {match.group(1)}")
         except BrokenPipeError:
             sys.stdout = None  # type: ignore[assignment]
             sys.exit(141)
