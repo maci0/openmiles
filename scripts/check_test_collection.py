@@ -254,7 +254,12 @@ def main(argv=None):
     # holds type-name fragments containing collected names, not undeclared
     # tests.
     extra = sorted(collected_declared - set(declared)) if args.no_run else []
-    failed = bool(missing or extra)
+    # Anonymous/decl-ref tests run under their decl name, never a declared
+    # string, so the name comparison above cannot see them pass or miss.
+    # Fail by location: name the test `test "..."` so this gate and the
+    # -Dtest-filter scan can account for it.
+    anonymous = anonymous_tests()
+    failed = bool(missing or extra or anonymous)
     # Findings are errors, not data: stderr, so stdout stays pipable (as in
     # the hard errors above). The summary joins them when failing.
     stream = sys.stderr if failed else sys.stdout
@@ -263,23 +268,18 @@ def main(argv=None):
         print(f"MISSING {name!r} declared in {where}; no test binary ran it", file=stream)
     for name in extra:
         print(f"EXTRA {name!r} ran but no source under src/ declares it", file=stream)
+    for place in anonymous:
+        print(
+            f"ANONYMOUS {place}: test has no string name and runs "
+            'unaccounted; declare it as test "..."',
+            file=stream,
+        )
     print(
         f"{len(declared) - len(missing)}/{len(declared)} declared tests collected; "
         f"{len(missing)} missing, {len(extra)} undeclared",
         file=stream,
     )
-    # Anonymous/decl-ref tests run under their decl name, never a declared
-    # string, so the name comparison above cannot see them pass or miss.
-    # Fail by location: name the test `test "..."` so this gate and the
-    # -Dtest-filter scan can account for it.
-    anonymous = anonymous_tests()
-    for place in anonymous:
-        print(
-            f"ANONYMOUS {place}: test has no string name and runs "
-            'unaccounted; declare it as test "..."',
-            file=sys.stderr,
-        )
-    return 1 if missing or extra or anonymous else 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

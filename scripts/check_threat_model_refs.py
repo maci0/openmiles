@@ -114,11 +114,15 @@ def scan(
     args: argparse.Namespace,
     problems: list[str],
     stale: dict[str, list[Stale]],
+    ok: list[str] | None = None,
 ) -> None:
     """Judge one reference: append a finding, or collect it for --update.
 
     Mutates both accumulators. A reference the file cannot resolve at all is
-    always a finding; only --update collects the rest.
+    always a finding; only --update collects the rest. A resolving reference
+    appends to `ok` when given (the caller prints them only on success, so
+    a failing run writes nothing to stdout); otherwise --verbose prints it
+    at once.
     """
     path = match.group("path")
     line_no = int(match.group("line"))
@@ -136,7 +140,11 @@ def scan(
 
     if anchor_re(anchor).search(lines[line_no - 1]):
         if args.verbose:
-            print(f"ok {path}:{line_no} {anchor}")
+            line = f"ok {path}:{line_no} {anchor}"
+            if ok is None:
+                print(line)
+            else:
+                ok.append(line)
         return
 
     if args.update:
@@ -196,9 +204,10 @@ def main() -> int:  # ruff: ignore[complex-structure, too-many-branches]
             f"with the anchor present"
         )
 
+    ok: list[str] = []
     for match in REF_RE.finditer(text):
         checked += 1
-        scan(match, args, problems, stale)
+        scan(match, args, problems, stale, ok)
 
     moves: list[str] = []
     for path, refs in stale.items():
@@ -215,25 +224,35 @@ def main() -> int:  # ruff: ignore[complex-structure, too-many-branches]
             moves.append(f"{path}:{ref.line} -> {moved}  {ref.anchor}")
             rewrites.append((*ref.span, str(moved)))
 
+    rewrote = ""
     if rewrites:
         # Last first, so earlier offsets stay valid as the text changes.
         for start, end, replacement in sorted(rewrites, reverse=True):
             text = text[:start] + replacement + text[end:]
         DOC.write_bytes(text.encode("utf-8"))
-        print(f"rewrote {len(rewrites)} reference(s) in {rel_display(DOC)}")
+        rewrote = f"rewrote {len(rewrites)} reference(s) in {rel_display(DOC)}"
 
     # Findings are errors, not data: stderr, so stdout stays the clean
     # passing report. Hard errors (the check never ran) already use it.
     if problems:
-        # stdout stays the clean passing report; buffered moves join the
-        # findings on stderr, so a failed --update writes nothing to stdout.
+        # stdout stays the clean passing report; buffered moves, the
+        # rewrite count and verbose ok lines join the findings on stderr,
+        # so a failed --update writes nothing to stdout.
         for move in moves:
             print(move, file=sys.stderr)
+        if rewrote:
+            print(rewrote, file=sys.stderr)
+        for line in ok:
+            print(line, file=sys.stderr)
         print(f"{len(problems)} threat model reference problem(s):", file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
         return 1
 
+    for line in ok:
+        print(line)
+    if rewrote:
+        print(rewrote)
     for move in moves:
         print(move)
 

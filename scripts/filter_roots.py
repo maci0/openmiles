@@ -198,7 +198,7 @@ def main(  # ruff: ignore[complex-structure]
     )
     if isinstance(parser, int):
         return parser
-    parser.usage = "%(prog)s [-h] [--version] filter"
+    parser.usage = "%(prog)s [-h] [--version] [--targets] [--step STEP] [--notes] filter"
     # Optional here so an unrecognized flag is named as the error; a required
     # positional makes argparse report the missing FILTER first and never
     # name the mistyped flag (`filter_roots.py --bogus`). The check below

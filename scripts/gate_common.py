@@ -332,6 +332,23 @@ def version_scan(  # ruff: ignore[complex-structure]
     counts as another argument.
     """
     head = argv[: argv.index("--")] if "--" in argv else list(argv)
+    # A clustered short flag whose first letter is -h (`-hv`, `-hfoo`) is
+    # not the sole -h argparse would answer while ignoring the rest of the
+    # cluster; it names the whole token, as the shell gates name `-hv`.
+    # `-h` alone is handled below, and a `-` cluster starting otherwise
+    # (`-vh`) falls through to argparse's unrecognized-argument error.
+    for token in head:
+        if token.startswith("-h") and token != "-h":
+            try:
+                print(f"{prog}: {token} takes no other arguments", file=sys.stderr)
+            except BrokenPipeError:
+                sys.stdout = None  # type: ignore[assignment]
+                sys.exit(141)
+            except OSError:
+                _die(1)
+            if not _flush_streams():
+                _die(1)
+            return 2
     if argv == ["--version"]:
         # `.version` by name, as check_release_version.py reads it: the first
         # quoted string in the file breaks if a quoted field ever precedes it.

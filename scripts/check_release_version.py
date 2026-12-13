@@ -550,7 +550,9 @@ def post_cut_problems(  # ruff: ignore[too-many-return-statements]
     ]
 
 
-def tagged_problems(version: str, secs: list[tuple[str, str | None, str]]) -> list[str]:
+def tagged_problems(
+    version: str, secs: list[tuple[str, str | None, str]], notes: list[str] | None = None
+) -> list[str]:
     """Report a `.version` that is stale against the last tagged release."""
     bodies = {name: body for name, _, body in secs}
     unreleased_filled = "Unreleased" in bodies and body_has_entries(bodies["Unreleased"])
@@ -564,7 +566,14 @@ def tagged_problems(version: str, secs: list[tuple[str, str | None, str]]) -> li
             ),
         ]
     if tagged is None:
-        print("note: no v* tag reachable from HEAD; skipped the tagged-version check")
+        # Buffered, not printed: main routes notes with the verdict, so a
+        # note about a skipped check never lands on stdout of a failing run.
+        # Without a collector (a direct caller) the note keeps its old
+        # stdout line.
+        if notes is None:
+            print("note: no v* tag reachable from HEAD; skipped the tagged-version check")
+        else:
+            notes.append("note: no v* tag reachable from HEAD; skipped the tagged-version check")
         return []
     if tagged == version and unreleased_filled:
         return [
@@ -609,18 +618,23 @@ def main() -> int:
     problems += link_problems(text, secs)
     problems += sbom_problems(version)
     problems += test_version_problems(version)
-    problems += tagged_problems(version, secs)
+    notes: list[str] = []
+    problems += tagged_problems(version, secs, notes)
     problems += pre_cut_problems(version, secs)
     problems += post_cut_problems(version)
 
     for problem in problems:
         print(problem, file=sys.stderr)
     if problems:
+        for note in notes:
+            print(note, file=sys.stderr)
         print(
             f"{len(problems)} release-version finding(s); see CHANGELOG.md Release process",
             file=sys.stderr,
         )
         return 1
+    for note in notes:
+        print(note)
     print(f"release version {version}: changelog section, foot links, and SBOM agree")
     return 0
 
