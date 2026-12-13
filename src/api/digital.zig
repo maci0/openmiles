@@ -1001,7 +1001,10 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
             std.mem.writeInt(i16, out[o + 2 ..][0..2], @intCast(R), .little);
             o += 4;
         } else if (dest_mono16) {
-            const m: i32 = std.math.clamp(@divTrunc(accL + accR, 2), -32768, 32767);
+            // Floor, not truncation: (32767 + -32768)/2 must be -1, not 0.
+            // @divTrunc rounds toward zero, biasing every odd negative sum
+            // up by half a sample unit.
+            const m: i32 = std.math.clamp(@divFloor(accL + accR, 2), -32768, 32767);
             std.mem.writeInt(i16, out[o..][0..2], @intCast(m), .little);
             o += 2;
         } else if (dest_chan == 2) {
@@ -1012,7 +1015,7 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
             out[o + 1] = @intCast((R >> 8) + 128);
             o += 2;
         } else {
-            out[o] = @intCast((std.math.clamp(@divTrunc(accL + accR, 2), -32768, 32767) >> 8) + 128);
+            out[o] = @intCast((std.math.clamp(@divFloor(accL + accR, 2), -32768, 32767) >> 8) + 128);
             o += 1;
         }
     }

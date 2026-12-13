@@ -1710,11 +1710,12 @@ pub const Sequence = struct {
                 const remaining_f: f64 = @floatFromInt(framesRemaining);
                 tsf.tsf_render_float(soundfont, buffer + (@as(usize, @intCast(framesProcessed)) * 2), @intCast(@as(usize, @intCast(framesRemaining))), 0);
                 const realMsPost = remaining_f * msPerFrame;
-                // This chunk advances by the raw (unclamped) ratio after the
-                // fade, not the clamped product above.
+                // Advance by the same clamped effective rate as the event
+                // chunks above, so the tail clock cannot diverge from them
+                // when a fade drives the ratio below the 0.01 floor.
                 const fade_changed_post = self.advanceTempoFade(realMsPost);
                 framesProcessed += framesRemaining;
-                clock_ms += remaining_f * msPerFrame * self.tempo_ratio;
+                clock_ms += remaining_f * msPerFrame * @max(self.tempo_ratio, 0.01);
                 self.setTimeMs(clock_ms);
                 if (fade_changed_post) msPerFrameEffective = msPerFrame * @max(self.tempo_ratio, 0.01);
                 self.fireBeatCallbacksAt(clock_ms);

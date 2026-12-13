@@ -7463,6 +7463,18 @@ test "AIL_process_digital_audio 8-bit dest forms write floor-shifted codes" {
     try testing.expectEqual([_]u8{ 130, 126 }, mdest8);
 }
 
+test "AIL_process_digital_audio mono downmix floors odd negative sums" {
+    // (32767 + -32768) / 2 is -0.5: floor gives -1, truncation toward
+    // zero gives 0. 16-bit mono dest (format 1) must floor.
+    var stereo_src = [_]i16{ 32767, -32768, -1, 0 };
+    var srcs = [_]openmiles.AILMIXINFO{.{}};
+    srcs[0].Info = .{ .format = 1, .bits = 16, .channels = 2, .rate = 8000, .data_len = stereo_src.len * 2, .data_ptr = @ptrCast(&stereo_src) };
+    var dest: [2]i16 = .{ 9, 9 };
+    const n = api_digital.AIL_process_digital_audio(@ptrCast(&dest), @intCast(dest.len * 2), 8000, 1, 1, @ptrCast(&srcs));
+    try testing.expectEqual(@as(i32, 4), n);
+    try testing.expectEqual([_]i16{ -1, -1 }, dest);
+}
+
 test "Redbook init deinit and default state" {
     const allocator = testing.allocator;
     const rb = try openmiles.Redbook.init(allocator);
