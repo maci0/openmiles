@@ -67,7 +67,7 @@ fn filterPropertyOn(filter: *openmiles.Filter, name: []const u8, before_value: ?
 fn enumerateFilterProperties(next: *?*anyopaque, entry: *openmiles.RIB_INTERFACE_ENTRY) i32 {
     const names = [_][*:0]const u8{ "Cutoff", "Order" };
     const idx: usize = openmiles.enumCursorIndex(next.*);
-    if (idx >= names.len) {
+    if (!(idx < names.len)) {
         next.* = null;
         return 0;
     }

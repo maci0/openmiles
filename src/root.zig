@@ -534,7 +534,7 @@ pub fn getProviderCount() usize {
 pub fn getProviderAt(index: usize) ?*Provider {
     provider_mutex.lockUncancelable(io);
     defer provider_mutex.unlock(io);
-    if (index >= global_providers.items.len) return null;
+    if (!(index < global_providers.items.len)) return null;
     return global_providers.items[index];
 }
 
@@ -1513,7 +1513,7 @@ pub fn setPreference(number: u32, value: i32) i32 {
 /// sizes the mixer pool), so a lost update is a stale pool size, not just
 /// a wrong counter. Saturating at i32 bounds rather than wrapping.
 pub fn addPreference(number: u32, delta: i32) i32 {
-    if (number >= preferences.len) {
+    if (!(number < preferences.len)) {
         log("addPreference: {d} is past the {d}-slot table; {d} was not added\n", .{ number, preferences.len, delta });
         return 0;
     }

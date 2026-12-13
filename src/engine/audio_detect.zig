@@ -396,7 +396,7 @@ pub fn wavInfoBounded(raw: [*]const u8, max_len: usize, info: *anyopaque) i32 {
             const header_bytes: u32 = 4 * @as(u32, num_channels);
             if (block_align <= header_bytes or num_channels == 0) break :blk 0;
             const samples_per_block: u32 = audio_encoding.imaSamplesPerBlock(block_align, num_channels);
-            const blocks: u64 = (@as(u64, data_len) + block_align - 1) / block_align;
+            const blocks: u64 = @divFloor(@as(u64, data_len) + block_align - 1, block_align); // ceil: a partial block counts
             const max64 = blocks * @as(u64, samples_per_block);
             break :blk @intCast(@min(max64, @as(u64, std.math.maxInt(u32))));
         };
@@ -404,7 +404,7 @@ pub fn wavInfoBounded(raw: [*]const u8, max_len: usize, info: *anyopaque) i32 {
             out.samples = @min(fs, derived_max);
         } else out.samples = derived_max;
     } else if (bits_per_sample > 0 and num_channels > 0) {
-        out.samples = @intCast(@min((@as(u64, data_len) * 8) / (@as(u64, bits_per_sample) * num_channels), std.math.maxInt(u32)));
+        out.samples = @intCast(@min(@divFloor(@as(u64, data_len) * 8, @as(u64, bits_per_sample) * num_channels), std.math.maxInt(u32)));
     } else out.samples = 0;
     return 1;
 }

@@ -191,19 +191,20 @@ fn restartLoopOnEnd(self: anytype) bool {
 fn loopFrameOfByte(self: anytype, bytes: u64, bpf: u32) u64 {
     if (@hasField(@TypeOf(self.*), "src_adpcm_block_align")) {
         if (self.src_adpcm_block_align > 0)
-            return (bytes / self.src_adpcm_block_align) *| @as(u64, self.src_adpcm_frames_per_block);
+            return @divFloor(bytes, @as(u64, self.src_adpcm_block_align)) *| @as(u64, self.src_adpcm_frames_per_block);
     }
     // bpf==0 (e.g. pcm_format bits<8 before load) would divide by zero; the
     // caller guards too, but this leaf stays total.
     if (bpf == 0) return 0;
-    return bytes / @as(u64, bpf);
+    return @divFloor(bytes, @as(u64, bpf));
 }
 
 /// The byte offset a loop frame stands for, the inverse of loopFrameOfByte.
+/// Name the division: normalized block index, floored, like loopFrameOfByte.
 pub fn loopByteOfFrame(self: anytype, frame: u64, bpf: u64) u64 {
     if (@hasField(@TypeOf(self.*), "src_adpcm_block_align")) {
         if (self.src_adpcm_block_align > 0 and self.src_adpcm_frames_per_block > 0)
-            return frame / self.src_adpcm_frames_per_block *| self.src_adpcm_block_align;
+            return @divFloor(frame, @as(u64, self.src_adpcm_frames_per_block)) *| self.src_adpcm_block_align;
     }
     return frame *| bpf;
 }
@@ -290,7 +291,8 @@ fn bytePosition(self: anytype) u32 {
 fn seekBytePosition(self: anytype, pos: u32) void {
     if (!self.is_initialized) return;
     const bpf = self.bytesPerFrame();
-    const frame: u64 = if (bpf > 0) (@as(u64, pos) + bpf / 2) / bpf else 0;
+    // Rounded to nearest: (pos + bpf/2) floored by bpf (bpf/2 floors for odd bpf).
+    const frame: u64 = if (bpf > 0) @divFloor(@as(u64, pos) + bpf / 2, bpf) else 0;
     const seek_result = ma.ma_sound_seek_to_pcm_frame(&self.sound, frame);
     if (seek_result != ma.MA_SUCCESS) {
         log("sample seek to byte {d} (frame {d}) failed ({d}: {s}); playback position is unchanged\n", .{ pos, frame, seek_result, maResultDescription(seek_result) });
@@ -444,7 +446,7 @@ fn mixTimeMsToFrames(mix_ms: u64, sample_rate: u32) u64 {
     // no ms-bound clamp short of maxInt at the top of the range. +500 rounds
     // to nearest frame, like msPosition/seekMsPosition; truncation starts
     // every schedule up to a frame early.
-    return @intCast(@min((@as(u128, mix_ms) * rate + 500) / 1000, std.math.maxInt(u64)));
+    return @intCast(@min(@divFloor(@as(u128, mix_ms) * rate + 500, 1000), std.math.maxInt(u64)));
 }
 
 /// PCM frames elapsed on the engine clock; relative playback delays are

@@ -37,7 +37,7 @@ pub fn indexOfFirst(list: anytype, item: anytype) ?usize {
 /// handles in a loop. `fixup` runs only when another entry moved (the removed
 /// one was not last), never for an out-of-range index.
 pub fn removeAt(list: anytype, index: usize, fixup: anytype) void {
-    if (index >= list.items.len) return;
+    if (!(index < list.items.len)) return;
     const moved: ?@TypeOf(list.items[0]) = if (index + 1 < list.items.len) list.items[list.items.len - 1] else null;
     _ = list.swapRemove(index);
     if (moved) |m| fixup(m, index);

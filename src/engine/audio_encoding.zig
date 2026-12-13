@@ -29,7 +29,7 @@ fn wr32(b: []u8, p: *usize, v: u32) void {
 /// Shared by the writers here and the reader in audio_detect.zig so block walk
 /// and sample count cannot drift.
 pub fn imaSamplesPerBlock(block_size: u32, channels: u32) u32 {
-    return (block_size - 4 * channels) * 8 / (4 * channels) + 1;
+    return @divFloor((block_size - 4 * channels) * 8, 4 * channels) + 1;
 }
 
 /// Write the RIFF/WAVE + fmt (IMA ADPCM) + fact + data header for a `data_size`
@@ -46,7 +46,7 @@ fn writeAdpcmWavHeader(
     total_per_ch: u32,
     data_size: u32,
 ) usize {
-    const avg_bps: u32 = @intCast(@min(@as(u64, rate) * block_size / samples_per_block, std.math.maxInt(u32)));
+    const avg_bps: u32 = @intCast(@min(@divFloor(@as(u64, rate) * block_size, samples_per_block), std.math.maxInt(u32)));
     var o: usize = 0;
     @memcpy(buf[o .. o + 4], "RIFF");
     o += 4;
@@ -128,7 +128,7 @@ pub fn wrapAdpcmInWav(alloc: std.mem.Allocator, adpcm: []const u8, block_size: u
     // the wrapped header alone, and the decoder then trusts it over the
     // blocks actually present.
     {
-        const max_total: u64 = @as(u64, (adpcm.len + block_size - 1) / block_size) * samples_per_block;
+        const max_total: u64 = @divFloor(@as(u64, adpcm.len + block_size - 1), block_size) * samples_per_block; // ceil blocks
         if (@as(u64, total_per_ch) > max_total) return error.InvalidParam;
     }
     const data_size: u32 = @intCast(adpcm.len);

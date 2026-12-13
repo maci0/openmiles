@@ -436,7 +436,7 @@ pub fn AIL_minimum_sample_buffer_size(driver_opt: ?*DigitalDriver, rate: i32, fo
     if (channels == 0) channels = 1;
     if (channels > openmiles.ma.MA_MAX_CHANNELS) channels = openmiles.ma.MA_MAX_CHANNELS;
     const bytes_per_channel: u64 = if ((fmt & openmiles.dig_f_16bits_mask) != 0) 2 else 1;
-    const frames = (use_rate * 46 + 999) / 1000;
+    const frames = @divFloor(use_rate * 46 + 999, 1000); // ceil(46 ms of frames)
     const bytes = frames *| channels *| bytes_per_channel;
     return @intCast(@min(@max(bytes, 2048), @as(u64, std.math.maxInt(u32))));
 }

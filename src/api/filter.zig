@@ -74,7 +74,7 @@ pub fn AIL_enumerate_filters(next: *?*anyopaque, dest: *?*Provider, name: *[*:0]
 pub fn AIL_enumerate_filter_attributes(filter: *anyopaque, next: *?*anyopaque, name: *[*:0]const u8) callconv(.winapi) i32 {
     _ = filter;
     const idx: usize = openmiles.enumCursorIndex(next.*);
-    if (idx >= filter_attr_names.len) {
+    if (!(idx < filter_attr_names.len)) {
         // MSSENUM contract: the terminal call clears cursor and destination,
         // so a loop following `next` terminates and a caller reading the name
         // before the return value does not get the first attribute back.
