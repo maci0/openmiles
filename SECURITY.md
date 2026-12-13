@@ -49,8 +49,10 @@ grown/short-read refusal, is the mitigation to test).
   callers/tests linking it directly reach it. Reports against that
   temp-write/sweep logic are in scope; a claim that a shipped game can reach it
   by name alone is not. On Windows that directory comes from `GetTempPathW`;
-  elsewhere from `TMPDIR`, falling back to the game's working directory, so a
-  process that controls that variable chooses where the image lands. Each open
+  elsewhere from `TMPDIR` (`/tmp` when unset; a set-but-unusable value is
+  reported on stderr and refused, then the open falls back to the game's
+  working directory), so a process that controls that variable chooses where
+  the image lands. Each open
   also sweeps that directory for orphaned `om_asi_<random>.dll` images from
   dead processes and deletes matches before writing its own; a sweep deletion,
   a planted file with that exact name shape, or a sweep gone wrong is also in
@@ -72,7 +74,8 @@ grown/short-read refusal, is the mitigation to test).
   shorter than the count remains out of contract.
 - Debug-log disclosure through the Windows debug stream: every enabled record
   also goes through `OutputDebugStringW` to any local process with a debug
-  listener, uncapped by the on-disk 64 MiB limit. A bypass of the
+  listener, capped at the same 64 MiB of wide units as the on-disk log and
+  silent past that cap (file and console sinks continue). A bypass of the
   `OPENMILES_LOG_PATH` refusals (device names and `/dev` nodes refused
   lexically before any open; a pre-planted symlink or non-regular file at
   the chosen path refused and the opened handle re-checked by inode) is

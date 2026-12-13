@@ -1,9 +1,38 @@
 # OpenMiles threat model
 
-Last reviewed: 2026-12-12. Scope: `mss32.dll` deployed next to a game
+Last reviewed: 2026-12-13. Scope: `mss32.dll` deployed next to a game
 executable, the C exports in `src/api/`, the engine in `src/engine/`, the RIB
 plugin loader in `src/rib/`, the vendored headers in `deps/`, and the tagged
 release workflow `.github/workflows/release.yml` that produces the shipped zip.
+
+This pass (2026-12-13) corrected two false mitigation claims and recorded
+controls landed after the 2026-12-12 pass that the model did not name: the
+Windows debug stream is capped at 64 MiB of wide units and silent past it,
+not uncapped (`src/utils/logger.zig:24 max_debug_stream_units`,
+`src/utils/logger.zig:1004 debug_stream_offset`), so `SECURITY.md` no longer
+states otherwise; an unset `TMPDIR` uses `/tmp` silently while a set but
+unusable, empty, or relative value is reported on stderr and refused before
+the game-directory fallback (`src/api/rib.zig:259 TMPDIR`,
+`src/api/rib.zig:273 configuredTempDir`), not already at unset; both
+`mallocPcmWavOut` twins refuse a payload whose 44-byte WAV header would wrap
+or pass the 256 MiB bound before allocating (`src/api/rib.zig:844 mallocPcmWavOut`,
+`src/api/digital.zig:1160 mallocPcmWavOut`); a `-Dsanitize` build refuses an
+ambient `UBSAN_OPTIONS`/`ASAN_OPTIONS` other than the pinned halt-on-error
+spellings and pins them for its children (`build.zig:777 UBSAN_OPTIONS`,
+`Makefile:36 UBSAN_OPTIONS`); gate subprocesses drop the uv/pip index
+environment beside the C steering set, held by a drift check
+(`scripts/check_toolchain_pins.py:1268 gate_index_env_problems`,
+`scripts/gate_common.py:111 deterministic_env`); an unpinned resolver
+prescription (`uvx`, `pip install`, `wget`) in a copied setup block or
+workflow is rejected by the pin gate (`scripts/check_toolchain_pins.py:1449 wget`);
+gate failures go to stderr, never as a pass on stdout, and a clustered `-h`
+(`-hv`) is a bad invocation, not a help answer
+(`scripts/gate_common.py:48 _refuse_as_cli`,
+`scripts/gate_common.py:341 startswith`); and the Sequence data source
+answers seek-to-zero, cursor, and length for miniaudio instead of failing
+them (`src/engine/midi.zig:1664 onSeek`, `src/engine/midi.zig:1686 onGetCursor`,
+`src/engine/midi.zig:1698 onGetLength`). Each is recorded at its boundary
+below (sections 1, 2, 3, 4, 7, History).
 
 This pass (2026-12-12) re-anchored 78 references drifted by the
 orphaned-sample cleanup (`a9c8af0`) with no line-shift residue, and recorded
@@ -358,7 +387,7 @@ security owner must set both.
 | 9a | `AIL_enqueue_event_start` tokens held in the pending-enqueue map (`src/api/v9.zig:559 AIL_enqueue_event_start`) | game to DLL | Memory exhaustion in the game process from repeated starts never ended or cancelled | Mitigated: at most 256 live tokens (`src/engine/miles_events.zig:1223 max_pending_enqueues`), past which the token is returned untracked with an error and no entry retained (`src/engine/miles_events.zig:1223 max_pending_enqueues`); entries removed only by end or cancel (`src/engine/miles_events.zig:1215 g_pending_enqueue`), and shutdown clears leftovers (`src/engine/miles_events.zig:1275 clearPendingEnqueues`) |
 | 10 | Caller-supplied pointer/length pairs trusted as extent within cap | game to DLL | Read/write of game memory on a bad call within 256 MiB | Partial: oversized lengths refused on most sample/file paths (section 1); extent unprovable in ABI within cap |
 | 11 | Debug logging enabled by environment variable | environment to process | Verbose internal logging to disk, paths and asset names disclosed; on Windows also via the debug stream to any local debug listener | Partial: opt-in, 64 MiB caps on both sinks (`src/utils/logger.zig:17 max_log_bytes`, `src/utils/logger.zig:24 max_debug_stream_units`); the stream goes silent at its cap (`src/utils/logger.zig:1004 debug_stream_offset`) |
-| 12 | `TMPDIR` (POSIX) redirects the ASI image write; on Windows `GetTempPathW` confines it to the per-user `TEMP` | environment to process | PE image written into an attacker-chosen directory (POSIX) or the per-user temp directory (Windows) | Unmitigated on POSIX (`src/api/rib.zig:257 TMPDIR`); per-user on Windows (`src/api/rib.zig:222 GetTempPathW`). An accepted but absent `TMPDIR` falls through to `./om_asi_*.dll` in the game directory (`src/api/rib.zig:417 om_asi_`); an overlong Windows temp path likewise falls back to the game directory (`src/api/rib.zig:201 pathFitsUnitLimit`) |
+| 12 | `TMPDIR` (POSIX) redirects the ASI image write; on Windows `GetTempPathW` confines it to the per-user `TEMP` | environment to process | PE image written into an attacker-chosen directory (POSIX) or the per-user temp directory (Windows) | Unmitigated on POSIX (`src/api/rib.zig:257 TMPDIR`); per-user on Windows (`src/api/rib.zig:222 GetTempPathW`). Unset uses `/tmp` silently; a set but empty, relative, or too-long value is reported on stderr and refused (`src/api/rib.zig:273 configuredTempDir`, `src/api/rib.zig:320 reportTempDir`), then the open falls back to `./om_asi_*.dll` in the game directory (`src/api/rib.zig:417 om_asi_`); an accepted `TMPDIR` that is missing or unwritable falls back the same way at create time; an overlong Windows temp path likewise falls back to the game directory (`src/api/rib.zig:201 pathFitsUnitLimit`) |
 | 13 | Release zip substituted/stale before reaching users | build to user | Unverifiable DLL installed as trusted component | Mitigated (tagged): provenance before draft publish (`.github/workflows/release.yml:651 provenance`, `.github/workflows/release.yml:673 draft`), and an unpublished draft is deleted on failure or cancellation (`always()` guard at `.github/workflows/release.yml:689 always`); non-tagged builds unattested |
 
 ## 1. Game process boundary
@@ -659,7 +688,7 @@ download, or mod pack reaches.
 | Handle-named stream | `AIL_open_stream` (`src/api/stream.zig:27 AIL_open_stream`) -> `handleFromStreamName` (`src/api/stream.zig:140 handleFromStreamName`), `readRiffFromHandle` (`src/api/stream.zig:165 readRiffFromHandle`) | A filename of two or four backslashes plus decimal is parsed as a raw Win32 handle integer and `ReadFile`d from its current position; the handle stays the caller's. Refused unless `GetFileType` reports a disk file, so a pipe/console/device handle is not consumed as RIFF bytes. Bounded only by the RIFF body check (`src/api/stream.zig:170 BadRiffSize`, 256 MiB). A handle-shaped name never reaches the filesystem branch. |
 | ASI stream file open | Built-in ASI stream open (`src/engine/asi.zig:100 openmiles_ASI_stream_open`) -> `ASI_Stream_Impl.open` (`src/engine/asi.zig:53 open`) -> `ma_decoder_init_memory` (`src/engine/asi.zig:74 ma_decoder_init_memory`) | The startup provider publishes "ASI stream open" as a RIB function token (`src/engine/asi.zig:161 ASI`), so a game or plugin holding that interface opens streamed (not whole-file) decode by path. Unlike the whole-file loaders it stats first and refuses an empty file or one past the shared 256 MiB cap (`src/engine/asi.zig:63 readWholeFile`) before miniaudio opens it; within cap the decoder trusts the file. Advertised input types are `.mp3`/`.wav`/`.flac` only (token at `src/engine/asi.zig:165 Input`); `.ogg` has no decoder compiled in. |
 | In-memory decompress | `AIL_decompress_ASI` (`src/api/rib.zig:917 AIL_decompress_ASI`) -> `ma_decoder_init_memory` (`src/api/rib.zig:922 ma_decoder_init_memory`) | Length-carrying image decoded by vendored miniaudio to PCM WAV. Decoded output in `all_pcm` (`src/api/rib.zig:945 all_pcm`) is capped at the shared 256 MiB bound, so a small compressed image cannot expand without limit; the decoder length-hint reservation is capped at the same bound (`src/api/rib.zig:957 hint`). Same hint cap, at half the bound, on the `decodeWavToPcm` path (`src/engine/audio_encoding.zig:418 hint`). |
-| ADPCM / ASI compress and decompress | `AIL_compress_ADPCM` (`src/api/digital.zig:1185 AIL_compress_ADPCM`), `AIL_decompress_ADPCM` (`src/api/digital.zig:1257 AIL_decompress_ADPCM`), `AIL_compress_ASI` (`src/api/rib.zig:872 AIL_compress_ASI`) | All three cap the declared source at 256 MiB before reading (`src/api/digital.zig:1194 max_file_load_bytes`, `src/api/digital.zig:1273 max_file_load_bytes`, `src/api/rib.zig:883 max_file_load_bytes`); `AIL_decompress_ADPCM` also caps the samples-derived output. `AIL_compress_DLS` (`src/api/dls.zig:303 AIL_compress_DLS`) always fails and reads nothing. |
+| ADPCM / ASI compress and decompress | `AIL_compress_ADPCM` (`src/api/digital.zig:1185 AIL_compress_ADPCM`), `AIL_decompress_ADPCM` (`src/api/digital.zig:1257 AIL_decompress_ADPCM`), `AIL_compress_ASI` (`src/api/rib.zig:872 AIL_compress_ASI`), `AIL_decompress_ASI` output (`src/api/rib.zig:1022 mallocPcmWavOut`) | All three cap the declared source at 256 MiB before reading (`src/api/digital.zig:1194 max_file_load_bytes`, `src/api/digital.zig:1273 max_file_load_bytes`, `src/api/rib.zig:883 max_file_load_bytes`); `AIL_decompress_ADPCM` also caps the samples-derived output. Both WAV-output twins refuse a payload whose 44-byte header would wrap `u32` or pass the 256 MiB bound before allocating (`src/api/digital.zig:1160 mallocPcmWavOut`, `src/api/rib.zig:844 mallocPcmWavOut`), so neither copy can wrap into an undersized `malloc` in ReleaseFast or truncate `outsize`. `AIL_compress_DLS` (`src/api/dls.zig:303 AIL_compress_DLS`) always fails and reads nothing. |
 | Legacy stream open | `AIL_open_stream_ex` (`src/api/stream.zig:13 AIL_open_stream_ex`) | v3-only spelling (in `never_export` at `src/main.zig:887 AIL_open_stream_ex`); forwards to `AIL_open_stream`, so same caps as the Audio file row. `AIL_open_stream_by_sample` is likewise never exported and is a null stub. |
 | Redbook (CD) device | `AIL_redbook_open` (`src/api/redbook.zig:6 AIL_redbook_open`), `AIL_redbook_eject` (`src/api/redbook.zig:57 AIL_redbook_eject`) | Software emulation only: no drive is opened, `AIL_redbook_tracks` is always 0 (`src/api/redbook.zig:52 AIL_redbook_tracks`), eject/retract are no-ops. No file, device, or network surface; the `drive` index is only logged. Handle count capped at 16 (`src/engine/redbook.zig:19 max_open_redbooks`). |
 | MP3 frame walk | `AIL_inspect_MP3` (`src/api/v7.zig:870 AIL_inspect_MP3`), `AIL_enumerate_MP3_frames` (`src/api/v7.zig:892 AIL_enumerate_MP3_frames`) | Frame walk bounded by image, not frame count (`src/engine/mp3.zig:190 enumerateFrames`). |
@@ -746,11 +775,13 @@ convertibility at `src/api/rib.zig:222 GetTempPathW`.
   in-memory ASI image is written to. Any process that can set the game's
   environment chooses where a PE image is written and loaded from. Surrounding
   whitespace is trimmed before use, as for `OPENMILES_DEBUG`; an empty (after
-  trimming), too long, or relative `TMPDIR` is refused
-  (`src/api/rib.zig:320 reportTempDir`), and a set one that does not exist
-  falls through to the cwd-relative `./om_asi_*.dll` form
-  (`src/api/rib.zig:417 om_asi_`), i.e. the game directory. Unset uses
-  `/tmp` silently. Unmitigated.
+  trimming), too long, or relative `TMPDIR` is refused and reported once on
+  stderr (`src/api/rib.zig:273 configuredTempDir`,
+  `src/api/rib.zig:320 reportTempDir`), and an accepted one that is missing
+  or unwritable falls back at create time to the cwd-relative
+  `./om_asi_*.dll` form (`src/api/rib.zig:417 om_asi_`), i.e. the game
+  directory. Unset uses `/tmp` silently (no report: nothing was
+  misconfigured). Unmitigated.
 - `GetTempPathW` (`src/api/rib.zig:222 GetTempPathW`): on Windows `TEMP` is
   per-user, so the write is confined to the user's profile. A directory leaving
   no room for the file name under `MAX_PATH` (decided by the long-path opt-in,
@@ -987,7 +1018,19 @@ Gaps:
   (`scripts/check_toolchain_pins.py:1376 download_transport_problems`) over
   both workflows and `CONTRIBUTING.md` (`CONTRIBUTING.md:41 curl`,
   `CONTRIBUTING.md:49 curl`). A fetch added outside those three files is
-  outside this gate.
+  outside this gate. The same pin gate rejects an unpinned resolver
+  prescription retyped into those files: a command-form `uvx`, `pip install`,
+  or `wget` names no version or digest, so it bypasses every pin above
+  (`scripts/check_toolchain_pins.py:1449 wget`); prose naming a command is
+  not a prescription. A `-Dsanitize` build likewise refuses an ambient
+  `UBSAN_OPTIONS`/`ASAN_OPTIONS` other than the pinned halt-on-error
+  spellings and pins them for its children (`build.zig:777 UBSAN_OPTIONS`,
+  `Makefile:36 UBSAN_OPTIONS`), so steering cannot soften the sanitizer
+  verdict into print-and-pass. Gate failures themselves go to stderr, never
+  as a pass on stdout, and a clustered `-h` (`-hv`, `-hfoo`) is a bad
+  invocation beside another token, not a help answer
+  (`scripts/gate_common.py:48 _refuse_as_cli`,
+  `scripts/gate_common.py:341 startswith`).
 
 ## 4a. Plugin load without a scan
 
@@ -1147,7 +1190,8 @@ Gaps:
 | ELF segment read refuses offset past 2^63 | `src/utils/dynlib.zig:127 at_sum` | A segment offset plus progress at or past 2^63 panicking in Debug under the portable positional read (the kernel answers EINVAL); refused as a truncated image before the read, with no Linux-syscall ABI compiled in |
 | Release draft cleaned on cancel; packager suffix refusal | `.github/workflows/release.yml:689 always`, `scripts/package_release.sh:353 basename` | An unpublished draft stranded by a cancelled run looking like a release; an output archive name without `.zip` destroying an existing file for an archive Info-ZIP would write elsewhere |
 | Build-environment steering refused or stripped | `build.zig:732 environ_map`, `Makefile:110 unexport`, `Makefile:134 unexport`, `scripts/gate_common.py:111 deterministic_env`, `scripts/check_toolchain_pins.py:180 AMBIENT_STEERING` | Ambient C-steering (`CPATH`, `*_INCLUDE_PATH`, `LIBRARY_PATH`, Nix family, the `PKG_CONFIG` family naming the lookup executable and steering its `.pc` search), Zig cache/stdlib redirection, and git-location variables changing what is compiled or which tree gates read while `zig version` still reports the pin; direct `zig build` refuses, `make` unexports, gates drop the same set, and a drift check holds the five literal copies to one set; the ambient zip steering names (`ZIPOPT`/`ZIP`) ride the same set and drift check (section 4) |
-| uv index environment cleared, config closed | `Makefile:932 uv`, `Makefile:927 uv`, `.github/workflows/ci.yml:226 uv`, `scripts/check_toolchain_pins.py:1068 uv_workflow_ambient_problems` | A job-level `UV_INDEX*` variable or stray `uv.toml` widening resolution past the named PyPI `--default-index` despite `--require-hashes` (hashes prove bytes against the pinned file, not the index they came from); `make setup-parity` (`Makefile:957 setup-parity`) installs the pefile tree under the same clearing with a `REQUIREMENTS_SHA256` digest check first (`Makefile:960 REQUIREMENTS_SHA256`), so the manual parity path is not the unguarded copy of `setup-tools` |
+| uv index environment cleared, config closed | `Makefile:932 uv`, `Makefile:927 uv`, `.github/workflows/ci.yml:226 uv`, `scripts/check_toolchain_pins.py:1068 uv_workflow_ambient_problems`, `scripts/check_toolchain_pins.py:1268 gate_index_env_problems`, `scripts/gate_common.py:111 deterministic_env` | A job-level `UV_INDEX*` variable or stray `uv.toml` widening resolution past the named PyPI `--default-index` despite `--require-hashes` (hashes prove bytes against the pinned file, not the index they came from); a gate run directly also spawns subprocesses through `deterministic_env`, which scrubs the index set beside the C steering set, held to the prescribes' set by `gate_index_env_problems` so the direct and `make` paths cannot diverge; `make setup-parity` (`Makefile:957 setup-parity`) installs the pefile tree under the same clearing with a `REQUIREMENTS_SHA256` digest check first (`Makefile:960 REQUIREMENTS_SHA256`), so the manual parity path is not the unguarded copy of `setup-tools` |
+| Unpinned resolver prescription rejected; sanitizer verdict unsteerable; gate failures off stdout | `scripts/check_toolchain_pins.py:1449 wget`, `build.zig:777 UBSAN_OPTIONS`, `Makefile:36 UBSAN_OPTIONS`, `scripts/gate_common.py:48 _refuse_as_cli`, `scripts/gate_common.py:341 startswith` | A retyped `uvx`/`pip install`/`wget` in a setup block or workflow resolving unreviewed bytes past every pin; an ambient `UBSAN_OPTIONS`/`ASAN_OPTIONS` (`halt_on_error=0`, `detect_leaks=0`) softening a `-Dsanitize` verdict to print-and-pass (any value other than the pinned spellings is refused, the pins are put into children); a gate failure printed to stdout reading as a pass to a piped consumer, or a clustered `-hv` answered as help while the rest of the cluster is ignored |
 | Whole-file read cap on the sample loader | `src/engine/digital.zig:2281 limits.max_file_load_bytes` | Oversized audio file through `AIL_open_stream` / `AIL_quick_load` on the direct-filesystem branch; the VFS branch is covered by the shared cap above |
 | Shared open seam refuses a non-regular path | `src/utils/fs_compat.zig:384 openFile`, `src/utils/limits.zig:39 isRegularKind` | A FIFO, device, or directory at a whole-file read path (`readWholeFile` at `src/utils/file_io.zig:169 openFile`, `AIL_file_read` at `src/root.zig:378 openFile`, `Sample.loadFromFile` at `src/engine/digital.zig:2269 openFile`) blocking the caller thread on open or loading a directory's stat length as a file image; refused by pre-open stat and by post-open kind check on the opened handle (and its case-insensitive retry), a symlink to a regular file still opening (test `src/utils/fs_compat.zig:697 test`). `isRegularKind` accepts only a proven `.file`; an unclassified `.unknown` (a Windows junction) is refused everywhere, closing the staged-write pre-rename stat and the logger append gate it also guards |
 | ASI stream whole-file read cap, 256 MiB | `src/engine/asi.zig:63 readWholeFile` | An ASI-stream file past the shared image bound (or empty) reaching miniaudio `ma_decoder_init_memory`, whose header/stat-derived allocation had no cap on this path; the decoder extent is the capped allocation (`src/utils/file_io.zig:185 max_file_load_bytes`), a short read is refused (`src/utils/file_io.zig:192 ReadFailed`) and a file grown past its stat during the read is refused (`src/utils/file_io.zig:198 sameLengthAfterRead`), never decoded truncated |
@@ -1162,6 +1206,7 @@ Gaps:
 | Build/CI gates fail closed on unreadable inputs | `scripts/check_exports.py:105 carries`, `scripts/check_header.py:812 _CompileRun`, `scripts/check_test_collection.py:76 _read_src`, `scripts/check_release_version.py:348 _is_ancestor`, `scripts/check_build_modes.py:252 missing_unoptimized_steps` | A shipped-mode gate passing on a swallowed read failure: a missing export-binary read or a non-UTF-8 export name, a failed UML compile probe, an unreadable test source, a missing `git merge-base` answer, or a failed unoptimized-step scan; each now exits nonzero or is refused rather than reading as a pass |
 | Gate diagnostics spell paths with `/` on Windows | `scripts/gate_common.py:96 rel_display` | A Windows gate finding naming `src\engine\asi.zig`, matching neither the docs/`file:line` spelling nor a substring check against it; diagnostics only, filesystem access keeps the native path |
 | Sequence controller/bank state reset on load and seek | `src/engine/midi.zig:1872 channel_bank`, `src/engine/midi.zig:2099 channel_bank`, `src/api/midi.zig:469 recordController` | A reused sequence handle reporting the predecessor file's bank select (the `AIL_controller_value` shadow cleared with it) or a seek past a bank select leaving the old bank reported to the timbre callback; `AIL_register_ICA_array` now records its controllers like every other CC entry point instead of reaching only the synth |
+| Sequence data-source seek, cursor, length answered | `src/engine/midi.zig:1664 onSeek`, `src/engine/midi.zig:1686 onGetCursor`, `src/engine/midi.zig:1698 onGetLength`, `src/engine/midi.zig:77 velocityGain` | The miniaudio sound wrapping a `Sequence` failing every seek, cursor, and length query (start, position, duration reads as broken/absent downstream); seek accepts frame 0 and rejects the rest instead of replaying under `state_mutex` from the vtable hook, cursor and length derive from the file-tempo clock with rate 0 reporting 0, saturating. Note-on velocity bytes above 127 clamp at full gain in the same pass instead of scaling past unity (255 gave 2.0) |
 | Declared container size cap, 256 MiB | `src/engine/audio_detect.zig:23 max_declared_image_size` | Lying RIFF/FORM headers |
 | Pointer image cap, 256 MiB | `src/engine/dls_container.zig:89 max_ptr_image_size` | Lying DLS container sizes over bare pointers |
 | Bounds-checked offset read | `src/engine/soundbank.zig:297 rdU32` | Every BANK offset and count |
@@ -1197,7 +1242,7 @@ Gaps:
 | Capture ring bounded, pre-allocated, no allocation on audio thread | `src/engine/input.zig:33 max_buffer_bytes`, `src/engine/input.zig:139 captureCallback` | Unbounded mic retention, callback allocator stall. Does not mitigate consent/privacy. |
 | Handle-stream RIFF size rejection, 256 MiB | `src/api/stream.zig:170 BadRiffSize` | Handle-named stream allocating past cap from lying RIFF body. Handle itself is caller-trusted. |
 | `AIL_sprintf` output ceiling, 4096 | `src/bindings/c_impl.c:49 AIL_SPRINTF_MAX` | Unbounded formatted output length. Over-long output refused whole (empty result); a caller buffer smaller than the documented 4096 still overruns on short output, which the length-less ABI cannot prevent. |
-| Log cap, 64 MiB; staged/spill emit (no per-record disk write) | `src/utils/logger.zig:17 max_log_bytes`, `src/utils/logger.zig:68 log_stage_bytes`, `src/utils/logger.zig:76 log_spill_bytes`, `src/utils/logger.zig:979 emit` | Unbounded debug log growth (capped on disk) and a synchronous disk wait per record on game/audio threads. Records stage (8 KiB), spill in order past a full stage, and drop counted once on stderr when the spill is full or the lock is contended (`src/utils/logger.zig:986 tryLock`); both buffers drain only at `deinit`, so a crash loses staged records, and at drain the cap is re-checked so bytes staged while under it cannot write past `max_log_bytes` (over-cap bytes drop whole, no split record) (`src/utils/logger.zig:930 flushStageLocked`). The Windows `OutputDebugStringW` sink (`src/utils/logger.zig:1001 OutputDebugStringW`) has no cap; records there go to any local debug listener, sanitized like the file. |
+| Log cap, 64 MiB; staged/spill emit (no per-record disk write) | `src/utils/logger.zig:17 max_log_bytes`, `src/utils/logger.zig:68 log_stage_bytes`, `src/utils/logger.zig:76 log_spill_bytes`, `src/utils/logger.zig:979 emit` | Unbounded debug log growth (capped on disk) and a synchronous disk wait per record on game/audio threads. Records stage (8 KiB), spill in order past a full stage, and drop counted once on stderr when the spill is full or the lock is contended (`src/utils/logger.zig:986 tryLock`); both buffers drain only at `deinit`, so a crash loses staged records, and at drain the cap is re-checked so bytes staged while under it cannot write past `max_log_bytes` (over-cap bytes drop whole, no split record) (`src/utils/logger.zig:930 flushStageLocked`). The Windows `OutputDebugStringW` sink (`src/utils/logger.zig:1001 OutputDebugStringW`) is capped at the same 64 MiB of wide units (`src/utils/logger.zig:24 max_debug_stream_units`, spent counted at `src/utils/logger.zig:1004 debug_stream_offset`, reset by `deinit` at `src/utils/logger.zig:530 debug_stream_offset`) and goes silent past the cap while file and console continue; records there go to any local debug listener, sanitized like the file. |
 | `AIL_mem_write` owned-growth cap, 256 MiB | `src/api/v8.zig:676 max_file_load_bytes` | Owned in-memory stream doubling realloc past the file-load bound; close copy in `AIL_mem_close` then bounded by capped length |
 | `AIL_mem_read`/`AIL_mem_prints` past-bound refusal, whole | `src/api/v8.zig:636 max_file_load_bytes`, `src/api/v8.zig:625 max_file_load_bytes`, `src/api/v8.zig:663 max_file_load_bytes` | A lying read count or over-long string clamping to the 256 MiB bound and copying toward it past a short caller destination (the write side already refused whole); within the bound the copy is still sized by the count, so destination extent stays caller-contract |
 | Repeat `AIL_lock_channel` returns held channel | `src/engine/midi.zig:918 lockChannel` | A retried or double lock during init allocating a second slot per call until one driver claims all 15 lockable channels (channel 9 excluded) and every other driver's lock answers -1 for the process life; the repeat check runs first under the same lock, so racing repeats still claim at most one slot |
