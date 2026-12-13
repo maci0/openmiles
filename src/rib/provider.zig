@@ -660,7 +660,12 @@ pub const Interface = struct {
     pub fn tokenFor(self: *const Interface, name: []const u8) ?usize {
         var buf: [128]u8 = undefined;
         const key = textkey.writeFoldedIfFits(&buf, name) orelse {
-            const heap = textkey.allocFolded(self.allocator, name) catch return null;
+            // No heap: past the stack scratch this is a long name, and a
+            // failed fold must not read as a miss (see tokenForType).
+            const heap = textkey.allocFolded(self.allocator, name) catch |err| {
+                log("Interface.tokenFor: cannot fold lookup name '{s}' ({any}); the entry reads as not found\n", .{ name, err });
+                return null;
+            };
             defer self.allocator.free(heap);
             const i = self.index.get(heap) orelse return null;
             return self.order.items[i].token;
@@ -674,7 +679,14 @@ pub const Interface = struct {
     pub fn tokenForType(self: *const Interface, name: []const u8, want: RIB_ENTRY_TYPE) ?usize {
         var buf: [128]u8 = undefined;
         const key = textkey.writeFoldedIfFits(&buf, name) orelse {
-            const heap = textkey.allocFolded(self.allocator, name) catch return null;
+            // A failed fold (out of memory) is not a miss: without this line
+            // a registered entry past the 128-byte scratch reads as absent
+            // under allocation pressure, indistinguishable from a name that
+            // was never registered, with nothing in the log either.
+            const heap = textkey.allocFolded(self.allocator, name) catch |err| {
+                log("Interface.tokenForType: cannot fold lookup name '{s}' ({any}); the entry reads as not found\n", .{ name, err });
+                return null;
+            };
             defer self.allocator.free(heap);
             const i = self.index.get(heap) orelse return null;
             const entry = self.order.items[i];

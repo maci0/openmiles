@@ -41,6 +41,24 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.27] - 2026-12-13
+
+### Fixed
+
+- File-size checks after a read no longer pass a failed re-stat off as a
+  size change: `sameLengthAfterRead` returns `error.StatFailed` and each
+  loader logs the stat failure separately from a grown or shrunk file.
+  ELF fixup failures in the plugin loader now name their cause.
+- RIB interface lookups log a failed name fold instead of reading it as
+  a miss: `Interface.tokenFor`/`tokenForType` in `src/rib/provider.zig`
+  log the lookup name and the fold error when a name past the 128-byte
+  stack scratch cannot be folded (out of memory), so a registered entry
+  is distinguishable from an absent one in the log.
+- An unterminated C-string field in an event step now logs why the step
+  is refused: `EventConstruct.fieldCStr` routes the refusal through
+  `markFailed`, so `close()` still refuses the truncated build and the
+  log names the cause instead of dropping the step silently.
+
 ## [0.14.26] - 2026-12-13
 
 ### Fixed
@@ -4718,7 +4736,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.26...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.27...HEAD
+[0.14.27]: https://github.com/maci0/openmiles/compare/v0.14.26...v0.14.27
 [0.14.26]: https://github.com/maci0/openmiles/compare/v0.14.25...v0.14.26
 [0.14.25]: https://github.com/maci0/openmiles/compare/v0.14.24...v0.14.25
 [0.14.24]: https://github.com/maci0/openmiles/compare/v0.14.23...v0.14.24

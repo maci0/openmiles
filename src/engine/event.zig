@@ -267,7 +267,11 @@ pub const EventConstruct = struct {
             // An unterminated field refuses the step (failed flag) instead of
             // scanning past the caller's allocation into the field text.
             const s = file_limits.boundedCString(@ptrCast(ptr), file_limits.max_caller_string_bytes) orelse {
-                self.failed = true;
+                // Through markFailed, not a bare flag: close() refuses the
+                // build either way, but only markFailed logs why the step
+                // vanished (an unterminated caller string has no text to
+                // name, so the pointer is the only identifier left).
+                self.markFailed();
                 return;
             };
             self.fieldStr(s);
