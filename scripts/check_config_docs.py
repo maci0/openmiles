@@ -141,6 +141,38 @@ def document_problems(path: Path, text: str, required: list[tuple[str, str]]) ->
     return bad
 
 
+def env_document_problems(logger: str, rib: str, readme: str) -> list[str]:
+    """Report documented env names the sources no longer read, or vice versa."""
+    problems: list[str] = []
+    for name in ("OPENMILES_DEBUG", "OPENMILES_LOG_PATH"):
+        if f'"{name}"' not in logger:
+            rel = rel_display(LOGGER)
+            print(
+                f"{rel} STALE     the {name} read: no such env name in the logger",
+                file=sys.stderr,
+            )
+            problems.append(f"{LOGGER.name} {name}")
+        problems += document_problems(README, readme, [(f"the {name} variable", name)])
+    if '"TMPDIR"' not in rib:
+        rel = rel_display(RIB)
+        print(
+            f"{rel} STALE     the TMPDIR read: no such env name in rib",
+            file=sys.stderr,
+        )
+        problems.append(f"{RIB.name} TMPDIR")
+    problems += document_problems(README, readme, [("the TMPDIR variable", "TMPDIR")])
+    if "GetTempPathW" not in rib:
+        rel = rel_display(RIB)
+        print(
+            f"{rel} STALE     the Windows temp read: no GetTempPathW in rib",
+            file=sys.stderr,
+        )
+        problems.append(f"{RIB.name} GetTempPathW")
+    for name in ("TMP", "TEMP"):
+        problems += document_problems(README, readme, [(f"the Windows {name} variable", name)])
+    return problems
+
+
 def main() -> int:
     """Run the gate: exit 0 when every documented value matches, 1 when not.
 
@@ -255,38 +287,7 @@ def main() -> int:
     # default. Logger names OPENMILES_DEBUG/LOG_PATH on both platforms;
     # rib names TMPDIR on POSIX and resolves TMP/TEMP only through
     # GetTempPathW, so those never appear as a literal read.
-    for name in ("OPENMILES_DEBUG", "OPENMILES_LOG_PATH"):
-        if f'"{name}"' not in logger:
-            rel = rel_display(LOGGER)
-            print(
-                f"{rel} STALE     the {name} read: no such env name in the logger",
-                file=sys.stderr,
-            )
-            problems.append(f"{LOGGER.name} {name}")
-        problems += document_problems(
-            README, readme, [(f"the {name} variable", name)]
-        )
-    if '"TMPDIR"' not in rib:
-        rel = rel_display(RIB)
-        print(
-            f"{rel} STALE     the TMPDIR read: no such env name in rib",
-            file=sys.stderr,
-        )
-        problems.append(f"{RIB.name} TMPDIR")
-    problems += document_problems(
-        README, readme, [("the TMPDIR variable", "TMPDIR")]
-    )
-    if "GetTempPathW" not in rib:
-        rel = rel_display(RIB)
-        print(
-            f"{rel} STALE     the Windows temp read: no GetTempPathW in rib",
-            file=sys.stderr,
-        )
-        problems.append(f"{RIB.name} GetTempPathW")
-    for name in ("TMP", "TEMP"):
-        problems += document_problems(
-            README, readme, [(f"the Windows {name} variable", name)]
-        )
+    problems += env_document_problems(logger, rib, readme)
 
     for value in (*on_values, *off_values):
         spelled = f"`{value}`"

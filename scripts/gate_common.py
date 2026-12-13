@@ -180,6 +180,49 @@ def rel_display(path: Path) -> str:
         return path.as_posix()
 
 
+def _pinned_epoch(env: dict[str, str]) -> str:
+    """Return the ambient epoch validated, or "0" when unset.
+
+    Raises:
+        ValueError: the epoch is set but empty or not a non-negative integer.
+
+    """
+    if "SOURCE_DATE_EPOCH" not in env:
+        return "0"
+    epoch = env["SOURCE_DATE_EPOCH"]
+    if not epoch:
+        msg = (
+            "SOURCE_DATE_EPOCH is set but empty; run without SOURCE_DATE_EPOCH= "
+            "to use 0 for gate subprocesses, or set it to a non-negative integer epoch"
+        )
+        raise ValueError(msg)
+    if not epoch.isascii() or not epoch.isdigit():
+        msg = (
+            f"SOURCE_DATE_EPOCH={epoch!r} is not a non-negative integer; "
+            "set it to seconds since the Unix epoch, e.g. SOURCE_DATE_EPOCH=1750000000, "
+            "or unset it"
+        )
+        raise ValueError(msg)
+    return epoch
+
+
+def _check_extra(extra: dict[str, str]) -> None:
+    """Refuse `extra` names this module pins or drops.
+
+    Raises:
+        ValueError: `extra` names a pinned or dropped variable.
+
+    """
+    pinned_or_dropped = _PINNED_OR_DROPPED_ENV
+    for var in extra:
+        if var in pinned_or_dropped or var.startswith(("GIT_CONFIG", "GIT_TRACE")):
+            msg = (
+                f"deterministic_env extra names {var!r}, which this function "
+                "pins or drops; rename the caller variable instead"
+            )
+            raise ValueError(msg)
+
+
 def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """Environment for gate subprocesses, pinned like the Makefile.
 
@@ -192,24 +235,13 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     selection (GIT_DIR and kin): a stray GIT_DIR once changed
     check_release_version.py's verdict outright, reading a different
     repository than the checkout it gates.
-
-    Raises:
-        ValueError: `extra` names a variable this function pins or drops.
-
     """
     # `extra` must not reintroduce what this function pins or drops: a
     # caller naming a dropped steering variable (or a pinned LC_ALL/TZ/
     # epoch) would silently undo the pin, so refuse it here, the one
     # place every gate subprocess builds its environment.
     if extra:
-        pinned_or_dropped = _PINNED_OR_DROPPED_ENV
-        for var in extra:
-            if var in pinned_or_dropped or var.startswith(("GIT_CONFIG", "GIT_TRACE")):
-                msg = (
-                    f"deterministic_env extra names {var!r}, which this function "
-                    "pins or drops; rename the caller variable instead"
-                )
-                raise ValueError(msg)
+        _check_extra(extra)
     env = dict(os.environ)
     # FILTER is `make`'s test-subset knob, exported into every recipe
     # shell: a gate subprocess must not inherit it, or a `make check`
@@ -225,23 +257,7 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     # stamping gate objects at the epoch while `make` refuses the same export
     # would let a direct gate run pass over a misconfiguration `make lint`
     # rejects at parse time.
-    if "SOURCE_DATE_EPOCH" in env:
-        epoch = env["SOURCE_DATE_EPOCH"]
-        if not epoch:
-            msg = (
-                "SOURCE_DATE_EPOCH is set but empty; run without SOURCE_DATE_EPOCH= "
-                "to use 0 for gate subprocesses, or set it to a non-negative integer epoch"
-            )
-            raise ValueError(msg)
-        if not epoch.isascii() or not epoch.isdigit():
-            msg = (
-                f"SOURCE_DATE_EPOCH={epoch!r} is not a non-negative integer; "
-                "set it to seconds since the Unix epoch, e.g. SOURCE_DATE_EPOCH=1750000000, "
-                "or unset it"
-            )
-            raise ValueError(msg)
-    else:
-        epoch = "0"
+    epoch = _pinned_epoch(env)
     env["SOURCE_DATE_EPOCH"] = epoch
     for var in (
         "CFLAGS",

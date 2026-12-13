@@ -5,10 +5,7 @@
 # Enforced by `make lint` (ruff check + ruff format --check); run directly with
 #   ruff check . && ruff format --check .
 #
-# Not selected: T20/T201 (printing the report is the job), ANN001/ANN201,
-# D103 and D401 (annotating every script's internals and documenting every
-# three-line accessor in imperative mood in one pass dwarfs those scripts;
-# see the per-file ignores below, which shrink that set file by file), D203/D213
+# Not selected: T20/T201 (printing the report is the job), D203/D213
 # (incompatible halves of D211/D212), CPY (no file carries a copyright
 # notice, so it would fail every script), DOC201 (docstring Returns
 # completeness gaps; DOC102/DOC202/DOC403/DOC502, DOC402 and DOC501 run,
@@ -35,10 +32,14 @@
 # file-wide ignore, so a new complex function in the same file still fails;
 # re-measure with `ruff check --isolated --select C901`. check_exports.main
 # also carries PLR0912 (13 branches): the missing-positional check that names
-# a mistyped flag instead of the absent DLLs.
+# a mistyped flag instead of the absent DLLs. Three more functions that
+# crossed the line (check_config_docs.main, gate_common.deterministic_env,
+# gen_sbom.nested_components) were split into helpers instead of carrying
+# new ignores, so the scoped set stays those five.
 #
 # Preview is on for lint only (`[lint] preview`, so the formatter keeps its
-# stable output): PLR0914 (too-many-locals), PLR6201 (literal-membership),
+# stable output): PLR0914 (too-many-locals), PLR0917 (too-many-positional-arguments),
+# PLR6201 (literal-membership),
 # S404 (suspicious-subprocess-import), DOC402 (docstring-missing-yields) and
 # RUF105 (`# noqa` -> `# ruff: ignore`) run. PLR0914's one violation
 # (check_config_docs.main, 18 locals; file-scoped below, like the ANN/D
@@ -102,6 +103,7 @@ select = [
     "RET",  # return statements
     "RUF",  # ruff-specific
     "unused-noqa",  # unused-noqa: stale suppressions fail (named explicitly; prefix-only selects miss it)
+    "too-many-positional-arguments", # PLR0917: positional-arg count (tree passes; preview)
     "S",    # flake8-bandit
     "SIM",  # simplify
     "SLF",  # private member access
@@ -202,22 +204,15 @@ max-complexity = 10
 # import subprocess for fixed-argv gate calls, and PLR0914 on
 # check_config_docs.main (18 locals). New files get neither for free.
 [lint.per-file-ignores]
-"scripts/check_build_modes.py" = []
 "scripts/check_config_docs.py" = ["too-many-locals"]
 "scripts/check_examples.py" = ["suspicious-subprocess-import"]
-"scripts/check_exports.py" = []
 "scripts/check_header.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood", "suspicious-subprocess-import"]
-"scripts/check_release_archive.py" = []
 "scripts/check_release_version.py" = ["suspicious-subprocess-import"]
 "scripts/check_test_collection.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood", "suspicious-subprocess-import"]
-"scripts/check_threat_model_refs.py" = []
 "scripts/check_toolchain_pins.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood"]
 "scripts/check_vendored.py" = ["missing-type-function-argument", "missing-return-type-public-function", "undocumented-public-function", "non-imperative-mood"]
-"scripts/check_versions.py" = []
 "scripts/check_workflow_shell.py" = ["suspicious-subprocess-import"]
-"scripts/filter_roots.py" = []
 "scripts/gate_common.py" = ["suspicious-subprocess-import"]
-"scripts/gen_sbom.py" = []
 
 [format]
 docstring-code-format = true

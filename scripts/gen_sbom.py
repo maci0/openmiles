@@ -685,6 +685,77 @@ NESTED_IN_MINIAUDIO = (
 )
 
 
+def nested_version(text: str, prefix: str, name: str) -> str | None:
+    """Return the version triple `prefix`'s macros state, or None if unversioned."""
+    if not prefix:
+        # c89atomic states no version macros: its begin/end markers are the
+        # sections's only stated extent, so inventory it unversioned under
+        # the parent digest rather than fail on a triple it never carries.
+        if "/* c89atomic.h begin */" not in text:
+            sys.exit(
+                "error: deps/miniaudio.h states no c89atomic begin marker; "
+                "cannot inventory bundled c89atomic"
+            )
+        return None
+    parts = []
+    for suffix in ("MAJOR", "MINOR", "REVISION"):
+        m = re.search(rf"^#define\s+{prefix}_VERSION_{suffix}\s+(\d+)\s*$", text, re.MULTILINE)
+        if m is None:
+            sys.exit(
+                f"error: deps/miniaudio.h states no {prefix}_VERSION_{suffix}; "
+                f"cannot inventory bundled {name}"
+            )
+        parts.append(m.group(1))
+    return ".".join(parts)
+
+
+def nested_component(
+    text: str,
+    entry: tuple[str, str, str, str],
+    hashes: list[dict[str, str]],
+    licenses: list[str],
+) -> dict[str, object]:
+    """Build the one component for a bundled section of miniaudio.h."""
+    name, prefix, url, purpose = entry
+    version = nested_version(text, prefix, name)
+    # Same github keying as vendored_components: the nested url names
+    # the upstream repository. c89atomic states no version, so it gets
+    # a versionless purl and no version field instead of a fabricated
+    # "@unknown" a scanner would read as a release.
+    nested_match = re.fullmatch(r"https://github\.com/([^/]+)/([^/]+)/?", url)
+    if nested_match is None:
+        sys.exit(f"error: {name}: nested url {url!r} names no github.com owner/repo")
+    purl = f"pkg:github/{nested_match.group(1)}/{nested_match.group(2)}"
+    if version is not None:
+        purl += f"@{version}"
+    component: dict[str, object] = {
+        "type": "library",
+        "bom-ref": purl,
+        "name": name,
+        "scope": "required",
+        "description": purpose,
+        "purl": purl,
+        "licenses": [{"license": {"id": i}} for i in licenses],
+        "hashes": hashes,
+        "externalReferences": [{"type": "website", "url": url}],
+        "properties": [
+            {"name": "openmiles:file", "value": f"{DEPS.name}/miniaudio.h"},
+            {"name": "openmiles:hash-of", "value": f"{DEPS.name}/miniaudio.h"},
+            {"name": "openmiles:shipped-in-release", "value": "true"},
+        ],
+    }
+    if version is not None:
+        # Rebuilt below the literal so the versioned components keep
+        # the field order they shipped with (version after name).
+        ordered: dict[str, object] = {}
+        for key, value in component.items():
+            ordered[key] = value
+            if key == "name":
+                ordered["version"] = version
+        component = ordered
+    return component
+
+
 def nested_components() -> list[dict[str, object]]:
     """One component per bundled section inside deps/miniaudio.h."""
     text = (DEPS / "miniaudio.h").read_text(encoding="utf-8", errors="replace")
@@ -703,66 +774,7 @@ def nested_components() -> list[dict[str, object]]:
             "cannot inventory bundled dr_* decoders"
         )
     check_redistributable(licenses, "deps/miniaudio.h bundled dr_*")
-    components = []
-    for name, prefix, url, purpose in NESTED_IN_MINIAUDIO:
-        # c89atomic states no version macros: its begin/end markers are the
-        # sections's only stated extent, so inventory it unversioned under
-        # the parent digest rather than fail on a triple it never carries.
-        if not prefix and "/* c89atomic.h begin */" not in text:
-            sys.exit(
-                "error: deps/miniaudio.h states no c89atomic begin marker; "
-                "cannot inventory bundled c89atomic"
-            )
-        parts = []
-        if prefix:
-            for suffix in ("MAJOR", "MINOR", "REVISION"):
-                m = re.search(
-                    rf"^#define\s+{prefix}_VERSION_{suffix}\s+(\d+)\s*$", text, re.MULTILINE
-                )
-                if m is None:
-                    sys.exit(
-                        f"error: deps/miniaudio.h states no {prefix}_VERSION_{suffix}; "
-                        f"cannot inventory bundled {name}"
-                    )
-                parts.append(m.group(1))
-        version = ".".join(parts) if parts else None
-        # Same github keying as vendored_components: the nested url names
-        # the upstream repository. c89atomic states no version, so it gets
-        # a versionless purl and no version field instead of a fabricated
-        # "@unknown" a scanner would read as a release.
-        nested_match = re.fullmatch(r"https://github\.com/([^/]+)/([^/]+)/?", url)
-        if nested_match is None:
-            sys.exit(f"error: {name}: nested url {url!r} names no github.com owner/repo")
-        purl = f"pkg:github/{nested_match.group(1)}/{nested_match.group(2)}"
-        if version is not None:
-            purl += f"@{version}"
-        component: dict[str, object] = {
-            "type": "library",
-            "bom-ref": purl,
-            "name": name,
-            "scope": "required",
-            "description": purpose,
-            "purl": purl,
-            "licenses": [{"license": {"id": i}} for i in licenses],
-            "hashes": hashes,
-            "externalReferences": [{"type": "website", "url": url}],
-            "properties": [
-                {"name": "openmiles:file", "value": f"{DEPS.name}/miniaudio.h"},
-                {"name": "openmiles:hash-of", "value": f"{DEPS.name}/miniaudio.h"},
-                {"name": "openmiles:shipped-in-release", "value": "true"},
-            ],
-        }
-        if version is not None:
-            # Rebuilt below the literal so the versioned components keep
-            # the field order they shipped with (version after name).
-            ordered: dict[str, object] = {}
-            for key, value in component.items():
-                ordered[key] = value
-                if key == "name":
-                    ordered["version"] = version
-            component = ordered
-        components.append(component)
-    return components
+    return [nested_component(text, entry, hashes, licenses) for entry in NESTED_IN_MINIAUDIO]
 
 
 def dependency_graph(root_ref: str, components: list[dict[str, object]]) -> list[dict[str, object]]:
