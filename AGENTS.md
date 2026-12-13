@@ -4,7 +4,7 @@
 the dev loop, the `tests/` harnesses, and what a change carries;
 [CHANGELOG.md](CHANGELOG.md) covers releases.
 
-## Docs and comments
+## Docs, comments, and gates
 
 Every Markdown file and comment you touch:
 
