@@ -60,9 +60,16 @@ pub const max_interface_name_bytes: usize = 1024;
 /// terminator within `max_bytes`) when unterminated; the caller refuses the
 /// registration instead of logging or storing a name read out of bounds.
 pub fn boundedPluginString(name: [*c]const u8, max_bytes: usize) ?[]const u8 {
-    const bounded = name[0..max_bytes];
-    const term = std.mem.indexOfScalar(u8, bounded, 0) orelse return null;
-    return bounded[0..term];
+    // Scan byte-wise and never form a `max_bytes` extent slice: forming it
+    // lets the optimizer read the whole extent, past a short allocation
+    // whose terminator sits early (as boundedCString records). Null when
+    // no terminator is within the bound.
+    const bytes: [*]const u8 = name;
+    var n: usize = 0;
+    while (n < max_bytes) : (n += 1) {
+        if (bytes[n] == 0) return bytes[0..n];
+    }
+    return null;
 }
 
 /// Most interfaces one provider may hold. Registration appends a live
@@ -418,13 +425,12 @@ pub const Provider = struct {
                 // Bounded terminator search: an unterminated plugin name
                 // would read past the module's data. A name hitting the
                 // ceiling is reported and dropped, not truncated.
-                const bounded = entry_name[0..max_interface_name_bytes];
-                const term = std.mem.indexOfScalar(u8, bounded, 0) orelse {
+                const bounded = boundedPluginString(entry_name, max_interface_name_bytes) orelse {
                     log("Provider.registerInterface: '{s}' entry {d} of {d} has an unterminated name; the entry is dropped\n", .{ name, i, entry_count });
                     unnamed += 1;
                     continue;
                 };
-                try iface.add(bounded[0..term], entry.token, entryTypeFromWire(entry.entry_type), entry.subtype);
+                try iface.add(bounded, entry.token, entryTypeFromWire(entry.entry_type), entry.subtype);
             } else {
                 unnamed += 1;
             }

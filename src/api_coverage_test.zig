@@ -1248,6 +1248,20 @@ test "coverage: rib.zig exports" {
         var tsv: i32 = 42;
         try testing.expectEqualStrings("42", std.mem.span(rib.RIB_type_string(&tsv, 1)));
     }
+    // RIB_STRING copies bounded: a terminated caller string reads back
+    // whole, an unterminated one (no NUL in the result buffer) and a null
+    // inner pointer both read empty instead of scanning past the data.
+    {
+        const label: [*:0]const u8 = "hello";
+        const boxed: ?[*:0]const u8 = label;
+        try testing.expectEqualStrings("hello", std.mem.span(rib.RIB_type_string(@ptrCast(&boxed), 6)));
+        var raw: [300]u8 = @splat('x');
+        const raw_ptr: [*:0]const u8 = @ptrCast(&raw);
+        const raw_boxed: ?[*:0]const u8 = raw_ptr;
+        try testing.expectEqualStrings("", std.mem.span(rib.RIB_type_string(@ptrCast(&raw_boxed), 6)));
+        const null_boxed: ?[*:0]const u8 = null;
+        try testing.expectEqualStrings("", std.mem.span(rib.RIB_type_string(@ptrCast(&null_boxed), 6)));
+    }
     try testing.expectEqual(@as(usize, 0), rib.RIB_provider_system_data(np, 0));
     try testing.expectEqual(@as(usize, 0), rib.RIB_provider_user_data(np, 0));
     try testing.expectEqual(@as(usize, 0), rib.RIB_provider_system_data(np, openmiles.user_data_slots));

@@ -760,7 +760,24 @@ pub fn RIB_type_string(data: ?*const anyopaque, subtype: u32) callconv(.c) [*:0]
             return "";
         },
         @backingInt(t.RIB_BOOL) => if (@as(*align(1) const i32, @ptrCast(d)).* != 0) "True" else "False",
-        @backingInt(t.RIB_STRING) => return @as(*align(1) const [*:0]const u8, @ptrCast(d)).*,
+        @backingInt(t.RIB_STRING) => blk: {
+            // `*data` is a char const*: read it bounded and copy into the
+            // result buffer like every other subtype. Returning the
+            // caller's pointer would hand back an unterminated buffer
+            // verbatim, and the caller's own string read (strcmp, span)
+            // then scans past its allocation: a data file naming no
+            // terminator in reach faults or leaks adjacent memory.
+            const str_ptr = @as(*align(1) const ?[*:0]const u8, @ptrCast(d)).*;
+            if (str_ptr == null) break :blk "";
+            const bounded = openmiles.boundedCString(str_ptr.?, type_string_buf.len) orelse {
+                log("RIB_type_string: string has no terminator within {d} bytes; returning an empty string\n", .{type_string_buf.len});
+                break :blk "";
+            };
+            const n = @min(bounded.len, type_string_buf.len - 1);
+            @memcpy(type_string_buf[0..n], bounded[0..n]);
+            type_string_buf[n] = 0;
+            return @ptrCast(&type_string_buf);
+        },
         else => std.fmt.bufPrint(&type_string_buf, "{d}", .{@as(*align(1) const i32, @ptrCast(d)).*}) catch {
             log("RIB_type_string: cannot format subtype {d}; returning an empty string\n", .{st});
             return "";
