@@ -300,16 +300,28 @@ def vendored_components(sums: dict[str, str]) -> list[dict[str, object]]:
         version = entry.version.removeprefix("v")
         licenses = spdx_ids(entry.license, f"{name} license")
         check_redistributable(licenses, f"{DEPS.name}/{name}")
+        # A github purl keys the component to its upstream repository, which
+        # is what GHSA/OSV match on; pkg:generic names no repository a
+        # scanner can look up. The owner/repo come from the recorded Source
+        # (check_vendored.py already restricts it to an approved host/repo),
+        # so a non-GitHub source fails here rather than losing its namespace.
+        source_match = re.fullmatch(r"https://github\.com/([^/]+)/([^/]+)/?", entry.source)
+        if source_match is None:
+            sys.exit(
+                f"error: {DEPS.name}/{name}: source {entry.source!r} names no "
+                "github.com owner/repo for the component purl"
+            )
+        purl = f"pkg:github/{source_match.group(1)}/{source_match.group(2)}@{version}"
         components.append(
             {
                 "type": "library",
-                "bom-ref": f"pkg:generic/{entry.package}@{version}",
+                "bom-ref": purl,
                 # Upstream name: CVE databases know "TinyMidiLoader", not "tml.h".
                 "name": entry.package,
                 "version": version,
                 "scope": "required",
                 "description": entry.purpose,
-                "purl": f"pkg:generic/{entry.package}@{version}",
+                "purl": purl,
                 "licenses": [{"license": {"id": i}} for i in licenses],
                 "hashes": [{"alg": "SHA-256", "content": sums[name]}],
                 "externalReferences": [
@@ -713,26 +725,43 @@ def nested_components() -> list[dict[str, object]]:
                         f"cannot inventory bundled {name}"
                     )
                 parts.append(m.group(1))
-        version = ".".join(parts) if parts else "unknown"
-        components.append(
-            {
-                "type": "library",
-                "bom-ref": f"pkg:generic/{name}@{version}",
-                "name": name,
-                "version": version,
-                "scope": "required",
-                "description": purpose,
-                "purl": f"pkg:generic/{name}@{version}",
-                "licenses": [{"license": {"id": i}} for i in licenses],
-                "hashes": hashes,
-                "externalReferences": [{"type": "website", "url": url}],
-                "properties": [
-                    {"name": "openmiles:file", "value": f"{DEPS.name}/miniaudio.h"},
-                    {"name": "openmiles:hash-of", "value": f"{DEPS.name}/miniaudio.h"},
-                    {"name": "openmiles:shipped-in-release", "value": "true"},
-                ],
-            }
-        )
+        version = ".".join(parts) if parts else None
+        # Same github keying as vendored_components: the nested url names
+        # the upstream repository. c89atomic states no version, so it gets
+        # a versionless purl and no version field instead of a fabricated
+        # "@unknown" a scanner would read as a release.
+        nested_match = re.fullmatch(r"https://github\.com/([^/]+)/([^/]+)/?", url)
+        if nested_match is None:
+            sys.exit(f"error: {name}: nested url {url!r} names no github.com owner/repo")
+        purl = f"pkg:github/{nested_match.group(1)}/{nested_match.group(2)}"
+        if version is not None:
+            purl += f"@{version}"
+        component: dict[str, object] = {
+            "type": "library",
+            "bom-ref": purl,
+            "name": name,
+            "scope": "required",
+            "description": purpose,
+            "purl": purl,
+            "licenses": [{"license": {"id": i}} for i in licenses],
+            "hashes": hashes,
+            "externalReferences": [{"type": "website", "url": url}],
+            "properties": [
+                {"name": "openmiles:file", "value": f"{DEPS.name}/miniaudio.h"},
+                {"name": "openmiles:hash-of", "value": f"{DEPS.name}/miniaudio.h"},
+                {"name": "openmiles:shipped-in-release", "value": "true"},
+            ],
+        }
+        if version is not None:
+            # Rebuilt below the literal so the versioned components keep
+            # the field order they shipped with (version after name).
+            ordered: dict[str, object] = {}
+            for key, value in component.items():
+                ordered[key] = value
+                if key == "name":
+                    ordered["version"] = version
+            component = ordered
+        components.append(component)
     return components
 
 

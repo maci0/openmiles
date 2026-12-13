@@ -5,9 +5,9 @@
   "metadata": {
     "component": {
       "type": "library",
-      "bom-ref": "pkg:generic/openmiles@0.14.25",
+      "bom-ref": "pkg:generic/openmiles@0.14.26",
       "name": "openmiles",
-      "version": "0.14.25",
+      "version": "0.14.26",
       "description": "OpenMiles: a reimplementation of the Miles Sound System audio API",
       "licenses": [
         {
@@ -21,12 +21,12 @@
   "components": [
     {
       "type": "library",
-      "bom-ref": "pkg:generic/miniaudio@0.11.25",
+      "bom-ref": "pkg:github/mackron/miniaudio@0.11.25",
       "name": "miniaudio",
       "version": "0.11.25",
       "scope": "required",
       "description": "Cross-platform audio playback, mixing, and 3D spatialization.",
-      "purl": "pkg:generic/miniaudio@0.11.25",
+      "purl": "pkg:github/mackron/miniaudio@0.11.25",
       "licenses": [
         {
           "license": {
@@ -63,12 +63,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:generic/TinySoundFont@0.9",
+      "bom-ref": "pkg:github/schellingb/TinySoundFont@0.9",
       "name": "TinySoundFont",
       "version": "0.9",
       "scope": "required",
       "description": "SoundFont (SF2) software synthesis.",
-      "purl": "pkg:generic/TinySoundFont@0.9",
+      "purl": "pkg:github/schellingb/TinySoundFont@0.9",
       "licenses": [
         {
           "license": {
@@ -105,12 +105,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:generic/TinyMidiLoader@0.7",
+      "bom-ref": "pkg:github/schellingb/TinySoundFont@0.7",
       "name": "TinyMidiLoader",
       "version": "0.7",
       "scope": "required",
       "description": "MIDI file parsing.",
-      "purl": "pkg:generic/TinyMidiLoader@0.7",
+      "purl": "pkg:github/schellingb/TinySoundFont@0.7",
       "licenses": [
         {
           "license": {
@@ -147,12 +147,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:generic/dr_wav@0.14.5",
+      "bom-ref": "pkg:github/mackron/dr_libs@0.14.5",
       "name": "dr_wav",
       "version": "0.14.5",
       "scope": "required",
       "description": "Bundled WAV decoder inside miniaudio.h",
-      "purl": "pkg:generic/dr_wav@0.14.5",
+      "purl": "pkg:github/mackron/dr_libs@0.14.5",
       "licenses": [
         {
           "license": {
@@ -189,12 +189,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:generic/dr_flac@0.13.3",
+      "bom-ref": "pkg:github/mackron/dr_libs@0.13.3",
       "name": "dr_flac",
       "version": "0.13.3",
       "scope": "required",
       "description": "Bundled FLAC decoder inside miniaudio.h",
-      "purl": "pkg:generic/dr_flac@0.13.3",
+      "purl": "pkg:github/mackron/dr_libs@0.13.3",
       "licenses": [
         {
           "license": {
@@ -231,12 +231,12 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:generic/dr_mp3@0.7.3",
+      "bom-ref": "pkg:github/mackron/dr_libs@0.7.3",
       "name": "dr_mp3",
       "version": "0.7.3",
       "scope": "required",
       "description": "Bundled MP3 decoder inside miniaudio.h",
-      "purl": "pkg:generic/dr_mp3@0.7.3",
+      "purl": "pkg:github/mackron/dr_libs@0.7.3",
       "licenses": [
         {
           "license": {
@@ -273,12 +273,11 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:generic/c89atomic@unknown",
+      "bom-ref": "pkg:github/mackron/c89atomic",
       "name": "c89atomic",
-      "version": "unknown",
       "scope": "required",
       "description": "Bundled atomics header inside miniaudio.h",
-      "purl": "pkg:generic/c89atomic@unknown",
+      "purl": "pkg:github/mackron/c89atomic",
       "licenses": [
         {
           "license": {
@@ -1315,48 +1314,48 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:generic/openmiles@0.14.25",
+      "ref": "pkg:generic/openmiles@0.14.26",
       "dependsOn": [
-        "pkg:generic/miniaudio@0.11.25",
-        "pkg:generic/TinySoundFont@0.9",
-        "pkg:generic/TinyMidiLoader@0.7",
-        "pkg:generic/dr_wav@0.14.5",
-        "pkg:generic/dr_flac@0.13.3",
-        "pkg:generic/dr_mp3@0.7.3",
-        "pkg:generic/c89atomic@unknown"
+        "pkg:github/mackron/miniaudio@0.11.25",
+        "pkg:github/schellingb/TinySoundFont@0.9",
+        "pkg:github/schellingb/TinySoundFont@0.7",
+        "pkg:github/mackron/dr_libs@0.14.5",
+        "pkg:github/mackron/dr_libs@0.13.3",
+        "pkg:github/mackron/dr_libs@0.7.3",
+        "pkg:github/mackron/c89atomic"
       ]
     },
     {
-      "ref": "pkg:generic/miniaudio@0.11.25",
+      "ref": "pkg:github/mackron/miniaudio@0.11.25",
       "dependsOn": [
-        "pkg:generic/dr_wav@0.14.5",
-        "pkg:generic/dr_flac@0.13.3",
-        "pkg:generic/dr_mp3@0.7.3",
-        "pkg:generic/c89atomic@unknown"
+        "pkg:github/mackron/dr_libs@0.14.5",
+        "pkg:github/mackron/dr_libs@0.13.3",
+        "pkg:github/mackron/dr_libs@0.7.3",
+        "pkg:github/mackron/c89atomic"
       ]
     },
     {
-      "ref": "pkg:generic/TinySoundFont@0.9",
+      "ref": "pkg:github/schellingb/TinySoundFont@0.9",
       "dependsOn": []
     },
     {
-      "ref": "pkg:generic/TinyMidiLoader@0.7",
+      "ref": "pkg:github/schellingb/TinySoundFont@0.7",
       "dependsOn": []
     },
     {
-      "ref": "pkg:generic/dr_wav@0.14.5",
+      "ref": "pkg:github/mackron/dr_libs@0.14.5",
       "dependsOn": []
     },
     {
-      "ref": "pkg:generic/dr_flac@0.13.3",
+      "ref": "pkg:github/mackron/dr_libs@0.13.3",
       "dependsOn": []
     },
     {
-      "ref": "pkg:generic/dr_mp3@0.7.3",
+      "ref": "pkg:github/mackron/dr_libs@0.7.3",
       "dependsOn": []
     },
     {
-      "ref": "pkg:generic/c89atomic@unknown",
+      "ref": "pkg:github/mackron/c89atomic",
       "dependsOn": []
     },
     {

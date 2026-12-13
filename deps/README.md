@@ -38,6 +38,10 @@ OpenMiles uses single-file C headers as dependencies.
 - **Commit:** `790a219810cb0fca5defa8cdbd88e2487e5efc7a`
 - **Purpose:** SoundFont (SF2) software synthesis.
 - **License:** MIT
+- **Bundled attribution:** The header banner credits SFZero
+  (Copyright (C) 2012 Steve Folta) as its basis, under the file's MIT
+  banner above; no separate SFZero grant or version is stated in the
+  shipped bytes, so none is inventoried apart from TinySoundFont.
 - **Local patches:** The digest in `SHA256SUMS` covers the patched
   bytes; reapply after any upstream swap. Each allocation sized by a
   file-controlled count (hydra chunk tables, preset and region arrays,

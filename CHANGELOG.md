@@ -41,6 +41,15 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.26] - 2026-12-13
+
+### Fixed
+
+- `SBOM.cdx.json`: vendored and bundled headers now key to their
+  upstream repositories (`pkg:github/...`), and the unversioned
+  `c89atomic` section no longer claims a fabricated `@unknown` release.
+  `deps/README.md` records the SFZero credit in `tsf.h`'s banner.
+
 ## [0.14.25] - 2026-12-13
 
 ### Fixed
@@ -4692,7 +4701,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.25...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.26...HEAD
+[0.14.26]: https://github.com/maci0/openmiles/compare/v0.14.25...v0.14.26
 [0.14.25]: https://github.com/maci0/openmiles/compare/v0.14.24...v0.14.25
 [0.14.24]: https://github.com/maci0/openmiles/compare/v0.14.23...v0.14.24
 [0.14.23]: https://github.com/maci0/openmiles/compare/v0.14.22...v0.14.23
