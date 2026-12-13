@@ -4720,6 +4720,34 @@ test "AIL_start_sample twice in a row does not restart or re-fire SOB" {
     try testing.expect(s.getMsPosition().current >= 500);
 }
 
+test "AIL_schedule_start_sample twice with the same time does not restart or re-fire SOB" {
+    // A retried schedule (same mix time) is the same logical operation as a
+    // retried start: it must not rewind or notify SOB a second time.
+    const allocator = testing.allocator;
+    const s = try loadedSample(allocator, 44100 * 2 * 2, 1, 44100);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+
+    sob_cb_count = 0;
+    _ = api_digital.AIL_register_SOB_callback(s, @ptrCast(@constCast(&testSobCallback)));
+    api_v9.AIL_schedule_start_sample(s, 500);
+    try testing.expectEqual(@as(u32, 1), sob_cb_count);
+    try testing.expectEqual(@as(u64, 22050), s.scheduled_start_frames);
+    try testing.expectEqual(@as(u64, 500), s.v9_schedule_time);
+
+    api_v9.AIL_schedule_start_sample(s, 500);
+    try testing.expectEqual(@as(u32, 1), sob_cb_count);
+    try testing.expectEqual(@as(u64, 22050), s.scheduled_start_frames);
+    try testing.expectEqual(@as(u64, 500), s.v9_schedule_time);
+
+    // A different start time is a new logical start.
+    api_v9.AIL_schedule_start_sample(s, 1000);
+    try testing.expectEqual(@as(u32, 2), sob_cb_count);
+    try testing.expectEqual(@as(u64, 44100), s.scheduled_start_frames);
+    try testing.expectEqual(@as(u64, 1000), s.v9_schedule_time);
+}
+
 test "concurrent AIL_start_sample fires SOB once" {
     // Two threads racing the same start (a double-click split across the
     // game and audio threads) are one logical play: the loser of the

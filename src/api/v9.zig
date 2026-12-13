@@ -315,8 +315,16 @@ pub fn AIL_schedule_start_sample(s_opt: ?*Sample, mix_time_to_start: u64) callco
     // sample-accurately. mix_time_to_start is mixer time in ms (not the
     // per-sample position AIL_sample_mixed_ms returns); the engine clock counts
     // PCM frames (AIL_digital_mixed_samples), so convert here. start() runs
-    // first because it clears any earlier schedule on the voice. Clearing
-    // is_started makes this an explicit new start, not a duplicate.
+    // first because it clears any earlier schedule on the voice.
+    //
+    // A repeat scheduling the time already armed on a started voice is the
+    // same logical operation (a retried or replayed call): re-running would
+    // rewind the sound and re-fire SOB, while AIL_start_sample twice is a
+    // no-op. The armed time is the dedup token, as in Sequence's fade key.
+    // A different time is an explicit new start: clearing is_started here
+    // (only) makes it one. start()/stop()/end() clear the token with the
+    // voice, so a later schedule of a previously-used time still starts.
+    if (s.is_started.load(.acquire) and s.v9_schedule_time == mix_time_to_start) return;
     s.is_started.store(false, .release);
     s.start();
     s.setScheduledStartMs(mix_time_to_start);

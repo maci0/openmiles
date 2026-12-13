@@ -109,6 +109,9 @@ OpenMiles records notable changes using
   by-index caller re-derives the sentinel pointer from that slice,
   whose NUL is inside the chunk, so `AIL_WAV_marker_by_index` output
   is unchanged.
+- Repeating `AIL_schedule_start_sample` with the mix time already armed
+  no longer restarts the sample or re-fires its start-of-buffer
+  callback; a different mix time still starts anew.
 
 ## [0.14.29] - 2026-12-13
 
