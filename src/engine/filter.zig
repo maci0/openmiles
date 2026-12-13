@@ -400,8 +400,10 @@ pub const Filter = struct {
             self.setCutoffLocked(@floatCast(value));
         } else if (textkey.eqlFolded(name, "order")) {
             // Guard NaN (which would slip past @max/@min and panic @intFromFloat).
+            // Round, not truncate: the property is an f32, so 2.9 names
+            // order 3, not 2 (@intFromFloat alone would floor it).
             const v: f32 = if (std.math.isNan(value)) 1.0 else @max(1.0, @min(value, 4.0));
-            const new_order: u32 = @intFromFloat(v);
+            const new_order: u32 = @intFromFloat(@round(v));
             if (new_order != self.order) {
                 const previous = self.order;
                 self.order = new_order;

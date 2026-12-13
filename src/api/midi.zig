@@ -334,7 +334,7 @@ pub fn AIL_send_channel_voice_message(mdi_opt: ?*MidiDriver, seq_opt: ?*Sequence
     switch (msg_type) {
         0x80 => tsf_mod.tsf_channel_note_off(sf, channel, b1),
         0x90 => if (b2 > 0) {
-            _ = tsf_mod.tsf_channel_note_on(sf, channel, b1, @as(f32, @floatFromInt(b2)) / 127.0);
+            _ = tsf_mod.tsf_channel_note_on(sf, channel, b1, @as(f32, @floatFromInt(@min(b2, 127))) / 127.0);
         } else {
             tsf_mod.tsf_channel_note_off(sf, channel, b1);
         },

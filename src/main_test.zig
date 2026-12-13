@@ -14192,6 +14192,12 @@ test "filter order is clamped to 1..4 and NaN is order 1" {
     try testing.expectEqual(@as(f32, 4.0), filterAttr(handle, "Order"));
     setFilterAttr(handle, "Order", 3.0);
     try testing.expectEqual(@as(f32, 3.0), filterAttr(handle, "Order"));
+    // Fractional values round to the nearest order (2.9 -> 3, not floor 2);
+    // 2.4 rounds down to 2.
+    setFilterAttr(handle, "Order", 2.9);
+    try testing.expectEqual(@as(f32, 3.0), filterAttr(handle, "Order"));
+    setFilterAttr(handle, "Order", 2.4);
+    try testing.expectEqual(@as(f32, 2.0), filterAttr(handle, "Order"));
     setFilterAttr(handle, "Order", std.math.nan(f32));
     try testing.expectEqual(@as(f32, 1.0), filterAttr(handle, "Order"));
 

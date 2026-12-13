@@ -70,9 +70,11 @@ fn tmlPitchBend(m: *tsf.tml_message) u16 {
 /// value: the table is built by the same `@floatFromInt(v) / 127.0` in
 /// `f32`, so a lookup returns those bits verbatim instead of dividing per
 /// note. (A stored reciprocal would change bits: 14 of 256 values differ.)
+/// MIDI data bytes are 7-bit (0..127), so a byte above 127 clamps at full
+/// gain instead of scaling past unity (255 -> 2.0).
 const velocityGain: [256]f32 = blk: {
     var table: [256]f32 = undefined;
-    for (&table, 0..) |*g, v| g.* = @as(f32, @floatFromInt(@as(u8, @intCast(v)))) / 127.0;
+    for (&table, 0..) |*g, v| g.* = @as(f32, @floatFromInt(@as(u8, @min(v, 127)))) / 127.0;
     break :blk table;
 };
 
@@ -2082,11 +2084,14 @@ test "an XMIDI loop that never advances the clock stops after the jump budget" {
 test "velocityGain is bit-for-bit the per-note division it replaced" {
     // The render loop divided velocity by 127 per note; the table is the
     // proof that a lookup returns those exact bits for every byte value
-    // (a multiply by 1/127 would differ on 14 of them).
+    // (a multiply by 1/127 would differ on 14 of them). MIDI velocities
+    // are 7-bit, so bytes above 127 clamp at full gain (255 -> 1.0, not 2.0).
     for (0..256) |v| {
-        const want: f32 = @as(f32, @floatFromInt(@as(u8, @intCast(v)))) / 127.0;
+        const want: f32 = @as(f32, @floatFromInt(@as(u8, @min(v, 127)))) / 127.0;
         try testing.expectEqual(@as(u32, @bitCast(want)), @as(u32, @bitCast(velocityGain[v])));
     }
+    try testing.expectEqual(@as(f32, 1.0), velocityGain[255]);
+    try testing.expectEqual(@as(f32, 1.0), velocityGain[128]);
 }
 
 test "tml parameter bytes read the union fields in place" {

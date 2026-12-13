@@ -45,6 +45,10 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- MIDI note-on velocity bytes above 127 scaled past unity gain (255 gave
+  2.0); the velocity table and the raw MIDI path now clamp at 127.
+- The filter `Order` attribute truncated its float value (2.9 gave order
+  2); it now rounds to the nearest order.
 - `AIL_set_error` copies at most the stored error-string length, so a
   null-terminated error string cannot run the copy past the global buffer;
   the bounds test is deterministic (`2b73d65`, `ff7198a`).
