@@ -22,13 +22,13 @@ spellings and pins them for its children (`build.zig:794 UBSAN_OPTIONS`,
 `Makefile:36 UBSAN_OPTIONS`); gate subprocesses drop the uv/pip index
 environment beside the C steering set, held by a drift check
 (`scripts/check_toolchain_pins.py:1268 gate_index_env_problems`,
-`scripts/gate_common.py:111 deterministic_env`); an unpinned resolver
+`scripts/gate_common.py:183 deterministic_env`); an unpinned resolver
 prescription (`uvx`, `pip install`, `wget`) in a copied setup block or
 workflow is rejected by the pin gate (`scripts/check_toolchain_pins.py:1449 wget`);
 gate failures go to stderr, never as a pass on stdout, and a clustered `-h`
 (`-hv`) is a bad invocation, not a help answer
 (`scripts/gate_common.py:48 _refuse_as_cli`,
-`scripts/gate_common.py:341 startswith`); and the Sequence data source
+`scripts/gate_common.py:426 startswith`); and the Sequence data source
 answers seek-to-zero, cursor, and length for miniaudio instead of failing
 them (`src/engine/midi.zig:1664 onSeek`, `src/engine/midi.zig:1686 onGetCursor`,
 `src/engine/midi.zig:1698 onGetLength`). Each is recorded at its boundary
@@ -142,7 +142,7 @@ test mock plugin states its PE hardening explicitly (ASLR
 library, instead of relying on an LLD default a Zig bump could flip for
 that one installed library (`build.zig:1428 linker_dynamicbase`,
 `build.zig:1429 link_z_notext`); gate diagnostics spell repo-relative
-paths with `/` on Windows (`scripts/gate_common.py:96 rel_display`), so
+paths with `/` on Windows (`scripts/gate_common.py:168 rel_display`), so
 a finding matches the `file:line` spelling the docs and threat-model
 pins use; and a reused sequence handle clears the predecessor file's
 bank select and controller shadow on load, a seek past a bank select
@@ -973,8 +973,8 @@ Gaps:
   and Zig cache/stdlib redirection variables are refused by a direct
   `zig build` (`build.zig:732 environ_map`), unexported by `make`
   (`Makefile:110 unexport`), and dropped for gate subprocesses
-  (`scripts/gate_common.py:111 deterministic_env`,
-  `scripts/gate_common.py:224 env.pop`), held to one set across all five
+  (`scripts/gate_common.py:183 deterministic_env`,
+  `scripts/gate_common.py:219 env.pop`), held to one set across all five
   copies by `ambient_steering_problems`
   (`scripts/check_toolchain_pins.py:180 AMBIENT_STEERING`). No module calls
   `linkSystemLibrary` today (only `link_libc`), so the pkg-config refusal
@@ -1007,7 +1007,7 @@ Gaps:
   (the archive path) on every run, so a direct `zig build` refuses both
   (`build.zig:732 environ_map`), `make` unexports them
   (`Makefile:110 unexport`), `deterministic_env` drops them
-  (`scripts/gate_common.py:224 env.pop`), and both shell rebuild paths
+  (`scripts/gate_common.py:219 env.pop`), and both shell rebuild paths
   unset them, held to the same five-copy drift check. `make check` runs
   each step under `set -o pipefail` semantics in its recipes
   (`Makefile:410 check`), so a piped step failure is not masked
@@ -1030,7 +1030,7 @@ Gaps:
   as a pass on stdout, and a clustered `-h` (`-hv`, `-hfoo`) is a bad
   invocation beside another token, not a help answer
   (`scripts/gate_common.py:48 _refuse_as_cli`,
-  `scripts/gate_common.py:341 startswith`).
+  `scripts/gate_common.py:426 startswith`).
 
 ## 4a. Plugin load without a scan
 
@@ -1189,9 +1189,9 @@ Gaps:
 | `AIL_ftoa` finite extremes retry in scientific form | `src/api/v8.zig:486 bufPrint` | A finite value whose decimal expansion exceeds the 32-byte caller buffer (`floatMax(f32)` needs 39 bytes, the smallest subnormal 47) reading back as an empty string with no reason anywhere downstream; the `{e}` retry emits the SDK `%g`-family form instead, and only a value fitting neither reports, logs, and sets `AIL_last_error` (`src/api/v8.zig:490 AIL_ftoa`) |
 | ELF segment read refuses offset past 2^63 | `src/utils/dynlib.zig:127 at_sum` | A segment offset plus progress at or past 2^63 panicking in Debug under the portable positional read (the kernel answers EINVAL); refused as a truncated image before the read, with no Linux-syscall ABI compiled in |
 | Release draft cleaned on cancel; packager suffix refusal | `.github/workflows/release.yml:689 always`, `scripts/package_release.sh:353 basename` | An unpublished draft stranded by a cancelled run looking like a release; an output archive name without `.zip` destroying an existing file for an archive Info-ZIP would write elsewhere |
-| Build-environment steering refused or stripped | `build.zig:732 environ_map`, `Makefile:110 unexport`, `Makefile:134 unexport`, `scripts/gate_common.py:111 deterministic_env`, `scripts/check_toolchain_pins.py:180 AMBIENT_STEERING` | Ambient C-steering (`CPATH`, `*_INCLUDE_PATH`, `LIBRARY_PATH`, Nix family, the `PKG_CONFIG` family naming the lookup executable and steering its `.pc` search), Zig cache/stdlib redirection, and git-location variables changing what is compiled or which tree gates read while `zig version` still reports the pin; direct `zig build` refuses, `make` unexports, gates drop the same set, and a drift check holds the five literal copies to one set; the ambient zip steering names (`ZIPOPT`/`ZIP`) ride the same set and drift check (section 4) |
-| uv index environment cleared, config closed | `Makefile:961 uv`, `Makefile:960 uv`, `.github/workflows/ci.yml:226 uv`, `scripts/check_toolchain_pins.py:1068 uv_workflow_ambient_problems`, `scripts/check_toolchain_pins.py:1268 gate_index_env_problems`, `scripts/gate_common.py:111 deterministic_env` | A job-level `UV_INDEX*` variable or stray `uv.toml` widening resolution past the named PyPI `--default-index` despite `--require-hashes` (hashes prove bytes against the pinned file, not the index they came from); a gate run directly also spawns subprocesses through `deterministic_env`, which scrubs the index set beside the C steering set, held to the prescribes' set by `gate_index_env_problems` so the direct and `make` paths cannot diverge; `make setup-parity` (`Makefile:985 setup-parity`) installs the pefile tree under the same clearing with a `REQUIREMENTS_SHA256` digest check first (`Makefile:988 REQUIREMENTS_SHA256`), so the manual parity path is not the unguarded copy of `setup-tools` |
-| Unpinned resolver prescription rejected; sanitizer verdict unsteerable; gate failures off stdout | `scripts/check_toolchain_pins.py:1449 wget`, `build.zig:794 UBSAN_OPTIONS`, `Makefile:36 UBSAN_OPTIONS`, `scripts/gate_common.py:48 _refuse_as_cli`, `scripts/gate_common.py:341 startswith` | A retyped `uvx`/`pip install`/`wget` in a setup block or workflow resolving unreviewed bytes past every pin; an ambient `UBSAN_OPTIONS`/`ASAN_OPTIONS` (`halt_on_error=0`, `detect_leaks=0`) softening a `-Dsanitize` verdict to print-and-pass (any value other than the pinned spellings is refused, the pins are put into children); a gate failure printed to stdout reading as a pass to a piped consumer, or a clustered `-hv` answered as help while the rest of the cluster is ignored |
+| Build-environment steering refused or stripped | `build.zig:732 environ_map`, `Makefile:110 unexport`, `Makefile:134 unexport`, `scripts/gate_common.py:183 deterministic_env`, `scripts/check_toolchain_pins.py:180 AMBIENT_STEERING` | Ambient C-steering (`CPATH`, `*_INCLUDE_PATH`, `LIBRARY_PATH`, Nix family, the `PKG_CONFIG` family naming the lookup executable and steering its `.pc` search), Zig cache/stdlib redirection, and git-location variables changing what is compiled or which tree gates read while `zig version` still reports the pin; direct `zig build` refuses, `make` unexports, gates drop the same set, and a drift check holds the five literal copies to one set; the ambient zip steering names (`ZIPOPT`/`ZIP`) ride the same set and drift check (section 4) |
+| uv index environment cleared, config closed | `Makefile:961 uv`, `Makefile:960 uv`, `.github/workflows/ci.yml:226 uv`, `scripts/check_toolchain_pins.py:1068 uv_workflow_ambient_problems`, `scripts/check_toolchain_pins.py:1268 gate_index_env_problems`, `scripts/gate_common.py:183 deterministic_env` | A job-level `UV_INDEX*` variable or stray `uv.toml` widening resolution past the named PyPI `--default-index` despite `--require-hashes` (hashes prove bytes against the pinned file, not the index they came from); a gate run directly also spawns subprocesses through `deterministic_env`, which scrubs the index set beside the C steering set, held to the prescribes' set by `gate_index_env_problems` so the direct and `make` paths cannot diverge; `make setup-parity` (`Makefile:985 setup-parity`) installs the pefile tree under the same clearing with a `REQUIREMENTS_SHA256` digest check first (`Makefile:988 REQUIREMENTS_SHA256`), so the manual parity path is not the unguarded copy of `setup-tools` |
+| Unpinned resolver prescription rejected; sanitizer verdict unsteerable; gate failures off stdout | `scripts/check_toolchain_pins.py:1449 wget`, `build.zig:794 UBSAN_OPTIONS`, `Makefile:36 UBSAN_OPTIONS`, `scripts/gate_common.py:48 _refuse_as_cli`, `scripts/gate_common.py:426 startswith` | A retyped `uvx`/`pip install`/`wget` in a setup block or workflow resolving unreviewed bytes past every pin; an ambient `UBSAN_OPTIONS`/`ASAN_OPTIONS` (`halt_on_error=0`, `detect_leaks=0`) softening a `-Dsanitize` verdict to print-and-pass (any value other than the pinned spellings is refused, the pins are put into children); a gate failure printed to stdout reading as a pass to a piped consumer, or a clustered `-hv` answered as help while the rest of the cluster is ignored |
 | Whole-file read cap on the sample loader | `src/engine/digital.zig:2281 limits.max_file_load_bytes` | Oversized audio file through `AIL_open_stream` / `AIL_quick_load` on the direct-filesystem branch; the VFS branch is covered by the shared cap above |
 | Shared open seam refuses a non-regular path | `src/utils/fs_compat.zig:384 openFile`, `src/utils/limits.zig:39 isRegularKind` | A FIFO, device, or directory at a whole-file read path (`readWholeFile` at `src/utils/file_io.zig:169 openFile`, `AIL_file_read` at `src/root.zig:378 openFile`, `Sample.loadFromFile` at `src/engine/digital.zig:2269 openFile`) blocking the caller thread on open or loading a directory's stat length as a file image; refused by pre-open stat and by post-open kind check on the opened handle (and its case-insensitive retry), a symlink to a regular file still opening (test `src/utils/fs_compat.zig:697 test`). `isRegularKind` accepts only a proven `.file`; an unclassified `.unknown` (a Windows junction) is refused everywhere, closing the staged-write pre-rename stat and the logger append gate it also guards |
 | ASI stream whole-file read cap, 256 MiB | `src/engine/asi.zig:67 readWholeFile` | An ASI-stream file past the shared image bound (or empty) reaching miniaudio `ma_decoder_init_memory`, whose header/stat-derived allocation had no cap on this path; the decoder extent is the capped allocation (`src/utils/file_io.zig:185 max_file_load_bytes`), a short read is refused (`src/utils/file_io.zig:192 ReadFailed`) and a file grown past its stat during the read is refused (`src/utils/file_io.zig:198 sameLengthAfterRead`), never decoded truncated |
@@ -1204,7 +1204,7 @@ Gaps:
 | `AIL_set_error` unterminated-string bound | `src/api/digital.zig:1054 AIL_set_error` | An unterminated caller string scanning past its allocation into the stored error message; the span is bounded at the error buffer's capacity, and the stored message is cut to 255 bytes regardless |
 | Group match collection: heap-spill failure acts on collected matches | `src/api/v9.zig:412 GroupMatches`, `src/api/v9.zig:410 heap_failed` | OOM during `AIL_start_sample_group` (and the stop/unpause spellings) match collection stalling the audio path or acting on a torn set; the stack tier holds the first 32 matches with no allocation, a failed heap spill stops collecting, logs the count acted on, and acts on the matches collected so far |
 | Build/CI gates fail closed on unreadable inputs | `scripts/check_exports.py:105 carries`, `scripts/check_header.py:812 _CompileRun`, `scripts/check_test_collection.py:76 _read_src`, `scripts/check_release_version.py:348 _is_ancestor`, `scripts/check_build_modes.py:252 missing_unoptimized_steps` | A shipped-mode gate passing on a swallowed read failure: a missing export-binary read or a non-UTF-8 export name, a failed UML compile probe, an unreadable test source, a missing `git merge-base` answer, or a failed unoptimized-step scan; each now exits nonzero or is refused rather than reading as a pass |
-| Gate diagnostics spell paths with `/` on Windows | `scripts/gate_common.py:96 rel_display` | A Windows gate finding naming `src\engine\asi.zig`, matching neither the docs/`file:line` spelling nor a substring check against it; diagnostics only, filesystem access keeps the native path |
+| Gate diagnostics spell paths with `/` on Windows | `scripts/gate_common.py:168 rel_display` | A Windows gate finding naming `src\engine\asi.zig`, matching neither the docs/`file:line` spelling nor a substring check against it; diagnostics only, filesystem access keeps the native path |
 | Sequence controller/bank state reset on load and seek | `src/engine/midi.zig:1872 channel_bank`, `src/engine/midi.zig:2099 channel_bank`, `src/api/midi.zig:469 recordController` | A reused sequence handle reporting the predecessor file's bank select (the `AIL_controller_value` shadow cleared with it) or a seek past a bank select leaving the old bank reported to the timbre callback; `AIL_register_ICA_array` now records its controllers like every other CC entry point instead of reaching only the synth |
 | Sequence data-source seek, cursor, length answered | `src/engine/midi.zig:1664 onSeek`, `src/engine/midi.zig:1686 onGetCursor`, `src/engine/midi.zig:1698 onGetLength`, `src/engine/midi.zig:77 velocityGain` | The miniaudio sound wrapping a `Sequence` failing every seek, cursor, and length query (start, position, duration reads as broken/absent downstream); seek accepts frame 0 and rejects the rest instead of replaying under `state_mutex` from the vtable hook, cursor and length derive from the file-tempo clock with rate 0 reporting 0, saturating. Note-on velocity bytes above 127 clamp at full gain in the same pass instead of scaling past unity (255 gave 2.0) |
 | Declared container size cap, 256 MiB | `src/engine/audio_detect.zig:23 max_declared_image_size` | Lying RIFF/FORM headers |
@@ -1760,7 +1760,7 @@ Fixed classes likely to recur where the same shape survives:
 - Host-separator path in gate diagnostics. Windows findings spelled
   `src\\engine\\asi.zig`, matching neither docs nor substring checks; gates
   now spell repo-relative paths with `/` via `rel_display`
-  (`scripts/gate_common.py:96 rel_display`), filesystem access unchanged.
+  (`scripts/gate_common.py:168 rel_display`), filesystem access unchanged.
   A new diagnostic that formats a `Path` directly reopens it.
 - Repeat lock allocating a fresh slot per call. A retried
   `AIL_lock_channel` allocated a second MIDI channel each time, so one

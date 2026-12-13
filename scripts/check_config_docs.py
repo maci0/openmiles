@@ -249,6 +249,45 @@ def main() -> int:
     # OPENMILES_DEBUG spellings: two lists in the source, one README cell. An
     # undocumented accepted value is unknown to operators; a documented value
     # the parser rejects silently leaves the default in place.
+    # Env names the code reads, pinned both ways: a documented name gone
+    # from the code is a silent no-op for whoever sets it; a read name
+    # missing from the README is an undocumented knob with a silent
+    # default. Logger names OPENMILES_DEBUG/LOG_PATH on both platforms;
+    # rib names TMPDIR on POSIX and resolves TMP/TEMP only through
+    # GetTempPathW, so those never appear as a literal read.
+    for name in ("OPENMILES_DEBUG", "OPENMILES_LOG_PATH"):
+        if f'"{name}"' not in logger:
+            rel = rel_display(LOGGER)
+            print(
+                f"{rel} STALE     the {name} read: no such env name in the logger",
+                file=sys.stderr,
+            )
+            problems.append(f"{LOGGER.name} {name}")
+        problems += document_problems(
+            README, readme, [(f"the {name} variable", name)]
+        )
+    if '"TMPDIR"' not in rib:
+        rel = rel_display(RIB)
+        print(
+            f"{rel} STALE     the TMPDIR read: no such env name in rib",
+            file=sys.stderr,
+        )
+        problems.append(f"{RIB.name} TMPDIR")
+    problems += document_problems(
+        README, readme, [("the TMPDIR variable", "TMPDIR")]
+    )
+    if "GetTempPathW" not in rib:
+        rel = rel_display(RIB)
+        print(
+            f"{rel} STALE     the Windows temp read: no GetTempPathW in rib",
+            file=sys.stderr,
+        )
+        problems.append(f"{RIB.name} GetTempPathW")
+    for name in ("TMP", "TEMP"):
+        problems += document_problems(
+            README, readme, [(f"the Windows {name} variable", name)]
+        )
+
     for value in (*on_values, *off_values):
         spelled = f"`{value}`"
         problems += document_problems(

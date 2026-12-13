@@ -93,6 +93,78 @@ def _refuse_as_cli() -> None:
 _refuse_as_cli()
 
 
+# Variables deterministic_env pins or drops, named once so its `extra`
+# guard and its pin/drop loops cannot disagree about the set.
+_PINNED_OR_DROPPED_ENV = frozenset(
+    {
+        "FILTER",
+        "LC_ALL",
+        "TZ",
+        "PYTHONHASHSEED",
+        "PYTHONUTF8",
+        "SOURCE_DATE_EPOCH",
+        "CFLAGS",
+        "CPPFLAGS",
+        "LDFLAGS",
+        "CC",
+        "CXX",
+        "CPATH",
+        "C_INCLUDE_PATH",
+        "CPLUS_INCLUDE_PATH",
+        "OBJC_INCLUDE_PATH",
+        "LIBRARY_PATH",
+        "NIX_CFLAGS_COMPILE",
+        "NIX_CFLAGS_LINK",
+        "NIX_LDFLAGS",
+        "ZIG_GLOBAL_CACHE_DIR",
+        "ZIG_LOCAL_CACHE_DIR",
+        "ZIG_LOCAL_PKG_DIR",
+        "ZIG_LIB_DIR",
+        "ZIG_LIBC",
+        "SOURCE_DATE_EPOCH_LOCAL",
+        "PKG_CONFIG",
+        "PKG_CONFIG_PATH",
+        "PKG_CONFIG_LIBDIR",
+        "PKG_CONFIG_SYSTEM_LIBRARY_PATH",
+        "PKG_CONFIG_SYSTEM_INCLUDE_PATH",
+        "PKG_CONFIG_ALLOW_SYSTEM_CFLAGS",
+        "PKG_CONFIG_ALLOW_SYSTEM_LIBS",
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PYTHONSTARTUP",
+        "PYTHONEXECUTABLE",
+        "BUILD_PATH_PREFIX_MAP",
+        "ZERO_AR_DATE",
+        "TAR_OPTIONS",
+        "GZIP",
+        "XZ_DEFAULTS",
+        "XZ_OPT",
+        "SHELLCHECK_OPTS",
+        "ZIPOPT",
+        "ZIP",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_NAMESPACE",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+        "UV_INDEX",
+        "UV_INDEX_URL",
+        "UV_EXTRA_INDEX_URL",
+        "UV_FIND_LINKS",
+        "UV_DEFAULT_INDEX",
+        "UV_NO_CONFIG",
+        "PIP_INDEX_URL",
+        "PIP_EXTRA_INDEX_URL",
+        "PIP_FIND_LINKS",
+        "PIP_NO_INDEX",
+    }
+)
+
+
 def rel_display(path: Path) -> str:
     r"""Repo-relative path spelled with `/`, for gate diagnostics.
 
@@ -125,6 +197,19 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         ValueError: `extra` names a variable this function pins or drops.
 
     """
+    # `extra` must not reintroduce what this function pins or drops: a
+    # caller naming a dropped steering variable (or a pinned LC_ALL/TZ/
+    # epoch) would silently undo the pin, so refuse it here, the one
+    # place every gate subprocess builds its environment.
+    if extra:
+        pinned_or_dropped = _PINNED_OR_DROPPED_ENV
+        for var in extra:
+            if var in pinned_or_dropped or var.startswith(("GIT_CONFIG", "GIT_TRACE")):
+                msg = (
+                    f"deterministic_env extra names {var!r}, which this function "
+                    "pins or drops; rename the caller variable instead"
+                )
+                raise ValueError(msg)
     env = dict(os.environ)
     # FILTER is `make`'s test-subset knob, exported into every recipe
     # shell: a gate subprocess must not inherit it, or a `make check`
