@@ -1158,6 +1158,14 @@ pub fn AIL_WAV_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32, r
 /// setting the error when the header does not fit or malloc fails. The
 /// caller frees with AIL_mem_free_lock.
 fn mallocPcmWavOut(payload_len: usize, channels: u16, rate: u32, outdata: **anyopaque, outsize: *u32) ?[*]u8 {
+    // The header add and the u32 narrowing both need the bound the
+    // AIL_decompress_ASI twin enforces at its call site; do it here so
+    // neither copy can wrap into an undersized malloc (safe builds panic,
+    // ReleaseFast wraps) or truncate `outsize`.
+    if (payload_len > std.math.maxInt(u32) - 44 or @as(u64, @intCast(payload_len)) + 44 > openmiles.max_file_load_bytes) {
+        openmiles.setLastError("Cannot allocate the output buffer");
+        return null;
+    }
     const total = payload_len + 44;
     const buf: [*]u8 = @ptrCast(std.c.malloc(total) orelse {
         openmiles.setLastError("Cannot allocate the output buffer");

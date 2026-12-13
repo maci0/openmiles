@@ -842,6 +842,12 @@ pub fn AIL_request_EOB_ASI_reset(s_opt: ?*Sample, buff_num: u32, new_stream_posi
 /// hands out a buffer it then frees. Returns null after setting `err_msg`
 /// on allocation failure. The caller frees with AIL_mem_free_lock.
 fn mallocPcmWavOut(payload_len: usize, err_msg: []const u8) ?[*]u8 {
+    // Pair the header add with the digital.zig twin's bound: refuse a total
+    // past the file-load ceiling or u32, instead of wrapping `total`.
+    if (payload_len > std.math.maxInt(u32) - 44 or @as(u64, @intCast(payload_len)) + 44 > openmiles.max_file_load_bytes) {
+        openmiles.setLastError(err_msg);
+        return null;
+    }
     const total = payload_len + 44;
     const buf: [*]u8 = @ptrCast(std.c.malloc(total) orelse {
         openmiles.setLastError(err_msg);

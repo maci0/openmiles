@@ -3462,9 +3462,9 @@ pub const Sample3D = struct {
             }.fixup);
             self.driver.registry_mutex.unlock(io);
         }
-        if (!self.driver_is_dead and self.auto_update and self.driver.auto_update_count.load(.acquire) > 0) {
-            _ = self.driver.auto_update_count.fetchSub(1, .release);
-        }
+        // No second fetchSub here: leaveAutoListLocked already decremented
+        // auto_update_count, and auto_update was cleared above, so a
+        // trailing decrement keyed on it would be dead or double-count.
         self.cleanupPlaybackState();
         self.allocator.destroy(self);
     }

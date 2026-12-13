@@ -1,13 +1,12 @@
 //! Shared size limits and the regular-file check.
 //!
-//! Leaf module: imports only std and builtin, so any layer may use it
+//! Leaf module: imports only std, so any layer may use it
 //! without a cycle. Not in root.zig: pure engine files (dls_container, xmidi,
 //! audio_detect) need it, and importing root.zig (mutable global allocator)
 //! would pull the stateful hub into them while root.zig imports them back.
 //! `root.max_file_load_bytes` re-exports it under the public name.
 
 const std = @import("std");
-const builtin = @import("builtin");
 
 /// Largest file any load path reads into memory. Game assets are far below
 /// this; a larger length is a corrupt or hostile stat result, and honouring it

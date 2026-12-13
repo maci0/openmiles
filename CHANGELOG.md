@@ -71,6 +71,16 @@ OpenMiles records notable changes using
   `GNU_STACK`, no `TEXTREL`) beside the shipped library's, so a bump
   dropping its stated RELRO flags fails the gate instead of shipping a
   partial-RELRO test plugin unnoticed.
+- `Sample3D.deinit` no longer carries a second, unreachable
+  `auto_update_count` decrement after `leaveAutoListLocked` already
+  released the count: the trailing branch keyed on `auto_update`, which
+  `deinit` clears before that call, so it could only be dead or a
+  double-decrement.
+- Both `mallocPcmWavOut` twins (`src/api/digital.zig`,
+  `src/api/rib.zig`) now refuse a payload past the file-load ceiling or
+  `u32` before `payload_len + 44`, instead of wrapping the total into an
+  undersized `malloc` or truncating the reported output size, as the
+  `AIL_decompress_ASI` call site already did.
 
 ## [0.14.22] - 2026-12-13
 
