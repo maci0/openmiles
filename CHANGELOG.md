@@ -71,6 +71,13 @@ OpenMiles records notable changes using
 - A repeated `AIL_start_sample` from two threads at once claimed one play
   per thread, rewinding the voice and firing SOB twice; the start claim
   is now one compare-exchange, so concurrent duplicates start once.
+- Threat model now records the post-0.14.24 controls it had not named:
+  IMA `fact` count clamped/refused to the block-derived extent, mixer
+  copy/decode bounded to the reached prefix, attribute names read through
+  a bounded terminator search, typed MIDI measured/unmeasurable size, and
+  the packager/gate steering hardening (`pe_read`, `deterministic_env`
+  refusal, workflow `GIT_*` clearing). Anchors re-resolved after the
+  intervening source drift.
 
 ## [0.14.25] - 2026-12-13
 

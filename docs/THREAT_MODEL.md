@@ -5,6 +5,14 @@ executable, the C exports in `src/api/`, the engine in `src/engine/`, the RIB
 plugin loader in `src/rib/`, the vendored headers in `deps/`, and the tagged
 release workflow `.github/workflows/release.yml` that produces the shipped zip.
 
+This pass (2026-12-13, l8) closed the gap since commit `081523e`: the
+IMA ADPCM `fact` sample count is no longer trusted to size allocations or
+reports, the mixer copies/decodes only the reached source prefix, the
+attribute-name entry points read their names through a bounded terminator
+search, the SMF sizer returns a typed measured/unmeasurable result, and the
+release/gate steering hardening landed in `1b31125`/`e3b6e16`/`f7afe8b` is
+recorded. No `SECURITY.md` claim was contradicted by these changes.
+
 This pass (2026-12-13) corrected two false mitigation claims and recorded
 controls landed after the 2026-12-12 pass that the model did not name: the
 Windows debug stream is capped at 64 MiB of wide units and silent past it,
@@ -442,6 +450,16 @@ contract, not remote attack vectors.
   (`src/api/memory.zig:78 AIL_set_mem_callbacks`), `AIL_mem_use_malloc`
   (`src/api/memory.zig:70 AIL_mem_use_malloc`). A custom allocator is silently
   ignored; the module allocates from its own heap.
+- Attribute-name entry points read the game-supplied `[*:0]` name through
+  `boundedCString` (`src/utils/limits.zig:55 boundedCString`), a bounded
+  terminator search capped at `max_caller_string_bytes` (64 KiB) in place of
+  the former unbounded `std.mem.span` scan; an unterminated-past-cap
+  name reads as unknown (0 / no-op), never a matched attribute. Shared by
+  `AIL_filter_attribute`/`AIL_set_filter_attribute` (`src/api/filter.zig:44 AIL_filter_attribute`),
+  the stream/v7/stage/DLS/3D forms and `AIL_find_filter`. Within the cap the
+  caller buffer is still trusted (threat 10); past it the scan no longer runs
+  away. `AIL_DLS_open`'s `libname` is bounded the same way at the path cap
+  (`src/api/dls.zig:277 bounded_name`), a filename, not an attribute token.
 - Path inputs: `AIL_set_redist_directory` (`src/api/digital.zig:69 AIL_set_redist_directory`),
   `AIL_quick_load` (`src/api/quick.zig:80 AIL_quick_load`), `RIB_load_application_providers`
   (`src/api/rib.zig:64 RIB_load_application_providers`).
@@ -684,11 +702,11 @@ download, or mod pack reaches.
 | WAV header | `AIL_WAV_info` (`src/api/digital.zig:1112 AIL_WAV_info`) -> `wavInfoBounded` (`src/engine/audio_detect.zig:294 wavInfoBounded`) | Also a length-less pointer; passes the declared-image ceiling explicitly rather than inheriting it, so a lying RIFF size stops at 256 MiB (`src/api/digital.zig:1120 max_declared_image_size`). |
 | Event string enqueue | `MilesEnqueueEvent` (`src/api/miles.zig:171 MilesEnqueueEvent`), `MilesEnqueueEventByName` (`src/api/miles.zig:180 MilesEnqueueEventByName`), `MilesStartSoundInstance` (`src/api/miles.zig:207 MilesStartSoundInstance`) | Separate from `AIL_next_event_step`; reaches the same event decoder. Covered by the Miles fuzz harness (`src/fuzz_native_test.zig:1681 test`). |
 | SMF conversion and listing | `AIL_MIDI_to_XMI` (`src/api/midi.zig:206 AIL_MIDI_to_XMI`), `AIL_list_MIDI` (`src/api/midi.zig:235 AIL_list_MIDI`) | `AIL_list_MIDI` has a 14-byte header floor and refuses a `midi_size` past the shared bound before slicing (`src/api/midi.zig:245 max_file_load_bytes`); `AIL_MIDI_to_XMI` sizes its output from the caller's input length, capped at the shared bound (`src/api/midi.zig:218 max_file_load_bytes`). |
-| File type sniffing | `AIL_file_type` (`src/api/file.zig:20 AIL_file_type`), `AIL_file_type_named` (`src/api/v8.zig:443 AIL_file_type_named`) -> `detectFileType` (`src/engine/audio_detect.zig:180 detectFileType`) | Walks WAV/AIFF/MIDI/MP3/OGG/FLAC headers of a caller buffer. The SMF sniffer `AIL_init_sequence` reaches is bounded by the 16 MiB streaming sentinel (`src/engine/audio_detect.zig:16 streaming_sentinel_size`), not the 256 MiB declared-image cap of the DLS pointer path. |
+| File type sniffing | `AIL_file_type` (`src/api/file.zig:20 AIL_file_type`), `AIL_file_type_named` (`src/api/v8.zig:443 AIL_file_type_named`) -> `detectFileType` (`src/engine/audio_detect.zig:180 detectFileType`) | Walks WAV/AIFF/MIDI/MP3/OGG/FLAC headers of a caller buffer. The SMF sizer `AIL_init_sequence` reaches (`src/api/midi.zig:58 detectMidiSize`) returns the typed `MidiSize` (`src/engine/audio_detect.zig:105 MidiSize`): `.sized` is a measured extent (even exactly the 16 MiB sentinel, `src/engine/audio_detect.zig:16 streaming_sentinel_size`, now accepted where the flat-`usize` sentinel refused it), `.unmeasurable` carries no length and `AIL_init_sequence` refuses it. The bound is the 16 MiB sentinel, not the 256 MiB declared-image cap of the DLS pointer path. |
 | Handle-named stream | `AIL_open_stream` (`src/api/stream.zig:30 AIL_open_stream`) -> `handleFromStreamName` (`src/api/stream.zig:143 handleFromStreamName`), `readRiffFromHandle` (`src/api/stream.zig:168 readRiffFromHandle`) | A filename of two or four backslashes plus decimal is parsed as a raw Win32 handle integer and `ReadFile`d from its current position; the handle stays the caller's. Refused unless `GetFileType` reports a disk file, so a pipe/console/device handle is not consumed as RIFF bytes. Bounded only by the RIFF body check (`src/api/stream.zig:173 BadRiffSize`, 256 MiB). A handle-shaped name never reaches the filesystem branch. |
 | ASI stream file open | Built-in ASI stream open (`src/engine/asi.zig:101 openmiles_ASI_stream_open`) -> `ASI_Stream_Impl.open` (`src/engine/asi.zig:54 open`) -> `ma_decoder_init_memory` (`src/engine/asi.zig:75 ma_decoder_init_memory`) | The startup provider publishes "ASI stream open" as a RIB function token (`src/engine/asi.zig:168 ASI`), so a game or plugin holding that interface opens streamed (not whole-file) decode by path. Unlike the whole-file loaders it stats first and refuses an empty file or one past the shared 256 MiB cap (`src/engine/asi.zig:67 readWholeFile`) before miniaudio opens it; within cap the decoder trusts the file. Advertised input types are `.mp3`/`.wav`/`.flac` only (token at `src/engine/asi.zig:173 Input`); `.ogg` has no decoder compiled in. |
 | In-memory decompress | `AIL_decompress_ASI` (`src/api/rib.zig:917 AIL_decompress_ASI`) -> `ma_decoder_init_memory` (`src/api/rib.zig:926 ma_decoder_init_memory`) | Length-carrying image decoded by vendored miniaudio to PCM WAV. Decoded output in `all_pcm` (`src/api/rib.zig:949 all_pcm`) is capped at the shared 256 MiB bound, so a small compressed image cannot expand without limit; the decoder length-hint reservation is capped at the same bound (`src/api/rib.zig:961 hint`). Same hint cap, at half the bound, on the `decodeWavToPcm` path (`src/engine/audio_encoding.zig:428 hint`). |
-| ADPCM / ASI compress and decompress | `AIL_compress_ADPCM` (`src/api/digital.zig:1219 AIL_compress_ADPCM`), `AIL_decompress_ADPCM` (`src/api/digital.zig:1288 AIL_decompress_ADPCM`), `AIL_compress_ASI` (`src/api/rib.zig:876 AIL_compress_ASI`), `AIL_decompress_ASI` output (`src/api/rib.zig:1026 mallocPcmWavOut`) | All three cap the declared source at 256 MiB before reading (`src/api/digital.zig:1228 max_file_load_bytes`, `src/api/digital.zig:1307 max_file_load_bytes`, `src/api/rib.zig:883 max_file_load_bytes`); `AIL_decompress_ADPCM` also caps the samples-derived output. Both WAV-output twins refuse a payload whose 44-byte header would wrap `u32` or pass the 256 MiB bound before allocating (`src/api/digital.zig:1194 mallocPcmWavOut`, `src/api/rib.zig:848 mallocPcmWavOut`), so neither copy can wrap into an undersized `malloc` in ReleaseFast or truncate `outsize`. `AIL_compress_DLS` (`src/api/dls.zig:315 AIL_compress_DLS`) always fails and reads nothing. |
+| ADPCM / ASI compress and decompress | `AIL_compress_ADPCM` (`src/api/digital.zig:1219 AIL_compress_ADPCM`), `AIL_decompress_ADPCM` (`src/api/digital.zig:1288 AIL_decompress_ADPCM`), `AIL_compress_ASI` (`src/api/rib.zig:876 AIL_compress_ASI`), `AIL_decompress_ASI` output (`src/api/rib.zig:1026 mallocPcmWavOut`) | All three cap the declared source at 256 MiB before reading (`src/api/digital.zig:1228 max_file_load_bytes`, `src/api/digital.zig:1307 max_file_load_bytes`, `src/api/rib.zig:883 max_file_load_bytes`); `AIL_decompress_ADPCM` also caps the samples-derived output. The IMA `fact` sample count is header-controlled at every caller: `wavInfoBounded` clamps it to the block-derived maximum (`src/engine/audio_detect.zig:392 derived_max`, applied at `src/engine/audio_detect.zig:404 samples`), `wrapAdpcmInWav` refuses a total the blocks cannot hold (`src/engine/audio_encoding.zig:131 max_total`, `src/engine/audio_encoding.zig:132 max_total`), and `AIL_decompress_ADPCM` never zero-extends past the decoded frames (`src/api/digital.zig:1345 target_bytes` clamped by `decoded.len`), so a lying count sizes neither the wrap header nor the output. The mixer source path decodes/copies only the reached prefix (`src/api/digital.zig:761 reachedFrames`, decode frame-limited at `src/engine/audio_encoding.zig:411 decodeWavToPcmFrameLimit`). Both WAV-output twins refuse a payload whose 44-byte header would wrap `u32` or pass the 256 MiB bound before allocating (`src/api/digital.zig:1194 mallocPcmWavOut`, `src/api/rib.zig:848 mallocPcmWavOut`), so neither copy can wrap into an undersized `malloc` in ReleaseFast or truncate `outsize`. `AIL_compress_DLS` (`src/api/dls.zig:315 AIL_compress_DLS`) always fails and reads nothing. |
 | Legacy stream open | `AIL_open_stream_ex` (`src/api/stream.zig:13 AIL_open_stream_ex`) | v3-only spelling (in `never_export` at `src/main.zig:887 AIL_open_stream_ex`); forwards to `AIL_open_stream`, so same caps as the Audio file row. `AIL_open_stream_by_sample` is likewise never exported and is a null stub. |
 | Redbook (CD) device | `AIL_redbook_open` (`src/api/redbook.zig:6 AIL_redbook_open`), `AIL_redbook_eject` (`src/api/redbook.zig:57 AIL_redbook_eject`) | Software emulation only: no drive is opened, `AIL_redbook_tracks` is always 0 (`src/api/redbook.zig:52 AIL_redbook_tracks`), eject/retract are no-ops. No file, device, or network surface; the `drive` index is only logged. Handle count capped at 16 (`src/engine/redbook.zig:19 max_open_redbooks`). |
 | MP3 frame walk | `AIL_inspect_MP3` (`src/api/v7.zig:879 AIL_inspect_MP3`), `AIL_enumerate_MP3_frames` (`src/api/v7.zig:898 AIL_enumerate_MP3_frames`) | Frame walk bounded by image, not frame count (`src/engine/mp3.zig:190 enumerateFrames`). |
@@ -1030,7 +1048,19 @@ Gaps:
   as a pass on stdout, and a clustered `-h` (`-hv`, `-hfoo`) is a bad
   invocation beside another token, not a help answer
   (`scripts/gate_common.py:48 _refuse_as_cli`,
-  `scripts/gate_common.py:426 startswith`).
+  `scripts/gate_common.py:426 startswith`). The workflow `SOURCE_DATE_EPOCH`
+  pins clear the ambient `GIT_*` set before reading the commit time
+  (`.github/workflows/ci.yml:69 GIT_`, `.github/workflows/release.yml:114 GIT_`),
+  so a job-level `GIT_DIR`/`GIT_OBJECT_DIRECTORY` cannot make the pinned epoch
+  (and the repro check that depends on it) read a different repository;
+  `package_release.sh` drops the `GIT_CONFIG_*`/`GIT_TRACE*` families before
+  any git it runs (`scripts/package_release.sh:249 GIT_CONFIG_`) and reads PE
+  fields through a `pipefail`-guarded `dd|od` pipeline (`scripts/package_release.sh:313 pe_read`),
+  so a failed `dd` cannot pass as the short/empty output the caller would
+  reject on length alone. `deterministic_env` refuses an `extra` naming a
+  pinned/dropped steering variable (`scripts/gate_common.py:98 _PINNED_OR_DROPPED_ENV`,
+  raise at `scripts/gate_common.py:205 pinned_or_dropped`), so a gate caller
+  cannot silently reintroduce what the pin dropped.
 
 ## 4a. Plugin load without a scan
 
@@ -1250,6 +1280,10 @@ Gaps:
 | Omitted mixer source named, not silent | `src/api/digital.zig:770 decodeAdpcmSource`, `src/api/digital.zig:841 AIL_process_digital_audio`, `src/engine/audio_encoding.zig:85 copyLePcm16Owned` | A 16-bit source whose copy is refused/OOM or a lying-length ADPCM source omitted from `AIL_process_digital_audio` reading as silence from a mix still reporting success; the refusal now logs the source (mixer also sets `AIL_last_error`), and `copyLePcm16Owned` logs its allocation failure |
 | Shellcheck/contributor verify scoped to own tarball | `scripts/check_toolchain_pins.py:479 shellcheck_verify_problems`, `scripts/check_toolchain_pins.py:769 contributing_problems` | Deleting shellcheck's own `sha256sum -c` passing because the first (Zig) verify/extract pair in the file satisfied an unscoped search; same shape for the contributor setup block, where the uv check covered shellcheck's tar. Both now anchor `sha256sum -c` and `tar` between that tarball's download and extraction |
 | ADPCM/ASI compress+decompress declared-size caps, 256 MiB | `src/api/digital.zig:1228 max_file_load_bytes`, `src/api/digital.zig:1307 max_file_load_bytes`, `src/api/rib.zig:883 max_file_load_bytes` | Header-derived `data_len`/`samples` driving slice reads or output allocation past the bound |
+| IMA `fact` count clamped/refused to block-derived extent | `src/engine/audio_detect.zig:392 derived_max`, `src/engine/audio_encoding.zig:131 max_total`, `src/api/digital.zig:1345 target_bytes` | A lying `fact` sample count inflating the wrapped header alone (decoder then trusts it over the blocks present), sizing the decompress output/zero-extension past the decoded frames, or reporting a sample count the data cannot hold; `wavInfoBounded` clamps the report, `wrapAdpcmInWav` refuses an unholdable total, `AIL_decompress_ADPCM` caps its target at `decoded.len` |
+| Mixer source copy/decode bounded to reached prefix | `src/api/digital.zig:761 reachedFrames`, `src/engine/audio_encoding.zig:411 decodeWavToPcmFrameLimit` | Whole-source copy/decode per `AIL_process_digital_audio` call for frames past the dest-bounded output the mix can reach; sequential decode stops at the frame limit, yielding the same prefix bits, so a long source costs decode/copy only to the reached extent |
+| Attribute names read with bounded terminator search | `src/api/filter.zig:47 boundedCString`, `src/utils/limits.zig:55 boundedCString` | An unterminated game-supplied attribute/filter name scanning past the caller's buffer via unbounded `span`; `boundedCString` stops at the 64 KiB caller-string cap (`max_caller_string_bytes`) and reads unknown instead of matching. `AIL_DLS_open`'s filename is now bounded the same way at the path cap (`src/api/dls.zig:277 bounded_name`), no longer outside this control |
+| Typed MIDI size (measured vs unmeasurable) | `src/engine/audio_detect.zig:105 MidiSize`, `src/engine/audio_detect.zig:110 detectMidiSize`, `src/api/midi.zig:58 detectMidiSize` | A flat-`usize` sentinel conflating a measured 16 MiB image with `unmeasurable`, refusing the valid image and misreporting it streaming; `.sized` is usable at any measured extent (sentinel included), `.unmeasurable` has no length to slice and is refused |
 | Decoder length-hint reservation capped at decoded bound | `src/api/rib.zig:961 hint`, `src/engine/audio_encoding.zig:428 hint` | Header claiming hours of PCM in a kilobyte image driving `ensureTotalCapacity` to commit the claimed extent up front; append loop alone never bounded the reservation |
 | Miles event-variable name caps | `src/engine/miles_events.zig:67 max_vars_per_system`, `src/engine/miles_events.zig:355 max_event_variables` | Distinct game/bank-supplied variable names growing one owned key per name for process life; new names refused past cap, updates to stored names still work |
 | Whole-file write sync before success report | `src/utils/fs_compat.zig:277 writeAll` | `close` is void, so failed flush at close reading as stored bytes for `AIL_file_write`/WAV/temp-image writers reporting through this return |
@@ -1783,3 +1817,41 @@ Fixed classes likely to recur where the same shape survives:
   scientific form and reports the residue (`src/api/v8.zig:486 bufPrint`,
   `src/api/v8.zig:490 AIL_ftoa`). A new fixed-buffer formatter
   without a shorter-form retry reopens it.
+- Header sample count trusted over the bytes present. A lying IMA `fact`
+  count inflated the wrapped WAV header alone and sized allocations/reports
+  past what the blocks could decode; `wavInfoBounded` now clamps to the
+  block-derived maximum (`src/engine/audio_detect.zig:392 derived_max`),
+  `wrapAdpcmInWav` refuses an unholdable total
+  (`src/engine/audio_encoding.zig:131 max_total`), and `AIL_decompress_ADPCM`
+  never zero-extends past the decoded frames
+  (`src/api/digital.zig:1345 target_bytes`). A new header-derived count that
+  sizes an allocation or report without a block-derived ceiling reopens it.
+- Unbounded `span` on a caller name pointer. The attribute-name exports
+  scanned an unterminated `[*:0]` name with `std.mem.span` past the caller
+  buffer; they now read through `boundedCString`
+  (`src/utils/limits.zig:55 boundedCString`), capped at the 64 KiB
+  caller-string bound and reading unknown past it. A new length-less name
+  export that spans unbounded reopens it; `AIL_DLS_open`'s filename is
+  bounded at the path cap (`src/api/dls.zig:277 bounded_name`).
+- Sentinel-sized measured value refused as unmeasurable. The flat-`usize`
+  MIDI sizer returned the 16 MiB streaming sentinel both for unmeasurable
+  and for a measured image of exactly that size, so `AIL_init_sequence`
+  refused the valid image; the typed `MidiSize`
+  (`src/engine/audio_detect.zig:105 MidiSize`) separates the two. A new
+  size-or-sentinel `usize` overloading refusal with a measurement reopens it.
+- Mixer work scaled by source length, not output length.
+  `AIL_process_digital_audio` copied/decoded each whole source though the
+  dest-bounded mix reads only a prefix; it now bounds copy/decode to
+  `reachedFrames` (`src/api/digital.zig:761 reachedFrames`). A new
+  per-source decode/copy without a reached-prefix bound reopens the
+  CPU/allocation amplification.
+- Steering reintroduced through a gate helper parameter, and a PE field
+  read whose pipeline failure read as short output. `deterministic_env`
+  now refuses an `extra` naming a pinned/dropped variable
+  (`scripts/gate_common.py:98 _PINNED_OR_DROPPED_ENV`); the packager
+  `pe_read` runs pipefail so a failed `dd` surfaces instead of passing as
+  empty output (`scripts/package_release.sh:313 pe_read`), and both workflow
+  epoch pins clear ambient `GIT_*` first
+  (`.github/workflows/ci.yml:69 GIT_`,
+  `.github/workflows/release.yml:114 GIT_`). A new helper parameter or
+  shell field-read trusting its input or command status reopens it.
