@@ -4241,6 +4241,34 @@ test "AIL_controller_value inverts the tsf volume cube and rounds pan to nearest
     try testing.expectEqual(@as(i32, 0), api_midi.AIL_controller_value(seq, 0, 128));
 }
 
+test "MDI_DEFAULT_BEND_RANGE pref sets the tsf pitch range a sequence load starts from" {
+    // The pref is seeded (see the preference tests) but tsf channels default
+    // to a hard-coded 2 semitones: a game that raises the default range
+    // before loading a sequence must get bends at that range, and a reload
+    // must drop the predecessor file's range back to the pref.
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+    var image: [4096]u8 = undefined;
+    const len = minimalSf2(&image, 0);
+    _ = try driver.loadSoundfontImage(image[0..len].ptr, @intCast(len));
+    const seq = try openmiles.Sequence.init(driver);
+    defer seq.deinit();
+    const sf = driver.soundfont.?;
+    // A predecessor's RPN 0 range (12 semitones) on channel 0.
+    _ = openmiles.tsf.tsf_channel_set_pitchrange(sf, 0, 12.0);
+    // The game raises the default bend range, then loads a sequence.
+    const slot: u32 = if (openmiles.mss_version >= 90) 26 else @backingInt(openmiles.Pref.MDI_DEFAULT_BEND_RANGE);
+    const prev = openmiles.setPreference(slot, 7);
+    defer _ = openmiles.setPreference(slot, prev);
+    const smf = "MThd" ++ "\x00\x00\x00\x06" ++ "\x00\x00\x00\x01\x00\x78" ++ "MTrk" ++ "\x00\x00\x00\x08" ++ "\x00\x90\x3C\x40" ++ "\x00\xFF\x2F\x00";
+    var smf_buf: [smf.len]u8 = undefined;
+    @memcpy(&smf_buf, smf);
+    try seq.load(&smf_buf, @intCast(smf_buf.len));
+    try testing.expectEqual(@as(f32, 7.0), openmiles.tsf.tsf_channel_get_pitchrange(sf, 0));
+    try testing.expectEqual(@as(f32, 7.0), openmiles.tsf.tsf_channel_get_pitchrange(sf, 15));
+}
+
 test "AIL_3D_sample_cone outer volume clamps to the 0..127 domain" {
     const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
     defer drv.deinit();

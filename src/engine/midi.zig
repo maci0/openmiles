@@ -1957,10 +1957,17 @@ pub const Sequence = struct {
         }
         // The CC0 getter reads the soundfont's bank, not the shadow above:
         // reset it too, or a reused handle reports the predecessor's bank.
+        // Bend range likewise: tsf channels keep the predecessor file's
+        // RPN 0 range, so seed every channel from MDI_DEFAULT_BEND_RANGE
+        // (the SDK's per-sequence default) before the new file's events run.
         if (self.driver.claimSoundfont()) |sf| {
             defer self.driver.releaseSoundfontClaim();
+            const bend_range = root.mdiDefaultBendRange();
             var ch: i32 = 0;
-            while (ch < 16) : (ch += 1) _ = tsf.tsf_channel_midi_control(sf, ch, 0, 0);
+            while (ch < 16) : (ch += 1) {
+                _ = tsf.tsf_channel_midi_control(sf, ch, 0, 0);
+                _ = tsf.tsf_channel_set_pitchrange(sf, ch, bend_range);
+            }
         }
         self.resyncBeatClockAt(0);
     }
@@ -2184,6 +2191,15 @@ pub const Sequence = struct {
         self.current_msg = self.midi;
         const soundfont = self.driver.claimSoundfont();
         defer if (soundfont != null) self.driver.releaseSoundfontClaim();
+        // The replay below rebuilds bend range from RPN 0 events before the
+        // target; seed the pref default first (as a load does) so a seek
+        // past such an event, or a file with none, does not keep the range
+        // playback had reached past the target.
+        if (soundfont) |sf| {
+            const bend_range = root.mdiDefaultBendRange();
+            var ch: i32 = 0;
+            while (ch < 16) : (ch += 1) _ = tsf.tsf_channel_set_pitchrange(sf, ch, bend_range);
+        }
         while (self.current_msg) |msg| {
             if (@as(f64, @floatFromInt(msg.*.time)) >= target_ms) break;
             // Track tempo so the beat/measure recalculation uses the tempo at

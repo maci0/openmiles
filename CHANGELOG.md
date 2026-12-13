@@ -45,6 +45,15 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- The `MDI_DEFAULT_BEND_RANGE` preference (slot 26 in 9.x, 8 pre-9.0) now
+  takes effect: a sequence load and a `setMsPosition` seek seed every
+  tsf channel's pitch range from it (`mdiDefaultBendRange` in
+  `src/root.zig`, clamped to the RPN 0 domain 0..127) instead of tsf's
+  hard-coded 2 semitones, and a reload drops the predecessor file's
+  RPN 0 range back to the preference the way it already resets the
+  bank-select shadow. The default 2 is unchanged; only a game that
+  sets the slot before loading (or seeking) now hears blends at the
+  range it asked for.
 - The Darwin-target refusal in `build.zig` now names every Darwin OS it
   refuses (macOS, iOS, tvOS, watchOS, visionOS), matching the
   `isDarwin()` check it guards, instead of reporting an iOS/tvOS/

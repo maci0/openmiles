@@ -1494,6 +1494,17 @@ pub fn mdiDefaultVolume() i32 {
     return getPreference(if (mss_version >= 90) 23 else @backingInt(Pref.MDI_DEFAULT_VOLUME));
 }
 
+/// Default pitch-bend range in semitones (0..127) a loaded sequence starts
+/// from: the `MDI_DEFAULT_BEND_RANGE` slot (8 pre-9.0, 26 in 9.x), read live
+/// at sequence load and seek so a preference set before either applies, as
+/// the SDK seeds channel bend range from it. Clamped to the RPN 0 domain:
+/// the slot is a raw i32 a game can set past it, and tsf exponentiates the
+/// range, so an unclamped value would pitch voices at Inf.
+pub fn mdiDefaultBendRange() f32 {
+    const semitones = getPreference(if (mss_version >= 90) 26 else @backingInt(Pref.MDI_DEFAULT_BEND_RANGE));
+    return @as(f32, @floatFromInt(std.math.clamp(semitones, 0, 127)));
+}
+
 pub fn setPreference(number: u32, value: i32) i32 {
     if (number < preferences.len) {
         // Atomic swap: concurrent setters (audio and game threads both call
