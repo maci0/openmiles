@@ -277,6 +277,30 @@ def main() -> int:
         threat_model,
         [("the log the model names as the one security event leaves", f"`{log_name}`")],
     )
+    # The refusals beside the length cap: a device name refused lexically,
+    # and a pre-planted symlink or non-regular file refused at open, are
+    # configuration behaviour an operator setting /dev/null to discard the
+    # log (or pointing at a linked file) meets first. Pin the code halves
+    # so dropping one refusal without its README words fails here.
+    if "isDeviceLogPath" not in logger:
+        rel = rel_display(LOGGER)
+        print(f"{rel} STALE     the device log-path refusal: no such check", file=sys.stderr)
+        problems.append(f"{LOGGER.name} device refusal")
+    if "isRegularKind" not in logger:
+        rel = rel_display(LOGGER)
+        print(f"{rel} STALE     the non-regular log refusal: no such check", file=sys.stderr)
+        problems.append(f"{LOGGER.name} non-regular refusal")
+    problems += document_problems(
+        README,
+        readme,
+        [
+            ("the device log-path refusal", "a device name (`NUL`, `CON`, `/dev/null`) is refused"),
+            (
+                "the non-regular log refusal",
+                "an existing symlink or non-regular file at the path is refused",
+            ),
+        ],
+    )
 
     # OPENMILES_DEBUG spellings: two lists in the source, one README cell. An
     # undocumented accepted value is unknown to operators; a documented value

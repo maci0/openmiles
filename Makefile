@@ -187,6 +187,15 @@ _epoch_digits := $(subst 9,,$(_epoch_digits))
 ifneq ($(_epoch_digits),)
 $(error SOURCE_DATE_EPOCH is not a non-negative integer; set it to seconds since the Unix epoch, e.g. SOURCE_DATE_EPOCH=1750000000, or unset it to use the HEAD commit time)
 endif
+# Past the zip year field (2107-12-31) the packager refuses this value; refuse
+# here too so a build never proceeds under a stamp packaging would reject.
+# expr canonicalizes leading zeros and awk compares as a number, so a
+# huge digit string cannot overflow a shell-arithmetic comparison into
+# acceptance. No 1980 floor: builds stamp no zip entry.
+_epoch_over := $(shell expr '$(SOURCE_DATE_EPOCH)' + 0 2>/dev/null | awk '{ if ($$1+0 > 4354819198) print "over" }')
+ifeq ($(_epoch_over),over)
+$(error SOURCE_DATE_EPOCH is outside 0..4354819198 (1970-01-01..2107-12-31); set it to a non-negative integer epoch within that range, or unset it to use the HEAD commit time)
+endif
 endif
 endif
 ifneq ($(SOURCE_DATE_EPOCH),)

@@ -109,6 +109,18 @@ if [ "${SOURCE_DATE_EPOCH+x}" = x ]; then
     *)
       ;;
   esac
+  # Past the zip year field (2107-12-31) the Makefile and packager refuse
+  # this value; refuse here too. Length-then-lexicographic compare on the
+  # zero-stripped digits (LC_ALL=C above), so a huge digit string cannot
+  # overflow an arithmetic comparison into acceptance.
+  _epoch_digits="${SOURCE_DATE_EPOCH}"
+  while [ ${#_epoch_digits} -gt 1 ] && [ "${_epoch_digits#0}" != "${_epoch_digits}" ]; do _epoch_digits="${_epoch_digits#0}"; done
+  # shellcheck disable=SC2071 # lexicographic compare is the point (equal length, LC_ALL=C)
+  if [ ${#_epoch_digits} -gt 10 ] || { [ ${#_epoch_digits} -eq 10 ] && [ "${_epoch_digits}" \> "4354819198" ]; }; then
+    printf '%s: SOURCE_DATE_EPOCH=%s is outside 0..4354819198 (1970-01-01..2107-12-31)\n' "${0##*/}" "'${SOURCE_DATE_EPOCH}'" >&2 || exit 1
+    exit 2
+  fi
+  unset _epoch_digits
 fi
 # Drop the ambient zig cache/stdlib overrides the Makefile unexports and
 # build.zig now refuses outright: a direct run must not build the sweep

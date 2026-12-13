@@ -209,6 +209,17 @@ def _pinned_epoch(env: dict[str, str]) -> str:
             "or unset it"
         )
         raise ValueError(msg)
+    # Past the zip year field (2107-12-31) the packager refuses this value
+    # and a wrapping stamp would be silently wrong; refuse it here too so
+    # every entry point names the bound. The unset default "0" stays valid:
+    # gate subprocesses stamp no zip entry, so no 1980 floor applies here.
+    if int(epoch) > 4354819198:
+        msg = (
+            f"SOURCE_DATE_EPOCH={epoch!r} is outside 0..4354819198 "
+            "(1970-01-01..2107-12-31); set it to a non-negative integer epoch "
+            "within that range, or unset it"
+        )
+        raise ValueError(msg)
     return epoch
 
 

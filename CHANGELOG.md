@@ -41,6 +41,25 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.33] - 2026-12-13
+
+### Fixed
+
+- `SOURCE_DATE_EPOCH` past 2107-12-31 (4354819198), which the release
+  packager refused as a zip stamp that wraps to 1980-2064, is now refused
+  at parse/entry time by `make`, `scripts/gate_common.py` gates, and
+  `scripts/check_all_versions.sh` too, with the same bound named; the
+  unset default (HEAD commit time, 0 for gate subprocesses) is unchanged.
+
+### Changed
+
+- The README configuration table now names the `OPENMILES_LOG_PATH`
+  refusals the code already applied: a device name (`NUL`, `CON`,
+  `/dev/null`) is refused instead of writing the log there, and an
+  existing symlink or non-regular file at the path is refused and leaves
+  logging console-only. `make check-config` pins both refusals in code
+  and README so either can no longer drift alone.
+
 ## [0.14.32] - 2026-12-13
 
 ### Fixed
@@ -4850,7 +4869,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.32...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.33...HEAD
+[0.14.33]: https://github.com/maci0/openmiles/compare/v0.14.32...v0.14.33
 [0.14.32]: https://github.com/maci0/openmiles/compare/v0.14.31...v0.14.32
 [0.14.31]: https://github.com/maci0/openmiles/compare/v0.14.30...v0.14.31
 [0.14.30]: https://github.com/maci0/openmiles/compare/v0.14.29...v0.14.30

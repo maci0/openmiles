@@ -591,7 +591,7 @@ temp-directory resolution. Other environment variables have no effect.
 | Variable | Values | Default | Effect |
 |----------|--------|---------|--------|
 | `OPENMILES_DEBUG` | `1`/`0`, `true`/`false`, `yes`/`no`, `on`/`off`, any case, surrounding whitespace ignored | logging on in a Debug build, off otherwise | Verbose trace to the debug log and to the debugger, capped at 64 MiB |
-| `OPENMILES_LOG_PATH` | a file path, absolute or relative to the current directory, at most 1023 bytes, surrounding whitespace ignored | `openmiles.log` in the current directory | Where the debug log is written |
+| `OPENMILES_LOG_PATH` | a file path, absolute or relative to the current directory, at most 1023 bytes, surrounding whitespace ignored; a device name (`NUL`, `CON`, `/dev/null`) is refused | `openmiles.log` in the current directory | Where the debug log is written, owner-only where the platform supports it; an existing symlink or non-regular file at the path is refused and logging stays console-only |
 | `TMPDIR` | an absolute directory path of at most 778 bytes | unused on Windows, `/tmp` on other systems | Where the in-memory ASI plugin image is unpacked before it is loaded |
 | `TMP`, then `TEMP` (Windows only) | a directory path, at most 259 UTF-16 units | the user profile directory | The same directory on Windows, through `GetTempPathW`; a `%TEMP%` too long to hold the image name is reported and the image goes to the game directory |
 
