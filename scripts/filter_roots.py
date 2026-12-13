@@ -224,6 +224,8 @@ def main(  # ruff: ignore[complex-structure]
     args = parser.parse_args(argv)
     if args.filter is None:
         parser.error("the following arguments are required: filter")
+    if args.notes and not args.targets:
+        parser.error("--notes needs --targets")
 
     if not _roots_readable():
         return 1

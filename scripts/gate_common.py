@@ -508,7 +508,7 @@ def gate_parser(
     rc = version_scan(prog, ROOT, sys.argv[1:] if argv is None else list(argv))
     if rc is not None:
         return rc
-    parser = argparse.ArgumentParser(
+    parser = _GateParser(
         prog=prog,
         allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -517,6 +517,25 @@ def gate_parser(
     )
     parser.add_argument("--version", action="store_true", help="show this script's version")
     return parser
+
+
+class _GateParser(argparse.ArgumentParser):
+    """ArgumentParser that accepts a lone trailing `--`.
+
+    Argparse rejects a trailing `--` ("unrecognized arguments: --") on a
+    parser with no positional, while the shell gates and the C harnesses
+    accept it and run. Dropping a sole trailing separator (no earlier
+    `--`) here makes every gate agree; tokens after a `--` are untouched.
+    """
+
+    def parse_args(
+        self, args: list[str] | None = None, namespace: argparse.Namespace | None = None
+    ) -> argparse.Namespace:
+        """Parse, dropping a sole trailing `--` first."""
+        raw = list(sys.argv[1:] if args is None else args)
+        if raw[-1:] == ["--"] and "--" not in raw[:-1]:
+            raw.pop()
+        return super().parse_args(raw, namespace)
 
 
 def checked_zig() -> str:
