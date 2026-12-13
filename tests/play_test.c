@@ -38,6 +38,7 @@ int play_test_main(int argc, char** argv) {
     t_AIL_open_stream p_AIL_open_stream;
     t_AIL_close_stream p_AIL_close_stream;
     t_AIL_start_stream p_AIL_start_stream;
+    t_AIL_stream_status p_AIL_stream_status;
 
     LOAD_FUNC_EX(AIL_startup, 0);
     LOAD_FUNC_EX(AIL_shutdown, 0);
@@ -48,6 +49,7 @@ int play_test_main(int argc, char** argv) {
     LOAD_FUNC_EX(AIL_open_stream, 12);
     LOAD_FUNC_EX(AIL_close_stream, 4);
     LOAD_FUNC_EX(AIL_start_stream, 4);
+    LOAD_FUNC_EX(AIL_stream_status, 4);
 
     if (p_AIL_startup() == 0) {
         fprintf(stderr, "Failed to start up: %s\n", p_AIL_last_error());
@@ -75,6 +77,26 @@ int play_test_main(int argc, char** argv) {
 
     printf("Starting playback...\n");
     p_AIL_start_stream(stream);
+    /* a start that never reaches SMP_PLAYING (4) is a failed playback this
+     * harness exists to catch; poll briefly as full_suite's timer section
+     * does, since the stream may need a service cycle to report. */
+    {
+        int status = p_AIL_stream_status(stream);
+        int waited = 0;
+        while (status != 4 && waited < 500) {
+            Sleep(10);
+            waited++;
+            status = p_AIL_stream_status(stream);
+        }
+        if (status != 4) {
+            fprintf(stderr, "FAILED: stream never reported playing after start (status %d)\n", status);
+            p_AIL_close_stream(stream);
+            p_AIL_close_digital_driver(dig);
+            p_AIL_shutdown();
+            return 1;
+        }
+        printf("Stream playing.\n");
+    }
 
     p_AIL_close_stream(stream);
     p_AIL_close_digital_driver(dig);

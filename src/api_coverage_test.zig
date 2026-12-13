@@ -214,12 +214,34 @@ test "coverage: digital.zig exports" {
     try testing.expectEqual(@as(i32, 64), dg.AIL_sample_volume(s));
     dg.AIL_set_sample_volume_pan(s, 0.0, 0.25);
     try testing.expectEqual(@as(i32, 32), dg.AIL_sample_pan(s));
-    dg.AIL_sample_ms_position(s, &i32o, &i32o);
+    // Distinct out-params, set to sentinel first: loaded mono 8000 Hz, 64 PCM
+    // bytes = 32 frames = 4 ms total; playback rate 22050 set above rescales
+    // both to 32000*1000/22050 ~ 1.45 ms. Same-pointer-twice left both swaps
+    // and no-writes invisible. Null handle must write neither.
+    var ms_total: i32 = -777;
+    var ms_current: i32 = -777;
+    dg.AIL_sample_ms_position(s, &ms_total, &ms_current);
+    try testing.expectEqual(@as(i32, 1), ms_total);
+    try testing.expectEqual(@as(i32, 0), ms_current);
+    ms_total = -777;
+    ms_current = -777;
+    dg.AIL_sample_ms_position(null, &ms_total, &ms_current);
+    try testing.expectEqual(@as(i32, -777), ms_total);
+    try testing.expectEqual(@as(i32, -777), ms_current);
     dg.AIL_set_sample_user_data(s, 0, 0xABCD);
     try testing.expectEqual(@as(u32, 0xABCD), dg.AIL_sample_user_data(s, 0));
     try testing.expectEqual(@as(u32, 0), dg.AIL_sample_user_data(s, 1));
-    dg.AIL_sample_reverb(s, &f32o, &f32o, &f32o);
-    dg.AIL_set_sample_reverb(s, 1, 0.5, 0.1);
+    dg.AIL_set_sample_reverb(s, 0.5, 0.1, 0.8); // level, reflect, decay
+    // Distinct out-params: a swapped slot (e.g. decay read out of slot 1,
+    // the pre-0.8 bug main_test pins elsewhere) passed the same-pointer
+    // smoke call unchecked.
+    var rev_level: f32 = -1;
+    var rev_reflect: f32 = -1;
+    var rev_decay: f32 = -1;
+    dg.AIL_sample_reverb(s, &rev_level, &rev_reflect, &rev_decay);
+    try testing.expectApproxEqAbs(@as(f32, 0.5), rev_level, 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0.1), rev_reflect, 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0.8), rev_decay, 1e-6);
     dg.AIL_set_sample_loop_block(s, 0, -1);
     dg.AIL_set_sample_adpcm_block_size(s, 512);
     // This sample was started/stopped/ended above (not at end of stream, not
@@ -507,7 +529,19 @@ test "coverage: 3d.zig exports" {
     td.AIL_set_3D_sample_offset(s3, 0);
     try testing.expectEqual(@as(u32, 0), td.AIL_3D_sample_offset(s3));
     td.AIL_set_3D_sample_ms_position(s3, 0);
-    td.AIL_3D_sample_ms_position(s3, &i32o, &i32o);
+    // Distinct out-params: 32 frames at 8000 Hz = 4 ms total, 0 after seek to
+    // 0; playback rate 22050 set above rescales to ~1.45 ms. The same-pointer
+    // call hid a total/current swap. Null handle writes neither.
+    var s3_total: i32 = -777;
+    var s3_current: i32 = -777;
+    td.AIL_3D_sample_ms_position(s3, &s3_total, &s3_current);
+    try testing.expectEqual(@as(i32, 1), s3_total);
+    try testing.expectEqual(@as(i32, 0), s3_current);
+    s3_total = -777;
+    s3_current = -777;
+    td.AIL_3D_sample_ms_position(null, &s3_total, &s3_current);
+    try testing.expectEqual(@as(i32, -777), s3_total);
+    try testing.expectEqual(@as(i32, -777), s3_current);
     // Null-handle sentinels for the whole 3D getter family.
     try testing.expectEqual(@as(u32, 0), td.AIL_3D_sample_status(null));
     try testing.expectEqual(@as(i32, 0), td.AIL_3D_sample_volume(null));
@@ -1431,7 +1465,21 @@ test "coverage: v7.zig unified exports" {
         try testing.expectApproxEqAbs(@as(f32, 0.8), left, 1e-6);
         try testing.expectApproxEqAbs(@as(f32, 0.6), right, 1e-6);
     }
-    v7.AIL_sample_volume_pan(s, &f32o, &f32o);
+    // Set explicitly here: volume_levels above also feeds save_vol_f, so
+    // inheriting its value would assert on another setter's field. Distinct
+    // out-params catch a volume/pan swap; 0.8/0.25 also catch a quantized
+    // i32 read-back (127-step would give 102/127, 32/127).
+    dg.AIL_set_sample_volume_pan(s, 0.8, 0.25);
+    var vp_vol: f32 = -1;
+    var vp_pan: f32 = -1;
+    v7.AIL_sample_volume_pan(s, &vp_vol, &vp_pan);
+    try testing.expectApproxEqAbs(@as(f32, 0.8), vp_vol, 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0.25), vp_pan, 1e-6);
+    vp_vol = 7.0;
+    vp_pan = 8.0;
+    v7.AIL_sample_volume_pan(null, &vp_vol, &vp_pan);
+    try testing.expectEqual(@as(f32, 7.0), vp_vol); // null writes neither
+    try testing.expectEqual(@as(f32, 8.0), vp_pan);
     try testing.expectEqual(@as(f32, 1), v7.AIL_sample_low_pass_cut_off(null, 0)); // null = fully open
     v7.AIL_set_sample_low_pass_cut_off(s, 0, 8000);
     // Out-of-range 8000 is not a normalized cutoff: it pins to fully open
@@ -1484,7 +1532,25 @@ test "coverage: v7.zig unified exports" {
         try testing.expectEqual(@as(f32, 2), vy);
         try testing.expectEqual(@as(f32, -2), vz);
     }
-    v7.AIL_listener_3D_orientation(drv, &f32o, &f32o, &f32o, &f32o, &f32o, &f32o);
+    // Orientation was set above to forward (0,0,1), up (0,1,0): distinct
+    // out-params catch a face/up swap the same-pointer call hid. Null driver
+    // writes none of the six.
+    var lo_fx: f32 = -1;
+    var lo_fy: f32 = -1;
+    var lo_fz: f32 = -1;
+    var lo_ux: f32 = -1;
+    var lo_uy: f32 = -1;
+    var lo_uz: f32 = -1;
+    v7.AIL_listener_3D_orientation(drv, &lo_fx, &lo_fy, &lo_fz, &lo_ux, &lo_uy, &lo_uz);
+    try testing.expectApproxEqAbs(@as(f32, 0), lo_fx, 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0), lo_fy, 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 1), lo_fz, 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0), lo_ux, 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 1), lo_uy, 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0), lo_uz, 1e-6);
+    lo_fx = 7.0;
+    v7.AIL_listener_3D_orientation(null, &lo_fx, &lo_fy, &lo_fz, &lo_ux, &lo_uy, &lo_uz);
+    try testing.expectEqual(@as(f32, 7.0), lo_fx);
     v7.AIL_set_listener_3D_velocity_vector(drv, 0, 0, 0);
     v7.AIL_update_listener_3D_position(drv, 0.016);
     // Master volume level is stored verbatim (no clamp), including the
@@ -1595,7 +1661,12 @@ test "coverage: v7.zig unified exports" {
     next = sc();
     try testing.expectEqual(@as(i32, 0), v7.AIL_enumerate_sample_stage_attributes(s, &next, sc()));
     try testing.expectEqual(@as(?*anyopaque, null), next);
+    // Null src/dst: the getter must write nothing (its guard returns before
+    // any store); f32o sentinel survives. The setter's null-args reset is
+    // already pinned in main_test's channel-levels round-trip.
+    f32o = 2.5;
     v7.AIL_sample_channel_levels(s, null, null, &f32o, 0);
+    try testing.expectEqual(@as(f32, 2.5), f32o);
     v7.AIL_set_sample_channel_levels(s, null, null, &f32o, 0);
     // Speaker/receiver getters return driver-owned storage (non-null) and
     // report counts; discarding them let an always-null stub pass. The deep

@@ -150,6 +150,7 @@ typedef unsigned int (__stdcall *t_AIL_sample_status)(void*);
 typedef void* (__stdcall *t_AIL_open_stream)(void*, const char*, int);
 typedef void (__stdcall *t_AIL_close_stream)(void*);
 typedef void (__stdcall *t_AIL_start_stream)(void*);
+typedef int (__stdcall *t_AIL_stream_status)(void*);
 typedef void (__stdcall *t_AIL_pause_stream)(void*, int);
 
 typedef void* (__stdcall *t_AIL_open_XMIDI_driver)(unsigned int);
