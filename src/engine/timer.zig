@@ -259,15 +259,15 @@ pub const Timer = struct {
 // and frees a timer under the same lock. Exception: releaseAllTimers
 // detaches the list first and relies on shutdown being single-threaded.
 pub fn startAllTimers() void {
-    const snapshot = snapshotTimers(alloc_mod.global_allocator, "startAllTimers") orelse return;
-    defer alloc_mod.global_allocator.free(snapshot);
-    for (snapshot) |t| t.start();
+    var snapshot_buf: [max_registered_timers]*Timer = undefined;
+    const n = snapshotTimers(&snapshot_buf);
+    for (snapshot_buf[0..n]) |t| t.start();
 }
 
 pub fn stopAllTimers() void {
-    const snapshot = snapshotTimers(alloc_mod.global_allocator, "stopAllTimers") orelse return;
-    defer alloc_mod.global_allocator.free(snapshot);
-    for (snapshot) |t| t.stop();
+    var snapshot_buf: [max_registered_timers]*Timer = undefined;
+    const n = snapshotTimers(&snapshot_buf);
+    for (snapshot_buf[0..n]) |t| t.stop();
 }
 
 /// Run one period of every running timer's callback and advance virtual time
@@ -294,26 +294,30 @@ pub fn tickAllTimers() void {
 }
 
 pub fn releaseAllTimers() void {
-    global_timers_mutex.lockUncancelable(io);
-    const snapshot = alloc_mod.global_allocator.dupe(*Timer, global_timers.items) catch |err| {
-        global_timers_mutex.unlock(io);
-        log("releaseAllTimers: cannot snapshot the timer list ({any}); timers left registered\n", .{err});
-        return;
+    // Stack snapshot, as tickAllTimers: the registry is capped at
+    // max_registered_timers, so no heap copy (and no allocation-failure
+    // early-out) is needed to detach the list.
+    var snapshot_buf: [max_registered_timers]*Timer = undefined;
+    const n = blk: {
+        global_timers_mutex.lockUncancelable(io);
+        defer global_timers_mutex.unlock(io);
+        @memcpy(snapshot_buf[0..global_timers.items.len], global_timers.items);
+        const count = global_timers.items.len;
+        global_timers.items.len = 0;
+        break :blk count;
     };
-    global_timers.items.len = 0;
-    global_timers_mutex.unlock(io);
-    defer alloc_mod.global_allocator.free(snapshot);
     // deinit, not stop + destroy: a timer that self-stopped in its callback
     // still owns an unjoined thread, and stop() alone frees the struct while
     // that run loop unwinds through it.
-    for (snapshot) |t| t.deinit();
+    for (snapshot_buf[0..n]) |t| t.deinit();
 }
 
-fn snapshotTimers(allocator: std.mem.Allocator, caller: []const u8) ?[]*Timer {
+/// Copy the registry under its lock into `buf` (sized at the registry
+/// ceiling at every call site) and return the count. The mutex is released
+/// before the caller walks the copy, as the heap snapshot released it.
+fn snapshotTimers(buf: *[max_registered_timers]*Timer) usize {
     global_timers_mutex.lockUncancelable(io);
     defer global_timers_mutex.unlock(io);
-    return allocator.dupe(*Timer, global_timers.items) catch |err| {
-        log("{s}: cannot snapshot the timer list ({any}); the registry is unchanged\n", .{ caller, err });
-        return null;
-    };
+    @memcpy(buf[0..global_timers.items.len], global_timers.items);
+    return global_timers.items.len;
 }

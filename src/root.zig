@@ -1917,26 +1917,17 @@ fn destroyMidiDriver(driver: *MidiDriver) void {
     // orphan and leaves it. The stop runs unlocked: it synchronizes with the
     // audio thread, and holding the table across it blocks every handle
     // operation.
+    // Stack snapshot, as closeDigitalDriver's driver walk: registerSequence
+    // caps the table at max_tracked_sequences, so no heap copy (and no
+    // stop-under-lock fallback) is needed to mark and stop unlocked.
+    var snapshot_buf: [max_tracked_sequences]*Sequence = undefined;
     global_sequences_mutex.lockUncancelable(io);
-    const snapshot = global_allocator.dupe(*Sequence, global_sequences.items) catch |err| {
-        // Fallback: stop sequences under the lock. Still correct (the engine
-        // teardown below stays safe), but the close blocks sequence handle
-        // allocation and release for its duration.
-        log("closeMidiDriver: cannot snapshot the sequence list ({any}); the driver's sequences are stopped under the lock\n", .{err});
-        for (global_sequences.items) |seq| {
-            if (seq.driver != driver) continue;
-            seq.orphaned = true;
-            seq.stopAndUninit();
-        }
-        global_sequences_mutex.unlock(io);
-        driver.deinit();
-        return;
-    };
+    @memcpy(snapshot_buf[0..global_sequences.items.len], global_sequences.items);
+    const snapshot = snapshot_buf[0..global_sequences.items.len];
     for (global_sequences.items) |seq| {
         if (seq.driver == driver) seq.orphaned = true;
     }
     global_sequences_mutex.unlock(io);
-    defer global_allocator.free(snapshot);
     for (snapshot) |seq| {
         if (seq.driver != driver) continue;
         seq.stopAndUninit();
