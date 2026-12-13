@@ -522,7 +522,16 @@ pub fn AIL_load_sample_buffer(s_opt: ?*Sample, buff_num: i32, data: ?*anyopaque,
             return -1;
         }
         // No format hint: treat as a complete encoded file image (whole-buffer).
-        s.load(data.?, @intCast(@min(len, @as(u32, std.math.maxInt(i32))))) catch |err| {
+        // Refuse a length past the load bound before Sample.load slices it:
+        // clamping to maxInt(i32) would read billions of bytes past a short
+        // caller buffer, and Sample.load's own bound check would then read
+        // the clamped (still lying) length as in-bound. The bound is below
+        // maxInt(i32), so the cast cannot truncate.
+        if (@as(u64, len) > openmiles.max_file_load_bytes) {
+            openmiles.setLastErrorFmt("AIL_load_sample_buffer: length {d} exceeds the {d}-byte image cap", .{ len, openmiles.max_file_load_bytes });
+            return -1;
+        }
+        s.load(data.?, @intCast(len)) catch |err| {
             log("AIL_load_sample_buffer: load failed: {any}\n", .{err});
             openmiles.setLastErrorFmt("AIL_load_sample_buffer: buffer {d} rejected ({any})", .{ bn, err });
             return -1;

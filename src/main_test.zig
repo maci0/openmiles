@@ -634,6 +634,21 @@ fn patchZoneOffset(image: []u8, oper: u16, amount: i16) void {
 // the converted count, and the interpolation step then reads one float
 // past the allocation, so the load refuses the bank up front and keeps the
 // bank in place. An end leaving that headroom loads.
+// An empty phdr chunk (zero records) would make the vendored tsf compute a
+// preset count of -1 and malloc that as a huge size_t; the load refuses it
+// and keeps any bank in place. Zeroing the phdr chunk size in an otherwise
+// valid image reaches that path.
+test "MidiDriver refuses a soundfont with an empty phdr table" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.MidiDriver.init(allocator);
+    defer driver.deinit();
+    var image: [4096]u8 = undefined;
+    const len = minimalSf2(&image, 0);
+    const phdr_at = std.mem.indexOf(u8, image[0..len], "phdr") orelse unreachable;
+    std.mem.writeInt(u32, image[phdr_at + 4 ..][0..4], 0, .little);
+    try testing.expectError(error.SoundFontLoadFailed, driver.loadSoundfontImage(image[0..len].ptr, @intCast(len)));
+}
+
 test "MidiDriver refuses a soundfont whose sample ends past the smpl data" {
     const allocator = testing.allocator;
     const driver = try openmiles.MidiDriver.init(allocator);
@@ -6296,6 +6311,36 @@ test "AIL_load_sample_buffer returns the resolved slot (-1 on bad input) (SDK)" 
     try testing.expectEqual(@as(i32, -1), api_digital.AIL_load_sample_buffer(s2, -1, p, 64));
     // Null sample -> -1.
     try testing.expectEqual(@as(i32, -1), api_digital.AIL_load_sample_buffer(null, 0, p, 64));
+}
+
+test "AIL_load_sample_buffer refuses a length past the load bound (no clamp)" {
+    // Whole-image path (no PCM format): a length past the cap must refuse,
+    // not clamp to maxInt(i32) and slice billions of bytes past the caller's
+    // 64-byte buffer. The streaming path already refuses via loadStreamBuffer.
+    const drv = try openmiles.DigitalDriver.init(testing.allocator, 44100, 16, 2);
+    defer drv.deinit();
+    const s = try openmiles.Sample.init(drv);
+    defer s.deinit();
+    // A minimal valid WAV, so the in-bound load below reaches the decoder.
+    var buf: [64]u8 = @splat(0);
+    @memcpy(buf[0..4], "RIFF");
+    std.mem.writeInt(u32, buf[4..8], 56, .little);
+    @memcpy(buf[8..12], "WAVE");
+    @memcpy(buf[12..16], "fmt ");
+    std.mem.writeInt(u32, buf[16..20], 16, .little);
+    std.mem.writeInt(u16, buf[20..22], 1, .little);
+    std.mem.writeInt(u16, buf[22..24], 1, .little);
+    std.mem.writeInt(u32, buf[24..28], 44100, .little);
+    std.mem.writeInt(u32, buf[28..32], 88200, .little);
+    std.mem.writeInt(u16, buf[32..34], 2, .little);
+    std.mem.writeInt(u16, buf[34..36], 16, .little);
+    @memcpy(buf[36..40], "data");
+    std.mem.writeInt(u32, buf[40..44], 20, .little);
+    const p: *anyopaque = @ptrCast(&buf);
+    const lying: u32 = @intCast(openmiles.max_file_load_bytes + 1);
+    try testing.expectEqual(@as(i32, -1), api_digital.AIL_load_sample_buffer(s, 0, p, lying));
+    // The in-bound path still accepts an in-bound length afterwards.
+    try testing.expectEqual(@as(i32, 0), api_digital.AIL_load_sample_buffer(s, 0, p, 64));
 }
 
 test "AIL_load_sample_buffer: a rejected repeat leaves the stream live (SDK)" {

@@ -31,6 +31,12 @@ OpenMiles uses single-file C headers as dependencies.
 - **Commit:** `790a219810cb0fca5defa8cdbd88e2487e5efc7a`
 - **Purpose:** SoundFont (SF2) software synthesis.
 - **License:** MIT
+- **Local patches:** The digest in `SHA256SUMS` covers the patched
+  bytes; reapply after any upstream swap. Each allocation sized by a
+  file-controlled count (hydra chunk tables, preset and region arrays,
+  the `smpl` float conversion) refuses a count whose byte size overflows
+  `size_t` instead of mallocating undersized on 32-bit, and a missing
+  `phdr` table refuses the load instead of a negative preset count.
 
 ## tml.h (TinyMidiLoader)
 - **Package:** TinyMidiLoader
@@ -39,6 +45,10 @@ OpenMiles uses single-file C headers as dependencies.
 - **Commit:** `472abcff8be97ff23f8196412041624fc3e34ce4`
 - **Purpose:** MIDI file parsing.
 - **License:** Zlib
+- **Local patches:** The digest in `SHA256SUMS` covers the patched
+  bytes; reapply after any upstream swap. The message-array growth
+  refuses a count whose byte size overflows `size_t` instead of
+  reallocating undersized on 32-bit and writing the next event past it.
 
 ## tsf_tml.h, windows_stub.h
 Both are first-party, not vendored: `tsf_tml.h` is the translation unit

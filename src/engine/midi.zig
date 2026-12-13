@@ -1639,15 +1639,16 @@ pub const Sequence = struct {
         // Parse into a local first; swap (and free the old sequence) only after
         // a successful parse, or current_msg could point at freed TML memory
         // while playback renders.
-        // tml_load_memory takes a C `int` length: clamp the cast (never
-        // panic on a longer slice; the clamp only truncates a length no
-        // in-memory image reaches, and a truncated parse then fails) and
-        // refuse a slice past the file-load bound, as the file paths do.
+        // tml_load_memory takes a C `int` length (a truncated length could
+        // still parse a valid prefix and render from messages pointing past
+        // the buffer the caller slices, so refuse, never clamp) and refuse a
+        // slice past the file-load bound, as the file paths do. The bound is
+        // below maxInt(i32), so the cast below cannot truncate.
         if (@as(u64, @intCast(smf_data.len)) > limits.max_file_load_bytes) {
             log("loadMidi: sequence is {d} bytes, past the {d}-byte image cap\n", .{ smf_data.len, limits.max_file_load_bytes });
             return error.MidiLoadFailed;
         }
-        const loaded = tsf.tml_load_memory(smf_data.ptr, @intCast(@min(smf_data.len, @as(usize, std.math.maxInt(c_int)))));
+        const loaded = tsf.tml_load_memory(smf_data.ptr, @intCast(smf_data.len));
         if (loaded == null) {
             log("loadMidi: tml_load_memory rejected the {d}-byte sequence; the previous sequence stays loaded\n", .{smf_data.len});
             return error.MidiLoadFailed;

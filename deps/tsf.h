@@ -710,8 +710,12 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 	enum { GenInstrument = 41, GenKeyRange = 43, GenVelRange = 44, GenSampleID = 53 };
 	// Read each preset.
 	struct tsf_hydra_phdr *pphdr, *pphdrMax;
+	if (hydra->phdrNum < 1) return 0;
 	res->presetNum = hydra->phdrNum - 1;
-	res->presets = (struct tsf_preset*)TSF_MALLOC(res->presetNum * sizeof(struct tsf_preset));
+	// Local patch (deps/README.md): refuse a preset count whose byte size
+	// overflows size_t instead of mallocating undersized.
+	if ((unsigned int)res->presetNum > (unsigned int)(-1) / (unsigned int)sizeof(struct tsf_preset)) return 0;
+	res->presets = (struct tsf_preset*)TSF_MALLOC((size_t)res->presetNum * sizeof(struct tsf_preset));
 	if (!res->presets) return 0;
 	else { int i; for (i = 0; i != res->presetNum; i++) res->presets[i].regions = TSF_NULL; }
 	for (pphdr = hydra->phdrs, pphdrMax = pphdr + hydra->phdrNum - 1; pphdr != pphdrMax; pphdr++)
@@ -762,7 +766,8 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 			}
 		}
 
-		preset->regions = (struct tsf_region*)TSF_MALLOC(preset->regionNum * sizeof(struct tsf_region));
+		if (preset->regionNum < 0 || (unsigned int)preset->regionNum > (unsigned int)(-1) / (unsigned int)sizeof(struct tsf_region)) preset->regionNum = 0;
+		preset->regions = (struct tsf_region*)TSF_MALLOC((size_t)preset->regionNum * sizeof(struct tsf_region));
 		if (!preset->regions)
 		{
 			int i; for (i = 0; i != res->presetNum; i++) TSF_FREE(res->presets[i].regions);
@@ -994,7 +999,8 @@ static int tsf_load_samples(void** pRawBuffer, float** pFloatBuffer, unsigned in
 	float *res, *out; const short *in;
 	(void)pRawBuffer;
 	*pSmplCount = chunkSmpl->size / (unsigned int)sizeof(short);
-	*pFloatBuffer = (float*)TSF_MALLOC(*pSmplCount * sizeof(float));
+	if (*pSmplCount > (unsigned int)(-1) / (unsigned int)sizeof(float)) return 0;
+	*pFloatBuffer = (float*)TSF_MALLOC((size_t)(*pSmplCount) * sizeof(float));
 	if (!*pFloatBuffer || !stream->read(stream->data, *pFloatBuffer, chunkSmpl->size)) return 0;
 	for (res = *pFloatBuffer, out = res + *pSmplCount, in = (short*)res + *pSmplCount; out != res;)
 		*(--out) = (float)(*(--in) / 32767.0);
@@ -1386,8 +1392,9 @@ TSFDEF tsf* tsf_load(struct tsf_stream* stream)
 				#define HandleChunk(chunkName) (TSF_FourCCEquals(chunk.id, #chunkName) && !(chunk.size % chunkName##SizeInFile)) \
 					{ \
 						int num = chunk.size / chunkName##SizeInFile, i; \
+						if ((unsigned int)num > (unsigned int)(-1) / (unsigned int)sizeof(struct tsf_hydra_##chunkName)) goto out_of_memory; \
 						hydra.chunkName##Num = num; \
-						hydra.chunkName##s = (struct tsf_hydra_##chunkName*)TSF_MALLOC(num * sizeof(struct tsf_hydra_##chunkName)); \
+						hydra.chunkName##s = (struct tsf_hydra_##chunkName*)TSF_MALLOC((size_t)num * sizeof(struct tsf_hydra_##chunkName)); \
 						if (!hydra.chunkName##s) goto out_of_memory; \
 						for (i = 0; i < num; ++i) tsf_hydra_read_##chunkName(&hydra.chunkName##s[i], stream); \
 					}

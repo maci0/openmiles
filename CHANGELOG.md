@@ -41,6 +41,21 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.20] - 2026-12-13
+
+### Fixed
+
+- The release-version gate was red on a clean tree: `## [0.14.19]` was
+  cut in `9cbdd9a`, and consumer-facing commit `1a2d96e` landed after
+  it with no later CHANGELOG.md entry, so the post-cut check reports
+  the section outrun by the code it claims to describe. This section
+  records that commit in the next version instead of extending the
+  cut section, and bumps `.version` past `0.14.19` in the same change,
+  with the `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`), as the
+  Release process above prescribes. This change also lands the
+  security-review fixes recorded under `## [0.14.17]` below.
+
 ## [0.14.19] - 2026-12-12
 
 ### Fixed
@@ -99,6 +114,13 @@ OpenMiles records notable changes using
   Windows an absolute game path (`C:\Juegos\x.wav`) written at a
   differently-cased directory failed where the same relative spelling
   succeeded.
+- `AIL_load_sample_buffer` no longer clamps an oversized whole-image length
+  to `maxInt(i32)` before slicing the caller's buffer; a length past the
+  256 MiB load bound refuses with -1, like the streaming path.
+- The vendored TinySoundFont and TinyMidiLoader parsers refuse a
+  file-controlled count whose byte size overflows `size_t` (reachable on
+  32-bit builds) instead of allocating undersized, and an SF2 with an empty
+  `phdr` table refuses the load instead of a negative preset count.
 
 ## [0.14.16] - 2026-12-12
 
@@ -4421,7 +4443,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.19...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.20...HEAD
+[0.14.20]: https://github.com/maci0/openmiles/compare/v0.14.19...v0.14.20
 [0.14.19]: https://github.com/maci0/openmiles/compare/v0.14.18...v0.14.19
 [0.14.18]: https://github.com/maci0/openmiles/compare/v0.14.17...v0.14.18
 [0.14.17]: https://github.com/maci0/openmiles/compare/v0.14.16...v0.14.17

@@ -300,8 +300,13 @@ static int tml_parsemessage(tml_message** f, struct tml_parser* p)
 	if (p->message_array_size == p->message_count)
 	{
 		//start allocated memory size of message array at 64, double each time until 8192, then add 1024 entries until done
-		p->message_array_size += (!p->message_array_size ? 64 : (p->message_array_size > 4096 ? 1024 : p->message_array_size));
-		*f = (tml_message*)TML_REALLOC(*f, p->message_array_size * sizeof(tml_message));
+		// Local patch (deps/README.md): refuse a count whose byte size overflows
+		// size_t (receipt-sized MIDI can drive it there on 32-bit), instead of
+		// reallocating undersized and writing evt past it.
+		int new_size = p->message_array_size + (!p->message_array_size ? 64 : (p->message_array_size > 4096 ? 1024 : p->message_array_size));
+		if (new_size < p->message_array_size || (unsigned int)new_size > (unsigned int)(-1) / (unsigned int)sizeof(tml_message)) { TML_ERROR("Out of memory"); return -1; }
+		p->message_array_size = new_size;
+		*f = (tml_message*)TML_REALLOC(*f, (size_t)p->message_array_size * sizeof(tml_message));
 		if (!*f) { TML_ERROR("Out of memory"); return -1; }
 	}
 	evt = *f + p->message_count;

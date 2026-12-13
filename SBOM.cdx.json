@@ -5,9 +5,9 @@
   "metadata": {
     "component": {
       "type": "library",
-      "bom-ref": "pkg:generic/openmiles@0.14.19",
+      "bom-ref": "pkg:generic/openmiles@0.14.20",
       "name": "openmiles",
-      "version": "0.14.19",
+      "version": "0.14.20",
       "description": "OpenMiles: a reimplementation of the Miles Sound System audio API",
       "licenses": [
         {
@@ -79,7 +79,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "70d55963c98f60ebb81518eaa1f25d46888d5180eb5f5289fd6b74ffc177d197"
+          "content": "5fb8c554c246c4b4ff86498f9aa018c7b1f377ecc11018aeac3d25d07a58875e"
         }
       ],
       "externalReferences": [
@@ -121,7 +121,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "93257db259e0efb2ea2037d7157841bec8cb4a2d7986286e43c8090705326546"
+          "content": "8a5abf19efba71b91dd81ad1f655ba4eb6ab8b725793c8ee006bf98887193e96"
         }
       ],
       "externalReferences": [
@@ -1273,7 +1273,7 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:generic/openmiles@0.14.19",
+      "ref": "pkg:generic/openmiles@0.14.20",
       "dependsOn": [
         "pkg:generic/miniaudio@0.11.25",
         "pkg:generic/TinySoundFont@0.9",
