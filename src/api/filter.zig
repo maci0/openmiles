@@ -11,6 +11,16 @@ const Filter = openmiles.Filter;
 
 const filter_attr_names = [_][*:0]const u8{ "Cutoff", "Order" };
 
+/// Attribute names are short tokens ("Cutoff", "Obstruction", ...), so a
+/// game-supplied name pointer reads bounded, like a RIB plugin's
+/// (`boundedPluginString`): `std.mem.span` on an unterminated name scans
+/// past the caller's buffer. Null reads as an unknown attribute (0 / no-op),
+/// never a matched one. Shared by the attribute entry points in filter,
+/// stream, v7, dls and 3d, which all dispatch on these token names.
+pub fn boundedAttrName(name: [*:0]const u8) ?[]const u8 {
+    return openmiles.boundedPluginString(name, openmiles.max_interface_name_bytes);
+}
+
 pub fn AIL_open_filter(provider_opt: ?*Provider, driver_opt: ?*DigitalDriver) callconv(.winapi) ?*anyopaque {
     openmiles.clearLastError();
     const provider = provider_opt orelse {
@@ -42,17 +52,17 @@ pub fn AIL_set_sample_filter(HSAMPLE_opt: ?*Sample, filter_ptr: *anyopaque, prio
     filter.attachSample(HSAMPLE);
 }
 pub fn AIL_filter_attribute(filter_ptr: *anyopaque, name: [*:0]const u8, value: *anyopaque) callconv(.winapi) void {
-    log("AIL_filter_attribute(filter={*}, name={s})\n", .{ filter_ptr, name });
     const filter: *const Filter = @ptrCast(@alignCast(filter_ptr));
-    const name_slice = std.mem.span(name);
+    const name_slice = boundedAttrName(name) orelse "";
+    log("AIL_filter_attribute(filter={*}, name={s})\n", .{ filter_ptr, name_slice });
     const out: *f32 = @ptrCast(@alignCast(value));
     out.* = filter.getAttribute(name_slice);
 }
 pub fn AIL_set_filter_attribute(filter_ptr: *anyopaque, name: [*:0]const u8, value: *anyopaque) callconv(.winapi) void {
     const val: *const f32 = @ptrCast(@alignCast(value));
-    log("AIL_set_filter_attribute(filter={*}, name={s}, value={d})\n", .{ filter_ptr, name, val.* });
     const filter: *Filter = @ptrCast(@alignCast(filter_ptr));
-    const name_slice = std.mem.span(name);
+    const name_slice = boundedAttrName(name) orelse "";
+    log("AIL_set_filter_attribute(filter={*}, name={s}, value={d})\n", .{ filter_ptr, name_slice, val.* });
     filter.setAttribute(name_slice, val.*);
 }
 // AIL_enumerate_filters(HPROENUM *next, HPROVIDER *dest, C8 **name)
@@ -90,15 +100,15 @@ pub fn AIL_enumerate_filter_sample_attributes(filter: *anyopaque, next: *?*anyop
 pub fn AIL_filter_sample_attribute(s_opt: ?*Sample, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const s = s_opt orelse return;
     const out: *f32 = @ptrCast(@alignCast(val));
-    out.* = s.filterAttribute(std.mem.span(name));
+    out.* = s.filterAttribute(boundedAttrName(name) orelse "");
 }
 pub fn AIL_set_filter_sample_preference(s_opt: ?*Sample, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const s = s_opt orelse return;
     const v: *const f32 = @ptrCast(@alignCast(val));
-    s.setFilterAttribute(std.mem.span(name), v.*);
+    s.setFilterAttribute(boundedAttrName(name) orelse "", v.*);
 }
 pub fn AIL_set_filter_preference(filter_ptr: *anyopaque, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const filter: *Filter = @ptrCast(@alignCast(filter_ptr));
     const v: *const f32 = @ptrCast(@alignCast(val));
-    filter.setAttribute(std.mem.span(name), v.*);
+    filter.setAttribute(boundedAttrName(name) orelse "", v.*);
 }

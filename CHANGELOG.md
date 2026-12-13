@@ -41,6 +41,17 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.25] - 2026-12-13
+
+### Fixed
+
+- Attribute-name entry points (`AIL_filter_attribute`,
+  `AIL_set_filter_attribute`, the stream/v7/stage/DLS/3D forms, and
+  `AIL_find_filter`) now read the game-supplied name with a bounded
+  terminator search (`boundedPluginString`) instead of an unbounded
+  `std.mem.span`: an unterminated name used to scan past the caller's
+  buffer and now reads as an unknown attribute (0 / no-op / not found).
+
 ## [0.14.24] - 2026-12-13
 
 ### Fixed
@@ -4666,7 +4677,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.24...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.25...HEAD
+[0.14.25]: https://github.com/maci0/openmiles/compare/v0.14.24...v0.14.25
 [0.14.24]: https://github.com/maci0/openmiles/compare/v0.14.23...v0.14.24
 [0.14.23]: https://github.com/maci0/openmiles/compare/v0.14.22...v0.14.23
 [0.14.22]: https://github.com/maci0/openmiles/compare/v0.14.21...v0.14.22

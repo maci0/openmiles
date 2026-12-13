@@ -6,6 +6,7 @@ const openmiles = @import("openmiles");
 const log = openmiles.log;
 const Sample = openmiles.Sample;
 const DigitalDriver = openmiles.DigitalDriver;
+const boundedAttrName = @import("filter.zig").boundedAttrName;
 
 // Legacy 3.x AIL_open_stream_ex(dig, filename, stream_mem, flags) @16: opens
 // like AIL_open_stream and ignores the flags (they selected DirectSound buffer
@@ -374,12 +375,12 @@ pub fn AIL_set_stream_processor(s_opt: ?*Sample, stage: i32, processor: ?*anyopa
 pub fn AIL_filter_stream_attribute(s_opt: ?*Sample, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const s = s_opt orelse return;
     const out: *f32 = @ptrCast(@alignCast(val));
-    out.* = s.filterAttribute(std.mem.span(name));
+    out.* = s.filterAttribute(boundedAttrName(name) orelse "");
 }
 pub fn AIL_set_filter_stream_preference(s_opt: ?*Sample, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const s = s_opt orelse return;
     const v: *const f32 = @ptrCast(@alignCast(val));
-    s.setFilterAttribute(std.mem.span(name), v.*);
+    s.setFilterAttribute(boundedAttrName(name) orelse "", v.*);
 }
 
 // --- 6.5/6.6-only stream attribute APIs --------------------------------------

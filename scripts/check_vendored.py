@@ -377,7 +377,7 @@ def nested_problems(name):
         )
     # c89atomic states no version macros, so its begin marker is the only
     # stated extent gen_sbom.py inventories it from; absence leaves it unrecorded.
-    if "/* c89atomic.h begin */" not in (DEPS / name).read_text(errors="ignore"):
+    if "/* c89atomic.h begin */" not in (DEPS / name).read_text(encoding="utf-8", errors="ignore"):
         findings.append(
             f"{name} NESTED-MISSING  states no c89atomic begin marker, so the "
             f"bundled atomics header gen_sbom.py inventories is unchecked"
@@ -527,7 +527,7 @@ def main():  # ruff: ignore[complex-structure]
     if args.update:
         # Bytes, not write_text: deps/ is `-text` in .gitattributes (digests
         # match on-disk bytes), and Windows would write CRLF.
-        SUMS.write_bytes("".join(f"{on_disk[n]}  {n}\n" for n in sorted(on_disk)).encode())
+        SUMS.write_bytes("".join(f"{on_disk[n]}  {n}\n" for n in sorted(on_disk)).encode("utf-8"))
         print(f"updated {rel_display(SUMS)} with {len(on_disk)} entries")
         return 0
 

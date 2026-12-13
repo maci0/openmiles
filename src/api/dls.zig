@@ -7,6 +7,7 @@ const DigitalDriver = openmiles.DigitalDriver;
 const MidiDriver = openmiles.MidiDriver;
 const Sequence = openmiles.Sequence;
 const dls_container = openmiles.dls_container;
+const boundedAttrName = @import("filter.zig").boundedAttrName;
 
 /// Copy `src` into a buffer allocated with the C allocator so the caller can
 /// release it via `AIL_mem_free_lock` (which calls `free`). Returns null on OOM.
@@ -75,7 +76,7 @@ pub fn AIL_DLS_unload_file(driver_opt: ?*MidiDriver, bank: *anyopaque) callconv(
 /// Shared body of AIL_set_filter_DLS_preference and DLSSetAttribute (same SDK
 /// semantics).
 fn setDlsFilterPref(driver: *MidiDriver, name: [*:0]const u8, val: *anyopaque) void {
-    const name_slice = std.mem.span(name);
+    const name_slice = boundedAttrName(name) orelse "";
     const v: *const f32 = @ptrCast(@alignCast(val));
     // A non-finite preference has no filter meaning and would read back
     // verbatim forever: keep the current value per axis, as the cone and
@@ -92,7 +93,7 @@ pub fn AIL_set_filter_DLS_preference(driver_opt: ?*MidiDriver, name: [*:0]const 
 }
 pub fn AIL_filter_DLS_attribute(driver_opt: ?*MidiDriver, name: [*:0]const u8, val: *anyopaque) callconv(.winapi) void {
     const driver = driver_opt orelse return;
-    const name_slice = std.mem.span(name);
+    const name_slice = boundedAttrName(name) orelse "";
     const out: *f32 = @ptrCast(@alignCast(val));
     if (openmiles.textkey.eqlFolded(name_slice, "cutoff")) {
         out.* = driver.dls_filter_pref_cutoff;

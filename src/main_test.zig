@@ -14422,6 +14422,26 @@ test "filter cutoff is clamped to 20 Hz..Nyquist and NaN is 1000 Hz" {
     try testing.expectEqual(@as(f32, 1000.0), filterAttr(handle, "Cutoff"));
 }
 
+test "unterminated attribute name reads as unknown, not past the buffer" {
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const filter = try OwnedFilter.open(allocator, driver);
+    defer filter.close();
+    // No terminator in reach: std.mem.span would scan past this stack array
+    // (into whatever follows), so the bounded read must refuse and the
+    // attribute must read as unknown (0 from the getter, no-op setter).
+    var unterminated: [64]u8 = undefined;
+    @memset(&unterminated, 'a');
+    const raw: [*:0]const u8 = @ptrCast(&unterminated);
+    var v: f32 = std.math.nan(f32);
+    api_filter.AIL_filter_attribute(filter.handle, raw, @ptrCast(&v));
+    try testing.expectEqual(@as(f32, 0.0), v);
+    var set_v: f32 = 1000.0;
+    api_filter.AIL_set_filter_attribute(filter.handle, raw, @ptrCast(&set_v));
+    try testing.expectEqual(@as(f32, 22050.0), filterAttr(filter.handle, "Cutoff"));
+}
+
 test "filter order is clamped to 1..4 and NaN is order 1" {
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);

@@ -22,6 +22,7 @@ const Redbook = openmiles.Redbook;
 const MidiDriver = openmiles.MidiDriver;
 const AILSOUNDINFO = openmiles.AILSOUNDINFO;
 const speaker = openmiles.speaker;
+const boundedAttrName = @import("filter.zig").boundedAttrName;
 
 // Guards the D3D speaker/receiver configuration below. The getters hand out
 // raw pointers into these arrays (SDK ABI), so a caller reading through one
@@ -472,7 +473,7 @@ pub fn AIL_find_filter(name: [*:0]const u8, ret: ?*?*openmiles.Provider) callcon
     // Identity compare per textkey, as bank/event/filter names: a
     // differently cased or decomposed spelling of the enumerated name
     // finds the same filter, where byte equality missed it.
-    if (!openmiles.textkey.eqlFolded(std.mem.span(name), std.mem.span(openmiles.builtin_filter_name))) {
+    if (!openmiles.textkey.eqlFolded(boundedAttrName(name) orelse "", std.mem.span(openmiles.builtin_filter_name))) {
         if (ret) |rp| rp.* = null;
         return 0;
     }
@@ -510,12 +511,12 @@ pub fn AIL_sample_stage_attribute(s_opt: ?*Sample, name: [*:0]const u8, val: *an
     // api/v8.zig), so this reads exactly like AIL_filter_sample_attribute.
     const s = s_opt orelse return;
     const out: *f32 = @ptrCast(@alignCast(val));
-    out.* = s.filterAttribute(std.mem.span(name));
+    out.* = s.filterAttribute(boundedAttrName(name) orelse "");
 }
 pub fn AIL_set_sample_stage_preference(s_opt: ?*Sample, name: [*:0]const u8, val: *const anyopaque) callconv(.winapi) void {
     const s = s_opt orelse return;
     const v: *const f32 = @ptrCast(@alignCast(val));
-    s.setFilterAttribute(std.mem.span(name), v.*);
+    s.setFilterAttribute(boundedAttrName(name) orelse "", v.*);
 }
 pub fn AIL_enumerate_sample_stage_attributes(s_opt: ?*Sample, next: *?*anyopaque, dest: *anyopaque) callconv(.winapi) i32 {
     // A sample with an attached filter enumerates its Cutoff/Order, as
