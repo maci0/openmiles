@@ -5,6 +5,45 @@ executable, the C exports in `src/api/`, the engine in `src/engine/`, the RIB
 plugin loader in `src/rib/`, the vendored headers in `deps/`, and the tagged
 release workflow `.github/workflows/release.yml` that produces the shipped zip.
 
+This pass (2026-12-13, l1) closed the gap since `dde7f81`: concurrent
+repeat sample resumes are claimed once, as starts were
+(`src/engine/digital.zig:2677 cmpxchgStrong`,
+`src/engine/digital.zig:3732 cmpxchgStrong`); a repeat Miles event-system
+install or append splices nothing a second time, so the `g_root` walk
+cannot cycle (`src/engine/miles_events.zig:995 systemListed`,
+`src/engine/miles_events.zig:1003 installSystem`); timer bulk operations
+and MIDI-driver close snapshot their capped registries on the stack, with
+no heap copy whose failure left an alternate path
+(`src/engine/timer.zig:318 snapshotTimers`, `src/root.zig:1830 snapshot_buf`);
+a shipped-mode exemption narrowed to the bare or `=true` sanitize spelling
+and the whole-value v4 spelling, and single-quoted Python `zig build`
+argv lists no longer dodge that gate
+(`scripts/check_build_modes.py:99 _UNOPTIMIZED_VERSION_RE`,
+`scripts/check_build_modes.py:100 _SANITIZE_RE`,
+`scripts/check_build_modes.py:192 _python_argv_lines`); a gate test
+declared twice fails collection instead of masking the uncollected copy,
+a plain `return;` guard at a test top fails the skip gate instead of
+passing unnamed, and the Windows skip report names each Ubuntu-only step
+by its timing label, with the POSIX dynlib double-close skip probed by
+install path (`scripts/check_test_collection.py:98 duplicate_tests`,
+`scripts/check_test_skips.py:581 plain_return_problems`,
+`scripts/check_test_skips.py:252 double_close_problems`,
+`scripts/check_test_skips.py:195 timing`); every Python gate
+accepts a lone trailing `--` as the shell gates do
+(`scripts/gate_common.py:534 _GateParser`); `filter_roots.py` refuses
+`--notes` without `--targets` (`scripts/filter_roots.py:228 parser.error`);
+install-set listings strip the prefix by listing from inside it, not by a
+regex over the prefix (`Makefile:585 find`);
+`package_release.sh` reads the epoch with GNU `date -d @` before BSD
+`date -r`, so a cwd file named like the epoch cannot be stamped instead
+(`scripts/package_release.sh:335 stamp`); and the mock-plugin test
+install states `ReleaseFast` explicitly (`CONTRIBUTING.md:254 install-harness`).
+It also corrected unmitigated threat 2: the snapshot-failure fallback it
+named no longer exists, because `unpublishProvider` snapshots by stack
+copy (`src/root.zig:839 snapshot_buf`). No `SECURITY.md` claim was
+contradicted; the new controls are internal build/test gates and
+in-process repeat-call guards, outside its disclosure scope.
+
 This pass (2026-12-13, l9) closed the gap since `d06d1e6`: caller C
 strings are bounded at every game-facing entry point, not only attribute
 names (`boundedCString` in `src/utils/limits.zig:57 boundedCString`);
@@ -635,7 +674,21 @@ A direct write to the `auto_update` flag bypasses the list and count, so
 `serve()` does not advance such a handle; game-thread callers must use the
 exports. In-process caller trust (threat 10): the risk is a duplicate entry
 outliving a disable and a count that never returns to zero, a
-memory/availability shape, not code execution.
+memory/availability shape, not code execution. The same claim now covers
+resumes: concurrent `AIL_resume_sample` / `AIL_resume_3D_sample` repeats
+each read `is_started=false` on a paused, stopped, fresh, or done voice
+(`pause()` clears `is_started`), and both called `ma_sound_start`; the
+claim is one CAS in `Sample.resumePlayback`
+(`src/engine/digital.zig:2677 cmpxchgStrong`) and `Sample3D.resumePlayback`
+(`src/engine/digital.zig:3732 cmpxchgStrong`), the loser falling out, with
+a failed or uninitialized start releasing the claim unchanged so a retry
+can still start. A repeat Miles event-system install or append is likewise
+a no-op when the system is already listed (`systemListed` at
+`src/engine/miles_events.zig:995 systemListed`, checked in
+`installSystem` at `src/engine/miles_events.zig:1003 installSystem` and
+`appendSystem` at `src/engine/miles_events.zig:1014 appendSystem`):
+splicing it ahead of itself cycled `g_root`, hanging every walk and
+double-freeing at shutdown (test `src/engine/miles_events.zig:1639 test`).
 
 `AIL_sprintf` (`src/bindings/c_impl.c:55 AIL_sprintf`) is a C varargs export with
 no buffer-length argument: it formats into a fixed 4096-byte stack buffer and
@@ -1078,7 +1131,12 @@ Gaps:
   as a pass on stdout, and a clustered `-h` (`-hv`, `-hfoo`) is a bad
   invocation beside another token, not a help answer
   (`scripts/gate_common.py:49 _refuse_as_cli`,
-  `scripts/gate_common.py:459 startswith`). The workflow `SOURCE_DATE_EPOCH`
+  `scripts/gate_common.py:459 startswith`). Every Python gate parser accepts
+  a lone trailing `--` as the shell gates and C harnesses do instead of
+  rejecting it as unrecognized (`_GateParser` at
+  `scripts/gate_common.py:534 _GateParser`), and `filter_roots.py` refuses
+  `--notes` without `--targets` rather than reporting notes for no target
+  (`scripts/filter_roots.py:228 parser.error`). The workflow `SOURCE_DATE_EPOCH`
   pins clear the ambient `GIT_*` set before reading the commit time
   (`.github/workflows/ci.yml:69 GIT_`, `.github/workflows/release.yml:114 GIT_`),
   so a job-level `GIT_DIR`/`GIT_OBJECT_DIRECTORY` cannot make the pinned epoch
@@ -1087,7 +1145,9 @@ Gaps:
   any git it runs (`scripts/package_release.sh:249 GIT_CONFIG_`) and reads PE
   fields through a `pipefail`-guarded `dd|od` pipeline (`scripts/package_release.sh:313 pe_read`),
   so a failed `dd` cannot pass as the short/empty output the caller would
-  reject on length alone. `deterministic_env` refuses an `extra` naming a
+  reject on length alone. Its epoch stamp tries GNU `date -d @` before BSD
+  `date -r` (`scripts/package_release.sh:335 stamp`), so on GNU date a cwd
+  file named like the epoch cannot be stamped with its own mtime instead. `deterministic_env` refuses an `extra` naming a
   pinned/dropped steering variable (`scripts/gate_common.py:99 _PINNED_OR_DROPPED_ENV`,
   checked at `scripts/gate_common.py:224 pinned_or_dropped`), so a gate caller
   cannot silently reintroduce what the pin dropped. A raw `zig build`
@@ -1097,7 +1157,10 @@ Gaps:
   both sides of its comparison under `LC_ALL=C`
   (`Makefile:596 sort`), so locale collation cannot make a sorted
   expected list differ from the installed files and mask a missing or
-  extra artifact. An unknown `make` target exits 2 with usage on stderr
+  extra artifact. Install-set listings strip the prefix by listing from
+  inside it (`Makefile:585 find`, `scripts/check_all_versions.sh:287 find`),
+  not by a `sed` regex over the prefix, whose `.` would match any byte and
+  could strip a name the prefix does not hold. An unknown `make` target exits 2 with usage on stderr
   (`Makefile:1025 DEFAULT`, `Makefile:1029 exit`), so a mistyped
   target cannot read as a silent pass.
 
@@ -1273,6 +1336,10 @@ Gaps:
 | `AIL_set_error` unterminated-string bound | `src/api/digital.zig:1085 AIL_set_error` | An unterminated caller string scanning past its allocation into the stored error message; the span is bounded at the error buffer's capacity, and the stored message is cut to 255 bytes regardless |
 | Group match collection: heap-spill failure acts on collected matches | `src/api/v9.zig:412 GroupMatches`, `src/api/v9.zig:410 heap_failed` | OOM during `AIL_start_sample_group` (and the stop/unpause spellings) match collection stalling the audio path or acting on a torn set; the stack tier holds the first 32 matches with no allocation, a failed heap spill stops collecting, logs the count acted on, and acts on the matches collected so far |
 | Build/CI gates fail closed on unreadable inputs | `scripts/check_exports.py:105 carries`, `scripts/check_header.py:812 _CompileRun`, `scripts/check_test_collection.py:77 _read_src`, `scripts/check_release_version.py:348 _is_ancestor`, `scripts/check_build_modes.py:262 missing_unoptimized_steps` | A shipped-mode gate passing on a swallowed read failure: a missing export-binary read or a non-UTF-8 export name, a failed UML compile probe, an unreadable test source, a missing `git merge-base` answer, or a failed unoptimized-step scan; each now exits nonzero or is refused rather than reading as a pass |
+| Duplicate test declaration fails collection | `scripts/check_test_collection.py:98 duplicate_tests` | Two declarations of one test name masking each other under the suffix-matched set comparison: the collected copy satisfies the check while the other site runs nowhere (a dropped import stays green), and `-Dtest-filter` runs whichever copy the roots collect; each extra site is named |
+| Plain-return test guard fails the skip gate; skip reports name each step | `scripts/check_test_skips.py:581 plain_return_problems`, `scripts/check_test_skips.py:195 timing`, `scripts/check_test_skips.py:252 double_close_problems` | A `return;` as a test's first statement passing as passed with no skipped count and no note, so a rewrite to `error.SkipZigTest` is required and then named; a Windows skip report naming steps by prose instead of the timing label each prints, so a new Ubuntu-only step could be skipped unnamed; the POSIX dynlib double-close skip (mock plugin absent) going unnamed in a run without the test-step install, now probed at the path the test opens |
+| Timer and sequence registry snapshots on the stack | `src/engine/timer.zig:318 snapshotTimers`, `src/root.zig:1830 snapshot_buf` | A heap snapshot of the capped timer registry (or sequence table at MIDI-driver close) failing under memory pressure and skipping the bulk operation, or falling back to stopping sequences under the registry lock; both registries are capped (`max_registered_timers`, `max_tracked_sequences`), so the stack copy always fits and no allocation-failure path remains |
+| Event-system install and append idempotent | `src/engine/miles_events.zig:995 systemListed`, `src/engine/miles_events.zig:1003 installSystem`, `src/engine/miles_events.zig:1014 appendSystem`, test `src/engine/miles_events.zig:1639 test` | A retried install splicing a system ahead of itself (`sys.next = sys`): every `g_root` walk (`systemCount`, `resolveSystem`) hangs and shutdown double-frees it; a repeat append linking the tail to a member cycles the list the same way. A system already listed changes nothing |
 | Gate diagnostics spell paths with `/` on Windows | `scripts/gate_common.py:174 rel_display` | A Windows gate finding naming `src\engine\asi.zig`, matching neither the docs/`file:line` spelling nor a substring check against it; diagnostics only, filesystem access keeps the native path |
 | Sequence controller/bank state reset on load and seek | `src/engine/midi.zig:1951 channel_bank`, `src/engine/midi.zig:2178 channel_bank`, `src/api/midi.zig:475 recordController` | A reused sequence handle reporting the predecessor file's bank select (the `AIL_controller_value` shadow cleared with it) or a seek past a bank select leaving the old bank reported to the timbre callback; `AIL_register_ICA_array` now records its controllers like every other CC entry point instead of reaching only the synth |
 | Sequence data-source seek, cursor, length answered | `src/engine/midi.zig:1741 onSeek`, `src/engine/midi.zig:1763 onGetCursor`, `src/engine/midi.zig:1777 onGetLength`, `src/engine/midi.zig:77 velocityGain` | The miniaudio sound wrapping a `Sequence` failing every seek, cursor, and length query (start, position, duration reads as broken/absent downstream); seek accepts frame 0 and rejects the rest instead of replaying under `state_mutex` from the vtable hook, cursor and length derive from the file-tempo clock with rate 0 reporting 0, saturating. Note-on velocity bytes above 127 clamp at full gain in the same pass instead of scaling past unity (255 gave 2.0) |
@@ -1292,7 +1359,7 @@ Gaps:
 | Release PE hardening asserted, stack canaries | `build.zig:573 stackCanariesFor`, `.github/workflows/release.yml:497 DYNAMIC_BASE` | Memory-corruption exploitability in the shipped x86-windows ReleaseFast DLL: ASLR (`DYNAMIC_BASE`) and NX (`NX_COMPAT`) asserted on the built image before publish, stack canaries on non-Debug builds; the shipped-library linker settings are stated explicitly in `build.zig` rather than left to linker defaults (`build.zig:1077 link_z_relro`, `build.zig:1081 link_z_lazy`, `build.zig:1085 linker_dynamicbase`, `build.zig:1088 link_z_notext`), so a Zig bump flipping a default fails review instead of shipping unhardened; the installed test mock plugin states the same PE flags (`build.zig:1428 linker_dynamicbase`, `build.zig:1429 link_z_notext`), so that one installed library does not rely on the LLD default either. GUARD_CF is asserted absent (no Zig 0.17.1 option; `.github/workflows/release.yml:508 GUARD_CF`), so control-flow guard is a named gap on a toolchain bump, not a claimed control |
 | Release ELF hardening asserted (Linux `.so`) | `build.zig:1077 link_z_relro`, `Makefile:582 check-install-set`, `Makefile:608 GNU_RELRO`, `Makefile:614 BIND_NOW`, `Makefile:615 TEXTREL` | Memory-corruption exploitability in the shipped Linux ReleaseFast library: full RELRO (`GNU_RELRO` + `BIND_NOW`) and a non-executable `GNU_STACK` asserted with a pinned `readelf` (`OBJDUMP_VERSION`) before the install set is accepted, and a `TEXTREL` dynamic relocation refused so the text segment stays read-only; stated explicitly in `build.zig` (`build.zig:1077 link_z_relro`, `build.zig:1081 link_z_lazy`, `build.zig:1088 link_z_notext`), so a Zig bump flipping the linker default fails review instead of shipping unhardened. The installed test mock plugin (`bin/plugins/mock.asi`, built into the same throwaway prefix by the `install-harness` step) is asserted the same way in the same gate, so its stated flags (`build.zig:1399 mock_asi`) are read back, not trusted. `readelf` is declared in the SBOM and setup gates (`scripts/gen_sbom.py:846 main`) |
 | Ambient tar steering dropped before extraction | `Makefile:110 unexport`, `.github/workflows/ci.yml:92 unset`, `.github/workflows/release.yml:91 unset`, `scripts/check_toolchain_pins.py:180 AMBIENT_STEERING` | A job-level `TAR_OPTIONS` (for example `--absolute-names`) or `GZIP`/`XZ_DEFAULTS`/`XZ_OPT` steering `tar -xf`/`-xzf`/`-xJf` past the reviewed flags in the repro mirror or a toolchain download extraction; `make` unexports and both workflows unset the same set, and the names ride the five-copy `AMBIENT_STEERING` drift check (section 4), so a tar variable added to one copy only fails `make check-pins` |
-| Shipped-mode gate for timed/run compiles | `Makefile:864 check-build-modes`, `scripts/check_build_modes.py:65 SHIPPED` | A timing, benchmark, profile, or run command (`zig build` defaults to Debug) reading as shipped evidence while running unoptimized code, or a shipped-compile command silently losing `-Doptimize=ReleaseFast`; the gate fails it unless the step is a named unoptimized use (`scripts/check_build_modes.py:89 UNOPTIMIZED_OK`: the Debug edit loop, `compile-all`, sanitize, baseline-ISA) |
+| Shipped-mode gate for timed/run compiles | `Makefile:864 check-build-modes`, `scripts/check_build_modes.py:65 SHIPPED` | A timing, benchmark, profile, or run command (`zig build` defaults to Debug) reading as shipped evidence while running unoptimized code, or a shipped-compile command silently losing `-Doptimize=ReleaseFast`; the gate fails it unless the step is a named unoptimized use (`scripts/check_build_modes.py:89 UNOPTIMIZED_OK`: the Debug edit loop, `compile-all`, sanitize, baseline-ISA). The sanitize and v4 exemptions are token-bounded (`_SANITIZE_RE` at `scripts/check_build_modes.py:100 _SANITIZE_RE`: bare or `=true` only, so `=false` exempting nothing; `_UNOPTIMIZED_VERSION_RE` at `scripts/check_build_modes.py:99 _UNOPTIMIZED_VERSION_RE`: the whole `4` value, either separator spelling, so `4x`/`44` exempt nothing), and single-quoted Python `zig build` argv lists are read like double-quoted ones (`_python_argv_lines` at `scripts/check_build_modes.py:192 _python_argv_lines`) |
 | Release attested pre-publish, draft, fail-on-unmatched | `.github/workflows/release.yml:655 provenance`, `.github/workflows/release.yml:677 draft` | Substituted/stale zip unverifiable; SHA256SUMS proves consistency, not origin |
 | Token minimization, tag validation | `.github/workflows/release.yml:22 permissions`, `.github/workflows/release.yml:59 TAG` | Build job gaining write scopes; dispatch tag steering publish |
 | Redist rescan only on an actual path change | `src/root.zig:1328 unchanged` | Repeated directory walks and double plugin loads from a game that re-sets the same redist path |
@@ -1325,6 +1392,7 @@ Gaps:
 | Caller C strings read with bounded terminator search at every game-facing entry point | `src/utils/limits.zig:57 boundedCString`, `src/utils/limits.zig:55 max_caller_string_bytes`, `src/api/filter.zig:47 boundedCString` | An unterminated or over-long game-supplied `[*:0]` string (filename, event/sound/bank name, label query, attribute name) scanning past the caller's buffer via unbounded `span`; `boundedCString` is byte-wise, caps identity strings at 64 KiB and paths at `std.fs.max_path_bytes`, and refuses with the entry point's failure value instead of matching. `AIL_DLS_open`'s filename is bounded at the path cap (`src/api/dls.zig:277 bounded_name`). Plugin names keep `boundedPluginString` (`src/rib/provider.zig:62 boundedPluginString`); remaining `span` sites scan only self-terminated strings (builtin name constant, own slot list, miniaudio description; cue label returns its bounded in-chunk slice `src/api/v8.zig:183 cueLabel`, POSIX env reads are bounded `src/utils/logger.zig:484 boundedCString`) |
 | Soundfont load/unload serialized, size read under same lock | `src/engine/midi.zig:796 loadSoundfont`, `src/engine/midi.zig:874 loadSoundfontImage`, `src/engine/midi.zig:980 unloadAllSoundfont`, `src/engine/midi.zig:395 soundfontSize`, `src/api/dls.zig:224 soundfontSize` | Two concurrent repeat loads passing the already-loaded check twice, installing a second bank, closing the handle the game holds and resetting refs; an unload/load interleaving between check and swap; `AIL_DLS_get_info` tearing the recorded size against a concurrent swap. One hold covers check+load+install (filename and image forms), unload clears source+size in one hold, displaced close waits outside; size reads through the same lock |
 | Sample start claimed once by compare-exchange | `src/engine/digital.zig:2547 cmpxchgStrong`, `src/engine/digital.zig:3650 cmpxchgStrong`, `src/api/digital.zig:330 AIL_start_sample`, `src/api/3d.zig:146 AIL_start_3D_sample` | Concurrent duplicate `AIL_start_sample`/`AIL_start_3D_sample` calls both reading `is_started=false`, each rewinding/re-seeding loops and firing SOB (one play per thread). The claim is one CAS, not load-then-store; loser falls out. Pinned by `src/main_test.zig:4718 test` |
+| Sample resume claimed once by compare-exchange | `src/engine/digital.zig:2677 cmpxchgStrong`, `src/engine/digital.zig:3732 cmpxchgStrong` | Concurrent duplicate resumes of a paused, stopped, fresh, or done voice (`pause()` clears `is_started`, so the paused case claims here too) each calling `ma_sound_start` on one voice; the claim is one CAS as in start, and a failed or uninitialized start releases it with the flags unchanged so a retry can still start |
 | Typed MIDI size (measured vs unmeasurable) | `src/engine/audio_detect.zig:105 MidiSize`, `src/engine/audio_detect.zig:110 detectMidiSize`, `src/api/midi.zig:58 detectMidiSize` | A flat-`usize` sentinel conflating a measured 16 MiB image with `unmeasurable`, refusing the valid image and misreporting it streaming; `.sized` is usable at any measured extent (sentinel included), `.unmeasurable` has no length to slice and is refused |
 | Decoder length-hint reservation capped at decoded bound | `src/api/rib.zig:961 hint`, `src/engine/audio_encoding.zig:428 hint` | Header claiming hours of PCM in a kilobyte image driving `ensureTotalCapacity` to commit the claimed extent up front; append loop alone never bounded the reservation |
 | Miles event-variable name caps | `src/engine/miles_events.zig:67 max_vars_per_system`, `src/engine/miles_events.zig:423 max_event_variables` | Distinct game/bank-supplied variable names growing one owned key per name for process life; new names refused past cap, updates to stored names still work |
@@ -1417,6 +1485,12 @@ and the registry caps in section 7) bound individual registries, not the process
   `is_started=false` outside any lock, each rewinding the voice and
   firing SOB; the claim is now one CAS
   (`src/engine/digital.zig:2547 cmpxchgStrong`) and the loser falls out.
+  Concurrent repeat resumes raced the same way on a paused/stopped voice
+  and each called `ma_sound_start`; resume claims by the same CAS
+  (`src/engine/digital.zig:2677 cmpxchgStrong`,
+  `src/engine/digital.zig:3732 cmpxchgStrong`), and a repeat event-system
+  install/append no longer cycles the `g_root` list
+  (`src/engine/miles_events.zig:995 systemListed`).
   Two concurrent repeat soundfont loads once both passed the
   already-loaded check and installed a second bank, closing the handle
   the game holds; loads/unloads now serialize under `soundfont_mutex`
@@ -1567,9 +1641,11 @@ and the registry caps in section 7) bound individual registries, not the process
    already-loaded dedup match a scan
    (`src/utils/path_safety.zig:143 isSafeProviderLibraryPath`,
    `src/root.zig:750 findLoadedProviderByPath`); what remains is unsigned code
-   execution from a data-built anchored path and, only on the snapshot-failure
-   fallback, a driver-list entry in a non-last driver's list that
-   `RIB_free_provider_library` does not remove. See
+   execution from a data-built anchored path. (`RIB_free_provider_library` on
+   a driver-list provider unlinks it from every live driver's list; the
+   driver-table walk is a stack copy capped at `max_tracked_drivers`
+   (`src/root.zig:839 snapshot_buf`), so no snapshot-failure fallback leaves
+   a freed entry behind.) See
    [Plugin load without a scan](#4a-plugin-load-without-a-scan).
 3. `AIL_WAV_file_write` overwrites a caller-named path
    (`src/api/digital.zig:1178 writeWholeFile`) with no extension check
@@ -1912,7 +1988,44 @@ Fixed classes likely to recur where the same shape survives:
   firing SOB (one play per thread); the claim is now one CAS
   (`src/engine/digital.zig:2547 cmpxchgStrong`,
   `src/engine/digital.zig:3650 cmpxchgStrong`). A new start/stop flag
-  written by load-then-store outside a CAS reopens it.
+  written by load-then-store outside a CAS reopens it. The same race on
+  resume (paused/stopped voices read `is_started=false` too) is now the
+  same CAS (`src/engine/digital.zig:2677 cmpxchgStrong`,
+  `src/engine/digital.zig:3732 cmpxchgStrong`); a new resume-shaped entry
+  point that loads then stores reopens it.
+- Repeat install splicing a list into itself. A retried Miles
+  event-system install set `sys.next = sys`, cycling `g_root`: every walk
+  hung and shutdown double-freed the system (a repeat append linking the
+  tail to a member did the same). Both now no-op when the system is
+  already listed (`src/engine/miles_events.zig:995 systemListed`,
+  `src/engine/miles_events.zig:1003 installSystem`,
+  `src/engine/miles_events.zig:1014 appendSystem`, test
+  `src/engine/miles_events.zig:1639 test`). A new list-insert entry point
+  that links before checking membership reopens it.
+- Heap snapshot whose failure kept an alternate path. Snapshotting the
+  capped timer registry (bulk start/stop/release) or the sequence table
+  (MIDI-driver close) by heap copy meant an allocation failure skipped
+  the operation or stopped sequences under the registry lock; both
+  snapshots are now stack copies sized at the registry ceiling
+  (`src/engine/timer.zig:318 snapshotTimers`, `src/root.zig:1830 snapshot_buf`),
+  so no failure path remains. A new snapshot of a capped registry by heap
+  copy reopens it.
+- Gate exemption broader than its spelling, and a test gate that
+  under-counted. `-Dsanitize=false` and `-Dmss-version=4x` exempted a
+  shipped-mode run (now token-bounded:
+  `scripts/check_build_modes.py:99 _UNOPTIMIZED_VERSION_RE`,
+  `scripts/check_build_modes.py:100 _SANITIZE_RE`), single-quoted Python
+  `zig build` argv dodge-read as no command
+  (`scripts/check_build_modes.py:192 _python_argv_lines`), a duplicated
+  test name masked its uncollected copy
+  (`scripts/check_test_collection.py:98 duplicate_tests`), and a plain
+  `return;` test guard passed unnamed
+  (`scripts/check_test_skips.py:581 plain_return_problems`, with the
+  Windows skip report now keyed by timing label at
+  `scripts/check_test_skips.py:195 timing` and the POSIX double-close skip
+  probed at `scripts/check_test_skips.py:252 double_close_problems`).
+  A new exemption matched by substring, a new skip with no note, or a
+  new declaration reusing a name reopens it.
 - Sentinel-sized measured value refused as unmeasurable. The flat-`usize`
   MIDI sizer returned the 16 MiB streaming sentinel both for unmeasurable
   and for a measured image of exactly that size, so `AIL_init_sequence`
