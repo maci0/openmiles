@@ -50,6 +50,22 @@ OpenMiles records notable changes using
   `PIP_USER`) is now dropped for gate subprocesses and unexported by
   `make`, beside the index steering already cleared, so a poisoned
   cache cannot satisfy a hash-pinned install without a fetch.
+- POSIX `OPENMILES_DEBUG` and `OPENMILES_LOG_PATH` reads in
+  `init` (`src/utils/logger.zig`) now use the bounded terminator
+  search (`boundedCString` in `src/utils/limits.zig`, capped at
+  `max_echoed_debug_value` characters and `max_log_path_bytes`
+  respectively) instead of an unbounded `std.mem.span`: an
+  unterminated or oversized export no longer scans past the
+  environment block. Oversized values are refused the same way as
+  on Windows (an ignored-debug notice, or the `>= max_log_path_bytes`
+  refusal arm).
+- `cueLabel` (`src/api/v8.zig`) now returns a bounded slice ending at
+  the in-chunk NUL instead of a `[*:0]const u8` a later `mem.span`
+  rescanned: a lying RIFF length can no longer drive the
+  `AIL_WAV_marker_by_name` compare past the caller's buffer. The
+  by-index caller re-derives the sentinel pointer from that slice,
+  whose NUL is inside the chunk, so `AIL_WAV_marker_by_index` output
+  is unchanged.
 
 ### Changed
 
