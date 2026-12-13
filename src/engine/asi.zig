@@ -17,6 +17,7 @@ const ceilings = @import("../utils/ceilings.zig");
 const maResultDescription = @import("../utils/ma_result.zig").maResultDescription;
 const audio_encoding = @import("audio_encoding.zig");
 const alloc_mod = @import("../utils/allocator.zig");
+const textkey = @import("../utils/textkey.zig");
 
 // Match Miles' MP3 decoder: 16-bit PCM at the source's channels and rate
 // (OUTPUT CHANNELS and OUTPUT RATE attributes). ASI process and seek use raw
@@ -148,10 +149,13 @@ fn openmiles_ASI_stream_seek(stream: *ASI_stream, pos: i32) callconv(.c) i32 {
 fn openmiles_ASI_stream_attribute(stream: *ASI_stream, name: [*:0]const u8) callconv(.c) i32 {
     const s: *ASI_Stream_Impl = @ptrCast(@alignCast(stream));
     const attr = std.mem.span(name);
+    // Attribute names are identity keys like every other name registry
+    // (textkey: full case folding plus NFC), so a game asking "output bits"
+    // gets the same answer as "OUTPUT BITS" instead of a silent 0.
     // Saturate: u32 decoder values may not fit the i32 attribute return.
-    if (std.mem.eql(u8, attr, "OUTPUT RATE")) return std.math.cast(i32, s.decoder.outputSampleRate) orelse std.math.maxInt(i32);
-    if (std.mem.eql(u8, attr, "OUTPUT CHANNELS")) return std.math.cast(i32, s.decoder.outputChannels) orelse std.math.maxInt(i32);
-    if (std.mem.eql(u8, attr, "OUTPUT BITS")) return output_bits;
+    if (textkey.eqlFolded(attr, "OUTPUT RATE")) return std.math.cast(i32, s.decoder.outputSampleRate) orelse std.math.maxInt(i32);
+    if (textkey.eqlFolded(attr, "OUTPUT CHANNELS")) return std.math.cast(i32, s.decoder.outputChannels) orelse std.math.maxInt(i32);
+    if (textkey.eqlFolded(attr, "OUTPUT BITS")) return output_bits;
     return 0;
 }
 
@@ -193,6 +197,10 @@ test "ASI stream read and seek move the decode position" {
     try testing.expectEqual(@as(i32, output_bits), openmiles_ASI_stream_attribute(stream, "OUTPUT BITS"));
     try testing.expectEqual(@as(i32, 1), openmiles_ASI_stream_attribute(stream, "OUTPUT CHANNELS"));
     try testing.expectEqual(@as(i32, 22050), openmiles_ASI_stream_attribute(stream, "OUTPUT RATE"));
+    // Attribute names fold like every other identity key: a lower-case
+    // spelling of the same name gets the same answer, not a silent 0.
+    try testing.expectEqual(@as(i32, output_bits), openmiles_ASI_stream_attribute(stream, "output bits"));
+    try testing.expectEqual(@as(i32, 22050), openmiles_ASI_stream_attribute(stream, "Output Rate"));
     const bytes_per_frame: usize = 2;
 
     // The mono ramp comes back as it went in, one 16-bit sample a frame.

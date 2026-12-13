@@ -41,6 +41,27 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.24] - 2026-12-13
+
+### Fixed
+
+- Threat-model `path:line anchor` references into `src/main_test.zig` and
+  `src/utils/dynlib.zig` drifted by the lock/dynlib/skip-gate test
+  tightening and now resolve again (`make update-threat-model`), so
+  `make check-threat-model` no longer fails its nine stale anchors,
+  naming the concurrent `setAutoUpdate`, guard-page WAV-hint, and
+  dynlib double-close tests at their current lines.
+- ASI stream attributes now fold like every other name registry
+  (case-folded plus NFC): `output bits` answers the same as
+  `OUTPUT BITS` instead of a silent 0.
+
+### Changed
+
+- `RIB_type_string` now switches on the named closed set
+  `RIB_DATA_SUBTYPE` (`RIB_DEC`/`RIB_HEX`/`RIB_FLOAT`/`RIB_PERCENT`/
+  `RIB_BOOL`/`RIB_STRING`, exported from `src/root.zig`) instead of
+  bare subtype literals; any other word still takes the decimal arm,
+  so no export or formatting behaviour changes.
 - Extract the error buffers (`setLastError`/`setFileError` and friends) and
   the VFS whole-file reader (`readWholeFile`, `setFileCallbacks`) from
   `src/root.zig` into the leaf modules `src/utils/error_state.zig` and
@@ -54,25 +75,6 @@ OpenMiles records notable changes using
   take the alias directly instead of `&openmiles.last_error_buf`.
 - Register `src/utils/error_state.zig` and `src/utils/file_io.zig` in
   `src/engine_test_root.zig` so their tests are collected.
-
-## [0.14.24] - 2026-12-13
-
-### Fixed
-
-- Threat-model `path:line anchor` references into `src/main_test.zig` and
-  `src/utils/dynlib.zig` drifted by the lock/dynlib/skip-gate test
-  tightening and now resolve again (`make update-threat-model`), so
-  `make check-threat-model` no longer fails its nine stale anchors,
-  naming the concurrent `setAutoUpdate`, guard-page WAV-hint, and
-  dynlib double-close tests at their current lines.
-
-### Changed
-
-- `RIB_type_string` now switches on the named closed set
-  `RIB_DATA_SUBTYPE` (`RIB_DEC`/`RIB_HEX`/`RIB_FLOAT`/`RIB_PERCENT`/
-  `RIB_BOOL`/`RIB_STRING`, exported from `src/root.zig`) instead of
-  bare subtype literals; any other word still takes the decimal arm,
-  so no export or formatting behaviour changes.
 
 ## [0.14.23] - 2026-12-13
 
