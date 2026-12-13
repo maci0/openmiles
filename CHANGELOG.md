@@ -51,6 +51,8 @@ OpenMiles records notable changes using
   terminator search (`boundedPluginString`) instead of an unbounded
   `std.mem.span`: an unterminated name used to scan past the caller's
   buffer and now reads as an unknown attribute (0 / no-op / not found).
+- `AIL_process_digital_audio` copies/decodes only the source prefix the
+  output can reach, not each whole source. Output bytes unchanged.
 
 ## [0.14.24] - 2026-12-13
 

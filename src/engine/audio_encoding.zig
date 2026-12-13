@@ -394,11 +394,12 @@ pub const DecodedPcm = struct {
     rate: u32,
 };
 
-/// Decode a WAV-wrapped IMA-ADPCM image to owned interleaved 16-bit PCM.
-/// Shared by the mixer source path and AIL_decompress_ADPCM, which wrap the
-/// raw blocks and drive the same miniaudio decode. The channel count is
-/// clamped to at least 1 so the frames-per-chunk division cannot divide by 0.
-pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm {
+/// Decode at most `max_frames` frames of a WAV-wrapped IMA-ADPCM image to
+/// owned interleaved 16-bit PCM (null = to the end, as
+/// decodeWavToPcm). The mixer passes the frames its output reaches as a
+/// prefix bound: frames past the bound are never read by the mix, and the
+/// decoder is sequential, so stopping there yields the same prefix bits.
+pub fn decodeWavToPcmFrameLimit(allocator: std.mem.Allocator, wav: []const u8, max_frames: ?u64) !DecodedPcm {
     var decoder: ma.ma_decoder = undefined;
     var cfg = ma.ma_decoder_config_init(ma.ma_format_s16, 0, 0);
     const init_result = ma.ma_decoder_init_memory(wav.ptr, wav.len, &cfg, &decoder);
@@ -422,8 +423,15 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
     if (length_result != ma.MA_SUCCESS) {
         log("decodeWavToPcm: measuring the decoded length failed ({d}: {s}); the decode grows on demand\n", .{ length_result, maResultDescription(length_result) });
     }
+    const frame_cap: u64 = blk: {
+        // A prefix bound past the stream length still decodes to the end.
+        const by_limit = max_frames orelse std.math.maxInt(u64);
+        const bound = @min(by_limit, length_frames);
+        break :blk if (length_result == ma.MA_SUCCESS) bound else by_limit;
+    };
     if (length_frames > 0) {
-        const hint: u64 = @min(@min(length_frames *| @as(u64, channels), std.math.maxInt(usize)), limits.max_file_load_bytes / 2);
+        const hint_frames = @min(length_frames, frame_cap);
+        const hint: u64 = @min(@min(hint_frames *| @as(u64, channels), std.math.maxInt(usize)), limits.max_file_load_bytes / 2);
         list.ensureTotalCapacity(allocator, @intCast(hint)) catch |err| {
             log("decodeWavToPcm: reserving {d} samples failed ({any}); the decode grows on demand\n", .{ hint, err });
         };
@@ -437,7 +445,7 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
     // Heap-buffered (16-byte aligned): a stack array did not reliably
     // prevent a misaligned ma_int16 write inside miniaudio's IMA decoder.
     const chunk_items: usize = 4096 * 4;
-    while (true) {
+    while (@as(u64, list.items.len) / channels < frame_cap) {
         const spare = list.capacity - list.items.len;
         const want: usize = if (spare >= chunk_items) chunk_items else blk: {
             if (spare == 0) {
@@ -447,7 +455,8 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
             break :blk list.capacity - list.items.len;
         };
         const buf = list.allocatedSlice()[list.items.len..];
-        const chunk_frames: u64 = @intCast(@min(want, buf.len) / channels);
+        const have_frames: u64 = @as(u64, @intCast(list.items.len)) / channels;
+        const chunk_frames: u64 = @min(@as(u64, @intCast(@min(want, buf.len) / channels)), frame_cap - have_frames);
         if (chunk_frames == 0) return error.DecodeFailed;
         var fr: u64 = 0;
         const read_result = ma.ma_decoder_read_pcm_frames(&decoder, buf.ptr, chunk_frames, &fr);
@@ -472,6 +481,14 @@ pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm
     // error, so the errdefer above frees it; a deinit here double-frees.
     const samples = list.toOwnedSlice(allocator) catch return error.OutOfMemory;
     return .{ .samples = samples, .channels = channels, .rate = rate };
+}
+
+/// Decode a WAV-wrapped IMA-ADPCM image to owned interleaved 16-bit PCM.
+/// Shared by the mixer source path and AIL_decompress_ADPCM, which wrap the
+/// raw blocks and drive the same miniaudio decode. The channel count is
+/// clamped to at least 1 so the frames-per-chunk division cannot divide by 0.
+pub fn decodeWavToPcm(allocator: std.mem.Allocator, wav: []const u8) !DecodedPcm {
+    return decodeWavToPcmFrameLimit(allocator, wav, null);
 }
 
 test "build helpers refuse inputs past the load ceiling before allocating" {

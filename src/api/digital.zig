@@ -745,9 +745,20 @@ const MixCursor = struct {
     }
 };
 
+// Frames one source can be read at from an output of `out_frames` frames:
+// frame j reads floor(j * rate / dest_rate), so the last read is
+// floor((out_frames - 1) * rate / dest_rate); +1 covers that frame and,
+// at out_frames == 0, gives the nothing-read bound. Saturating throughout.
+fn reachedFrames(out_frames: u64, rate: u64, dest_rate: u64) u64 {
+    if (out_frames == 0 or rate == 0) return 0;
+    const last = (out_frames - 1) *| rate / dest_rate;
+    return @min(last +| 1, std.math.maxInt(u64));
+}
+
 // Decode one IMA-ADPCM source's raw blocks to owned interleaved 16-bit PCM via
-// the same wrap-and-decode path as AIL_decompress_ADPCM.
-fn decodeAdpcmSource(info: *const AILSOUNDINFO) ?MixSrc {
+// the same wrap-and-decode path as AIL_decompress_ADPCM, at most
+// `max_frames` frames (the prefix the mix reaches; see reachedFrames).
+fn decodeAdpcmSource(info: *const AILSOUNDINFO, max_frames: u64) ?MixSrc {
     if (info.data_ptr == null or info.data_len == 0 or info.samples == 0) return null;
     // Lying-length guard as in AIL_decompress_ADPCM: data_len is a header
     // value with no extent proof; past the load bound the slice would read
@@ -766,7 +777,7 @@ fn decodeAdpcmSource(info: *const AILSOUNDINFO) ?MixSrc {
         return null;
     };
     defer openmiles.global_allocator.*.free(wav);
-    const pcm = openmiles.decodeWavToPcm(openmiles.global_allocator.*, wav) catch |err| {
+    const pcm = openmiles.decodeWavToPcmFrameLimit(openmiles.global_allocator.*, wav, max_frames) catch |err| {
         log("decodeAdpcmSource: {d} byte ADPCM image failed to decode ({any})\n", .{ wav.len, err });
         return null;
     };
@@ -827,6 +838,13 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
     const n: usize = @min(@as(usize, @intCast(num_srcs)), max_mix_operations);
     const srcs: [*]const openmiles.AILMIXINFO = @ptrCast(@alignCast(src.?));
 
+    // Output frames dest_size can hold, before any source length is known:
+    // the mix emits at most this many, so the 16-bit copy and the ADPCM
+    // decode below read only the prefix a source can be reached at (the
+    // 8-bit arm already widened a prefix; see reachedFrames). A source
+    // running out first still caps dest_points below.
+    const dest_cap_points: u64 = @intCast(@as(usize, @intCast(dest_size)) / @as(usize, if ((dest_format & openmiles.dig_f_stereo_mask) != 0) 2 else 1) / @as(usize, if ((dest_format & openmiles.dig_f_16bits_mask) != 0) 2 else 1));
+
     // Cursors are partitioned by channel count at build time, keeping the
     // mono/stereo test out of the per-frame loop. Each partition drops
     // exhausted cursors (pos only grows) instead of re-testing them.
@@ -852,15 +870,19 @@ pub fn AIL_process_digital_audio(dest: ?*anyopaque, dest_size: i32, dest_rate: u
         // read past the caller's buffer (decodeAdpcmSource refuses the same).
         if (info.data_ptr != null and info.data_len > 0 and @as(u64, info.data_len) <= openmiles.max_file_load_bytes) {
             if (info.format == 0x0011 and info.bits == 4) {
-                if (decodeAdpcmSource(info)) |dec| ms = dec;
+                if (decodeAdpcmSource(info, reachedFrames(dest_cap_points, ms.rate, dest_rate))) |dec| ms = dec;
             } else if (info.bits == 16) {
                 // Caller buffer is byte data: copy it out little-endian (see
-                // copyLePcm16Owned) rather than casting to an i16 slice.
+                // copyLePcm16Owned) rather than casting to an i16 slice. Only
+                // the reached prefix is copied: frames past
+                // reachedFrames(dest_cap_points, ...) are never read by the
+                // mix, whose dest_points is capped by dest_size below.
                 const total = info.data_len / 2;
-                if (openmiles.copyLePcm16Owned(openmiles.global_allocator.*, info.data_ptr.?, total, openmiles.max_file_load_bytes)) |owned16| {
+                const copied: u64 = @min(reachedFrames(dest_cap_points, ms.rate, dest_rate) *| @as(u64, ms.channels), @as(u64, @intCast(total)));
+                if (openmiles.copyLePcm16Owned(openmiles.global_allocator.*, info.data_ptr.?, @intCast(copied), openmiles.max_file_load_bytes)) |owned16| {
                     ms.s16 = owned16;
                     ms.owned = owned16;
-                    ms.points = total / ms.channels;
+                    ms.points = copied / ms.channels;
                 } else {
                     // Null here is copyLePcm16Owned refusing the size or
                     // failing its allocation (the call site passed the

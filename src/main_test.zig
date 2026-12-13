@@ -7208,6 +7208,51 @@ test "AIL_process_digital_audio widens 8-bit sources over the prefix it reaches"
     }
 }
 
+test "AIL_process_digital_audio copies 16-bit sources only to the reached prefix" {
+    // A 16-bit source longer than the output (and a 2:1 variant reaching past
+    // half of it) mixes to the same samples as the closed form
+    // floor(j*rate/dest_rate) the resample test pins, whether the copy stops
+    // at the reached frame or runs to the source end.
+    var src: [64]i16 = undefined;
+    for (&src, 0..) |*v, k| v.* = @intCast(k * 100);
+    var srcs = [_]openmiles.AILMIXINFO{.{}};
+    srcs[0].Info = .{ .format = 1, .bits = 16, .channels = 1, .rate = 11025, .data_len = src.len * 2, .data_ptr = @ptrCast(&src) };
+    var dest: [32]i16 = undefined;
+    const n = api_digital.AIL_process_digital_audio(@ptrCast(&dest), @intCast(dest.len * 2), 8000, 1, 1, @ptrCast(&srcs));
+    try testing.expectEqual(@as(i32, 64), n);
+    for (dest, 0..) |v, j| {
+        const want: i16 = @intCast((j * 11025 / 8000) * 100);
+        try testing.expectEqual(want, v);
+    }
+
+    var up_srcs = [_]openmiles.AILMIXINFO{.{}};
+    up_srcs[0].Info = .{ .format = 1, .bits = 16, .channels = 1, .rate = 16000, .data_len = src.len * 2, .data_ptr = @ptrCast(&src) };
+    var up: [8]i16 = undefined;
+    const up_n = api_digital.AIL_process_digital_audio(@ptrCast(&up), @intCast(up.len * 2), 8000, 1, 1, @ptrCast(&up_srcs));
+    try testing.expectEqual(@as(i32, 16), up_n);
+    for (up, 0..) |v, j| {
+        try testing.expectEqual(@as(i16, @intCast(j * 2 * 100)), v);
+    }
+}
+
+test "decodeWavToPcmFrameLimit returns the bounded prefix of the full decode" {
+    // The mixer bounds its ADPCM decode to the reached frames; the bounded
+    // result must be the exact prefix of the unbounded decode.
+    const allocator = testing.allocator;
+    var pcm: [600]i16 = undefined;
+    for (&pcm, 0..) |*s, i| s.* = if (i % 2 == 0) @as(i16, 12000) else @as(i16, -12000);
+    const wav = try openmiles.buildAdpcmWav(allocator, &pcm, pcm.len, 1, 11025);
+    defer allocator.free(wav);
+    const full = try openmiles.decodeWavToPcm(allocator, wav);
+    defer allocator.free(full.samples);
+    const wanted: u64 = 37;
+    const part = try openmiles.decodeWavToPcmFrameLimit(allocator, wav, wanted);
+    defer allocator.free(part.samples);
+    try testing.expectEqual(full.channels, part.channels);
+    try testing.expectEqual(@as(usize, @intCast(wanted)), part.samples.len / @as(usize, @intCast(part.channels)));
+    try testing.expectEqualSlices(i16, part.samples, full.samples[0..part.samples.len]);
+}
+
 test "AIL_process_digital_audio resamples at floor(j*src_rate/dest_rate)" {
     // Mono 16-bit ramp source at 11025 Hz into an 8000 Hz mono dest. Output
     // frame j must take source point floor(j*11025/8000), the SDK mixer's
