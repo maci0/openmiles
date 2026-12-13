@@ -58,6 +58,11 @@ OpenMiles records notable changes using
   once instead of rescanning or shifting the list tail (`621568a`).
 - `readWholeFile` logs the underlying open cause before narrowing it to
   `FileOpenFailed` (`e30dd46`).
+- Re-opening the digital driver has a ceiling (`max_digital_driver_refs`):
+  an open-without-close retry loop grew `DigitalDriver.refs` without
+  bound and wrapped it to 0, where the next close freed a device still
+  logically open. Past the ceiling the re-open returns null and leaves
+  the count unchanged.
 
 ## [0.14.20] - 2026-12-13
 

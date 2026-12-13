@@ -1160,6 +1160,16 @@ pub const max_tracked_providers: usize = 256;
 pub const max_tracked_drivers: usize = 64;
 pub const max_tracked_midi_drivers: usize = 64;
 
+/// Most outstanding opens of the one digital driver (`DigitalDriver.refs`).
+/// Every re-open of the live driver takes one more open a matching close
+/// must answer, so an open-without-close retry loop grows the count
+/// without bound and wraps it to 0, where the next close frees a device
+/// still logically open. Past the ceiling the re-open is refused (null,
+/// the open-failure contract) and the count is left unchanged; a real
+/// game holds one or two. Mirrors `max_group_count`'s saturating cap on
+/// another unbounded-by-API counter.
+pub const max_digital_driver_refs: usize = 1_000_000;
+
 // start()/stop() join a timer thread, which may be in a game callback
 // calling AIL_register_timer (takes global_timers_mutex): holding the lock
 // across the join deadlocks. So each of these snapshots the registry under
@@ -2092,6 +2102,15 @@ pub fn openDigitalDriver(frequency: u32, bits: i32, channels: i32) ?*DigitalDriv
     driver_create_mutex.lockUncancelable(io);
     defer driver_create_mutex.unlock(io);
     if (lastDigitalDriver()) |existing| {
+        // Checked increment under driver_create_mutex: a plain fetchAdd
+        // wraps past maxInt to 0 (then one close frees a device still
+        // logically open) and grows without bound past the ceiling.
+        const cur = existing.refs.load(.monotonic);
+        if (cur >= max_digital_driver_refs) {
+            log("openDigitalDriver: refusing a re-open: {d} opens are already outstanding (the ceiling); close one before opening again\n", .{cur});
+            setLastError("Failed to initialize digital driver");
+            return null;
+        }
         _ = existing.refs.fetchAdd(1, .monotonic);
         return existing;
     }

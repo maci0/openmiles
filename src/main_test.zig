@@ -3106,6 +3106,26 @@ test "a redundant digital driver close cannot spend opens it does not hold" {
     openmiles.closeDigitalDriver(fresh);
 }
 
+// Idempotency: refs has a ceiling, so a long open-without-close loop
+// cannot wrap it to 0 (where the next close would free a device still
+// logically open) or grow it without bound. Seeding refs at the ceiling
+// and at maxInt stands in for that many opens; both re-opens refuse and
+// leave the count unchanged, and a close answers the one real open.
+test "a digital re-open at the refs ceiling is refused without wrapping" {
+    defer openmiles.closeAllDrivers();
+    openmiles.setLastDigitalDriver(null);
+    const drv = openmiles.openDigitalDriver(44100, 16, 2) orelse return error.NoDriver;
+    drv.refs.store(openmiles.max_digital_driver_refs, .release);
+    try testing.expectEqual(@as(?*openmiles.DigitalDriver, null), openmiles.openDigitalDriver(44100, 16, 2));
+    try testing.expectEqual(openmiles.max_digital_driver_refs, drv.refs.load(.acquire));
+    drv.refs.store(std.math.maxInt(usize), .release);
+    try testing.expectEqual(@as(?*openmiles.DigitalDriver, null), openmiles.openDigitalDriver(44100, 16, 2));
+    try testing.expectEqual(std.math.maxInt(usize), drv.refs.load(.acquire));
+    drv.refs.store(1, .release);
+    openmiles.closeDigitalDriver(drv);
+    try testing.expectEqual(@as(?*openmiles.DigitalDriver, null), openmiles.lastDigitalDriver());
+}
+
 test "AIL_open_midi_driver twice returns the driver already open" {
     defer {
         if (openmiles.lastMidiDriver()) |m| openmiles.closeMidiDriver(m);
