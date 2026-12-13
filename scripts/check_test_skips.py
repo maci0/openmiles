@@ -188,10 +188,11 @@ WINDOWS_SKIP_NEEDLES = (
     # The gate steps, by the timing label each prints (unique per step):
     # a new Ubuntu-only step added without widening this list and the
     # Report skipped steps block still fails here, naming the label.
-    # The shipped-baseline step runs on Windows, so it is not held here.
+    # Build, Run Tests, Rebuild native library (shipped mode), Verify
+    # expected artifacts exist and the shipped-baseline step run on
+    # Windows too (no `if:` gate serializes them off this leg), so they
+    # are not held here; the block names them as running instead.
     "timing: lint",
-    "timing: build \\$((",
-    "timing: test \\$((",
     "timing: test-shipped",
     "timing: test-v4",
     "timing: check-tests-collected",
@@ -203,8 +204,9 @@ WINDOWS_SKIP_NEEDLES = (
     "timing: check-repro",
     "timing: zig build harnesses",
     "timing: compile-all",
-    "timing: rebuild-native-shipped",
-    "timing: verify-artifacts",
+    # The steps that do run on Windows, named as running so the report
+    # cannot claim their timing lines skipped here.
+    "Verify expected artifacts exist",
 )
 # The one Windows-only step: the Ubuntu leg skips it, so an Ubuntu skip
 # report must name it, or a green Ubuntu leg reads as having run the
