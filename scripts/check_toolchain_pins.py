@@ -1373,6 +1373,50 @@ def venv_pin_problems(path, cmd, window, python_version):
     return bad
 
 
+def _curl_transport_bad(path, joined) -> list[str]:
+    """Report curl lines in one joined file text that leave transport open."""
+    bad = []
+    for m in re.finditer(r"(?m)^.*\bcurl\b.*$", joined):
+        line = m.group(0)
+        if line.lstrip().startswith("#"):
+            continue
+        if re.search(r"(?:^|\s)(?:-k|--insecure)(?:\s|$)", line):
+            print(
+                f"{rel_display(path)} UNVERIFIED  {line.strip()!r} skips TLS "
+                "verification (-k/--insecure)",
+                file=sys.stderr,
+            )
+            bad.append(f"{path.name} insecure curl")
+        if "http://" in line:
+            print(
+                f"{rel_display(path)} UNVERIFIED  {line.strip()!r} fetches over plaintext http://",
+                file=sys.stderr,
+            )
+            bad.append(f"{path.name} http download")
+        if "--proto" not in line:
+            print(
+                f"{rel_display(path)} UNVERIFIED  {line.strip()!r} omits "
+                "--proto '=https', so a redirect can downgrade the fetch",
+                file=sys.stderr,
+            )
+            bad.append(f"{path.name} curl proto")
+        if "--max-time" not in line:
+            print(
+                f"{rel_display(path)} UNVERIFIED  {line.strip()!r} omits "
+                "--max-time, so a stall after connect holds the job to its timeout",
+                file=sys.stderr,
+            )
+            bad.append(f"{path.name} curl max-time")
+        if not re.search(r"(?:^|\s)-q(?:\s|$)", line):
+            print(
+                f"{rel_display(path)} UNVERIFIED  {line.strip()!r} omits "
+                "-q, so ~/.curlrc can steer the download before the command line",
+                file=sys.stderr,
+            )
+            bad.append(f"{path.name} curl rc")
+    return bad
+
+
 def download_transport_problems():
     """Report a download that leaves transport verification open.
 
@@ -1398,45 +1442,7 @@ def download_transport_problems():
             bad.append(f"{path.name} missing")
             continue
         joined = text.replace("\\\n", " ")
-        for m in re.finditer(r"(?m)^.*\bcurl\b.*$", joined):
-            line = m.group(0)
-            if line.lstrip().startswith("#"):
-                continue
-            if re.search(r"(?:^|\s)(?:-k|--insecure)(?:\s|$)", line):
-                print(
-                    f"{rel_display(path)} UNVERIFIED  {line.strip()!r} skips TLS "
-                    "verification (-k/--insecure)",
-                    file=sys.stderr,
-                )
-                bad.append(f"{path.name} insecure curl")
-            if "http://" in line:
-                print(
-                    f"{rel_display(path)} UNVERIFIED  {line.strip()!r} fetches "
-                    "over plaintext http://",
-                    file=sys.stderr,
-                )
-                bad.append(f"{path.name} http download")
-            if "--proto" not in line:
-                print(
-                    f"{rel_display(path)} UNVERIFIED  {line.strip()!r} omits "
-                    "--proto '=https', so a redirect can downgrade the fetch",
-                    file=sys.stderr,
-                )
-                bad.append(f"{path.name} curl proto")
-            if "--max-time" not in line:
-                print(
-                    f"{rel_display(path)} UNVERIFIED  {line.strip()!r} omits "
-                    "--max-time, so a stall after connect holds the job to its timeout",
-                    file=sys.stderr,
-                )
-                bad.append(f"{path.name} curl max-time")
-            if not re.search(r"(?:^|\s)-q(?:\s|$)", line):
-                print(
-                    f"{rel_display(path)} UNVERIFIED  {line.strip()!r} omits "
-                    "-q, so ~/.curlrc can steer the download before the command line",
-                    file=sys.stderr,
-                )
-                bad.append(f"{path.name} curl rc")
+        bad += _curl_transport_bad(path, joined)
         # A resolver that fetches the newest release bypasses every pin
         # above: `uvx pkg@latest` / `pip install pkg` / `wget <tarball>`
         # names no version and no digest, so retyping one into a setup
@@ -1508,6 +1514,24 @@ def action_pin_problems():
     return bad
 
 
+def _cache_key_bad(text, path, image) -> list[str]:
+    """Report cache keys in one workflow text that do not name `image`."""
+    bad = []
+    for block in re.split(r"(?m)^      - name: ", text):
+        if not block.startswith("Cache "):
+            continue
+        for key in re.findall(r"(?m)^[ \t]*key:[ \t]*(.*)$", block):
+            if image not in key:
+                print(
+                    f"{rel_display(path)} DRIFT     cache key {key.strip()!r} "
+                    f"does not name the runs-on image {image!r}; two images "
+                    "under one key restore each other's objects unverified",
+                    file=sys.stderr,
+                )
+                bad.append(f"{path.name} cache runner")
+    return bad
+
+
 def cache_runner_problems():
     """Report a cache key that does not name the runner image it restores on.
 
@@ -1534,18 +1558,7 @@ def cache_runner_problems():
             file=sys.stderr,
         )
         return [f"{RELEASE_YML.name} cache runner"]
-    for block in re.split(r"(?m)^      - name: ", release):
-        if not block.startswith("Cache "):
-            continue
-        for key in re.findall(r"(?m)^[ \t]*key:[ \t]*(.*)$", block):
-            if image not in key:
-                print(
-                    f"{rel_display(RELEASE_YML)} DRIFT     cache key {key.strip()!r} "
-                    f"does not name the runs-on image {image!r}; two images "
-                    "under one key restore each other's objects unverified",
-                    file=sys.stderr,
-                )
-                bad.append(f"{RELEASE_YML.name} cache runner")
+    bad += _cache_key_bad(release, RELEASE_YML, image)
     ci = read(CI_YML)
     if ci is None:
         return [*bad, f"{CI_YML.name} missing"]

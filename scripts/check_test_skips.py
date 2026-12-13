@@ -485,12 +485,12 @@ def stale_problems(notes: str, declared: set[str]) -> list[str]:
         # name on the same echo line passed a note for a test that
         # ran. The `note: '` prefix keeps apostrophes in the prose
         # (`a sample's in integers ...`) from pairing as a false name.
-        for name in re.findall(r"note: '(.*?)' skipped:", line):
-            if name not in declared:
-                problems.append(
-                    f"STALE    scripts/print_test_skips.sh names '{name}' "
-                    "but no SkipZigTest site declares that test; drop the note"
-                )
+        problems.extend(
+            f"STALE    scripts/print_test_skips.sh names '{name}' "
+            "but no SkipZigTest site declares that test; drop the note"
+            for name in re.findall(r"note: '(.*?)' skipped:", line)
+            if name not in declared
+        )
     return problems
 
 

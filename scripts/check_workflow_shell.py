@@ -530,17 +530,8 @@ def check(shellcheck: Path, script: str, blocks: list[Block]) -> list[str]:
     return findings
 
 
-def main() -> int:  # ruff: ignore[complex-structure]
-    """Run the gate: exit 0 when every run block is clean, 1 when one is not."""
-    parser = gate_parser(
-        PROG,
-        "Exit status: 0 every run block is clean, 1 one is not, 2 bad invocation.",
-        description=__doc__,
-    )
-    if isinstance(parser, int):
-        return parser
-    parser.parse_args()
-
+def _shellcheck_pin() -> str | None:
+    """Return the resolved shellcheck path, or None after reporting why not."""
     shellcheck = shutil.which("shellcheck")
     if shellcheck is None:
         print(
@@ -548,7 +539,7 @@ def main() -> int:  # ruff: ignore[complex-structure]
             "scripts/*.sh and the workflow run blocks",
             file=sys.stderr,
         )
-        return 1
+        return None
     # Findings depend on the analyzer version: assert the Makefile pin so a
     # standalone run cannot use a shellcheck `make check-host-tools` refuses.
     want_sc = re.search(
@@ -558,7 +549,7 @@ def main() -> int:  # ruff: ignore[complex-structure]
     )
     if want_sc is None:
         print("error: no SHELLCHECK_VERSION in the Makefile", file=sys.stderr)
-        return 1
+        return None
     # S603: a fixed argv list with no shell, running the shellcheck resolved above.
     try:
         have_sc = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
@@ -578,7 +569,7 @@ def main() -> int:  # ruff: ignore[complex-structure]
             f"error: shellcheck --version could not run ({exc}); the pin cannot be verified",
             file=sys.stderr,
         )
-        return 1
+        return None
     have_m = re.search(r"^version: (\S+)$", have_sc, re.MULTILINE)
     have_ver = have_m.group(1) if have_m else ""
     if have_ver != want_sc.group(1):
@@ -587,6 +578,23 @@ def main() -> int:  # ruff: ignore[complex-structure]
             "(see SHELLCHECK_VERSION in the Makefile)",
             file=sys.stderr,
         )
+        return None
+    return shellcheck
+
+
+def main() -> int:
+    """Run the gate: exit 0 when every run block is clean, 1 when one is not."""
+    parser = gate_parser(
+        PROG,
+        "Exit status: 0 every run block is clean, 1 one is not, 2 bad invocation.",
+        description=__doc__,
+    )
+    if isinstance(parser, int):
+        return parser
+    parser.parse_args()
+
+    shellcheck = _shellcheck_pin()
+    if shellcheck is None:
         return 1
 
     total = 0

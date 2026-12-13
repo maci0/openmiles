@@ -332,8 +332,7 @@ def _judge(ctx: _JudgeContext, lineno: int, cmd: str) -> list[str]:
     problems: list[str] = []
     if opt is not None:
         exempt = not ctx.timed and (
-            "-Dsanitize" in ctx.segment
-            or (opt.group(1) == "Debug" and step in UNOPTIMIZED_OK)
+            "-Dsanitize" in ctx.segment or (opt.group(1) == "Debug" and step in UNOPTIMIZED_OK)
         )
         if opt.group(1) != SHIPPED and not exempt:
             problems.append(
@@ -349,14 +348,37 @@ def _judge(ctx: _JudgeContext, lineno: int, cmd: str) -> list[str]:
         # below), still needs the shipped mode; an untimed named use
         # with its own mode marker adds nothing.
         named_use = (
-            "-Dsanitize" in ctx.segment
-            or f"-Dmss-version={UNOPTIMIZED_VERSION}" in ctx.segment
+            "-Dsanitize" in ctx.segment or f"-Dmss-version={UNOPTIMIZED_VERSION}" in ctx.segment
         )
         if step == UNOPTIMIZED_COLLECTION_STEP and not ctx.timed:
             named_use = True
         if not named_use:
             problems.append(_mode_problem(ctx, lineno, step))
     return problems
+
+
+def _line_segment(scan_raw: str, raw: str, raw_matches: list, matches: list, i: int) -> str:
+    """Return one invocation's raw segment, or the whole line when the raw scan disagrees."""
+    if len(raw_matches) != len(matches):
+        return raw
+    start = raw_matches[i].start()
+    sep = re.search(r"[;|&]", scan_raw[raw_matches[i].end() :])
+    end = raw_matches[i].end() + sep.start() if sep else len(scan_raw)
+    return scan_raw[start:end]
+
+
+def _trap_label(raw: str) -> tuple[bool, str | None]:
+    """Return (trap_timed, trap_label_step) for one raw line's EXIT-trap label."""
+    label = TIMING_RE.search(raw).group(1)  # type: ignore[union-attr]
+    tokens = re.findall(r"[A-Za-z][\w-]*", label.split("$", 1)[0])
+    timed = "zig build" in raw
+    step: str | None = None
+    if tokens[:2] == ["zig", "build"]:
+        timed = True
+        step = tokens[2] if len(tokens) > 2 else ""  # ruff: ignore[magic-value-comparison]
+    elif tokens:
+        step = tokens[0]
+    return timed, step
 
 
 def problems_for(path: Path, text: str) -> list[str]:
@@ -393,16 +415,9 @@ def problems_for(path: Path, text: str) -> list[str]:
             )
         )
         if "trap" in raw and TIMING_RE.search(raw):
-            label_m = TIMING_RE.search(raw)
-            label = label_m.group(1) if label_m else ""
-            tokens = re.findall(r"[A-Za-z][\w-]*", label.split("$", 1)[0])
-            if tokens[:2] == ["zig", "build"]:
-                trap_timed = True
-                trap_label_step = tokens[2] if len(tokens) > 2 else ""  # ruff: ignore[magic-value-comparison]
-            elif tokens:
-                trap_label_step = tokens[0]
-            if "zig build" in raw:
-                trap_timed = True
+            trap_timed, step_from_label = _trap_label(raw)
+            if step_from_label is not None:
+                trap_label_step = step_from_label
         # Each match judges the raw segment from its own command to
         # the next shell separator, found by scanning the raw line for
         # the same invocations in order (stripped offsets shift with
@@ -417,13 +432,7 @@ def problems_for(path: Path, text: str) -> list[str]:
         raw_matches = list(ZIG_BUILD_RE.finditer(scan_raw))
         matches = list(ZIG_BUILD_RE.finditer(line))
         for i, m in enumerate(matches):
-            if len(raw_matches) == len(matches):
-                start = raw_matches[i].start()
-                sep = re.search(r"[;|&]", scan_raw[raw_matches[i].end() :])
-                end = raw_matches[i].end() + sep.start() if sep else len(scan_raw)
-                segment = scan_raw[start:end]
-            else:
-                segment = raw
+            segment = _line_segment(scan_raw, raw, raw_matches, matches, i)
             ctx = _JudgeContext(
                 shown,
                 raw,
