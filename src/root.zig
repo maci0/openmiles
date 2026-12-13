@@ -179,6 +179,7 @@ pub const detectAudioSize = audio_detect.detectAudioSize;
 pub const detectImageClass = audio_detect.detectImageClass;
 pub const DetectedImage = audio_detect.DetectedImage;
 pub const detectMidiSize = audio_detect.detectMidiSize;
+pub const MidiSize = audio_detect.MidiSize;
 pub const detectFileType = audio_detect.detectFileType;
 pub const FileType = audio_detect.FileType;
 pub const wavInfoBounded = audio_detect.wavInfoBounded;

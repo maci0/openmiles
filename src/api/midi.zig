@@ -52,12 +52,18 @@ pub fn AIL_init_sequence(seq_opt: ?*Sequence, data: *anyopaque, sequence_num: i3
     log("AIL_init_sequence(seq={*}, data={*}, sequence_num={d})\n", .{ seq, data, sequence_num });
     // The third parameter is the sequence/track index (0-based), NOT the data size.
     const raw: [*]const u8 = @ptrCast(@alignCast(data));
-    const midi_len = openmiles.detectMidiSize(raw);
-    // The detector returns the streaming sentinel ("length unknown", not a
-    // length) for an image that is neither FORM nor MThd, or an MThd whose
-    // track extents exceed the sentinel budget; slicing with it reads far past
-    // the game's allocation. Refuse, as MSS does for unidentifiable MIDI.
-    if (midi_len == 0 or midi_len == openmiles.streaming_sentinel_size) {
+    // Unmeasurable (neither FORM nor MThd, or an MThd whose track extents
+    // exceed the sentinel budget) has no length to slice; a measured length,
+    // even exactly the sentinel, is usable.
+    const midi_len: usize = switch (openmiles.detectMidiSize(raw)) {
+        .sized => |n| n,
+        .unmeasurable => {
+            log("AIL_init_sequence: no usable MIDI length (unmeasurable)\n", .{});
+            openmiles.setLastError("Unrecognized MIDI data");
+            return 0;
+        },
+    };
+    if (midi_len == 0) {
         log("AIL_init_sequence: no usable MIDI length (detected {d})\n", .{midi_len});
         openmiles.setLastError("Unrecognized MIDI data");
         return 0;

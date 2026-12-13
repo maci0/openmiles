@@ -78,11 +78,13 @@ pub fn detectImageClass(raw: [*]const u8) ?DetectedImage {
         return .{ .sized = @min(@as(usize, body) +| 8, max_declared_image_size) };
     }
     if (raw[0] == 'M' and raw[1] == 'T' and raw[2] == 'h' and raw[3] == 'd') {
-        const n = detectMidiSize(raw);
-        // An unfinished walk reports the sentinel: streaming, never a sized
-        // extent of that many bytes.
-        if (n == streaming_sentinel_size) return .streaming;
-        return .{ .sized = n };
+        // An unfinished walk is streaming, never a sized extent; a walk that
+        // measures exactly the sentinel is still sized (the typed result
+        // keeps the two apart, where the flat usize conflated them).
+        return switch (detectMidiSize(raw)) {
+            .sized => |n| .{ .sized = n },
+            .unmeasurable => .streaming,
+        };
     }
     if (raw[0] == 'O' and raw[1] == 'g' and raw[2] == 'g' and raw[3] == 'S') return .streaming;
     if ((raw[0] == 0xFF and (raw[1] & 0xE0) == 0xE0) or
@@ -94,10 +96,21 @@ pub fn detectImageClass(raw: [*]const u8) ?DetectedImage {
     return null;
 }
 
-pub fn detectMidiSize(raw: [*]const u8) usize {
+/// Measured MIDI-image extent, or unmeasurable. A flat `usize` with the
+/// streaming sentinel as the unmeasurable marker conflated the two: a walk
+/// measuring exactly `streaming_sentinel_size` bytes compared equal to the
+/// sentinel, so `AIL_init_sequence` refused a valid 16 MiB image and
+/// `detectImageClass` reported it streaming. The typed result separates
+/// "measured, this many bytes" from "no extent was measured".
+pub const MidiSize = union(enum) {
+    sized: usize,
+    unmeasurable,
+};
+
+pub fn detectMidiSize(raw: [*]const u8) MidiSize {
     if (raw[0] == 'F' and raw[1] == 'O' and raw[2] == 'R' and raw[3] == 'M') {
         const body = std.mem.readInt(u32, raw[4..8], .big);
-        return @min(@as(usize, body) +| 8, max_declared_image_size);
+        return .{ .sized = @min(@as(usize, body) +| 8, max_declared_image_size) };
     }
     if (raw[0] == 'M' and raw[1] == 'T' and raw[2] == 'h' and raw[3] == 'd') {
         const hdr_size = std.mem.readInt(u32, raw[4..8], .big);
@@ -105,27 +118,26 @@ pub fn detectMidiSize(raw: [*]const u8) usize {
         var pos: usize = @as(usize, 8) +| hdr_size;
         // An untouched header is not a measured image: with 0 tracks the
         // loop below never runs, so a huge hdr_size would otherwise return
-        // pos past the sentinel, which the caller's `== sentinel` refusal
-        // misses and slices as a length. Bound the starting cursor too, as
-        // the per-track check does.
-        if (pos >= streaming_sentinel_size) return streaming_sentinel_size;
+        // pos past the sentinel and slice as a length. Bound the starting
+        // cursor too, as the per-track checks do.
+        if (pos > streaming_sentinel_size) return .unmeasurable;
         var tracks_found: u16 = 0;
         while (tracks_found < num_tracks) {
-            if (pos +| 8 > streaming_sentinel_size) return streaming_sentinel_size;
+            if (pos +| 8 > streaming_sentinel_size) return .unmeasurable;
             // A non-MTrk chunk did not measure the image (as in
-            // dls_container.smfImageSizePtr): report the sentinel, not the
-            // offset, so AIL_init_sequence refuses it instead of taking a
+            // dls_container.smfImageSizePtr): unmeasurable, not the offset,
+            // so AIL_init_sequence refuses it instead of taking a
             // header-sized prefix as the sequence.
-            if (!std.mem.eql(u8, raw[pos .. pos + 4], "MTrk")) return streaming_sentinel_size;
+            if (!std.mem.eql(u8, raw[pos .. pos + 4], "MTrk")) return .unmeasurable;
             const trk_raw = raw + pos + 4;
             const trk_len = std.mem.readInt(u32, trk_raw[0..4], .big);
-            if (trk_len > streaming_sentinel_size - pos - 8) return streaming_sentinel_size;
+            if (trk_len > streaming_sentinel_size - pos - 8) return .unmeasurable;
             pos = pos +| 8 +| trk_len;
             tracks_found += 1;
         }
-        return pos;
+        return .{ .sized = pos };
     }
-    return streaming_sentinel_size;
+    return .unmeasurable;
 }
 
 // Exact / case-insensitive 4..N-byte magic compares with bounds checking.

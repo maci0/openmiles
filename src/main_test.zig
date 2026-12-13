@@ -1091,9 +1091,8 @@ test "a lying RIFF/FORM body size clamps to max_declared_image_size" {
     const lying_le = [_]u8{ 'R', 'I', 'F', 'F', 0xFF, 0xFF, 0xFF, 0xFF } ++ @as([8]u8, @splat(0));
     try testing.expectEqual(openmiles.max_declared_image_size, openmiles.detectAudioSize(&lying_le));
 
-    // detectMidiSize has no RIFF branch: an unrecognized tag reports the
-    // streaming sentinel, which is the same bound reached by a different route.
-    try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectMidiSize(&lying_le));
+    // detectMidiSize has no RIFF branch: an unrecognized tag is unmeasurable.
+    try testing.expectEqual(openmiles.MidiSize.unmeasurable, openmiles.detectMidiSize(&lying_le));
 
     // FORM reads the field big-endian. A small BE body (0x10) read
     // little-endian is 0x10000000, which the clamp would hide, so the exact 24
@@ -1114,18 +1113,18 @@ test "a lying RIFF/FORM body size clamps to max_declared_image_size" {
     try testing.expectEqual(openmiles.max_declared_image_size - 1, openmiles.detectAudioSize(&under_cap));
 }
 
-test "detectMidiSize returns the sentinel for a MIDI track walk that leaves the image" {
+test "detectMidiSize is unmeasurable for a MIDI track walk that leaves the image" {
     // Two ways an MThd header can push the track cursor past what a pointer of
     // unknown length can safely be walked: a huge header length puts the first
     // track beyond the streaming sentinel, and a huge track length walks one
-    // track too far. Both must report the sentinel (a bounded read) instead of
+    // track too far. Both must be unmeasurable instead of
     // summing header-declared sizes into a plausible-looking extent.
     // hdr_size = 0xFFFFFFFF, 1 track: 8 + hdr_size is already past the sentinel.
     const huge_hdr = [_]u8{
         'M',  'T',  'h',  'd',  0xFF, 0xFF, 0xFF, 0xFF,
         0x00, 0x01, 0x00, 0x01, 0x00, 0x78,
     } ++ @as([16]u8, @splat(0));
-    try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectMidiSize(&huge_hdr));
+    try testing.expectEqual(openmiles.MidiSize.unmeasurable, openmiles.detectMidiSize(&huge_hdr));
 
     // hdr_size = 6 (first track at 14), track length 0xFFFFFFFF: the walk
     // consumes the 8-byte chunk header and then a length past the sentinel.
@@ -1134,7 +1133,7 @@ test "detectMidiSize returns the sentinel for a MIDI track walk that leaves the 
         0x00, 0x01, 0x00, 0x01, 0x00, 0x78, 'M',  'T',
         'r',  'k',  0xFF, 0xFF, 0xFF, 0xFF,
     } ++ @as([16]u8, @splat(0));
-    try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectMidiSize(&huge_track));
+    try testing.expectEqual(openmiles.MidiSize.unmeasurable, openmiles.detectMidiSize(&huge_track));
 
     // One byte under the walk limit is still walked: the result is that exact
     // extent, not the sentinel. The bound is `trk_len > sentinel - pos - 8`
@@ -1146,27 +1145,27 @@ test "detectMidiSize returns the sentinel for a MIDI track walk that leaves the 
         'M', 'T', 'r', 'k', 0x00, 0xFF, 0xFF, 0xE9, // BE 0x00FFFFE9 = sentinel - 23
     } ++ @as([16]u8, @splat(0));
     try testing.expectEqual(
-        openmiles.streaming_sentinel_size - 1,
+        openmiles.MidiSize{ .sized = openmiles.streaming_sentinel_size - 1 },
         openmiles.detectMidiSize(&just_under),
     );
 
-    // A first chunk that is not MTrk measured nothing: the sentinel, not
+    // A first chunk that is not MTrk measured nothing: unmeasurable, not
     // the 14-byte header offset, so callers refuse it as unrecognized.
     const bad_first_track = [_]u8{
         'M',  'T',  'h',  'd',  0x00, 0x00, 0x00, 0x06,
         0x00, 0x01, 0x00, 0x01, 0x00, 0x78, 'X',  'X',
         'X',  'X',  0x00, 0x00, 0x00, 0x04,
     } ++ @as([8]u8, @splat(0));
-    try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectMidiSize(&bad_first_track));
+    try testing.expectEqual(openmiles.MidiSize.unmeasurable, openmiles.detectMidiSize(&bad_first_track));
 
     // Zero tracks declared: the loop never runs, so a huge header length
-    // must still report the sentinel, not 8 + hdr_size past it (which the
-    // caller's `== sentinel` refusal would slice as a 4 GiB length).
+    // must still be unmeasurable, not 8 + hdr_size past the sentinel (which
+    // a caller would slice as a 4 GiB length).
     const huge_hdr_no_tracks = [_]u8{
         'M',  'T',  'h',  'd',  0xFF, 0xFF, 0xFF, 0xFF,
         0x00, 0x01, 0x00, 0x00, 0x00, 0x78,
     } ++ @as([16]u8, @splat(0));
-    try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectMidiSize(&huge_hdr_no_tracks));
+    try testing.expectEqual(openmiles.MidiSize.unmeasurable, openmiles.detectMidiSize(&huge_hdr_no_tracks));
 }
 
 test "Sequence volume set and get roundtrip" {
@@ -1871,12 +1870,35 @@ test "detectMidiSize for FORM/XMID header" {
         'F', 'O', 'R', 'M',
         0x00, 0x00, 0x00, 0x10, // body = 16
     } ++ @as([16]u8, @splat(0));
-    try testing.expectEqual(@as(usize, 24), openmiles.detectMidiSize(&data)); // 16 + 8
+    try testing.expectEqual(openmiles.MidiSize{ .sized = 24 }, openmiles.detectMidiSize(&data)); // 16 + 8
 }
 
-test "detectMidiSize unknown format returns sentinel" {
+test "detectMidiSize unknown format is unmeasurable" {
     const data = [_]u8{ 0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x00, 0x00, 0x00 } ++ @as([8]u8, @splat(0));
-    try testing.expectEqual(openmiles.streaming_sentinel_size, openmiles.detectMidiSize(&data));
+    try testing.expectEqual(openmiles.MidiSize.unmeasurable, openmiles.detectMidiSize(&data));
+}
+
+test "detectMidiSize measures an image ending exactly at the sentinel" {
+    // A track walk landing on the sentinel byte count measured that many
+    // bytes; the flat usize this replaced compared equal to the sentinel, so
+    // AIL_init_sequence refused the image as streaming. pos = 14 + 8 +
+    // (sentinel - 22) = sentinel.
+    const trk_len: u32 = @intCast(openmiles.streaming_sentinel_size - 22);
+    var be: [4]u8 = undefined;
+    std.mem.writeInt(u32, &be, trk_len, .big);
+    const at_sentinel = [_]u8{
+        'M',  'T',  'h',   'd',   0x00,  0x00,  0x00, 0x06,
+        0x00, 0x01, 0x00,  0x01,  0x00,  0x78,  'M',  'T',
+        'r',  'k',  be[0], be[1], be[2], be[3],
+    } ++ @as([16]u8, @splat(0));
+    try testing.expectEqual(
+        openmiles.MidiSize{ .sized = openmiles.streaming_sentinel_size },
+        openmiles.detectMidiSize(&at_sentinel),
+    );
+    try testing.expectEqual(
+        openmiles.DetectedImage{ .sized = openmiles.streaming_sentinel_size },
+        openmiles.detectImageClass(&at_sentinel).?,
+    );
 }
 
 test "getMsCount and getUsCount are exact under a virtual clock" {
@@ -2442,7 +2464,7 @@ test "detectMidiSize MThd with multiple tracks" {
         0x00, 0xFF, 0x2F, 0x00, // track 2: 4 bytes
     };
     // 14 (header) + 8+4 (track 1) + 8+4 (track 2) = 38
-    try testing.expectEqual(@as(usize, 38), openmiles.detectMidiSize(&midi));
+    try testing.expectEqual(openmiles.MidiSize{ .sized = 38 }, openmiles.detectMidiSize(&midi));
 }
 
 test "setFileError truncates long messages" {
