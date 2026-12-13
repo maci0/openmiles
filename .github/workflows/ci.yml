@@ -564,11 +564,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "skipped on windows-2025: lint, shipped-mode tests, mss-version 4 tests,"
-          echo "skipped on windows-2025: collected-test check, install-set check, sanitizer,"
-          echo "skipped on windows-2025: native harness, Windows cross-compile,"
-          echo "skipped on windows-2025: claimed-target cross-compile, reproducibility check,"
-          echo "skipped on windows-2025: harness compile, compile every artifact (Debug),"
+          echo "skipped on windows-2025: timing: lint, timing: build \$((SECONDS - _t0))s, timing: test \$((SECONDS - _t0))s,"
+          echo "skipped on windows-2025: timing: test-shipped, timing: test-v4,"
+          echo "skipped on windows-2025: timing: check-tests-collected,"
+          echo "skipped on windows-2025: timing: check-install-set, timing: sanitize,"
+          echo "skipped on windows-2025: timing: harnesses, timing: cross \$((SECONDS - _t0))s,"
+          echo "skipped on windows-2025: timing: cross-targets, timing: check-repro,"
+          echo "skipped on windows-2025: timing: zig build harnesses,"
+          echo "skipped on windows-2025: timing: compile-all,"
+          echo "skipped on windows-2025: timing: rebuild-native-shipped,"
+          echo "skipped on windows-2025: timing: verify-artifacts"
           echo "skipped on windows-2025: uv wheel cache, Install uv, Install pinned linters,"
           echo "skipped on windows-2025: Install shellcheck, Verify pinned Python"
           echo "skipped on windows-2025: (Ubuntu leg only; no make/uv/shellcheck here;"

@@ -54,9 +54,10 @@
 #   * closing a loaded library twice closes it once
 #     (src/utils/dynlib.zig) - opens the mock plugin the test step
 #     installs for the test target (kernel32.dll on Windows), so it
-#     runs on every leg whose test step installed the plugin; it skips
-#     only when that open fails (e.g. a test binary run without the
-#     install). No note prints in the default configuration.
+#     runs on every leg whose test step installed the plugin; on POSIX
+#     it skips when zig-out/bin/plugins/mock.asi is absent (a test
+#     binary run without the install), and the probe below names that.
+#     No note prints when the install is present.
 #   * In src/utils/dynlib.zig the engine test binary skips:
 #       - "a program header table whose end overflows u64 is rejected"
 #         when phoff is narrower than 64 bits (a 32-bit test target);
@@ -221,8 +222,9 @@ printf '%s\n' "note: 'openFile refuses a directory and accepts a regular file th
 fi
 
 # Engine-binary skips (src/utils/dynlib.zig). The double-close test
-# opens the installed mock plugin (see its note above), so no host
-# probe names a skip for it here.
+# opens the installed mock plugin on POSIX (see dynlib.zig), so an
+# absent install is probed below and named here; on Windows it opens
+# kernel32.dll and never skips for a missing plugin.
 case "${host_os}" in
   Linux*)
     ;;
@@ -236,6 +238,16 @@ esac
 # Windows/UEFI only); the Windows-family spellings are the probe above.
 if [ "${is_windows}" -eq 1 ]; then
   echo "note: 'a segment read past the file end or at an unrepresentable offset is refused' skipped: test target OS is Windows (readPositionalAll is POSIX-only)"
+fi
+
+# dynlib.zig double-close test (POSIX): it skips only when the mock
+# plugin the test step installs is absent (zig-out/bin/plugins/mock.asi,
+# the path dynlib.zig opens from the tree root). Probe the same path the
+# test opens, so a filtered/binary run without that install names the
+# skip instead of counting it. Root-relative: the script cd'd to the
+# tree root above, as dynlib.zig resolves from cwd.
+if [ "${is_windows}" -eq 0 ] && [ ! -e "zig-out/bin/plugins/mock.asi" ]; then
+  echo "note: 'closing a loaded library twice closes it once' skipped: mock plugin zig-out/bin/plugins/mock.asi absent (test step installs it; a run without that install skips this test)"
 fi
 
 machine=$(uname -m 2>/dev/null || echo unknown)

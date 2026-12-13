@@ -7,6 +7,9 @@ per `error.SkipZigTest` site whose condition holds in this configuration.
 That list is hand-maintained: a new conditional skip nobody adds to it
 shows only as a count, and a green gate stops stating which tests it did
 not run.
+A plain `return;` guard at a test's top is the same skip with no
+count: this gate reports each one before any check runs, so the rewrite
+is `error.SkipZigTest` (then named above), never a bare return.
 
 This gate reads every `error.SkipZigTest` site under src/, takes the
 test name each guarded block declares, and asserts that name appears in
@@ -177,11 +180,31 @@ FILTERED_SOURCES = (ROOT / "Makefile",)
 # the runner log nobody reads.
 WINDOWS_SKIP_SOURCES = (V4_WORKFLOW,)
 WINDOWS_SKIP_NEEDLES = (
-    "uv wheel cache",
+    # The install steps, by step name.
     "Install uv",
     "Install pinned linters",
     "Install shellcheck",
     "Verify pinned Python",
+    # The gate steps, by the timing label each prints (unique per step):
+    # a new Ubuntu-only step added without widening this list and the
+    # Report skipped steps block still fails here, naming the label.
+    # The shipped-baseline step runs on Windows, so it is not held here.
+    "timing: lint",
+    "timing: build \\$((",
+    "timing: test \\$((",
+    "timing: test-shipped",
+    "timing: test-v4",
+    "timing: check-tests-collected",
+    "timing: check-install-set",
+    "timing: sanitize",
+    "timing: harnesses",
+    "timing: cross \\$((",
+    "timing: cross-targets",
+    "timing: check-repro",
+    "timing: zig build harnesses",
+    "timing: compile-all",
+    "timing: rebuild-native-shipped",
+    "timing: verify-artifacts",
 )
 # The one Windows-only step: the Ubuntu leg skips it, so an Ubuntu skip
 # report must name it, or a green Ubuntu leg reads as having run the
@@ -189,6 +212,12 @@ WINDOWS_SKIP_NEEDLES = (
 UBUNTU_SKIP_SOURCES = (V4_WORKFLOW,)
 UBUNTU_SKIP_STEP = "Report skipped baseline step"
 UBUNTU_SKIP_NEEDLE = "shipped-baseline"
+# The dynlib double-close test skips on POSIX only when the installed
+# mock plugin is absent; print_test_skips.sh probes that path. Held in
+# both files: dropping the probe makes an absent-install run count the
+# skip unnamed, and dropping the dynlib access re-opens the naming.
+DOUBLE_CLOSE_TEST = "closing a loaded library twice closes it once"
+DOUBLE_CLOSE_PROBE = "zig-out/bin/plugins/mock.asi"
 # Substantive gate steps in the workflows keep the timing line the other
 # gate steps print (EXIT trap, so a failed step still times), or a log
 # excerpt keeps no step time for them. Keyed by step name so a new step
@@ -216,6 +245,34 @@ TIMED_STEP_NAMES = (
     "Publish GitHub Release",
     "Remove unpublished draft on failure",
 )
+
+
+def double_close_problems() -> list[str]:
+    """MODE problems when the absent-install skip goes unnamed."""
+    problems: list[str] = []
+    try:
+        sh = NOTES.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return [f"MODE     cannot read scripts/print_test_skips.sh: {exc}"]
+    if DOUBLE_CLOSE_PROBE not in sh or DOUBLE_CLOSE_TEST not in sh:
+        problems.append(
+            "MODE     scripts/print_test_skips.sh never probes "
+            f"{DOUBLE_CLOSE_PROBE} for '{DOUBLE_CLOSE_TEST}'; a POSIX run "
+            "without the test-step install would count that skip unnamed"
+        )
+    try:
+        dynlib = (ROOT / "src/utils/dynlib.zig").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except OSError as exc:
+        return problems + [f"MODE     cannot read src/utils/dynlib.zig: {exc}"]
+    if "mock.asi" not in dynlib:
+        problems.append(
+            "MODE     src/utils/dynlib.zig no longer names the mock plugin "
+            "install; the print_test_skips.sh probe would name a skip the "
+            "test no longer takes"
+        )
+    return problems
 
 
 def windows_skip_problems() -> list[str]:
@@ -494,6 +551,78 @@ def stale_problems(notes: str, declared: set[str]) -> list[str]:
     return problems
 
 
+def _code_only(raw: str) -> str:
+    """Line with strings/comments blanked, for brace/return scanning."""
+    out = []
+    in_string = False
+    escaped = False
+    for idx, ch in enumerate(raw):
+        if in_string:
+            out.append(" ")
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+            out.append(" ")
+        elif raw[idx : idx + 2] == "//":
+            break
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+PLAIN_RETURN_RE = re.compile(r"\breturn\s*;\s*$")
+
+
+def plain_return_problems(path: Path) -> list[str]:
+    """UNNAMED problems for a plain `return;` guard at a test's top.
+
+    A `return;` as the first statement of a test (or of a block opened
+    before any check) passes as passed: no skipped count, no note. Only
+    the guard position is held: a return after work, or inside a helper
+    or thread closure, is ordinary control flow. Line-local forms count
+    too (`if (c) return;`, `x orelse return;`, `try y catch return;`).
+    """
+    problems: list[str] = []
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    codes = [_code_only(raw) for raw in lines]
+    where = rel_display(path.resolve())
+    i = 0
+    while i < len(lines):
+        decl = TEST_DECL_RE.match(lines[i])
+        if not decl:
+            i += 1
+            continue
+        name = unescape(decl.group(1))
+        depth = 0
+        started = False
+        j = i
+        first = True
+        while j < len(lines) and j < i + 400:
+            code = codes[j]
+            if "{" in code:
+                started = True
+            if started and j > i:
+                if first and code.strip() and PLAIN_RETURN_RE.search(code):
+                    problems.append(
+                        f"UNNAMED  {where}:{j + 1}: '{name}' returns plainly "
+                        "before any check runs; use error.SkipZigTest and "
+                        "name it in scripts/print_test_skips.sh"
+                    )
+                if code.strip():
+                    first = False
+            depth += code.count("{") - code.count("}")
+            if started and depth <= 0 and j > i:
+                break
+            j += 1
+        i = j + 1 if j > i else i + 1
+    return problems
+
+
 def skip_sites(path: Path) -> list[tuple[str, int, str]]:
     """(test name, line number, file) for each SkipZigTest site in one file.
 
@@ -567,8 +696,10 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         print(f"{PROG}: cannot read a source file: {exc}", file=sys.stderr)
         return 1
+    plain = [p for path in files for p in plain_return_problems(path)]
     problems, named = problems_for(all_sites, notes)
     problems += anonymous
+    problems += plain
     declared = {name for name, _, _ in all_sites if name}
     # Staleness needs the full tree: auditing one file would call every
     # other test's note stale.
@@ -581,6 +712,7 @@ def main(argv: list[str] | None = None) -> int:
         problems += baseline_main_problems()
         problems += filtered_problems()
         problems += windows_skip_problems()
+        problems += double_close_problems()
         problems += ubuntu_skip_problems()
         problems += timed_step_problems()
 
