@@ -63,6 +63,14 @@ OpenMiles records notable changes using
   bound and wrapped it to 0, where the next close freed a device still
   logically open. Past the ceiling the re-open returns null and leaves
   the count unchanged.
+- Sanitizer steering via an ambient `UBSAN_OPTIONS`/`ASAN_OPTIONS` can no
+  longer soften the `make sanitize` verdict: the Makefile pins
+  `halt_on_error=1` for both runtimes, and a raw
+  `zig build test -Dsanitize` refuses any other value, so a finding
+  cannot print and pass. Test and harness executables now state
+  `link_z_notext`/`linker_dynamicbase` like the shipped library, so a Zig
+  default flip cannot silently drop text read-only/ASLR there either.
+  No runtime behaviour change.
 
 ## [0.14.20] - 2026-12-13
 

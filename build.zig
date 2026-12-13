@@ -755,6 +755,32 @@ pub fn build(b: *std.Build) void {
     const sanitize = b.option(bool, "sanitize", "Instrument the C sources with the undefined-behaviour sanitizer (forces Debug)") orelse false;
     const sanitize_c: ?std.zig.SanitizeC = if (sanitize) .full else null;
     const build_optimize: std.lang.Optimize = if (sanitize) .debug else optimize;
+    // Sanitizer steering must not soften the verdict: an ambient
+    // UBSAN_OPTIONS/ASAN_OPTIONS (e.g. halt_on_error=0, detect_leaks=0)
+    // could let findings print and the run still pass. Refused here (not
+    // dropped) when -Dsanitize instruments C, as every name in the loop
+    // above is refused: naming it fails the build instead of silently
+    // changing it. The Makefile exports exactly the halt_on_error=1 pins
+    // below for the same reason; that exact spelling is let through (so
+    // `make sanitize` agrees with a raw `zig build`), any other value is
+    // refused. The pins put the same values into this process's children
+    // when sanitizing (a non-sanitize build carries no instrumented
+    // binary). gate_common drops nothing here: gate subprocesses compile
+    // throwaway objects they never run, so the pair is inert there.
+    if (sanitize) {
+        for ([_][2][]const u8{ .{ "UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1" }, .{ "ASAN_OPTIONS", "halt_on_error=1:detect_leaks=1" } }) |kv| {
+            if (b.graph.environ_map.get(kv[0])) |have| {
+                if (!std.mem.eql(u8, have, kv[1])) {
+                    std.debug.print("error: {s} is set in the environment; unset it so the sanitizer build cannot be steered to continue past a finding (the Makefile pins halt_on_error=1 for the same reason)\n", .{kv[0]});
+                    std.process.exit(1);
+                }
+            }
+            b.graph.environ_map.put(kv[0], kv[1]) catch |err| {
+                std.debug.print("error: cannot pin {s} for build subprocesses: {t}\n", .{ kv[0], err });
+                std.process.exit(1);
+            };
+        }
+    }
     // -Doptimize and -Dsanitize contradict each other: refuse, as an invalid
     // -Dmss-version or -Dtest-filter is refused, rather than silently
     // downgrading a ReleaseFast request to Debug and reporting success.
@@ -1083,6 +1109,8 @@ pub fn build(b: *std.Build) void {
     mod_tests.pie = true;
     mod_tests.link_z_relro = true;
     mod_tests.link_z_lazy = false;
+    mod_tests.link_z_notext = false;
+    mod_tests.linker_dynamicbase = true;
     mod_tests.root_module.addIncludePath(b.path("deps"));
     mod_tests.root_module.addIncludePath(b.path("src"));
     mod_tests.root_module.addObject(tb.c_impl);
@@ -1129,6 +1157,8 @@ pub fn build(b: *std.Build) void {
     engine_tests.pie = true;
     engine_tests.link_z_relro = true;
     engine_tests.link_z_lazy = false;
+    engine_tests.link_z_notext = false;
+    engine_tests.linker_dynamicbase = true;
     engine_tests.root_module.addIncludePath(b.path("deps"));
     engine_tests.root_module.addIncludePath(b.path("src"));
     engine_tests.root_module.addObject(tb.c_impl);
@@ -1190,6 +1220,8 @@ pub fn build(b: *std.Build) void {
     mod_tests_baseline.pie = true;
     mod_tests_baseline.link_z_relro = true;
     mod_tests_baseline.link_z_lazy = false;
+    mod_tests_baseline.link_z_notext = false;
+    mod_tests_baseline.linker_dynamicbase = true;
     mod_tests_baseline.root_module.addIncludePath(b.path("deps"));
     mod_tests_baseline.root_module.addIncludePath(b.path("src"));
     mod_tests_baseline.root_module.addObject(tb_baseline.c_impl);
@@ -1212,6 +1244,8 @@ pub fn build(b: *std.Build) void {
     engine_tests_baseline.pie = true;
     engine_tests_baseline.link_z_relro = true;
     engine_tests_baseline.link_z_lazy = false;
+    engine_tests_baseline.link_z_notext = false;
+    engine_tests_baseline.linker_dynamicbase = true;
     engine_tests_baseline.root_module.addIncludePath(b.path("deps"));
     engine_tests_baseline.root_module.addIncludePath(b.path("src"));
     engine_tests_baseline.root_module.addObject(tb_baseline.c_impl);
@@ -1327,6 +1361,8 @@ pub fn build(b: *std.Build) void {
         exe.pie = true;
         exe.link_z_relro = true;
         exe.link_z_lazy = false;
+        exe.link_z_notext = false;
+        exe.linker_dynamicbase = true;
         exe.root_module.addObject(obj);
         if (!test_arch_blocked) harness_step.dependOn(&exe.step);
     }
@@ -1426,6 +1462,8 @@ pub fn build(b: *std.Build) void {
     native_rib_test.pie = true;
     native_rib_test.link_z_relro = true;
     native_rib_test.link_z_lazy = false;
+    native_rib_test.link_z_notext = false;
+    native_rib_test.linker_dynamicbase = true;
     native_rib_test.root_module.addIncludePath(b.path("deps"));
     native_rib_test.root_module.addIncludePath(b.path("src"));
     native_rib_test.root_module.addObject(tb.c_impl);

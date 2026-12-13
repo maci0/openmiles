@@ -26,6 +26,15 @@ export PYTHONDONTWRITEBYTECODE = 1
 export PYTHONUTF8 = 1
 export LC_ALL := C
 export TZ := UTC
+# Sanitizer verdicts must not depend on the caller's environment: the
+# `sanitize` target exports halt_on_error for both runtimes so a finding
+# always fails the run (Zig's own ubsan_rt already panics unconditionally;
+# the pin covers the clang/ASan surface a bump could switch to recover
+# mode). Exported for every recipe, like LC_ALL/TZ, so direct `zig build
+# test -Dsanitize` under make inherits the same verdict. build.zig pins
+# the same values into its own subprocess environment on that path.
+export UBSAN_OPTIONS = halt_on_error=1:print_stacktrace=1
+export ASAN_OPTIONS = halt_on_error=1:detect_leaks=1
 
 # The pinned linters live in .venv-tools (`make setup-tools`; .venv-tools/
 # Scripts on Windows). When it exists its bin is prepended to PATH for recipe
