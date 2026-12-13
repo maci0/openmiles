@@ -2847,3 +2847,36 @@ test "fuzz: MIDI and XMIDI listing export" {
     var ctx: list_midi_ctx = .{};
     try std.testing.fuzz(&ctx, fuzzListMidiOne, .{ .corpus = &list_midi_corpus });
 }
+
+test "wavInfoBounded clamps a lying IMA fact sample count to the blocks present" {
+    // One 512-byte mono IMA block holds 1017 frames; the fact chunk claims
+    // 50M. The reader must report the decodable maximum, not the lie, and
+    // the wrapper must refuse the lying total outright.
+    var img: [572]u8 = @splat(0);
+    @memcpy(img[0..4], "RIFF");
+    std.mem.writeInt(u32, img[4..8][0..4], @intCast(img.len - 8), .little);
+    @memcpy(img[8..12], "WAVE");
+    @memcpy(img[12..16], "fmt ");
+    std.mem.writeInt(u32, img[16..20][0..4], 20, .little);
+    std.mem.writeInt(u16, img[20..22][0..2], 0x0011, .little);
+    std.mem.writeInt(u16, img[22..24][0..2], 1, .little);
+    std.mem.writeInt(u32, img[24..28][0..4], 22050, .little);
+    std.mem.writeInt(u32, img[28..32][0..4], 22050 * 512 / 1017, .little);
+    std.mem.writeInt(u16, img[32..34][0..2], 512, .little);
+    std.mem.writeInt(u16, img[34..36][0..2], 4, .little);
+    std.mem.writeInt(u16, img[36..38][0..2], 2, .little);
+    std.mem.writeInt(u16, img[38..40][0..2], 1017, .little);
+    @memcpy(img[40..44], "fact");
+    std.mem.writeInt(u32, img[44..48][0..4], 4, .little);
+    std.mem.writeInt(u32, img[48..52][0..4], 50_000_000, .little);
+    @memcpy(img[52..56], "data");
+    std.mem.writeInt(u32, img[56..60][0..4], 512, .little);
+    var info: openmiles.AILSOUNDINFO = .{};
+    try testing.expectEqual(@as(i32, 1), openmiles.wavInfoBounded(&img, img.len, &info));
+    try testing.expectEqual(@as(u32, 1017), info.samples);
+    try testing.expectEqual(@as(u32, 512), info.data_len);
+    const blocks = img[60..];
+    try testing.expectError(error.InvalidParam, openmiles.wrapAdpcmInWav(testing.allocator, blocks, 512, 1, 22050, 50_000_000));
+    const wrapped = try openmiles.wrapAdpcmInWav(testing.allocator, blocks, 512, 1, 22050, 1017);
+    defer testing.allocator.free(wrapped);
+}

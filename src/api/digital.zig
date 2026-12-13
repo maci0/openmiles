@@ -1326,7 +1326,11 @@ pub fn AIL_decompress_ADPCM(info: *const AILSOUNDINFO, outdata: **anyopaque, out
     // frames in the final block, so clamp to the declared count to match MSS
     // byte-for-byte. A short decode is zero-extended to that size (MSS leaves
     // the tail uninitialized; we write deterministic silence).
-    const target_bytes: usize = @intCast(@min(@as(u64, info.samples) *| @as(u64, channels) *| 2, std.math.maxInt(usize)));
+    // Never zero-extend past the decoded frames: info->samples is
+    // header-controlled (wrapAdpcmInWav already refused a count the blocks
+    // cannot hold), so a larger claim could only size an allocation the
+    // data cannot fill.
+    const target_bytes: usize = @min(@as(usize, @intCast(@min(@as(u64, info.samples) *| @as(u64, channels) *| 2, std.math.maxInt(usize)))), decoded.len);
     const kept = @min(decoded.len, target_bytes);
     var resized: ?[]u8 = null;
     defer if (resized) |r| openmiles.global_allocator.*.free(r);

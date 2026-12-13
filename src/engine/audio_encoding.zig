@@ -122,6 +122,15 @@ pub fn wrapAdpcmInWav(alloc: std.mem.Allocator, adpcm: []const u8, block_size: u
     // wrapped copy must stay within the shared load ceiling.
     if (@as(u64, @intCast(adpcm.len)) > limits.max_file_load_bytes) return error.InvalidParam;
     if (adpcm.len > std.math.maxInt(u32)) return error.InvalidParam;
+    // total_per_ch is a header value at every caller that asks for a wrap, so
+    // bound it by the maximum the supplied blocks can hold (one partial final
+    // block still occupies a whole block). A lying count otherwise inflates
+    // the wrapped header alone, and the decoder then trusts it over the
+    // blocks actually present.
+    {
+        const max_total: u64 = @as(u64, (adpcm.len + block_size - 1) / block_size) * samples_per_block;
+        if (@as(u64, total_per_ch) > max_total) return error.InvalidParam;
+    }
     const data_size: u32 = @intCast(adpcm.len);
     var buf = try alloc.alloc(u8, adpcm_header_size + adpcm.len);
     errdefer alloc.free(buf);

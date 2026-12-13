@@ -383,20 +383,26 @@ pub fn wavInfoBounded(raw: [*]const u8, max_len: usize, info: *anyopaque) i32 {
     }
     if (audio_format == 0x0011 and bits_per_sample == 4) {
         // IMA ADPCM: use the fact chunk's sample count if present, else derive
-        // from the block size (SDK formula).
-        if (fact_samples) |fs| {
-            out.samples = fs;
-        } else if (block_align > 0 and num_channels > 0) {
+        // from the block size (SDK formula). The fact count is file-controlled,
+        // so clamp it to what the data present can decode: one partial final
+        // block still needs a whole block in the file, and each block holds
+        // samples_per_block frames. An unclamped lie (50M samples over a
+        // 512-byte block) otherwise sizes the zero-extension allocation in
+        // AIL_decompress_ADPCM and the fact value games read back.
+        const derived_max: u32 = blk: {
             // The IMA ADPCM block header holds 4 bytes per channel, so the
             // divisor is 4 * channels. A shift by channels/2 matches only for
             // powers of two (3 channels: 8, not 12).
             const header_bytes: u32 = 4 * @as(u32, num_channels);
-            if (block_align > header_bytes) {
-                const samples_per_block: u32 = audio_encoding.imaSamplesPerBlock(block_align, num_channels);
-                const blocks: u32 = (data_len +| (block_align - 1)) / block_align;
-                out.samples = blocks *| samples_per_block;
-            } else out.samples = 0;
-        } else out.samples = 0;
+            if (block_align <= header_bytes or num_channels == 0) break :blk 0;
+            const samples_per_block: u32 = audio_encoding.imaSamplesPerBlock(block_align, num_channels);
+            const blocks: u64 = (@as(u64, data_len) + block_align - 1) / block_align;
+            const max64 = blocks * @as(u64, samples_per_block);
+            break :blk @intCast(@min(max64, @as(u64, std.math.maxInt(u32))));
+        };
+        if (fact_samples) |fs| {
+            out.samples = @min(fs, derived_max);
+        } else out.samples = derived_max;
     } else if (bits_per_sample > 0 and num_channels > 0) {
         out.samples = @intCast(@min((@as(u64, data_len) * 8) / (@as(u64, bits_per_sample) * num_channels), std.math.maxInt(u32)));
     } else out.samples = 0;

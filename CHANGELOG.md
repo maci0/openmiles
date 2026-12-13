@@ -53,6 +53,10 @@ OpenMiles records notable changes using
   buffer and now reads as an unknown attribute (0 / no-op / not found).
 - `AIL_process_digital_audio` copies/decodes only the source prefix the
   output can reach, not each whole source. Output bytes unchanged.
+- A lying IMA ADPCM `fact` sample count no longer sizes allocations or
+  reports: `wavInfoBounded` clamps it to what the blocks present can
+  decode, `wrapAdpcmInWav` refuses a total the blocks cannot hold, and
+  `AIL_decompress_ADPCM` never zero-extends past the decoded frames.
 
 ## [0.14.24] - 2026-12-13
 
