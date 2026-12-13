@@ -41,6 +41,25 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.32] - 2026-12-13
+
+### Fixed
+
+- `make test1 caller PCM` now runs the test whose name contains both words
+  instead of the first word only, and a successful `make test1` ends on the
+  test summary rather than a stray `Nothing to be done` line for the filter
+  word.
+
+### Changed
+
+- Move the elapsed counters (`getMsCount`/`getUsCount` and the 64-bit
+  forms, with `useVirtualClock`/`useRealClock` and the startup-time base)
+  from `src/root.zig` into the leaf `src/utils/clock.zig`, following the
+  `limits.zig`/`error_state.zig` pattern. `src/engine/miles_events.zig`
+  no longer imports the root hub (it needed only `getMsCount64`, for the
+  instance stamp the api/ expiry polls pass in); `src/root.zig` re-exports
+  every moved name under its public spelling. No behaviour change.
+
 ## [0.14.31] - 2026-12-13
 
 ### Fixed
@@ -90,16 +109,6 @@ OpenMiles records notable changes using
   by-index caller re-derives the sentinel pointer from that slice,
   whose NUL is inside the chunk, so `AIL_WAV_marker_by_index` output
   is unchanged.
-
-### Changed
-
-- Move the elapsed counters (`getMsCount`/`getUsCount` and the 64-bit
-  forms, with `useVirtualClock`/`useRealClock` and the startup-time base)
-  from `src/root.zig` into the leaf `src/utils/clock.zig`, following the
-  `limits.zig`/`error_state.zig` pattern. `src/engine/miles_events.zig`
-  no longer imports the root hub (it needed only `getMsCount64`, for the
-  instance stamp the api/ expiry polls pass in); `src/root.zig` re-exports
-  every moved name under its public spelling. No behaviour change.
 
 ## [0.14.29] - 2026-12-13
 
@@ -4838,7 +4847,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.31...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.32...HEAD
+[0.14.32]: https://github.com/maci0/openmiles/compare/v0.14.31...v0.14.32
 [0.14.31]: https://github.com/maci0/openmiles/compare/v0.14.30...v0.14.31
 [0.14.30]: https://github.com/maci0/openmiles/compare/v0.14.29...v0.14.30
 [0.14.29]: https://github.com/maci0/openmiles/compare/v0.14.28...v0.14.29

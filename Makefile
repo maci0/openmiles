@@ -223,27 +223,37 @@ list-tests: check-interpreter
 
 # One test by positional substring, e.g. `make test1 redbook`: the loop
 # `make test FILTER=...` spells with a variable, as a single command a
-# contributor copies from `make list-tests` output. The word after the
-# goal is taken as the filter (goals after it are dropped by GNU make's
-# own "no rule" error unless captured here). MODE picks the suite
+# contributor copies from `make list-tests` output. Every word after the
+# goal joins the filter (`make test1 caller PCM` matches the test named
+# "... caller PCM ..."). MODE picks the suite
 # (`make test1 redbook MODE=shipped|baseline|v4|sanitize`; Debug `test`
 # by default). No filter refuses here rather than reaching the suite as
-# an unfiltered run. A filter with spaces needs FILTER=.
-TEST1_FILTER := $(word 2,$(MAKECMDGOALS))
-# `make test1 <filter>`: the filter word is not a target. Stub only that
-# word, and only when test1 is a goal: stubbing every other goal gave each
-# an empty rule, so `.DEFAULT` never fired and `make <unknown>` read as
-# "Nothing to be done" with exit 0 instead of the declared 2.
+# an unfiltered run. A filter with shell metacharacters beyond spaces
+# needs the FILTER= spelling.
+TEST1_FILTER := $(strip $(wordlist 2,999,$(MAKECMDGOALS)))
+# `make test1 <filter>`: the filter words are not targets. Stub each word
+# with a rule of its own, and only when test1 is a goal: stubbing every
+# other goal gave each an empty rule, so `.DEFAULT` never fired and
+# `make <unknown>` read as "Nothing to be done" with exit 0 instead of
+# the declared 2. The stubs stay in MAKECMDGOALS (not filtered out) so
+# make runs them after test1; each stub recipe prints nothing, so the
+# run ends on the test summary instead of "Nothing to be done" for the
+# filter word. One rule per word, not one rule naming every word: a word
+# containing `%` would turn a multi-target rule into a pattern rule and
+# swallow the other words' targets. The filter reaches the recipe quoted
+# from the environment, never as recipe text.
 ifneq ($(filter test1,$(MAKECMDGOALS)),)
-MAKECMDGOALS := $(filter-out $(TEST1_FILTER),$(MAKECMDGOALS))
-ifneq ($(TEST1_FILTER),)
-.PHONY: $(TEST1_FILTER)
-$(TEST1_FILTER):
-endif
+define _t1_stub
+.PHONY: $(1)
+$(1):
+	@:
+endef
+$(foreach _t1w,$(wordlist 2,999,$(MAKECMDGOALS)),$(eval $(call _t1_stub,$(_t1w))))
+undefine _t1_stub
 endif
 
 test1: check-toolchain check-interpreter
-	@if [ -z "$(TEST1_FILTER)" ]; then echo "error: usage: make test1 <filter substring> [MODE=shipped|baseline|v4|sanitize] (pick one from 'make list-tests'; quote a filter with spaces as FILTER='<substring>' with make test instead)" >&2; exit 1; fi
+	@if [ -z "$(TEST1_FILTER)" ]; then echo "error: usage: make test1 <filter substring> [MODE=shipped|baseline|v4|sanitize] (pick one from 'make list-tests'; use FILTER='<substring>' with make test for a filter containing shell metacharacters)" >&2; exit 1; fi
 	@case " $(or $(MODE),test) " in \
 	  *" test "*) $(MAKE) --no-print-directory test FILTER="$(TEST1_FILTER)" ;; \
 	  *" shipped "*) $(MAKE) --no-print-directory test-shipped FILTER="$(TEST1_FILTER)" ;; \

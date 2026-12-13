@@ -125,7 +125,9 @@ make check                # every Ubuntu CI check (compile-all/test-baseline ear
 the test binary whose declared names match, runs only matching tests and
 fails if none match. `make test1 <substring>` spells that loop with the
 filter as a positional argument (add `MODE=shipped|baseline|v4|sanitize`
-for those suites; a filter with spaces keeps the `FILTER=` spelling).
+for those suites; every word after `test1` joins the filter, so
+`make test1 caller PCM` works, and a filter with shell metacharacters
+beyond spaces keeps the `FILTER=` spelling).
 `zig build compile-all` (Debug by default) compiles
 every artifact and installs nothing; `make list-tests` prints every
 declared test name to pick the substring from. Tests run quietly by
