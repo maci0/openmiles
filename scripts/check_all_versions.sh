@@ -282,7 +282,9 @@ for ver in "${VERSIONS[@]}"; do
   # to the DLL"). Assert the whole set, not a name pattern, so a new
   # installArtifact or installFile on the default step cannot slip into
   # consumer prefixes unnoticed.
-  installed=$(find "${out_prefix}" -type f | sed "s|^${out_prefix}/||" | LC_ALL=C sort)
+  # Strip by listing from inside the prefix: a `sed "s|^${out_prefix}/||"`
+  # pattern reads the prefix as a regex, where its `.` matches any byte.
+  installed=$(cd "${out_prefix}" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)
   want_installed=$(printf 'bin/mss32.dll\ninclude/mss.h\nlib/mss32.lib\n')
   if [ "${installed}" != "${want_installed}" ]; then
     echo "v${ver}: INSTALL SET MISMATCH (expected: bin/mss32.dll, include/mss.h, lib/mss32.lib)" >&2

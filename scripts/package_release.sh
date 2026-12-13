@@ -322,8 +322,9 @@ pe_read() {
 }
 
 # Timestamps: GNU `touch -d @epoch`; BSD touch takes only `-t`, with the epoch
-# read by `date -r` (BSD) or `date -d @` (GNU). Same instant either way, TZ is
-# UTC.
+# read by `date -d @` (GNU) or `date -r` (BSD). GNU first: GNU `date -r` names
+# a file, so a cwd file spelled like the epoch would stamp that file's mtime
+# instead. Same instant either way, TZ is UTC.
 #
 # The stamp uses a four-digit [[CC]YY] year: with two digits, `date -u -r
 # 4354819198 +%y` gives 07 and `touch -t 0712312359.58` stamps 1999, so epochs
@@ -331,8 +332,8 @@ pe_read() {
 stamp_mtime() {
   local file=${1} stamp
   if touch -d "@${epoch}" "${file}" 2>/dev/null; then return 0; fi
-  stamp=$(date -u -r "${epoch}" +%Y%m%d%H%M.%S 2>/dev/null) ||
-    stamp=$(date -u -d "@${epoch}" +%Y%m%d%H%M.%S 2>/dev/null) || {
+  stamp=$(date -u -d "@${epoch}" +%Y%m%d%H%M.%S 2>/dev/null) ||
+    stamp=$(date -u -r "${epoch}" +%Y%m%d%H%M.%S 2>/dev/null) || {
       echo "error: cannot read SOURCE_DATE_EPOCH=${epoch} as a date (need 'date -r' or 'date -d @')" >&2
       return 1
     }

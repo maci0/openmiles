@@ -573,7 +573,7 @@ check-tests-collected: check-interpreter
 check-install-set: check-toolchain
 	@mkdir -p zig-out && prefix=$$(mktemp -d zig-out/install-set.XXXXXX) || exit 1; trap 'rm -rf "$$prefix"' EXIT; \
 	if ! out=$$(zig build --prefix "$$prefix" -Doptimize=ReleaseFast 2>&1); then printf '%s\n' "$$out" >&2; echo "error: native install build failed" >&2; exit 1; fi; \
-	installed=$$(find "$$prefix" -type f | tr '\\' '/' | sed "s|^$$prefix/||" | LC_ALL=C sort); \
+	installed=$$(cd "$$prefix" && find . -type f | tr '\\' '/' | sed 's|^\./||' | LC_ALL=C sort); \
 	case "`uname -s`" in \
 	  Linux*) lib="lib/libmss32.so" ;; \
 	  Darwin*) echo "note: native macOS builds are refused by build.zig (untested, need the macOS SDK); native install-set skipped" >&2; exit 0 ;; \
@@ -581,7 +581,7 @@ check-install-set: check-toolchain
 	  *) echo "note: unknown host '`uname -s`'; native install-set skipped (asserted on Linux and Windows hosts)" >&2; exit 0 ;; \
 	esac; \
 	[ -f "$$prefix/$$lib" ] || { echo "error: native install carries no $$lib" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; }; \
-	import_lib=$$(find "$$prefix/lib" -type f -name '*.lib' 2>/dev/null | tr '\\' '/' | sed "s|^$$prefix/||" | LC_ALL=C sort); \
+	import_lib=$$(cd "$$prefix" && find ./lib -type f -name '*.lib' 2>/dev/null | tr '\\' '/' | sed 's|^\./||' | LC_ALL=C sort); \
 	want=$$(printf 'include/mss.h\n%s\n' "$$lib"); \
 	if [ -n "$$import_lib" ]; then want=$$(printf '%s%s\n' "$$want" "$$import_lib"); fi; \
 	want=$$(printf '%s\n' "$$want" | LC_ALL=C sort); \
