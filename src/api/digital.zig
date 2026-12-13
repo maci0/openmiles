@@ -1067,7 +1067,12 @@ pub fn AIL_set_error(msg: ?[*:0]const u8) callconv(.winapi) void {
     // regardless.
     var scratch: [openmiles.last_error_buf.len - 1]u8 = undefined;
     var n: usize = 0;
-    while (n < scratch.len and m[n] != 0) : (n += 1) scratch[n] = m[n];
+    const bytes: [*]const volatile u8 = @ptrCast(m);
+    while (n < scratch.len) : (n += 1) {
+        const b = bytes[n];
+        if (b == 0) break;
+        scratch[n] = b;
+    }
     openmiles.setLastError(scratch[0..n]);
 }
 // AIL_debug_printf, AIL_sprintf and AIL_mem_printf are C (src/bindings/c_impl.c):

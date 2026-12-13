@@ -1510,11 +1510,30 @@ test "AIL_set_error bounds an unterminated caller string" {
     // zero at 64, on x86 the copy found text 69-73 bytes in and the
     // stored length outgrew the caller's string. Anchor the terminator
     // adjacent, as a caller whose buffer abuts a NUL would spell it.
-    var storage: [65]u8 = @splat(120);
-    storage[64] = 0;
-    api_digital.AIL_set_error(@ptrCast(&storage));
+    {
+        var storage: [65]u8 = @splat(120);
+        storage[64] = 0;
+        api_digital.AIL_set_error(@ptrCast(&storage));
+        try testing.expectEqual(@as(usize, 64), std.mem.sliceTo(&openmiles.last_error_buf, 0).len);
+    }
+    // The terminator at byte 64 ends at a no-access page: a copy that
+    // reads in chunks past the terminator faults, and one that resumes
+    // after it stores whatever follows. A plain stack array made the
+    // stored length depend on the adjacent byte (65 in ReleaseFast).
+    {
+        const page = std.heap.pageSize();
+        const region = try std.heap.page_allocator.alignedAlloc(u8, .fromByteUnits(std.heap.page_size_min), page * 2);
+        defer std.heap.page_allocator.free(region);
+        const guard: []align(std.heap.page_size_min) u8 = @alignCast(region[page..]);
+        try std.process.protectMemory(guard, .{});
+        defer std.process.protectMemory(guard, .{ .read = true, .write = true }) catch unreachable;
+        const storage = region[page - 65 .. page];
+        @memset(storage, 120);
+        storage[64] = 0;
+        api_digital.AIL_set_error(@ptrCast(storage.ptr));
+        try testing.expectEqual(@as(usize, 64), std.mem.sliceTo(&openmiles.last_error_buf, 0).len);
+    }
     defer openmiles.clearLastError();
-    try testing.expectEqual(@as(usize, 64), std.mem.sliceTo(&openmiles.last_error_buf, 0).len);
     api_digital.AIL_set_error("terminated message");
     try testing.expectEqualStrings("terminated message", std.mem.sliceTo(&openmiles.last_error_buf, 0));
     api_digital.AIL_set_error(null);
