@@ -124,7 +124,7 @@ fn parseDebugFlag(value: []const u8) ?bool {
     // launcher environment, and reading it as off hides that. Surrounding
     // whitespace is trimmed: `OPENMILES_DEBUG=" 1 "` from a launcher that
     // quotes or pads its exports is the documented value, not a typo.
-    const trimmed = std.mem.trim(u8, value, " \t\r\n");
+    const trimmed = wide.trimUnicodeSpace(value);
     if (trimmed.len == 0) return null;
     for (debug_on_values) |v| if (std.ascii.eqlIgnoreCase(trimmed, v)) return true;
     for (debug_off_values) |v| if (std.ascii.eqlIgnoreCase(trimmed, v)) return false;
@@ -229,7 +229,7 @@ fn applyLogPath(value: []const u8) void {
     // `OPENMILES_LOG_PATH=" /tmp/om.log "` from a launcher that quotes or
     // pads its exports names `/tmp/om.log`, not a file with those spaces,
     // and must not slip past the device check trimmed-only.
-    const trimmed = std.mem.trim(u8, value, " \t\r\n");
+    const trimmed = wide.trimUnicodeSpace(value);
     if (trimmed.len == 0) {
         std.debug.print(
             "openmiles: ignoring OPENMILES_LOG_PATH (empty); using {s} in the current directory\n",
@@ -1211,6 +1211,10 @@ test "an unrecognized OPENMILES_DEBUG is rejected, not read as off" {
     try testing.expectEqual(true, parseDebugFlag(" 1 ").?);
     try testing.expectEqual(true, parseDebugFlag("\tTRUE\n").?);
     try testing.expectEqual(false, parseDebugFlag(" off ").?);
+    // NBSP and other Unicode spaces pad exports the same way (a launcher
+    // or .bat file carrying a no-break space must not read as a typo).
+    try testing.expectEqual(true, parseDebugFlag("\u{00a0}1\u{2003}").?);
+    try testing.expectEqual(false, parseDebugFlag("\u{202f}off\u{3000}").?);
 }
 
 test "a rejected OPENMILES_DEBUG leaves the build default in place" {

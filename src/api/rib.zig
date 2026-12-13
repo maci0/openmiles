@@ -280,7 +280,7 @@ fn configuredTempDir(dir: []const u8, buf: []u8) ?[]const u8 {
     // with an "is not an absolute path" report for a value that is absolute
     // once trimmed. Whitespace-only is the same broken export as empty
     // (a launcher padding `TMPDIR=`), reported, not a relative path below.
-    const trimmed = std.mem.trim(u8, dir, " \t\r\n");
+    const trimmed = wide.trimUnicodeSpace(dir);
     if (trimmed.len == 0) {
         reportTempDir("TMPDIR", "is empty");
         return null;
@@ -1107,6 +1107,10 @@ test "a configured TMPDIR is copied with a trailing separator" {
     const padded = " \t" ++ base ++ "\r\n";
     const trimmed_out = configuredTempDir(padded, &buf).?;
     try testing.expectEqualStrings(with_sep, trimmed_out);
+    // Unicode spaces pad the same way a launcher's ASCII padding does.
+    const nbsp_padded = "\u{00a0}" ++ base ++ "\u{2003}";
+    const nbsp_out = configuredTempDir(nbsp_padded, &buf).?;
+    try testing.expectEqualStrings(with_sep, nbsp_out);
 }
 
 test "a rejected TMPDIR returns null instead of a partial path" {
@@ -1116,6 +1120,7 @@ test "a rejected TMPDIR returns null instead of a partial path" {
     // Whitespace-only is the same broken export, not a relative path.
     try testing.expectEqual(@as(?[]const u8, null), configuredTempDir(" ", &buf));
     try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("\t", &buf));
+    try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("\u{00a0}", &buf));
     // Relative: resolves against the cwd, the fallback anyway.
     try testing.expectEqual(@as(?[]const u8, null), configuredTempDir("tmp", &buf));
     try testing.expectEqual(@as(?[]const u8, null), configuredTempDir(".", &buf));

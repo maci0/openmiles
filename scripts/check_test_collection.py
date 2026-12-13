@@ -256,8 +256,14 @@ def main(argv: list[str] | None = None) -> int:
 
     declared = declared_tests()
     if args.no_run:
+        # Bytes, decoded as UTF-8 explicitly: the listing is UTF-8 (the
+        # runner embeds UTF-8 names), but sys.stdin's locale encoding
+        # (cp1252 on a Windows console) would mojibake a non-ASCII name
+        # before the NFC fold, and the fold cannot repair that.
         collected = {
-            unicodedata.normalize("NFC", line.strip()) for line in sys.stdin if line.strip()
+            unicodedata.normalize("NFC", line.strip())
+            for line in sys.stdin.buffer.read().decode("utf-8").splitlines()
+            if line.strip()
         }
     else:
         binaries = [Path(a) for a in args.binaries] or pick_test_binaries()
