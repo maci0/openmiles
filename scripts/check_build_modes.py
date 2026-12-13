@@ -65,11 +65,11 @@ PROG = "check_build_modes.py"
 SHIPPED = "ReleaseFast"
 # `zig build` invocations, quoted or not. The step name follows the
 # subcommand; options are the `-Dkey=value` tokens after it. The
-# executable may be spelled through a shell variable (`$ZIG build`,
-# `${ZIG} build`): the variable form names the same command, so the
-# gate judges it the same way rather than reading a variable as no
-# command at all.
-_ZIG_EXE = r"(?:\bzig\b|\$\{?ZIG\}?)"
+# executable may be spelled through a shell or make variable
+# (`$ZIG_EXE build`, `$(ZIG) build`, `${ZIG:-zig} build`): the variable
+# form names the same command, so the gate judges it the same way
+# rather than reading a variable as no command at all.
+_ZIG_EXE = r"(?:\bzig\b|\$[({]?[\w]*[Zz][Ii][Gg][\w}:./)-]*)"
 ZIG_BUILD_RE = re.compile(_ZIG_EXE + r"\s+build\b(?:\s+[^\s|;&]+)*")
 OPTIMIZE_RE = re.compile(r"-Doptimize=([A-Za-z]+)")
 STEP_RE = re.compile(_ZIG_EXE + r"\s+build\s+(?:-D\S+\s+)*([A-Za-z][\w-]*)")
@@ -78,7 +78,7 @@ STEP_RE = re.compile(_ZIG_EXE + r"\s+build\s+(?:-D\S+\s+)*([A-Za-z][\w-]*)")
 # the raw line: _strip_quoted removes the quoted variable itself. The loop
 # itself is still judged on its flags: an explicit non-shipped
 # `-Doptimize=` there would silently re-mode every member it runs.
-_VARIABLE_STEP_RE = re.compile(r'(?:\bzig\b|\$\{?ZIG\}?)\s+build\s+"\$')
+_VARIABLE_STEP_RE = re.compile(_ZIG_EXE + r'\s+build\s+"\$')
 TIMING_RE = re.compile(r"timing:\s*(.*)")
 # Steps whose Debug (or sanitized, or baseline-ISA) run is the point:
 # the edit loop, the compile-every-artifact gate, the sanitizer gate,
@@ -224,6 +224,9 @@ def _python_argv_lines(text: str) -> list[tuple[int, str]]:
     return groups
 
 
+_QUOTED_EXE_RE = re.compile(r"""(['"])([^\s'"]*?[Zz][Ii][Gg][^\s'"]*)\1(\s+build\b)""")
+
+
 def _strip_quoted(line: str) -> str:
     r"""Line without quoted runs, so help text naming `zig build` is not a command.
 
@@ -234,6 +237,10 @@ def _strip_quoted(line: str) -> str:
     """
     if line.lstrip().startswith(("@printf", "printf")):
         return ""
+    # A quoted executable (`"zig" build`, `"$ZIG_EXE" build`) still runs
+    # the quoted word: unquote it before the text-hiding strip below, or
+    # the strip reads a real command as help text naming one.
+    line = _QUOTED_EXE_RE.sub(r"\2\3", line)
     prev = None
     while prev != line:
         prev = line
@@ -270,10 +277,21 @@ def missing_unoptimized_steps() -> list[str]:
 class _JudgeContext:
     """What one `zig build` invocation is judged against."""
 
-    def __init__(self, shown: str, raw: str, *, timed: bool, variable: bool) -> None:
-        """Bind the file, raw line and timing/variable facts."""
+    def __init__(
+        self, shown: str, raw: str, *, timed: bool, variable: bool, segment: str | None = None
+    ) -> None:
+        """Bind the file, raw line and timing/variable facts.
+
+        `segment` is this invocation's own `;`/`|`/`&`-separated part of
+        the raw line: flags are read there, never from a sibling command
+        on the same line, or `zig build -Doptimize=ReleaseFast; zig
+        build harnesses` would pass the bare second command on the
+        first command's mode. `timed` stays line-level: a `timing:`
+        echo beside any command on the line times the line.
+        """
         self.shown = shown
         self.raw = raw
+        self.segment = raw if segment is None else segment
         self.timed = timed
         self.variable = variable
 
@@ -297,22 +315,25 @@ def _mode_problem(ctx: _JudgeContext, lineno: int, step: str) -> str:
 def _judge(ctx: _JudgeContext, lineno: int, cmd: str) -> list[str]:
     """Judge one `zig build` invocation against the shipped mode.
 
-    `cmd` is the stripped command text; flags are read from the raw
-    line as well, because quoting hides neither a `-Doptimize=` nor
-    the `timing:` word that times it. A variable-step loop is judged
-    on an explicit mode only: its members are audited at their own
-    literal lines, so a bare loop (`test`, sanitize, mss-version 4)
-    adds no finding here, but `-Doptimize=Debug` on the loop would
-    silently re-mode every member it runs.
+    `cmd` is the stripped command text; flags are read from this
+    invocation's raw segment as well, because quoting hides neither a
+    `-Doptimize=` nor the `timing:` word that times it, but a sibling
+    command's flag on the same line must not mode this one. A
+    variable-step loop is judged on an explicit mode only: its members
+    are audited at their own literal lines, so a bare loop (`test`,
+    sanitize, mss-version 4) adds no finding here, but
+    `-Doptimize=Debug` on the loop would silently re-mode every
+    member it runs.
     """
     raw = ctx.raw
-    opt = OPTIMIZE_RE.search(cmd) or OPTIMIZE_RE.search(raw)
+    opt = OPTIMIZE_RE.search(cmd) or OPTIMIZE_RE.search(ctx.segment)
     step_m = STEP_RE.search(cmd)
     step = step_m.group(1) if step_m else ""
     problems: list[str] = []
     if opt is not None:
         exempt = not ctx.timed and (
-            "-Dsanitize" in raw or (opt.group(1) == "Debug" and step in UNOPTIMIZED_OK)
+            "-Dsanitize" in ctx.segment
+            or (opt.group(1) == "Debug" and step in UNOPTIMIZED_OK)
         )
         if opt.group(1) != SHIPPED and not exempt:
             problems.append(
@@ -327,7 +348,10 @@ def _judge(ctx: _JudgeContext, lineno: int, cmd: str) -> list[str]:
         # use (and not the sanitize/version-4/collection exemptions
         # below), still needs the shipped mode; an untimed named use
         # with its own mode marker adds nothing.
-        named_use = "-Dsanitize" in raw or f"-Dmss-version={UNOPTIMIZED_VERSION}" in raw
+        named_use = (
+            "-Dsanitize" in ctx.segment
+            or f"-Dmss-version={UNOPTIMIZED_VERSION}" in ctx.segment
+        )
         if step == UNOPTIMIZED_COLLECTION_STEP and not ctx.timed:
             named_use = True
         if not named_use:
@@ -379,11 +403,37 @@ def problems_for(path: Path, text: str) -> list[str]:
                 trap_label_step = tokens[0]
             if "zig build" in raw:
                 trap_timed = True
-        variable = bool(_VARIABLE_STEP_RE.search(raw))
-        ctx = _JudgeContext(shown, raw, timed=timed, variable=variable)
-        for m in ZIG_BUILD_RE.finditer(line):
+        # Each match judges the raw segment from its own command to
+        # the next shell separator, found by scanning the raw line for
+        # the same invocations in order (stripped offsets shift with
+        # quotes, so they cannot index the raw line). A raw scan that
+        # finds a different count (a separator inside quotes) falls
+        # back to the whole line: over-judging flags from a sibling
+        # fails closed, under-judging would pass bare.
+        # Scan the exe-unquoted raw line (quoted flags stay, for the
+        # segment search) so a quoted executable counts as a match
+        # here as it does in the stripped line.
+        scan_raw = _QUOTED_EXE_RE.sub(r"\2\3", raw)
+        raw_matches = list(ZIG_BUILD_RE.finditer(scan_raw))
+        matches = list(ZIG_BUILD_RE.finditer(line))
+        for i, m in enumerate(matches):
+            if len(raw_matches) == len(matches):
+                start = raw_matches[i].start()
+                sep = re.search(r"[;|&]", scan_raw[raw_matches[i].end() :])
+                end = raw_matches[i].end() + sep.start() if sep else len(scan_raw)
+                segment = scan_raw[start:end]
+            else:
+                segment = raw
+            ctx = _JudgeContext(
+                shown,
+                raw,
+                timed=timed,
+                variable=bool(_VARIABLE_STEP_RE.search(segment)),
+                segment=segment,
+            )
             problems += _judge(ctx, lineno, m.group(0))
-        if variable and not ZIG_BUILD_RE.search(line):
+        if not matches and _VARIABLE_STEP_RE.search(raw):
+            ctx = _JudgeContext(shown, raw, timed=timed, variable=True)
             problems += _judge(ctx, lineno, "zig build")
     return problems
 
