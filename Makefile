@@ -221,13 +221,17 @@ list-tests: check-interpreter
 # by default). No filter refuses here rather than reaching the suite as
 # an unfiltered run. A filter with spaces needs FILTER=.
 TEST1_FILTER := $(word 2,$(MAKECMDGOALS))
-# `make test1 <filter>`: the filter word is not a target.
-_TEST1_GOALS := $(filter-out test1,$(MAKECMDGOALS))
+# `make test1 <filter>`: the filter word is not a target. Stub only that
+# word, and only when test1 is a goal: stubbing every other goal gave each
+# an empty rule, so `.DEFAULT` never fired and `make <unknown>` read as
+# "Nothing to be done" with exit 0 instead of the declared 2.
 ifneq ($(filter test1,$(MAKECMDGOALS)),)
 MAKECMDGOALS := $(filter-out $(TEST1_FILTER),$(MAKECMDGOALS))
+ifneq ($(TEST1_FILTER),)
+.PHONY: $(TEST1_FILTER)
+$(TEST1_FILTER):
 endif
-.PHONY: $(_TEST1_GOALS)
-$(_TEST1_GOALS):
+endif
 
 test1: check-toolchain check-interpreter
 	@if [ -z "$(TEST1_FILTER)" ]; then echo "error: usage: make test1 <filter substring> [MODE=shipped|baseline|v4|sanitize] (pick one from 'make list-tests'; quote a filter with spaces as FILTER='<substring>' with make test instead)" >&2; exit 1; fi

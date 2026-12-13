@@ -135,8 +135,8 @@ at link-time addresses (`src/utils/dynlib.zig:190 relative_reloc_type`,
 parity venv with the same uv-index clearing, `--no-config`,
 `--require-hashes`, and `REQUIREMENTS_SHA256` digest check as
 `setup-tools`, so the pefile tree is not installed from ambient index
-steering on a manual path (`Makefile:986 setup-parity`,
-`Makefile:989 REQUIREMENTS_SHA256`, `Makefile:956 uv`); the installed
+steering on a manual path (`Makefile:990 setup-parity`,
+`Makefile:993 REQUIREMENTS_SHA256`, `Makefile:960 uv`); the installed
 test mock plugin states its PE hardening explicitly (ASLR
 `linker_dynamicbase`, text read-only `link_z_notext`) like the shipped
 library, instead of relying on an LLD default a Zig bump could flip for
@@ -250,11 +250,11 @@ tar extractions, so extraction runs the reviewed flags only
 `.github/workflows/release.yml:91 unset`), held since to the same
 five-copy drift check as the C-steering set; the Linux ELF hardening
 gate also rejects a `TEXTREL` dynamic relocation, keeping the text
-segment read-only (`Makefile:602 TEXTREL`); and `make check-build-modes`
+segment read-only (`Makefile:606 TEXTREL`); and `make check-build-modes`
 fails any timed, run, or shipped-compile command that does not select
 the shipped `ReleaseFast` mode (or a named unoptimized use), so a
 Debug figure cannot read as shipped evidence
-(`Makefile:849 check-build-modes`,
+(`Makefile:853 check-build-modes`,
 `scripts/check_build_modes.py:65 SHIPPED`). Each is recorded at its
 boundary below (sections 4, 7). It also removed a false claim from
 section 9: no triage priority is documented anywhere in this
@@ -297,7 +297,7 @@ effective rate refuses to seek (`src/engine/digital.zig:1110 total`,
 when logging is off (`src/utils/logger.zig:1036 debug_enabled`), and the CI
 artifact upload rebuilds the native library in shipped mode first with
 cross-targets installing to a throwaway prefix, never the native path
-(`.github/workflows/ci.yml:480 Rebuild`, `Makefile:450 prefix`).
+(`.github/workflows/ci.yml:480 Rebuild`, `Makefile:454 prefix`).
 
 The prior pass (2026-12-12) corrected drift from the controls landed after the
 2026-12-11 registry-cap pass and the pass before it: the hardened Windows
@@ -954,7 +954,7 @@ Gaps:
   first rebuilds the native library in shipped mode
   (`.github/workflows/ci.yml:480 Rebuild`) and `make cross-targets` installs
   each target into a throwaway prefix under `zig-out`, never the default
-  native path (`Makefile:450 prefix`), so a Debug or foreign-arch image left
+  native path (`Makefile:454 prefix`), so a Debug or foreign-arch image left
   by an earlier step cannot be the file uploaded under the native name. An
   unpublished draft is deleted on failure or cancellation, not only on
   failure (`always()`
@@ -986,8 +986,8 @@ Gaps:
   another repository and ambient config cannot inject executed settings
   (`core.fsmonitor`) or trace-to-file writes. Workflow and `make` uv
   installs clear the ambient `UV_INDEX*` environment and pass `--no-config`
-  (`Makefile:961 uv`, `Makefile:956 uv` for `make setup-parity` at
-  `Makefile:986 setup-parity`, `.github/workflows/ci.yml:228 uv`), enforced by
+  (`Makefile:965 uv`, `Makefile:960 uv` for `make setup-parity` at
+  `Makefile:990 setup-parity`, `.github/workflows/ci.yml:228 uv`), enforced by
   `uv_workflow_ambient_problems` (`scripts/check_toolchain_pins.py:1068 uv_workflow_ambient_problems`),
   so a job-level index variable cannot widen resolution past the pinned
   PyPI default. Ambient tar steering reaches every `tar` the build runs
@@ -1010,7 +1010,7 @@ Gaps:
   (`scripts/gate_common.py:219 env.pop`), and both shell rebuild paths
   unset them, held to the same five-copy drift check. `make check` runs
   each step under `set -o pipefail` semantics in its recipes
-  (`Makefile:410 check`), so a piped step failure is not masked
+  (`Makefile:415 check`), so a piped step failure is not masked
   by a trailing echo. The contributor setup copy in `CONTRIBUTING.md` is held
   to the same download transport bar as the workflows: https-only proto
   (including redirects), a total `--max-time` beside `--connect-timeout`,
@@ -1190,7 +1190,7 @@ Gaps:
 | ELF segment read refuses offset past 2^63 | `src/utils/dynlib.zig:127 at_sum` | A segment offset plus progress at or past 2^63 panicking in Debug under the portable positional read (the kernel answers EINVAL); refused as a truncated image before the read, with no Linux-syscall ABI compiled in |
 | Release draft cleaned on cancel; packager suffix refusal | `.github/workflows/release.yml:693 always`, `scripts/package_release.sh:361 basename` | An unpublished draft stranded by a cancelled run looking like a release; an output archive name without `.zip` destroying an existing file for an archive Info-ZIP would write elsewhere |
 | Build-environment steering refused or stripped | `build.zig:732 environ_map`, `Makefile:110 unexport`, `Makefile:134 unexport`, `scripts/gate_common.py:183 deterministic_env`, `scripts/check_toolchain_pins.py:180 AMBIENT_STEERING` | Ambient C-steering (`CPATH`, `*_INCLUDE_PATH`, `LIBRARY_PATH`, Nix family, the `PKG_CONFIG` family naming the lookup executable and steering its `.pc` search), Zig cache/stdlib redirection, and git-location variables changing what is compiled or which tree gates read while `zig version` still reports the pin; direct `zig build` refuses, `make` unexports, gates drop the same set, and a drift check holds the five literal copies to one set; the ambient zip steering names (`ZIPOPT`/`ZIP`) ride the same set and drift check (section 4) |
-| uv index environment cleared, config closed | `Makefile:961 uv`, `Makefile:961 uv`, `.github/workflows/ci.yml:228 uv`, `scripts/check_toolchain_pins.py:1068 uv_workflow_ambient_problems`, `scripts/check_toolchain_pins.py:1268 gate_index_env_problems`, `scripts/gate_common.py:183 deterministic_env` | A job-level `UV_INDEX*` variable or stray `uv.toml` widening resolution past the named PyPI `--default-index` despite `--require-hashes` (hashes prove bytes against the pinned file, not the index they came from); a gate run directly also spawns subprocesses through `deterministic_env`, which scrubs the index set beside the C steering set, held to the prescribes' set by `gate_index_env_problems` so the direct and `make` paths cannot diverge; `make setup-parity` (`Makefile:986 setup-parity`) installs the pefile tree under the same clearing with a `REQUIREMENTS_SHA256` digest check first (`Makefile:989 REQUIREMENTS_SHA256`), so the manual parity path is not the unguarded copy of `setup-tools` |
+| uv index environment cleared, config closed | `Makefile:965 uv`, `Makefile:965 uv`, `.github/workflows/ci.yml:228 uv`, `scripts/check_toolchain_pins.py:1068 uv_workflow_ambient_problems`, `scripts/check_toolchain_pins.py:1268 gate_index_env_problems`, `scripts/gate_common.py:183 deterministic_env` | A job-level `UV_INDEX*` variable or stray `uv.toml` widening resolution past the named PyPI `--default-index` despite `--require-hashes` (hashes prove bytes against the pinned file, not the index they came from); a gate run directly also spawns subprocesses through `deterministic_env`, which scrubs the index set beside the C steering set, held to the prescribes' set by `gate_index_env_problems` so the direct and `make` paths cannot diverge; `make setup-parity` (`Makefile:990 setup-parity`) installs the pefile tree under the same clearing with a `REQUIREMENTS_SHA256` digest check first (`Makefile:993 REQUIREMENTS_SHA256`), so the manual parity path is not the unguarded copy of `setup-tools` |
 | Unpinned resolver prescription rejected; sanitizer verdict unsteerable; gate failures off stdout | `scripts/check_toolchain_pins.py:1455 wget`, `build.zig:794 UBSAN_OPTIONS`, `Makefile:36 UBSAN_OPTIONS`, `scripts/gate_common.py:48 _refuse_as_cli`, `scripts/gate_common.py:426 startswith` | A retyped `uvx`/`pip install`/`wget` in a setup block or workflow resolving unreviewed bytes past every pin; an ambient `UBSAN_OPTIONS`/`ASAN_OPTIONS` (`halt_on_error=0`, `detect_leaks=0`) softening a `-Dsanitize` verdict to print-and-pass (any value other than the pinned spellings is refused, the pins are put into children); a gate failure printed to stdout reading as a pass to a piped consumer, or a clustered `-hv` answered as help while the rest of the cluster is ignored |
 | Whole-file read cap on the sample loader | `src/engine/digital.zig:2281 limits.max_file_load_bytes` | Oversized audio file through `AIL_open_stream` / `AIL_quick_load` on the direct-filesystem branch; the VFS branch is covered by the shared cap above |
 | Shared open seam refuses a non-regular path | `src/utils/fs_compat.zig:382 openFile`, `src/utils/limits.zig:39 isRegularKind` | A FIFO, device, or directory at a whole-file read path (`readWholeFile` at `src/utils/file_io.zig:169 openFile`, `AIL_file_read` at `src/root.zig:380 openFile`, `Sample.loadFromFile` at `src/engine/digital.zig:2269 openFile`) blocking the caller thread on open or loading a directory's stat length as a file image; refused by pre-open stat and by post-open kind check on the opened handle (and its case-insensitive retry), a symlink to a regular file still opening (test `src/utils/fs_compat.zig:695 test`). `isRegularKind` accepts only a proven `.file`; an unclassified `.unknown` (a Windows junction) is refused everywhere, closing the staged-write pre-rename stat and the logger append gate it also guards |
@@ -1221,9 +1221,9 @@ Gaps:
 | Orphan temp-image sweep on open, exact shape only | `src/api/rib.zig:358 sweepOrphanTempImages`, `src/api/rib.zig:427 isTempImageName` | Dead-process temp images accumulating; a wider glob would delete game-owned files, and a symlink with the orphan shape would delete its target. Sweep skips non-regular files (`src/api/rib.zig:371 file`), so a symlink with that shape is never unlinked through |
 | Driver-list unlink on provider free, every live driver | `src/root.zig:852 removeFirst` | Freed scan module handed out again or freed twice from any live driver's list; the driver-table snapshot is a stack copy capped at `max_tracked_drivers`, so it cannot fail |
 | Release PE hardening asserted, stack canaries | `build.zig:573 stackCanariesFor`, `.github/workflows/release.yml:497 DYNAMIC_BASE` | Memory-corruption exploitability in the shipped x86-windows ReleaseFast DLL: ASLR (`DYNAMIC_BASE`) and NX (`NX_COMPAT`) asserted on the built image before publish, stack canaries on non-Debug builds; the shipped-library linker settings are stated explicitly in `build.zig` rather than left to linker defaults (`build.zig:1077 link_z_relro`, `build.zig:1081 link_z_lazy`, `build.zig:1085 linker_dynamicbase`, `build.zig:1088 link_z_notext`), so a Zig bump flipping a default fails review instead of shipping unhardened; the installed test mock plugin states the same PE flags (`build.zig:1428 linker_dynamicbase`, `build.zig:1429 link_z_notext`), so that one installed library does not rely on the LLD default either. GUARD_CF is asserted absent (no Zig 0.17.1 option; `.github/workflows/release.yml:508 GUARD_CF`), so control-flow guard is a named gap on a toolchain bump, not a claimed control |
-| Release ELF hardening asserted (Linux `.so`) | `build.zig:1077 link_z_relro`, `Makefile:569 check-install-set`, `Makefile:595 GNU_RELRO`, `Makefile:601 BIND_NOW`, `Makefile:602 TEXTREL` | Memory-corruption exploitability in the shipped Linux ReleaseFast library: full RELRO (`GNU_RELRO` + `BIND_NOW`) and a non-executable `GNU_STACK` asserted with a pinned `readelf` (`OBJDUMP_VERSION`) before the install set is accepted, and a `TEXTREL` dynamic relocation refused so the text segment stays read-only; stated explicitly in `build.zig` (`build.zig:1077 link_z_relro`, `build.zig:1081 link_z_lazy`, `build.zig:1088 link_z_notext`), so a Zig bump flipping the linker default fails review instead of shipping unhardened. The installed test mock plugin (`bin/plugins/mock.asi`, built into the same throwaway prefix by the `install-harness` step) is asserted the same way in the same gate, so its stated flags (`build.zig:1399 mock_asi`) are read back, not trusted. `readelf` is declared in the SBOM and setup gates (`scripts/gen_sbom.py:805 main`) |
+| Release ELF hardening asserted (Linux `.so`) | `build.zig:1077 link_z_relro`, `Makefile:573 check-install-set`, `Makefile:599 GNU_RELRO`, `Makefile:605 BIND_NOW`, `Makefile:606 TEXTREL` | Memory-corruption exploitability in the shipped Linux ReleaseFast library: full RELRO (`GNU_RELRO` + `BIND_NOW`) and a non-executable `GNU_STACK` asserted with a pinned `readelf` (`OBJDUMP_VERSION`) before the install set is accepted, and a `TEXTREL` dynamic relocation refused so the text segment stays read-only; stated explicitly in `build.zig` (`build.zig:1077 link_z_relro`, `build.zig:1081 link_z_lazy`, `build.zig:1088 link_z_notext`), so a Zig bump flipping the linker default fails review instead of shipping unhardened. The installed test mock plugin (`bin/plugins/mock.asi`, built into the same throwaway prefix by the `install-harness` step) is asserted the same way in the same gate, so its stated flags (`build.zig:1399 mock_asi`) are read back, not trusted. `readelf` is declared in the SBOM and setup gates (`scripts/gen_sbom.py:805 main`) |
 | Ambient tar steering dropped before extraction | `Makefile:110 unexport`, `.github/workflows/ci.yml:92 unset`, `.github/workflows/release.yml:91 unset`, `scripts/check_toolchain_pins.py:180 AMBIENT_STEERING` | A job-level `TAR_OPTIONS` (for example `--absolute-names`) or `GZIP`/`XZ_DEFAULTS`/`XZ_OPT` steering `tar -xf`/`-xzf`/`-xJf` past the reviewed flags in the repro mirror or a toolchain download extraction; `make` unexports and both workflows unset the same set, and the names ride the five-copy `AMBIENT_STEERING` drift check (section 4), so a tar variable added to one copy only fails `make check-pins` |
-| Shipped-mode gate for timed/run compiles | `Makefile:849 check-build-modes`, `scripts/check_build_modes.py:65 SHIPPED` | A timing, benchmark, profile, or run command (`zig build` defaults to Debug) reading as shipped evidence while running unoptimized code, or a shipped-compile command silently losing `-Doptimize=ReleaseFast`; the gate fails it unless the step is a named unoptimized use (`scripts/check_build_modes.py:89 UNOPTIMIZED_OK`: the Debug edit loop, `compile-all`, sanitize, baseline-ISA) |
+| Shipped-mode gate for timed/run compiles | `Makefile:853 check-build-modes`, `scripts/check_build_modes.py:65 SHIPPED` | A timing, benchmark, profile, or run command (`zig build` defaults to Debug) reading as shipped evidence while running unoptimized code, or a shipped-compile command silently losing `-Doptimize=ReleaseFast`; the gate fails it unless the step is a named unoptimized use (`scripts/check_build_modes.py:89 UNOPTIMIZED_OK`: the Debug edit loop, `compile-all`, sanitize, baseline-ISA) |
 | Release attested pre-publish, draft, fail-on-unmatched | `.github/workflows/release.yml:655 provenance`, `.github/workflows/release.yml:677 draft` | Substituted/stale zip unverifiable; SHA256SUMS proves consistency, not origin |
 | Token minimization, tag validation | `.github/workflows/release.yml:22 permissions`, `.github/workflows/release.yml:59 TAG` | Build job gaining write scopes; dispatch tag steering publish |
 | Redist rescan only on an actual path change | `src/root.zig:1334 unchanged` | Repeated directory walks and double plugin loads from a game that re-sets the same redist path |
@@ -1754,8 +1754,8 @@ Fixed classes likely to recur where the same shape survives:
 - Unguarded manual install path beside a guarded one. `setup-tools` cleared
   uv index steering and checked its requirements digest, while the parity
   venv had only a manual recipe; `make setup-parity` now carries the same
-  clearing and digest check (`Makefile:986 setup-parity`,
-  `Makefile:989 REQUIREMENTS_SHA256`, `Makefile:956 uv`). A new manual
+  clearing and digest check (`Makefile:990 setup-parity`,
+  `Makefile:993 REQUIREMENTS_SHA256`, `Makefile:960 uv`). A new manual
   venv/install target without them reopens it.
 - Host-separator path in gate diagnostics. Windows findings spelled
   `src\\engine\\asi.zig`, matching neither docs nor substring checks; gates
