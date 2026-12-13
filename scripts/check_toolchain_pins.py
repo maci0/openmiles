@@ -92,6 +92,8 @@ PINS = (
     "GH_MIN_VERSION",
     "GH_VERSION",
     "GH_SHA256",
+    "TAR_MIN_VERSION",
+    "COREUTILS_MIN_VERSION",
 )
 
 # scripts/requirements-tools.txt pins ruff, yamllint and yamllint's
@@ -130,6 +132,8 @@ DERIVED_PINS = (
                 "GH_MIN_VERSION",
                 "GH_VERSION",
                 "GH_SHA256",
+                "TAR_MIN_VERSION",
+                "COREUTILS_MIN_VERSION",
             }
         ),
     ),
@@ -138,13 +142,22 @@ DERIVED_PINS = (
         tuple(
             name
             for name in PINS
-            if name not in {"REQUIREMENTS_SHA256", "ZIG_WINDOWS_SHA256", "GIT_MIN_VERSION"}
+            if name
+            not in {
+                "REQUIREMENTS_SHA256",
+                "ZIG_WINDOWS_SHA256",
+                "GIT_MIN_VERSION",
+                "TAR_MIN_VERSION",
+                "COREUTILS_MIN_VERSION",
+            }
         ),
     ),
 )  # ci.yml reads neither OBJDUMP_VERSION nor ZIP_VERSION (it never packages
 # or smoke-tests the shipped PE); neither workflow reads REQUIREMENTS_SHA256
 # (the parity sweep installs pefile by hand) nor GIT_MIN_VERSION (runner git
-# only reads history; the Makefile gate enforces the floor locally); ci.yml
+# only reads history; the Makefile gate enforces the floor locally) nor the
+# TAR/COREUTILS floors (host userland the extraction steps inherit; the
+# Makefile gate enforces locally); ci.yml
 # reads no GH pin (it never calls gh); both read
 # PYTHON_VERSION; release.yml reads no ZIG_WINDOWS_SHA256 (Linux-only build).
 
@@ -1657,7 +1670,8 @@ def main():
         print(f"{len(problems)} toolchain pin(s) disagree: {', '.join(problems)}", file=sys.stderr)
         print(
             "build.zig.zon pins zig; the Makefile literals pin uv, ruff, yamllint, "
-            "shellcheck with its tarball digest, objdump, zip, and the git and gh floors.",
+            "shellcheck with its tarball digest, objdump, zip, the git and gh floors, "
+            "and the GNU tar and coreutils floors.",
             file=sys.stderr,
         )
         print(
@@ -1671,6 +1685,8 @@ def main():
         f"ruff {pins['RUFF_VERSION']}, yamllint {pins['YAMLLINT_VERSION']}, "
         f"shellcheck {pins['SHELLCHECK_VERSION']}, objdump {pins['OBJDUMP_VERSION']}, "
         f"python {pins['PYTHON_VERSION']}, zip {pins['ZIP_VERSION']}, "
+        f"tar >= {pins['TAR_MIN_VERSION']} (GNU; BSD accepted), "
+        f"coreutils >= {pins['COREUTILS_MIN_VERSION']} (GNU; BSD accepted), "
         f"git >= {pins['GIT_MIN_VERSION']}, gh >= {pins['GH_MIN_VERSION']} "
         f"(release installs gh {pins['GH_VERSION']})"
     )

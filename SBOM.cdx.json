@@ -1090,6 +1090,68 @@
       ]
     },
     {
+      "type": "library",
+      "bom-ref": "pkg:generic/tar@1.35",
+      "name": "tar",
+      "version": "1.35",
+      "scope": "excluded",
+      "purl": "pkg:generic/tar@1.35",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.gnu.org/software/tar/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        },
+        {
+          "name": "openmiles:version-constraint",
+          "value": ">=1.35 (GNU) or BSD tar"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/coreutils@9.4",
+      "name": "coreutils",
+      "version": "9.4",
+      "scope": "excluded",
+      "purl": "pkg:generic/coreutils@9.4",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.gnu.org/software/coreutils/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        },
+        {
+          "name": "openmiles:version-constraint",
+          "value": ">=9.4 (GNU) or BSD dd/od"
+        }
+      ]
+    },
+    {
       "type": "application",
       "bom-ref": "pkg:generic/zig@0.17.1",
       "name": "zig",
@@ -1411,6 +1473,14 @@
     },
     {
       "ref": "pkg:generic/git@2.43.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:generic/tar@1.35",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:generic/coreutils@9.4",
       "dependsOn": []
     },
     {

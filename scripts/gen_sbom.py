@@ -158,19 +158,25 @@ ACTION_LICENSES = {
 }
 
 # System tools the gates invoke by name and refuse at any other version
-# (Makefile OBJDUMP_VERSION/ZIP_VERSION/PYTHON_VERSION/GIT_MIN_VERSION).
+# (Makefile OBJDUMP_VERSION/ZIP_VERSION/PYTHON_VERSION/GIT_MIN_VERSION/
+# TAR_MIN_VERSION/COREUTILS_MIN_VERSION).
 # Not downloaded like uv/shellcheck/zig, so no digest, but
 # the pin is part of the verification surface (objdump parses the shipped PE,
 # readelf asserts the ELF hardening, zip writes the shipped archive, python
 # runs every gate, git reads the history the release-version gate fails
-# closed on), so scanners must see which
+# closed on, tar extracts every hash-verified tarball, coreutils supplies
+# dd/od and sha256sum), so scanners must see which
 # versions gated the release. Licenses: binutils GPL-3.0-or-later, Info-ZIP
-# its own BSD-style terms, Python PSF-2.0, git GPL-2.0-only.
+# its own BSD-style terms, Python PSF-2.0, git GPL-2.0-only, GNU tar and
+# coreutils GPL-3.0-or-later.
 #
-# git is a floor (GIT_MIN_VERSION, >=) and python a
+# git, tar and coreutils are floors (>=) and python a
 # minor (PYTHON_VERSION, any 3.12.x); recorded as exact versions, a scanner
 # would match advisories for releases that never ran, so they carry an
 # openmiles:version-constraint property. objdump, readelf and zip are exact pins.
+# tar and coreutils floors bind GNU builds only: `make check-host-tools`
+# accepts BSD tar/dd/od beside them, and the constraint says so, so a
+# scanner does not read the GNU floor as a requirement on every host.
 # gh has no entry here: TARBALL_TOOLS already inventories the exact gh
 # release.yml installs (GH_VERSION, digest-verified). A second component
 # for the GH_MIN_VERSION floor would name a version that never ran (2.40.0
@@ -195,6 +201,20 @@ SYSTEM_TOOLS = (
     ("zip", "ZIP_VERSION", "Info-ZIP", "https://infozip.sourceforge.net/", None),
     ("python", "PYTHON_VERSION", "PSF-2.0", "https://www.python.org/", "3.12.x"),
     ("git", "GIT_MIN_VERSION", "GPL-2.0-only", "https://git-scm.com/", ">=2.43.0"),
+    (
+        "tar",
+        "TAR_MIN_VERSION",
+        "GPL-3.0-or-later",
+        "https://www.gnu.org/software/tar/",
+        ">=1.35 (GNU) or BSD tar",
+    ),
+    (
+        "coreutils",
+        "COREUTILS_MIN_VERSION",
+        "GPL-3.0-or-later",
+        "https://www.gnu.org/software/coreutils/",
+        ">=9.4 (GNU) or BSD dd/od",
+    ),
 )
 
 # A `uses:` line naming owner/repo@<40-hex> with a trailing "# vX.Y.Z" tag
@@ -505,6 +525,8 @@ def makefile_pins() -> dict[str, str]:
         "PYTHON_VERSION",
         "GIT_MIN_VERSION",
         "GH_MIN_VERSION",
+        "TAR_MIN_VERSION",
+        "COREUTILS_MIN_VERSION",
     ):
         m = re.search(rf"^{name} := (\S+)\s*$", text, re.MULTILINE)
         if not m:
@@ -545,7 +567,9 @@ def system_tool_components() -> list[dict[str, object]]:
     objdump, zip and the Python interpreter (pinned to a minor) come from
     the host image, not a verified download, so there is no hash; the
     Makefile version pin is the integrity gate (release.yml and
-    package_release.sh refuse any other version). Recorded so scanners see
+    package_release.sh refuse any other version). tar and coreutils carry
+    GNU floors beside accepted BSD builds, so their constraint names both.
+    Recorded so scanners see
     the gated versions, flagged not shipped like the tarball tools.
     """
     pins = makefile_pins()
