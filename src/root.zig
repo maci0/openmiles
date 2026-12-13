@@ -582,7 +582,14 @@ pub fn readWholeFile(path: []const u8) ![]u8 {
     }
     const f = fs_compat.openFile(io, path, .{}) catch |err| switch (err) {
         error.FileNotFound => return error.FileNotFound,
-        else => return error.FileOpenFailed,
+        else => {
+            // Log the cause here, as Sample.loadFromFile's twin does: the
+            // narrowed FileOpenFailed discards it, and the callers above log
+            // only the narrowed error, so a permission denial reads as a
+            // plain open failure with no reason anywhere.
+            log("readWholeFile: cannot open '{s}' ({any})\n", .{ path, err });
+            return error.FileOpenFailed;
+        },
     };
     defer f.close(io);
     const sz = f.length(io) catch |err| {

@@ -171,28 +171,40 @@ def main() -> int:
                 # it was cut from. Siblings writing tree files use write_bytes
                 # for the same reason (gen_sbom.py, check_vendored.py).
                 unit.write_text(block, encoding="utf-8", newline="\n")
-                proc = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
-                    [
-                        zig,
-                        "cc",
-                        *CFLAGS,
-                        # Path-independent object, as in check_header.py:
-                        # keeps the checkout and temp dir out of DWARF.
-                        *prefix_map_flags(ROOT, Path(tmp)),
-                        str(unit),
-                        f"-I{MSS_H.parent}",
-                        "-o",
-                        str(Path(tmp) / "example.o"),
-                    ],
-                    capture_output=True,
-                    # Compiler output is UTF-8 whatever the console code page;
-                    # a legacy Windows code page would fail to decode it.
-                    encoding="utf-8",
-                    errors="replace",
-                    check=False,
-                    env=deterministic_env(),
-                    timeout=60,
-                )
+                try:
+                    proc = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+                        [
+                            zig,
+                            "cc",
+                            *CFLAGS,
+                            # Path-independent object, as in check_header.py:
+                            # keeps the checkout and temp dir out of DWARF.
+                            *prefix_map_flags(ROOT, Path(tmp)),
+                            str(unit),
+                            f"-I{MSS_H.parent}",
+                            "-o",
+                            str(Path(tmp) / "example.o"),
+                        ],
+                        capture_output=True,
+                        # Compiler output is UTF-8 whatever the console code page;
+                        # a legacy Windows code page would fail to decode it.
+                        encoding="utf-8",
+                        errors="replace",
+                        check=False,
+                        env=deterministic_env(),
+                        timeout=60,
+                    )
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    # A zig that cannot run or times out names this block
+                    # here, as check_header.py's compile_version does per
+                    # version: the gate's outer handler would report the
+                    # exception with no document, line, or block index.
+                    problems.append(
+                        f"{rel_display(doc)}:{line} COMPILE    "
+                        f"block {index} (OPENMILES_MSS_VERSION={version}) "
+                        f"could not compile: {exc}"
+                    )
+                    continue
             if proc.returncode != 0:
                 problems.append(
                     f"{rel_display(doc)}:{line} COMPILE    "

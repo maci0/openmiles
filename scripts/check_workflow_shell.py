@@ -560,15 +560,25 @@ def main() -> int:  # ruff: ignore[complex-structure]
         print("error: no SHELLCHECK_VERSION in the Makefile", file=sys.stderr)
         return 1
     # S603: a fixed argv list with no shell, running the shellcheck resolved above.
-    have_sc = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
-        [shellcheck, "--version"],
-        env=deterministic_env(),
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=60,
-        check=False,
-    ).stdout
+    try:
+        have_sc = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+            [shellcheck, "--version"],
+            env=deterministic_env(),
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        # Name the probe here: the gate's outer handler would report the
+        # exception with no operation, and the pin check below would
+        # misreport a hang as a version mismatch.
+        print(
+            f"error: shellcheck --version could not run ({exc}); the pin cannot be verified",
+            file=sys.stderr,
+        )
+        return 1
     have_m = re.search(r"^version: (\S+)$", have_sc, re.MULTILINE)
     have_ver = have_m.group(1) if have_m else ""
     if have_ver != want_sc.group(1):
