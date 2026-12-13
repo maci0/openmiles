@@ -1382,6 +1382,28 @@ def download_transport_problems():
                     file=sys.stderr,
                 )
                 bad.append(f"{path.name} curl rc")
+        # A resolver that fetches the newest release bypasses every pin
+        # above: `uvx pkg@latest` / `pip install pkg` / `wget <tarball>`
+        # names no version and no digest, so retyping one into a setup
+        # block or workflow prescribes unreviewed bytes while the curl
+        # and `uv pip` forms stay pinned. Reject the command forms
+        # themselves in the files a contributor or CI copies verbatim;
+        # prose naming a command is not a prescription.
+        for pattern, label in (
+            (r"(?m)^[ \t]*(?:uvx|pipx run|pip[23]? install|pip3 install)\b[^\n]*", "resolver"),
+            (r"(?m)^[ \t]*wget\b[^\n]*", "wget"),
+        ):
+            for m in re.finditer(pattern, joined):
+                line = m.group(0)
+                if line.lstrip().startswith("#"):
+                    continue
+                print(
+                    f"{rel_display(path)} UNPINNED  {line.strip()!r} resolves "
+                    f"without a pinned version and digest; use the hash-checked "
+                    f"tarball or `uv pip --require-hashes` form",
+                    file=sys.stderr,
+                )
+                bad.append(f"{path.name} {label}")
     return bad
 
 
