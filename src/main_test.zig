@@ -2334,7 +2334,9 @@ test "closing a MIDI driver releases the channels it locked" {
     // returns the held channel, so this loop would never terminate counting
     // distinct claims. Claim once, then fill the table from other owners.
     const first_ch = openmiles.lockChannel(@ptrCast(first));
-    try testing.expect(first_ch >= 0);
+    // Table cleared above, so the first lock is exactly channel 0: `>= 0`
+    // passed a scan that claimed slot 9 or any later slot first.
+    try testing.expectEqual(@as(i32, 0), first_ch);
     try testing.expectEqual(first_ch, openmiles.lockChannel(@ptrCast(first)));
     var filler: [14]*openmiles.MidiDriver = undefined;
     var filled: usize = 0;
@@ -2344,7 +2346,10 @@ test "closing a MIDI driver releases the channels it locked" {
     while (filled < filler.len) : (filled += 1) {
         filler[filled] = try openmiles.MidiDriver.init(allocator);
         const c = openmiles.lockChannel(@ptrCast(filler[filled]));
-        try testing.expect(c >= 0);
+        // Sequential scan from the cleared table: filler i takes channel
+        // i+1 (slot 9 is percussion, skipped, so i>=8 lands on i+2).
+        const want: i32 = if (filled < 8) @intCast(filled + 1) else @intCast(filled + 2);
+        try testing.expectEqual(want, c);
     }
     // Exhausted table: a new owner gets -1, but the holder's repeat lock
     // still answers its own channel instead of -1.
@@ -2361,7 +2366,7 @@ test "closing a MIDI driver releases the channels it locked" {
     }
     const second = try openmiles.MidiDriver.init(allocator);
     defer second.deinit();
-    try testing.expect(openmiles.lockChannel(@ptrCast(second)) >= 0);
+    try testing.expectEqual(@as(i32, 0), openmiles.lockChannel(@ptrCast(second)));
 }
 
 test "freeing a sequence releases the channels it locked" {

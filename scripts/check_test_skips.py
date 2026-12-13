@@ -480,14 +480,17 @@ def stale_problems(notes: str, declared: set[str]) -> list[str]:
     for line in notes.splitlines():
         if "echo" not in line and "printf" not in line:
             continue
-        if any(name in line for name in declared):
-            continue
-        match = re.search(r"'(.*)' skipped:", line)
-        if match and match.group(1) not in declared:
-            problems.append(
-                f"STALE    scripts/print_test_skips.sh names '{match.group(1)}' "
-                "but no SkipZigTest site declares that test; drop the note"
-            )
+        # Every `note: '...' skipped:` name on the line must be
+        # declared: one declared name suppressing a second, stale
+        # name on the same echo line passed a note for a test that
+        # ran. The `note: '` prefix keeps apostrophes in the prose
+        # (`a sample's in integers ...`) from pairing as a false name.
+        for name in re.findall(r"note: '(.*?)' skipped:", line):
+            if name not in declared:
+                problems.append(
+                    f"STALE    scripts/print_test_skips.sh names '{name}' "
+                    "but no SkipZigTest site declares that test; drop the note"
+                )
     return problems
 
 
@@ -503,7 +506,23 @@ def skip_sites(path: Path) -> list[tuple[str, int, str]]:
     sites = []
     current = ""
     for number, raw in enumerate(text.splitlines(), start=1):
-        line = raw.split("//", 1)[0]
+        # Strip a trailing comment only where // sits outside a string:
+        # a test name containing // was cut mid-name, left its skip
+        # unattributed (empty name), and failed with a misleading
+        # "outside any test declaration" instead of naming the test.
+        line = raw
+        in_string = False
+        escaped = False
+        for idx, ch in enumerate(raw):
+            if escaped:
+                escaped = False
+            elif ch == "\\" and in_string:
+                escaped = True
+            elif ch == '"':
+                in_string = not in_string
+            elif not in_string and raw[idx : idx + 2] == "//":
+                line = raw[:idx]
+                break
         decl = TEST_DECL_RE.match(line)
         if decl:
             current = unescape(decl.group(1))

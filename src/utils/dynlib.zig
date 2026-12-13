@@ -396,11 +396,15 @@ test "closing a loaded library twice closes it once" {
     // skipped this test on the musl test target that `zig build test`
     // uses on a glibc host instead of exercising the double-close. The
     // mock plugin is dynamically linked against this binary's own libc,
-    // so the open follows the test target's ABI, and an absent install
-    // (a filtered test binary run without the test step's install_mock
-    // dependency) still skips rather than failing.
+    // so the open follows the test target's ABI. An absent install (a
+    // filtered test binary run without the test step's install_mock
+    // dependency) still skips; a present library whose open fails is a
+    // real loader failure and must fail, not skip past the double-close.
     const path = if (native_os == .windows) "kernel32.dll" else "zig-out" ++ [_]u8{std.fs.path.sep} ++ "bin" ++ [_]u8{std.fs.path.sep} ++ "plugins" ++ [_]u8{std.fs.path.sep} ++ "mock.asi";
-    var lib = DynLib.open(path) catch return error.SkipZigTest;
+    if (native_os != .windows) {
+        std.Io.Dir.cwd().access(std.Io.Threaded.global_single_threaded.io(), path, .{}) catch return error.SkipZigTest;
+    }
+    var lib = try DynLib.open(path);
     // The first close must record itself, or the repeat below re-enters
     // std's close over the undefined handle (munmap/dlclose crash). On
     // POSIX the flag is the observable; WindowsDynLib has no such field,
