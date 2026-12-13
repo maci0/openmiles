@@ -26,16 +26,25 @@ at the Python minor pinned in `.python-version` (read by pyenv/uv/mise).
 Make adds `.venv-tools/bin` (`.venv-tools/Scripts` on Windows) to its recipes'
 PATH when present, so activation and global installs are unnecessary.
 
-On Linux x86_64 the two host binaries a fresh clone lacks install in order
-(`UV_SHA256`/`SHELLCHECK_SHA256` from the `Makefile` are the Linux x86_64
-digests; this snippet is Linux x86_64 only. On macOS, substitute that
-platform's tarball and digest from the same release pages and use
-`shasum -a 256 -c` in place of `sha256sum -c` (BSD `sha256sum` is absent
-there); on Windows install `shellcheck.exe` and `uv.exe` from their
-release pages: neither digest above covers those platforms):
+On Linux x86_64 the three host binaries a fresh clone lacks install in order
+(`ZIG_LINUX_SHA256`/`UV_SHA256`/`SHELLCHECK_SHA256` from the `Makefile` are
+the Linux x86_64 digests; this snippet is Linux x86_64 only. On macOS,
+substitute that platform's tarball and digest from the same release pages
+and use `shasum -a 256 -c` in place of `sha256sum -c` (BSD `sha256sum` is
+absent there); on Windows install `zig.exe`, `shellcheck.exe` and `uv.exe`
+from their release pages: none of the digests below covers those platforms):
 
 ```bash
 unset TAR_OPTIONS GZIP XZ_DEFAULTS XZ_OPT  # ambient tar steering must not reach extraction (see Makefile)
+version=$(sed -n 's/^[[:space:]]*\.minimum_zig_version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' build.zig.zon)
+sha256=$(sed -n 's/^ZIG_LINUX_SHA256 := //p' Makefile)
+curl -q -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 --proto '=https' --proto-redir '=https' -o /tmp/zig.tar.xz "https://ziglang.org/download/${version}/zig-x86_64-linux-${version}.tar.xz"
+printf '%s  %s\n' "$sha256" /tmp/zig.tar.xz | sha256sum -c -
+mkdir -p ~/.local/zig-dist
+tar -xJf /tmp/zig.tar.xz -C ~/.local/zig-dist --strip-components=1 --no-same-owner --no-same-permissions
+mkdir -p ~/.local/bin   # a clean machine may not have it yet; `install` fails without it
+install -m 0755 ~/.local/zig-dist/zig ~/.local/bin/zig   # keep lib/ beside it; add ~/.local/bin to PATH
+
 version=$(sed -n 's/^UV_VERSION := //p' Makefile)
 sha256=$(sed -n 's/^UV_SHA256 := //p' Makefile)
 curl -q -fsSL --retry 3 --retry-connrefused --retry-all-errors --connect-timeout 30 --max-time 300 --proto '=https' --proto-redir '=https' -o /tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
@@ -114,7 +123,10 @@ make check                # every Ubuntu CI check (compile-all/test-baseline ear
 
 `make help` lists every target. For the edit-test loop, a filter rebuilds only
 the test binary whose declared names match, runs only matching tests and
-fails if none match. `zig build compile-all` (Debug by default) compiles
+fails if none match. `make test1 <substring>` spells that loop with the
+filter as a positional argument (add `MODE=shipped|baseline|v4|sanitize`
+for those suites; a filter with spaces keeps the `FILTER=` spelling).
+`zig build compile-all` (Debug by default) compiles
 every artifact and installs nothing; `make list-tests` prints every
 declared test name to pick the substring from. Tests run quietly by
 default. Set `OPENMILES_DEBUG=1` to enable tracing and write

@@ -64,6 +64,30 @@ OpenMiles records notable changes using
   the SBOM: it rides the release zip and the `zig fetch` package
   verbatim, and a CRLF checkout (`core.autocrlf=true`) changed those
   bytes for identical sources.
+- The release-version gate was red on a clean tree: `## [0.14.23]` was
+  cut in `3dc404b`, but consumer-facing commit `f45d70f` (the
+  `RIB_DATA_SUBTYPE` closed set in `src/api/rib.zig`,
+  `src/rib/provider.zig`, and `src/root.zig`) landed after
+  `## [0.14.22]` was cut in `c19d76f` with no CHANGELOG.md entry at or
+  after it before the `0.14.23` cut, so the pre-cut check reports the
+  section outrun by the code it claims to describe. This section
+  records it in the next version instead of extending the cut
+  section, and bumps `.version` past `0.14.23` in the same change,
+  with the `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`), as the
+  Release process above prescribes. The change records the
+  `RIB_DATA_SUBTYPE` naming (`f45d70f`), and the contributor-path
+  fixes below. No runtime behaviour change in the `RIB_DATA_SUBTYPE`
+  naming: the six subtypes keep their backing values and
+  `RIB_type_string` formats them as before.
+- CONTRIBUTING.md's Setup now carries a verified Zig install snippet
+  beside the uv/shellcheck ones, so a fresh clone has one runnable
+  route to the pinned compiler instead of hand-assembling the
+  tarball URL and digest from the setup table and the Makefile.
+- `make test1 <filter>` runs one filtered test with the filter as a
+  positional argument, so a single-test loop needs no `FILTER=`
+  variable spelling and covers `test`, `test-shipped`, and
+  `test-baseline` through one name.
 
 ### Changed
 
