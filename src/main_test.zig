@@ -74,6 +74,12 @@ fn zeroWav(allocator: std.mem.Allocator) ![]u8 {
     return openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 8);
 }
 
+// 8 bytes of zero PCM as a mono 16-bit 44100 Hz WAV; the caller owns it.
+fn zeroWav16(allocator: std.mem.Allocator) ![]u8 {
+    const pcm: [8]u8 = @splat(0);
+    return openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 16);
+}
+
 // Per-test copy of the mock plugin under its own path, so no other test in
 // this process registered its identity. The copy needs a directory
 // component: the loader resolves a bare file name as a system library.
@@ -3456,8 +3462,7 @@ test "a repeated Filter.detachSample after the sample moved leaves the new attac
     const s = try openmiles.Sample.init(driver);
     defer s.deinit();
     {
-        const pcm: [8]u8 = @splat(0);
-        const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 16);
+        const wav = try zeroWav16(allocator);
         defer allocator.free(wav);
         try s.loadFromMemory(wav, true);
     }
@@ -14748,8 +14753,7 @@ test "HMSSENUM walks seeded with MSS_FIRST start at the first entry" {
     const s = try openmiles.Sample.init(driver);
     defer s.deinit();
     {
-        const pcm: [8]u8 = @splat(0);
-        const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 16);
+        const wav = try zeroWav16(allocator);
         defer allocator.free(wav);
         try s.loadFromMemory(wav, true);
     }
@@ -15356,8 +15360,7 @@ test "AIL_sample_stage_property routes filter stages to the sample's attached fi
     const s = try openmiles.Sample.init(driver);
     defer s.deinit();
     {
-        const pcm: [8]u8 = @splat(0);
-        const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 16);
+        const wav = try zeroWav16(allocator);
         defer allocator.free(wav);
         try s.loadFromMemory(wav, true);
     }
@@ -15415,8 +15418,7 @@ test "v7 sample stage attributes route filter stages to the attached filter" {
     const s = try openmiles.Sample.init(driver);
     defer s.deinit();
     {
-        const pcm: [8]u8 = @splat(0);
-        const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 16);
+        const wav = try zeroWav16(allocator);
         defer allocator.free(wav);
         try s.loadFromMemory(wav, true);
     }
@@ -15511,8 +15513,7 @@ test "sample stage property enumeration walks the attached filter table on filte
     const s = try openmiles.Sample.init(driver);
     defer s.deinit();
     {
-        const pcm: [8]u8 = @splat(0);
-        const wav = try openmiles.buildWavFromPcm(allocator, &pcm, 1, 44100, 16);
+        const wav = try zeroWav16(allocator);
         defer allocator.free(wav);
         try s.loadFromMemory(wav, true);
     }

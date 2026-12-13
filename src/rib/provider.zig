@@ -657,48 +657,37 @@ pub const Interface = struct {
         try self.index.put(self.allocator, owned_key, self.order.items.len - 1);
     }
 
-    pub fn tokenFor(self: *const Interface, name: []const u8) ?usize {
+    // Fold `name` (stack scratch, else heap) and return the entry it
+    // indexes, or null on a miss. A failed fold logs and reads as a miss:
+    // without it a registered entry past the 128-byte scratch reads as
+    // absent under allocation pressure, indistinguishable from a name
+    // that was never registered, with nothing in the log either.
+    fn entryFor(self: *const Interface, name: []const u8, caller: []const u8) ?InterfaceEntry {
         var buf: [128]u8 = undefined;
         const key = textkey.writeFoldedIfFits(&buf, name) orelse {
-            // No heap: past the stack scratch this is a long name, and a
-            // failed fold must not read as a miss (see tokenForType).
             const heap = textkey.allocFolded(self.allocator, name) catch |err| {
-                log("Interface.tokenFor: cannot fold lookup name '{s}' ({any}); the entry reads as not found\n", .{ name, err });
+                log("Interface.{s}: cannot fold lookup name '{s}' ({any}); the entry reads as not found\n", .{ caller, name, err });
                 return null;
             };
             defer self.allocator.free(heap);
             const i = self.index.get(heap) orelse return null;
-            return self.order.items[i].token;
+            return self.order.items[i];
         };
         const i = self.index.get(key) orelse return null;
-        return self.order.items[i].token;
+        return self.order.items[i];
+    }
+
+    pub fn tokenFor(self: *const Interface, name: []const u8) ?usize {
+        return (self.entryFor(name, "tokenFor") orelse return null).token;
     }
 
     /// The token for `name` if registered as `want`, else null. A function and
     /// an attribute can share a name; a match of the wrong type is a miss.
     pub fn tokenForType(self: *const Interface, name: []const u8, want: RIB_ENTRY_TYPE) ?usize {
-        var buf: [128]u8 = undefined;
-        const key = textkey.writeFoldedIfFits(&buf, name) orelse {
-            // A failed fold (out of memory) is not a miss: without this line
-            // a registered entry past the 128-byte scratch reads as absent
-            // under allocation pressure, indistinguishable from a name that
-            // was never registered, with nothing in the log either.
-            const heap = textkey.allocFolded(self.allocator, name) catch |err| {
-                log("Interface.tokenForType: cannot fold lookup name '{s}' ({any}); the entry reads as not found\n", .{ name, err });
-                return null;
-            };
-            defer self.allocator.free(heap);
-            const i = self.index.get(heap) orelse return null;
-            const entry = self.order.items[i];
-            if (entry.entry_type != want) return null;
-            return entry.token;
-        };
-        const i = self.index.get(key) orelse return null;
-        const entry = self.order.items[i];
+        const entry = self.entryFor(name, "tokenForType") orelse return null;
         if (entry.entry_type != want) return null;
         return entry.token;
     }
-
     /// The `i`th entry in registration order, or null past the end.
     pub fn entryAt(self: *const Interface, i: usize) ?InterfaceEntry {
         if (i >= self.order.items.len) return null;

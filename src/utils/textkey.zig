@@ -379,14 +379,18 @@ pub fn eqlFolded(a: []const u8, b: []const u8) bool {
     return eqlFoldedHeap(a, b);
 }
 
-/// The whole key of `text` in `dest`, or null when it does not fit (or the
-/// fold fails). One normalize pass. Invalid UTF-8 bytes pass through when
-/// they fit, as before.
+/// The whole case-folded NFC key of `text` in `dest`, or null when it
+/// does not fit (or the fold fails). One normalize pass. Invalid UTF-8
+/// bytes pass through when they fit, as before.
 pub fn writeFoldedIfFits(dest: []u8, text: []const u8) ?[]const u8 {
-    return tryFolded(dest, text);
+    return tryKeyIfFits(dest, text, true);
 }
 
 fn tryFolded(dest: []u8, text: []const u8) ?[]const u8 {
+    return tryKeyIfFits(dest, text, true);
+}
+
+fn tryKeyIfFits(dest: []u8, text: []const u8, fold_case: bool) ?[]const u8 {
     // One normalize pass in scratch, then encode only when the whole key
     // fits; a truncated key would prove identity falsely, so it falls
     // through to the heap compare (null).
@@ -399,7 +403,15 @@ fn tryFolded(dest: []u8, text: []const u8) ?[]const u8 {
     defer decomposed.deinit();
     var composed = CpList.initStack(std.heap.page_allocator);
     defer composed.deinit();
-    foldNormalize(text, &decomposed, &composed) catch return null;
+    if (fold_case) {
+        foldNormalize(text, &decomposed, &composed) catch return null;
+    } else {
+        var view = std.unicode.Utf8View.init(text) catch return null;
+        var it = view.iterator();
+        while (it.nextCodepoint()) |cp| decomposeInto(cp, &decomposed) catch return null;
+        canonicalOrder(decomposed.items());
+        composeAll(decomposed.items(), &composed) catch return null;
+    }
     if (encodedLen(composed.items()) > dest.len) return null;
     return encodeInto(dest, composed.items());
 }
@@ -443,21 +455,7 @@ fn eqlNormalizedHeap(a: []const u8, b: []const u8) bool {
 /// normalize fails). Case preserved, unlike `tryFolded`. Invalid UTF-8
 /// bytes pass through when they fit, as in `tryFolded`.
 fn tryNormalized(dest: []u8, text: []const u8) ?[]const u8 {
-    if (std.unicode.Utf8View.init(text) catch null) |_| {} else {
-        if (text.len > dest.len) return null;
-        return copyPrefixBytes(dest, text);
-    }
-    var decomposed = CpList.initStack(std.heap.page_allocator);
-    defer decomposed.deinit();
-    var composed = CpList.initStack(std.heap.page_allocator);
-    defer composed.deinit();
-    var view = std.unicode.Utf8View.init(text) catch return null;
-    var it = view.iterator();
-    while (it.nextCodepoint()) |cp| decomposeInto(cp, &decomposed) catch return null;
-    canonicalOrder(decomposed.items());
-    composeAll(decomposed.items(), &composed) catch return null;
-    if (encodedLen(composed.items()) > dest.len) return null;
-    return encodeInto(dest, composed.items());
+    return tryKeyIfFits(dest, text, false);
 }
 
 fn hasNonAscii(text: []const u8) bool {

@@ -583,6 +583,11 @@ fn defaultChannelLevelCh(src_ch: u32, dest: usize, src: usize) f32 {
 fn logicalChannels(driver: *DigitalDriver) usize {
     return @min(@as(usize, driver.engine_channels), max_logical_channels);
 }
+// Driver channel for speaker `spk` in a routing row, or -1 out of range.
+fn routedChannel(row: [speaker.spk_count]i8, spk: i32) i32 {
+    if (spk < 0 or spk > speaker.SPK_MAX_INDEX) return -1;
+    return row[@intCast(spk)];
+}
 pub fn AIL_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, dst: ?*const anyopaque, levels: ?*f32, n_levels: i32) callconv(.winapi) void {
     const s = s_opt orelse return;
     const src_idx: [*]const i32 = @ptrCast(@alignCast(src orelse return));
@@ -600,7 +605,7 @@ pub fn AIL_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, dst: ?
     while (i < n_capped) : (i += 1) {
         const sc = srcChanOfRouted(s, src_idx[i], routed);
         const dspk = dst_idx[i];
-        const dc: i32 = if (dspk >= 0 and dspk <= speaker.SPK_MAX_INDEX) row[@intCast(dspk)] else -1;
+        const dc: i32 = routedChannel(row, dspk);
         if (sc < 0 or dc < 0) {
             lv[i] = 0.0;
             continue;
@@ -636,7 +641,7 @@ pub fn AIL_set_sample_channel_levels(s_opt: ?*Sample, src: ?*const anyopaque, ds
     while (i < n_capped) : (i += 1) {
         const sc = srcChanOfRouted(s, src_idx[i], routed);
         const dspk = dst_idx[i];
-        const dc: i32 = if (dspk >= 0 and dspk <= speaker.SPK_MAX_INDEX) row[@intCast(dspk)] else -1;
+        const dc: i32 = routedChannel(row, dspk);
         if (sc < 0 or dc < 0) continue;
         s.user_channel_levels[@intCast(dc)][@intCast(sc)] = lv[i];
     }
@@ -771,7 +776,7 @@ pub fn AIL_set_speaker_reverb_levels(dig_opt: ?*DigitalDriver, wet_array: ?*cons
     var i: usize = 0;
     while (i < n) : (i += 1) {
         const s = spks[i];
-        const dch: i32 = if (s >= 0 and s <= speaker.SPK_MAX_INDEX) row[@intCast(s)] else -1;
+        const dch: i32 = routedChannel(row, s);
         if (dch < 0) continue;
         if (wet_array) |w| {
             const wp: [*]const f32 = @ptrCast(@alignCast(w));
