@@ -523,7 +523,8 @@ check-tests-collected: check-interpreter
 # prefix is relative to the tree: an MSYS2/Cygwin `mktemp` prefix
 # (/tmp/...) names nothing a native Windows zig.exe can open, and
 # `find` under such a shell prints MSYS paths a native prefix would
-# not strip. `zig-out` must exist for the relative template, so the
+# not strip, so the recipe normalizes separators (`tr '\\' '/'`) before
+# stripping. `zig-out` must exist for the relative template, so the
 # recipe creates it. The shipped ReleaseFast ELF is asserted too
 # (GNU_RELRO, BIND_NOW, RW GNU_STACK, no TEXTREL): build.zig states those flags, but
 # a named opt-out or a Zig bump that dropped them would ship silently
@@ -534,7 +535,7 @@ check-tests-collected: check-interpreter
 check-install-set: check-toolchain
 	@mkdir -p zig-out && prefix=$$(mktemp -d zig-out/install-set.XXXXXX) || exit 1; trap 'rm -rf "$$prefix"' EXIT; \
 	if ! out=$$(zig build --prefix "$$prefix" -Doptimize=ReleaseFast 2>&1); then printf '%s\n' "$$out" >&2; echo "error: native install build failed" >&2; exit 1; fi; \
-	installed=$$(find "$$prefix" -type f | sed "s|^$$prefix/||" | LC_ALL=C sort); \
+	installed=$$(find "$$prefix" -type f | tr '\\' '/' | sed "s|^$$prefix/||" | LC_ALL=C sort); \
 	case "`uname -s`" in \
 	  Linux*) lib="lib/libmss32.so" ;; \
 	  Darwin*) echo "note: native macOS builds are refused by build.zig (untested, need the macOS SDK); native install-set skipped" >&2; exit 0 ;; \
@@ -542,7 +543,7 @@ check-install-set: check-toolchain
 	  *) echo "note: unknown host '`uname -s`'; native install-set skipped (asserted on Linux and Windows hosts)" >&2; exit 0 ;; \
 	esac; \
 	[ -f "$$prefix/$$lib" ] || { echo "error: native install carries no $$lib" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; }; \
-	import_lib=$$(find "$$prefix/lib" -type f -name '*.lib' 2>/dev/null | sed "s|^$$prefix/||"); \
+	import_lib=$$(find "$$prefix/lib" -type f -name '*.lib' 2>/dev/null | tr '\\' '/' | sed "s|^$$prefix/||"); \
 	want=$$(printf 'include/mss.h\n%s\n' "$$lib"); \
 	if [ -n "$$import_lib" ]; then want=$$(printf '%s%s\n' "$$want" "$$import_lib"); fi; \
 	if [ "$$installed" != "$$want" ]; then echo "error: native install set mismatch (expected: include/mss.h, $$lib$$(printf '%s' "$$import_lib" | sed 's/^/, /'))" >&2; printf '  installed: %s\n' "$$(printf '%s' "$$installed" | tr '\n' ' ')" >&2; exit 1; fi; \

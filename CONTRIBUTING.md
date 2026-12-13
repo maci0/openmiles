@@ -187,8 +187,9 @@ the test binaries do not. Read the README before reporting an ARM build bug.
 
 Make recipes need POSIX tooling (`sh`, GNU make, `sed`, `command -v`),
 `shellcheck` and Python 3.12 (`PYTHON_VERSION` in the `Makefile`), named
-`python3` or `python`. The two `scripts/*.sh` gates also require
-`bash` for arrays (`#!/usr/bin/env bash`). Windows needs MSYS2, Cygwin
+`python3` or `python`. Two of the three `scripts/*.sh` gates also
+require `bash` for arrays (`#!/usr/bin/env bash`); the third
+(`print_test_skips.sh`) is POSIX `sh`. Windows needs MSYS2, Cygwin
 or Git Bash for the shell tooling. The Windows runner lacks them, so CI
 runs `make lint` on Ubuntu only. The Python gates
 (`$(PYTHON) scripts/<name>.py`) run unchanged on Windows Python. Only the

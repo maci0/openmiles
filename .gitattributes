@@ -28,3 +28,11 @@ Makefile text eol=lf
 # Preserve vendored headers byte-for-byte. tsf.h and tml.h use upstream CRLF.
 # Override *.h text eol=lf so checkout preserves their deps/SHA256SUMS digests.
 deps/* -text
+
+# Binary icons: `* text=auto` would rely on git's NUL-sniffing to keep
+# them byte-identical; name them explicitly so a checkout never rewrites
+# their bytes. SVGs are text: keep them LF like the other sources.
+docs/*.png -text
+docs/*.ico -text
+docs/*.icns -text
+docs/*.svg text eol=lf
