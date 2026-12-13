@@ -63,22 +63,26 @@ OpenMiles records notable changes using
   cut in `75d34d8`, folding consumer-facing commits `2b73d65`,
   `360cb4f`, `621568a`, and `e30dd46` into its new section with no
   CHANGELOG.md entry at or after them before the cut, so the pre-cut
-  check reports the section outrun by the code it claims to describe.
+  check reports the section outrun by the code it claims to describe
+  (`2b73d65` had landed after `## [0.14.20]` was cut in `4f20932`).
   Consumer-facing commits `b6f26ef`, `c657a16`, and `928bb2b` then
   landed after the cut and were folded into the frozen `0.14.21`
-  section. This section records them in the next version instead of
-  extending the cut section, and bumps `.version` past `0.14.21` in
-  the same change, with the `TEST_VERSION` fallback and the SBOM
-  regenerated to match (`build.zig.zon`, `tests/test_utils.h`,
-  `SBOM.cdx.json`), as the Release process above prescribes. The
-  changes recorded are the MIDI velocity clamp and filter `Order`
-  rounding (`b6f26ef`), the digital-driver re-open ceiling
-  (`c657a16`), and the sanitizer/linker hardening (`928bb2b`). This
-  entry also records the SF2 validator bound (`1ad462b`), a
-  consumer-facing commit in `src/engine/midi.zig` that landed after
-  the cut with no CHANGELOG.md entry at or after it, the gate-index
-  scrub (`f9a1aaf`, `scripts/gate_common.py`), and the Zig-download
-  verification and `c89atomic` SBOM inventory (`a3e65f3`, below).
+  section, and consumer-facing commit `39ce49b` likewise landed after
+  the cut with no later CHANGELOG.md entry, so the post-cut check
+  reports that section outrun too. This section records them in the
+  next version instead of extending the cut section, and bumps
+  `.version` past `0.14.21` in the same change, with the
+  `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`), as the
+  Release process above prescribes. The changes recorded are the MIDI
+  velocity clamp and filter `Order` rounding (`b6f26ef`), the
+  digital-driver re-open ceiling (`c657a16`), and the sanitizer/linker
+  hardening (`928bb2b`). This entry also records the SF2 validator
+  bound (`1ad462b`), a consumer-facing commit in `src/engine/midi.zig`
+  that landed after the cut with no CHANGELOG.md entry at or after it,
+  the gate-index scrub (`f9a1aaf`, `scripts/gate_common.py`), the
+  Zig-download verification and `c89atomic` SBOM inventory (`a3e65f3`,
+  below), and the WAV chunk-walk alignment (`39ce49b`, below).
 
 - The SF2 validator now bounds each region's summed address offsets
   the way tsf sums them (preset generators merged over instrument
@@ -99,6 +103,9 @@ OpenMiles records notable changes using
   does, and the SBOM inventories the `c89atomic` section bundled in
   `deps/miniaudio.h` (unversioned, under the parent digest) beside
   the `dr_*` decoders (`a3e65f3`). No runtime behaviour change.
+- A zero-size WAV chunk now advances by its header alone in both
+  chunk walks (`39ce49b`), so `fmt ` and `data` searches reach the
+  chunks past it instead of stopping.
 
 - MIDI note-on velocity bytes above 127 scaled past unity gain (255 gave
   2.0); the velocity table and the raw MIDI path now clamp at 127.
