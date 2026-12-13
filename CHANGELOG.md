@@ -55,9 +55,12 @@ OpenMiles records notable changes using
 
 ### Changed
 
-- `tickAllTimers` and the timer and sequence registry snapshots copy
-  into fixed stack buffers instead of allocating per call. Output
-  unchanged.
+- `tickAllTimers`, `startAllTimers`/`stopAllTimers`/`releaseAllTimers`
+  and the `closeMidiDriver` sequence walk and the timer and sequence
+  registry snapshots copy into fixed-size stack buffers (the registries
+  are capped at `max_registered_timers` and `max_tracked_sequences`)
+  instead of allocating per call, so no allocation-failure early-out
+  or stop-under-lock fallback remains on those paths. Output unchanged.
 
 ## [0.14.28] - 2026-12-13
 

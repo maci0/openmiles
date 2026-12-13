@@ -85,8 +85,9 @@ def _read_src(path: Path) -> str:
         sys.exit(1)
 
 
-def declared_tests():
-    names = {}
+def declared_tests() -> dict[str, list[str]]:
+    """Map every declared test name to the files declaring it."""
+    names: dict[str, list[str]] = {}
     for path in sorted((ROOT / "src").rglob("*.zig")):
         text = _read_src(path)
         for name in (zig_unescape(n) for n in TEST_DECL.findall(text)):
@@ -123,11 +124,11 @@ def anonymous_tests() -> list[str]:
     return places
 
 
-def embedded_names(data):
+def embedded_names(data: bytes) -> set[str]:
     """Declared-name suffixes embedded as collected names in one binary."""
     # Captured fragments often fail to decode (binary bytes end mid-name);
     # keep only decodable suffixes.
-    names = set()
+    names: set[str] = set()
     for raw in EMBEDDED_NAME.findall(data):
         try:
             names.add(unicodedata.normalize("NFC", raw.decode("utf-8")))
@@ -136,7 +137,7 @@ def embedded_names(data):
     return names
 
 
-def build_test_binaries():
+def build_test_binaries() -> None:
     """Build the pair through the build-only `test-binaries` step.
 
     It installs each root's binary under zig-out/test-binaries/ without
@@ -174,11 +175,11 @@ def build_test_binaries():
         sys.exit(1)
 
 
-def pick_test_binaries():
-    """The two binaries `test-binaries` just installed, by root name."""
+def pick_test_binaries() -> list[Path]:
+    """Return the two binaries `test-binaries` just installed, by root name."""
     build_test_binaries()
     directory = ROOT / "zig-out" / "test-binaries"
-    picked = []
+    picked: list[Path] = []
     for name in ("test_main", "test_engine"):
         binary = directory / name
         if not binary.is_file():
@@ -198,9 +199,9 @@ def pick_test_binaries():
     return picked
 
 
-def collected_names(binaries):
+def collected_names(binaries: list[Path]) -> set[str]:
     """Declared-name suffixes embedded in the given test binaries."""
-    names = set()
+    names: set[str] = set()
     for binary in binaries:
         try:
             data = Path(binary).read_bytes()
@@ -218,7 +219,8 @@ def collected_names(binaries):
     return names
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
+    """Assert every declared test ran in a test binary."""
     parser = gate_parser(
         PROG,
         "Exit status: 0 every declared test ran, 1 a declared test ran nowhere "

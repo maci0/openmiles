@@ -263,11 +263,9 @@ def double_close_problems() -> list[str]:
             "without the test-step install would count that skip unnamed"
         )
     try:
-        dynlib = (ROOT / "src/utils/dynlib.zig").read_text(
-            encoding="utf-8", errors="replace"
-        )
+        dynlib = (ROOT / "src/utils/dynlib.zig").read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
-        return problems + [f"MODE     cannot read src/utils/dynlib.zig: {exc}"]
+        return [*problems, f"MODE     cannot read src/utils/dynlib.zig: {exc}"]
     if "mock.asi" not in dynlib:
         problems.append(
             "MODE     src/utils/dynlib.zig no longer names the mock plugin "
