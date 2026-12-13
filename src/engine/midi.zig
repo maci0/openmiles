@@ -1661,9 +1661,14 @@ pub const Sequence = struct {
     }
 
     fn onSeek(pDataSource: ?*ma.ma_data_source, frameIndex: ma.ma_uint64) callconv(.c) ma.ma_result {
+        // As StreamSource.onSeek (stream_buffer.zig): the miniaudio sound
+        // seeks only to 0 on start (Sample.start/Sample3D.start in
+        // digital.zig); Sequence.start rewinds in place via
+        // resetToBeginning, so accept 0 and reject the rest. A nonzero
+        // frame target would need setMsPosition's replay, which runs
+        // under state_mutex on the game thread, not this vtable hook.
         _ = pDataSource;
-        _ = frameIndex;
-        return ma.MA_NOT_IMPLEMENTED;
+        return if (frameIndex == 0) ma.MA_SUCCESS else ma.MA_NOT_IMPLEMENTED;
     }
 
     fn onGetDataFormat(pDataSource: ?*ma.ma_data_source, pFormat: [*c]ma.ma_format, pChannels: [*c]ma.ma_uint32, pSampleRate: [*c]ma.ma_uint32, pChannelMap: [*c]ma.ma_channel, channelMapCap: usize) callconv(.c) ma.ma_result {
@@ -1678,14 +1683,24 @@ pub const Sequence = struct {
     }
 
     fn onGetCursor(pDataSource: ?*ma.ma_data_source, pCursor: ?*ma.ma_uint64) callconv(.c) ma.ma_result {
-        _ = pDataSource;
-        if (pCursor) |c| c.* = 0;
+        // Pointer arithmetic, not @fieldParentPtr: see onRead.
+        const self: *Sequence = @ptrFromInt(@intFromPtr(pDataSource.?) - @offsetOf(Sequence, "data_source"));
+        // Frames at the file tempo, the same clock onRead advances:
+        // timeMs / msPerFrame (msPerFrame = 1000/rate), so rate 0 reports 0.
+        if (pCursor) |c| {
+            const rate = self.driver.sample_rate.load(.acquire);
+            c.* = if (rate == 0) 0 else saturate.satU64(self.timeMs() * @as(f64, @floatFromInt(rate)) / 1000.0);
+        }
         return ma.MA_SUCCESS;
     }
 
     fn onGetLength(pDataSource: ?*ma.ma_data_source, pLength: ?*ma.ma_uint64) callconv(.c) ma.ma_result {
-        _ = pDataSource;
-        if (pLength) |l| l.* = 0;
+        // Pointer arithmetic, not @fieldParentPtr: see onRead.
+        const self: *Sequence = @ptrFromInt(@intFromPtr(pDataSource.?) - @offsetOf(Sequence, "data_source"));
+        if (pLength) |l| {
+            const rate = self.driver.sample_rate.load(.acquire);
+            l.* = if (rate == 0) 0 else saturate.satU64(self.totalMs() * @as(f64, @floatFromInt(rate)) / 1000.0);
+        }
         return ma.MA_SUCCESS;
     }
 
