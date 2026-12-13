@@ -41,6 +41,18 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.18] - 2026-12-12
+
+### Fixed
+
+- A padded `OPENMILES_LOG_PATH` naming a device (`" NUL"`, `"NUL "`,
+  `"\t/dev/null"`) is now refused as a device instead of being installed
+  as a log file: the device check reads the trimmed value, as
+  `OPENMILES_DEBUG` and `TMPDIR` already trim their exports. Padding on a
+  regular path is still kept. A gate subprocess no longer inherits
+  `make`'s exported `FILTER`, so a direct gate run and a `make`-driven
+  run drop the same ambient variables.
+
 ## [0.14.17] - 2026-12-12
 
 ### Fixed
@@ -4388,7 +4400,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.17...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.18...HEAD
+[0.14.18]: https://github.com/maci0/openmiles/compare/v0.14.17...v0.14.18
 [0.14.17]: https://github.com/maci0/openmiles/compare/v0.14.16...v0.14.17
 [0.14.16]: https://github.com/maci0/openmiles/compare/v0.14.15...v0.14.16
 [0.14.15]: https://github.com/maci0/openmiles/compare/v0.14.14...v0.14.15

@@ -126,6 +126,12 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 
     """
     env = dict(os.environ)
+    # FILTER is `make`'s test-subset knob, exported into every recipe
+    # shell: a gate subprocess must not inherit it, or a `make check`
+    # spawning gates reads a narrower-looking environment than a direct
+    # gate run (the Makefile refuses a set-but-empty FILTER at parse
+    # time for the same reason).
+    env.pop("FILTER", None)
     env.update({"LC_ALL": "C", "TZ": "UTC", "PYTHONHASHSEED": "0", "PYTHONUTF8": "1"})
     # An exported epoch is a deliberate choice, like the Makefile's: keep a
     # valid integer and pin an unset one to 0 (gate objects are throwaway;

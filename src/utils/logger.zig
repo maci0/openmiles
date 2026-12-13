@@ -211,7 +211,10 @@ fn applyLogPath(value: []const u8) void {
     // `OPENMILES_LOG_PATH=`), not a file named " ": the DEBUG sibling trims
     // and refuses it, and a spaces-only name would create that file instead
     // of reporting the misconfiguration. Surrounding padding on a real path
-    // is kept: a leading space can start a legitimate POSIX file name.
+    // is kept when installed below (a leading space can start a legitimate
+    // POSIX file name), but the device check reads the trimmed path: Windows
+    // strips trailing dot/space from a component, so "NUL " or " NUL" must
+    // not slip past it into an open of the device.
     const trimmed = std.mem.trim(u8, value, " \t\r\n");
     if (trimmed.len == 0 and value.len != 0) {
         std.debug.print(
@@ -221,7 +224,7 @@ fn applyLogPath(value: []const u8) void {
         setDefaultLogPath();
         return;
     }
-    if (value.len != 0 and value.len < max_log_path_bytes and isDeviceLogPath(value)) {
+    if (value.len != 0 and value.len < max_log_path_bytes and isDeviceLogPath(trimmed)) {
         var buf: [max_log_path_bytes]u8 = undefined;
         std.debug.print(
             "openmiles: ignoring OPENMILES_LOG_PATH='{s}': names a device, not a regular file; using {s} in the current directory\n",
@@ -1103,6 +1106,13 @@ test "OPENMILES_LOG_PATH naming a device keeps the default log path" {
     for ([_][]const u8{ "console.log", "/dev/null.log", "null.log", "/var/tmp/openmiles.log", "traces/om.log" }) |v| {
         applyLogPath(v);
         try testing.expectEqualStrings(v, logPath());
+    }
+    // Padding does not disguise a device: a launcher-padded " NUL" (or the
+    // trailing-space form the sibling DEBUG check trims) is still the
+    // device, not a file named with a leading space on Windows.
+    for ([_][]const u8{ " NUL", "NUL ", " nul ", "\t/dev/null" }) |v| {
+        applyLogPath(v);
+        try testing.expectEqualStrings(default_log_name, logPath());
     }
     setDefaultLogPath();
 }
