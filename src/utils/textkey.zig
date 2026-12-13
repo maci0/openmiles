@@ -416,15 +416,51 @@ fn tryFolded(dest: []u8, text: []const u8) ?[]const u8 {
 pub fn eqlNormalized(a: []const u8, b: []const u8) bool {
     if (std.mem.eql(u8, a, b)) return true;
     // NFC never changes ASCII, and a pure-ASCII/pure-non-ASCII pair cannot
-    // normalize to equality, so the heap pass runs only when both sides may
+    // normalize to equality, so the fold runs only when both sides may
     // hold a decomposable character.
     if (!hasNonAscii(a) or !hasNonAscii(b)) return false;
+    // Stack scratch like eqlFolded: paths are short, and the heap pair
+    // paid two page allocations per compare. A key that overflows scratch
+    // falls through to the owned compare with the same result.
+    const stack_cap: usize = 512;
+    if (a.len <= stack_cap and b.len <= stack_cap) {
+        var buf_a: [stack_cap]u8 = undefined;
+        var buf_b: [stack_cap]u8 = undefined;
+        const ka = tryNormalized(&buf_a, a) orelse return eqlNormalizedHeap(a, b);
+        const kb = tryNormalized(&buf_b, b) orelse return eqlNormalizedHeap(a, b);
+        return std.mem.eql(u8, ka, kb);
+    }
+    return eqlNormalizedHeap(a, b);
+}
+
+fn eqlNormalizedHeap(a: []const u8, b: []const u8) bool {
     const alloc = std.heap.page_allocator;
     const na = allocNormalized(alloc, a) catch return false;
     defer alloc.free(na);
     const nb = allocNormalized(alloc, b) catch return false;
     defer alloc.free(nb);
     return std.mem.eql(u8, na, nb);
+}
+
+/// The NFC form of `text` in `dest`, or null when it does not fit (or the
+/// normalize fails). Case preserved, unlike `tryFolded`. Invalid UTF-8
+/// bytes pass through when they fit, as in `tryFolded`.
+fn tryNormalized(dest: []u8, text: []const u8) ?[]const u8 {
+    if (std.unicode.Utf8View.init(text) catch null) |_| {} else {
+        if (text.len > dest.len) return null;
+        return copyPrefixBytes(dest, text);
+    }
+    var decomposed = CpList.initStack(std.heap.page_allocator);
+    defer decomposed.deinit();
+    var composed = CpList.initStack(std.heap.page_allocator);
+    defer composed.deinit();
+    var view = std.unicode.Utf8View.init(text) catch return null;
+    var it = view.iterator();
+    while (it.nextCodepoint()) |cp| decomposeInto(cp, &decomposed) catch return null;
+    canonicalOrder(decomposed.items());
+    composeAll(decomposed.items(), &composed) catch return null;
+    if (encodedLen(composed.items()) > dest.len) return null;
+    return encodeInto(dest, composed.items(), false);
 }
 
 fn hasNonAscii(text: []const u8) bool {

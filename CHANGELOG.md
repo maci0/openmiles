@@ -41,6 +41,27 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.19] - 2026-12-12
+
+### Fixed
+
+- Path identity compares no longer allocate per compare: `pathEql` unifies
+  separators in stack scratch on the short-path branch, and
+  `eqlNormalized` folds into stack scratch like `eqlFolded`, both falling
+  through to the owned heap fold past the scratch with the same result.
+  No caller-visible behaviour change.
+- The release-version gate was red on a clean tree: `## [0.14.18]` was
+  cut in `6ef4f98`, and consumer-facing commit `b387762` landed after
+  the `## [0.14.17]` cut in `f27ef16` with no CHANGELOG.md entry at or
+  after it before the `0.14.18` cut, so the pre-cut check reports the
+  section outrun by the code it claims to describe. This section records
+  that commit in the next version instead of extending the cut section,
+  and bumps `.version` past `0.14.18` in the same change, with the
+  `TEST_VERSION` fallback and the SBOM regenerated to match
+  (`build.zig.zon`, `tests/test_utils.h`, `SBOM.cdx.json`), as the
+  Release process above prescribes. The change recorded is: a size-only
+  decompress query no longer leaks the decoded WAV (`b387762`).
+
 ## [0.14.18] - 2026-12-12
 
 ### Fixed
@@ -4400,7 +4421,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.18...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.19...HEAD
+[0.14.19]: https://github.com/maci0/openmiles/compare/v0.14.18...v0.14.19
 [0.14.18]: https://github.com/maci0/openmiles/compare/v0.14.17...v0.14.18
 [0.14.17]: https://github.com/maci0/openmiles/compare/v0.14.16...v0.14.17
 [0.14.16]: https://github.com/maci0/openmiles/compare/v0.14.15...v0.14.16

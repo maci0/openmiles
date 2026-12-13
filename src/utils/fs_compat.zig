@@ -164,15 +164,32 @@ pub fn maybeResolveCaseInsensitivePath(path: []const u8, out_buf: []u8) ?[]const
 /// after NFC only.
 pub fn pathEql(a: []const u8, b: []const u8) bool {
     if (!is_windows and builtin.os.tag != .macos) return textkey.eqlNormalized(a, b);
+    // Separators unify in stack scratch: registered providers and banks
+    // are path-compared per load call, and the heap pair paid two page
+    // allocations per compare. A path past the scratch keeps the owned
+    // fold, with the same result.
+    const stack_cap: usize = 512;
+    if (a.len <= stack_cap and b.len <= stack_cap) {
+        var buf_a: [stack_cap]u8 = undefined;
+        var buf_b: [stack_cap]u8 = undefined;
+        const na = unifiedSeparators(&buf_a, a);
+        const nb = unifiedSeparators(&buf_b, b);
+        return textkey.eqlFolded(na, nb);
+    }
     const alloc = std.heap.page_allocator;
-    const na = unifiedSeparators(alloc, a) catch return asciiPathEql(a, b);
+    const na = unifiedSeparatorsAlloc(alloc, a) catch return asciiPathEql(a, b);
     defer alloc.free(na);
-    const nb = unifiedSeparators(alloc, b) catch return asciiPathEql(a, b);
+    const nb = unifiedSeparatorsAlloc(alloc, b) catch return asciiPathEql(a, b);
     defer alloc.free(nb);
     return textkey.eqlFolded(na, nb);
 }
 
-fn unifiedSeparators(alloc: std.mem.Allocator, path: []const u8) ![]u8 {
+fn unifiedSeparators(dest: []u8, path: []const u8) []const u8 {
+    for (path, 0..) |c, i| dest[i] = if (c == '\\') '/' else c;
+    return dest[0..path.len];
+}
+
+fn unifiedSeparatorsAlloc(alloc: std.mem.Allocator, path: []const u8) ![]u8 {
     const out = try alloc.dupe(u8, path);
     for (out) |*c| {
         if (c.* == '\\') c.* = '/';
