@@ -18,13 +18,41 @@
     // developer's local fixtures into the package. build.zig installs it at
     // build time only when present, so a package without it builds and tests
     // the same as a checkout without it.
+    //
+    // scripts/ is listed file by file for the same reason: a direct
+    // `python3 scripts/<gate>.py` run writes scripts/__pycache__/*.pyc
+    // (only make runs pin PYTHONDONTWRITEBYTECODE), and a directory entry
+    // swept them into the fetched package, changing its hash for identical
+    // sources. check_toolchain_pins.py holds this list to the directory.
     .paths = .{
         "build.zig",
         "build.zig.zon",
         "src",
         "deps",
         "tests",
-        "scripts",
+        "scripts/check_all_versions.sh",
+        "scripts/check_build_modes.py",
+        "scripts/check_config_docs.py",
+        "scripts/check_examples.py",
+        "scripts/check_exports.py",
+        "scripts/check_header.py",
+        "scripts/check_release_archive.py",
+        "scripts/check_release_version.py",
+        "scripts/check_test_collection.py",
+        "scripts/check_test_skips.py",
+        "scripts/check_threat_model_refs.py",
+        "scripts/check_toolchain_pins.py",
+        "scripts/check_vendored.py",
+        "scripts/check_versions.py",
+        "scripts/check_workflow_shell.py",
+        "scripts/filter_roots.py",
+        "scripts/gate_common.py",
+        "scripts/gen_sbom.py",
+        "scripts/list_test_names.py",
+        "scripts/package_release.sh",
+        "scripts/print_test_skips.sh",
+        "scripts/requirements-tools.txt",
+        "scripts/requirements.txt",
         "docs",
         "Makefile",
         "ruff.toml",

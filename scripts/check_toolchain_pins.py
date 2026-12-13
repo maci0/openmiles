@@ -42,6 +42,11 @@ This reads the pins back out of each file and compares them, reporting:
               fetches nothing (vendored headers in deps/ are the shipped
               third-party code), so a non-empty .dependencies is a fetch
               no gate inventories
+  UNPINNED  build.zig.zon's .paths carries scripts/ as a directory, or
+              names a scripts/ file the tree does not have, or omits one
+              it does: a directory entry sweeps scripts/__pycache__/*.pyc
+              (written by direct gate runs) into a locally fetched
+              package, changing its hash for identical sources
 """
 
 import hashlib
@@ -283,6 +288,53 @@ def zon_dependencies_problems(zon):
             file=sys.stderr,
         )
         bad.append("zon dependencies")
+    return bad
+
+
+def zon_paths_problems(zon):
+    """Report build.zig.zon's .paths drifting from the scripts/ directory.
+
+    `.paths` lists scripts/ file by file, never as the directory: `zig
+    fetch` of a local tree copies the working tree (build.zig.zon says
+    so), and a direct `python3 scripts/<gate>.py` run writes
+    scripts/__pycache__/*.pyc (only make's runs pin
+    PYTHONDONTWRITEBYTECODE; verified: a junk .pyc rides into the
+    fetched tarball under a directory entry and changes the package
+    hash). The list is therefore held to the directory both ways: every
+    file in scripts/ (the __pycache__ directory itself excluded, its
+    bytecode the reason for the list) named, and no named file absent.
+    """
+    bad = []
+    m = re.search(r"\.paths\s*=\s*\.\{(.*?)\n    \}", zon, re.DOTALL)
+    if not m:
+        print("build.zig.zon UNPINNED  no .paths field", file=sys.stderr)
+        return ["zon paths"]
+    listed = re.findall(r'"([^"]+)"', m.group(1))
+    scripts_dir = ROOT / "scripts"
+    on_disk = {f"scripts/{entry.name}" for entry in scripts_dir.iterdir() if entry.is_file()}
+    named = [entry for entry in listed if entry.startswith("scripts/")]
+    for entry in [e for e in ("scripts", *named) if e in listed]:
+        if entry == "scripts" or "__pycache__" in entry or entry.endswith(".pyc"):
+            print(
+                f"build.zig.zon UNPINNED  .paths carries {entry!r}; list "
+                "scripts/ file by file so __pycache__ cannot ride into a "
+                "fetched package",
+                file=sys.stderr,
+            )
+            bad.append("zon paths")
+    for entry in sorted(set(named) - on_disk):
+        print(
+            f"build.zig.zon DRIFT     .paths names {entry}, which is not in the tree",
+            file=sys.stderr,
+        )
+        bad.append("zon paths")
+    for entry in sorted(on_disk - set(named)):
+        print(
+            f"build.zig.zon DRIFT     .paths omits {entry}; a scripts/ file "
+            "the fetched package lacks breaks the docs that reference it",
+            file=sys.stderr,
+        )
+        bad.append("zon paths")
     return bad
 
 
@@ -1544,6 +1596,7 @@ def main():
     if not zig_ok:
         problems.append("ZIG_VERSION")
     problems.extend(zon_dependencies_problems(zon))
+    problems.extend(zon_paths_problems(zon))
 
     pins = {name: makefile_var(makefile, name) for name in PINS}
     problems.extend(name for name, value in pins.items() if value is None)

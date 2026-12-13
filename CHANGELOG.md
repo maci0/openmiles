@@ -45,6 +45,16 @@ OpenMiles records notable changes using
 
 ### Fixed
 
+- `zig fetch` of a local tree no longer carries
+  `scripts/__pycache__/*.pyc` in the fetched package:
+  `build.zig.zon's` `.paths` lists `scripts/` file by file instead of
+  as a directory, so bytecode a direct `python3 scripts/<gate>.py` run
+  writes (only `make` runs pin `PYTHONDONTWRITEBYTECODE`) cannot ride
+  along and change the package hash for identical sources.
+  `make check-pins` now holds the list to the directory both ways. A
+  direct `scripts/check_all_versions.sh` run also refuses a
+  set-but-invalid `SOURCE_DATE_EPOCH`, as the Makefile and the release
+  packager already did.
 - A repeated faded `AIL_set_sequence_tempo` or `AIL_set_sequence_volume`
   no longer rebases or re-arms the running fade; a duplicate of the same
   request keeps the transition in progress.

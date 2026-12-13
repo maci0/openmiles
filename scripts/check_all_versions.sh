@@ -92,6 +92,24 @@ set -euo pipefail
 export LC_ALL=C
 export TZ=UTC
 export PYTHONHASHSEED=0
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONUTF8=1
+# A set-but-invalid SOURCE_DATE_EPOCH is refused here as the Makefile and
+# package_release.sh refuse it: a direct run must not silently build the
+# sweep under a stamp neither would accept (zig honours the variable for
+# C __DATE__/__TIME__ today only by leaving this PE hash alone, which is
+# a toolchain fact, not a licence to accept garbage). Unset stays unset:
+# the sweep stamps nothing, so no HEAD-commit default is derived.
+if [ "${SOURCE_DATE_EPOCH+x}" = x ]; then
+  case "${SOURCE_DATE_EPOCH}" in
+    ''|*[!0-9]*)
+      printf '%s: SOURCE_DATE_EPOCH=%s is not a non-negative integer epoch\n' "${0##*/}" "'${SOURCE_DATE_EPOCH}'" >&2 || exit 1
+      exit 2
+      ;;
+    *)
+      ;;
+  esac
+fi
 # Drop the ambient zig cache/stdlib overrides the Makefile unexports and
 # build.zig now refuses outright: a direct run must not build the sweep
 # against a redirected cache or a substituted stdlib either.
