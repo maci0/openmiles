@@ -41,7 +41,7 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
-## [0.14.28] - 2026-12-13
+## [0.14.29] - 2026-12-13
 
 ### Fixed
 
@@ -53,14 +53,32 @@ OpenMiles records notable changes using
   calls claim one start instead of each calling `ma_sound_start` on the
   same voice.
 
+### Changed
+
+- `tickAllTimers` and the timer and sequence registry snapshots copy
+  into fixed stack buffers instead of allocating per call. Output
+  unchanged.
+
+## [0.14.28] - 2026-12-13
+
+### Fixed
+
+- Cut in `9af8b10` for the event-system install and sample-resume
+  repeat safety above, previously recorded here.
+
 ## [0.14.27] - 2026-12-13
 
 ### Fixed
 
-- File-size checks after a read no longer pass a failed re-stat off as a
-  size change: `sameLengthAfterRead` returns `error.StatFailed` and each
-  loader logs the stat failure separately from a grown or shrunk file.
-  ELF fixup failures in the plugin loader now name their cause.
+- Whole-file reads now name a failed re-stat separately from a size
+  change (`sameLengthAfterRead` in `src/utils/limits.zig` returns
+  `error.StatFailed`): `Sample.loadFromFile`, `readWholeFile` and
+  `ailFileRead` (behind `AIL_file_read`) log "cannot re-stat" for the
+  former and "changed size" for the latter. Both still refuse the image.
+  ELF fixup failures in `src/utils/dynlib.zig` now log the cause (open,
+  read, magic, class, byte order, header table, segment recopy) instead
+  of one generic line.
+
 - RIB interface lookups log a failed name fold instead of reading it as
   a miss: `Interface.tokenFor`/`tokenForType` in `src/rib/provider.zig`
   log the lookup name and the fold error when a name past the 128-byte
@@ -70,6 +88,15 @@ OpenMiles records notable changes using
   is refused: `EventConstruct.fieldCStr` routes the refusal through
   `markFailed`, so `close()` still refuses the truncated build and the
   log names the cause instead of dropping the step silently.
+
+### Changed
+
+- `tickAllTimers` copies the timer registry into a fixed stack buffer
+  instead of allocating a snapshot per call. Output unchanged.
+- `ailFileRead` uses one re-stat outcome for the caller-buffer and
+  owned-buffer cases. Output unchanged. The dead `openmiles.atomic64`
+  re-export is gone; `src/utils/atomic64.zig` stays for its direct
+  importers.
 
 ## [0.14.26] - 2026-12-13
 
@@ -4748,7 +4775,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.28...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.29...HEAD
+[0.14.29]: https://github.com/maci0/openmiles/compare/v0.14.28...v0.14.29
 [0.14.28]: https://github.com/maci0/openmiles/compare/v0.14.27...v0.14.28
 [0.14.27]: https://github.com/maci0/openmiles/compare/v0.14.26...v0.14.27
 [0.14.26]: https://github.com/maci0/openmiles/compare/v0.14.25...v0.14.26

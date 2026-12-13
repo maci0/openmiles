@@ -39,11 +39,13 @@ emits it), not a `never_export` entry.
 ## Calling-convention split (resolved)
 
 The real DLL exports the public RIB-interface and DLS APIs as **undecorated
-__cdecl** (12 `RIB_*` + 9 `DLS*`); the AIL_* surface, the RIB
-provider-management calls and `DLSMSSGetCPU` stay **__stdcall/decorated**.
-Reproduced via callconv(.c) on those 21 functions plus a `.cdecl` flag on
-their export targets. No .DEF file is needed: Zig emits the bare name for
-cdecl.
+__cdecl** (12 `RIB_*` + 9 `DLS*` through v7; the v8+ `_std` rows are
+stdcall). The v8 debug helpers (`AIL_debug`, `AIL_debug_log`, `AIL_indent`,
+`AIL_sys_debug`) and v9 `MilesEventSetAuditionFunctions` are cdecl too.
+The rest of the AIL_* surface, the RIB provider-management calls and
+`DLSMSSGetCPU` stay **__stdcall/decorated**. Reproduced via callconv(.c) on
+those 26 functions plus a `.cdecl` flag on their export targets. No .DEF
+file is needed: Zig emits the bare name for cdecl.
 
 ## Result: v5 / v6 / v7 / v8 / v9 are byte-for-byte exact (historical runs)
 
