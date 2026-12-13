@@ -86,23 +86,10 @@ OpenMiles records notable changes using
   `deps/miniaudio.h` (unversioned, under the parent digest) beside
   the `dr_*` decoders (`a3e65f3`). No runtime behaviour change.
 
-## [0.14.21] - 2026-12-13
-
-### Fixed
-
 - MIDI note-on velocity bytes above 127 scaled past unity gain (255 gave
   2.0); the velocity table and the raw MIDI path now clamp at 127.
 - The filter `Order` attribute truncated its float value (2.9 gave order
   2); it now rounds to the nearest order.
-- `AIL_set_error` copies at most the stored error-string length, so a
-  null-terminated error string cannot run the copy past the global buffer;
-  the bounds test is deterministic (`2b73d65`, `ff7198a`).
-- A log path naming a device through an NTFS stream spelling (`"CON:stream"`)
-  is refused as a device, its stem ending at `:` as at `.` (`360cb4f`).
-- Active-sample polling, filter detach, and ended-token unmark each scan
-  once instead of rescanning or shifting the list tail (`621568a`).
-- `readWholeFile` logs the underlying open cause before narrowing it to
-  `FileOpenFailed` (`e30dd46`).
 - Re-opening the digital driver has a ceiling (`max_digital_driver_refs`):
   an open-without-close retry loop grew `DigitalDriver.refs` without
   bound and wrapped it to 0, where the next close freed a device still
@@ -116,6 +103,20 @@ OpenMiles records notable changes using
   `link_z_notext`/`linker_dynamicbase` like the shipped library, so a Zig
   default flip cannot silently drop text read-only/ASLR there either.
   No runtime behaviour change.
+
+## [0.14.21] - 2026-12-13
+
+### Fixed
+
+- `AIL_set_error` copies at most the stored error-string length, so a
+  null-terminated error string cannot run the copy past the global buffer;
+  the bounds test is deterministic (`2b73d65`, `ff7198a`).
+- A log path naming a device through an NTFS stream spelling (`"CON:stream"`)
+  is refused as a device, its stem ending at `:` as at `.` (`360cb4f`).
+- Active-sample polling, filter detach, and ended-token unmark each scan
+  once instead of rescanning or shifting the list tail (`621568a`).
+- `readWholeFile` logs the underlying open cause before narrowing it to
+  `FileOpenFailed` (`e30dd46`).
 
 ## [0.14.20] - 2026-12-13
 
