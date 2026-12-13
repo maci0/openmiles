@@ -66,7 +66,6 @@ pub const sameLengthAfterRead = @import("utils/limits.zig").sameLengthAfterRead;
 pub const max_caller_string_bytes: usize = @import("utils/limits.zig").max_caller_string_bytes;
 pub const boundedCString = @import("utils/limits.zig").boundedCString;
 pub const speaker = @import("utils/speaker.zig");
-pub const atomic64 = @import("utils/atomic64.zig");
 pub const ceilings = @import("utils/ceilings.zig");
 
 /// Target MSS version (major*10+minor, e.g. 66 = 6.6), selected via -Dmss-version.
@@ -400,51 +399,28 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
     // write reaches this path as it does readWholeFile's: the read stops short
     // and the tail is zero-filled below, as for a real short read.
     const read_len = fs_compat.readLength(path, size);
-    if (dest) |d| {
-        const buf: [*]u8 = @ptrCast(@alignCast(d));
-        const n = file.readPositionalAll(io, buf[0..read_len], 0) catch |err| {
-            setFileErrorFmt("Cannot read '{s}': {s}", .{ path, @errorName(err) });
-            return null;
-        };
-        if (n < size) {
-            @memset(buf[n..size], 0);
-        }
-        const unchanged_dest = sameLengthAfterRead(file, io, file_len) catch |err| {
-            setFileErrorFmt("Read failed: cannot re-stat '{s}' after its read: {s}", .{ path, @errorName(err) });
-            @memset(buf[0..size], 0);
-            return null;
-        };
-        if (!unchanged_dest) {
-            setFileErrorFmt("Read failed: '{s}' changed size during its read", .{path});
-            @memset(buf[0..size], 0);
-            return null;
-        }
-        return d;
-    } else {
-        const buf: [*]u8 = @ptrCast(std.c.malloc(size) orelse {
-            setFileError("Out of memory");
-            return null;
-        });
-        const n = file.readPositionalAll(io, buf[0..read_len], 0) catch |err| {
-            std.c.free(buf);
-            setFileErrorFmt("Cannot read '{s}': {s}", .{ path, @errorName(err) });
-            return null;
-        };
-        if (n < size) {
-            @memset(buf[n..size], 0);
-        }
-        const unchanged_buf = sameLengthAfterRead(file, io, file_len) catch |err| {
-            setFileErrorFmt("Read failed: cannot re-stat '{s}' after its read: {s}", .{ path, @errorName(err) });
-            std.c.free(buf);
-            return null;
-        };
-        if (!unchanged_buf) {
-            setFileErrorFmt("Read failed: '{s}' changed size during its read", .{path});
-            std.c.free(buf);
-            return null;
-        }
-        return buf;
+    const owned: ?[*]u8 = if (dest == null) @ptrCast(std.c.malloc(size) orelse {
+        setFileError("Out of memory");
+        return null;
+    }) else null;
+    const buf: [*]u8 = if (dest) |d| @ptrCast(@alignCast(d)) else owned.?;
+    const n = file.readPositionalAll(io, buf[0..read_len], 0) catch |err| {
+        if (owned) |o| std.c.free(o);
+        setFileErrorFmt("Cannot read '{s}': {s}", .{ path, @errorName(err) });
+        return null;
+    };
+    if (n < size) @memset(buf[n..size], 0);
+    const unchanged = sameLengthAfterRead(file, io, file_len) catch |err| {
+        if (owned) |o| std.c.free(o) else @memset(buf[0..size], 0);
+        setFileErrorFmt("Read failed: cannot re-stat '{s}' after its read: {s}", .{ path, @errorName(err) });
+        return null;
+    };
+    if (!unchanged) {
+        if (owned) |o| std.c.free(o) else @memset(buf[0..size], 0);
+        setFileErrorFmt("Read failed: '{s}' changed size during its read", .{path});
+        return null;
     }
+    return buf;
 }
 
 /// AIL_file_size core: size in bytes via the app's callbacks when set, else

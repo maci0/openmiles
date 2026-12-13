@@ -791,22 +791,9 @@ pub fn beginQueueProcessing(now: u64) void {
 }
 
 pub fn completeQueueProcessing(now: u64) void {
-    // One pass, one clock reading: expire and drop each instance in the same
-    // visit. Survivors compact in place behind the write cursor (which never
-    // passes the read cursor), not by orderedRemove memmoving the tail per
-    // reap; their relative order, which the id-ordered enumerate walk reads,
-    // is unchanged.
-    var w: usize = 0;
-    for (g_instances.items) |inst| {
-        expireInstanceAt(inst, now);
-        if (inst.status == .complete) {
-            destroyInstance(inst);
-            continue;
-        }
-        g_instances.items[w] = inst;
-        w += 1;
-    }
-    g_instances.shrinkRetainingCapacity(w);
+    // One pass, one clock reading: expireAndReapInstances expires and drops
+    // each instance in the same visit; its playing count is unused here.
+    _ = expireAndReapInstances(now);
 }
 
 pub fn clearQueue() void {
