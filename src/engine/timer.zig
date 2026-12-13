@@ -277,9 +277,20 @@ pub fn stopAllTimers() void {
 /// startAllTimers/stopAllTimers. No-op without a virtual clock.
 pub fn tickAllTimers() void {
     if (!clock_mod.clock.isVirtual()) return;
-    const snapshot = snapshotTimers(alloc_mod.global_allocator, "tickAllTimers") orelse return;
-    defer alloc_mod.global_allocator.free(snapshot);
-    for (snapshot) |t| t.tick();
+    // Fixed-size stack snapshot (the registry is capped at
+    // max_registered_timers): a simulation ticks every period, so a heap
+    // snapshot per call is an allocation on a stepper path. The mutex is
+    // released before the walk, as the heap snapshot released it, and the
+    // copy keeps a callback that registers a timer mid-walk from being
+    // stepped in the same call.
+    var snapshot_buf: [max_registered_timers]*Timer = undefined;
+    const n = blk: {
+        global_timers_mutex.lockUncancelable(io);
+        defer global_timers_mutex.unlock(io);
+        @memcpy(snapshot_buf[0..global_timers.items.len], global_timers.items);
+        break :blk global_timers.items.len;
+    };
+    for (snapshot_buf[0..n]) |t| t.tick();
 }
 
 pub fn releaseAllTimers() void {

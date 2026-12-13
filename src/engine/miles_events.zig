@@ -134,7 +134,14 @@ fn globMatchBytes(pat: []const u8, text: []const u8) bool {
     var pi: usize = 0;
     var ti: usize = 0;
     var star: ?usize = null;
+    // Index in `pat` of the byte after the recorded '*', kept with the
+    // '*' so the retry target needs no recomputation.
+    var star_next: usize = 0;
     var star_ti: usize = 0;
+    // Lowered pattern byte at `pi`, computed once per position: the
+    // star-retry path returns to the same byte after each failed
+    // attempt, so re-lowering it per attempt rescanned the same pair.
+    var pat_lower: u8 = if (pat.len > 0) std.ascii.toLower(pat[0]) else 0;
     // Each loop step is charged below, retries included, so a body that
     // rescans text per retry moves the counter on either path out of a
     // star (see the perf gate's long-label walk).
@@ -142,32 +149,93 @@ fn globMatchBytes(pat: []const u8, text: []const u8) bool {
         enumerate_for_test_visits += 1;
         if (pi < pat.len and pat[pi] == '*') {
             star = pi;
+            star_next = pi + 1;
             star_ti = ti;
             pi += 1;
-        } else if (pi < pat.len and (pat[pi] == '?' or std.ascii.toLower(pat[pi]) == std.ascii.toLower(text[ti]))) {
-            const is_question = pat[pi] == '?';
-            pi += 1;
-            ti += 1;
-            // '?' is one character, not one byte: continuation bytes go with
-            // their lead byte, else it matches half a code point.
-            if (is_question) {
+            if (pi < pat.len) pat_lower = std.ascii.toLower(pat[pi]);
+        } else if (star != null and pi < pat.len and pi == star_next and pat_lower != '?' and pat_lower != '*') {
+            // Retry after a '*': find the next text position (at a
+            // character boundary, as '?' requires) whose lowered byte
+            // equals the lowered pattern byte, hoisted above so a retry
+            // does not re-lower the same pattern byte per attempt. The
+            // scan stops at the first continuation byte: a retry start
+            // is never mid-character, and the per-byte path resumes
+            // there on the next step.
+            const want = pat_lower;
+            var matched = false;
+            if (text[ti] & 0xC0 != 0x80 and std.ascii.toLower(text[ti]) == want) {
+                matched = true;
+            } else {
+                var scan = ti + 1;
+                // Stay on character boundaries: stop before a
+                // continuation byte and let the per-byte path take it
+                // (the retry only advances one character).
+                while (scan < text.len and text[scan] & 0xC0 != 0x80) : (scan += 1) {
+                    enumerate_for_test_visits += 1;
+                    if (std.ascii.toLower(text[scan]) == want) {
+                        matched = true;
+                        break;
+                    }
+                }
+                ti = scan;
+                if (!matched) {
+                    // No boundary match in this run: the anchor moves to
+                    // the run's end (every boundary in it mismatched the
+                    // pattern byte), and the next step resumes past the
+                    // continuation byte the scan stopped at.
+                    star_ti = ti;
+                    continue;
+                }
+            }
+            if (matched) {
+                // One byte consumed, as the per-byte path consumed it:
+                // a multi-byte character's remaining pattern bytes match
+                // its remaining text bytes on the next steps.
+                pi += 1;
+                ti += 1;
+                if (pi < pat.len) pat_lower = std.ascii.toLower(pat[pi]);
+                continue;
+            }
+        } else {
+            if (pi >= pat.len) {
+                if (star == null) return false;
+                // Pattern exhausted with text left: retry the suffix
+                // after the star from the next anchor character, as the
+                // mismatch path below does. An empty suffix (the star
+                // ends the pattern) absorbs the rest.
+                pi = star_next;
+                if (pi >= pat.len) return true;
+                star_ti += 1;
+                while (star_ti < text.len and text[star_ti] & 0xC0 == 0x80) : (star_ti += 1) {
+                    enumerate_for_test_visits += 1;
+                }
+                ti = star_ti;
+                pat_lower = std.ascii.toLower(pat[pi]);
+                continue;
+            }
+            if (pat[pi] == '?') {
+                pi += 1;
+                ti += 1;
                 while (ti < text.len and text[ti] & 0xC0 == 0x80) : (ti += 1) {
                     enumerate_for_test_visits += 1;
                 }
-            }
-        } else if (star) |s| {
-            pi = s + 1;
-            // The retry starts at a character boundary, like '?'. Restarting
-            // on a continuation byte lets a pattern byte match the tail of a
-            // character the pattern never named ("*\xA9b" matching
-            // "a<e-acute>b"), so a legacy-code-page label query would select
-            // instances whose labels it does not equal.
-            star_ti += 1;
-            while (star_ti < text.len and text[star_ti] & 0xC0 == 0x80) : (star_ti += 1) {
-                enumerate_for_test_visits += 1;
-            }
-            ti = star_ti;
-        } else return false;
+                if (pi < pat.len) pat_lower = std.ascii.toLower(pat[pi]);
+            } else if (pat_lower == std.ascii.toLower(text[ti])) {
+                pi += 1;
+                ti += 1;
+                if (pi < pat.len) pat_lower = std.ascii.toLower(pat[pi]);
+            } else if (star) |_| {
+                // Retry: restart the pattern after the star one
+                // character past the anchor, at a character boundary.
+                pi = star_next;
+                star_ti += 1;
+                while (star_ti < text.len and text[star_ti] & 0xC0 == 0x80) : (star_ti += 1) {
+                    enumerate_for_test_visits += 1;
+                }
+                ti = star_ti;
+                if (pi < pat.len) pat_lower = std.ascii.toLower(pat[pi]);
+            } else return false;
+        }
     }
     while (pi < pat.len and pat[pi] == '*') : (pi += 1) {
         // The tail skip charges one step per star, like the main loop:
