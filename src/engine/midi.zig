@@ -19,6 +19,7 @@ const maResultDescription = @import("../utils/ma_result.zig").maResultDescriptio
 const limits = @import("../utils/limits.zig");
 const atomic64 = @import("../utils/atomic64.zig");
 const alloc_mod = @import("../utils/allocator.zig");
+const file_io = @import("../utils/file_io.zig");
 // MsPosition owner (filter.zig pattern): taken from digital.zig directly,
 // not through the root hub's Sample alias, so the one MsPosition type is
 // shared without routing the sibling import through root.zig.
@@ -781,7 +782,7 @@ pub const MidiDriver = struct {
         // takes the library's UTF-8 path and opens it as UTF-16;
         // tsf_load_memory keeps the bytes only during the load, so the buffer
         // is freed on the way out.
-        const image = root.readWholeFile(path_z) catch |err| {
+        const image = file_io.readWholeFile(path_z) catch |err| {
             log("loadSoundfont: cannot read '{s}' ({any})\n", .{ filename, err });
             self.allocator.free(path_z);
             return error.SoundFontLoadFailed;

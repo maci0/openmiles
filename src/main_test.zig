@@ -1609,7 +1609,7 @@ test "Sequence initial status is done when uninitialized" {
 test "setLastError and clearLastError" {
     openmiles.setLastError("test error message");
     defer openmiles.clearLastError();
-    try testing.expectEqualStrings("test error message", std.mem.sliceTo(&openmiles.last_error_buf, 0));
+    try testing.expectEqualStrings("test error message", std.mem.sliceTo(openmiles.last_error_buf, 0));
 
     openmiles.clearLastError();
     try testing.expectEqual(@as(u8, 0), openmiles.last_error_buf[0]);
@@ -1625,7 +1625,7 @@ test "AIL_set_error bounds an unterminated caller string" {
         var storage: [65]u8 = @splat(120);
         storage[64] = 0;
         api_digital.AIL_set_error(@ptrCast(&storage));
-        try testing.expectEqual(@as(usize, 64), std.mem.sliceTo(&openmiles.last_error_buf, 0).len);
+        try testing.expectEqual(@as(usize, 64), std.mem.sliceTo(openmiles.last_error_buf, 0).len);
     }
     // The terminator at byte 64 ends at a no-access page: a copy that
     // reads in chunks past the terminator faults, and one that resumes
@@ -1642,11 +1642,11 @@ test "AIL_set_error bounds an unterminated caller string" {
         @memset(storage, 120);
         storage[64] = 0;
         api_digital.AIL_set_error(@ptrCast(storage.ptr));
-        try testing.expectEqual(@as(usize, 64), std.mem.sliceTo(&openmiles.last_error_buf, 0).len);
+        try testing.expectEqual(@as(usize, 64), std.mem.sliceTo(openmiles.last_error_buf, 0).len);
     }
     defer openmiles.clearLastError();
     api_digital.AIL_set_error("terminated message");
-    try testing.expectEqualStrings("terminated message", std.mem.sliceTo(&openmiles.last_error_buf, 0));
+    try testing.expectEqualStrings("terminated message", std.mem.sliceTo(openmiles.last_error_buf, 0));
     api_digital.AIL_set_error(null);
     try testing.expectEqual(@as(u8, 0), openmiles.last_error_buf[0]);
 }
@@ -1654,7 +1654,7 @@ test "AIL_set_error bounds an unterminated caller string" {
 test "setFileError and clearFileError" {
     openmiles.setFileError("file not found");
     defer openmiles.clearFileError();
-    try testing.expectEqualStrings("file not found", std.mem.sliceTo(&openmiles.last_file_error_buf, 0));
+    try testing.expectEqualStrings("file not found", std.mem.sliceTo(openmiles.last_file_error_buf, 0));
 
     openmiles.clearFileError();
     try testing.expectEqual(@as(u8, 0), openmiles.last_file_error_buf[0]);
@@ -1664,7 +1664,7 @@ test "setLastError truncates long messages" {
     const long_msg = @as([300]u8, @splat('A'));
     openmiles.setLastError(&long_msg);
     defer openmiles.clearLastError();
-    const stored = std.mem.sliceTo(&openmiles.last_error_buf, 0);
+    const stored = std.mem.sliceTo(openmiles.last_error_buf, 0);
     try testing.expectEqual(@as(usize, 255), stored.len);
 }
 
@@ -1676,7 +1676,7 @@ test "a shorter error message zeroes the previous tail" {
     openmiles.setLastError(&long_msg);
     openmiles.setLastError("short");
     defer openmiles.clearLastError();
-    const buf = &openmiles.last_error_buf;
+    const buf = openmiles.last_error_buf;
     try testing.expectEqual(@as(u8, 0), buf[5]);
     for (buf[6..]) |b| try testing.expectEqual(@as(u8, 0), b);
 }
@@ -1687,7 +1687,7 @@ test "error buffers neutralize controls and bidi like log records" {
     // the message, so both setters scrub before storing.
     openmiles.setFileErrorFmt("Cannot create '{s}'", .{"evil\r\nfake error \u{202e}exe.wav"});
     defer openmiles.clearFileError();
-    const filed = std.mem.sliceTo(&openmiles.last_file_error_buf, 0);
+    const filed = std.mem.sliceTo(openmiles.last_file_error_buf, 0);
     try testing.expect(std.mem.indexOfScalar(u8, filed, '\n') == null);
     try testing.expect(std.mem.indexOfScalar(u8, filed, '\r') == null);
     try testing.expect(std.mem.indexOf(u8, filed, "\u{202e}") == null);
@@ -1695,7 +1695,7 @@ test "error buffers neutralize controls and bidi like log records" {
 
     openmiles.setLastErrorFmt("bad {s}", .{"a\nb\u{202e}"});
     defer openmiles.clearLastError();
-    const last = std.mem.sliceTo(&openmiles.last_error_buf, 0);
+    const last = std.mem.sliceTo(openmiles.last_error_buf, 0);
     try testing.expect(std.mem.indexOfScalar(u8, last, '\n') == null);
     try testing.expect(std.mem.indexOf(u8, last, "\u{202e}") == null);
     try testing.expect(std.unicode.utf8ValidateSlice(last));
@@ -2449,7 +2449,7 @@ test "setFileError truncates long messages" {
     const long_msg = @as([300]u8, @splat('B'));
     openmiles.setFileError(&long_msg);
     defer openmiles.clearFileError();
-    const stored = std.mem.sliceTo(&openmiles.last_file_error_buf, 0);
+    const stored = std.mem.sliceTo(openmiles.last_file_error_buf, 0);
     try testing.expectEqual(@as(usize, 255), stored.len);
 }
 
@@ -2460,11 +2460,11 @@ test "error and path buffers cut on a character boundary" {
     // a leftover lead byte is a broken sequence to a UTF-8 reader.
     openmiles.setLastError("cannot open \u{1F600}" ++ @as([300]u8, @splat('x')));
     defer openmiles.clearLastError();
-    try testing.expect(std.unicode.utf8ValidateSlice(std.mem.sliceTo(&openmiles.last_error_buf, 0)));
+    try testing.expect(std.unicode.utf8ValidateSlice(std.mem.sliceTo(openmiles.last_error_buf, 0)));
 
     openmiles.setFileError("cannot read \u{00e9}" ++ @as([300]u8, @splat('y')));
     defer openmiles.clearFileError();
-    try testing.expect(std.unicode.utf8ValidateSlice(std.mem.sliceTo(&openmiles.last_file_error_buf, 0)));
+    try testing.expect(std.unicode.utf8ValidateSlice(std.mem.sliceTo(openmiles.last_file_error_buf, 0)));
 
     // The redist bound is MAX_PATH in UTF-16 units, so 200 CJK characters (200
     // units, 600 UTF-8 bytes) are inside it though far past a byte reading of
@@ -6397,7 +6397,7 @@ test "AIL_open_ASI_provider refuses an image past the load bound" {
     image[1] = 'Z';
     const lying: u32 = @intCast(openmiles.max_file_load_bytes + 1);
     try testing.expect(api_rib.AIL_open_ASI_provider(&image, lying) == null);
-    try testing.expect(std.mem.indexOf(u8, std.mem.sliceTo(&openmiles.last_error_buf, 0), "size limit") != null);
+    try testing.expect(std.mem.indexOf(u8, std.mem.sliceTo(openmiles.last_error_buf, 0), "size limit") != null);
 }
 
 test "AIL_WAV_info handles WAVEFORMATEXTENSIBLE PCM (format->1, channel_mask, reject non-PCM)" {

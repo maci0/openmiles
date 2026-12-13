@@ -41,6 +41,20 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+- Extract the error buffers (`setLastError`/`setFileError` and friends) and
+  the VFS whole-file reader (`readWholeFile`, `setFileCallbacks`) from
+  `src/root.zig` into the leaf modules `src/utils/error_state.zig` and
+  `src/utils/file_io.zig`, following the `limits.zig`/`clock.zig` pattern.
+  `src/engine/asi.zig` no longer imports the root hub, and
+  `src/engine/miles_events.zig` reaches the error setters by leaf path
+  (its `getMsCount64` hub import stays: the expiry base is root's).
+  `root.zig` re-exports every moved name under its public spelling;
+  `last_error_buf`/`last_file_error_buf` are now pointer aliases to the
+  leaf buffers (the `clock`/`global_allocator` pattern), so test reads
+  take the alias directly instead of `&openmiles.last_error_buf`.
+- Register `src/utils/error_state.zig` and `src/utils/file_io.zig` in
+  `src/engine_test_root.zig` so their tests are collected.
+
 ## [0.14.23] - 2026-12-13
 
 ### Fixed

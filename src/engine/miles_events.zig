@@ -11,9 +11,14 @@
 //! the Miles* ABI through `enqueueParse`.
 
 const std = @import("std");
-const root = @import("../root.zig");
-// Logger leaf taken by path, not through the hub (asi.zig/filter.zig pattern).
+// Leaf import, not the root hub: the error setters come from their utils
+// owner (asi.zig/filter.zig pattern). The hub import stays only for
+// getMsCount64: its elapsed-since-startup base (rebased by the virtual-clock
+// installs in root.zig) is the domain the api/ expiry polls pass in, so the
+// stamp must read that same base, not the raw leaf clock.
 // io is the single-threaded global, as in input.zig.
+const root = @import("../root.zig");
+const error_state = @import("../utils/error_state.zig");
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
 const log = @import("../utils/logger.zig").log;
 const textkey = @import("../utils/textkey.zig");
@@ -966,18 +971,18 @@ pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []c
     const dur: u32 = soundbank.containerSoundDurationMs(sound) orelse 0;
     const name = alloc_mod.global_allocator.dupeSentinel(u8, sound, 0) catch |err| {
         log("MilesEvents: cannot copy sound name '{s}' ({any}); the instance is not created\n", .{ sound, err });
-        root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
+        error_state.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
         return 0;
     };
     const labels = alloc_mod.global_allocator.dupeSentinel(u8, labels_in, 0) catch |err| {
         log("MilesEvents: cannot copy labels for '{s}' ({any}); the instance is not created\n", .{ sound, err });
-        root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
+        error_state.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
         alloc_mod.global_allocator.free(name);
         return 0;
     };
     const inst = alloc_mod.global_allocator.create(SoundInstance) catch |err| {
         log("MilesEvents: cannot allocate an instance for '{s}' ({any}); the instance is not created\n", .{ sound, err });
-        root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
+        error_state.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
         alloc_mod.global_allocator.free(name);
         alloc_mod.global_allocator.free(labels);
         return 0;
@@ -995,7 +1000,7 @@ pub fn createInstance(queued_id: u64, soundname_full: []const u8, labels_in: []c
     };
     g_instances.append(alloc_mod.global_allocator, inst) catch |err| {
         log("MilesEvents: cannot track instance for '{s}' ({any}); the instance is not created\n", .{ sound, err });
-        root.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
+        error_state.setLastErrorFmt("MilesEvents: cannot create instance for '{s}' ({any})", .{ sound, err });
         destroyInstance(inst);
         return 0;
     };
@@ -1058,7 +1063,7 @@ pub fn enqueueParse(event: ?[*]const u8, user_buffer: ?*anyopaque, ubl: i32, fla
             if (ls.str) |lp| {
                 const dropped = setLimits(lp[0..@intCast(@max(ls.len, 0))]);
                 if (dropped > 0) {
-                    root.setLastErrorFmt("set_limits step: {d} limit entries were malformed and are not enforced", .{dropped});
+                    error_state.setLastErrorFmt("set_limits step: {d} limit entries were malformed and are not enforced", .{dropped});
                 }
             }
         }
@@ -1109,7 +1114,7 @@ pub fn setVar(sys: *EventSystem, name: [*:0]const u8, is_float: bool, ival: i32,
     }
     if (sys.vars.count() >= max_vars_per_system) {
         log("MilesEvents: variable table holds {d} names (the ceiling); refusing new variable '{s}'\n", .{ sys.vars.count(), name });
-        root.setLastErrorFmt("MilesEvents: variable table holds {d} names (the ceiling); variable '{s}' is not set", .{ sys.vars.count(), name });
+        error_state.setLastErrorFmt("MilesEvents: variable table holds {d} names (the ceiling); variable '{s}' is not set", .{ sys.vars.count(), name });
         return;
     }
     // A new name (the case-blind probe above missed), so the table owns a
@@ -1117,13 +1122,13 @@ pub fn setVar(sys: *EventSystem, name: [*:0]const u8, is_float: bool, ival: i32,
     // to stored variables (above) are unaffected.
     if (sys.vars.count() >= max_event_variables) {
         log("MilesEvents: variable cap ({d}) reached; '{s}' is not set\n", .{ max_event_variables, name });
-        root.setLastErrorFmt("MilesEvents: variable cap ({d}) reached; '{s}' is not set", .{ max_event_variables, name });
+        error_state.setLastErrorFmt("MilesEvents: variable cap ({d}) reached; '{s}' is not set", .{ max_event_variables, name });
         return;
     }
     const key = lowerDupe(probe.key) orelse return;
     sys.vars.put(alloc_mod.global_allocator, key, value) catch |err| {
         log("MilesEvents: cannot store variable '{s}' ({any}); the variable is not set\n", .{ name, err });
-        root.setLastErrorFmt("MilesEvents: cannot store variable '{s}' ({any})", .{ name, err });
+        error_state.setLastErrorFmt("MilesEvents: cannot store variable '{s}' ({any})", .{ name, err });
         alloc_mod.global_allocator.free(key);
     };
 }
@@ -1290,12 +1295,12 @@ pub fn enqueueEventStart() i32 {
     defer g_pending_mutex.unlock(io);
     if (g_pending_enqueue.count() >= max_pending_enqueues) {
         log("enqueueEventStart: {d} builder tokens are already pending (the ceiling); token {d} is returned untracked and its builders use the root system\n", .{ max_pending_enqueues, token });
-        root.setLastErrorFmt("enqueueEventStart: too many pending builder tokens ({d} live)", .{max_pending_enqueues});
+        error_state.setLastErrorFmt("enqueueEventStart: too many pending builder tokens ({d} live)", .{max_pending_enqueues});
         return token;
     }
     g_pending_enqueue.put(alloc_mod.global_allocator, token, .{}) catch |err| {
         log("enqueueEventStart: cannot record token {d} ({any}); the event will use the root system\n", .{ token, err });
-        root.setLastErrorFmt("enqueueEventStart: cannot record token {d} ({any})", .{ token, err });
+        error_state.setLastErrorFmt("enqueueEventStart: cannot record token {d} ({any})", .{ token, err });
     };
     return token;
 }

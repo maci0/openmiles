@@ -1,12 +1,11 @@
 //! ASI plugin stream decoder: decoded plugin output presented as a miniaudio source.
 
 const std = @import("std");
-// Hub import kept only for readWholeFile; leaf-only needs (log, fs,
-// ceiling, result text, handle registry, allocator) come from their
-// utils owners so this file does not reach them through the hub
-// (root.zig pattern), and RIB_INTERFACE_ENTRY from its rib/ owner
+// Leaf imports, not the root hub: readWholeFile from its utils/file_io.zig
+// owner (and log, fs, ceiling, result text, handle registry, allocator
+// from their utils owners), and RIB_INTERFACE_ENTRY from its rib/ owner
 // (filter.zig pattern). io is the single-threaded global, as in input.zig.
-const root = @import("../root.zig");
+const file_io = @import("../utils/file_io.zig");
 const rib_provider = @import("../rib/provider.zig");
 const handle_registry = @import("../utils/handle_registry.zig");
 const io: std.Io = std.Io.Threaded.global_single_threaded.io();
@@ -64,7 +63,7 @@ const ASI_Stream_Impl = struct {
         // readWholeFile refuses an empty or past-cap stat, a short read,
         // and a file that grew after its stat, so the decoder's extent is
         // the allocation, never the header's claim.
-        self.image = root.readWholeFile(filename) catch |err| {
+        self.image = file_io.readWholeFile(filename) catch |err| {
             log("ASI_Stream_Impl.open: cannot read '{s}' ({any})\n", .{ filename, err });
             return error.DecoderInitFailed;
         };

@@ -33,6 +33,8 @@ comptime {
     _ = @import("utils/ceilings.zig");
     _ = @import("utils/clock.zig");
     _ = @import("utils/dynlib.zig");
+    _ = @import("utils/error_state.zig");
+    _ = @import("utils/file_io.zig");
     _ = @import("utils/fs_compat.zig");
     _ = @import("utils/handle_registry.zig");
     _ = @import("utils/limits.zig");

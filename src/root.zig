@@ -291,132 +291,41 @@ pub const sample_3d_attr_names = [_][*:0]const u8{
 pub const global_allocator = &@import("utils/allocator.zig").global_allocator;
 
 // --- Error state ---
-
-// Both buffers are process-wide: every API entry point writes them from the
-// calling game thread, and AIL_last_error / AIL_file_error hand out raw
-// pointers into them. Serialized so a reader gets one whole message, not an
-// unterminated body or two threads' messages spliced.
-var error_buf_mutex: std.Io.Mutex = .init;
-
-pub var last_error_buf: [256:0]u8 = @splat(0);
-pub var last_file_error_buf: [256:0]u8 = @splat(0);
-pub fn setLastError(msg: []const u8) void {
-    error_buf_mutex.lockUncancelable(io);
-    defer error_buf_mutex.unlock(io);
-    writeErrorLocked(&last_error_buf, msg);
-}
-
-/// `setLastError` for a message naming the offending value (a file, a sample,
-/// a byte count). A message too long for the buffer says so instead of
-/// leaving a truncation that reads as the whole error.
-pub fn setLastErrorFmt(comptime fmt: []const u8, args: anytype) void {
-    error_buf_mutex.lockUncancelable(io);
-    defer error_buf_mutex.unlock(io);
-    writeErrorFmtLocked(&last_error_buf, fmt, args);
-}
-
-fn writeErrorFmtLocked(buf: *[256:0]u8, comptime fmt: []const u8, args: anytype) void {
-    var scratch: [1024]u8 = undefined;
-    const formatted = std.fmt.bufPrint(&scratch, fmt, args) catch {
-        // A message that does not fit the scratch is reported as too long,
-        // never as a silently cut prefix.
-        writeErrorLocked(buf, "Error message too long");
-        return;
-    };
-    if (formatted.len > buf.len - 1) {
-        writeErrorLocked(buf, "Error message too long");
-        return;
-    }
-    writeErrorLocked(buf, formatted);
-}
-
-pub fn clearLastError() void {
-    error_buf_mutex.lockUncancelable(io);
-    defer error_buf_mutex.unlock(io);
-    last_error_buf[0] = 0;
-}
-
-pub fn setFileError(msg: []const u8) void {
-    error_buf_mutex.lockUncancelable(io);
-    defer error_buf_mutex.unlock(io);
-    writeErrorLocked(&last_file_error_buf, msg);
-}
-
-/// Same as `setFileError`, for a message that names the file it applies to.
-pub fn setFileErrorFmt(comptime fmt: []const u8, args: anytype) void {
-    error_buf_mutex.lockUncancelable(io);
-    defer error_buf_mutex.unlock(io);
-    writeErrorFmtLocked(&last_file_error_buf, fmt, args);
-}
-
-/// Copy into one of the two error buffers. Callers hold error_buf_mutex.
-fn writeErrorLocked(buf: *[256:0]u8, msg: []const u8) void {
-    // Scrub controls/bidi like a log record (these strings name caller
-    // paths and reach `AIL_last_error` verbatim), cut on a character
-    // boundary, and zero the tail past the NUL: a shorter message must
-    // not leave the previous one readable past its terminator.
-    const stored = logger.scrubErrorCopy(buf[0..], msg);
-    const cut = wide.utf8Prefix(stored, buf.len - 1);
-    const len = cut.len;
-    @memset(buf[len + 1 ..], 0);
-    buf[len] = 0;
-}
-
-/// Name a failed open of `path` for `AIL_file_error`.
-///
-/// Actionable cases (permission denial, a name the host rejects, a
-/// directory) get their own message; anything unrecognised carries its error
-/// name rather than reading as "File not found".
-fn setOpenFileError(err: anyerror, path: []const u8) void {
-    switch (err) {
-        error.FileNotFound => setFileError("File not found"),
-        error.AccessDenied => setFileError("File access denied"),
-        error.OutOfMemory => setFileError("Out of memory"),
-        error.NameTooLong => setFileErrorFmt("File name too long: '{s}'", .{path}),
-        error.IsDir => setFileErrorFmt("Path is a directory, not a file: '{s}'", .{path}),
-        else => setFileErrorFmt("Cannot open '{s}': {s}", .{ path, @errorName(err) }),
-    }
-}
-
-pub fn clearFileError() void {
-    error_buf_mutex.lockUncancelable(io);
-    defer error_buf_mutex.unlock(io);
-    last_file_error_buf[0] = 0;
-}
-
-/// A snapshot of one error buffer, copied under error_buf_mutex into a
-/// thread-local. Handing out the shared buffer itself lets a game thread
-/// read it (sliceTo, strcmp) while another thread rewrites it
-/// mid-message; a snapshot is one whole message and stays valid after
-/// the lock drops. One thread-local per buffer kind, so the SDK's
-/// cached-pointer behaviour holds per thread without exposing the
-/// shared buffer to races.
-threadlocal var last_error_snapshot: [256:0]u8 = @splat(0);
-threadlocal var last_file_error_snapshot: [256:0]u8 = @splat(0);
-
-fn snapshotError(buf: *[256:0]u8, snapshot: *[256:0]u8) [*:0]const u8 {
-    error_buf_mutex.lockUncancelable(io);
-    defer error_buf_mutex.unlock(io);
-    @memcpy(snapshot, buf);
-    return snapshot;
-}
-
-pub fn lastErrorSnapshot() [*:0]const u8 {
-    return snapshotError(&last_error_buf, &last_error_snapshot);
-}
-
-pub fn lastFileErrorSnapshot() [*:0]const u8 {
-    return snapshotError(&last_file_error_buf, &last_file_error_snapshot);
-}
+// Defined in utils/error_state.zig (a std/logger/wide leaf) so pure engine
+// files (miles_events.zig) can set errors without importing this hub;
+// re-exported here so `openmiles.setLastError`, `.last_error_buf` and
+// friends keep their spellings for api/ and the tests. `ailFileRead` /
+// `ailFileSize` below keep their file-error calls on the leaf directly.
+const error_state = @import("utils/error_state.zig");
+pub const last_error_buf = &error_state.last_error_buf;
+pub const last_file_error_buf = &error_state.last_file_error_buf;
+pub const setLastError = error_state.setLastError;
+pub const setLastErrorFmt = error_state.setLastErrorFmt;
+pub const clearLastError = error_state.clearLastError;
+pub const setFileError = error_state.setFileError;
+pub const setFileErrorFmt = error_state.setFileErrorFmt;
+pub const clearFileError = error_state.clearFileError;
+pub const lastErrorSnapshot = error_state.lastErrorSnapshot;
+pub const lastFileErrorSnapshot = error_state.lastFileErrorSnapshot;
+const setOpenFileError = error_state.setOpenFileError;
 
 // --- Custom file I/O callbacks ---
-
-// MSS file callbacks (mss.h). FileHandle is a U32 token (4 bytes on x86, same
-// width as a pointer). open RETURNS the file length and fills *FileHandle;
-// seek takes (handle, offset, type) where type is 0=SET, 1=CUR, 2=END.
+// Defined in utils/file_io.zig (a std/fs_compat/limits leaf) so pure engine
+// files (asi.zig and midi.zig) can read whole files
+// without importing this hub; re-exported here so `openmiles.setFileCallbacks`,
+// `.currentFileCallbacks`, `.readWholeFile` and friends keep their spellings.
+const file_io = @import("utils/file_io.zig");
+pub const FileCallbacks = file_io.FileCallbacks;
 pub const SEEK_SET: u32 = 0;
 pub const SEEK_CUR: u32 = 1;
 pub const SEEK_END: u32 = 2;
+pub const setFileCallbacks = file_io.setFileCallbacks;
+pub const currentFileCallbacks = file_io.currentFileCallbacks;
+pub const fileCallbackReadAll = file_io.fileCallbackReadAll;
+pub const fileCallbackReadAllMalloc = file_io.fileCallbackReadAllMalloc;
+pub const fileCallbackReadAllInto = file_io.fileCallbackReadAllInto;
+pub const resolveVfsSize = file_io.resolveVfsSize;
+pub const readWholeFile = file_io.readWholeFile;
 
 /// MSS_FIRST (mss.h): the HMSSENUM seed that starts a walk. Every
 /// index-cursor enumerator decodes it (and null) to index 0, as the
@@ -428,185 +337,6 @@ pub fn enumCursorIndex(cursor: ?*anyopaque) usize {
     if (cursor == null) return 0;
     const raw = @intFromPtr(cursor);
     return if (raw == mss_first) 0 else raw;
-}
-
-const FileCallbacks = struct {
-    open: ?*const fn ([*:0]const u8, *u32) callconv(.winapi) u32 = null,
-    close: ?*const fn (u32) callconv(.winapi) void = null,
-    read: ?*const fn (u32, *anyopaque, u32) callconv(.winapi) u32 = null,
-    seek: ?*const fn (u32, i32, u32) callconv(.winapi) i32 = null,
-};
-
-var file_callbacks: FileCallbacks = .{};
-var file_callbacks_mutex: std.Io.Mutex = .init;
-
-/// Install the app's VFS, or remove it when every argument is null. The four
-/// pointers are published together: a reader copies the whole set, so a load
-/// cannot open with one VFS and read or close with the next one installed.
-/// Argument order matches AIL_set_file_callbacks: open, close, seek, read.
-pub fn setFileCallbacks(
-    open_fn: ?*const fn ([*:0]const u8, *u32) callconv(.winapi) u32,
-    close_fn: ?*const fn (u32) callconv(.winapi) void,
-    seek_fn: ?*const fn (u32, i32, u32) callconv(.winapi) i32,
-    read_fn: ?*const fn (u32, *anyopaque, u32) callconv(.winapi) u32,
-) void {
-    file_callbacks_mutex.lockUncancelable(io);
-    defer file_callbacks_mutex.unlock(io);
-    file_callbacks = .{ .open = open_fn, .close = close_fn, .read = read_fn, .seek = seek_fn };
-}
-
-/// The installed VFS, or null when the app registered no open callback. The
-/// result is a copy, so the caller keeps this generation for the whole load.
-pub fn currentFileCallbacks() ?FileCallbacks {
-    file_callbacks_mutex.lockUncancelable(io);
-    defer file_callbacks_mutex.unlock(io);
-    if (file_callbacks.open == null) return null;
-    return file_callbacks;
-}
-
-/// A VFS file opened and sized, ready for a whole-file read. `close` releases
-/// the handle; on every error path out of `openVfsSized` it has already run,
-/// so a caller that got a value owns exactly one close.
-const VfsOpened = struct {
-    close_fn: *const fn (u32) callconv(.winapi) void,
-    read_fn: *const fn (u32, *anyopaque, u32) callconv(.winapi) u32,
-    handle: u32,
-    size: u32,
-};
-
-/// Open `filename` through the installed VFS and resolve its length.
-/// A 0 size closes the handle and reports FileNotFound (open returns the
-/// length, so 0 names an unopenable file); an oversized report is capped as
-/// the direct path caps it, so a lying or huge stat cannot become an
-/// allocation, or a caller-buffer write, of arbitrary size.
-fn openVfsSized(filename: [*:0]const u8) !VfsOpened {
-    const cbs = currentFileCallbacks() orelse return error.NoCallbacks;
-    const open_fn = cbs.open orelse return error.NoCallbacks;
-    const close_fn = cbs.close orelse return error.NoCallbacks;
-    const read_fn = cbs.read orelse return error.NoCallbacks;
-
-    // open returns the length (0: not opened) and writes the handle out.
-    var handle: u32 = 0;
-    const file_size = resolveVfsSize(cbs, open_fn(filename, &handle), handle);
-    if (file_size == 0) {
-        close_fn(handle);
-        return error.FileNotFound;
-    }
-    if (@as(u64, file_size) > max_file_load_bytes) {
-        close_fn(handle);
-        return error.BadSize;
-    }
-    return .{ .close_fn = close_fn, .read_fn = read_fn, .handle = handle, .size = file_size };
-}
-
-/// Read a whole file via the game's VFS (callbacks must be set) into a fresh
-/// slice from `allocator`, then close it. Free with that allocator: handing
-/// the buffer to a Sample hands over the free, so the allocators must match.
-pub fn fileCallbackReadAll(allocator: std.mem.Allocator, filename: [*:0]const u8) ![]u8 {
-    const opened = try openVfsSized(filename);
-    defer opened.close_fn(opened.handle);
-
-    const buf = try allocator.alloc(u8, opened.size);
-    errdefer allocator.free(buf);
-    const bytes_read = opened.read_fn(opened.handle, buf.ptr, opened.size);
-    if (bytes_read != opened.size) return error.ReadFailed;
-    return buf;
-}
-
-/// Read a whole file via the game's VFS (callbacks must be set) straight into
-/// a fresh malloc'd buffer (free with `std.c.free`), then close it. A caller
-/// handing out malloc'd memory skips the allocator form's second allocation
-/// and memcpy.
-fn fileCallbackReadAllMalloc(filename: [*:0]const u8) ![]u8 {
-    const opened = try openVfsSized(filename);
-    defer opened.close_fn(opened.handle);
-
-    const raw: [*]u8 = @ptrCast(std.c.malloc(opened.size) orelse return error.OutOfMemory);
-    const bytes_read = opened.read_fn(opened.handle, raw, opened.size);
-    if (bytes_read != opened.size) {
-        std.c.free(raw);
-        return error.ReadFailed;
-    }
-    return raw[0..opened.size];
-}
-
-/// Read the whole VFS file into a caller buffer with room for its full length
-/// (the direct path's `dest` capacity contract), then close it. Returns the
-/// byte count read. No allocation, one read, no copy.
-fn fileCallbackReadAllInto(filename: [*:0]const u8, dest: [*]u8) !usize {
-    const opened = try openVfsSized(filename);
-    defer opened.close_fn(opened.handle);
-
-    const bytes_read = opened.read_fn(opened.handle, dest, opened.size);
-    if (bytes_read != opened.size) return error.ReadFailed;
-    return opened.size;
-}
-
-/// Resolve the length `open` reported for the file it just opened on `handle`.
-///
-/// Some VFS open fine but report length 0 until a seek-to-end names the size,
-/// so a 0 result is not yet "not found". Shared by both read paths so they
-/// agree on closing the handle when the size is unresolvable.
-fn resolveVfsSize(cbs: FileCallbacks, reported: u32, handle: u32) u32 {
-    if (reported != 0) return reported;
-    const seek_fn = cbs.seek orelse return 0;
-    const end_pos = seek_fn(handle, 0, SEEK_END);
-    if (end_pos <= 0) return 0;
-    // The following read starts at the file offset, so a failed rewind
-    // (negative position) would read nothing from end-of-file. Refusing the
-    // size makes that the callers' FileNotFound, not a silent zero-byte load
-    // logged as success.
-    if (seek_fn(handle, 0, SEEK_SET) < 0) {
-        log("resolveVfsSize: rewinding a {d}-byte VFS file to its start failed; the size is refused and the handle is closed by the caller\n", .{end_pos});
-        return 0;
-    }
-    return @intCast(end_pos);
-}
-
-/// Read a whole file via the app's file callbacks when set, otherwise directly
-/// from the filesystem. Caller frees the returned buffer with global_allocator.
-pub fn readWholeFile(path: []const u8) ![]u8 {
-    if (currentFileCallbacks() != null) {
-        var zbuf: [std.fs.max_path_bytes:0]u8 = undefined;
-        if (path.len >= zbuf.len) return error.NameTooLong;
-        @memcpy(zbuf[0..path.len], path);
-        zbuf[path.len] = 0;
-        return fileCallbackReadAll(global_allocator.*, @ptrCast(&zbuf));
-    }
-    const f = fs_compat.openFile(io, path, .{}) catch |err| switch (err) {
-        error.FileNotFound => return error.FileNotFound,
-        else => {
-            // Log the cause here, as Sample.loadFromFile's twin does: the
-            // narrowed FileOpenFailed discards it, and the callers above log
-            // only the narrowed error, so a permission denial reads as a
-            // plain open failure with no reason anywhere.
-            log("readWholeFile: cannot open '{s}' ({any})\n", .{ path, err });
-            return error.FileOpenFailed;
-        },
-    };
-    defer f.close(io);
-    const sz = f.length(io) catch |err| {
-        log("readWholeFile: cannot stat '{s}' ({any})\n", .{ path, err });
-        return error.UnknownSize;
-    };
-    if (sz == 0 or sz > max_file_load_bytes) return error.BadSize;
-    const buf = try global_allocator.alloc(u8, @intCast(sz));
-    errdefer global_allocator.free(buf);
-    // A read short of the stat size (an unfinished write) is rejected below.
-    const read_len = fs_compat.readLength(path, buf.len);
-    const n = f.readPositionalAll(io, buf[0..read_len], 0) catch |err| {
-        log("readWholeFile: cannot read '{s}' ({any})\n", .{ path, err });
-        return error.ReadFailed;
-    };
-    if (n < buf.len) {
-        log("readWholeFile: '{s}' ended after {d} of {d} bytes; refusing the truncated image\n", .{ path, n, buf.len });
-        return error.ReadFailed;
-    }
-    if (!sameLengthAfterRead(f, io, sz)) {
-        log("readWholeFile: '{s}' changed size during its read; refusing the image\n", .{path});
-        return error.ReadFailed;
-    }
-    return buf;
 }
 
 // --- AIL file services (shared by api/file.zig and api/v9.zig) ---
@@ -622,7 +352,7 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
         if (dest) |d| {
             // No allocation, so no OutOfMemory arm: only a missing file or a
             // short read can fail.
-            _ = fileCallbackReadAllInto(filename, @as([*]u8, @ptrCast(@alignCast(d)))) catch |err| {
+            _ = file_io.fileCallbackReadAllInto(filename, @as([*]u8, @ptrCast(@alignCast(d)))) catch |err| {
                 setFileError(switch (err) {
                     error.FileNotFound => "File not found",
                     else => "Read failed",
@@ -633,7 +363,7 @@ pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {
         }
         // Straight into the malloc'd buffer the caller frees: one allocation,
         // one read.
-        const buf = fileCallbackReadAllMalloc(filename) catch |err| {
+        const buf = file_io.fileCallbackReadAllMalloc(filename) catch |err| {
             // Name the real failure, not a blanket "not found".
             setFileError(switch (err) {
                 error.FileNotFound => "File not found",
@@ -719,7 +449,7 @@ pub fn ailFileSize(filename: [*:0]const u8) u32 {
         // may now be live, so every path below must close it (an early return
         // would leak one VFS handle per empty or sizeless file).
         var handle: u32 = 0;
-        const size = resolveVfsSize(cbs, open_fn(filename, &handle), handle);
+        const size = file_io.resolveVfsSize(cbs, open_fn(filename, &handle), handle);
         close_fn(handle);
         if (size == 0) {
             setFileError("File not found");
