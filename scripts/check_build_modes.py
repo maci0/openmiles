@@ -194,6 +194,8 @@ def _python_argv_lines(text: str) -> list[tuple[int, str]]:
     The zig element may be a variable or call holding the executable
     (`zig`, `zig_path`, `checked_zig()`): any element whose name
     carries `zig` before the build element names the same command.
+    Either quote style names an element, so a single-quoted argv list
+    reads the same as a double-quoted one instead of dodging the gate.
     """
     lines = text.splitlines()
     groups: list[tuple[int, str]] = []
@@ -208,14 +210,16 @@ def _python_argv_lines(text: str) -> list[tuple[int, str]]:
         depth += ln.count("[") - ln.count("]")
         if depth <= 0 and buffer:
             joined = " ".join(part.strip() for part in buffer)
-            if re.search(r'(?:\b\w*zig\w*\b\s*(?:\([^)]*\))?|"zig")[^\[]*"build"', joined):
+            if re.search(
+                r"""(?:\b\w*zig\w*\b\s*(?:\([^)]*\))?|["']zig["'])[^\[]*["']build["']""", joined
+            ):
                 step = ""
                 opt = ""
-                mode = re.search(r'"-Doptimize=([A-Za-z]+)"', joined)
+                mode = re.search(r"""["']-Doptimize=([A-Za-z]+)["']""", joined)
                 if mode:
                     opt = f" -Doptimize={mode.group(1)}"
-                tail = joined.split('"build"', 1)[1]
-                step_m = re.search(r'"([A-Za-z][\w-]*)"', tail)
+                tail = re.split(r"""["']build["']""", joined, maxsplit=1)[1]
+                step_m = re.search(r"""["']([A-Za-z][\w-]*)["']""", tail)
                 if step_m:
                     step = step_m.group(1)
                 groups.append((start, f"zig build {step}{opt}"))

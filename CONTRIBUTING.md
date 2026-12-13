@@ -251,11 +251,11 @@ binaries are static-pie, so they cannot `dlopen` a plugin, and their
 `plugins/mock.asi` next to its own executable, so it must run
 from `zig-out/bin`, as the recipe does. `make cross` installs a PE plugin at
 that same path, so the target first installs its own native copy
-(`zig build install-harness`); in that order nothing is left over from a
+(`zig build install-harness -Doptimize=ReleaseFast`); in that order nothing is left over from a
 Windows build. A plain `zig build` does not install the harnesses:
 `zig build harnesses -Doptimize=ReleaseFast` compiles all four C harnesses plus `native_rib_test`
 and `mock.asi` (so they cannot break unnoticed) and
-`zig build install-harness` installs `native_rib_test` plus `mock.asi`
+`zig build install-harness -Doptimize=ReleaseFast` installs `native_rib_test` plus `mock.asi`
 (and `test_media/` when present).
 
 The four Windows C harnesses (`play_test`, `midi_test`, `full_suite`, and
