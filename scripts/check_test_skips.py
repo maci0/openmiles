@@ -228,7 +228,16 @@ def windows_skip_problems() -> list[str]:
             problems.append(f"MODE     cannot read {rel_display(source)}: {exc}")
             continue
         where = rel_display(source)
-        if "Report skipped steps" not in text:
+        # Scope each needle to the Report skipped steps block itself: every
+        # needle also occurs as its own step's name and timing line elsewhere
+        # in the file, so a whole-file search passes when the skip report
+        # stopped naming the step, and the skip reads as named.
+        chunks = re.split(r"(?m)^\s*- name: ", text)[1:]
+        chunk = next(
+            (c for c in chunks if c.splitlines()[0].strip() == "Report skipped steps"),
+            None,
+        )
+        if chunk is None:
             problems.append(
                 f"MODE     {where} lost the Report skipped steps block; a green "
                 "Windows leg would read as the full gate"
@@ -239,7 +248,7 @@ def windows_skip_problems() -> list[str]:
             f"'{needle}'; those steps skip on windows-2025 unnamed and a "
             "green Windows leg reads as the full gate"
             for needle in WINDOWS_SKIP_NEEDLES
-            if needle not in text
+            if needle not in chunk
         )
     return problems
 
