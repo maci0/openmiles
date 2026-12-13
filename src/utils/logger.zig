@@ -155,7 +155,9 @@ fn applyBuildDefaults() void {
 /// Whether `value` names a DOS/Windows device or a POSIX device node the log
 /// must not open: the final component's stem is CON/PRN/AUX/NUL/CLOCK$/
 /// COM1-9/LPT1-9 (case-insensitive, trailing dot/space stripped as Windows
-/// strips them), or the path is exactly a well-known device node
+/// strips them, stem ending at the first '.' or ':' so an NTFS stream
+/// spelling "CON:stream" is the device, not a file), or the path is exactly
+/// a well-known device node
 /// (/dev/null, /dev/zero, /dev/full, /dev/stdout, /dev/stderr, /dev/stdin,
 /// /dev/tty, /dev/console, /dev/ptmx, /dev/random, /dev/urandom, a
 /// /dev/ttyN terminal, or under /dev/pts/ or /dev/fd/). Checked lexically,
@@ -185,7 +187,7 @@ fn isDeviceLogPath(value: []const u8) bool {
     }
     const base = if (std.mem.lastIndexOfAny(u8, value, "/\\")) |sep| value[sep + 1 ..] else value;
     if (base.len == 0) return false;
-    var stem_end = std.mem.indexOfScalar(u8, base, '.') orelse base.len;
+    var stem_end = std.mem.indexOfAny(u8, base, ".:") orelse base.len;
     while (stem_end > 0 and (base[stem_end - 1] == ' ' or base[stem_end - 1] == '.')) stem_end -= 1;
     const stem = base[0..stem_end];
     const fixed = [_][]const u8{ "CON", "PRN", "AUX", "NUL", "CLOCK$" };
@@ -1113,6 +1115,19 @@ test "OPENMILES_LOG_PATH naming a device keeps the default log path" {
     for ([_][]const u8{ " NUL", "NUL ", " nul ", "\t/dev/null" }) |v| {
         applyLogPath(v);
         try testing.expectEqualStrings(default_log_name, logPath());
+    }
+    // An NTFS stream spelling of a device is still the device: Windows
+    // resolves "CON:stream" (and "NUL:stream", "COM1:x") to the device,
+    // so the stem ends at ':' as it does at '.'. A colon in an ordinary
+    // file name is not a stream on POSIX and its stem is not a device,
+    // so it stays accepted there.
+    for ([_][]const u8{ "CON:stream", "NUL:stream", "COM1:x", "con :stream", "\\\\server\\share\\NUL:stream" }) |v| {
+        applyLogPath(v);
+        try testing.expectEqualStrings(default_log_name, logPath());
+    }
+    for ([_][]const u8{"trace:2026.log"}) |v| {
+        applyLogPath(v);
+        try testing.expectEqualStrings(v, logPath());
     }
     setDefaultLogPath();
 }
