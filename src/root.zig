@@ -163,6 +163,7 @@ pub const Interface = rib_mod.Interface;
 pub const InterfaceEntry = rib_mod.InterfaceEntry;
 pub const RIB_INTERFACE_ENTRY = rib_mod.RIB_INTERFACE_ENTRY;
 pub const RIB_ENTRY_TYPE = rib_mod.RIB_ENTRY_TYPE;
+pub const RIB_DATA_SUBTYPE = rib_mod.RIB_DATA_SUBTYPE;
 pub const RIB_Main_ptr = rib_mod.RIB_Main_ptr;
 pub const callStaticRibMain = rib_mod.callStaticRibMain;
 

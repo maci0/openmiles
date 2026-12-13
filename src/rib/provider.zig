@@ -23,6 +23,18 @@ pub const RIB_ENTRY_TYPE = enum(u32) {
     RIB_ATTRIBUTE = 1,
 };
 
+/// RIB_DATA_SUBTYPE (rib.cpp): how `RIB_type_string` formats a datum. The
+/// readonly flag (0x80000000) is stripped before the switch, so the closed
+/// set is the six values below; any other word takes the decimal arm.
+pub const RIB_DATA_SUBTYPE = enum(u32) {
+    RIB_DEC = 1,
+    RIB_HEX = 2,
+    RIB_FLOAT = 3,
+    RIB_PERCENT = 4,
+    RIB_BOOL = 5,
+    RIB_STRING = 6,
+};
+
 pub const RIB_INTERFACE_ENTRY = extern struct {
     entry_type: RIB_ENTRY_TYPE,
     name: [*c]const u8,

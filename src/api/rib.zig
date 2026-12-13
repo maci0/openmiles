@@ -741,21 +741,22 @@ threadlocal var type_string_buf: [256]u8 = undefined;
 pub fn RIB_type_string(data: ?*const anyopaque, subtype: u32) callconv(.c) [*:0]const u8 {
     const d = data orelse return "";
     const st = subtype & ~@as(u32, 0x80000000);
+    const t = openmiles.RIB_DATA_SUBTYPE;
     const slice: []const u8 = switch (st) {
-        2 => std.fmt.bufPrint(&type_string_buf, "0x{X}", .{@as(*align(1) const i32, @ptrCast(d)).*}) catch {
+        @backingInt(t.RIB_HEX) => std.fmt.bufPrint(&type_string_buf, "0x{X}", .{@as(*align(1) const i32, @ptrCast(d)).*}) catch {
             log("RIB_type_string: cannot format subtype {d}; returning an empty string\n", .{st});
             return "";
         },
-        3 => std.fmt.bufPrint(&type_string_buf, "{d:.1}", .{@as(*align(1) const f32, @ptrCast(d)).*}) catch {
+        @backingInt(t.RIB_FLOAT) => std.fmt.bufPrint(&type_string_buf, "{d:.1}", .{@as(*align(1) const f32, @ptrCast(d)).*}) catch {
             log("RIB_type_string: cannot format subtype {d}; returning an empty string\n", .{st});
             return "";
         },
-        4 => std.fmt.bufPrint(&type_string_buf, "{d:.1}%", .{@as(*align(1) const f32, @ptrCast(d)).*}) catch {
+        @backingInt(t.RIB_PERCENT) => std.fmt.bufPrint(&type_string_buf, "{d:.1}%", .{@as(*align(1) const f32, @ptrCast(d)).*}) catch {
             log("RIB_type_string: cannot format subtype {d}; returning an empty string\n", .{st});
             return "";
         },
-        5 => if (@as(*align(1) const i32, @ptrCast(d)).* != 0) "True" else "False",
-        6 => return @as(*align(1) const [*:0]const u8, @ptrCast(d)).*,
+        @backingInt(t.RIB_BOOL) => if (@as(*align(1) const i32, @ptrCast(d)).* != 0) "True" else "False",
+        @backingInt(t.RIB_STRING) => return @as(*align(1) const [*:0]const u8, @ptrCast(d)).*,
         else => std.fmt.bufPrint(&type_string_buf, "{d}", .{@as(*align(1) const i32, @ptrCast(d)).*}) catch {
             log("RIB_type_string: cannot format subtype {d}; returning an empty string\n", .{st});
             return "";
