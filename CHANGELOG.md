@@ -41,6 +41,24 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.35] - 2026-12-13
+
+### Fixed
+
+- Re-anchor 81 stale `docs/THREAT_MODEL.md` references in
+  `src/engine/digital.zig` (shift +2 from `dc7bdcf`) with
+  `make update-threat-model`; all 1248 references now resolve.
+- Correct the agent rules in `AGENTS.md` and
+  `.github/copilot-instructions.md`: `make lint` runs
+  `scripts/check_threat_model_refs.py` and
+  `scripts/check_release_version.py` directly, not the
+  `check-threat-model` / `check-release-version` make targets; the
+  release-version gate also fails a tree with no git history (a
+  `git archive` export), not only a shallow clone; and a post-cut
+  change is cut by bumping `.version` in `build.zig.zon`, moving the
+  notes under `## [<next>] - <date>` with footer compare links, and
+  running `make update-sbom`, in the same commit.
+
 ## [0.14.34] - 2026-12-13
 
 ### Fixed
@@ -4898,7 +4916,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.34...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.35...HEAD
+[0.14.35]: https://github.com/maci0/openmiles/compare/v0.14.34...v0.14.35
 [0.14.34]: https://github.com/maci0/openmiles/compare/v0.14.33...v0.14.34
 [0.14.33]: https://github.com/maci0/openmiles/compare/v0.14.32...v0.14.33
 [0.14.32]: https://github.com/maci0/openmiles/compare/v0.14.31...v0.14.32

@@ -20,27 +20,33 @@ Every Markdown file and comment you touch:
   examples, or machine-read text (including parsed tables and markers).
 - A `path:line anchor` reference in `docs/THREAT_MODEL.md` names the line
   holding `anchor`. After an edit shifts lines in a referenced file, run
-  `make update-threat-model`: it drives `scripts/check_threat_model_refs.py
-  --update`, which re-anchors by the one line shift that accounts for most
-  of a file's stale references and prints each move for review. A reference
-  that shift does not explain is left untouched and reported with the lines
-  its anchor now sits on, if any; the command exits nonzero until you
-  re-aim those by hand. `make lint` re-checks them via `check-threat-model`.
+  `make update-threat-model` and review each printed move. It re-anchors
+  by the one line shift that accounts for most of a file's stale
+  references; a reference that shift does not explain is left untouched
+  and reported with the lines its anchor now sits on, if any. Re-aim
+  those by hand until the command exits zero. `make lint` runs the same
+  check (`scripts/check_threat_model_refs.py`).
 - Comment-only edits: run `make lint` only, never `make test` (it cannot
   see comments).
-- Fresh clone: `make setup` is the entry point once `uv` is on PATH (runs
-  `check-setup`, `setup-tools`, `check-setup` again; see
-  [CONTRIBUTING.md](CONTRIBUTING.md) "Setup"). `make lint` may fail its
-  release-version gate on a shallow clone (unread cut history), so run
-  `git fetch --unshallow` first if needed.
-- `zig fmt --check` (in `make lint`) checks comment indentation in `.zig`
-  and `.zon` files; `make format` runs `zig fmt .` and `ruff format .`.
+- Fresh clone: `make setup` is the entry point once `uv` is on PATH
+  (see [CONTRIBUTING.md](CONTRIBUTING.md) "Setup"). `make lint` fails
+  its release-version gate on a shallow clone (unread cut history) and
+  on a tree with no git history; run `git fetch --unshallow` first if
+  needed.
+- `zig fmt --check` (in `make lint`) checks comment indentation in
+  `.zig` and `.zon` files; `make format` runs `zig fmt .` and
+  `ruff format .`.
 - Published `CHANGELOG.md` sections are immutable. Cut a release only
   as [CONTRIBUTING.md](CONTRIBUTING.md) "Before you push" and
-  [CHANGELOG.md](CHANGELOG.md) "Release process" prescribe. Enforced by
-  `make check-release-version` (in `make lint`) for consumer-facing
-  changes (`CONSUMER_PATHS` in `scripts/check_release_version.py`):
-  record one under `## [Unreleased]` in a commit at or after it, before
-  its cut commit, never only in the cut commit itself; never extend a
-  cut section: a post-cut change goes under `## [Unreleased]` of the
-  next version, cut the same way.
+  [CHANGELOG.md](CHANGELOG.md) "Release process" prescribe, bump
+  `.version` in `build.zig.zon` with the cut in the same commit (never
+  on the tag itself), and run `make update-sbom`. Enforced by
+  `scripts/check_release_version.py` (the `check-release-version`
+  target, in `make lint`): a consumer-facing change (`CONSUMER_PATHS`
+  in that script) needs a `CHANGELOG.md` entry at or after it and
+  before its cut commit, never only in the cut commit itself. A change
+  landing after its version's section is cut goes under
+  `## [Unreleased]` of the next version: bump `.version`, move the
+  notes under `## [<next>] - <date>` with footer compare links, and
+  run `make update-sbom` in that commit, never by extending the cut
+  section.
