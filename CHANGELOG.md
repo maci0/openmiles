@@ -55,6 +55,25 @@ OpenMiles records notable changes using
 - Register `src/utils/error_state.zig` and `src/utils/file_io.zig` in
   `src/engine_test_root.zig` so their tests are collected.
 
+## [0.14.24] - 2026-12-13
+
+### Fixed
+
+- Threat-model `path:line anchor` references into `src/main_test.zig` and
+  `src/utils/dynlib.zig` drifted by the lock/dynlib/skip-gate test
+  tightening and now resolve again (`make update-threat-model`), so
+  `make check-threat-model` no longer fails its nine stale anchors,
+  naming the concurrent `setAutoUpdate`, guard-page WAV-hint, and
+  dynlib double-close tests at their current lines.
+
+### Changed
+
+- `RIB_type_string` now switches on the named closed set
+  `RIB_DATA_SUBTYPE` (`RIB_DEC`/`RIB_HEX`/`RIB_FLOAT`/`RIB_PERCENT`/
+  `RIB_BOOL`/`RIB_STRING`, exported from `src/root.zig`) instead of
+  bare subtype literals; any other word still takes the decimal arm,
+  so no export or formatting behaviour changes.
+
 ## [0.14.23] - 2026-12-13
 
 ### Fixed
@@ -4599,7 +4618,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.23...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.24...HEAD
+[0.14.24]: https://github.com/maci0/openmiles/compare/v0.14.23...v0.14.24
 [0.14.23]: https://github.com/maci0/openmiles/compare/v0.14.22...v0.14.23
 [0.14.22]: https://github.com/maci0/openmiles/compare/v0.14.21...v0.14.22
 [0.14.21]: https://github.com/maci0/openmiles/compare/v0.14.20...v0.14.21

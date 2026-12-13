@@ -28,9 +28,10 @@ Every Markdown file and comment you touch:
   re-aim those by hand. `make lint` re-checks them via `check-threat-model`.
 - Comment-only edits: run `make lint` only, never `make test` (it cannot
   see comments).
-- Fresh clone: `make setup` is the entry point (runs `check-setup`,
-  `setup-tools`, `check-setup` again; see [CONTRIBUTING.md](CONTRIBUTING.md)
-  "Setup"). `make lint` fails closed on shallow clones, so run
+- Fresh clone: `make setup` is the entry point once `uv` is on PATH (runs
+  `check-setup`, `setup-tools`, `check-setup` again; see
+  [CONTRIBUTING.md](CONTRIBUTING.md) "Setup"). `make lint` may fail its
+  release-version gate on a shallow clone (unread cut history), so run
   `git fetch --unshallow` first if needed.
 - `zig fmt --check` (in `make lint`) checks comment indentation in `.zig`
   and `.zon` files; `make format` runs `zig fmt .` and `ruff format .`.
