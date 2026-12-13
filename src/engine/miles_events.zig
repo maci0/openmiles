@@ -988,13 +988,31 @@ pub fn systemCount() usize {
     return n;
 }
 
+/// Whether `sys` is already in the g_root list. Caller holds stateLock.
+fn systemListed(sys: *EventSystem) bool {
+    var s = g_root;
+    while (s) |cur| : (s = cur.next) {
+        if (cur == sys) return true;
+    }
+    return false;
+}
+
 pub fn installSystem(sys: *EventSystem) void {
+    // Naturally idempotent: a retried install of a system already in the
+    // list must not splice it ahead of itself (sys.next = sys). Such a
+    // cycle hangs every g_root walk (systemCount, resolveSystem) and
+    // double-frees the system in shutdownAllSystems.
+    if (systemListed(sys)) return;
     sys.next = g_root;
     g_root = sys;
 }
 
 // Append at the tail so the root stays at index 0 (MilesAddEventSystem).
 pub fn appendSystem(sys: *EventSystem) void {
+    // As installSystem: a repeat append finds the system already listed
+    // and changes nothing, instead of linking the tail to a member
+    // (a cycle) or one system twice (a double-free at shutdown).
+    if (systemListed(sys)) return;
     if (g_root) |r| {
         var tail = r;
         while (tail.next) |n| tail = n;
@@ -1590,4 +1608,31 @@ test "glob: '?' consumes one character, '*' any run" {
     // ASCII behavior is unchanged: every retry position is already a boundary.
     try testing.expect(globMatch("*bcd", "abcd"));
     try testing.expect(!globMatch("*bce", "abcd"));
+}
+
+test "installSystem and appendSystem are idempotent" {
+    const saved = g_root;
+    defer g_root = saved;
+    g_root = null;
+    const a = try alloc_mod.global_allocator.create(EventSystem);
+    defer alloc_mod.global_allocator.destroy(a);
+    a.* = .{};
+    const b = try alloc_mod.global_allocator.create(EventSystem);
+    defer alloc_mod.global_allocator.destroy(b);
+    b.* = .{};
+    defer a.next = null;
+    defer b.next = null;
+    installSystem(a);
+    installSystem(a);
+    try testing.expectEqual(@as(usize, 1), systemCount());
+    appendSystem(b);
+    appendSystem(a);
+    appendSystem(b);
+    installSystem(b);
+    try testing.expectEqual(@as(usize, 2), systemCount());
+    try testing.expectEqual(a, resolveSystem(0).?);
+    try testing.expectEqual(b, resolveSystem(@intFromPtr(b)).?);
+    try testing.expectEqual(a, g_root.?);
+    try testing.expectEqual(b, a.next.?);
+    try testing.expectEqual(@as(?*EventSystem, null), b.next);
 }

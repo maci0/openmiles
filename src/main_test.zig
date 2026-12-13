@@ -4773,6 +4773,67 @@ test "Sample loadFromMemory then start and stop lifecycle" {
     try testing.expectEqual(openmiles.SampleStatus.done, sample.status());
 }
 
+test "concurrent AIL_resume_sample claims one start" {
+    // Threads racing one resume (retried resume after pause) are one
+    // logical operation: the loser of the claim must not call
+    // ma_sound_start again on the running voice. The barrier starts all
+    // threads together: a load-then-store guard on is_started (all read
+    // false while paused) let every thread through.
+    const allocator = testing.allocator;
+    const s = try loadedSample(allocator, 44100 * 2 * 2, 1, 44100);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+    s.start();
+    s.pause();
+    try testing.expect(s.is_paused.load(.acquire));
+
+    const Cb = struct {
+        var gate: std.atomic.Value(u32) = .init(0);
+        fn resumer(sample: *openmiles.Sample) void {
+            while (gate.load(.acquire) == 0) std.atomic.spinLoopHint();
+            sample.resumePlayback();
+        }
+    };
+    Cb.gate.store(0, .release);
+    var threads: [8]std.Thread = undefined;
+    for (&threads) |*t| t.* = try std.Thread.spawn(.{}, Cb.resumer, .{s});
+    Cb.gate.store(1, .release);
+    for (threads) |t| t.join();
+    // One claim: started, no longer paused, and a further sequential
+    // resume stays a no-op (same state as one resume).
+    try testing.expectEqual(openmiles.SampleStatus.playing, s.status());
+    try testing.expect(s.is_started.load(.acquire));
+    try testing.expect(!s.is_paused.load(.acquire));
+    const before = s.getMsPosition().current;
+    s.resumePlayback();
+    try testing.expectEqual(openmiles.SampleStatus.playing, s.status());
+    try testing.expect(s.getMsPosition().current >= before);
+}
+
+test "Sample3D resume twice keeps one play" {
+    // Sequential repeat, as the 2D case: resume after pause starts once;
+    // a second resume must not restart the voice.
+    const allocator = testing.allocator;
+    const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);
+    defer driver.deinit();
+    const wav = try zeroWav(allocator);
+    defer allocator.free(wav);
+    const s3 = try openmiles.Sample3D.init(driver);
+    defer s3.deinit();
+    try s3.loadFromMemory(wav, true);
+    s3.start();
+    s3.pause();
+    try testing.expect(s3.is_paused.load(.acquire));
+    s3.resumePlayback();
+    try testing.expectEqual(openmiles.SampleStatus.playing, s3.status());
+    try testing.expect(s3.is_started.load(.acquire));
+    try testing.expect(!s3.is_paused.load(.acquire));
+    s3.resumePlayback();
+    try testing.expectEqual(openmiles.SampleStatus.playing, s3.status());
+    try testing.expect(s3.is_started.load(.acquire));
+}
+
 test "paused 2D sample reports SMP_PLAYING, paused 3D reports SMP_STOPPED" {
     // MSS quirk: a paused 2D sample keeps reporting SMP_PLAYING (4), but a
     // paused 3D sample reports SMP_STOPPED (8). Games poll these to decide

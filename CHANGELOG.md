@@ -41,6 +41,18 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.28] - 2026-12-13
+
+### Fixed
+
+- Re-running `MilesStartupEventSystem`/`MilesAddEventSystem` helpers
+  (`installSystem`/`appendSystem`) and sample resumes is now safe:
+  installing an already-listed event system no longer splices it into
+  the list twice (a cycle hanging later walks and double-freeing at
+  shutdown), and concurrent `AIL_resume_sample`/`AIL_resume_3D_sample`
+  calls claim one start instead of each calling `ma_sound_start` on the
+  same voice.
+
 ## [0.14.27] - 2026-12-13
 
 ### Fixed
@@ -4736,7 +4748,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.27...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.28...HEAD
+[0.14.28]: https://github.com/maci0/openmiles/compare/v0.14.27...v0.14.28
 [0.14.27]: https://github.com/maci0/openmiles/compare/v0.14.26...v0.14.27
 [0.14.26]: https://github.com/maci0/openmiles/compare/v0.14.25...v0.14.26
 [0.14.25]: https://github.com/maci0/openmiles/compare/v0.14.24...v0.14.25

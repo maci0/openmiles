@@ -2665,21 +2665,30 @@ pub const Sample = struct {
         // covers a scheduled-but-not-yet-audible start, which status()
         // would miss. Paused, stopped and fresh/done voices have it clear
         // and still start here (legacy resume starts a newly loaded sample).
-        if (self.is_started.load(.acquire) and !self.is_paused.load(.acquire)) return;
-        if (self.is_initialized) {
-            // Legacy MSS AIL_resume_sample also starts a newly loaded sample,
-            // without resetting loop state. A failed start keeps the flags.
-            const start_result = ma.ma_sound_start(&self.sound);
-            if (start_result != ma.MA_SUCCESS) {
-                log("Sample.resumePlayback: ma_sound_start failed ({d}: {s}); the sample state is unchanged\n", .{ start_result, maResultDescription(start_result) });
-                return;
-            }
-            self.is_paused.store(false, .release);
-            self.is_started.store(true, .release);
-            // Resuming a finished sample restarts it: clear SMP_DONE (from
-            // AIL_end_sample or reaching the end).
-            self.is_done.store(false, .release);
+        // The claim is one CAS, as in start(): two concurrent resumes both
+        // reading is_started false (paused, stopped, fresh or done voice)
+        // would each call ma_sound_start; the loser falls out here. The
+        // claim covers the paused case too: pause() clears is_started, so
+        // the CAS succeeds for the one resume that then clears is_paused.
+        // A failed start and the uninitialized path release the claim with
+        // the flags unchanged, so a retry can still start.
+        if (self.is_started.cmpxchgStrong(false, true, .acq_rel, .acquire) != null) return;
+        if (!self.is_initialized) {
+            self.is_started.store(false, .release);
+            return;
         }
+        // Legacy MSS AIL_resume_sample also starts a newly loaded sample,
+        // without resetting loop state. A failed start keeps the flags.
+        const start_result = ma.ma_sound_start(&self.sound);
+        if (start_result != ma.MA_SUCCESS) {
+            log("Sample.resumePlayback: ma_sound_start failed ({d}: {s}); the sample state is unchanged\n", .{ start_result, maResultDescription(start_result) });
+            self.is_started.store(false, .release);
+            return;
+        }
+        self.is_paused.store(false, .release);
+        // Resuming a finished sample restarts it: clear SMP_DONE (from
+        // AIL_end_sample or reaching the end).
+        self.is_done.store(false, .release);
     }
 
     pub fn status(self: *Sample) SampleStatus {
@@ -3715,19 +3724,23 @@ pub const Sample3D = struct {
         // As Sample.resumePlayback: a repeat resume of a started voice is a
         // no-op; paused, stopped and fresh/done voices still start here, so
         // AIL_resume_3D_sample continues after AIL_stop_3D_sample (which
-        // clears is_paused) as AIL_resume_sample does after stop.
-        if (self.is_started.load(.acquire) and !self.is_paused.load(.acquire)) return;
-        if (self.is_initialized) {
-            // Clear the stopped/done flags only if the start succeeded.
-            const start_result = ma.ma_sound_start(&self.sound);
-            if (start_result != ma.MA_SUCCESS) {
-                log("Sample3D.resumePlayback: ma_sound_start failed ({d}: {s}); the sample state is unchanged\n", .{ start_result, maResultDescription(start_result) });
-                return;
-            }
-            self.is_paused.store(false, .release);
-            self.is_started.store(true, .release);
-            self.is_done.store(false, .release);
+        // clears is_paused) as AIL_resume_sample does after stop. One CAS
+        // claims the resume: concurrent repeats cannot both ma_sound_start.
+        // Failure and the uninitialized path release the claim unchanged.
+        if (self.is_started.cmpxchgStrong(false, true, .acq_rel, .acquire) != null) return;
+        if (!self.is_initialized) {
+            self.is_started.store(false, .release);
+            return;
         }
+        // Clear the stopped/done flags only if the start succeeded.
+        const start_result = ma.ma_sound_start(&self.sound);
+        if (start_result != ma.MA_SUCCESS) {
+            log("Sample3D.resumePlayback: ma_sound_start failed ({d}: {s}); the sample state is unchanged\n", .{ start_result, maResultDescription(start_result) });
+            self.is_started.store(false, .release);
+            return;
+        }
+        self.is_paused.store(false, .release);
+        self.is_done.store(false, .release);
     }
 
     pub fn status(self: *Sample3D) SampleStatus {
