@@ -261,8 +261,6 @@ test "openmiles.FileType carries exactly the AILFILETYPE_* set mss.h declares" {
 
 fn aILFileTypeComptime(comptime name: []const u8) ?i32 {
     return comptime blk: {
-        const upper = [_]u8{};
-        _ = upper;
         for (file_type_constants.items[0..file_type_constants.len]) |c| {
             if (fileTypeNameMatches(name, c.name)) break :blk c.value;
         }

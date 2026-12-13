@@ -1108,8 +1108,7 @@ test "closeAllBanks forces still-open banks out of the registry" {
     std.mem.writeInt(i32, img[off_version..][0..4], @bitCast(BANK_VERSION), .little);
     std.mem.writeInt(i32, img[off_meta_size..][0..4], @intCast(header_size), .little);
     try testing.expectEqual(@as(u32, 0), loadedCount());
-    const leaked = try loadFromMemory(testing.allocator, "leaked.mbnk", &img);
-    _ = leaked;
+    _ = try loadFromMemory(testing.allocator, "leaked.mbnk", &img);
     try testing.expectEqual(@as(u32, 1), loadedCount());
     closeAllBanks();
     try testing.expectEqual(@as(u32, 0), loadedCount());

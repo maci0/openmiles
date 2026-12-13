@@ -513,7 +513,6 @@ const testing = std.testing;
 
 test "writeAll stores the bytes and syncs before reporting" {
     defer fault = null;
-    fault = null;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const io = std.Io.Threaded.global_single_threaded.io();

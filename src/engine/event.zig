@@ -908,10 +908,8 @@ test "nextStep tolerates CRLF between steps" {
     // inter-step CRLF must not end the walk: with it, the cursor lands on
     // CR, whose type tag is out of range, and the ramp decode dropped
     // the following clear_state.
-    const ramp = ":n;l;1.5;tg;0;0;2;\r\n";
-    const mid = nextStep(ramp, &step, &scratch) orelse return error.TestUnexpectedResult;
+    _ = nextStep(":n;l;1.5;tg;0;0;2;\r\n", &step, &scratch) orelse return error.TestUnexpectedResult;
     try testing.expectEqual(@as(f32, 1.5), step.u.ramp.time);
-    _ = mid;
     const joined = ":n;l;1.5;tg;0;0;2;\r\n<;";
     const first = nextStep(joined, &step, &scratch) orelse return error.TestUnexpectedResult;
     try testing.expectEqual(@as(f32, 1.5), step.u.ramp.time);
