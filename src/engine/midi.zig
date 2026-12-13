@@ -73,8 +73,10 @@ fn tmlPitchBend(m: *tsf.tml_message) u16 {
 /// `f32`, so a lookup returns those bits verbatim instead of dividing per
 /// note. (A stored reciprocal would change bits: 14 of 256 values differ.)
 /// MIDI data bytes are 7-bit (0..127), so a byte above 127 clamps at full
-/// gain instead of scaling past unity (255 -> 2.0).
-const velocityGain: [256]f32 = blk: {
+/// gain instead of scaling past unity (255 -> 2.0). `pub` for the
+/// channel-voice entry point in api/midi.zig, whose note-on divided per
+/// call with the same `@min(b2,127)/127.0` the table holds bit for bit.
+pub const velocityGain: [256]f32 = blk: {
     var table: [256]f32 = undefined;
     for (&table, 0..) |*g, v| g.* = @as(f32, @floatFromInt(@as(u8, @min(v, 127)))) / 127.0;
     break :blk table;

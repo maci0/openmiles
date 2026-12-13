@@ -41,6 +41,16 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.36] - 2026-12-13
+
+### Changed
+
+- Note-on velocity in `AIL_send_channel_voice_message` now reads the
+  bit-identical `velocityGain` table (exported from `engine/midi.zig`
+  through `root.zig`) instead of dividing `@min(b2,127)/127.0` per call.
+  No behavior change: the table test in `engine/midi.zig` pins the
+  lookup bits to the division for every byte value.
+
 ## [0.14.35] - 2026-12-13
 
 ### Fixed
@@ -4924,7 +4934,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.35...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.36...HEAD
+[0.14.36]: https://github.com/maci0/openmiles/compare/v0.14.35...v0.14.36
 [0.14.35]: https://github.com/maci0/openmiles/compare/v0.14.34...v0.14.35
 [0.14.34]: https://github.com/maci0/openmiles/compare/v0.14.33...v0.14.34
 [0.14.33]: https://github.com/maci0/openmiles/compare/v0.14.32...v0.14.33

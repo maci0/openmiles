@@ -340,7 +340,10 @@ pub fn AIL_send_channel_voice_message(mdi_opt: ?*MidiDriver, seq_opt: ?*Sequence
     switch (msg_type) {
         0x80 => tsf_mod.tsf_channel_note_off(sf, channel, b1),
         0x90 => if (b2 > 0) {
-            _ = tsf_mod.tsf_channel_note_on(sf, channel, b1, @as(f32, @floatFromInt(@min(b2, 127))) / 127.0);
+            // velocityGain holds the exact bits of this division for every
+            // byte (test in engine/midi.zig), so the lookup skips the
+            // divide on every note-on instead of recomputing it.
+            _ = tsf_mod.tsf_channel_note_on(sf, channel, b1, openmiles.velocityGain[@intCast(b2)]);
         } else {
             tsf_mod.tsf_channel_note_off(sf, channel, b1);
         },
