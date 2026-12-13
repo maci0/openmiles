@@ -216,6 +216,27 @@ def deterministic_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "GIT_DISCOVERY_ACROSS_FILESYSTEM",
     ):
         env.pop(var, None)
+    # Ambient package-index steering reaches any uv/pip a gate subprocess
+    # might spawn: UV_INDEX / UV_DEFAULT_INDEX and the PIP_* index
+    # variables widen resolution past the named index the same way CPATH
+    # widens a compile, so the direct and make paths must drop them here
+    # as the prescribed installs clear them. A separate loop: the set
+    # above is the five-copy ambient-steering list check-pins holds
+    # byte-equal across build.zig, the Makefile and the shell paths,
+    # which never resolve packages.
+    for var in (
+        "UV_INDEX",
+        "UV_INDEX_URL",
+        "UV_EXTRA_INDEX_URL",
+        "UV_FIND_LINKS",
+        "UV_DEFAULT_INDEX",
+        "UV_NO_CONFIG",
+        "PIP_INDEX_URL",
+        "PIP_EXTRA_INDEX_URL",
+        "PIP_FIND_LINKS",
+        "PIP_NO_INDEX",
+    ):
+        env.pop(var, None)
     if extra:
         env.update(extra)
     return env

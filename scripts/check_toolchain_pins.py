@@ -1210,6 +1210,58 @@ def ambient_index_problems(path, text, match, cmd):
     return bad
 
 
+def gate_index_env_problems():
+    """Report a gate_common drop list missing an index-steering name.
+
+    `uv_index_problems` holds every prescribed install to clearing the
+    ambient index environment on its own logical line, but a gate run
+    directly spawns its subprocesses through `deterministic_env`, which
+    scrubs the C/tar/git steering sets and must scrub the index set too:
+    a name cleared at every install but inherited by a gate subprocess
+    (`UV_INDEX_URL=https://... python3 scripts/check_*.py`) still widens
+    any uv/pip the gate spawns past the named index, so the direct and
+    make paths diverge. The set is stated here once, beside the install
+    clears it mirrors.
+    """
+    names = (
+        "UV_INDEX",
+        "UV_INDEX_URL",
+        "UV_EXTRA_INDEX_URL",
+        "UV_FIND_LINKS",
+        "UV_DEFAULT_INDEX",
+        "UV_NO_CONFIG",
+        "PIP_INDEX_URL",
+        "PIP_EXTRA_INDEX_URL",
+        "PIP_FIND_LINKS",
+        "PIP_NO_INDEX",
+    )
+    text = read(ROOT / "scripts" / "gate_common.py")
+    if text is None:
+        return ["gate_common.py missing"]
+    # The index names ride their own loop after the five-copy steering
+    # loop; search past the first `for var in (` (which is that list).
+    start = text.find("for var in (", text.find("for var in (") + 1)
+    m = AMBIENT_GATE_COMMON_RE.search(text, start) if start >= 0 else None
+    if m is None:
+        print(
+            "scripts/gate_common.py UNPINNED  no deterministic_env drop list",
+            file=sys.stderr,
+        )
+        return ["gate_common.py index env"]
+    got = set(DOUBLE_QUOTED_RE.findall(m.group("body")))
+    bad = []
+    for needle in names:
+        if needle not in got:
+            print(
+                f"scripts/gate_common.py UNPINNED  deterministic_env leaves "
+                f"{needle} ambient, so a gate subprocess resolves past "
+                "the named --default-index",
+                file=sys.stderr,
+            )
+            bad.append("gate_common.py index env")
+    return bad
+
+
 def index_flag_problems(path, text):
     """CLI spellings of index widening: --index-url, --extra-index-url, --find-links.
 
@@ -1494,6 +1546,7 @@ def main():
     problems.extend(tool_install_problems(pins))
     problems.extend(c_flag_problems())
     problems.extend(ambient_steering_problems())
+    problems.extend(gate_index_env_problems())
     problems.extend(readme_zig_problems(floor))
     problems.extend(download_transport_problems())
     problems.extend(action_pin_problems())
