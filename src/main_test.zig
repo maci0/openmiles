@@ -4715,6 +4715,40 @@ test "AIL_start_sample twice in a row does not restart or re-fire SOB" {
     try testing.expect(s.getMsPosition().current >= 500);
 }
 
+test "concurrent AIL_start_sample fires SOB once" {
+    // Two threads racing the same start (a double-click split across the
+    // game and audio threads) are one logical play: the loser of the
+    // is_started claim must not rewind or re-fire SOB. The barrier makes
+    // both threads enter start() together, where a load-then-store guard
+    // lets both through.
+    const allocator = testing.allocator;
+    const s = try loadedSample(allocator, 44100 * 2 * 2, 1, 44100);
+    const drv = s.driver;
+    defer drv.deinit();
+    defer s.deinit();
+
+    const Cb = struct {
+        var count: std.atomic.Value(u32) = .init(0);
+        var gate: std.atomic.Value(u32) = .init(0);
+        fn onSob(_: ?*anyopaque) callconv(.winapi) void {
+            _ = count.fetchAdd(1, .monotonic);
+        }
+        fn starter(sample: *openmiles.Sample) void {
+            while (gate.load(.acquire) == 0) std.atomic.spinLoopHint();
+            sample.start();
+        }
+    };
+    Cb.count.store(0, .release);
+    Cb.gate.store(0, .release);
+    _ = api_digital.AIL_register_SOB_callback(s, @ptrCast(@constCast(&Cb.onSob)));
+    var threads: [8]std.Thread = undefined;
+    for (&threads) |*t| t.* = try std.Thread.spawn(.{}, Cb.starter, .{s});
+    Cb.gate.store(1, .release);
+    for (threads) |t| t.join();
+    try testing.expectEqual(@as(u32, 1), Cb.count.load(.monotonic));
+    try testing.expect(s.is_started.load(.acquire));
+}
+
 test "Sample loadFromMemory then start and stop lifecycle" {
     const allocator = testing.allocator;
     const driver = try openmiles.DigitalDriver.init(allocator, 44100, 16, 2);

@@ -63,6 +63,9 @@ OpenMiles records notable changes using
   reports: `wavInfoBounded` clamps it to what the blocks present can
   decode, `wrapAdpcmInWav` refuses a total the blocks cannot hold, and
   `AIL_decompress_ADPCM` never zero-extends past the decoded frames.
+- A repeated `AIL_start_sample` from two threads at once claimed one play
+  per thread, rewinding the voice and firing SOB twice; the start claim
+  is now one compare-exchange, so concurrent duplicates start once.
 
 ## [0.14.24] - 2026-12-13
 

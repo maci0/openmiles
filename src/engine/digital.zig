@@ -2535,8 +2535,10 @@ pub const Sample = struct {
         // schedule is not yet audible, so ma_sound_is_playing alone would
         // miss it; is_started covers it. Re-scheduling clears is_started
         // first (see AIL_schedule_start_sample), so an explicit new start
-        // time still restarts.
-        if (self.is_started.load(.acquire)) return;
+        // time still restarts. The claim is one CAS, not load-then-store:
+        // two concurrent starts both reading false would rewind, re-seed
+        // the loop budget and re-fire SOB, so the loser must fall out here.
+        if (self.is_started.cmpxchgStrong(false, true, .acq_rel, .acquire) != null) return;
         self.loops_remaining.store(self.loop_count, .release);
         self.is_done.store(false, .release);
         // Arm this play's end delivery: a duplicate bridge fire of the same
@@ -2545,7 +2547,6 @@ pub const Sample = struct {
         self.is_paused.store(false, .release);
         self.was_stopped.store(false, .release);
         self.has_played.store(true, .release);
-        self.is_started.store(true, .release);
         self.scheduled_start_frames = 0;
         // Clear the reported schedule with the voice's, or
         // AIL_sample_schedule_time reports a stale start.
@@ -3629,14 +3630,15 @@ pub const Sample3D = struct {
 
     pub fn start(self: *Sample3D) void {
         // As Sample.start: a repeat start of a playing voice must not rewind.
-        if (self.is_started.load(.acquire)) return;
+        // One CAS claims the play (see Sample.start): concurrent duplicate
+        // starts cannot both pass a load-then-store check.
+        if (self.is_started.cmpxchgStrong(false, true, .acq_rel, .acquire) != null) return;
         self.loops_remaining.store(self.loop_count, .release);
         self.is_done.store(false, .release);
         // Arm this play's end delivery (see Sample.start).
         self.eos_claim.store(false, .release);
         self.is_paused.store(false, .release);
         self.was_stopped.store(false, .release);
-        self.is_started.store(true, .release);
         if (self.is_initialized) {
             applyLoopCount(&self.sound, self.loop_count);
             // SDK AIL_API_start_3D_sample rewinds (AIL_resume_3D_sample

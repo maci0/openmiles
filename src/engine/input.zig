@@ -114,6 +114,12 @@ pub const Input = struct {
 
     pub fn start(self: *Input) void {
         if (!self.is_initialized) return;
+        // A repeat start is the same operation: calling ma_device_start on
+        // a running capture device is at best wasted work and at worst a
+        // device error that would flip state back to stopped. The API layer
+        // already no-ops an in-state request; this guard keeps the engine
+        // entry itself safe for direct callers and concurrent duplicates.
+        if (@atomicLoad(i32, &self.state, .acquire) != 0) return;
         // Report "recording" only if the device started, else getInfo hands
         // out an empty buffer while state claims live capture.
         if (ma.ma_device_start(&self.device) == ma.MA_SUCCESS) {
@@ -125,6 +131,7 @@ pub const Input = struct {
 
     pub fn stop(self: *Input) void {
         if (!self.is_initialized) return;
+        if (@atomicLoad(i32, &self.state, .acquire) == 0) return;
         // Store stopped only if the device stopped, as start() does in
         // mirror: a failed stop leaves capture running, and reporting 0
         // would wedge AIL_set_input_state's already-in-state no-op so the
