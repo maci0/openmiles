@@ -11,6 +11,11 @@
 # TOOLS_REQUIREMENTS_SHA256, checked with sha256sum -c): a CRLF checkout
 # changes their bytes and every digest fails, so they stay LF too.
 *.txt text eol=lf
+# The shipped Markdown (README.md, docs/, CHANGELOG.md) rides the release
+# zip and the `zig fetch` package verbatim: a CRLF checkout there changes
+# the archived and fetched bytes for identical sources, so it stays LF
+# for the same reason as the SBOM below.
+*.md text eol=lf
 # The SBOM is compared byte-for-byte by gen_sbom.py --check (read_bytes
 # against LF-only generated text): a CRLF checkout reads as STALE drift
 # that no regeneration on that host can clear, for the same reason.

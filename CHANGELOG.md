@@ -54,6 +54,16 @@ OpenMiles records notable changes using
 - ASI stream attributes now fold like every other name registry
   (case-folded plus NFC): `output bits` answers the same as
   `OUTPUT BITS` instead of a silent 0.
+- A raw `zig build` now refuses a set-but-invalid `SOURCE_DATE_EPOCH`
+  (empty or non-integer), as the Makefile, `gate_common.py`,
+  `package_release.sh`, and `check_all_versions.sh` already did: the
+  bundled clang honours a valid epoch for `__DATE__`/`__TIME__` and
+  silently ignores an invalid one (verified: both built green), so a
+  misconfigured stamp fell back to the host clock unnamed. Shipped
+  Markdown (`*.md`) is now pinned `eol=lf` in `.gitattributes` beside
+  the SBOM: it rides the release zip and the `zig fetch` package
+  verbatim, and a CRLF checkout (`core.autocrlf=true`) changed those
+  bytes for identical sources.
 
 ### Changed
 

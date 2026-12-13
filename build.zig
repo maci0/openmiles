@@ -734,6 +734,23 @@ pub fn build(b: *std.Build) void {
             std.process.exit(1);
         }
     }
+    // Refuse a set-but-invalid SOURCE_DATE_EPOCH on this raw path, as the
+    // Makefile, gate_common and both shell rebuild paths do: the bundled
+    // clang honours a valid epoch for C __DATE__/__TIME__, and an invalid
+    // one is silently ignored (verified: empty and non-integer values
+    // build green), so a misconfigured stamp would fall back to the host
+    // clock with no refusal naming it. A valid epoch stays untouched for
+    // clang; unset stays unset (zig stamps no host time today).
+    if (b.graph.environ_map.get("SOURCE_DATE_EPOCH")) |epoch| {
+        var valid = epoch.len > 0;
+        for (epoch) |ch| {
+            if (!std.ascii.isDigit(ch)) valid = false;
+        }
+        if (!valid) {
+            std.debug.print("error: SOURCE_DATE_EPOCH='{s}' is not a non-negative integer; set it to seconds since the Unix epoch, e.g. SOURCE_DATE_EPOCH=1750000000, or unset it to use the HEAD commit time (the Makefile refuses the same values)\n", .{epoch});
+            std.process.exit(1);
+        }
+    }
     // Pin locale/timezone/hash seed for this process and children on the raw
     // `zig build` path, as the Makefile and CI export them: an ambient host
     // value must not reach a gate subprocess or codegen sort and make a local
