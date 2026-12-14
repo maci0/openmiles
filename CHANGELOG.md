@@ -41,6 +41,22 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.14.37] - 2026-12-15
+
+### Fixed
+
+- `RIB_type_string` on a `RIB_STRING` value copies the string, bounded,
+  into its result buffer instead of returning the caller's pointer, so an
+  unterminated string is no longer scanned past its allocation; it returns
+  an empty string and logs when no terminator is in reach. Plugin
+  interface names are scanned byte-wise to their bound instead of through
+  a full-bound slice (`9e7f6d5`).
+- `OPENMILES_DEBUG`, `OPENMILES_LOG_PATH` and `TMPDIR` are trimmed of
+  Unicode spaces (no-break space, em space and the other separators), not
+  only ASCII ones, so a padded export reads as its value (`c60ad15`,
+  recorded here after the `0.14.36` cut).
+- The gate scripts pass `ruff check` and `ruff format --check` again.
+
 ### Dependencies
 
 - uv 0.13.15, ruff 0.17.7.
@@ -4938,7 +4954,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.36...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.37...HEAD
+[0.14.37]: https://github.com/maci0/openmiles/compare/v0.14.36...v0.14.37
 [0.14.36]: https://github.com/maci0/openmiles/compare/v0.14.35...v0.14.36
 [0.14.35]: https://github.com/maci0/openmiles/compare/v0.14.34...v0.14.35
 [0.14.34]: https://github.com/maci0/openmiles/compare/v0.14.33...v0.14.34
