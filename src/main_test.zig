@@ -8456,12 +8456,14 @@ test "unterminated caller strings refuse instead of scanning past the allocation
     try testing.expectEqual(@as(u32, 0), api_file.AIL_file_size(raw));
     try testing.expect(@intFromPtr(api_file.AIL_file_read(raw, null)) == 0);
     try testing.expectEqual(@as(i32, 0), api_file.AIL_file_write(raw, @ptrCast(@constCast(&storage[0])), 1));
+    // Bounded by the path limit, not the identity limit: on Windows the
+    // path limit is the larger one, and a 64 KiB run would reach the guard.
+    _ = api_digital.AIL_set_redist_directory(raw);
     const wide = region[guard_at - openmiles.max_caller_string_bytes .. guard_at];
     @memset(wide, 'a');
     const wide_raw: [*:0]const u8 = @ptrCast(wide.ptr);
     try testing.expectEqual(@as(i32, 0), api_v8.AIL_stricmp(@constCast(wide_raw), @constCast("a")));
     try testing.expectEqual(@as(i32, 0), api_v8.AIL_strnicmp(@constCast(wide_raw), @constCast("a"), 4));
-    _ = api_digital.AIL_set_redist_directory(wide_raw);
 }
 
 test "injected short writes store only the named prefix" {

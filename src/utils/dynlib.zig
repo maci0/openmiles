@@ -364,20 +364,27 @@ const WindowsDynLib = struct {
         // it only system32 and the application directory apply.
         var dir_buf: [std.fs.max_path_bytes]u16 = undefined;
         var cookie: ?*anyopaque = null;
-        if (GetFullPathNameW(path_w.ptr, @intCast(dir_buf.len), &dir_buf, null) > 0) {
-            // Keep through the final separator; the NUL-terminated slice
-            // from that separator is the filename, the prefix is the dir.
-            var sep: usize = 0;
-            for (dir_buf, 0..) |ch, idx| {
-                if (ch == 0) break;
-                if (ch == '\\' or ch == '/') sep = idx;
+        // A bare module name (`kernel32.dll`) is a search and adds no
+        // directory. A path is loaded by its absolute form: the restricted
+        // search never looks in cwd, so a relative plugin path (a game's
+        // `redist` directory) is not found as given.
+        var load_name: [*:0]const u16 = path_w.ptr;
+        if (std.mem.findAny(u16, path_w, &.{ '\\', '/' }) != null) {
+            const full_len = GetFullPathNameW(path_w.ptr, @intCast(dir_buf.len), &dir_buf, null);
+            if (full_len == 0) {
+                const err = windows.GetLastError();
+                last_load_error = .{ .win32 = @backingInt(err), .name = @tagName(err) };
+                return error.LoadLibraryFailed;
             }
-            if (sep > 0) {
-                const saved = dir_buf[sep];
-                dir_buf[sep] = 0;
-                cookie = AddDllDirectory(@ptrCast(&dir_buf));
-                dir_buf[sep] = saved;
-            }
+            // dir_buf outsizes the 32767-unit Windows path limit, so it always fits.
+            std.debug.assert(full_len < dir_buf.len);
+            // An absolute path always has a separator; before it is the plugin's directory.
+            const sep = std.mem.findLastAny(u16, dir_buf[0..full_len], &.{ '\\', '/' }).?;
+            const saved = dir_buf[sep];
+            dir_buf[sep] = 0;
+            cookie = AddDllDirectory(@ptrCast(&dir_buf));
+            dir_buf[sep] = saved;
+            load_name = @ptrCast(&dir_buf);
         }
         defer if (cookie) |c| {
             _ = RemoveDllDirectory(c);
@@ -387,7 +394,7 @@ const WindowsDynLib = struct {
         // PATH) would let a plant next to the game or on PATH satisfy a
         // dependency name the vetted plugin imports, discarding the
         // AddDllDirectory restriction above. Fail closed instead.
-        const module = LoadLibraryExW(path_w.ptr, null, flags) orelse {
+        const module = LoadLibraryExW(load_name, null, flags) orelse {
             const err = windows.GetLastError();
             last_load_error = .{ .win32 = @backingInt(err), .name = @tagName(err) };
             return error.LoadLibraryFailed;

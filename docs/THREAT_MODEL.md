@@ -336,8 +336,8 @@ workflows (https-only proto, total `--max-time`, no `-k`/`http://`) by
 `download_transport_problems` (`scripts/check_toolchain_pins.py:1438 download_transport_problems`,
 `CONTRIBUTING.md:43 curl`); and the dynlib double-close test now opens the
 installed mock plugin on POSIX, so it runs on musl targets instead of
-skipping on a fixed glibc soname (`src/utils/dynlib.zig:417 test`,
-`src/utils/dynlib.zig:432 mock`).
+skipping on a fixed glibc soname (`src/utils/dynlib.zig:424 test`,
+`src/utils/dynlib.zig:439 mock`).
 
 This pass (2026-12-12) recorded three build-boundary controls landed
 after the pass below it that the model did not name: ambient tar
@@ -368,7 +368,7 @@ that the model did not name: concurrent `Sample3D.setAutoUpdate` enables claim
 one auto-list entry, the repeat check now under `registry_mutex`
 (`src/engine/digital.zig:3427 setAutoUpdate`,
 `src/engine/digital.zig:3434 auto_update`, concurrent test at
-`src/main_test.zig:9210 test`, reached from
+`src/main_test.zig:9212 test`, reached from
 `src/api/3d.zig:494 AIL_auto_update_3D_position` and
 `src/api/3d.zig:594 AIL_3D_auto_update_position`), and the resolved log
 configuration echo names the file as appended to only when this run opened
@@ -470,7 +470,7 @@ security owner must set both.
 
 | # | Threat | Boundary | Impact | Status |
 |---|--------|----------|--------|--------|
-| 1 | Untrusted plugin image written to the temp directory and `LoadLibrary`'d | file/env to process | Code execution as the game user | Mitigated: unpredictable name, exclusive create (`src/api/rib.zig:400 randomNameBytes`, `src/api/rib.zig:511 exclusive`); Windows load uses restricted search and fails closed, no fallback (`src/utils/dynlib.zig:390 LoadLibraryExW`) |
+| 1 | Untrusted plugin image written to the temp directory and `LoadLibrary`'d | file/env to process | Code execution as the game user | Mitigated: unpredictable name, exclusive create (`src/api/rib.zig:400 randomNameBytes`, `src/api/rib.zig:511 exclusive`); Windows load uses restricted search and fails closed, no fallback (`src/utils/dynlib.zig:397 LoadLibraryExW`) |
 | 2 | `.asi`/`.m3d`/`.flt` files in the game directory, or a game-named redist directory, loaded and executed at startup | file to process | Code execution as the game user | Unmitigated by design: the host game's own directory is trusted. See [Deployment](#4-deployment-artifact-boundary) |
 | 3 | `RIB_load_provider_library` loads a game-named path as code | game to DLL | Code execution as the game user, from an anchored plugin path a data-controlled string can name | Partial: path gate and already-loaded dedup (`src/utils/path_safety.zig:143 isSafeProviderLibraryPath`, `src/api/rib.zig:655 isSafeProviderLibraryPath`, `src/root.zig:751 findLoadedProviderByPath`); plugin still unsigned; a fresh load is adopted into the application list and refcounted, so repeats dedup and one free does not unload a module another answer still names |
 | 3a | `RIB_load_static_provider_library` invokes a caller-supplied `RIB_Main` function pointer as plugin code (`src/api/v7.zig:930 callStaticRibMain`) | game to DLL | Code execution as the game user, from a function pointer a data-controlled call can name; no path gate applies | Partial by ABI: caller is in-process and trusted for memory safety, but bypasses the `RIB_load_provider_library` path gate entirely; adopted as a provider (`src/api/v7.zig:907 RIB_load_static_provider_library`) and then called back like a file-loaded plugin |
@@ -707,7 +707,7 @@ the repeat check runs under `registry_mutex`
 (`src/engine/digital.zig:3434 auto_update`), so two concurrent enables claim
 one `auto_samples_3d` entry and one count increment, not two appends whose
 first slot a later disable would miss; the concurrent-enable test pins one
-entry surviving repeated toggles (`src/main_test.zig:9210 test`).
+entry surviving repeated toggles (`src/main_test.zig:9212 test`).
 A direct write to the `auto_update` flag bypasses the list and count, so
 `serve()` does not advance such a handle; game-thread callers must use the
 exports. In-process caller trust (threat 10): the risk is a duplicate entry
@@ -1037,12 +1037,15 @@ Controls on the directory scans (entries 1, 2, and 4):
   original MSS design; plugins are unsigned.
 - On Windows the loader uses `LoadLibraryExW` with system32, application-dir,
   and user-dir search only, with the plugin directory added per load via
-  `AddDllDirectory` and removed after (`src/utils/dynlib.zig:378 AddDllDirectory`,
-  flags at `src/utils/dynlib.zig:385 load_library_search_system32`). A failed
+  `AddDllDirectory` and removed after (`src/utils/dynlib.zig:385 AddDllDirectory`,
+  flags at `src/utils/dynlib.zig:392 load_library_search_system32`). A plugin
+  path is loaded by its absolute form, since that search never reads the
+  current directory (`src/utils/dynlib.zig:373 GetFullPathNameW`); a bare
+  module name adds no directory. A failed
   hardened load fails closed: there is no fallback to plain `LoadLibraryW`,
   whose cwd/PATH search order would let a plant satisfy a dependency name
-  the vetted plugin imports (`src/utils/dynlib.zig:386 LoadLibraryW`,
-  `src/utils/dynlib.zig:390 LoadLibraryExW`). The non-Windows loader is
+  the vetted plugin imports (`src/utils/dynlib.zig:393 LoadLibraryW`,
+  `src/utils/dynlib.zig:397 LoadLibraryExW`). The non-Windows loader is
   `std.DynLib.open` (`src/utils/dynlib.zig:65 open`).
 
 Gaps:
@@ -1368,14 +1371,14 @@ Gaps:
 | Whole-file read cap, 256 MiB | `src/utils/limits.zig:14 max_file_load_bytes` | Oversized allocation on every whole-file read path: VFS branch at `src/utils/file_io.zig:87 max_file_load_bytes`, direct branch at `src/utils/file_io.zig:184 max_file_load_bytes`, `AIL_file_read` before its `malloc` at `src/root.zig:394 max_file_load_bytes` |
 | Shared open seam refuses non-regular paths | `src/utils/fs_compat.zig:382 openFile`, `src/utils/limits.zig:41 isRegularKind` | A directory, FIFO, or device at a game-named path blocking the caller thread on open (FIFO waits for a writer) or answering a stat length a caller sizes a buffer from; pre-open stat refuses by path and post-open stat on the handle (and on the case-resolver retry) re-proves the opened object. `readWholeFile`, `AIL_file_read`, and `Sample.loadFromFile` all open through this seam; a symlink to a regular file still opens. `isRegularKind` refuses `.unknown` on every target, Windows included, so a junction (non-surrogate reparse point, `.unknown` there) cannot pass the staged-rename or logger append gates that build on it |
 | File-size query cap, 256 MiB (both branches) | `src/root.zig:454 max_file_load_bytes`, `src/root.zig:489 max_file_load_bytes` | `AIL_file_size` answering past the read bound (`AIL_file_size` at `src/api/file.zig:17 AIL_file_size`, core `ailFileSize` at `src/root.zig:431 ailFileSize`) so a caller sizes a buffer from the answer and copies past the bound the read refuses; past-cap returns 0 with an oversized-file error on the VFS and direct branches alike; the direct branch also refuses a non-regular file (directory, device, FIFO) by `isRegularKind` (`src/utils/limits.zig:41 isRegularKind`, checked at `src/root.zig:477 isRegularKind`) whose POSIX stat length a caller would otherwise size a buffer from |
-| Windows plugin load restricted search, fail closed | `src/utils/dynlib.zig:390 LoadLibraryExW`, `src/utils/dynlib.zig:386 LoadLibraryW` | A dependency plant in cwd or on PATH satisfying an import of an already-vetted plugin; the plugin directory is added per load only (`src/utils/dynlib.zig:378 AddDllDirectory`) and a failed hardened load returns an error instead of falling back to plain search |
+| Windows plugin load restricted search, fail closed | `src/utils/dynlib.zig:397 LoadLibraryExW`, `src/utils/dynlib.zig:393 LoadLibraryW` | A dependency plant in cwd or on PATH satisfying an import of an already-vetted plugin; the plugin directory is added per load only (`src/utils/dynlib.zig:385 AddDllDirectory`) and a failed hardened load returns an error instead of falling back to plain search |
 | Plugin final-component regular-file refusal | `src/rib/provider.zig:243 statFile` | A symlink, FIFO, device, or directory at the final component redirecting execution outside the vetted directory; a missing file falls through to the loader error, any other stat failure refuses the load (section 4) |
 | Resampled mixer point count ceilinged, dest-bounded | `src/api/digital.zig:939 pts128`, `src/api/digital.zig:1060 scaled` | Downsampling truncating a 1-point source to zero points in `AIL_process_digital_audio` (`src/api/digital.zig:841 AIL_process_digital_audio`) and its size query `AIL_size_processed_digital_audio` (`src/api/digital.zig:1033 AIL_size_processed_digital_audio`); output frames are `ceil(points*dest/rate)` in u128, saturated, and still capped by `dest_size` |
 | Minimum sample buffer scaled, floored | `src/api/digital.zig:424 AIL_minimum_sample_buffer_size` | A constant minimum letting a high-rate/multichannel format under-allocate; about 46 ms at the caller's rate/format, floored at 2048 bytes (`src/api/digital.zig:441 maxInt`), 0 for a null driver |
 | Text copies cut on UTF-8 boundaries | `src/utils/logger.zig:268 scrubErrorCopy`, `src/utils/logger.zig:1029 utf8PrefixValid` | A multi-byte character split at a fixed-buffer edge emitting invalid UTF-8 to a log, error string, or the Windows debug stream; the stream sink emits the valid prefix plus a truncation marker instead (`src/utils/logger.zig:1030 marker`) |
 | Bank registry path folding | `src/utils/fs_compat.zig:165 pathEql`, `src/engine/soundbank.zig:97 pathEql` | One bank/provider/soundfont loaded twice under alternate spellings accumulating duplicate metadata. On Windows and macOS the fold is separator, Unicode case, plus NFC via `eqlFolded` (`src/utils/textkey.zig:338 eqlFolded`), so NFD/NFC and accented-case spellings dedup; off Windows and macOS case still distinguishes files on a case-sensitive filesystem, but spellings compare after NFC via `eqlNormalized` (`src/utils/textkey.zig:425 eqlNormalized`), so the NFD name macOS stores and the NFC spelling a bank or config carries are one path. The macOS case fold assumes default APFS and cannot probe volume case sensitivity: on a case-sensitive volume two case-differing files read as one identity and the second load is refused; every Darwin target is refused in `build.zig` today (`build.zig:661 isDarwin`), so the fold shapes the Wine host path and any future native build |
 | Identity-name folding (Unicode case + NFC) | `src/utils/textkey.zig:338 eqlFolded`, `src/engine/soundbank.zig:383 eqlFolded`, `src/engine/miles_events.zig:597 eqlFolded`, `src/api/v8.zig:280 eqlFolded`, `src/api/rib.zig:101 eqlFolded`, `src/rib/provider.zig:687 tokenFor`, `src/engine/filter.zig:399 eqlFolded`, `src/api/v7.zig:464 AIL_find_filter`, `src/api/v7.zig:475 eqlFolded` | One bank/event/marker/interface/entry name spelled precomposed, decomposed, or upper-case with accented letters reading as absent in the scan or as a second name in the index; scan and index fold the same way (interface registration dedups and unregisters on the folded key at `src/rib/provider.zig:375 eqlFolded` and `src/rib/provider.zig:471 eqlFolded`, token lookup folds the probe at `src/rib/provider.zig:687 tokenFor`), invalid UTF-8 passes through byte-for-byte. `AIL_open_soundbank` folds the raw field bytes (`src/api/v8.zig:754 nameField`). Filter attribute names (`cutoff`/`order`) and `AIL_find_filter` fold the same way, as do the 3D-sample attribute dispatchers (the last exact-byte compares: a differently cased `obstruction` preference silently no-opped until `attrEql` at `src/api/3d.zig:14 attrEql`, dispatch at `src/api/3d.zig:366 Obstruction`), the filter property setters (`src/engine/filter.zig:396 setAttribute`), the DLS preference setters (`src/api/dls.zig:86 cutoff`), and the builtin-filter name check (`src/api/v7.zig:475 eqlFolded`), so a decomposed or differently cased spelling reaches the same filter, attribute, or preference as the enumerated ASCII name. A new name registry keying on raw bytes reopens a silent absent/duplicate split here too |
-| Concurrent auto-update toggle claims one entry | `src/engine/digital.zig:3434 auto_update`, test `src/main_test.zig:9210 test` | Two concurrent `AIL_auto_update_3D_position` enables appending twice outside the lock, orphaning the first `auto_samples_3d` slot so disable never removes it and `serve()` ticks a manual handle; the repeat check runs under `registry_mutex` |
+| Concurrent auto-update toggle claims one entry | `src/engine/digital.zig:3434 auto_update`, test `src/main_test.zig:9212 test` | Two concurrent `AIL_auto_update_3D_position` enables appending twice outside the lock, orphaning the first `auto_samples_3d` slot so disable never removes it and `serve()` ticks a manual handle; the repeat check runs under `registry_mutex` |
 | Repeat MIDI channel lock claims one channel | `src/engine/midi.zig:1006 lockChannel`, `src/api/midi.zig:417 AIL_lock_channel` | A retried `AIL_lock_channel` (retry or double lock during init) allocating a second channel per call, one driver claiming all 15 lockable channels and every other driver's lock answering -1 for the process life; the repeat check runs first under `locked_channels_mutex`, so racing repeat locks still claim at most one slot |
 | Driver-close orphans released at close; persist clear frees its backing | `src/engine/digital.zig:388 orphanAtDriverClose`, `src/engine/miles_events.zig:506 persistClear` | A sample orphaned by driver close (never released by the game) leaking its reverb/low-pass node and, for a streaming sample, its `StreamSource` for the process life, unreachable by the later release because `driver_is_dead` skips the rewire; `orphanAtDriverClose` uninits and destroys each node and deinits the stream source while the engine still lives. `persistClear` deinits `g_persists` instead of `clearRetainingCapacity`, so the 65536-ceiling backing (512 KiB of pointers) does not outlive the clear until the next persist grows it again |
 | `AIL_ftoa` finite extremes retry in scientific form | `src/api/v8.zig:491 bufPrint` | A finite value whose decimal expansion exceeds the 32-byte caller buffer (`floatMax(f32)` needs 39 bytes, the smallest subnormal 47) reading back as an empty string with no reason anywhere downstream; the `{e}` retry emits the SDK `%g`-family form instead, and only a value fitting neither reports, logs, and sets `AIL_last_error` (`src/api/v8.zig:495 AIL_ftoa`) |
@@ -1629,7 +1632,7 @@ and the registry caps in section 7) bound individual registries, not the process
   ends/cancels holds at most 256 small entries, not an unbounded map.
 - **Three blocking calls can hang the calling thread with no timeout.** Each
   hands control to code outside the module and blocks as long as that code does:
-  - `LoadLibraryExW` (`src/utils/dynlib.zig:390 LoadLibraryExW`, in `open` at
+  - `LoadLibraryExW` (`src/utils/dynlib.zig:397 LoadLibraryExW`, in `open` at
     `src/utils/dynlib.zig:349 open`). A plugin whose `DllMain`
     blocks, or that imports a DLL blocking on load, never returns.
   - `ma_device_init` (`src/engine/input.zig:61 init`). A capture device another
@@ -1649,7 +1652,7 @@ and the registry caps in section 7) bound individual registries, not the process
 
 - A hardened load falling back to plain search. Fixed: `DynLib.open` on
   Windows now uses restricted `LoadLibraryExW` flags and fails closed
-  (`src/utils/dynlib.zig:390 LoadLibraryExW`); any future fallback reopens
+  (`src/utils/dynlib.zig:397 LoadLibraryExW`); any future fallback reopens
   cwd/PATH dependency planting against an already-vetted plugin.
 - A size query answering past the read bound. Fixed: `AIL_file_size` refuses
   past-cap on both branches (`src/root.zig:454 max_file_load_bytes`,
@@ -1907,15 +1910,15 @@ Fixed classes likely to recur where the same shape survives:
   second `DynLib.close` munmaps/dlcloses poisoned state; the `closed` flag
   (`src/utils/dynlib.zig:63 closed`) makes a repeat close a no-op. Its
   POSIX test pinned a fixed glibc soname and skipped on musl targets; it now opens
-  the installed mock plugin (`src/utils/dynlib.zig:417 test`,
-  `src/utils/dynlib.zig:432 mock`), so the double-close runs on musl too.
+  the installed mock plugin (`src/utils/dynlib.zig:424 test`,
+  `src/utils/dynlib.zig:439 mock`), so the double-close runs on musl too.
   A filtered binary without the install still skips rather than failing.
 - Check-then-act outside the lock guarding the list it mutates. Concurrent
   `Sample3D.setAutoUpdate` enables checked the flag before `registry_mutex`,
   so both appended, the second `auto_list_index` orphaned the first slot, and
   a disable missed the duplicate (`src/engine/digital.zig:3434 auto_update`);
   the repeat check now runs under the lock, pinned by a concurrent-enable
-  test (`src/main_test.zig:9210 test`). A new toggle that reads its
+  test (`src/main_test.zig:9212 test`). A new toggle that reads its
   flag before the lock reopens it.
 - Configuration echo claiming the resolved file unconditionally. The log
   configuration line named the resolved path as appended to even on a

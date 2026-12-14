@@ -61,6 +61,17 @@ OpenMiles records notable changes using
 
 - uv 0.13.15, ruff 0.17.7.
 
+### Fixed
+
+- Windows plugins at a relative path (a relative redist directory, or the
+  test suite's `zig-out\bin\plugins\mock.asi`) load again. The restricted
+  `LoadLibraryExW` search never looks in the current directory, so `open` now
+  loads the absolute path; a bare module name stays a search and no longer
+  adds the current directory as a DLL directory.
+- The unterminated-string test hands `AIL_set_redist_directory` a run sized to
+  the path limit. On Windows that limit exceeds the 64 KiB run it was given,
+  so the bounded scan reached the guard page.
+
 ## [0.14.36] - 2026-12-13
 
 ### Changed
