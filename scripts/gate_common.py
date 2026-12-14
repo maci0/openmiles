@@ -93,6 +93,8 @@ def _refuse_as_cli() -> None:
 
 _refuse_as_cli()
 
+# 2107-12-31T23:59:58Z, the last time a zip entry can stamp (2-second resolution).
+_MAX_SOURCE_DATE_EPOCH = 4354819198
 
 # Variables deterministic_env pins or drops, named once so its `extra`
 # guard and its pin/drop loops cannot disagree about the set.
@@ -213,9 +215,9 @@ def _pinned_epoch(env: dict[str, str]) -> str:
     # and a wrapping stamp would be silently wrong; refuse it here too so
     # every entry point names the bound. The unset default "0" stays valid:
     # gate subprocesses stamp no zip entry, so no 1980 floor applies here.
-    if int(epoch) > 4354819198:
+    if int(epoch) > _MAX_SOURCE_DATE_EPOCH:
         msg = (
-            f"SOURCE_DATE_EPOCH={epoch!r} is outside 0..4354819198 "
+            f"SOURCE_DATE_EPOCH={epoch!r} is outside 0..{_MAX_SOURCE_DATE_EPOCH} "
             "(1970-01-01..2107-12-31); set it to a non-negative integer epoch "
             "within that range, or unset it"
         )

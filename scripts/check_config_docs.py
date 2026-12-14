@@ -230,19 +230,13 @@ def main() -> int:
     problems += document_problems(
         README,
         readme,
-        [("the longest OPENMILES_LOG_PATH", f"at most {longest_log_path} bytes")],
-    )
-    problems += document_problems(
-        README,
-        readme,
-        [("the longest TMPDIR", f"at most {longest_tmpdir} bytes")],
-    )
-    # The Windows row quotes the buffer itself, in UTF-16 units: a widened
-    # MAX_PATH buffer with a stale row misleads whoever stages %TEMP%.
-    problems += document_problems(
-        README,
-        readme,
-        [("the Windows temp-path limit", f"at most {temp_units - 1} UTF-16 units")],
+        [
+            ("the longest OPENMILES_LOG_PATH", f"at most {longest_log_path} bytes"),
+            ("the longest TMPDIR", f"at most {longest_tmpdir} bytes"),
+            # The Windows row quotes the buffer itself, in UTF-16 units: a widened
+            # MAX_PATH buffer with a stale row misleads whoever stages %TEMP%.
+            ("the Windows temp-path limit", f"at most {temp_units - 1} UTF-16 units"),
+        ],
     )
     # The stated DEBUG default: "logging on in a Debug build, off otherwise"
     # is true only while the conjunction keeps both halves. The mode half is

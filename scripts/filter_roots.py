@@ -186,9 +186,17 @@ def _target_steps(step: str, matches: list[tuple[str, bool]]) -> list[str]:
     return [stem[binary] for binary, matched in matches if matched]
 
 
-def main(  # ruff: ignore[complex-structure]
-    argv: list[str] | None = None,
-) -> int:
+def _print_notes(test_filter: str, matches: list[tuple[str, bool]]) -> None:
+    """Print the zero-run note for each binary the filter matched nothing in."""
+    for binary, matched in matches:
+        if not matched:
+            print(
+                f"note: filter '{test_filter}' matched no test in {binary} "
+                "(0 run there); the summary count is the other binary only"
+            )
+
+
+def main(argv: list[str] | None = None) -> int:
     """Print one line per binary the filter does not match in."""
     parser = gate_parser(
         PROG,
@@ -246,20 +254,8 @@ def main(  # ruff: ignore[complex-structure]
     if args.targets:
         for step_name in _target_steps(args.step, matches):
             print(step_name)
-        if args.notes:
-            for binary, matched in matches:
-                if not matched:
-                    print(
-                        f"note: filter '{args.filter}' matched no test in {binary} "
-                        "(0 run there); the summary count is the other binary only"
-                    )
-        return 0
-    for binary, matched in matches:
-        if not matched:
-            print(
-                f"note: filter '{args.filter}' matched no test in {binary} "
-                "(0 run there); the summary count is the other binary only"
-            )
+    if args.notes or not args.targets:
+        _print_notes(args.filter, matches)
     return 0
 
 

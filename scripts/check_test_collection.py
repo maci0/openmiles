@@ -95,7 +95,7 @@ def declared_tests() -> dict[str, list[str]]:
     return names
 
 
-def duplicate_tests(declared):
+def duplicate_tests(declared: dict[str, list[str]]) -> list[tuple[str, str]]:
     """Names with more than one declaration site.
 
     The collection check matches by name suffix, so two declarations of
@@ -106,11 +106,7 @@ def duplicate_tests(declared):
     runs whichever copies the selected roots collect. Fail per extra
     site so each declaration is accounted on its own.
     """
-    return [
-        (name, where)
-        for name, places in sorted(declared.items())
-        for where in places[1:]
-    ]
+    return [(name, where) for name, places in sorted(declared.items()) for where in places[1:]]
 
 
 def anonymous_tests() -> list[str]:
@@ -272,12 +268,7 @@ def main(argv: list[str] | None = None) -> int:
     # A declared name matches a collected one as its `.test.<name>` suffix,
     # or whole for anonymous tests (named by their enclosing decl). Embedded
     # names are already suffixes; only stdin captures need the split.
-    def suffixes(full: str) -> set[str]:
-        return {full.split(".test.", 1)[-1]} if ".test." in full else {full}
-
-    collected_declared = set()
-    for full in collected:
-        collected_declared.update(suffixes(full))
+    collected_declared = {full.split(".test.", 1)[-1] for full in collected}
     missing = sorted(set(declared) - collected_declared)
     # Undeclared extras are reported only for captures: the embedded set
     # holds type-name fragments containing collected names, not undeclared

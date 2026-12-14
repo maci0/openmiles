@@ -599,59 +599,63 @@ def plain_return_problems(path: Path) -> list[str]:
             i += 1
             continue
         name = unescape(decl.group(1))
-        depth = 0
-        started = False
-        # True while no statement with work (a call, assignment, or a
-        # branch header) has run and no assertion has executed. A plain
-        # return reached in this state skips the whole test silently.
-        # Opening a branch (`if {`) does not clear it: the braced guard
-        # is the same skip one level in. Setting up a fixture (const/var
-        # binding, try on a setup call) also does not clear it: a guard
-        # conditional on that fixture still returns before any check.
-        # Only a `testing.expect*` (or assert) clears it.
-        unchecked = True
-        j = i
-        # Depth of the test body (1) vs deeper blocks. A return inside a
-        # nested closure/struct fn is that fn's own guard, not the
-        # test's: its depth stays above the body's, where a braced test
-        # guard (`if { return; }`) is one level in only until its own
-        # `}`. So depth alone cannot separate them; a `fn ... {` opener
-        # does: returns under any fn opener are exempt.
-        fn_depths: list[int] = []
-        while j < len(lines) and j < i + 400:
-            code = codes[j]
-            if "{" in code:
-                started = True
-            if started and j > i:
-                stripped = code.strip()
-                # Record a fn opener before checking its own line, so a
-                # return on that line is the closure's, not the test's.
-                if re.search(r"\bfn\b[^\n]*\{", code):
-                    # The fn body's depth after this line: current depth
-                    # plus this line's net opens (its `{` opens the body).
-                    fn_depths.append(depth + code.count("{") - code.count("}"))
-                if (
-                    unchecked
-                    and stripped
-                    and not fn_depths
-                    and PLAIN_RETURN_RE.search(code)
-                ):
-                    problems.append(
-                        f"UNNAMED  {where}:{j + 1}: '{name}' returns plainly "
-                        "before any check runs; use error.SkipZigTest and "
-                        "name it in scripts/print_test_skips.sh"
-                    )
-                if "testing.expect" in code or "testing.assert" in code:
-                    unchecked = False
-            depth += code.count("{") - code.count("}")
-            # Pop fn openers whose block just closed.
-            while fn_depths and depth < fn_depths[-1]:
-                fn_depths.pop()
-            if started and depth <= 0 and j > i:
-                break
-            j += 1
+        guards, j = _unchecked_returns(codes, i)
+        problems.extend(
+            f"UNNAMED  {where}:{g + 1}: '{name}' returns plainly "
+            "before any check runs; use error.SkipZigTest and "
+            "name it in scripts/print_test_skips.sh"
+            for g in guards
+        )
         i = j + 1 if j > i else i + 1
     return problems
+
+
+def _unchecked_returns(codes: list[str], i: int) -> tuple[list[int], int]:
+    """Plain-return guard lines in the test declared at `codes[i]`, and its last line."""
+    guards: list[int] = []
+    depth = 0
+    started = False
+    # True while no statement with work (a call, assignment, or a
+    # branch header) has run and no assertion has executed. A plain
+    # return reached in this state skips the whole test silently.
+    # Opening a branch (`if {`) does not clear it: the braced guard
+    # is the same skip one level in. Setting up a fixture (const/var
+    # binding, try on a setup call) also does not clear it: a guard
+    # conditional on that fixture still returns before any check.
+    # Only a `testing.expect*` (or assert) clears it.
+    unchecked = True
+    j = i
+    # Depth of the test body (1) vs deeper blocks. A return inside a
+    # nested closure/struct fn is that fn's own guard, not the
+    # test's: its depth stays above the body's, where a braced test
+    # guard (`if { return; }`) is one level in only until its own
+    # `}`. So depth alone cannot separate them; a `fn ... {` opener
+    # does: returns under any fn opener are exempt.
+    fn_depths: list[int] = []
+    while j < len(codes) and j < i + 400:
+        code = codes[j]
+        if "{" in code:
+            started = True
+        if started and j > i:
+            stripped = code.strip()
+            # Record a fn opener before checking its own line, so a
+            # return on that line is the closure's, not the test's.
+            if re.search(r"\bfn\b[^\n]*\{", code):
+                # The fn body's depth after this line: current depth
+                # plus this line's net opens (its `{` opens the body).
+                fn_depths.append(depth + code.count("{") - code.count("}"))
+            if unchecked and stripped and not fn_depths and PLAIN_RETURN_RE.search(code):
+                guards.append(j)
+            if "testing.expect" in code or "testing.assert" in code:
+                unchecked = False
+        depth += code.count("{") - code.count("}")
+        # Pop fn openers whose block just closed.
+        while fn_depths and depth < fn_depths[-1]:
+            fn_depths.pop()
+        if started and depth <= 0 and j > i:
+            break
+        j += 1
+    return guards, j
 
 
 def skip_sites(path: Path) -> list[tuple[str, int, str]]:

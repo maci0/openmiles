@@ -13,7 +13,7 @@ fold below widens to all Darwin spellings, not only a native macOS
 target; a `SOURCE_DATE_EPOCH` past the zip year field (4354819198,
 2107-12-31) is refused at the `make`, gate, and shell-rebuild entries
 (`Makefile:195 _epoch_over`, `Makefile:197 outside`,
-`scripts/gate_common.py:216 epoch`,
+`scripts/gate_common.py:218 epoch`,
 `scripts/check_all_versions.sh:119 _epoch_digits`, packager bound at
 `scripts/package_release.sh:189 max_epoch`), while a raw `zig build`
 still refuses only a non-integer epoch (`build.zig:747 SOURCE_DATE_EPOCH`)
@@ -68,8 +68,8 @@ install path (`scripts/check_test_collection.py:98 duplicate_tests`,
 `scripts/check_test_skips.py:252 double_close_problems`,
 `scripts/check_test_skips.py:195 timing`); every Python gate
 accepts a lone trailing `--` as the shell gates do
-(`scripts/gate_common.py:534 _GateParser`); `filter_roots.py` refuses
-`--notes` without `--targets` (`scripts/filter_roots.py:228 parser.error`);
+(`scripts/gate_common.py:536 _GateParser`); `filter_roots.py` refuses
+`--notes` without `--targets` (`scripts/filter_roots.py:234 parser.error`);
 install-set listings strip the prefix by listing from inside it, not by a
 regex over the prefix (`Makefile:616 find`);
 `package_release.sh` reads the epoch with GNU `date -d @` before BSD
@@ -120,13 +120,13 @@ spellings and pins them for its children (`build.zig:797 UBSAN_OPTIONS`,
 `Makefile:36 UBSAN_OPTIONS`); gate subprocesses drop the uv/pip index
 environment beside the C steering set, held by a drift check
 (`scripts/check_toolchain_pins.py:1281 gate_index_env_problems`,
-`scripts/gate_common.py:243 deterministic_env`); an unpinned resolver
+`scripts/gate_common.py:245 deterministic_env`); an unpinned resolver
 prescription (`uvx`, `pip install`, `wget`) in a copied setup block or
 workflow is rejected by the pin gate (`scripts/check_toolchain_pins.py:1473 wget`);
 gate failures go to stderr, never as a pass on stdout, and a clustered `-h`
 (`-hv`) is a bad invocation, not a help answer
 (`scripts/gate_common.py:49 _refuse_as_cli`,
-`scripts/gate_common.py:470 startswith`); and the Sequence data source
+`scripts/gate_common.py:472 startswith`); and the Sequence data source
 answers seek-to-zero, cursor, and length for miniaudio instead of failing
 them (`src/engine/midi.zig:1755 onSeek`, `src/engine/midi.zig:1777 onGetCursor`,
 `src/engine/midi.zig:1791 onGetLength`). Each is recorded at its boundary
@@ -240,7 +240,7 @@ test mock plugin states its PE hardening explicitly (ASLR
 library, instead of relying on an LLD default a Zig bump could flip for
 that one installed library (`build.zig:1431 linker_dynamicbase`,
 `build.zig:1432 link_z_notext`); gate diagnostics spell repo-relative
-paths with `/` on Windows (`scripts/gate_common.py:174 rel_display`), so
+paths with `/` on Windows (`scripts/gate_common.py:176 rel_display`), so
 a finding matches the `file:line` spelling the docs and threat-model
 pins use; and a reused sequence handle clears the predecessor file's
 bank select and controller shadow on load, a seek past a bank select
@@ -1114,8 +1114,8 @@ Gaps:
   and Zig cache/stdlib redirection variables are refused by a direct
   `zig build` (`build.zig:735 environ_map`), unexported by `make`
   (`Makefile:110 unexport`), and dropped for gate subprocesses
-  (`scripts/gate_common.py:237 deterministic_env`,
-  `scripts/gate_common.py:268 env.pop`), held to one set across all five
+  (`scripts/gate_common.py:239 deterministic_env`,
+  `scripts/gate_common.py:270 env.pop`), held to one set across all five
   copies by `ambient_steering_problems`
   (`scripts/check_toolchain_pins.py:193 AMBIENT_STEERING`). No module calls
   `linkSystemLibrary` today (only `link_libc`), so the pkg-config refusal
@@ -1156,7 +1156,7 @@ Gaps:
   (the archive path) on every run, so a direct `zig build` refuses both
   (`build.zig:735 environ_map`), `make` unexports them
   (`Makefile:110 unexport`), `deterministic_env` drops them
-  (`scripts/gate_common.py:268 env.pop`), and both shell rebuild paths
+  (`scripts/gate_common.py:270 env.pop`), and both shell rebuild paths
   unset them, held to the same five-copy drift check. `make check` runs
   each step under `set -o pipefail` semantics in its recipes
   (`Makefile:452 check`), so a piped step failure is not masked
@@ -1179,12 +1179,12 @@ Gaps:
   as a pass on stdout, and a clustered `-h` (`-hv`, `-hfoo`) is a bad
   invocation beside another token, not a help answer
   (`scripts/gate_common.py:49 _refuse_as_cli`,
-  `scripts/gate_common.py:470 startswith`). Every Python gate parser accepts
+  `scripts/gate_common.py:472 startswith`). Every Python gate parser accepts
   a lone trailing `--` as the shell gates and C harnesses do instead of
   rejecting it as unrecognized (`_GateParser` at
-  `scripts/gate_common.py:534 _GateParser`), and `filter_roots.py` refuses
+  `scripts/gate_common.py:536 _GateParser`), and `filter_roots.py` refuses
   `--notes` without `--targets` rather than reporting notes for no target
-  (`scripts/filter_roots.py:228 parser.error`). The workflow `SOURCE_DATE_EPOCH`
+  (`scripts/filter_roots.py:234 parser.error`). The workflow `SOURCE_DATE_EPOCH`
   pins clear the ambient `GIT_*` set before reading the commit time
   (`.github/workflows/ci.yml:69 GIT_`, `.github/workflows/release.yml:114 GIT_`),
   so a job-level `GIT_DIR`/`GIT_OBJECT_DIRECTORY` cannot make the pinned epoch
@@ -1196,13 +1196,13 @@ Gaps:
   reject on length alone. Its epoch stamp tries GNU `date -d @` before BSD
   `date -r` (`scripts/package_release.sh:335 stamp`), so on GNU date a cwd
   file named like the epoch cannot be stamped with its own mtime instead. `deterministic_env` refuses an `extra` naming a
-  pinned/dropped steering variable (`scripts/gate_common.py:99 _PINNED_OR_DROPPED_ENV`,
+  pinned/dropped steering variable (`scripts/gate_common.py:101 _PINNED_OR_DROPPED_ENV`,
   checked at `scripts/gate_common.py:235 pinned_or_dropped`), so a gate caller
   cannot silently reintroduce what the pin dropped. Past the zip year
   field, a set `SOURCE_DATE_EPOCH` above 4354819198 (2107-12-31) is refused
   at every entry that stamps the shipped zip (`Makefile:195 _epoch_over`,
   `Makefile:197 outside`,
-  `scripts/gate_common.py:216 epoch`,
+  `scripts/gate_common.py:218 epoch`,
   `scripts/check_all_versions.sh:119 _epoch_digits`, packager bound
   `scripts/package_release.sh:189 max_epoch`) and at the gate default in
   `deterministic_env` alike, so no entry can wrap a stamp to 1980-2064
@@ -1381,9 +1381,9 @@ Gaps:
 | `AIL_ftoa` finite extremes retry in scientific form | `src/api/v8.zig:491 bufPrint` | A finite value whose decimal expansion exceeds the 32-byte caller buffer (`floatMax(f32)` needs 39 bytes, the smallest subnormal 47) reading back as an empty string with no reason anywhere downstream; the `{e}` retry emits the SDK `%g`-family form instead, and only a value fitting neither reports, logs, and sets `AIL_last_error` (`src/api/v8.zig:495 AIL_ftoa`) |
 | ELF segment read refuses offset past 2^63 | `src/utils/dynlib.zig:124 at_sum` | A segment offset plus progress at or past 2^63 panicking in Debug under the portable positional read (the kernel answers EINVAL); refused as a truncated image before the read, with no Linux-syscall ABI compiled in |
 | Release draft cleaned on cancel; packager suffix refusal | `.github/workflows/release.yml:693 always`, `scripts/package_release.sh:362 basename` | An unpublished draft stranded by a cancelled run looking like a release; an output archive name without `.zip` destroying an existing file for an archive Info-ZIP would write elsewhere |
-| Build-environment steering refused or stripped | `build.zig:735 environ_map`, `Makefile:110 unexport`, `Makefile:134 unexport`, `scripts/gate_common.py:243 deterministic_env`, `scripts/check_toolchain_pins.py:193 AMBIENT_STEERING` | Ambient C-steering (`CPATH`, `*_INCLUDE_PATH`, `LIBRARY_PATH`, Nix family, the `PKG_CONFIG` family naming the lookup executable and steering its `.pc` search), Zig cache/stdlib redirection, and git-location variables changing what is compiled or which tree gates read while `zig version` still reports the pin; direct `zig build` refuses, `make` unexports, gates drop the same set, and a drift check holds the five literal copies to one set; the ambient zip steering names (`ZIPOPT`/`ZIP`) ride the same set and drift check (section 4) |
-| uv index environment cleared, config closed | `Makefile:1027 uv`, `Makefile:1027 uv`, `.github/workflows/ci.yml:228 uv`, `scripts/check_toolchain_pins.py:1081 uv_workflow_ambient_problems`, `scripts/check_toolchain_pins.py:1281 gate_index_env_problems`, `scripts/gate_common.py:243 deterministic_env` | A job-level `UV_INDEX*` variable or stray `uv.toml` widening resolution past the named PyPI `--default-index` despite `--require-hashes` (hashes prove bytes against the pinned file, not the index they came from); a gate run directly also spawns subprocesses through `deterministic_env`, which scrubs the index set beside the C steering set, held to the prescribes' set by `gate_index_env_problems` so the direct and `make` paths cannot diverge; `make setup-parity` (`Makefile:1055 setup-parity`) installs the pefile tree under the same clearing with a `REQUIREMENTS_SHA256` digest check first (`Makefile:1058 REQUIREMENTS_SHA256`), so the manual parity path is not the unguarded copy of `setup-tools` |
-| Unpinned resolver prescription rejected; sanitizer verdict unsteerable; gate failures off stdout | `scripts/check_toolchain_pins.py:1473 wget`, `build.zig:797 UBSAN_OPTIONS`, `Makefile:36 UBSAN_OPTIONS`, `scripts/gate_common.py:49 _refuse_as_cli`, `scripts/gate_common.py:470 startswith` | A retyped `uvx`/`pip install`/`wget` in a setup block or workflow resolving unreviewed bytes past every pin; an ambient `UBSAN_OPTIONS`/`ASAN_OPTIONS` (`halt_on_error=0`, `detect_leaks=0`) softening a `-Dsanitize` verdict to print-and-pass (any value other than the pinned spellings is refused, the pins are put into children); a gate failure printed to stdout reading as a pass to a piped consumer, or a clustered `-hv` answered as help while the rest of the cluster is ignored |
+| Build-environment steering refused or stripped | `build.zig:735 environ_map`, `Makefile:110 unexport`, `Makefile:134 unexport`, `scripts/gate_common.py:245 deterministic_env`, `scripts/check_toolchain_pins.py:193 AMBIENT_STEERING` | Ambient C-steering (`CPATH`, `*_INCLUDE_PATH`, `LIBRARY_PATH`, Nix family, the `PKG_CONFIG` family naming the lookup executable and steering its `.pc` search), Zig cache/stdlib redirection, and git-location variables changing what is compiled or which tree gates read while `zig version` still reports the pin; direct `zig build` refuses, `make` unexports, gates drop the same set, and a drift check holds the five literal copies to one set; the ambient zip steering names (`ZIPOPT`/`ZIP`) ride the same set and drift check (section 4) |
+| uv index environment cleared, config closed | `Makefile:1027 uv`, `Makefile:1027 uv`, `.github/workflows/ci.yml:228 uv`, `scripts/check_toolchain_pins.py:1081 uv_workflow_ambient_problems`, `scripts/check_toolchain_pins.py:1281 gate_index_env_problems`, `scripts/gate_common.py:245 deterministic_env` | A job-level `UV_INDEX*` variable or stray `uv.toml` widening resolution past the named PyPI `--default-index` despite `--require-hashes` (hashes prove bytes against the pinned file, not the index they came from); a gate run directly also spawns subprocesses through `deterministic_env`, which scrubs the index set beside the C steering set, held to the prescribes' set by `gate_index_env_problems` so the direct and `make` paths cannot diverge; `make setup-parity` (`Makefile:1055 setup-parity`) installs the pefile tree under the same clearing with a `REQUIREMENTS_SHA256` digest check first (`Makefile:1058 REQUIREMENTS_SHA256`), so the manual parity path is not the unguarded copy of `setup-tools` |
+| Unpinned resolver prescription rejected; sanitizer verdict unsteerable; gate failures off stdout | `scripts/check_toolchain_pins.py:1473 wget`, `build.zig:797 UBSAN_OPTIONS`, `Makefile:36 UBSAN_OPTIONS`, `scripts/gate_common.py:49 _refuse_as_cli`, `scripts/gate_common.py:472 startswith` | A retyped `uvx`/`pip install`/`wget` in a setup block or workflow resolving unreviewed bytes past every pin; an ambient `UBSAN_OPTIONS`/`ASAN_OPTIONS` (`halt_on_error=0`, `detect_leaks=0`) softening a `-Dsanitize` verdict to print-and-pass (any value other than the pinned spellings is refused, the pins are put into children); a gate failure printed to stdout reading as a pass to a piped consumer, or a clustered `-hv` answered as help while the rest of the cluster is ignored |
 | Whole-file read cap on the sample loader | `src/engine/digital.zig:2285 limits.max_file_load_bytes` | Oversized audio file through `AIL_open_stream` / `AIL_quick_load` on the direct-filesystem branch; the VFS branch is covered by the shared cap above |
 | Shared open seam refuses a non-regular path | `src/utils/fs_compat.zig:382 openFile`, `src/utils/limits.zig:41 isRegularKind` | A FIFO, device, or directory at a whole-file read path (`readWholeFile` at `src/utils/file_io.zig:168 openFile`, `AIL_file_read` at `src/root.zig:385 openFile`, `Sample.loadFromFile` at `src/engine/digital.zig:2273 openFile`) blocking the caller thread on open or loading a directory's stat length as a file image; refused by pre-open stat and by post-open kind check on the opened handle (and its case-insensitive retry), a symlink to a regular file still opening (test `src/utils/fs_compat.zig:695 test`). `isRegularKind` accepts only a proven `.file`; an unclassified `.unknown` (a Windows junction) is refused everywhere, closing the staged-write pre-rename stat and the logger append gate it also guards |
 | ASI stream whole-file read cap, 256 MiB | `src/engine/asi.zig:67 readWholeFile` | An ASI-stream file past the shared image bound (or empty) reaching miniaudio `ma_decoder_init_memory`, whose header/stat-derived allocation had no cap on this path; the decoder extent is the capped allocation (`src/utils/file_io.zig:184 max_file_load_bytes`), a short read is refused (`src/utils/file_io.zig:191 ReadFailed`) and a file grown past its stat during the read is refused (`src/utils/file_io.zig:197 sameLengthAfterRead`), never decoded truncated |
@@ -1400,7 +1400,7 @@ Gaps:
 | Plain-return test guard fails the skip gate; skip reports name each step | `scripts/check_test_skips.py:581 plain_return_problems`, `scripts/check_test_skips.py:195 timing`, `scripts/check_test_skips.py:252 double_close_problems` | A `return;` as a test's first statement passing as passed with no skipped count and no note, so a rewrite to `error.SkipZigTest` is required and then named; a Windows skip report naming steps by prose instead of the timing label each prints, so a new Ubuntu-only step could be skipped unnamed; the POSIX dynlib double-close skip (mock plugin absent) going unnamed in a run without the test-step install, now probed at the path the test opens |
 | Timer and sequence registry snapshots on the stack | `src/engine/timer.zig:318 snapshotTimers`, `src/root.zig:1842 snapshot_buf` | A heap snapshot of the capped timer registry (or sequence table at MIDI-driver close) failing under memory pressure and skipping the bulk operation, or falling back to stopping sequences under the registry lock; both registries are capped (`max_registered_timers`, `max_tracked_sequences`), so the stack copy always fits and no allocation-failure path remains |
 | Event-system install and append idempotent | `src/engine/miles_events.zig:995 systemListed`, `src/engine/miles_events.zig:1003 installSystem`, `src/engine/miles_events.zig:1014 appendSystem`, test `src/engine/miles_events.zig:1639 test` | A retried install splicing a system ahead of itself (`sys.next = sys`): every `g_root` walk (`systemCount`, `resolveSystem`) hangs and shutdown double-frees it; a repeat append linking the tail to a member cycles the list the same way. A system already listed changes nothing |
-| Gate diagnostics spell paths with `/` on Windows | `scripts/gate_common.py:174 rel_display` | A Windows gate finding naming `src\engine\asi.zig`, matching neither the docs/`file:line` spelling nor a substring check against it; diagnostics only, filesystem access keeps the native path |
+| Gate diagnostics spell paths with `/` on Windows | `scripts/gate_common.py:176 rel_display` | A Windows gate finding naming `src\engine\asi.zig`, matching neither the docs/`file:line` spelling nor a substring check against it; diagnostics only, filesystem access keeps the native path |
 | Sequence controller/bank state reset on load and seek | `src/engine/midi.zig:1965 channel_bank`, `src/engine/midi.zig:2193 channel_bank`, `src/api/midi.zig:478 recordController` | A reused sequence handle reporting the predecessor file's bank select (the `AIL_controller_value` shadow cleared with it) or a seek past a bank select leaving the old bank reported to the timbre callback; `AIL_register_ICA_array` now records its controllers like every other CC entry point instead of reaching only the synth |
 | Sequence bend range seeded from preference at load and seek | `src/root.zig:1504 mdiDefaultBendRange`, `src/root.zig:1505 semitones`, `src/engine/midi.zig:1980 tsf_channel_set_pitchrange`, `src/engine/midi.zig:2212 tsf_channel_set_pitchrange` | A reused sequence handle keeping the predecessor file's RPN 0 range (tsf's hard-coded 2 semitones) past a `MDI_DEFAULT_BEND_RANGE`/seek the game set otherwise, and an out-of-domain raw slot (a game can set any i32) exponentiated by tsf to Inf pitch; the slot is clamped to 0..127 and read live at load and at seek, so a seek past an RPN 0 event rebuilds from the preference before the replay, like a load |
 | MIDI tail clock advances by clamped effective rate | `src/engine/midi.zig:1729 clock_ms` | The tail chunk advancing by the raw unclamped fade ratio while the event chunks advance by the clamped product, so under a fade below the 0.01 floor the tail clock diverged from the event clocks and beat callbacks fired off the wrong tempo; the tail now advances by `@max(tempo_ratio, 0.01)`, the same effective rate |
@@ -2004,7 +2004,7 @@ Fixed classes likely to recur where the same shape survives:
 - Host-separator path in gate diagnostics. Windows findings spelled
   `src\\engine\\asi.zig`, matching neither docs nor substring checks; gates
   now spell repo-relative paths with `/` via `rel_display`
-  (`scripts/gate_common.py:174 rel_display`), filesystem access unchanged.
+  (`scripts/gate_common.py:176 rel_display`), filesystem access unchanged.
   A new diagnostic that formats a `Path` directly reopens it.
 - Repeat lock allocating a fresh slot per call. A retried
   `AIL_lock_channel` allocated a second MIDI channel each time, so one
@@ -2119,7 +2119,7 @@ Fixed classes likely to recur where the same shape survives:
 - Steering reintroduced through a gate helper parameter, and a PE field
   read whose pipeline failure read as short output. `deterministic_env`
   now refuses an `extra` naming a pinned/dropped variable
-  (`scripts/gate_common.py:99 _PINNED_OR_DROPPED_ENV`); the packager
+  (`scripts/gate_common.py:101 _PINNED_OR_DROPPED_ENV`); the packager
   `pe_read` runs pipefail so a failed `dd` surfaces instead of passing as
   empty output (`scripts/package_release.sh:313 pe_read`), and both workflow
   epoch pins clear ambient `GIT_*` first
@@ -2133,7 +2133,7 @@ Fixed classes likely to recur where the same shape survives:
   stamp would read silently wrong); the 4354819198 ceiling is now refused
   at `make`, in `deterministic_env`, and in `check_all_versions.sh` beside
   the packager (`Makefile:195 _epoch_over`,
-  `scripts/gate_common.py:216 epoch`,
+  `scripts/gate_common.py:218 epoch`,
   `scripts/check_all_versions.sh:119 _epoch_digits`), with no 1980 floor
   where nothing stamps a zip entry and no ceiling on the raw `zig build`
   path, which stamps none. GNU tar and coreutils ran every extraction and
