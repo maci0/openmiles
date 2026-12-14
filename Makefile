@@ -719,7 +719,7 @@ update-sbom: check-interpreter
 # ruff checks the gate scripts too (ruff.toml pins the rule set): a gate that
 # crashes or stops reporting fails silently. Pinned like zig, so a newer local
 # ruff cannot turn the tree red against a green CI.
-RUFF_VERSION := 0.17.6
+RUFF_VERSION := 0.17.7
 
 # Same for yamllint over .github: workflow mistakes stay invisible until CI or
 # a release runs, and dependabot.yml decides CI's tool versions, so it is
@@ -730,7 +730,7 @@ YAMLLINT_VERSION := 1.38.0
 # that resolves or builds a wheel differently yields a different tree than the
 # one reviewed. ci.yml and release.yml both install it and read the version
 # from here.
-UV_VERSION := 0.12.19
+UV_VERSION := 0.13.15
 
 # shellcheck, the lint analyzer that used to drift with the runner image.
 # Pinned like ruff/yamllint; check-host-tools refuses any other version, and
@@ -816,11 +816,11 @@ GH_VERSION := 2.45.0
 SHELLCHECK_SHA256 := 700324c6dd0ebea0117591c6cc9d7350d9c7c5c287acbad7630fa17b1d4d9e2f
 
 # SHA-256 of the UV_VERSION tarball (uv-x86_64-unknown-linux-gnu.tar.gz from
-# astral-sh/uv v0.12.19, as listed in astral-sh/versions). Both workflows
+# astral-sh/uv v0.13.15, as listed in astral-sh/versions). Both workflows
 # check it (sha256sum -c) before extraction, like shellcheck: a version pin
 # alone does not say which bytes ran, and uv installs every other hash-pinned
 # tool. Bump with UV_VERSION, from the new release's asset.
-UV_SHA256 := 23bf5552d220e0842b65c862097b2ebaeba0064b74eda5e565e77fd25969d8c8
+UV_SHA256 := 0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab
 
 # SHA-256 of the Zig archives for build.zig.zon's .minimum_zig_version
 # (zig-x86_64-linux-<ver>.tar.xz and zig-x86_64-windows-<ver>.zip), as listed
@@ -845,7 +845,7 @@ GH_SHA256 := 79e89a14af6fc69163aee00e764e86d5809d0c6c77e6f229aebe7a4ed115ee67
 # file, and both workflows check the file before installing, so a pin edited
 # without its digests (or the reverse) fails before any tool runs. Bump with
 # RUFF_VERSION/YAMLLINT_VERSION, from the regenerated file.
-TOOLS_REQUIREMENTS_SHA256 := db9cb648da76fc3f1f023fcc6655042f02fdf943b71a6d85df8798cff6284872
+TOOLS_REQUIREMENTS_SHA256 := 732d6b863f51f4b0eb3899b6915fade982e8db7e318e4a4cb97671a7a49f0385
 
 # SHA-256 of scripts/requirements.txt, which pins pefile with every artifact
 # hash. The pins gate holds it to the file, and check-parity-tools checks the
