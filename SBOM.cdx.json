@@ -5,9 +5,9 @@
   "metadata": {
     "component": {
       "type": "library",
-      "bom-ref": "pkg:generic/openmiles@0.14.37",
+      "bom-ref": "pkg:generic/openmiles@0.14.38",
       "name": "openmiles",
-      "version": "0.14.37",
+      "version": "0.14.38",
       "description": "OpenMiles: a reimplementation of the Miles Sound System audio API",
       "licenses": [
         {
@@ -1376,7 +1376,7 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:generic/openmiles@0.14.37",
+      "ref": "pkg:generic/openmiles@0.14.38",
       "dependsOn": [
         "pkg:github/mackron/miniaudio@0.11.25",
         "pkg:github/schellingb/TinySoundFont@0.9",
