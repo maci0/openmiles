@@ -41,6 +41,10 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+### Dependencies
+
+- uv 0.14.0.
+
 ### Fixed
 
 - Windows plugins at a relative path (a relative redist directory, or the

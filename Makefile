@@ -730,7 +730,7 @@ YAMLLINT_VERSION := 1.38.0
 # that resolves or builds a wheel differently yields a different tree than the
 # one reviewed. ci.yml and release.yml both install it and read the version
 # from here.
-UV_VERSION := 0.13.15
+UV_VERSION := 0.14.0
 
 # shellcheck, the lint analyzer that used to drift with the runner image.
 # Pinned like ruff/yamllint; check-host-tools refuses any other version, and
@@ -816,11 +816,11 @@ GH_VERSION := 2.45.0
 SHELLCHECK_SHA256 := 700324c6dd0ebea0117591c6cc9d7350d9c7c5c287acbad7630fa17b1d4d9e2f
 
 # SHA-256 of the UV_VERSION tarball (uv-x86_64-unknown-linux-gnu.tar.gz from
-# astral-sh/uv v0.13.15, as listed in astral-sh/versions). Both workflows
+# astral-sh/uv v0.14.0, as listed in astral-sh/versions). Both workflows
 # check it (sha256sum -c) before extraction, like shellcheck: a version pin
 # alone does not say which bytes ran, and uv installs every other hash-pinned
 # tool. Bump with UV_VERSION, from the new release's asset.
-UV_SHA256 := 0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab
+UV_SHA256 := 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
 
 # SHA-256 of the Zig archives for build.zig.zon's .minimum_zig_version
 # (zig-x86_64-linux-<ver>.tar.xz and zig-x86_64-windows-<ver>.zip), as listed
