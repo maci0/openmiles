@@ -855,11 +855,11 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:generic/uv@0.13.15",
+      "bom-ref": "pkg:generic/uv@0.14.0",
       "name": "uv",
-      "version": "0.13.15",
+      "version": "0.14.0",
       "scope": "excluded",
-      "purl": "pkg:generic/uv@0.13.15",
+      "purl": "pkg:generic/uv@0.14.0",
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
@@ -868,7 +868,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
+          "content": "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
         }
       ],
       "externalReferences": [
@@ -1444,7 +1444,7 @@
       "dependsOn": []
     },
     {
-      "ref": "pkg:generic/uv@0.13.15",
+      "ref": "pkg:generic/uv@0.14.0",
       "dependsOn": []
     },
     {

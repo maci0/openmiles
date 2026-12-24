@@ -56,7 +56,7 @@ OpenMiles records notable changes using
 
 ### Dependencies
 
-- ruff 0.17.8, PyYAML 6.0.5.
+- uv 0.14.0, ruff 0.17.8, PyYAML 6.0.5.
 
 ## [0.14.37] - 2026-12-15
 
