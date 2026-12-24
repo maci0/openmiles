@@ -41,9 +41,7 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
-### Dependencies
-
-- uv 0.14.0.
+## [0.14.38] - 2026-12-22
 
 ### Fixed
 
@@ -55,6 +53,10 @@ OpenMiles records notable changes using
 - The unterminated-string test hands `AIL_set_redist_directory` a run sized to
   the path limit. On Windows that limit exceeds the 64 KiB run it was given,
   so the bounded scan reached the guard page.
+
+### Dependencies
+
+- uv 0.14.0, ruff 0.17.8, PyYAML 6.0.5.
 
 ## [0.14.37] - 2026-12-15
 
@@ -4969,7 +4971,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.37...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.38...HEAD
+[0.14.38]: https://github.com/maci0/openmiles/compare/v0.14.37...v0.14.38
 [0.14.37]: https://github.com/maci0/openmiles/compare/v0.14.36...v0.14.37
 [0.14.36]: https://github.com/maci0/openmiles/compare/v0.14.35...v0.14.36
 [0.14.35]: https://github.com/maci0/openmiles/compare/v0.14.34...v0.14.35
