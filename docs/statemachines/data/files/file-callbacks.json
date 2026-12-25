@@ -1,0 +1,292 @@
+{
+  "id": "file-callbacks",
+  "title": "Files through the game's own functions",
+  "subsystem": "files",
+  "kind": "protocol",
+  "summary": "A game that keeps its sounds in an archive installs four functions: open, close, seek and read. From then on the library loads every file through them and no longer looks on the disk.",
+  "since": "6.1",
+  "sources": [
+    { "file": "src/utils/file_io.zig", "symbol": "setFileCallbacks" },
+    { "file": "src/utils/file_io.zig", "symbol": "currentFileCallbacks" },
+    { "file": "src/utils/file_io.zig", "symbol": "openVfsSized" },
+    { "file": "src/utils/file_io.zig", "symbol": "resolveVfsSize" },
+    { "file": "src/utils/file_io.zig", "symbol": "fileCallbackReadAll" },
+    { "file": "src/utils/file_io.zig", "symbol": "fileCallbackReadAllMalloc" },
+    { "file": "src/api/file.zig", "symbol": "AIL_set_file_callbacks" },
+    { "file": "src/api/file.zig", "symbol": "AIL_set_file_async_callbacks" },
+    { "file": "src/api/v9.zig", "symbol": "AIL_file_callbacks" }
+  ],
+  "variables": [
+    {
+      "name": "hasOpen",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The game passes an open function."
+    },
+    {
+      "name": "hasRest",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The game passes a close and a read function as well."
+    },
+    {
+      "name": "hasSeek",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The game passes a seek function."
+    },
+    {
+      "name": "answer",
+      "role": "input",
+      "type": "int",
+      "init": 5,
+      "min": 0,
+      "max": 300,
+      "doc": "What the open function returns, read as a length in MiB. A missing file gives 0."
+    },
+    {
+      "name": "real",
+      "role": "input",
+      "type": "int",
+      "init": 5,
+      "min": 0,
+      "max": 300,
+      "doc": "Length of the file in MiB."
+    },
+    {
+      "name": "rewinds",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The seek function can go back to the start."
+    },
+    {
+      "name": "size",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 300,
+      "doc": "Length the library works with."
+    },
+    {
+      "name": "handles",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 1,
+      "doc": "Files the game has open for the library."
+    },
+    {
+      "name": "got",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 300,
+      "doc": "MiB the last load delivered. 0 means that it failed."
+    }
+  ],
+  "events": [
+    {
+      "id": "set",
+      "label": "AIL_set_file_callbacks",
+      "doc": "The game installs its functions, or passes NULL four times to remove them."
+    },
+    {
+      "id": "load",
+      "label": "A file is loaded",
+      "doc": "AIL_file_read, AIL_quick_load, AIL_open_stream, AIL_add_soundbank and others end up here."
+    }
+  ],
+  "initial": "disk",
+  "states": [
+    {
+      "id": "disk",
+      "label": "Files come from the disk",
+      "doc": "No open function is installed.",
+      "kind": "normal"
+    },
+    {
+      "id": "game",
+      "label": "Files come from the game",
+      "doc": "The four functions are stored together.",
+      "kind": "normal"
+    },
+    {
+      "id": "ask",
+      "label": "Ask for the file",
+      "doc": "The load works with its own copy of the four functions. A change in the middle of a load has no effect on it.",
+      "kind": "choice"
+    },
+    {
+      "id": "measure",
+      "label": "Find the length",
+      "doc": "The answer of the open function is taken as the length.",
+      "kind": "choice"
+    },
+    { "id": "read", "label": "Read", "doc": "The whole file is read with one call.", "kind": "choice" }
+  ],
+  "transitions": [
+    {
+      "from": "disk",
+      "to": "game",
+      "event": "set",
+      "guard": "hasOpen",
+      "doc": "Order of the arguments is open, close, seek, read.",
+      "src": {
+        "file": "src/utils/file_io.zig",
+        "at": "file_callbacks = .{ .open = open_fn, .close = close_fn, .read = read_fn, .seek = seek_fn };"
+      }
+    },
+    {
+      "from": "disk",
+      "to": "disk",
+      "event": "set",
+      "doc": "Without an open function the other three do not count.",
+      "src": { "file": "src/utils/file_io.zig", "at": "if (file_callbacks.open == null) return null;" }
+    },
+    {
+      "from": "disk",
+      "to": "disk",
+      "event": "load",
+      "calls": [ "openFile" ],
+      "doc": "The file is read from the disk.",
+      "src": {
+        "file": "src/utils/file_io.zig",
+        "at": "const f = fs_compat.openFile(io, path, .{}) catch |err| switch (err) {"
+      }
+    },
+    {
+      "from": "game",
+      "to": "game",
+      "event": "set",
+      "guard": "hasOpen",
+      "doc": "The new functions replace the old ones.",
+      "src": {
+        "file": "src/utils/file_io.zig",
+        "at": "/// Install the app's VFS, or remove it when every argument is null. The four"
+      }
+    },
+    {
+      "from": "game",
+      "to": "disk",
+      "event": "set",
+      "doc": "The disk is used again.",
+      "src": {
+        "file": "src/utils/file_io.zig",
+        "at": "/// The installed VFS, or null when the app registered no open callback. The"
+      }
+    },
+    {
+      "from": "game",
+      "to": "ask",
+      "event": "load",
+      "actions": [ "got = 0" ],
+      "doc": "The disk is not tried, even if a file with this name exists there.",
+      "src": {
+        "file": "src/utils/file_io.zig",
+        "at": "const cbs = currentFileCallbacks() orelse return error.NoCallbacks;"
+      }
+    },
+    {
+      "from": "ask",
+      "to": "game",
+      "guard": "!hasRest",
+      "doc": "A set without close or read cannot load anything, and every load fails.",
+      "src": { "file": "src/utils/file_io.zig", "at": "const close_fn = cbs.close orelse return error.NoCallbacks;" }
+    },
+    {
+      "from": "ask",
+      "to": "measure",
+      "actions": [ "handles = 1", "size = answer" ],
+      "doc": "The open function writes a handle and returns a number.",
+      "src": {
+        "file": "src/utils/file_io.zig",
+        "at": "const file_size = resolveVfsSize(cbs, open_fn(filename, &handle), handle);"
+      }
+    },
+    {
+      "from": "measure",
+      "to": "read",
+      "guard": "size > 0",
+      "doc": "Any number other than 0 is believed.",
+      "src": { "file": "src/utils/file_io.zig", "at": "if (reported != 0) return reported;" }
+    },
+    {
+      "from": "measure",
+      "to": "game",
+      "guard": "!hasSeek",
+      "actions": [ "handles = 0" ],
+      "calls": [ "close" ],
+      "doc": "There is no way to find the length, and the load fails.",
+      "src": { "file": "src/utils/file_io.zig", "at": "const seek_fn = cbs.seek orelse return 0;" }
+    },
+    {
+      "from": "measure",
+      "to": "game",
+      "guard": "real == 0",
+      "actions": [ "handles = 0" ],
+      "calls": [ "close" ],
+      "doc": "The end of the file is at 0, or the file does not exist.",
+      "src": { "file": "src/utils/file_io.zig", "at": "if (end_pos <= 0) return 0;" }
+    },
+    {
+      "from": "measure",
+      "to": "game",
+      "guard": "!rewinds",
+      "actions": [ "handles = 0" ],
+      "calls": [ "close" ],
+      "doc": "Reading would start at the end of the file, so the load is refused.",
+      "src": { "file": "src/utils/file_io.zig", "at": "if (seek_fn(handle, 0, SEEK_SET) < 0) {" }
+    },
+    {
+      "from": "measure",
+      "to": "read",
+      "actions": [ "size = real" ],
+      "doc": "Seeking to the end gives the length.",
+      "src": { "file": "src/utils/file_io.zig", "at": "const end_pos = seek_fn(handle, 0, SEEK_END);" }
+    },
+    {
+      "from": "read",
+      "to": "game",
+      "guard": "size > 256",
+      "actions": [ "handles = 0" ],
+      "calls": [ "close" ],
+      "doc": "No file may be larger than 256 MiB.",
+      "src": { "file": "src/utils/file_io.zig", "at": "if (@as(u64, file_size) > max_file_load_bytes) {" }
+    },
+    {
+      "from": "read",
+      "to": "game",
+      "guard": "size > real",
+      "actions": [ "handles = 0" ],
+      "calls": [ "close" ],
+      "doc": "Fewer bytes came than expected, and the load fails.",
+      "src": { "file": "src/utils/file_io.zig", "at": "if (bytes_read != opened.size) {" }
+    },
+    {
+      "from": "read",
+      "to": "game",
+      "actions": [ "got = size", "handles = 0" ],
+      "calls": [ "close" ],
+      "doc": "The bytes are in memory and the file is closed.",
+      "src": { "file": "src/utils/file_io.zig", "at": "return raw[0..opened.size];" }
+    }
+  ],
+  "related": [ "file-read", "stream-open", "quick-load", "soundfont-load", "soundbank-load" ],
+  "notes": [
+    "AIL_set_file_async_callbacks installs the same four functions. The fifth one, which should report the end of a read, is never called.",
+    "Miles itself treats the four functions one by one. A missing one is replaced by its counterpart for files on disk."
+  ],
+  "findings": [
+    "In the Miles SDK the open function only reports success. The SDK's own open function and its example both return 1, and the length is always found with a seek to the end. This library takes the 1 for a length of one byte, so a game written that way loads the first byte of every file.",
+    "AIL_file_callbacks in version 9 is meant to tell the game which functions are installed. Here it installs its arguments instead. The game's variables stay unset, and their addresses are called as functions at the next load.",
+    "The handle is closed even if the open function reported a missing file. The close function is then called with the handle 0.",
+    "The SDK asks for a file in pieces of 32 kB or a little more. Here the read function is asked for the whole file at once, even for a stream."
+  ]
+}

@@ -1,0 +1,111 @@
+{
+  "id": "driver-teardown",
+  "title": "Closing the driver under its samples",
+  "subsystem": "digital",
+  "kind": "sequence",
+  "summary": "What happens inside the last close of the digital driver, in order. Samples the game still holds are cut off but not freed, so their handles stay safe to ask and to release.",
+  "sources": [
+    { "file": "src/engine/digital.zig", "symbol": "DigitalDriver.deinit" },
+    { "file": "src/engine/digital.zig", "symbol": "orphanAtDriverClose" },
+    { "file": "src/engine/digital.zig", "symbol": "DigitalDriver.freeBusses" }
+  ],
+  "variables": [
+    { "name": "playing", "role": "input", "type": "int", "init": 2, "min": 0, "max": 64, "doc": "Samples that are playing or about to play." },
+    { "name": "idle", "role": "input", "type": "int", "init": 3, "min": 0, "max": 64, "doc": "Samples that are not playing." },
+    { "name": "filters", "role": "input", "type": "int", "init": 1, "min": 0, "max": 64, "doc": "Filters the game has left open." },
+    {
+      "name": "report_16",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 64,
+      "doc": "Handles that report SMP_PLAYINGBUTRELEASED from now on."
+    },
+    {
+      "name": "left_to_release",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 128,
+      "doc": "Sample handles the game still has to release."
+    }
+  ],
+  "events": [{"id": "close", "label": "AIL_close_digital_driver", "doc": "The last open of the driver is closed."}],
+  "initial": "running",
+  "states": [
+    { "id": "running", "label": "Running", "doc": "The driver is open." },
+    { "id": "hidden", "label": "Hidden", "doc": "New calls no longer find the driver, and its lists are empty for everyone else." },
+    {
+      "id": "buses-freed",
+      "label": "Buses gone",
+      "doc": "Every mixer bus and its limiter or compressor is freed, along with the saved system states."
+    },
+    { "id": "plugins-freed", "label": "Plugins gone", "doc": "The plugins this driver loaded are unloaded." },
+    {
+      "id": "filters-freed",
+      "label": "Filters gone",
+      "doc": "Filters are freed without touching the mixer. A later AIL_close_filter is recognised as a repeat and ignored."
+    },
+    {
+      "id": "samples-cut",
+      "label": "Samples cut off",
+      "doc": "Every sound has left the mixer, and the handles are marked so that they never touch the driver again."
+    },
+    { "id": "gone", "label": "Device closed", "doc": "The mixer and the driver object are gone.", "kind": "final" }
+  ],
+  "transitions": [
+    {
+      "from": "running",
+      "to": "hidden",
+      "event": "close",
+      "calls": ["unregisterDriver"],
+      "doc": "The driver leaves the table first, then its lists are emptied under the lock, so that a running walk finishes on live objects.",
+      "src": { "file": "src/engine/digital.zig", "at": "root.clearLastDigitalDriver(self);" }
+    },
+    {
+      "from": "hidden",
+      "to": "buses-freed",
+      "calls": ["freeBusses"],
+      "doc": "Buses go first because they sit between the samples and the output.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.freeBusses(&dead_buses);" }
+    },
+    {
+      "from": "buses-freed",
+      "to": "plugins-freed",
+      "calls": ["Provider.deinit"],
+      "doc": "Each plugin the driver loaded is released.",
+      "src": { "file": "src/engine/digital.zig", "at": "for (dead_providers.items) |p| {" }
+    },
+    {
+      "from": "plugins-freed",
+      "to": "filters-freed",
+      "actions": ["filters = 0"],
+      "calls": ["Filter.deinit"],
+      "doc": "Open filters are freed on behalf of the game.",
+      "src": { "file": "src/engine/digital.zig", "at": "for (dead_filters.items) |f| {" }
+    },
+    {
+      "from": "filters-freed",
+      "to": "samples-cut",
+      "actions": ["report_16 = playing", "left_to_release = playing + idle"],
+      "calls": ["orphanAtDriverClose"],
+      "doc": "Samples that were playing remember it. The handles themselves are kept, because the game may still ask for their status.",
+      "src": { "file": "src/engine/digital.zig", "at": "for (dead_samples.items) |s| {" }
+    },
+    {
+      "from": "samples-cut",
+      "to": "gone",
+      "calls": ["ma_engine_uninit"],
+      "doc": "The mixer is stopped last.",
+      "src": { "file": "src/engine/digital.zig", "at": "dead_auto_3d.deinit(self.allocator);" }
+    }
+  ],
+  "related": ["digital-driver", "sample-playback", "sample-handle", "filter-lifecycle", "mixer-bus", "sample-3d-playback"],
+  "notes": ["No end-of-sample callback runs for a sample that is cut off here.", "Plugins are only loaded per driver from 5.0 on."],
+  "findings": [
+    "A handle the game never releases stays allocated for the life of the process. That is deliberate, because freeing it here would leave the game with a pointer to freed memory.",
+    "Loading a new sound into a sample after this point reads the freed driver and can crash. Asking for the status and releasing the handle are safe."
+  ]
+}

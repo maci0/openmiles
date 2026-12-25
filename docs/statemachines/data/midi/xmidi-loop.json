@@ -1,0 +1,197 @@
+{
+  "id": "xmidi-loop",
+  "title": "XMIDI loops",
+  "subsystem": "midi",
+  "kind": "protocol",
+  "summary": "XMIDI files repeat a passage with two marker controllers: 116 opens a loop and 117 closes it. The player keeps the open loops on a small stack.",
+  "sources": [
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.onRead" },
+    { "file": "src/engine/midi.zig", "symbol": "xmidiShouldJump" },
+    { "file": "src/engine/midi.zig", "symbol": "XmidiLoopEntry" },
+    { "file": "src/engine/midi.zig", "symbol": "max_xmidi_loop_depth" },
+    { "file": "src/engine/midi.zig", "symbol": "max_xmidi_jumps_per_buffer" }
+  ],
+  "variables": [
+    {
+      "name": "count",
+      "role": "input",
+      "type": "int",
+      "init": 2,
+      "min": 0,
+      "max": 4,
+      "doc": "Value of the next FOR marker: how often the passage plays in all, or 0 for ever."
+    },
+    {
+      "name": "budget",
+      "role": "input",
+      "type": "int",
+      "init": 256,
+      "min": 0,
+      "max": 256,
+      "doc": "Jumps this audio buffer may still take."
+    },
+    {
+      "name": "depth",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 8,
+      "doc": "Loops that are open."
+    },
+    {
+      "name": "passes",
+      "role": "internal",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 4,
+      "doc": "Passes left in the innermost loop, the current one included; 0 means for ever."
+    },
+    {
+      "name": "outer",
+      "role": "internal",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 4,
+      "doc": "Passes left in the loop around it."
+    }
+  ],
+  "events": [
+    { "id": "for", "label": "FOR marker (controller 116)", "doc": "The player reaches the start of a loop." },
+    { "id": "next", "label": "NEXT marker (controller 117)", "doc": "The player reaches the end of a loop." },
+    {
+      "id": "buffer",
+      "label": "New audio buffer",
+      "doc": "The audio device asks for the next buffer, which refills the jump budget."
+    },
+    {
+      "id": "rewind",
+      "label": "Start, stop or seek",
+      "doc": "Playback is moved to another place by the game, or the whole piece starts over."
+    }
+  ],
+  "initial": "straight",
+  "states": [
+    { "id": "straight", "label": "No loop open", "doc": "The events are played in order.", "kind": "normal" },
+    {
+      "id": "body",
+      "label": "Inside a loop",
+      "doc": "At least one FOR marker is waiting for its NEXT.",
+      "kind": "normal"
+    },
+    {
+      "id": "decide",
+      "label": "End of the passage",
+      "doc": "The count and the jump budget decide between another pass and leaving.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "straight",
+      "to": "body",
+      "event": "for",
+      "actions": [ "depth = 1", "passes = count" ],
+      "doc": "The place after the marker and its time are remembered.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.xmidi_loop_stack[self.xmidi_loop_depth] = .{" }
+    },
+    {
+      "from": "straight",
+      "to": "straight",
+      "event": "next",
+      "doc": "A NEXT without a loop is ignored.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (self.xmidi_loop_depth > 0) {" }
+    },
+    {
+      "from": "body",
+      "to": "body",
+      "event": "for",
+      "guard": "depth < 8",
+      "actions": [ "depth = depth + 1", "outer = passes", "passes = count" ],
+      "doc": "A loop inside the loop opens.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (self.xmidi_loop_depth < max_xmidi_loop_depth) {" }
+    },
+    {
+      "from": "body",
+      "to": "body",
+      "event": "for",
+      "doc": "Eight loops are open already, so this marker is logged and forgotten.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "XMIDI: FOR/NEXT loop stack full (depth={d}), ignoring nested loop"
+      }
+    },
+    {
+      "from": "body",
+      "to": "decide",
+      "event": "next",
+      "doc": "The innermost loop has reached its end.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "const should_loop = xmidiShouldJump(top.count, &xmidi_jump_budget);"
+      }
+    },
+    {
+      "from": "decide",
+      "to": "body",
+      "guard": "passes == 0 && budget > 0",
+      "actions": [ "budget = budget - 1" ],
+      "calls": [ "allNotesOff", "setTimeMs" ],
+      "doc": "An endless loop jumps back to its start.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (!((count == 0) or (count > 1))) return false;" }
+    },
+    {
+      "from": "decide",
+      "to": "body",
+      "guard": "passes > 1 && budget > 0",
+      "actions": [ "passes = passes - 1", "budget = budget - 1" ],
+      "calls": [ "allNotesOff", "setTimeMs" ],
+      "doc": "One pass is spent, the notes stop, and the clock goes back with the music.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (top.count > 1) top.count -= 1;" }
+    },
+    {
+      "from": "decide",
+      "to": "straight",
+      "guard": "depth <= 1",
+      "actions": [ "depth = 0", "passes = 1" ],
+      "doc": "The last pass is over, or the budget is used up, and the music goes on.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (budget.* == 0) return false;" }
+    },
+    {
+      "from": "decide",
+      "to": "body",
+      "actions": [ "depth = depth - 1", "passes = outer", "outer = 1" ],
+      "doc": "The inner loop is closed and the one around it is the innermost again.",
+      "src": { "file": "src/engine/midi.zig", "at": "// count == 1: last pass, pop loop stack" }
+    },
+    {
+      "from": "body",
+      "to": "straight",
+      "event": "rewind",
+      "actions": [ "depth = 0", "passes = 1", "outer = 1" ],
+      "doc": "Every open loop is dropped.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.resyncBeatClockAt(target_ms);" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "buffer",
+      "actions": [ "budget = 256" ],
+      "doc": "Each buffer may jump 256 times.",
+      "src": { "file": "src/engine/midi.zig", "at": "var xmidi_jump_budget: u32 = max_xmidi_jumps_per_buffer;" }
+    }
+  ],
+  "related": [ "midi-render", "sequence-seek", "midi-beat-clock" ],
+  "notes": [
+    "The passes of the two innermost loops are tracked. A loop further out comes back with one pass left, while the library remembers all eight.",
+    "A marker carries a count up to 127; four is enough to see the pattern."
+  ],
+  "findings": [
+    "The value of a NEXT marker is ignored. In the AIL 2 source a value below 64 means that the loop is not taken, so a passage that the original plays once can repeat here.",
+    "When the ninth loop is ignored, its NEXT marker is not. It closes one pass of the eighth loop.",
+    "An endless loop that takes no time is cut after 256 jumps in one buffer, which keeps a damaged file from hanging the audio thread.",
+    "A jump sets the clock back, so AIL_sequence_ms_position goes backwards with every pass."
+  ]
+}

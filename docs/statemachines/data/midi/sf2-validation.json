@@ -1,0 +1,249 @@
+{
+  "id": "sf2-validation",
+  "title": "Checking a SoundFont before parsing",
+  "subsystem": "midi",
+  "kind": "sequence",
+  "summary": "A SoundFont is a set of tables that point into each other, and the vendored parser follows those pointers without checking them. This pass refuses a bank whose pointers would leave their tables.",
+  "sources": [ { "file": "src/engine/midi.zig", "symbol": "validateSf2Hydra" } ],
+  "variables": [
+    {
+      "name": "header",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 2,
+      "doc": "What the first bytes say: 0 not a SoundFont, 1 a normal bank, 2 a LIST chunk shorter than its own type field."
+    },
+    {
+      "name": "tables",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 3,
+      "doc": "State of the seven record tables: 0 all usable, 1 one is missing, 2 one is not a whole number of records, 3 one is empty."
+    },
+    {
+      "name": "chains",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The index fields rise from record to record and stay inside the table they point into."
+    },
+    {
+      "name": "operands",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "Every instrument and sample number names a real record."
+    },
+    { "name": "samples", "role": "input", "type": "bool", "init": 1, "doc": "The bank contains sample data." },
+    {
+      "name": "extents",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "Every sample header stays two samples inside the sample data."
+    },
+    {
+      "name": "regions",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The same holds after the preset and instrument offsets have been added."
+    }
+  ],
+  "events": [ { "id": "check", "label": "AIL_DLS_load_file", "doc": "A load hands the image over for checking." } ],
+  "initial": "image",
+  "states": [
+    { "id": "image", "label": "Image in memory", "doc": "The whole file has been read.", "kind": "normal" },
+    {
+      "id": "riff",
+      "label": "File header",
+      "doc": "The first twelve bytes are compared with RIFF and sfbk, then the chunks are walked.",
+      "kind": "choice"
+    },
+    {
+      "id": "present",
+      "label": "Tables present",
+      "doc": "The seven tables that are needed are looked up and counted.",
+      "kind": "choice"
+    },
+    {
+      "id": "index",
+      "label": "Index chains",
+      "doc": "The bag and generator indexes are followed from the first record to the last.",
+      "kind": "choice"
+    },
+    {
+      "id": "number",
+      "label": "Instrument and sample numbers",
+      "doc": "Each generator that names an instrument or a sample is looked at.",
+      "kind": "choice"
+    },
+    {
+      "id": "header-extent",
+      "label": "Sample headers",
+      "doc": "The start, end and loop points of each sample are compared with the data.",
+      "kind": "choice"
+    },
+    {
+      "id": "region",
+      "label": "Regions",
+      "doc": "Every combination a preset can play is added up the way the parser adds it.",
+      "kind": "choice"
+    },
+    {
+      "id": "parser",
+      "label": "Handed to the parser",
+      "doc": "TinySoundFont gets the image and has the last word.",
+      "kind": "final"
+    },
+    {
+      "id": "refused",
+      "label": "Refused",
+      "doc": "The load fails and the parser never sees the image.",
+      "kind": "final"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "image",
+      "to": "riff",
+      "event": "check",
+      "calls": [ "validateSf2Hydra" ],
+      "doc": "The check runs before any byte reaches the parser.",
+      "src": { "file": "src/engine/midi.zig", "at": "fn validateSf2Hydra(image: []const u8) bool {" }
+    },
+    {
+      "from": "riff",
+      "to": "parser",
+      "guard": "header == 0",
+      "doc": "This is not a SoundFont, and the parser is trusted to say so itself.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "if (image.len < 12 or !std.mem.eql(u8, image[0..4], \"RIFF\") or !std.mem.eql(u8, image[8..12], \"sfbk\")) return true;"
+      }
+    },
+    {
+      "from": "riff",
+      "to": "refused",
+      "guard": "header == 2",
+      "doc": "The parser would subtract four from the size and wrap around.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (std.mem.eql(u8, id, \"LIST\") and size < 4) return false;" }
+    },
+    {
+      "from": "riff",
+      "to": "present",
+      "doc": "The chunks were walked exactly as the parser walks them.",
+      "src": { "file": "src/engine/midi.zig", "at": "while (pos + 8 <= riff_end) {" }
+    },
+    {
+      "from": "present",
+      "to": "parser",
+      "guard": "tables == 1",
+      "doc": "A table is missing, which the parser refuses on its own.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "if (!phdr.seen or !pbag.seen or !pgen.seen or !inst.seen or !ibag.seen or !igen.seen or !shdr.seen) return true;"
+      }
+    },
+    {
+      "from": "present",
+      "to": "parser",
+      "guard": "tables >= 2",
+      "doc": "A torn table is skipped by the parser, but an empty one takes the same exit.",
+      "src": { "file": "src/engine/midi.zig", "at": "counts[i] = t.count() orelse return true;" }
+    },
+    {
+      "from": "present",
+      "to": "index",
+      "doc": "Every table holds at least one whole record.",
+      "src": { "file": "src/engine/midi.zig", "at": "return self.data.len / self.rec_size;" }
+    },
+    {
+      "from": "index",
+      "to": "refused",
+      "guard": "!chains",
+      "doc": "An index points past its table, or runs backwards.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (v >= limit) return false;" }
+    },
+    {
+      "from": "index",
+      "to": "number",
+      "doc": "All four chains stay in bounds.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "if (!IndexChain.ok(ibag_t, n_ibag, 0, n_igen + 1)) return false;"
+      }
+    },
+    {
+      "from": "number",
+      "to": "refused",
+      "guard": "!operands",
+      "doc": "A generator names a record that does not exist, or the end marker.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "if (pgen_t.u16at(r, 0) == 41 and pgen_t.u16at(r, 2) >= n_inst - 1) return false;"
+      }
+    },
+    {
+      "from": "number",
+      "to": "parser",
+      "guard": "!samples",
+      "doc": "Without sample data there is nothing to measure against, and the parser refuses the bank.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (smpl_samples) |n_smpl| {" }
+    },
+    {
+      "from": "number",
+      "to": "header-extent",
+      "doc": "The numbers are good and there is sample data.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "if (igen_t.u16at(r, 0) == 53 and igen_t.u16at(r, 2) >= n_shdr - 1) return false;"
+      }
+    },
+    {
+      "from": "header-extent",
+      "to": "refused",
+      "guard": "!extents",
+      "doc": "A sample ends too close to the end of the data, where rendering would read past it.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "if (n_smpl < 2 or start > n_smpl - 2 or end > n_smpl - 2) return false;"
+      }
+    },
+    {
+      "from": "header-extent",
+      "to": "region",
+      "doc": "The raw headers are safe.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "if (end_loop != 0 and (start_loop > end or end_loop > end)) return false;"
+      }
+    },
+    {
+      "from": "region",
+      "to": "refused",
+      "guard": "!regions",
+      "doc": "Two offsets that are harmless alone can add up to a start below zero.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "if (start < 0 or start > bound or end < 0 or end > bound) return false;"
+      }
+    },
+    {
+      "from": "region",
+      "to": "parser",
+      "doc": "Every region stays inside the sample data.",
+      "src": { "file": "src/engine/midi.zig", "at": "// tsf's loop fixup, in its unsigned arithmetic:" }
+    }
+  ],
+  "related": [ "soundfont-load" ],
+  "notes": [ "A bank passes only if every record passes; the simulator asks for one answer per kind of record." ],
+  "findings": [
+    "An empty table is meant to be refused, and the code has a line for it. That line can never run, because the count helper already treats an empty table as torn and hands the bank to the parser. A bank with a zero-length pbag table loads, and the parser reads past an empty allocation.",
+    "The modulator tables are not checked or required here, because the parser never reads through them."
+  ]
+}

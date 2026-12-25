@@ -1,0 +1,205 @@
+{
+  "id": "loop-block",
+  "title": "Loop block",
+  "subsystem": "digital",
+  "kind": "dispatcher",
+  "summary": "How the two byte offsets of AIL_set_sample_loop_block become a loop. The block also decides where the sound ends and where an endless loop starts over.",
+  "sources": [
+    { "file": "src/api/digital.zig", "symbol": "AIL_set_sample_loop_block" },
+    { "file": "src/root.zig", "symbol": "resolveLoopBlock" },
+    { "file": "src/engine/digital.zig", "symbol": "applyLoopBlock" },
+    { "file": "src/engine/digital.zig", "symbol": "clearLoopRange" },
+    { "file": "src/engine/digital.zig", "symbol": "loopFrameOfByte" },
+    { "file": "src/engine/digital.zig", "symbol": "restartLoopOnEnd" }
+  ],
+  "variables": [
+    {
+      "name": "start_arg",
+      "role": "input",
+      "type": "int",
+      "init": 4000,
+      "min": -2,
+      "max": 100000,
+      "doc": "Start offset in bytes; -2 keeps the current one."
+    },
+    {
+      "name": "end_arg",
+      "role": "input",
+      "type": "int",
+      "init": -1,
+      "min": -2,
+      "max": 100000,
+      "doc": "End offset in bytes; -1 is the end of the sound and -2 keeps the current one."
+    },
+    {
+      "name": "frame_bytes",
+      "role": "input",
+      "type": "int",
+      "init": 2,
+      "min": 1,
+      "max": 8,
+      "doc": "Bytes per sample frame, for example 4 for 16-bit stereo."
+    },
+    { "name": "a", "role": "internal", "type": "int", "init": 0, "doc": "Start offset while the call is worked out." },
+    { "name": "b", "role": "internal", "type": "int", "init": 0, "doc": "End offset while the call is worked out." },
+    { "name": "held", "role": "internal", "type": "int", "init": 0, "doc": "Holds one offset during a swap." },
+    {
+      "name": "start_frame",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 100000,
+      "doc": "Frame a counted loop jumps back to."
+    },
+    {
+      "name": "end_frame",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 100000,
+      "doc": "Frame at which the sound ends on every pass; 0 means its real end."
+    },
+    {
+      "name": "endless_from",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 100000,
+      "doc": "Frame at which an endless loop starts over."
+    }
+  ],
+  "events": [
+    { "id": "set", "label": "AIL_set_sample_loop_block", "doc": "The game sets the block." },
+    { "id": "load", "label": "AIL_set_sample_file", "doc": "The game loads a sound into the same sample." },
+    { "id": "init", "label": "AIL_init_sample", "doc": "The game resets the sample." }
+  ],
+  "initial": "whole",
+  "states": [
+    { "id": "whole", "label": "No end set", "doc": "Every pass runs to the end of the sound." },
+    { "id": "block", "label": "Block set", "doc": "Every pass ends at the end of the block." },
+    {
+      "id": "ordering",
+      "label": "In order?",
+      "doc": "The two offsets are compared as unsigned numbers, so -1 counts as the largest.",
+      "kind": "choice"
+    },
+    { "id": "applying", "label": "Usable?", "doc": "The offsets are turned into frames.", "kind": "choice" }
+  ],
+  "transitions": [
+    {
+      "from": "*",
+      "to": "*",
+      "event": "set",
+      "guard": "start_arg == -2 && end_arg == -2",
+      "doc": "Both offsets are -2, so the call changes nothing.",
+      "src": { "file": "src/root.zig", "at": "if (loop_start == -2 and loop_end == -2) return null;" }
+    },
+    {
+      "from": "*",
+      "to": "ordering",
+      "event": "set",
+      "guard": "start_arg != -2 || end_arg != -2",
+      "actions": [
+        "a = (start_arg == -2) * start_frame * frame_bytes + (start_arg != -2) * start_arg",
+        "b = (end_arg == -2) * end_frame * frame_bytes + (end_arg != -2) * end_arg"
+      ],
+      "calls": ["resolveLoopBlock"],
+      "doc": "An offset of -2 is replaced by the current one.",
+      "src": {
+        "file": "src/root.zig",
+        "at": "if (start == -2) start = @intCast(@min(digital_mod.loopByteOfFrame(sample, sample.loop_start_frame, bpf), @as(u64, std.math.maxInt(i32))));"
+      }
+    },
+    {
+      "from": "ordering",
+      "to": "applying",
+      "guard": "(a >= 0 && b >= 0 && a > b) || (a < 0 && b >= 0)",
+      "actions": ["held = a", "a = b", "b = held"],
+      "doc": "The pair is reversed, so the offsets are swapped.",
+      "src": { "file": "src/root.zig", "at": "if (@as(u32, @bitCast(start)) > @as(u32, @bitCast(end))) {" }
+    },
+    {
+      "from": "ordering",
+      "to": "applying",
+      "guard": "(a >= 0 && b >= 0 && a <= b) || b < 0",
+      "doc": "The pair is in order.",
+      "src": { "file": "src/root.zig", "at": "return .{ start, end };" }
+    },
+    {
+      "from": "applying",
+      "to": "whole",
+      "guard": "b <= 0",
+      "actions": ["start_frame = (a > 0) * a / frame_bytes", "end_frame = 0", "endless_from = 0"],
+      "calls": ["clearLoopRange"],
+      "doc": "The block runs to the end of the sound. The start is stored, but the mixer's own loop point is cleared.",
+      "src": { "file": "src/engine/digital.zig", "at": "/// Clear the decoder's loop range and loop point, so the whole source plays" }
+    },
+    {
+      "from": "applying",
+      "to": "whole",
+      "guard": "b > 0 && b / frame_bytes <= a / frame_bytes",
+      "actions": ["start_frame = a / frame_bytes", "end_frame = 0", "endless_from = 0"],
+      "calls": ["clearLoopRange"],
+      "doc": "The block does not span a whole frame, so it is dropped.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"Sample: loop block ({d}..{d} bytes) is empty at {d} bytes per frame; the sample plays without a loop\\n\", .{ start_bytes, end_bytes, bpf });"
+      }
+    },
+    {
+      "from": "applying",
+      "to": "block",
+      "guard": "b > 0 && b / frame_bytes > a / frame_bytes",
+      "actions": ["start_frame = a / frame_bytes", "end_frame = b / frame_bytes", "endless_from = start_frame"],
+      "calls": ["ma_data_source_set_range_in_pcm_frames"],
+      "doc": "The sound is cut at the end of the block, and both kinds of loop start over at its beginning.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "const loop_result = ma.ma_data_source_set_loop_point_in_pcm_frames(d, self.loop_start_frame, self.loop_end_frame);"
+      }
+    },
+    {
+      "from": "block",
+      "to": "block",
+      "event": "load",
+      "actions": ["endless_from = 0"],
+      "calls": ["finishDecoderLoad"],
+      "doc": "The new sound is cut at the same frame, but the loop point is not set again.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"Sample: setting the loop range to {d} frames on load failed ({d}: {s}); the sample plays its full length\\n\", .{ self.loop_end_frame, range_result, maResultDescription(range_result) });"
+      }
+    },
+    {
+      "from": "whole",
+      "to": "whole",
+      "event": "load",
+      "calls": ["finishDecoderLoad"],
+      "doc": "There is no end to apply. The stored start still counts for a counted loop.",
+      "src": { "file": "src/engine/digital.zig", "at": "fn finishDecoderLoad(self: *Sample, decoder: *ma.ma_decoder) void {" }
+    },
+    {
+      "from": "*",
+      "to": "whole",
+      "event": "init",
+      "actions": ["start_frame = 0", "end_frame = 0", "endless_from = 0"],
+      "calls": ["Sample.reset"],
+      "doc": "The block is forgotten.",
+      "src": { "file": "src/engine/digital.zig", "at": "pub fn reset(self: *Sample) void {" }
+    }
+  ],
+  "related": ["sample-end-of-play", "sample-load", "sample-playback"],
+  "notes": [
+    "For IMA ADPCM the offsets count compressed bytes, and the loop starts at the block the offset falls in.",
+    "AIL_set_3D_sample_loop_block and AIL_set_stream_loop_block follow the same rules."
+  ],
+  "findings": [
+    "A block of the form start to -1, used for music with an intro, works for a counted loop only. An endless loop goes back to the first frame and plays the intro again.",
+    "A block that is set before the sound is loaded has the same problem with an endless loop.",
+    "Keeping the end with -2 when none was set is not harmless. The missing end reads as 0, the pair is swapped, and the sound is cut at the start offset.",
+    "With an end offset set, the part of the sound after it is never heard, not even on the last pass."
+  ]
+}

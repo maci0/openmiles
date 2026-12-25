@@ -1,0 +1,133 @@
+{
+  "id": "sample-group",
+  "title": "Sample groups",
+  "subsystem": "digital",
+  "kind": "protocol",
+  "summary": "Samples carry a group number, and one call can start, stop, resume or end every sample with the same number. The diagram follows one member.",
+  "since": "9",
+  "sources": [
+    { "file": "src/api/v9.zig", "symbol": "sampleGroup" },
+    { "file": "src/api/v9.zig", "symbol": "collectGroup" },
+    { "file": "src/api/v9.zig", "symbol": "AIL_start_sample_group" },
+    { "file": "src/api/v9.zig", "symbol": "AIL_end_sample_group" },
+    { "file": "src/api/v9.zig", "symbol": "AIL_set_sample_id" }
+  ],
+  "variables": [
+    { "name": "asked_group", "role": "input", "type": "int", "init": 5, "min": 0, "max": 9, "doc": "Group number the game passes." },
+    { "name": "new_group", "role": "input", "type": "int", "init": 5, "min": 0, "max": 9, "doc": "Number the members carry afterwards." },
+    { "name": "group", "role": "internal", "type": "int", "init": 0, "min": 0, "max": 9, "doc": "Group number of this sample." },
+    { "name": "playing", "role": "output", "type": "bool", "init": 0, "doc": "Whether this sample is playing." }
+  ],
+  "events": [
+    { "id": "tag", "label": "AIL_set_sample_id", "doc": "The game gives the sample the number." },
+    { "id": "start", "label": "AIL_start_sample_group", "doc": "The game starts a group." },
+    { "id": "stop", "label": "AIL_stop_sample_group", "doc": "The game stops a group." },
+    { "id": "resume", "label": "AIL_resume_sample_group", "doc": "The game resumes a group." },
+    { "id": "end", "label": "AIL_end_sample_group", "doc": "The game ends a group." },
+    { "id": "over", "label": "The sound ends", "doc": "The sample ends by itself." }
+  ],
+  "initial": "silent",
+  "states": [
+    { "id": "silent", "label": "Silent", "doc": "The sample is loaded and not playing." },
+    { "id": "audible", "label": "Playing", "doc": "The sample is in the mix." }
+  ],
+  "transitions": [
+    {
+      "from": "*",
+      "to": "*",
+      "event": "tag",
+      "actions": ["group = asked_group"],
+      "doc": "The number is stored in the sample.",
+      "src": { "file": "src/api/v9.zig", "at": "pub fn AIL_set_sample_id(s_opt: ?*Sample, id: i32) callconv(.winapi) void {" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "start",
+      "guard": "group != asked_group",
+      "doc": "The sample belongs to another group.",
+      "src": { "file": "src/api/v9.zig", "at": "if (s.v9Id() != match_id) continue;" }
+    },
+    {
+      "from": "*",
+      "to": "audible",
+      "event": "start",
+      "guard": "group == asked_group",
+      "actions": ["playing = 1", "group = new_group"],
+      "calls": ["Sample.start"],
+      "doc": "Members are collected first and started one after the other. A member that plays already is not rewound, and every member gets the new number.",
+      "src": { "file": "src/api/v9.zig", "at": ".start => s.start()," }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "stop",
+      "guard": "group != asked_group",
+      "doc": "The sample belongs to another group.",
+      "src": { "file": "src/api/v9.zig", "at": "if (s.v9Id() != match_id) continue;" }
+    },
+    {
+      "from": "*",
+      "to": "silent",
+      "event": "stop",
+      "guard": "group == asked_group",
+      "actions": ["playing = 0", "group = new_group"],
+      "calls": ["Sample.stop"],
+      "doc": "Members that play are stopped, and every member gets the new number.",
+      "src": { "file": "src/api/v9.zig", "at": ".stop => s.stop()," }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "resume",
+      "guard": "group != asked_group",
+      "doc": "The sample belongs to another group.",
+      "src": { "file": "src/api/v9.zig", "at": "if (s.v9Id() != match_id) continue;" }
+    },
+    {
+      "from": "*",
+      "to": "audible",
+      "event": "resume",
+      "guard": "group == asked_group",
+      "actions": ["playing = 1", "group = new_group"],
+      "calls": ["Sample.resumePlayback"],
+      "doc": "Every member continues from its position, including members that have never played.",
+      "src": { "file": "src/api/v9.zig", "at": ".unpause => s.resumePlayback()," }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "end",
+      "guard": "group != asked_group",
+      "doc": "The sample belongs to another group.",
+      "src": { "file": "src/api/v9.zig", "at": "if (s.v9Id() != match_id) continue;" }
+    },
+    {
+      "from": "*",
+      "to": "silent",
+      "event": "end",
+      "guard": "group == asked_group",
+      "actions": ["playing = 0"],
+      "calls": ["Sample.end"],
+      "doc": "Members that play are ended with their callbacks. The number stays, because this call takes no new one.",
+      "src": { "file": "src/api/v9.zig", "at": "for (matches.items()) |m| m.end();" }
+    },
+    {
+      "from": "audible",
+      "to": "silent",
+      "event": "over",
+      "actions": ["playing = 0"],
+      "doc": "The sample ends on its own and keeps its number.",
+      "src": { "file": "src/api/v9.zig", "at": "// end()'s status guard skips already-terminal members, so a repeated" }
+    }
+  ],
+  "related": ["sample-playback", "sample-scheduled-start"],
+  "notes": [
+    "The members are collected under the driver's lock and acted on after it is released, because the start and end callbacks may allocate or release samples."
+  ],
+  "findings": [
+    "The members do not start at the same instant. They are started one by one while the mixer runs, so a member can miss the block in which the others begin.",
+    "A callback that releases another member of the same group during the call leaves a freed handle in the list.",
+    "Samples start in group 0, so starting group 0 starts every sample the game never numbered."
+  ]
+}

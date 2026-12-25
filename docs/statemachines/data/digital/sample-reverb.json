@@ -1,0 +1,180 @@
+{
+  "id": "sample-reverb",
+  "title": "Sample reverb",
+  "subsystem": "digital",
+  "kind": "lifecycle",
+  "summary": "Reverb on a sample is a single echo with feedback. Changing its delay means building it again; changing its levels does not.",
+  "since": "6",
+  "sources": [
+    { "file": "src/engine/digital.zig", "symbol": "Sample.setReverb" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.removeReverb" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.setReverbLevels" },
+    { "file": "src/api/digital.zig", "symbol": "AIL_set_sample_reverb" },
+    { "file": "src/api/v7.zig", "symbol": "AIL_set_sample_reverb_levels" }
+  ],
+  "variables": [
+    {
+      "name": "level",
+      "role": "input",
+      "type": "int",
+      "init": 500,
+      "min": -1000,
+      "max": 2000,
+      "doc": "Wet level the game asks for, in thousandths."
+    },
+    {
+      "name": "time_ms",
+      "role": "input",
+      "type": "int",
+      "init": 50,
+      "min": 0,
+      "max": 2000,
+      "doc": "Reflection time the game asks for, in milliseconds."
+    },
+    { "name": "create_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the echo can be created and connected." },
+    { "name": "loaded", "role": "internal", "type": "bool", "init": 1, "doc": "Whether the sample holds a sound." },
+    {
+      "name": "reported",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": -1000,
+      "max": 2000,
+      "doc": "Level AIL_sample_reverb returns, in thousandths."
+    },
+    {
+      "name": "built_ms",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 1000,
+      "doc": "Delay the installed echo was built with."
+    }
+  ],
+  "events": [
+    { "id": "set", "label": "AIL_set_sample_reverb", "doc": "The game sets level, reflection time and decay." },
+    { "id": "load", "label": "AIL_set_sample_file", "doc": "The game loads another sound." },
+    { "id": "init", "label": "AIL_init_sample", "doc": "The game resets the sample." }
+  ],
+  "initial": "dry",
+  "states": [
+    { "id": "dry", "label": "Dry", "doc": "No echo is installed." },
+    {
+      "id": "deciding",
+      "label": "What does it take?",
+      "doc": "The new values are stored first and then compared with what is installed.",
+      "kind": "choice"
+    },
+    {
+      "id": "building",
+      "label": "Building the echo",
+      "doc": "A new echo is created and put between the sample and the output.",
+      "kind": "choice"
+    },
+    { "id": "wet", "label": "Wet", "doc": "The sample plays through the echo." }
+  ],
+  "transitions": [
+    {
+      "from": "dry",
+      "to": "deciding",
+      "event": "set",
+      "actions": ["reported = level"],
+      "doc": "The values are stored whatever happens next.",
+      "src": { "file": "src/engine/digital.zig", "at": "pub fn setReverb(self: *Sample, room_type: f32, level: f32, reflect_time: f32) void {" }
+    },
+    {
+      "from": "wet",
+      "to": "deciding",
+      "event": "set",
+      "actions": ["reported = level"],
+      "doc": "The values are stored whatever happens next.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"Sample.setReverb: s={*}, room={d}, level={d}, time={d}\\n\", .{ self, room_type, level, reflect_time });"
+      }
+    },
+    {
+      "from": "deciding",
+      "to": "dry",
+      "guard": "level <= 1 || time_ms <= 1",
+      "actions": ["built_ms = 0"],
+      "calls": ["removeReverb"],
+      "doc": "A level or a time of practically 0 takes the echo out.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (!(level > 0.001) or !(reflect_time > 0.001)) {" }
+    },
+    {
+      "from": "deciding",
+      "to": "dry",
+      "guard": "level > 1 && time_ms > 1 && !loaded",
+      "doc": "The sample is empty, so there is nothing to connect. The values stay stored.",
+      "src": { "file": "src/engine/digital.zig", "at": "// `!(x > 0.001)` rejects NaN as well as non-positive values." }
+    },
+    {
+      "from": "deciding",
+      "to": "wet",
+      "guard": "level > 1 && time_ms > 1 && loaded && built_ms > 0 && ((time_ms <= 1000 && built_ms == time_ms) || (time_ms > 1000 && built_ms == 1000))",
+      "calls": ["ma_delay_node_set_wet", "ma_delay_node_set_decay"],
+      "doc": "The delay is the same, so only the levels and the feedback change while the sound plays on.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Dry from the stored dry level (AIL_set_sample_reverb_levels; SDK" }
+    },
+    {
+      "from": "deciding",
+      "to": "building",
+      "actions": ["built_ms = 0"],
+      "calls": ["removeReverb"],
+      "doc": "There is no echo yet, or its delay is different and it has to go first. The sound stops for a moment while an old one is removed.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "const rebuild_delay = self.reverb_node != null and self.reverb_delay_frames != delay_frames;"
+      }
+    },
+    {
+      "from": "building",
+      "to": "wet",
+      "guard": "create_ok",
+      "actions": ["built_ms = (time_ms <= 1000) * time_ms + (time_ms > 1000) * 1000"],
+      "calls": ["ma_delay_node_init"],
+      "doc": "The echo is connected. Delays above one second are cut to one second, and a level above 1 is treated as 1.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.reverb_node = node;" }
+    },
+    {
+      "from": "building",
+      "to": "dry",
+      "guard": "!create_ok",
+      "doc": "The echo cannot be connected, and the sample plays dry.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"Sample.setReverb: wiring the delay node failed: {d} ({s}); the sample stays dry\\n\", .{ attach_sound, maResultDescription(attach_sound) });"
+      }
+    },
+    {
+      "from": "*",
+      "to": "dry",
+      "event": "load",
+      "actions": ["loaded = 1", "built_ms = 0"],
+      "calls": ["cleanupPlaybackState"],
+      "doc": "The echo is removed with the old sound and is not built for the new one. The stored level stays.",
+      "src": { "file": "src/engine/digital.zig", "at": "const had_reverb = self.reverb_node != null;" }
+    },
+    {
+      "from": "*",
+      "to": "dry",
+      "event": "init",
+      "actions": ["loaded = 0", "built_ms = 0", "reported = 0"],
+      "calls": ["Sample.reset"],
+      "doc": "The echo is removed and the stored values are cleared.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.reverb_level = 0.0; // wet" }
+    }
+  ],
+  "related": ["sample-output-routing", "sample-load", "sample-playback"],
+  "notes": [
+    "The feedback is the decay time times 0.15, between 0 and 0.95.",
+    "If the removal of an old echo fails, it stays installed with its old delay and only takes the new levels.",
+    "From 6.5 on AIL_set_sample_reverb_levels sets the dry and wet levels and uses a default reflection time."
+  ],
+  "findings": [
+    "Loading a sound drops the reverb while AIL_sample_reverb still reports the old level. A game has to set the reverb again after every load.",
+    "Setting the reverb on an empty sample is remembered but never applied."
+  ]
+}

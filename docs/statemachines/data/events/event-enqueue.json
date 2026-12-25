@@ -1,0 +1,218 @@
+{
+  "id": "event-enqueue",
+  "title": "Running an event",
+  "subsystem": "events",
+  "kind": "dispatcher",
+  "summary": "MilesEnqueueEvent does not wait for a queue. It walks the steps at once and acts on five of the sixteen types.",
+  "since": "8",
+  "sources": [
+    { "file": "src/engine/miles_events.zig", "symbol": "enqueueParse" },
+    { "file": "src/engine/miles_events.zig", "symbol": "StepWalker" },
+    { "file": "src/engine/miles_events.zig", "symbol": "applyCacheStep" },
+    { "file": "src/engine/miles_events.zig", "symbol": "persistAdd" },
+    { "file": "src/engine/miles_events.zig", "symbol": "ENQUEUE_FREE_EVENT" },
+    { "file": "src/api/miles.zig", "symbol": "MilesEnqueueEvent" },
+    { "file": "src/api/miles.zig", "symbol": "MilesEnqueueEventContext" },
+    { "file": "src/api/miles.zig", "symbol": "MilesEnqueueEventByName" }
+  ],
+  "variables": [
+    {
+      "name": "freeAfter",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The caller sets the flag that hands the event text over (0x2)."
+    },
+    {
+      "name": "read",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 256,
+      "doc": "Steps read from this event."
+    },
+    {
+      "name": "created",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 8,
+      "doc": "Sound instances made by this event."
+    },
+    {
+      "name": "cached",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 8,
+      "doc": "Names in the list of loaded sounds."
+    }
+  ],
+  "events": [
+    { "id": "enqueue", "label": "MilesEnqueueEvent", "doc": "The game fires an event." },
+    {
+      "id": "enqueue-null",
+      "label": "MilesEnqueueEvent(NULL)",
+      "doc": "The game fires an event it did not find."
+    },
+    { "id": "start", "label": "Start sound step", "doc": "A sound is to be played." },
+    { "id": "cache", "label": "Cache sounds step", "doc": "A sound is to be loaded ahead of time." },
+    { "id": "purge", "label": "Purge sounds step", "doc": "A sound is not needed any more." },
+    { "id": "persist", "label": "Persist preset step", "doc": "A preset is to stay in force." },
+    { "id": "limits", "label": "Sound limits step", "doc": "The event brings its own limits per label." },
+    {
+      "id": "other",
+      "label": "Any other step",
+      "doc": "Control, environment, ramp, blend, clear, nested event, enable limit, oscillator, variable or comment."
+    },
+    { "id": "end", "label": "End of the event", "doc": "The text is used up or the next step is damaged." }
+  ],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Idle", "doc": "No event is being read.", "kind": "normal" },
+    {
+      "id": "walking",
+      "label": "Reading steps",
+      "doc": "The event system is locked until the last step is done.",
+      "kind": "normal"
+    },
+    {
+      "id": "finish",
+      "label": "Free the text?",
+      "doc": "The flag decides who frees the event text.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "idle",
+      "to": "idle",
+      "event": "enqueue-null",
+      "doc": "The call returns 0.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "if (event == null) return 0;" }
+    },
+    {
+      "from": "idle",
+      "to": "walking",
+      "event": "enqueue",
+      "actions": [ "read = 0", "created = 0" ],
+      "doc": "The event gets a number, which the call returns even if no step does anything.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "const qid = nextId();" }
+    },
+    {
+      "from": "walking",
+      "to": "finish",
+      "event": "start",
+      "guard": "read >= 256",
+      "doc": "The walk stops after 256 steps.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "if (self.guard >= 256) return null;" }
+    },
+    {
+      "from": "walking",
+      "to": "walking",
+      "event": "start",
+      "guard": "created < 8",
+      "actions": [ "read = read + 1", "created = created + 1" ],
+      "calls": [ "createInstance" ],
+      "doc": "The sound is put on the list of instances. Nothing is sent to the mixer.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "if (sn.str) |sp| _ = createInstance(qid, sp[0..@intCast(@max(sn.len, 0))], lbl, user_buffer, ubl);"
+      }
+    },
+    {
+      "from": "walking",
+      "to": "walking",
+      "event": "cache",
+      "guard": "read < 256 && cached < 8",
+      "actions": [ "read = read + 1", "cached = cached + 1" ],
+      "doc": "Only the name is noted. No sound data is loaded.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "applyCacheStep(st.u.load, true);" }
+    },
+    {
+      "from": "walking",
+      "to": "walking",
+      "event": "purge",
+      "guard": "read < 256 && cached > 0",
+      "actions": [ "read = read + 1", "cached = cached - 1" ],
+      "doc": "The name is taken off the list.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "applyCacheStep(st.u.load, false);" }
+    },
+    {
+      "from": "walking",
+      "to": "walking",
+      "event": "persist",
+      "guard": "read < 256",
+      "actions": [ "read = read + 1" ],
+      "doc": "The name is noted for MilesEnumeratePresetPersists. No preset is applied to later sounds.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "if (pn.str) |sp| persistAdd(sp[0..@intCast(@max(pn.len, 0))]);"
+      }
+    },
+    {
+      "from": "walking",
+      "to": "walking",
+      "event": "limits",
+      "guard": "read < 256",
+      "actions": [ "read = read + 1" ],
+      "calls": [ "setLimits" ],
+      "doc": "The limits hold for the start sound steps behind this one, in this event and later ones.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "const dropped = setLimits(lp[0..@intCast(@max(ls.len, 0))]);"
+      }
+    },
+    {
+      "from": "walking",
+      "to": "walking",
+      "event": "other",
+      "guard": "read < 256",
+      "actions": [ "read = read + 1" ],
+      "doc": "The step is read and has no effect.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "if (st.type == @backingInt(event_mod.StepType.start_sound)) {"
+      }
+    },
+    {
+      "from": "walking",
+      "to": "finish",
+      "event": "end",
+      "doc": "The walk ends without an error in either case.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "self.cur = event_mod.nextStep(c, &self.step, &self.scratch) orelse return null;"
+      }
+    },
+    {
+      "from": "finish",
+      "to": "idle",
+      "guard": "freeAfter",
+      "calls": [ "free" ],
+      "doc": "The text is freed as the caller asked.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "if (flags & ENQUEUE_FREE_EVENT != 0) std.c.free(@ptrCast(@constCast(event.?)));"
+      }
+    },
+    {
+      "from": "finish",
+      "to": "idle",
+      "doc": "The text stays with the caller.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "return qid;" }
+    }
+  ],
+  "related": [ "event-step-decoder", "sound-instance", "sound-label-limits", "event-system", "soundbank-lookup" ],
+  "notes": [ "The model stops at eight sounds and eight cached names." ],
+  "findings": [
+    "A control sounds step does nothing, so an event that stops a sound by its label does not stop it. The game has to call MilesStopSoundInstances.",
+    "Nested events (run event steps) are not followed.",
+    "The event filter and the context the game passes are ignored.",
+    "The names in one step share 512 bytes. A step with longer texts ends the event there, without an error.",
+    "No event system has to be running. An event fired before MilesStartupEventSystem still creates its sounds."
+  ]
+}

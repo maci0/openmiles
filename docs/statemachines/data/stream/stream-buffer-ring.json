@@ -1,0 +1,248 @@
+{
+  "id": "stream-buffer-ring",
+  "title": "Two-buffer ring",
+  "subsystem": "stream",
+  "kind": "protocol",
+  "summary": "How a game feeds raw sound piece by piece: it fills a free buffer while the mixer plays the other one. The simulator follows a ring of two buffers and numbers each piece of sound so that the order you hear is visible.",
+  "sources": [
+    { "file": "src/engine/stream_buffer.zig", "symbol": "StreamSource.loadBuffer" },
+    { "file": "src/engine/stream_buffer.zig", "symbol": "StreamSource.bufferReady" },
+    { "file": "src/engine/stream_buffer.zig", "symbol": "StreamSource.onRead" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.loadStreamBuffer" },
+    { "file": "src/api/digital.zig", "symbol": "AIL_sample_buffer_ready" }
+  ],
+  "variables": [
+    {
+      "name": "next_piece",
+      "role": "internal",
+      "type": "int",
+      "init": 1,
+      "min": 1,
+      "doc": "Number of the next piece of sound the game hands over."
+    },
+    {
+      "name": "slot0",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 99,
+      "doc": "Piece waiting in buffer 0; 0 is empty and 99 is the end marker."
+    },
+    {
+      "name": "slot1",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 99,
+      "doc": "Piece waiting in buffer 1; 0 is empty and 99 is the end marker."
+    },
+    { "name": "current", "role": "internal", "type": "int", "init": 0, "min": 0, "max": 1, "doc": "Buffer the mixer plays next." },
+    { "name": "marker", "role": "internal", "type": "bool", "init": 0, "doc": "Whether the call in progress hands over the end marker." },
+    {
+      "name": "returned",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": -1,
+      "max": 1,
+      "doc": "What AIL_load_sample_buffer returned: the buffer number, or -1 for a refusal."
+    },
+    { "name": "heard", "role": "output", "type": "int", "init": 0, "min": 0, "max": 99, "doc": "Last piece the mixer played; 0 is silence." },
+    { "name": "starved", "role": "output", "type": "bool", "init": 0, "doc": "Whether the mixer has run dry since the last accepted buffer." },
+    {
+      "name": "refill_calls",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "doc": "Times the end-of-buffer callback asked for a refill."
+    }
+  ],
+  "events": [
+    { "id": "load", "label": "AIL_load_sample_buffer", "doc": "The game fills the buffer that AIL_sample_buffer_ready named." },
+    { "id": "load-end", "label": "AIL_load_sample_buffer(NULL)", "doc": "The game says that no more sound will come." },
+    { "id": "mix", "label": "One buffer length passes", "doc": "The mixer needs as much sound as one buffer holds." },
+    { "id": "init", "label": "AIL_init_sample", "doc": "The game resets the sample." }
+  ],
+  "initial": "no-ring",
+  "states": [
+    { "id": "no-ring", "label": "No ring", "doc": "The sample has a raw format and no buffer yet." },
+    {
+      "id": "storing",
+      "label": "Finding a free buffer",
+      "doc": "AIL_sample_buffer_ready reports the free buffer with the lowest number.",
+      "kind": "choice"
+    },
+    { "id": "feeding", "label": "Feeding", "doc": "The mixer takes sound from the ring." },
+    { "id": "mixing", "label": "Mixing", "doc": "The mixer looks at the current buffer, then at the other one.", "kind": "choice" },
+    { "id": "dry", "label": "Running dry", "doc": "No buffer held sound, so the mixer played silence and kept the voice alive." },
+    { "id": "ended", "label": "Ended", "doc": "The mixer reached the end marker and the sample's end callbacks follow." }
+  ],
+  "transitions": [
+    {
+      "from": "no-ring",
+      "to": "storing",
+      "event": "load",
+      "actions": ["marker = 0"],
+      "calls": ["StreamSource.init", "ma_sound_init_from_data_source"],
+      "doc": "The first buffer builds the ring and drops whatever the sample held before.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (!self.stream_active) {" }
+    },
+    {
+      "from": "no-ring",
+      "to": "storing",
+      "event": "load-end",
+      "actions": ["marker = 1"],
+      "calls": ["StreamSource.init"],
+      "doc": "A ring can start with the end marker, which gives an empty sound.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.stream_active = true;" }
+    },
+    {
+      "from": "*",
+      "to": "storing",
+      "event": "load",
+      "actions": ["marker = 0"],
+      "calls": ["AIL_sample_buffer_ready"],
+      "doc": "The game hands over the next piece.",
+      "src": {
+        "file": "src/engine/stream_buffer.zig",
+        "at": "pub fn loadBuffer(self: *StreamSource, index: usize, data: ?*const anyopaque, len: usize) bool {"
+      }
+    },
+    {
+      "from": "*",
+      "to": "storing",
+      "event": "load-end",
+      "actions": ["marker = 1"],
+      "calls": ["AIL_sample_buffer_ready"],
+      "doc": "The game hands over the end marker, which takes up a buffer of its own.",
+      "src": { "file": "src/engine/stream_buffer.zig", "at": "self.slots[index] = .{ .eof = true };" }
+    },
+    {
+      "from": "storing",
+      "to": "feeding",
+      "guard": "slot0 == 0 && !marker",
+      "actions": ["slot0 = next_piece", "next_piece = next_piece + 1", "starved = 0", "returned = 0"],
+      "doc": "Buffer 0 is free and takes the piece.",
+      "src": { "file": "src/engine/stream_buffer.zig", "at": "if (self.slots[i].data == null and !self.slots[i].eof) return @intCast(i);" }
+    },
+    {
+      "from": "storing",
+      "to": "feeding",
+      "guard": "slot0 == 0 && marker",
+      "actions": ["slot0 = 99", "starved = 0", "returned = 0"],
+      "doc": "Buffer 0 is free and takes the end marker.",
+      "src": { "file": "src/engine/stream_buffer.zig", "at": "if (len == 0 or data == null) {" }
+    },
+    {
+      "from": "storing",
+      "to": "feeding",
+      "guard": "slot0 != 0 && slot1 == 0 && !marker",
+      "actions": ["slot1 = next_piece", "next_piece = next_piece + 1", "starved = 0", "returned = 1"],
+      "doc": "Only buffer 1 is free and it takes the piece.",
+      "src": { "file": "src/engine/stream_buffer.zig", "at": "self.slots[index] = .{ .data = @ptrCast(data), .len = len, .pos = 0 };" }
+    },
+    {
+      "from": "storing",
+      "to": "feeding",
+      "guard": "slot0 != 0 && slot1 == 0 && marker",
+      "actions": ["slot1 = 99", "starved = 0", "returned = 1"],
+      "doc": "Only buffer 1 is free and it takes the end marker.",
+      "src": { "file": "src/engine/stream_buffer.zig", "at": "self.starved = false;" }
+    },
+    {
+      "from": "storing",
+      "to": "feeding",
+      "guard": "slot0 != 0 && slot1 != 0",
+      "actions": ["returned = 0 - 1"],
+      "doc": "Both buffers still hold sound, so the call is refused with -1 and nothing is lost.",
+      "src": { "file": "src/engine/stream_buffer.zig", "at": "if (held.data != null or held.eof) {" }
+    },
+    {
+      "from": "feeding",
+      "to": "mixing",
+      "event": "mix",
+      "doc": "The mixer asks for more sound.",
+      "src": { "file": "src/engine/stream_buffer.zig", "at": "const slot = &self.slots[self.current];" }
+    },
+    {
+      "from": "dry",
+      "to": "mixing",
+      "event": "mix",
+      "doc": "The mixer looks again; a buffer may have arrived since.",
+      "src": { "file": "src/engine/stream_buffer.zig", "at": "// Current slot empty: advance to the next slot holding data or" }
+    },
+    {
+      "from": "ended",
+      "to": "mixing",
+      "event": "mix",
+      "doc": "If the game starts the sample again, the mixer meets the same end marker.",
+      "src": { "file": "src/engine/stream_buffer.zig", "at": "return if (at_end) ma.MA_AT_END else ma.MA_SUCCESS;" }
+    },
+    {
+      "from": "mixing",
+      "to": "ended",
+      "guard": "(current == 0 && slot0 == 99) || (current == 1 && slot1 == 99)",
+      "actions": ["heard = 0"],
+      "calls": ["eosCallbackBridge"],
+      "doc": "The current buffer is the end marker.",
+      "src": { "file": "src/engine/stream_buffer.zig", "at": "at_end = true;" }
+    },
+    {
+      "from": "mixing",
+      "to": "feeding",
+      "guard": "current == 0 && slot0 != 0",
+      "actions": ["heard = slot0", "slot0 = 0", "current = 1", "refill_calls = refill_calls + 1"],
+      "calls": ["streamEobBridge"],
+      "doc": "Buffer 0 is played, freed and announced through the end-of-buffer callback.",
+      "src": { "file": "src/engine/stream_buffer.zig", "at": "eob_events[eob_n] = .{" }
+    },
+    {
+      "from": "mixing",
+      "to": "feeding",
+      "guard": "current == 1 && slot1 != 0",
+      "actions": ["heard = slot1", "slot1 = 0", "current = 0", "refill_calls = refill_calls + 1"],
+      "calls": ["streamEobBridge"],
+      "doc": "Buffer 1 is played, freed and announced through the end-of-buffer callback.",
+      "src": { "file": "src/engine/stream_buffer.zig", "at": "self.current = if (next_slot >= slot_count) next_slot - slot_count else next_slot;" }
+    },
+    {
+      "from": "mixing",
+      "to": "mixing",
+      "guard": "(current == 0 && slot0 == 0 && slot1 != 0) || (current == 1 && slot1 == 0 && slot0 != 0)",
+      "actions": ["current = 1 - current"],
+      "doc": "The current buffer is empty and the other one is not, so the mixer moves on to it.",
+      "src": { "file": "src/engine/stream_buffer.zig", "at": "self.current = idx;" }
+    },
+    {
+      "from": "mixing",
+      "to": "dry",
+      "guard": "slot0 == 0 && slot1 == 0",
+      "actions": ["heard = 0", "starved = 1"],
+      "doc": "Both buffers are empty. The mixer fills in silence, so the sample keeps reporting SMP_PLAYING.",
+      "src": { "file": "src/engine/stream_buffer.zig", "at": "self.starved = true;" }
+    },
+    {
+      "from": "*",
+      "to": "no-ring",
+      "event": "init",
+      "actions": ["slot0 = 0", "slot1 = 0", "current = 0", "heard = 0", "starved = 0", "next_piece = 1"],
+      "calls": ["Sample.reset"],
+      "doc": "The ring is thrown away. After an end marker, only a reset or a new load makes the sample usable for streaming again.",
+      "src": { "file": "src/engine/digital.zig", "at": "pub fn reset(self: *Sample) void {" }
+    }
+  ],
+  "related": ["stream-buffer-feed", "sample-playback", "sample-end-of-play"],
+  "notes": [
+    "The simulator drains exactly one buffer per step and leaves out partly played buffers.",
+    "Builds for 8.0 and later can use 2 to 8 buffers with AIL_set_sample_buffer_count.",
+    "The game owns each buffer until its end-of-buffer callback; the library plays it in place without a copy."
+  ],
+  "findings": [
+    "After running dry the pieces can come out in the wrong order. If the mixer stopped with buffer 1 as its next buffer, a game that refills both buffers in the order AIL_sample_buffer_ready gives them hears the second piece before the first. Loading one buffer, letting it run out and then loading two shows it.",
+    "The end marker is never cleared. Once the ring has ended, the free buffer accepts more sound and starting the sample ends it again at once.",
+    "Running dry does not end the sound or call anyone. Only AIL_sample_buffer_info reports it, and the flag is cleared by the next accepted buffer."
+  ]
+}

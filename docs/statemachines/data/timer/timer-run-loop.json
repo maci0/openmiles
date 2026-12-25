@@ -1,0 +1,154 @@
+{
+  "id": "timer-run-loop",
+  "title": "Timer thread loop",
+  "subsystem": "timer",
+  "kind": "sequence",
+  "summary": "What a timer thread does between start and stop: call back, work out the next deadline, then wait in short slices so that a stop is noticed quickly.",
+  "sources": [
+    { "file": "src/engine/timer.zig", "symbol": "Timer.run" },
+    { "file": "src/engine/timer.zig", "symbol": "Timer.setPeriodUs" },
+    { "file": "src/engine/timer.zig", "symbol": "Timer.tick" }
+  ],
+  "variables": [
+    { "name": "period", "role": "input", "type": "int", "init": 120, "min": 1, "max": 1000, "doc": "The timer's period in milliseconds." },
+    {
+      "name": "work",
+      "role": "input",
+      "type": "int",
+      "init": 10,
+      "min": 0,
+      "max": 1000,
+      "doc": "How long each callback takes, in milliseconds."
+    },
+    { "name": "running", "role": "input", "type": "bool", "init": 1, "doc": "The running flag, which AIL_stop_timer clears." },
+    {
+      "name": "virtual",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "Whether a virtual clock has been installed under the running thread."
+    },
+    { "name": "now", "role": "internal", "type": "int", "init": 0, "min": 0, "doc": "Milliseconds since the thread started." },
+    { "name": "next", "role": "internal", "type": "int", "init": 0, "min": 0, "doc": "Deadline of the next callback." },
+    { "name": "callbacks", "role": "output", "type": "int", "init": 0, "min": 0, "doc": "Callbacks made so far." },
+    { "name": "late", "role": "output", "type": "int", "init": 0, "min": 0, "doc": "Callbacks that ran past the next deadline." }
+  ],
+  "events": [
+    { "id": "begin", "label": "The thread starts", "doc": "AIL_start_timer has created the thread." },
+    { "id": "return", "label": "The callback returns", "doc": "The game's callback gives control back." },
+    { "id": "wake", "label": "The wait slice ends", "doc": "The thread wakes up to look at the running flag." }
+  ],
+  "initial": "created",
+  "states": [
+    { "id": "created", "label": "Created", "doc": "The deadline is set to the current time, so the first callback is due immediately." },
+    { "id": "check", "label": "Still running?", "doc": "The loop looks at the running flag before each callback.", "kind": "choice" },
+    { "id": "callback", "label": "In the callback", "doc": "The game's code runs on the timer thread." },
+    { "id": "deadline", "label": "Setting the deadline", "doc": "The next deadline is one period after the last one.", "kind": "choice" },
+    { "id": "waiting", "label": "Is it time?", "doc": "The loop checks the flag, the clock type and the time left.", "kind": "choice" },
+    { "id": "sleeping", "label": "Sleeping", "doc": "The thread sleeps for at most 50 ms." },
+    { "id": "ended", "label": "Ended", "doc": "The thread leaves its loop; a released timer frees itself here.", "kind": "final" }
+  ],
+  "transitions": [
+    {
+      "from": "created",
+      "to": "check",
+      "event": "begin",
+      "actions": ["now = 0", "next = 0"],
+      "doc": "The deadline starts at the current time.",
+      "src": { "file": "src/engine/timer.zig", "at": "var next_ns: i128 = clock_mod.nowNs();" }
+    },
+    {
+      "from": "check",
+      "to": "ended",
+      "guard": "!running",
+      "doc": "The flag was cleared, so the thread is done.",
+      "src": { "file": "src/engine/timer.zig", "at": "// The id names a *live* run loop, so it is cleared on exit. The OS" }
+    },
+    {
+      "from": "check",
+      "to": "callback",
+      "guard": "running",
+      "actions": ["callbacks = callbacks + 1"],
+      "calls": ["callback"],
+      "doc": "The callback gets the timer's user value.",
+      "src": { "file": "src/engine/timer.zig", "at": "            self.callback(self.getUserData());" }
+    },
+    {
+      "from": "callback",
+      "to": "deadline",
+      "event": "return",
+      "actions": ["now = now + work", "next = next + period"],
+      "doc": "The period is read after the callback, so a rate set inside the callback counts from this round on.",
+      "src": { "file": "src/engine/timer.zig", "at": "next_ns += period_ns;" }
+    },
+    {
+      "from": "deadline",
+      "to": "waiting",
+      "guard": "next < now",
+      "actions": ["next = now", "late = late + 1"],
+      "doc": "The callback overran its period. The missed time is dropped and the deadline becomes now.",
+      "src": { "file": "src/engine/timer.zig", "at": "if (next_ns < after_cb) next_ns = after_cb;" }
+    },
+    {
+      "from": "deadline",
+      "to": "waiting",
+      "guard": "next >= now",
+      "doc": "The callback finished in time, so the deadlines keep an even spacing.",
+      "src": { "file": "src/engine/timer.zig", "at": "const after_cb: i128 = clock_mod.nowNs();" }
+    },
+    {
+      "from": "waiting",
+      "to": "ended",
+      "guard": "!running",
+      "doc": "A stop during the wait ends the thread without another callback.",
+      "src": { "file": "src/engine/timer.zig", "at": "            while (@atomicLoad(bool, &self.is_running, .acquire)) {" }
+    },
+    {
+      "from": "waiting",
+      "to": "ended",
+      "guard": "running && virtual",
+      "doc": "A virtual clock has no real time to wait for, so the thread leaves and the simulation's tick takes over.",
+      "src": { "file": "src/engine/timer.zig", "at": "                if (clock_mod.clock.isVirtual()) return;" }
+    },
+    {
+      "from": "waiting",
+      "to": "check",
+      "guard": "running && !virtual && next <= now",
+      "doc": "The deadline has passed.",
+      "src": { "file": "src/engine/timer.zig", "at": "if (remaining <= 0) break;" }
+    },
+    {
+      "from": "waiting",
+      "to": "sleeping",
+      "guard": "running && !virtual && next > now",
+      "doc": "There is time left, so the thread sleeps for a slice of it.",
+      "src": { "file": "src/engine/timer.zig", "at": "const slice = @min(remaining, max_slice_ns);" }
+    },
+    {
+      "from": "sleeping",
+      "to": "waiting",
+      "event": "wake",
+      "guard": "next - now > 50",
+      "actions": ["now = now + 50"],
+      "doc": "More than 50 ms were left, so a full slice has passed and the flag is checked again.",
+      "src": { "file": "src/engine/timer.zig", "at": "const max_slice_ns: i128 = 50 * std.time.ns_per_ms;" }
+    },
+    {
+      "from": "sleeping",
+      "to": "waiting",
+      "event": "wake",
+      "guard": "next - now <= 50",
+      "actions": ["now = next"],
+      "doc": "The last slice ends on the deadline.",
+      "src": { "file": "src/engine/timer.zig", "at": "clock_mod.sleep(std.Io.Duration.fromNanoseconds(@intCast(slice)));" }
+    }
+  ],
+  "related": ["timer-lifecycle", "library-clock"],
+  "notes": ["The library counts microseconds for the period and nanoseconds for the clock; the simulator uses milliseconds."],
+  "findings": [
+    "The first callback runs as soon as the thread starts, not one period later.",
+    "Missed callbacks are never made up. If every callback takes longer than the period, they run back to back with no pause.",
+    "A new period set from outside takes effect only after the wait in progress, which for a slow timer can be a long time.",
+    "AIL_stop_timer can take up to 50 ms even when no callback is running, because a sleeping slice is not interrupted."
+  ]
+}

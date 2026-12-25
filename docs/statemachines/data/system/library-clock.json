@@ -1,0 +1,151 @@
+{
+  "id": "library-clock",
+  "title": "The library clock",
+  "subsystem": "system",
+  "kind": "lifecycle",
+  "summary": "Every timer, elapsed counter and Redbook position reads one clock. Games always get the real one; tests and simulations can install a virtual clock that only moves when told to.",
+  "sources": [
+    { "file": "src/utils/clock.zig", "symbol": "Clock" },
+    { "file": "src/utils/clock.zig", "symbol": "useVirtualClock" },
+    { "file": "src/utils/clock.zig", "symbol": "useRealClock" },
+    { "file": "src/utils/clock.zig", "symbol": "ensureStartupTime" }
+  ],
+  "variables": [
+    {
+      "name": "step",
+      "role": "input",
+      "type": "int",
+      "init": 100,
+      "min": -1000,
+      "max": 1000,
+      "doc": "Milliseconds the next advance or sleep asks for; a negative advance is ignored."
+    },
+    { "name": "now", "role": "internal", "type": "int", "init": 0, "doc": "Milliseconds shown by the current clock." },
+    {
+      "name": "virtual_now",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "doc": "Milliseconds on the virtual clock, kept when the real one returns."
+    },
+    { "name": "base", "role": "internal", "type": "int", "init": 0, "doc": "Clock reading that AIL_ms_count counts from." },
+    { "name": "base_ready", "role": "internal", "type": "bool", "init": 0, "doc": "Whether the counting base has been taken." },
+    { "name": "count", "role": "output", "type": "int", "init": 0, "doc": "The last value AIL_ms_count returned." }
+  ],
+  "events": [
+    { "id": "time", "label": "Real time passes", "doc": "A tenth of a second goes by outside the program." },
+    { "id": "count-read", "label": "AIL_ms_count", "doc": "The game reads the elapsed counter." },
+    { "id": "install", "label": "useVirtualClock(0)", "doc": "A test or simulation replaces the clock." },
+    { "id": "restore", "label": "useRealClock", "doc": "The platform clock comes back." },
+    { "id": "advance", "label": "Clock.advance", "doc": "The simulation moves time by a chosen step." },
+    { "id": "sleep", "label": "sleep", "doc": "Library code waits, as the timer loop does between callbacks." }
+  ],
+  "initial": "real",
+  "states": [
+    { "id": "real", "label": "Real clock", "doc": "Time comes from the platform's monotonic clock." },
+    { "id": "virtual", "label": "Virtual clock", "doc": "Time stands still until something advances it." }
+  ],
+  "transitions": [
+    {
+      "from": "real",
+      "to": "real",
+      "event": "time",
+      "actions": ["now = now + 100"],
+      "doc": "The platform clock moves on by itself.",
+      "src": { "file": "src/utils/clock.zig", "at": "return @intCast(std.Io.Timestamp.now(io, .awake).nanoseconds);" }
+    },
+    {
+      "from": "virtual",
+      "to": "virtual",
+      "event": "time",
+      "doc": "Real time has no effect on the virtual clock.",
+      "src": { "file": "src/utils/clock.zig", "at": "return self.virtual_ns;" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "count-read",
+      "guard": "!base_ready",
+      "actions": ["base = now", "base_ready = 1", "count = 0"],
+      "calls": ["ensureStartupTime"],
+      "doc": "The first read takes the base, so it returns 0; later reads return the distance from it.",
+      "src": { "file": "src/utils/clock.zig", "at": "if (!startup_ns_ready.load(.acquire)) {" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "count-read",
+      "guard": "base_ready",
+      "actions": ["count = (now >= base) * (now - base)"],
+      "calls": ["getMsCount"],
+      "doc": "The counter is the clock minus the base, and never goes below 0.",
+      "src": { "file": "src/utils/clock.zig", "at": "return @intCast(@max(@as(i128, 0), elapsed));" }
+    },
+    {
+      "from": "*",
+      "to": "virtual",
+      "event": "install",
+      "actions": ["virtual_now = 0", "now = 0", "base = 0", "base_ready = 1"],
+      "doc": "The virtual clock starts at the given time and the elapsed counters restart from it.",
+      "src": { "file": "src/utils/clock.zig", "at": "clock.virtual_enabled.store(true, .release);" }
+    },
+    {
+      "from": "virtual",
+      "to": "real",
+      "event": "restore",
+      "actions": ["virtual_now = now", "now = 5000", "base_ready = 0"],
+      "doc": "The base is dropped, so the next count starts over. The simulator's real clock resumes at an arbitrary reading.",
+      "src": { "file": "src/utils/clock.zig", "at": "startup_ns_ready.store(false, .release);" }
+    },
+    {
+      "from": "real",
+      "to": "real",
+      "event": "restore",
+      "actions": ["base_ready = 0"],
+      "doc": "Restoring the clock that is already active still drops the counting base.",
+      "src": { "file": "src/utils/clock.zig", "at": "storeStartupNs(0);" }
+    },
+    {
+      "from": "virtual",
+      "to": "virtual",
+      "event": "advance",
+      "guard": "step > 0",
+      "actions": ["now = now + step"],
+      "doc": "A forward step moves virtual time.",
+      "src": { "file": "src/utils/clock.zig", "at": "const sum = @addWithOverflow(self.virtual_ns, step);" }
+    },
+    {
+      "from": "virtual",
+      "to": "virtual",
+      "event": "advance",
+      "guard": "step <= 0",
+      "doc": "A step of zero or less leaves time where it is.",
+      "src": { "file": "src/utils/clock.zig", "at": "const step: i64 = @max(@as(i64, 0), ns);" }
+    },
+    {
+      "from": "virtual",
+      "to": "virtual",
+      "event": "sleep",
+      "actions": ["now = now + (step > 0) * step"],
+      "doc": "Sleeping under a virtual clock returns at once and moves time by the full wait.",
+      "src": { "file": "src/utils/clock.zig", "at": "const step: i128 = std.math.clamp(dur.nanoseconds, 0, std.math.maxInt(i64));" }
+    },
+    {
+      "from": "real",
+      "to": "real",
+      "event": "sleep",
+      "actions": ["now = now + (step > 0) * step"],
+      "doc": "The thread really waits.",
+      "src": { "file": "src/utils/clock.zig", "at": "io.sleep(dur, .awake) catch |err| {" }
+    }
+  ],
+  "related": ["timer-lifecycle", "timer-run-loop", "redbook-drive", "library-startup"],
+  "notes": [
+    "Production code never installs the virtual clock; it exists so tests can replay timing exactly.",
+    "The simulator counts milliseconds; the library counts nanoseconds and saturates at the top of the 64-bit range."
+  ],
+  "findings": [
+    "AIL_ms_count counts from AIL_startup, or from the first time anything reads it when the game never called AIL_startup.",
+    "Going back to the real clock resets the elapsed counters to 0, so counts are not continuous across a switch."
+  ]
+}

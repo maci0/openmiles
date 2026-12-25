@@ -1,0 +1,243 @@
+{
+  "id": "quick-load",
+  "title": "Loading a quick sample",
+  "subsystem": "quick",
+  "kind": "dispatcher",
+  "summary": "The three ways to get a Quick handle: from a file, from memory, or by copying another handle. They differ in whether the new handle owns its sound, which decides whether it can be copied later.",
+  "sources": [
+    { "file": "src/api/quick.zig", "symbol": "AIL_quick_load" },
+    { "file": "src/api/quick.zig", "symbol": "loadQuickSample" },
+    { "file": "src/api/quick.zig", "symbol": "AIL_quick_load_mem" },
+    { "file": "src/api/quick.zig", "symbol": "AIL_quick_copy" }
+  ],
+  "variables": [
+    { "name": "driver_open", "role": "input", "type": "bool", "init": 1, "doc": "Whether a digital driver is open." },
+    { "name": "name_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the file name ends within the path limit." },
+    { "name": "room", "role": "input", "type": "bool", "init": 1, "doc": "Whether the driver has fewer than 1024 samples." },
+    { "name": "callbacks", "role": "input", "type": "bool", "init": 0, "doc": "Whether the game installed its own file callbacks." },
+    { "name": "read_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the file can be read whole." },
+    {
+      "name": "size",
+      "role": "input",
+      "type": "int",
+      "init": 4096,
+      "min": 0,
+      "max": 300000000,
+      "doc": "Size passed to AIL_quick_load_mem; 0 means unknown."
+    },
+    { "name": "decodes", "role": "input", "type": "bool", "init": 1, "doc": "Whether a decoder accepts the bytes." },
+    { "name": "source_owns", "role": "input", "type": "bool", "init": 1, "doc": "Whether the handle being copied owns its sound." },
+    {
+      "name": "way",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 2,
+      "doc": "Which call is running: 0 file, 1 memory, 2 copy."
+    },
+    { "name": "owns", "role": "output", "type": "bool", "init": 0, "doc": "Whether the new handle owns its sound and can be copied." }
+  ],
+  "events": [
+    { "id": "load", "label": "AIL_quick_load", "doc": "The game names a file." },
+    { "id": "load-mem", "label": "AIL_quick_load_mem", "doc": "The game passes a sound in memory." },
+    { "id": "copy", "label": "AIL_quick_copy", "doc": "The game copies an existing handle." }
+  ],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Waiting", "doc": "No Quick handle has been asked for." },
+    { "id": "driver", "label": "Finding the driver", "doc": "Quick calls use whichever digital driver was opened last.", "kind": "choice" },
+    { "id": "source", "label": "Getting the bytes", "doc": "A sample has been allocated and needs a sound.", "kind": "choice" },
+    { "id": "file", "label": "From a file", "doc": "The file is read through the game's callbacks or from the disk.", "kind": "choice" },
+    { "id": "memory", "label": "From memory", "doc": "The size decides whether the sound is copied.", "kind": "choice" },
+    { "id": "copying", "label": "From another handle", "doc": "The source handle's own copy of the sound is duplicated.", "kind": "choice" },
+    { "id": "loaded", "label": "Loaded", "doc": "The game has a handle with status QSTAT_LOADED.", "kind": "final" },
+    { "id": "refused", "label": "Refused", "doc": "The call returned null and set the last error.", "kind": "final" }
+  ],
+  "transitions": [
+    {
+      "from": "idle",
+      "to": "driver",
+      "event": "load",
+      "guard": "name_ok",
+      "actions": ["way = 0", "owns = 0"],
+      "doc": "The file name is bounded before anything is logged or opened.",
+      "src": { "file": "src/api/quick.zig", "at": "log(\"AIL_quick_load(filename={s})\\n\", .{bounded_name});" }
+    },
+    {
+      "from": "idle",
+      "to": "refused",
+      "event": "load",
+      "guard": "!name_ok",
+      "actions": ["owns = 0"],
+      "doc": "The name has no end within the path limit.",
+      "src": { "file": "src/api/quick.zig", "at": "pub fn AIL_quick_load(filename: [*:0]const u8) callconv(.winapi) ?*Sample {" }
+    },
+    {
+      "from": "idle",
+      "to": "driver",
+      "event": "load-mem",
+      "actions": ["way = 1", "owns = 0"],
+      "doc": "The last error is cleared first.",
+      "src": { "file": "src/api/quick.zig", "at": "log(\"AIL_quick_load_mem(data={*}, size={d})\\n\", .{ data, size });" }
+    },
+    {
+      "from": "idle",
+      "to": "driver",
+      "event": "copy",
+      "actions": ["way = 2", "owns = 0"],
+      "doc": "The last error is cleared first.",
+      "src": { "file": "src/api/quick.zig", "at": "log(\"AIL_quick_copy(s={*})\\n\", .{s});" }
+    },
+    {
+      "from": "driver",
+      "to": "refused",
+      "guard": "!driver_open",
+      "doc": "No digital driver is open.",
+      "src": { "file": "src/api/quick.zig", "at": "openmiles.setLastError(\"AIL_quick_load: no digital driver is open\");" }
+    },
+    {
+      "from": "driver",
+      "to": "refused",
+      "guard": "driver_open && !room",
+      "doc": "The driver has 1024 samples already.",
+      "src": { "file": "src/api/quick.zig", "at": "return openmiles.Sample.init(d) catch |err| {" }
+    },
+    {
+      "from": "driver",
+      "to": "source",
+      "guard": "driver_open && room",
+      "calls": ["Sample.init"],
+      "doc": "A fresh sample carries the new handle.",
+      "src": { "file": "src/api/quick.zig", "at": "fn newQuickSample(d: *DigitalDriver, what: []const u8) ?*Sample {" }
+    },
+    {
+      "from": "source",
+      "to": "file",
+      "guard": "way == 0",
+      "doc": "The sound comes from a file.",
+      "src": { "file": "src/api/quick.zig", "at": "return loadQuickSample(d, filename);" }
+    },
+    {
+      "from": "source",
+      "to": "memory",
+      "guard": "way == 1",
+      "doc": "The sound comes from memory.",
+      "src": { "file": "src/api/quick.zig", "at": "// The handle owns a copy of its image: a quick sample is played, copied" }
+    },
+    {
+      "from": "source",
+      "to": "copying",
+      "guard": "way == 2",
+      "doc": "The sound comes from another handle.",
+      "src": { "file": "src/api/quick.zig", "at": "const buf = s.owned_buffer orelse {" }
+    },
+    {
+      "from": "file",
+      "to": "refused",
+      "guard": "callbacks && !read_ok",
+      "doc": "The game's callbacks could not deliver the file, and the disk is not tried.",
+      "src": {
+        "file": "src/api/quick.zig",
+        "at": "openmiles.setLastErrorFmt(\"AIL_quick_load: callback cannot read '{s}' ({any})\", .{ bounded_name, err });"
+      }
+    },
+    {
+      "from": "file",
+      "to": "refused",
+      "guard": "callbacks && read_ok && !decodes",
+      "doc": "The callbacks delivered bytes that do not decode.",
+      "src": {
+        "file": "src/api/quick.zig",
+        "at": "openmiles.setLastErrorFmt(\"AIL_quick_load: cannot decode '{s}' ({any})\", .{ bounded_name, err });"
+      }
+    },
+    {
+      "from": "file",
+      "to": "refused",
+      "guard": "!callbacks && (!read_ok || !decodes)",
+      "doc": "The file could not be read, or does not decode. Both give the message cannot read.",
+      "src": {
+        "file": "src/api/quick.zig",
+        "at": "openmiles.setLastErrorFmt(\"AIL_quick_load: cannot read '{s}' ({any})\", .{ bounded_name, err });"
+      }
+    },
+    {
+      "from": "file",
+      "to": "loaded",
+      "guard": "read_ok && decodes",
+      "actions": ["owns = 1"],
+      "calls": ["loadFromOwnedMemory"],
+      "doc": "The handle owns the bytes it read.",
+      "src": { "file": "src/api/quick.zig", "at": "// loadFromOwnedMemory frees `b` on failure; success owns it." }
+    },
+    {
+      "from": "memory",
+      "to": "refused",
+      "guard": "size > 268435456",
+      "doc": "The size is over 256 MiB.",
+      "src": { "file": "src/api/quick.zig", "at": "openmiles.setLastErrorFmt(\"AIL_quick_load_mem: {d} bytes exceeds the size limit\", .{size});" }
+    },
+    {
+      "from": "memory",
+      "to": "refused",
+      "guard": "size <= 268435456 && !decodes",
+      "doc": "The bytes do not decode.",
+      "src": {
+        "file": "src/api/quick.zig",
+        "at": "openmiles.setLastErrorFmt(\"AIL_quick_load_mem: cannot decode {d} bytes ({any})\", .{ bytes.len, err });"
+      }
+    },
+    {
+      "from": "memory",
+      "to": "loaded",
+      "guard": "size == 0 && decodes",
+      "actions": ["owns = 0"],
+      "calls": ["loadFromUnownedMemoryUnknownSize"],
+      "doc": "The size is unknown, so the sound plays straight from the game's memory and the handle owns nothing.",
+      "src": { "file": "src/api/quick.zig", "at": "s.load(data, -1) catch |err| {" }
+    },
+    {
+      "from": "memory",
+      "to": "loaded",
+      "guard": "size > 0 && size <= 268435456 && decodes",
+      "actions": ["owns = 1"],
+      "calls": ["loadFromMemory"],
+      "doc": "The sound is copied, so the game may reuse its buffer at once.",
+      "src": { "file": "src/api/quick.zig", "at": "s.loadFromMemory(bytes, true) catch |err| {" }
+    },
+    {
+      "from": "copying",
+      "to": "refused",
+      "guard": "!source_owns",
+      "doc": "The source handle owns no sound, so there is nothing to copy.",
+      "src": { "file": "src/api/quick.zig", "at": "openmiles.setLastError(\"Cannot copy a sample that holds no image\");" }
+    },
+    {
+      "from": "copying",
+      "to": "refused",
+      "guard": "source_owns && !decodes",
+      "doc": "The duplicate could not be decoded.",
+      "src": {
+        "file": "src/api/quick.zig",
+        "at": "openmiles.setLastErrorFmt(\"AIL_quick_copy: cannot copy {d} bytes ({any})\", .{ buf.len, err });"
+      }
+    },
+    {
+      "from": "copying",
+      "to": "loaded",
+      "guard": "source_owns && decodes",
+      "actions": ["owns = 1"],
+      "calls": ["loadFromMemory"],
+      "doc": "The copy has its own bytes and lives independently of the source.",
+      "src": { "file": "src/api/quick.zig", "at": "new_s.loadFromMemory(buf, true) catch |err| {" }
+    }
+  ],
+  "related": ["quick-status", "sample-load", "image-detection", "last-error"],
+  "notes": ["AIL_quick_load_and_play is AIL_quick_load followed by a loop count and, unless start_paused is set, a start."],
+  "findings": [
+    "A handle loaded with AIL_quick_load_mem and size 0 cannot be copied, and it breaks if the game frees or reuses the memory.",
+    "AIL_quick_load_and_play with start_paused set only loads the sound. Its status is QSTAT_LOADED and AIL_quick_play starts it.",
+    "Copying does not carry over volume, speed or loop count; the copy starts with the defaults."
+  ]
+}

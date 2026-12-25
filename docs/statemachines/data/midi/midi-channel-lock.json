@@ -1,0 +1,142 @@
+{
+  "id": "midi-channel-lock",
+  "title": "Locking a MIDI channel",
+  "subsystem": "midi",
+  "kind": "protocol",
+  "summary": "AIL_lock_channel reserves one of the sixteen MIDI channels for the game's own notes. The table is shared by every MIDI driver in the process.",
+  "since": "3",
+  "sources": [
+    { "file": "src/engine/midi.zig", "symbol": "lockChannel" },
+    { "file": "src/engine/midi.zig", "symbol": "releaseChannel" },
+    { "file": "src/engine/midi.zig", "symbol": "releaseAllChannels" },
+    { "file": "src/engine/midi.zig", "symbol": "locked_channels" },
+    { "file": "src/api/midi.zig", "symbol": "AIL_lock_channel" },
+    { "file": "src/api/midi.zig", "symbol": "AIL_release_channel" }
+  ],
+  "variables": [
+    {
+      "name": "others",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 15,
+      "doc": "Channels that other drivers have locked, counted from the lowest."
+    },
+    {
+      "name": "held",
+      "role": "internal",
+      "type": "int",
+      "init": -1,
+      "min": -1,
+      "max": 15,
+      "doc": "The channel this driver holds, or -1."
+    },
+    {
+      "name": "answer",
+      "role": "output",
+      "type": "int",
+      "init": -1,
+      "min": -1,
+      "max": 15,
+      "doc": "What the last lock call returned."
+    }
+  ],
+  "events": [
+    { "id": "lock", "label": "AIL_lock_channel", "doc": "The game asks for a channel." },
+    { "id": "release", "label": "AIL_release_channel", "doc": "The game gives its channel back." },
+    {
+      "id": "release-other",
+      "label": "AIL_release_channel (another channel)",
+      "doc": "The game names a channel it does not hold."
+    },
+    { "id": "close", "label": "AIL_close_midi_driver", "doc": "The driver that holds the lock is closed." }
+  ],
+  "initial": "none",
+  "states": [
+    { "id": "none", "label": "No channel held", "doc": "This driver has no reservation.", "kind": "normal" },
+    {
+      "id": "scan",
+      "label": "Find a free channel",
+      "doc": "The channels are tried from 0 upwards, and the drum channel 9 is passed over.",
+      "kind": "choice"
+    },
+    {
+      "id": "holding",
+      "label": "Channel held",
+      "doc": "One channel is reserved for this driver.",
+      "kind": "normal"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "none",
+      "to": "scan",
+      "event": "lock",
+      "doc": "The driver holds nothing, so the table is searched.",
+      "src": { "file": "src/engine/midi.zig", "at": "pub fn lockChannel(owner: *anyopaque) i32 {" }
+    },
+    {
+      "from": "scan",
+      "to": "none",
+      "guard": "others >= 15",
+      "actions": [ "answer = -1" ],
+      "doc": "All fifteen channels are taken.",
+      "src": { "file": "src/engine/midi.zig", "at": "return -1;" }
+    },
+    {
+      "from": "scan",
+      "to": "holding",
+      "guard": "others < 9",
+      "actions": [ "held = others", "answer = others" ],
+      "doc": "The lowest free channel is taken.",
+      "src": { "file": "src/engine/midi.zig", "at": "slot.* = owner;" }
+    },
+    {
+      "from": "scan",
+      "to": "holding",
+      "actions": [ "held = others + 1", "answer = others + 1" ],
+      "doc": "The search passes the drum channel, so the number is one higher.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (i == 9) continue;" }
+    },
+    {
+      "from": "holding",
+      "to": "holding",
+      "event": "lock",
+      "actions": [ "answer = held" ],
+      "doc": "The driver gets the channel it already holds, not a second one.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (slot.* == owner) return @intCast(i);" }
+    },
+    {
+      "from": "holding",
+      "to": "none",
+      "event": "release",
+      "actions": [ "held = -1" ],
+      "doc": "The channel is free for the next caller.",
+      "src": { "file": "src/engine/midi.zig", "at": "locked_channels[idx] = null;" }
+    },
+    {
+      "from": "holding",
+      "to": "holding",
+      "event": "release-other",
+      "doc": "Only the owner can release a channel, so nothing happens.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (locked_channels[idx] == owner) {" }
+    },
+    {
+      "from": "holding",
+      "to": "none",
+      "event": "close",
+      "actions": [ "held = -1" ],
+      "calls": [ "releaseAllChannels" ],
+      "doc": "The lock goes away with its driver.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (slot.* == owner) slot.* = null;" }
+    }
+  ],
+  "related": [ "midi-driver", "midi-render" ],
+  "notes": [ "Other drivers are assumed to hold the lowest channels, which is where the search puts them." ],
+  "findings": [
+    "A lock does not keep the music off the channel. Playback never looks at this table, so a sequence keeps sending notes to a locked channel.",
+    "A driver can hold only one channel. A game that locks two channels for two effects gets the same number twice.",
+    "Channels are counted from 0 and a failure is -1. The AIL 2 source counts from 1 and returns 0 when nothing is free, so a caller written for that would take channel 0 for a failure and -1 for a channel."
+  ]
+}

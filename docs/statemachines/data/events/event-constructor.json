@@ -1,0 +1,181 @@
+{
+  "id": "event-constructor",
+  "title": "Building an event",
+  "subsystem": "events",
+  "kind": "protocol",
+  "summary": "A Miles event is a line of text: a version header and one entry per step, all separated by semicolons. A tool builds one by opening a constructor, adding steps, and closing it to get the text.",
+  "since": "8",
+  "sources": [
+    { "file": "src/engine/event.zig", "symbol": "EventConstruct" },
+    { "file": "src/engine/event.zig", "symbol": "EventConstruct.create" },
+    { "file": "src/engine/event.zig", "symbol": "EventConstruct.markFailed" },
+    { "file": "src/engine/event.zig", "symbol": "EventConstruct.close" },
+    { "file": "src/engine/event.zig", "symbol": "EventConstruct.growBy" },
+    { "file": "src/api/v8.zig", "symbol": "AIL_create_event" },
+    { "file": "src/api/v8.zig", "symbol": "AIL_close_event" },
+    { "file": "src/api/v8.zig", "symbol": "max_open_event_constructs" }
+  ],
+  "variables": [
+    {
+      "name": "open",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 256,
+      "doc": "Constructors that are open elsewhere."
+    },
+    {
+      "name": "steps",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 20,
+      "doc": "Steps in the text so far."
+    },
+    {
+      "name": "gotText",
+      "role": "output",
+      "type": "bool",
+      "init": 0,
+      "doc": "The last AIL_close_event returned a text."
+    }
+  ],
+  "events": [
+    { "id": "create", "label": "AIL_create_event", "doc": "The tool opens a constructor." },
+    {
+      "id": "add",
+      "label": "AIL_add_start_sound_event_step",
+      "doc": "A step is added. The calls for the other step types work the same way."
+    },
+    {
+      "id": "add-null",
+      "label": "AIL_add_..._event_step without a name",
+      "doc": "A step is added, but the name it cannot do without is missing."
+    },
+    {
+      "id": "add-bad",
+      "label": "AIL_add_..._event_step that fails",
+      "doc": "A text argument has no end within 64 KiB, the memory runs out, or the event would pass 256 MiB."
+    },
+    { "id": "close", "label": "AIL_close_event", "doc": "The tool asks for the finished text." }
+  ],
+  "initial": "none",
+  "states": [
+    { "id": "none", "label": "No constructor", "doc": "There is nothing to add steps to.", "kind": "normal" },
+    {
+      "id": "slot",
+      "label": "Slot free?",
+      "doc": "At most 256 constructors can be open at once.",
+      "kind": "choice"
+    },
+    {
+      "id": "building",
+      "label": "Building",
+      "doc": "The text starts with the header 9;4; and grows with every step.",
+      "kind": "normal"
+    },
+    {
+      "id": "broken",
+      "label": "Broken",
+      "doc": "A step could not be written in full, so the text is not usable any more.",
+      "kind": "normal"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "none",
+      "to": "slot",
+      "event": "create",
+      "doc": "The number of open constructors is checked.",
+      "src": { "file": "src/api/v8.zig", "at": "pub fn AIL_create_event() callconv(.winapi) ?*anyopaque {" }
+    },
+    {
+      "from": "slot",
+      "to": "none",
+      "guard": "open >= 256",
+      "doc": "The call returns NULL.",
+      "src": {
+        "file": "src/api/v8.zig",
+        "at": "if (!ceilings.claimSlot(&live_event_constructs, max_open_event_constructs)) {"
+      }
+    },
+    {
+      "from": "slot",
+      "to": "building",
+      "actions": [ "steps = 0", "gotText = false" ],
+      "doc": "The header is written at once.",
+      "src": { "file": "src/engine/event.zig", "at": "self.print(\";{d};\", .{CURRENT_EVENT_VERSION});" }
+    },
+    {
+      "from": "building",
+      "to": "building",
+      "event": "add",
+      "guard": "steps < 20",
+      "actions": [ "steps = steps + 1" ],
+      "doc": "The step type and its fields are appended, each field followed by a semicolon.",
+      "src": { "file": "src/engine/event.zig", "at": "self.fieldCStr(args.soundname);" }
+    },
+    {
+      "from": "building",
+      "to": "building",
+      "event": "add-null",
+      "doc": "The call returns 0 and writes nothing, so the event stays usable.",
+      "src": { "file": "src/engine/event.zig", "at": "if (lib == null or sounds == null) return false;" }
+    },
+    {
+      "from": "building",
+      "to": "broken",
+      "event": "add-bad",
+      "doc": "The step is half written, so the whole event is marked as failed.",
+      "src": { "file": "src/engine/event.zig", "at": "self.failed = true;" }
+    },
+    {
+      "from": "broken",
+      "to": "broken",
+      "event": "add",
+      "doc": "Every later step returns 0 and writes nothing.",
+      "src": { "file": "src/engine/event.zig", "at": "if (self.failed) return false;" }
+    },
+    {
+      "from": "building",
+      "to": "none",
+      "event": "close",
+      "actions": [ "gotText = true" ],
+      "calls": [ "malloc" ],
+      "doc": "The game gets a copy of the text and has to free it.",
+      "src": { "file": "src/engine/event.zig", "at": "const out: [*]u8 = @ptrCast(std.c.malloc(len) orelse {" }
+    },
+    {
+      "from": "broken",
+      "to": "none",
+      "event": "close",
+      "actions": [ "gotText = false" ],
+      "doc": "The call returns NULL and the constructor is gone all the same.",
+      "src": {
+        "file": "src/engine/event.zig",
+        "at": "// A build that hit an allocation failure is truncated; returning it"
+      }
+    },
+    {
+      "from": "none",
+      "to": "none",
+      "event": "close",
+      "doc": "Closing a constructor twice does nothing the second time.",
+      "src": {
+        "file": "src/api/v8.zig",
+        "at": "AIL_close_event: this handle has already been released; the close is ignored"
+      }
+    }
+  ],
+  "related": [ "event-step-decoder", "event-enqueue" ],
+  "notes": [
+    "The model stops at 20 steps. The library has no limit on steps, only on the size of the text.",
+    "The calls for comments, nested events and named limits (enable limit) check their one text first. A bad text there returns 0 and leaves the event usable."
+  ],
+  "findings": [
+    "A semicolon inside a name is written as it is. The decoder takes it for the end of the field, so every field after it moves by one, and the rest of the event can be lost.",
+    "A volume or a time that is not a finite number is written as 0."
+  ]
+}

@@ -1,0 +1,160 @@
+{
+  "id": "last-error",
+  "title": "The last-error slot",
+  "subsystem": "system",
+  "kind": "protocol",
+  "summary": "One process-wide text buffer that failing calls write and many calls clear before they start. AIL_last_error copies it for the calling thread, so what a game sees depends on when it asks.",
+  "sources": [
+    { "file": "src/utils/error_state.zig", "symbol": "setLastError" },
+    { "file": "src/utils/error_state.zig", "symbol": "clearLastError" },
+    { "file": "src/utils/error_state.zig", "symbol": "lastErrorSnapshot" },
+    { "file": "src/api/digital.zig", "symbol": "AIL_set_error" }
+  ],
+  "variables": [
+    {
+      "name": "message",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": 1,
+      "max": 9,
+      "doc": "Which message the next failing call writes, as a number standing in for the text."
+    },
+    { "name": "length", "role": "input", "type": "int", "init": 40, "min": 0, "max": 1200, "doc": "Length of that message in bytes." },
+    {
+      "name": "shared",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 99,
+      "doc": "The message in the shared buffer: 0 is none, 99 is the text Error message too long."
+    },
+    { "name": "cut", "role": "internal", "type": "bool", "init": 0, "doc": "Whether the stored text was cut at 255 bytes." },
+    {
+      "name": "seen",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 99,
+      "doc": "The message the game's cached AIL_last_error pointer shows."
+    }
+  ],
+  "events": [
+    { "id": "fail", "label": "A call fails", "doc": "A library call stores a fixed message with setLastError." },
+    {
+      "id": "fail-named",
+      "label": "A call fails and names the culprit",
+      "doc": "A library call stores a formatted message that names a file, a sample or a size."
+    },
+    { "id": "set", "label": "AIL_set_error", "doc": "The game stores its own message." },
+    { "id": "set-null", "label": "AIL_set_error(NULL)", "doc": "The game clears the slot by passing no message." },
+    {
+      "id": "clear",
+      "label": "A call that clears first",
+      "doc": "Calls such as AIL_startup, AIL_open_digital_driver and AIL_quick_load empty the slot before they do anything."
+    },
+    { "id": "read", "label": "AIL_last_error", "doc": "The game asks for the current message." }
+  ],
+  "initial": "empty",
+  "states": [
+    { "id": "empty", "label": "Empty", "doc": "The buffer starts with a terminator, so AIL_last_error returns an empty string." },
+    {
+      "id": "storing",
+      "label": "Storing",
+      "doc": "The text is scrubbed of control and text-direction characters and cut to the buffer.",
+      "kind": "choice"
+    },
+    { "id": "holding", "label": "Holding a message", "doc": "The last stored message stays until something overwrites or clears it." }
+  ],
+  "transitions": [
+    {
+      "from": "*",
+      "to": "storing",
+      "event": "fail",
+      "actions": ["shared = message", "cut = length > 255"],
+      "calls": ["scrubErrorCopy"],
+      "doc": "A plain message is written over whatever was there.",
+      "src": { "file": "src/utils/error_state.zig", "at": "writeErrorLocked(&last_error_buf, msg);" }
+    },
+    {
+      "from": "*",
+      "to": "storing",
+      "event": "set",
+      "actions": ["shared = message", "cut = length > 255"],
+      "calls": ["setLastError"],
+      "doc": "The game's text takes the same path as the library's own.",
+      "src": { "file": "src/api/digital.zig", "at": "// An unterminated caller string scans past its allocation: copy" }
+    },
+    {
+      "from": "*",
+      "to": "storing",
+      "event": "fail-named",
+      "guard": "length > 255",
+      "actions": ["shared = 99", "cut = 0"],
+      "doc": "A formatted message longer than 255 bytes is replaced by the text Error message too long.",
+      "src": { "file": "src/utils/error_state.zig", "at": "if (formatted.len > buf.len - 1) {" }
+    },
+    {
+      "from": "*",
+      "to": "storing",
+      "event": "fail-named",
+      "guard": "length <= 255",
+      "actions": ["shared = message", "cut = 0"],
+      "doc": "A formatted message that fits is stored whole.",
+      "src": { "file": "src/utils/error_state.zig", "at": "writeErrorLocked(buf, formatted);" }
+    },
+    {
+      "from": "storing",
+      "to": "empty",
+      "guard": "length == 0",
+      "actions": ["shared = 0"],
+      "doc": "Storing an empty text leaves an empty slot.",
+      "src": { "file": "src/utils/error_state.zig", "at": "const cut = wide.utf8Prefix(stored, buf.len - 1);" }
+    },
+    {
+      "from": "storing",
+      "to": "holding",
+      "guard": "length > 0",
+      "doc": "The rest of the buffer is zeroed, so a longer previous message cannot show past the new one.",
+      "src": { "file": "src/utils/error_state.zig", "at": "@memset(buf[len + 1 ..], 0);" }
+    },
+    {
+      "from": "*",
+      "to": "empty",
+      "event": "set-null",
+      "actions": ["shared = 0", "cut = 0"],
+      "calls": ["clearLastError"],
+      "doc": "A null message clears the slot instead of crashing.",
+      "src": { "file": "src/api/digital.zig", "at": "// SDK (genericmss.cpp): a NULL message clears the error rather than crashing." }
+    },
+    {
+      "from": "*",
+      "to": "empty",
+      "event": "clear",
+      "actions": ["shared = 0", "cut = 0"],
+      "doc": "Clearing writes one terminator at the front of the shared buffer.",
+      "src": { "file": "src/utils/error_state.zig", "at": "last_error_buf[0] = 0;" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "read",
+      "actions": ["seen = shared"],
+      "calls": ["lastErrorSnapshot"],
+      "doc": "The shared text is copied into a buffer of the calling thread, and the game gets a pointer to that copy.",
+      "src": { "file": "src/utils/error_state.zig", "at": "@memcpy(snapshot, buf);" }
+    }
+  ],
+  "related": ["library-startup", "digital-driver"],
+  "notes": [
+    "AIL_file_error has its own buffer with the same rules, written only by the file calls.",
+    "Messages are numbers here because the simulator has no text."
+  ],
+  "findings": [
+    "The slot is shared by all threads. A successful AIL_open_digital_driver on one thread erases the error another thread was about to read.",
+    "A game that calls AIL_last_error once and keeps the pointer sees that snapshot until it calls AIL_last_error again on the same thread.",
+    "Long messages are treated in two ways: a fixed or game-supplied text is cut at 255 bytes, while a formatted one is replaced by Error message too long."
+  ]
+}

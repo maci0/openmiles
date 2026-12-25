@@ -1,0 +1,157 @@
+{
+  "id": "position-update",
+  "title": "Moving 3D sources",
+  "subsystem": "spatial",
+  "kind": "protocol",
+  "summary": "A 3D source with a velocity moves in two ways: the game moves it step by step, or AIL_serve moves it by the time since the last serve. The simulator follows one axis.",
+  "since": "5",
+  "sources": [
+    { "file": "src/engine/digital.zig", "symbol": "DigitalDriver.serve" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample3D.setAutoUpdate" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample3D.updatePositionExplicit" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample3D.updatePositionAuto" },
+    { "file": "src/api/3d.zig", "symbol": "AIL_update_3D_position" }
+  ],
+  "variables": [
+    { "name": "velocity", "role": "input", "type": "int", "init": 2, "min": -10, "max": 10, "doc": "Units moved per millisecond." },
+    {
+      "name": "dt",
+      "role": "input",
+      "type": "int",
+      "init": 16,
+      "min": 0,
+      "max": 100,
+      "doc": "Milliseconds passed to AIL_update_3D_position."
+    },
+    {
+      "name": "frame",
+      "role": "input",
+      "type": "int",
+      "init": 16,
+      "min": 0,
+      "max": 1000,
+      "doc": "Milliseconds since the previous AIL_serve."
+    },
+    { "name": "baseline", "role": "internal", "type": "bool", "init": 0, "doc": "Whether the driver has been served before." },
+    { "name": "position", "role": "output", "type": "int", "init": 0, "doc": "The source's position on this axis." }
+  ],
+  "events": [
+    { "id": "auto-on", "label": "AIL_auto_update_3D_position(1)", "doc": "The game asks the library to move the source." },
+    { "id": "auto-off", "label": "AIL_auto_update_3D_position(0)", "doc": "The game takes the source back." },
+    { "id": "serve", "label": "AIL_serve", "doc": "The game's per-frame call." },
+    { "id": "update", "label": "AIL_update_3D_position", "doc": "The game moves the source by dt milliseconds." },
+    { "id": "place", "label": "AIL_set_3D_position", "doc": "The game puts the source back at the origin." }
+  ],
+  "initial": "manual",
+  "states": [
+    { "id": "manual", "label": "Moved by the game", "value": "auto_update = false", "doc": "AIL_serve leaves the source alone." },
+    { "id": "automatic", "label": "Moved by the library", "value": "auto_update = true", "doc": "Every AIL_serve moves the source." }
+  ],
+  "transitions": [
+    {
+      "from": "manual",
+      "to": "automatic",
+      "event": "auto-on",
+      "calls": ["setAutoUpdate"],
+      "doc": "The source joins the driver's list of moving sources.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.auto_list_index = drv.auto_samples_3d.items.len - 1;" }
+    },
+    {
+      "from": "automatic",
+      "to": "automatic",
+      "event": "auto-on",
+      "doc": "The source is on the list already.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (self.auto_update == on) return;" }
+    },
+    {
+      "from": "automatic",
+      "to": "manual",
+      "event": "auto-off",
+      "calls": ["leaveAutoListLocked"],
+      "doc": "The source leaves the list.",
+      "src": { "file": "src/engine/digital.zig", "at": "/// Drop this handle from driver.auto_samples_3d at its tracked slot." }
+    },
+    {
+      "from": "manual",
+      "to": "manual",
+      "event": "auto-off",
+      "doc": "The source is not on the list.",
+      "src": { "file": "src/engine/digital.zig", "at": "pub fn setAutoUpdate(self: *Sample3D, on: bool) void {" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "serve",
+      "guard": "!baseline",
+      "actions": ["baseline = 1"],
+      "doc": "The first serve only notes the time. Otherwise the source would jump by the whole time since the driver was opened.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (!self.serve_started.swap(true, .acq_rel)) {" }
+    },
+    {
+      "from": "automatic",
+      "to": "automatic",
+      "event": "serve",
+      "guard": "baseline && velocity != 0 && frame > 0",
+      "actions": ["position = position + velocity * frame"],
+      "calls": ["updatePositionAuto", "ma_sound_set_position"],
+      "doc": "The source moves by its velocity times the time since the last serve.",
+      "src": { "file": "src/engine/digital.zig", "at": "for (self.auto_samples_3d.items) |s| s.updatePositionAuto(dt);" }
+    },
+    {
+      "from": "automatic",
+      "to": "automatic",
+      "event": "serve",
+      "guard": "baseline && (velocity == 0 || frame == 0)",
+      "doc": "A source at rest, or a serve with no time in between, moves nothing.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (self.velocity_x == 0 and self.velocity_y == 0 and self.velocity_z == 0) return;" }
+    },
+    {
+      "from": "manual",
+      "to": "manual",
+      "event": "serve",
+      "guard": "baseline",
+      "doc": "The driver notes the time and finds nothing to move.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (dt == 0 or self.auto_update_count.load(.acquire) == 0) return;" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "update",
+      "guard": "velocity != 0",
+      "actions": ["position = position + velocity * dt"],
+      "calls": ["updatePositionExplicit", "ma_sound_set_position"],
+      "doc": "The source moves by velocity times dt, whether or not the library moves it as well.",
+      "src": { "file": "src/api/3d.zig", "at": "// velocity * dt (no unit conversion). This is the dead-reckoning step, so" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "update",
+      "guard": "velocity == 0",
+      "doc": "A source at rest is skipped.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "if (@abs(self.velocity_x) < eps and @abs(self.velocity_y) < eps and @abs(self.velocity_z) < eps) return;"
+      }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "place",
+      "actions": ["position = 0"],
+      "calls": ["Sample3D.setPosition"],
+      "doc": "The new position replaces the computed one.",
+      "src": { "file": "src/engine/digital.zig", "at": "// As setVelocity: zero a non-finite axis, which would poison dead" }
+    }
+  ],
+  "related": ["sample-3d-playback", "library-clock", "object-dispatch", "distance-attenuation"],
+  "notes": [
+    "Velocities are per millisecond, so a source at 340 units per second has a velocity of 0.34.",
+    "The 5.0 and 6.0 names are AIL_3D_auto_update_position and AIL_3D_update_position."
+  ],
+  "findings": [
+    "A source that is moved automatically and also gets AIL_update_3D_position moves twice as fast.",
+    "If a game stops calling AIL_serve while it loads a level, the next call moves every automatic source by the whole pause at once.",
+    "From 7.0 on there is no automatic mode; AIL_update_sample_3D_position is the only way to apply a sample's velocity."
+  ]
+}

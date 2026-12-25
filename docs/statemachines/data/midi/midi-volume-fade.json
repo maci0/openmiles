@@ -1,0 +1,222 @@
+{
+  "id": "midi-volume-fade",
+  "title": "Changing the volume",
+  "subsystem": "midi",
+  "kind": "protocol",
+  "summary": "AIL_set_sequence_volume sets the volume at once or fades to it. The two ways turn two different knobs in the audio engine, and what is heard is their product.",
+  "since": "3",
+  "sources": [
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.setVolume" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.getVolume" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.ensureSoundInitialized" },
+    { "file": "src/api/midi.zig", "symbol": "AIL_set_sequence_volume" },
+    { "file": "src/api/midi.zig", "symbol": "AIL_sequence_volume" }
+  ],
+  "variables": [
+    {
+      "name": "volume",
+      "role": "input",
+      "type": "int",
+      "init": 127,
+      "min": 0,
+      "max": 127,
+      "doc": "Volume in the next call."
+    },
+    {
+      "name": "ms",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 5000,
+      "doc": "Length of the fade in the next call."
+    },
+    {
+      "name": "reported",
+      "role": "output",
+      "type": "int",
+      "init": 127,
+      "min": 0,
+      "max": 127,
+      "doc": "What AIL_sequence_volume returns."
+    },
+    {
+      "name": "voice",
+      "role": "internal",
+      "type": "int",
+      "init": 127,
+      "min": 0,
+      "max": 127,
+      "doc": "The volume knob of the voice, which only an instant change turns."
+    },
+    {
+      "name": "fader",
+      "role": "internal",
+      "type": "int",
+      "init": 127,
+      "min": 0,
+      "max": 127,
+      "doc": "The fade knob of the voice, which only a fade turns."
+    },
+    {
+      "name": "goal",
+      "role": "internal",
+      "type": "int",
+      "init": 127,
+      "min": 0,
+      "max": 127,
+      "doc": "Where the running fade ends."
+    },
+    {
+      "name": "lastMs",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 5000,
+      "doc": "Length of the last fade request; 0 after an instant change."
+    },
+    {
+      "name": "heard",
+      "role": "output",
+      "type": "int",
+      "init": 127,
+      "min": 0,
+      "max": 127,
+      "doc": "The loudness that comes out: both knobs multiplied."
+    }
+  ],
+  "events": [
+    {
+      "id": "set",
+      "label": "AIL_set_sequence_volume",
+      "doc": "The game sets the volume, with or without a fade."
+    },
+    {
+      "id": "start",
+      "label": "AIL_start_sequence",
+      "doc": "The first start gives the sequence a voice in the audio engine."
+    },
+    {
+      "id": "fade-end",
+      "label": "The fade time passes",
+      "doc": "The audio engine has rendered the whole fade."
+    }
+  ],
+  "initial": "no-voice",
+  "states": [
+    {
+      "id": "no-voice",
+      "label": "No voice yet",
+      "doc": "The sequence has never been started, so the volume is only remembered.",
+      "kind": "normal"
+    },
+    { "id": "steady", "label": "Steady", "doc": "Neither knob is moving.", "kind": "normal" },
+    {
+      "id": "request",
+      "label": "New request",
+      "doc": "The length of the change picks the knob.",
+      "kind": "choice"
+    },
+    { "id": "fading", "label": "Fading", "doc": "The fade knob is on its way.", "kind": "normal" }
+  ],
+  "transitions": [
+    {
+      "from": "no-voice",
+      "to": "no-voice",
+      "event": "set",
+      "actions": [ "reported = volume", "lastMs = ms" ],
+      "doc": "The volume is stored; a fade is not carried out.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.volume_bits.store(@bitCast(new_vol), .release);" }
+    },
+    {
+      "from": "no-voice",
+      "to": "steady",
+      "event": "start",
+      "actions": [ "voice = reported", "fader = 127", "goal = 127", "heard = reported" ],
+      "calls": [ "ma_sound_set_volume" ],
+      "doc": "The stored volume is set on the new voice.",
+      "src": { "file": "src/engine/midi.zig", "at": "ma.ma_sound_set_volume(&self.sound, self.gain());" }
+    },
+    {
+      "from": "steady",
+      "to": "request",
+      "event": "set",
+      "doc": "The new volume is reported from now on.",
+      "src": { "file": "src/engine/midi.zig", "at": "const new_vol = mss_math.mssVolumeToGain(volume);" }
+    },
+    {
+      "from": "fading",
+      "to": "request",
+      "event": "set",
+      "doc": "The new volume is reported from now on, whatever the old fade was doing.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "pub fn setVolume(self: *Sequence, volume: i32, ms: i32) void {"
+      }
+    },
+    {
+      "from": "request",
+      "to": "fading",
+      "guard": "ms > 0 && ms == lastMs && volume == reported && fader != goal",
+      "doc": "The same request again does not restart the fade.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (!self.volume_fade_key.claim(key)) return;" }
+    },
+    {
+      "from": "request",
+      "to": "steady",
+      "guard": "ms > 0 && ms == lastMs && volume == reported",
+      "doc": "The same request again after its fade has ended does nothing.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// The packed key is the dedup token for the fade below: a repeat"
+      }
+    },
+    {
+      "from": "request",
+      "to": "fading",
+      "guard": "ms > 0",
+      "actions": [ "reported = volume", "lastMs = ms", "goal = volume" ],
+      "calls": [ "ma_sound_set_fade_in_milliseconds" ],
+      "doc": "The fade knob starts from where it is and moves to the new volume.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "ma.ma_sound_set_fade_in_milliseconds(&self.sound, -1, new_vol, @intCast(ms));"
+      }
+    },
+    {
+      "from": "request",
+      "to": "steady",
+      "guard": "fader == goal",
+      "actions": [ "reported = volume", "lastMs = 0", "voice = volume", "heard = volume * fader / 127" ],
+      "calls": [ "ma_sound_set_volume" ],
+      "doc": "The volume knob changes and the fade knob stays where the last fade left it.",
+      "src": { "file": "src/engine/midi.zig", "at": "ma.ma_sound_set_volume(&self.sound, new_vol);" }
+    },
+    {
+      "from": "request",
+      "to": "fading",
+      "actions": [ "reported = volume", "lastMs = 0", "voice = volume", "heard = volume * fader / 127" ],
+      "calls": [ "ma_sound_set_volume" ],
+      "doc": "The volume knob changes while the fade runs on.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.volume_fade_key.store(0, .release);" }
+    },
+    {
+      "from": "fading",
+      "to": "steady",
+      "event": "fade-end",
+      "actions": [ "fader = goal", "heard = voice * goal / 127" ],
+      "doc": "The fade knob has arrived, and it stays there.",
+      "src": { "file": "src/engine/midi.zig", "at": "// so the next faded set arms." }
+    }
+  ],
+  "related": [ "midi-sequence", "midi-tempo-fade" ],
+  "notes": [
+    "Volumes are treated as plain fractions of 127. The library turns them into a gain first.",
+    "The fade moves in one step here; the audio engine moves it sample by sample."
+  ],
+  "findings": [
+    "After a fade to 0, an instant AIL_set_sequence_volume stays silent. The fade knob is still at 0 and nothing turns it back, not even a stop and a new start. AIL_sequence_volume reports the full volume all the while.",
+    "A fade multiplies with the volume that was set before it. Setting 64 at once and then fading to 64 ends well below 64, because 64 is applied twice."
+  ]
+}

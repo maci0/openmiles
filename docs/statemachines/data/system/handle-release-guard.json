@@ -1,0 +1,156 @@
+{
+  "id": "handle-release-guard",
+  "title": "Double-release guard",
+  "subsystem": "system",
+  "kind": "protocol",
+  "summary": "Remembers which handle addresses are live and which were released, so a game that releases the same sample, timer, filter or input twice is ignored instead of freeing memory twice.",
+  "sources": [
+    { "file": "src/utils/handle_registry.zig", "symbol": "trackLiveHandle" },
+    { "file": "src/utils/handle_registry.zig", "symbol": "claimHandleRelease" },
+    { "file": "src/utils/handle_registry.zig", "symbol": "isHandleReleased" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.deinit" }
+  ],
+  "variables": [
+    { "name": "newer_live", "role": "internal", "type": "int", "init": 0, "min": 0, "doc": "Handles tracked since this one, in thousands." },
+    {
+      "name": "newer_released",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "doc": "Handles released since this one, in thousands."
+    },
+    { "name": "frees", "role": "output", "type": "int", "init": 0, "min": 0, "doc": "Times the memory behind this address was freed." }
+  ],
+  "events": [
+    {
+      "id": "create",
+      "label": "AIL_allocate_sample_handle",
+      "doc": "The library creates a handle at this address, for example a new sample."
+    },
+    { "id": "release", "label": "AIL_release_sample_handle", "doc": "The game releases the handle, or releases it again." },
+    {
+      "id": "others-created",
+      "label": "1000 more handles created",
+      "doc": "The game creates a thousand other handles without releasing this one."
+    },
+    { "id": "others-released", "label": "1000 more handles released", "doc": "The game releases a thousand other handles." }
+  ],
+  "initial": "unknown",
+  "states": [
+    { "id": "unknown", "label": "Never seen", "doc": "The address is in neither list." },
+    { "id": "live", "label": "Live", "doc": "The address is in the live list and may be released once." },
+    { "id": "released", "label": "Released", "doc": "The address is remembered as already released." },
+    {
+      "id": "live-check",
+      "label": "Live list check",
+      "doc": "Each new handle beyond 8192 pushes the oldest live entry out.",
+      "kind": "choice"
+    },
+    {
+      "id": "released-check",
+      "label": "Released list check",
+      "doc": "Each release beyond 8192 pushes the oldest released entry out.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "unknown",
+      "to": "live",
+      "event": "create",
+      "actions": ["newer_live = 0"],
+      "calls": ["trackLiveHandle"],
+      "doc": "A new handle is recorded by address and kind.",
+      "src": { "file": "src/utils/handle_registry.zig", "at": "if (!live_handles.insert(registry_allocator, key)) {" }
+    },
+    {
+      "from": "released",
+      "to": "live",
+      "event": "create",
+      "actions": ["newer_live = 0"],
+      "calls": ["trackLiveHandle"],
+      "doc": "The allocator handed the freed address out again. The live entry wins and the released record is dropped.",
+      "src": { "file": "src/utils/handle_registry.zig", "at": "_ = released_handles.remove(key);" }
+    },
+    {
+      "from": "live",
+      "to": "released",
+      "event": "release",
+      "actions": ["newer_released = 0", "frees = frees + 1"],
+      "calls": ["claimHandleRelease"],
+      "doc": "The first release claims the handle and the object is freed.",
+      "src": { "file": "src/utils/handle_registry.zig", "at": "const was_live = live_handles.remove(key);" }
+    },
+    {
+      "from": "released",
+      "to": "released",
+      "event": "release",
+      "calls": ["claimHandleRelease"],
+      "doc": "A repeat release is recognised by address alone and ignored, without reading the freed memory.",
+      "src": { "file": "src/utils/handle_registry.zig", "at": "if (!was_live and released_handles.contains(key)) return false;" }
+    },
+    {
+      "from": "unknown",
+      "to": "released",
+      "event": "release",
+      "actions": ["newer_released = 0", "frees = frees + 1"],
+      "calls": ["claimHandleRelease"],
+      "doc": "An address in neither list is granted one release.",
+      "src": { "file": "src/utils/handle_registry.zig", "at": "if (!released_handles.insert(registry_allocator, key)) {" }
+    },
+    {
+      "from": "live",
+      "to": "live-check",
+      "event": "others-created",
+      "actions": ["newer_live = newer_live + 1"],
+      "doc": "More handles arrive while this one stays open.",
+      "src": { "file": "src/utils/handle_registry.zig", "at": "if (live_handles.contains(key)) return;" }
+    },
+    {
+      "from": "live-check",
+      "to": "unknown",
+      "guard": "newer_live > 8",
+      "doc": "The live list is full and the oldest entry, this one, is forgotten.",
+      "src": { "file": "src/utils/handle_registry.zig", "at": "if (live_handles.count >= max_tracked_handles) live_handles.evictOldest();" }
+    },
+    {
+      "from": "live-check",
+      "to": "live",
+      "guard": "newer_live <= 8",
+      "doc": "The list still has room for this entry.",
+      "src": { "file": "src/utils/handle_registry.zig", "at": "const max_tracked_handles: usize = 8192;" }
+    },
+    {
+      "from": "released",
+      "to": "released-check",
+      "event": "others-released",
+      "actions": ["newer_released = newer_released + 1"],
+      "doc": "More releases are recorded behind this one.",
+      "src": { "file": "src/utils/handle_registry.zig", "at": "const max_released_handles: usize = 8192;" }
+    },
+    {
+      "from": "released-check",
+      "to": "unknown",
+      "guard": "newer_released > 8",
+      "doc": "The released list is full and this address is forgotten.",
+      "src": { "file": "src/utils/handle_registry.zig", "at": "if (released_handles.count >= max_released_handles) released_handles.evictOldest();" }
+    },
+    {
+      "from": "released-check",
+      "to": "released",
+      "guard": "newer_released <= 8",
+      "doc": "The address is still remembered.",
+      "src": { "file": "src/utils/handle_registry.zig", "at": "return released_handles.contains(key);" }
+    }
+  ],
+  "related": ["sample-handle", "timer-lifecycle", "filter-lifecycle", "capture-input", "redbook-drive"],
+  "notes": [
+    "The simulator follows one address and counts other handles in thousands; the real limit is 8192 entries per list, shared by every kind of handle.",
+    "The unknown state reached after an eviction is the same as an address the library never saw."
+  ],
+  "findings": [
+    "The guard has a memory of 8192 releases. After that many, a second release of the same stale handle is granted again and frees the memory twice.",
+    "If the allocator reuses the address for a new sample, releasing the old handle releases the new sample, because the two cannot be told apart."
+  ]
+}

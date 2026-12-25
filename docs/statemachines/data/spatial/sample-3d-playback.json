@@ -1,0 +1,362 @@
+{
+  "id": "sample-3d-playback",
+  "title": "3D sample playback",
+  "subsystem": "spatial",
+  "kind": "lifecycle",
+  "summary": "The life of a 3D sample handle in the 5.0 to 6.6 interface. It follows the plain sample closely and differs in its callbacks, its schedule and how it is orphaned.",
+  "since": "5",
+  "sources": [
+    { "file": "src/engine/digital.zig", "symbol": "Sample3D.start" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample3D.stop" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample3D.end" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample3D.resumePlayback" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample3D.status" },
+    { "file": "src/api/3d.zig", "symbol": "AIL_start_3D_sample" }
+  ],
+  "variables": [
+    { "name": "start_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the mixer accepts the start." },
+    {
+      "name": "loop_count",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": -1,
+      "max": 8,
+      "doc": "Count from AIL_set_3D_sample_loop_count; 0 loops forever."
+    },
+    {
+      "name": "end_armed",
+      "role": "internal",
+      "type": "bool",
+      "init": 1,
+      "doc": "Whether the next end of the sound may still be acted on. An end uses this up and only a start renews it."
+    },
+    {
+      "name": "remaining",
+      "role": "internal",
+      "type": "int",
+      "init": 1,
+      "min": -1,
+      "max": 8,
+      "doc": "Passes left, as AIL_3D_sample_loop_count reports them."
+    },
+    { "name": "eos_calls", "role": "output", "type": "int", "init": 0, "min": 0, "doc": "Times the end-of-sample callback has run." }
+  ],
+  "events": [
+    { "id": "load", "label": "AIL_set_3D_sample_file", "doc": "The game gives the handle a sound." },
+    { "id": "start", "label": "AIL_start_3D_sample", "doc": "The game plays the sound from the beginning." },
+    { "id": "stop", "label": "AIL_stop_3D_sample", "doc": "The game stops the sound where it is." },
+    { "id": "resume", "label": "AIL_resume_3D_sample", "doc": "The game continues from the current position." },
+    { "id": "finish", "label": "AIL_end_3D_sample", "doc": "The game ends the sound early." },
+    { "id": "end", "label": "A pass ends", "doc": "The mixer reached the end of the sound." },
+    { "id": "driver-close", "label": "AIL_close_digital_driver", "doc": "The last open of the driver is closed." },
+    { "id": "release", "label": "AIL_release_3D_sample_handle", "doc": "The game frees the handle." }
+  ],
+  "initial": "empty",
+  "states": [
+    { "id": "empty", "label": "No sound", "value": "SMP_DONE = 2", "doc": "The handle has been allocated and holds no sound." },
+    { "id": "ready", "label": "Ready", "value": "SMP_DONE = 2", "doc": "A sound is loaded and has not been started, or its start failed." },
+    { "id": "playing", "label": "Playing", "value": "SMP_PLAYING = 4", "doc": "The sound is in the mix." },
+    { "id": "stopped", "label": "Stopped", "value": "SMP_STOPPED = 8", "doc": "The sound was stopped and keeps its position." },
+    {
+      "id": "pass-over",
+      "label": "Pass over",
+      "doc": "The library decides between another pass, the end, and doing nothing.",
+      "kind": "choice"
+    },
+    { "id": "done", "label": "Done", "value": "SMP_DONE = 2", "doc": "The sound ended and the callback ran." },
+    {
+      "id": "wedged",
+      "label": "Silent but still started",
+      "value": "SMP_DONE = 2",
+      "doc": "The sound ended unnoticed. The handle still counts as started, so starts and resumes are ignored."
+    },
+    {
+      "id": "orphaned",
+      "label": "Driver gone",
+      "value": "16 if it was playing",
+      "doc": "The driver was closed first and only the handle is left."
+    },
+    { "id": "released", "label": "Released", "doc": "The handle is freed.", "kind": "final" }
+  ],
+  "transitions": [
+    {
+      "from": "empty",
+      "to": "ready",
+      "event": "load",
+      "calls": ["loadFromBoundedPointer"],
+      "doc": "The format is recognised from the first bytes and the stored position, distances and cone are applied.",
+      "src": { "file": "src/api/3d.zig", "at": "sample.loadFromUnownedPointer(raw) catch |err| {" }
+    },
+    {
+      "from": "ready",
+      "to": "playing",
+      "event": "start",
+      "guard": "start_ok",
+      "actions": ["remaining = loop_count", "end_armed = 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "The loop budget and the end claim are renewed and the sound starts at its first frame.",
+      "src": { "file": "src/engine/digital.zig", "at": "// SDK AIL_API_start_3D_sample rewinds (AIL_resume_3D_sample" }
+    },
+    {
+      "from": "ready",
+      "to": "ready",
+      "event": "start",
+      "guard": "!start_ok",
+      "actions": ["remaining = loop_count", "end_armed = 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "The mixer refused, so the handle is marked done and no callback runs.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"Sample3D.start: ma_sound_start failed ({d}: {s}); the sample stays silent\\n\", .{ start_result, maResultDescription(start_result) });"
+      }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "start",
+      "doc": "The sound is started already, so it is not rewound.",
+      "src": { "file": "src/engine/digital.zig", "at": "// As Sample.start: a repeat start of a playing voice must not rewind." }
+    },
+    {
+      "from": "ready",
+      "to": "playing",
+      "event": "resume",
+      "guard": "start_ok",
+      "calls": ["ma_sound_start"],
+      "doc": "A sound that has never played can be started with resume. The loop budget is left as it was.",
+      "src": { "file": "src/engine/digital.zig", "at": "// no-op; paused, stopped and fresh/done voices still start here, so" }
+    },
+    {
+      "from": "playing",
+      "to": "stopped",
+      "event": "stop",
+      "calls": ["ma_sound_stop"],
+      "doc": "The sound stops without rewinding.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"Sample3D.stop: ma_sound_stop failed ({d}: {s}); the sample keeps playing and stays SMP_PLAYING\\n\", .{ stop_result, maResultDescription(stop_result) });"
+      }
+    },
+    {
+      "from": "playing",
+      "to": "done",
+      "event": "finish",
+      "actions": ["eos_calls = eos_calls + 1"],
+      "calls": ["ma_sound_stop", "fireSampleCallback"],
+      "doc": "The sound stops, is marked done and the callback runs once.",
+      "src": { "file": "src/engine/digital.zig", "at": "// SMP_DONE, fire EOS once unless already done. No rewind. As" }
+    },
+    {
+      "from": "stopped",
+      "to": "stopped",
+      "event": "finish",
+      "doc": "Only a playing sound can be ended, so nothing happens and no callback runs.",
+      "src": { "file": "src/engine/digital.zig", "at": "// is the single-winner claim. A stopped sample is already terminal" }
+    },
+    {
+      "from": "stopped",
+      "to": "playing",
+      "event": "resume",
+      "guard": "start_ok",
+      "calls": ["ma_sound_start"],
+      "doc": "Playback goes on where it stopped.",
+      "src": { "file": "src/engine/digital.zig", "at": "// AIL_resume_3D_sample continues after AIL_stop_3D_sample (which" }
+    },
+    {
+      "from": "stopped",
+      "to": "playing",
+      "event": "start",
+      "guard": "start_ok",
+      "actions": ["remaining = loop_count", "end_armed = 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "The sound starts over.",
+      "src": { "file": "src/api/3d.zig", "at": "pub fn AIL_start_3D_sample(s: ?*anyopaque) callconv(.winapi) void {" }
+    },
+    {
+      "from": "stopped",
+      "to": "ready",
+      "event": "start",
+      "guard": "!start_ok",
+      "actions": ["remaining = loop_count", "end_armed = 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "The mixer refused, so the handle is marked done.",
+      "src": { "file": "src/api/3d.zig", "at": "sample.start();" }
+    },
+    {
+      "from": "playing",
+      "to": "pass-over",
+      "event": "end",
+      "guard": "remaining != 0 || !end_armed",
+      "calls": ["Sample3D.eosCallbackBridge"],
+      "doc": "The mixer has stopped the sound and calls the end bridge. A loop count of 0 never gets here, because the mixer loops by itself.",
+      "src": { "file": "src/engine/digital.zig", "at": "ma.ma_sound_set_looping(sound, if (count == 0) ma.MA_TRUE else ma.MA_FALSE);" }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "end",
+      "guard": "remaining == 0 && end_armed",
+      "doc": "An endless sound wraps to its loop start inside the mixer.",
+      "src": { "file": "src/engine/digital.zig", "at": "// miniaudio's infinite loop seeks to the data source loop point" }
+    },
+    {
+      "from": "pass-over",
+      "to": "wedged",
+      "guard": "!end_armed",
+      "doc": "This play has already used its one end claim, so the bridge returns without doing anything.",
+      "src": { "file": "src/engine/digital.zig", "at": "return self.eos_claim.cmpxchgStrong(false, true, .acq_rel, .acquire) == null;" }
+    },
+    {
+      "from": "pass-over",
+      "to": "done",
+      "guard": "end_armed && remaining == 1",
+      "actions": ["remaining = 0", "end_armed = 0", "eos_calls = eos_calls + 1"],
+      "calls": ["fireSampleCallback"],
+      "doc": "That was the last pass.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (remaining == 1) {" }
+    },
+    {
+      "from": "pass-over",
+      "to": "playing",
+      "guard": "end_armed && remaining != 1",
+      "actions": ["remaining = remaining - (remaining > 1)", "end_armed = 0"],
+      "calls": ["restartLoopOnEnd"],
+      "doc": "More passes are due, so the sound restarts at its loop start. The end claim is not renewed.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (remaining > 1) _ = self.loops_remaining.fetchSub(1, .acq_rel);" }
+    },
+    {
+      "from": "done",
+      "to": "playing",
+      "event": "start",
+      "guard": "start_ok",
+      "actions": ["remaining = loop_count", "end_armed = 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "A finished sound starts over.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Arm this play's end delivery (see Sample.start)." }
+    },
+    {
+      "from": "done",
+      "to": "ready",
+      "event": "start",
+      "guard": "!start_ok",
+      "actions": ["remaining = loop_count", "end_armed = 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "The mixer refused, so the handle stays done.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"Sample3D.start: rewinding to frame 0 failed ({d}: {s}); the sample starts from its current position\\n\", .{ seek_result, maResultDescription(seek_result) });"
+      }
+    },
+    {
+      "from": "done",
+      "to": "playing",
+      "event": "resume",
+      "guard": "start_ok",
+      "calls": ["ma_sound_start"],
+      "doc": "A finished sound plays again, but without a renewed end claim after a natural end.",
+      "src": { "file": "src/api/3d.zig", "at": "pub fn AIL_resume_3D_sample(s: ?*anyopaque) callconv(.winapi) void {" }
+    },
+    {
+      "from": "wedged",
+      "to": "wedged",
+      "event": "start",
+      "doc": "The handle still counts as started, so the start is ignored.",
+      "src": { "file": "src/engine/digital.zig", "at": "// One CAS claims the play (see Sample.start): concurrent duplicate" }
+    },
+    {
+      "from": "wedged",
+      "to": "wedged",
+      "event": "resume",
+      "doc": "The resume is ignored for the same reason.",
+      "src": { "file": "src/engine/digital.zig", "at": "// clears is_paused) as AIL_resume_sample does after stop. One CAS" }
+    },
+    {
+      "from": "wedged",
+      "to": "ready",
+      "event": "load",
+      "calls": ["cleanupLoadedSound"],
+      "doc": "Loading a sound clears the started mark and makes the handle usable again.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Unrecognized format: cannot bound reads from a bare pointer" }
+    },
+    {
+      "from": "ready",
+      "to": "ready",
+      "event": "load",
+      "calls": ["cleanupLoadedSound"],
+      "doc": "A new sound replaces the old one.",
+      "src": { "file": "src/engine/digital.zig", "at": "fn cleanupLoadedSound(self: anytype) void {" }
+    },
+    {
+      "from": "done",
+      "to": "ready",
+      "event": "load",
+      "calls": ["cleanupLoadedSound"],
+      "doc": "A new sound replaces the old one.",
+      "src": { "file": "src/api/3d.zig", "at": "pub fn AIL_set_3D_sample_file(s: ?*anyopaque, data: ?*anyopaque) callconv(.winapi) i32 {" }
+    },
+    {
+      "from": "stopped",
+      "to": "stopped",
+      "event": "load",
+      "calls": ["cleanupLoadedSound"],
+      "doc": "A new sound replaces the old one. The stopped mark is not cleared, so the status stays SMP_STOPPED.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "was_stopped: std.atomic.Value(bool) = .init(false), // SMP_STOPPED only after explicit stop (else SMP_DONE)"
+      }
+    },
+    {
+      "from": "playing",
+      "to": "ready",
+      "event": "load",
+      "calls": ["cleanupLoadedSound"],
+      "doc": "The playing sound is cut off and replaced.",
+      "src": { "file": "src/engine/digital.zig", "at": "fn cleanupLoadedSound(self: anytype) void {" }
+    },
+    {
+      "from": "empty",
+      "to": "empty",
+      "event": "start",
+      "doc": "Without a sound the handle only gets marked as started. It stays silent and its status stays SMP_DONE.",
+      "src": { "file": "src/engine/digital.zig", "at": "pub fn start(self: *Sample3D) void {" }
+    },
+    {
+      "from": "playing",
+      "to": "orphaned",
+      "event": "driver-close",
+      "calls": ["orphanAtDriverClose"],
+      "doc": "The sound is removed from the mixer. The status becomes SMP_PLAYINGBUTRELEASED.",
+      "src": { "file": "src/engine/digital.zig", "at": "for (dead_samples_3d.items) |s| {" }
+    },
+    {
+      "from": "*",
+      "to": "orphaned",
+      "event": "driver-close",
+      "calls": ["orphanAtDriverClose"],
+      "doc": "The sound is removed from the mixer and the status keeps its idle value.",
+      "src": { "file": "src/engine/digital.zig", "at": "var dead_samples_3d = self.samples_3d;" }
+    },
+    {
+      "from": "*",
+      "to": "released",
+      "event": "release",
+      "calls": ["claimHandleRelease"],
+      "doc": "The handle and its sound are freed. A second release is ignored.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"Sample3D.deinit: this handle has already been released; the release is ignored\\n\", .{});"
+      }
+    }
+  ],
+  "related": ["sample-playback", "sample-end-of-play", "distance-attenuation", "position-update", "object-dispatch", "driver-teardown"],
+  "notes": [
+    "A failed stop leaves the sound playing in every path; the simulator leaves that out.",
+    "AIL_end_3D_sample does not use up the end claim, so a resume after it still reports the next end. The simulator keeps the claim to show this."
+  ],
+  "findings": [
+    "A loop count of 2 or more plays exactly two passes. The first end restarts the sound without renewing the claim, and the second end is then taken for a repeat of the first. No callback runs, and AIL_start_3D_sample is ignored until another sound is loaded.",
+    "There is no start-of-sample callback for 3D samples.",
+    "The code contains a pause for 3D samples that would report SMP_STOPPED, but no exported call reaches it. AIL_stop_3D_sample does the job, because it keeps the position."
+  ]
+}

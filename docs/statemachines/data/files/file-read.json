@@ -1,0 +1,307 @@
+{
+  "id": "file-read",
+  "title": "Reading a whole file",
+  "subsystem": "files",
+  "kind": "sequence",
+  "summary": "AIL_file_read brings a whole file into memory. The library's own loaders do the same, but they are stricter when bytes are missing.",
+  "since": "3",
+  "sources": [
+    { "file": "src/root.zig", "symbol": "ailFileRead" },
+    { "file": "src/root.zig", "symbol": "ailFileSize" },
+    { "file": "src/utils/file_io.zig", "symbol": "readWholeFile" },
+    { "file": "src/utils/fs_compat.zig", "symbol": "openFile" },
+    { "file": "src/utils/limits.zig", "symbol": "max_file_load_bytes" },
+    { "file": "src/utils/limits.zig", "symbol": "sameLengthAfterRead" },
+    { "file": "src/api/file.zig", "symbol": "AIL_file_read" },
+    { "file": "src/api/file.zig", "symbol": "AIL_file_error" },
+    { "file": "src/api/file.zig", "symbol": "AIL_file_size" }
+  ],
+  "variables": [
+    {
+      "name": "callbacks",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The game has installed its own file functions."
+    },
+    {
+      "name": "nameOk",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The name ends within the longest path the system allows."
+    },
+    { "name": "found", "role": "input", "type": "bool", "init": 1, "doc": "The file exists and may be read." },
+    {
+      "name": "regular",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "It is a plain file, not a folder or a device."
+    },
+    {
+      "name": "length",
+      "role": "input",
+      "type": "int",
+      "init": 4,
+      "min": 0,
+      "max": 300,
+      "doc": "Length of the file in MiB."
+    },
+    {
+      "name": "arrives",
+      "role": "input",
+      "type": "int",
+      "init": 4,
+      "min": 0,
+      "max": 300,
+      "doc": "MiB that can be read. This is less than the length if another program is still writing the file."
+    },
+    {
+      "name": "resized",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The length of the file changes during the read."
+    },
+    {
+      "name": "buffer",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The game passes its own memory to AIL_file_read."
+    },
+    { "name": "memory", "role": "input", "type": "bool", "init": 1, "doc": "The system has enough memory." },
+    {
+      "name": "strict",
+      "role": "internal",
+      "type": "bool",
+      "init": 0,
+      "doc": "A loader of the library asks, not the game."
+    },
+    { "name": "ok", "role": "output", "type": "bool", "init": 0, "doc": "The last call delivered the file." },
+    {
+      "name": "zeros",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 300,
+      "doc": "MiB at the end that were filled with zeros."
+    },
+    {
+      "name": "reason",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 6,
+      "doc": "Why the call failed: 0 it did not, 1 name too long, 2 cannot be opened, 3 empty or too large, 4 out of memory, 5 read failed, 6 length changed."
+    }
+  ],
+  "events": [
+    { "id": "read", "label": "AIL_file_read", "doc": "The game wants the contents of a file." },
+    {
+      "id": "loader",
+      "label": "The library loads a file",
+      "doc": "A sound bank, a SoundFont or the built-in decoder is opened by name."
+    }
+  ],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Idle", "doc": "No file is open.", "kind": "normal" },
+    {
+      "id": "source",
+      "label": "Where from",
+      "doc": "Installed file functions always come first.",
+      "kind": "choice"
+    },
+    {
+      "id": "open",
+      "label": "Open the file",
+      "doc": "The kind of the file is checked before and after it is opened.",
+      "kind": "choice"
+    },
+    { "id": "room", "label": "Get memory", "doc": "The length decides how much is needed.", "kind": "choice" },
+    {
+      "id": "fill",
+      "label": "Read",
+      "doc": "The length is measured a second time after the read.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "idle",
+      "to": "source",
+      "event": "read",
+      "actions": [ "strict = 0", "ok = 0", "zeros = 0", "reason = 0" ],
+      "doc": "The reason of a failure is kept as text for AIL_file_error.",
+      "src": {
+        "file": "src/root.zig",
+        "at": "pub fn ailFileRead(filename: [*:0]const u8, dest: ?*anyopaque) ?*anyopaque {"
+      }
+    },
+    {
+      "from": "idle",
+      "to": "source",
+      "event": "loader",
+      "actions": [ "strict = 1", "ok = 0", "zeros = 0", "reason = 0" ],
+      "doc": "The reason of a failure goes to the debug log. AIL_file_error does not change.",
+      "src": { "file": "src/utils/file_io.zig", "at": "pub fn readWholeFile(path: []const u8) ![]u8 {" }
+    },
+    {
+      "from": "source",
+      "to": "idle",
+      "guard": "callbacks && (!found || length == 0)",
+      "actions": [ "reason = 2" ],
+      "doc": "The game's functions do not know the file, or it is empty.",
+      "src": { "file": "src/utils/file_io.zig", "at": "return error.FileNotFound;" }
+    },
+    {
+      "from": "source",
+      "to": "idle",
+      "guard": "callbacks && (length > 256 || arrives < length)",
+      "actions": [ "reason = 5" ],
+      "doc": "Too large or too short. Missing bytes are not replaced here.",
+      "src": { "file": "src/root.zig", "at": "// No allocation, so no OutOfMemory arm: only a missing file or a" }
+    },
+    {
+      "from": "source",
+      "to": "idle",
+      "guard": "callbacks",
+      "actions": [ "ok = 1" ],
+      "doc": "The game's functions delivered every byte.",
+      "src": { "file": "src/root.zig", "at": "// With a caller buffer, read straight into it: no temp allocation" }
+    },
+    {
+      "from": "source",
+      "to": "idle",
+      "guard": "!nameOk",
+      "actions": [ "reason = 1" ],
+      "doc": "The file system is not asked.",
+      "src": {
+        "file": "src/utils/limits.zig",
+        "at": "/// string is refused rather than scanned with `std.mem.span`, which reads"
+      }
+    },
+    {
+      "from": "source",
+      "to": "open",
+      "doc": "The disk is used.",
+      "src": {
+        "file": "src/utils/fs_compat.zig",
+        "at": "const file = (if (absolute) std.Io.Dir.openFileAbsolute(io, path, options)"
+      }
+    },
+    {
+      "from": "open",
+      "to": "idle",
+      "guard": "!found",
+      "actions": [ "reason = 2" ],
+      "doc": "On Windows a failed open is tried once more with the name as it is spelled on the disk.",
+      "src": {
+        "file": "src/utils/fs_compat.zig",
+        "at": "/// The name to retry `path` under after a failed open, or null when the"
+      }
+    },
+    {
+      "from": "open",
+      "to": "idle",
+      "guard": "!regular",
+      "actions": [ "reason = 2" ],
+      "doc": "A pipe or a device could block the game for ever, so it is not even opened.",
+      "src": {
+        "file": "src/utils/fs_compat.zig",
+        "at": "if (!limits.isRegularKind(st.kind)) return error.NotRegularFile;"
+      }
+    },
+    {
+      "from": "open",
+      "to": "idle",
+      "guard": "length == 0 || length > 256",
+      "actions": [ "reason = 3" ],
+      "doc": "An empty file counts as a failure.",
+      "src": { "file": "src/root.zig", "at": "if (file_len == 0 or file_len > max_file_load_bytes) {" }
+    },
+    {
+      "from": "open",
+      "to": "room",
+      "doc": "The length is plausible.",
+      "src": { "file": "src/root.zig", "at": "const size: usize = @intCast(file_len);" }
+    },
+    {
+      "from": "room",
+      "to": "fill",
+      "guard": "buffer && !strict",
+      "doc": "The game's memory is used as it is. The function has no argument for its size.",
+      "src": {
+        "file": "src/root.zig",
+        "at": "const buf: [*]u8 = if (dest) |d| @ptrCast(@alignCast(d)) else owned.?;"
+      }
+    },
+    {
+      "from": "room",
+      "to": "idle",
+      "guard": "!memory",
+      "actions": [ "reason = 4" ],
+      "doc": "Nothing has been read yet.",
+      "src": {
+        "file": "src/root.zig",
+        "at": "const owned: ?[*]u8 = if (dest == null) @ptrCast(std.c.malloc(size) orelse {"
+      }
+    },
+    {
+      "from": "room",
+      "to": "fill",
+      "doc": "The game gives this memory back with AIL_mem_free_lock.",
+      "src": {
+        "file": "src/root.zig",
+        "at": "/// reads), or into a fresh malloc'd buffer when `dest` is null (free with"
+      }
+    },
+    {
+      "from": "fill",
+      "to": "idle",
+      "guard": "strict && arrives < length",
+      "actions": [ "reason = 5" ],
+      "doc": "A loader does not accept half a file.",
+      "src": { "file": "src/utils/file_io.zig", "at": "if (n < buf.len) {" }
+    },
+    {
+      "from": "fill",
+      "to": "idle",
+      "guard": "resized",
+      "actions": [ "reason = 6" ],
+      "doc": "New memory is freed again, and memory of the game is filled with zeros.",
+      "src": { "file": "src/root.zig", "at": "if (!unchanged) {" }
+    },
+    {
+      "from": "fill",
+      "to": "idle",
+      "guard": "arrives < length",
+      "actions": [ "ok = 1", "zeros = length - arrives" ],
+      "doc": "The missing end is filled with zeros, and the call reports success.",
+      "src": { "file": "src/root.zig", "at": "if (n < size) @memset(buf[n..size], 0);" }
+    },
+    {
+      "from": "fill",
+      "to": "idle",
+      "actions": [ "ok = 1" ],
+      "doc": "Every byte has arrived.",
+      "src": {
+        "file": "src/root.zig",
+        "at": "const unchanged = sameLengthAfterRead(file, io, file_len) catch |err| {"
+      }
+    }
+  ],
+  "related": [ "file-callbacks", "safe-write", "soundbank-load", "soundfont-load", "asi-stream" ],
+  "notes": [
+    "AIL_file_size makes the same checks and only returns the length. It answers 0 if the file is missing, while the SDK answers -1."
+  ],
+  "findings": [
+    "A file that ends early is delivered with zeros at the end when it comes from the disk. The same file from the game's own functions is an error.",
+    "The SDK has the value FILE_READ_WITH_SIZE (-1) in place of a buffer. It asks for new memory with the length in front of the data. Here the value is used as an address, so the read fails or the game crashes.",
+    "AIL_file_error returns a text. In the SDK headers from version 3 to 9 it returns a number, and 0 means no error. A game that compares the result with 0 sees an error after every call."
+  ]
+}

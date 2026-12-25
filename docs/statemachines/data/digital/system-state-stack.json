@@ -1,0 +1,111 @@
+{
+  "id": "system-state-stack",
+  "title": "System state stack",
+  "subsystem": "digital",
+  "kind": "lifecycle",
+  "summary": "AIL_push_system_state is meant to set aside the whole state of the driver. This library saves and restores the master volume only.",
+  "since": "9",
+  "sources": [
+    { "file": "src/api/v9.zig", "symbol": "AIL_push_system_state" },
+    { "file": "src/api/v9.zig", "symbol": "AIL_pop_system_state" },
+    { "file": "src/api/v9.zig", "symbol": "AIL_system_state_level" },
+    { "file": "src/engine/digital.zig", "symbol": "max_system_state_level" }
+  ],
+  "variables": [
+    { "name": "new_volume", "role": "input", "type": "int", "init": 40, "min": 0, "max": 127, "doc": "Master volume the game sets." },
+    { "name": "volume", "role": "output", "type": "int", "init": 127, "min": 0, "max": 127, "doc": "Master volume in use." },
+    { "name": "level", "role": "output", "type": "int", "init": 0, "min": 0, "max": 255, "doc": "What AIL_system_state_level returns." },
+    { "name": "top", "role": "internal", "type": "int", "init": 0, "min": 0, "max": 127, "doc": "Volume saved by the last push." },
+    { "name": "second", "role": "internal", "type": "int", "init": 0, "min": 0, "max": 127, "doc": "Volume saved by the push before it." },
+    {
+      "name": "third",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 127,
+      "doc": "Volume saved by the push before that one."
+    }
+  ],
+  "events": [
+    { "id": "push", "label": "AIL_push_system_state", "doc": "The game sets the current state aside." },
+    { "id": "pop", "label": "AIL_pop_system_state", "doc": "The game goes back to the state before the last push." },
+    { "id": "volume", "label": "AIL_set_digital_master_volume", "doc": "The game changes the master volume." }
+  ],
+  "initial": "base",
+  "states": [
+    { "id": "base", "label": "Nothing pushed", "doc": "The driver is at level 0." },
+    { "id": "pushed", "label": "Pushed", "doc": "At least one earlier volume is waiting." },
+    { "id": "popping", "label": "Anything left?", "doc": "The level decides which state follows.", "kind": "choice" }
+  ],
+  "transitions": [
+    {
+      "from": "base",
+      "to": "pushed",
+      "event": "push",
+      "actions": ["third = second", "second = top", "top = volume", "level = level + 1"],
+      "doc": "The current master volume is saved. Everything goes on playing.",
+      "src": { "file": "src/api/v9.zig", "at": "const vol = d.getMasterVolume();" }
+    },
+    {
+      "from": "pushed",
+      "to": "pushed",
+      "event": "push",
+      "guard": "level < 255",
+      "actions": ["third = second", "second = top", "top = volume", "level = level + 1"],
+      "doc": "Another volume goes on top.",
+      "src": { "file": "src/api/v9.zig", "at": "d.system_state_stack.appendAssumeCapacity(vol);" }
+    },
+    {
+      "from": "pushed",
+      "to": "popping",
+      "event": "pop",
+      "actions": ["volume = top", "top = second", "second = third", "level = level - 1"],
+      "calls": ["setMasterVolume"],
+      "doc": "The volume saved last comes back at once, whatever crossfade time is given.",
+      "src": { "file": "src/api/v9.zig", "at": "if (vol) |v| d.setMasterVolume(v);" }
+    },
+    {
+      "from": "popping",
+      "to": "base",
+      "guard": "level == 0",
+      "doc": "That was the only saved volume.",
+      "src": { "file": "src/api/v9.zig", "at": "pub fn AIL_system_state_level(dig: ?*DigitalDriver) callconv(.winapi) u8 {" }
+    },
+    {
+      "from": "popping",
+      "to": "pushed",
+      "guard": "level > 0",
+      "doc": "Earlier volumes are still waiting.",
+      "src": { "file": "src/api/v9.zig", "at": "const vol = d.system_state_stack.pop();" }
+    },
+    {
+      "from": "base",
+      "to": "base",
+      "event": "pop",
+      "doc": "There is nothing to go back to, so nothing changes.",
+      "src": { "file": "src/api/v9.zig", "at": "pub fn AIL_pop_system_state(dig: ?*DigitalDriver, crossfade_ms: i32) callconv(.winapi) void {" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "volume",
+      "actions": ["volume = new_volume"],
+      "calls": ["setMasterVolume"],
+      "doc": "The change applies to the current level.",
+      "src": {
+        "file": "src/api/digital.zig",
+        "at": "pub fn AIL_set_digital_master_volume(driver_opt: ?*DigitalDriver, master_volume: i32) callconv(.winapi) void {"
+      }
+    }
+  ],
+  "related": ["digital-driver", "sample-group"],
+  "notes": [
+    "The simulator remembers the last three volumes; the library remembers 255.",
+    "A push at level 255 saves nothing, and only the log says so."
+  ],
+  "findings": [
+    "The 9.3 header says that samples started after a push are stopped by the pop, and that the reset flag silences samples from before the push. Neither happens here, because the flags and the crossfade time are ignored.",
+    "The 9.3 header allows 4 levels, and this library accepts 255."
+  ]
+}

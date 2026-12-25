@@ -1,0 +1,292 @@
+{
+  "id": "debug-log",
+  "title": "The switch of the debug log",
+  "subsystem": "files",
+  "kind": "lifecycle",
+  "summary": "The library can write down what a game asks for. Two environment variables decide whether it does and where, and they are read when the first message comes up.",
+  "since": "3",
+  "sources": [
+    { "file": "src/utils/logger.zig", "symbol": "init" },
+    { "file": "src/utils/logger.zig", "symbol": "deinit" },
+    { "file": "src/utils/logger.zig", "symbol": "log" },
+    { "file": "src/utils/logger.zig", "symbol": "parseDebugFlag" },
+    { "file": "src/utils/logger.zig", "symbol": "applyLogPath" },
+    { "file": "src/utils/logger.zig", "symbol": "isDeviceLogPath" },
+    { "file": "src/utils/logger.zig", "symbol": "openLog" },
+    { "file": "src/utils/logger.zig", "symbol": "build_default_debug" }
+  ],
+  "variables": [
+    {
+      "name": "debugBuild",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The library was built for debugging. Released files are not."
+    },
+    {
+      "name": "setting",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 3,
+      "doc": "OPENMILES_DEBUG: 0 not set, 1 one of 1, true, yes, on, 2 one of 0, false, no, off, 3 anything else, also an empty text."
+    },
+    {
+      "name": "place",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 2,
+      "doc": "OPENMILES_LOG_PATH: 0 not set, 1 a usable path, 2 empty, a device such as NUL, or longer than 1023 bytes."
+    },
+    {
+      "name": "file",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 2,
+      "doc": "What is at that path: 0 nothing, 1 a plain file, 2 a link, a folder or something that cannot be opened."
+    },
+    { "name": "on", "role": "output", "type": "bool", "init": 0, "doc": "Messages are recorded." },
+    {
+      "name": "ownPath",
+      "role": "output",
+      "type": "bool",
+      "init": 0,
+      "doc": "The path from the environment is used, not openmiles.log in the current folder."
+    },
+    {
+      "name": "shown",
+      "role": "output",
+      "type": "bool",
+      "init": 0,
+      "doc": "The settings in force were printed to stderr."
+    }
+  ],
+  "events": [
+    {
+      "id": "message",
+      "label": "The library has something to log",
+      "doc": "Almost every AIL_* call does this."
+    },
+    { "id": "shutdown", "label": "AIL_shutdown", "doc": "The last user of the library shuts it down." }
+  ],
+  "initial": "asleep",
+  "states": [
+    {
+      "id": "asleep",
+      "label": "Not set up",
+      "doc": "The environment has not been read, or the library was shut down.",
+      "kind": "normal"
+    },
+    {
+      "id": "switch",
+      "label": "On or off",
+      "doc": "The kind of build decides, unless OPENMILES_DEBUG has a value that the library knows.",
+      "kind": "choice"
+    },
+    {
+      "id": "where",
+      "label": "Which file",
+      "doc": "A path that cannot be used is reported on stderr.",
+      "kind": "choice"
+    },
+    {
+      "id": "openlog",
+      "label": "Open the file",
+      "doc": "Nothing is ever cut off. New messages go to the end.",
+      "kind": "choice"
+    },
+    {
+      "id": "silent",
+      "label": "Off",
+      "doc": "Messages are thrown away before they are even put together.",
+      "kind": "normal"
+    },
+    {
+      "id": "writing",
+      "label": "File and console",
+      "doc": "Messages are kept for the file and go to the console at once. On Windows the console is the output for debuggers.",
+      "kind": "normal"
+    },
+    {
+      "id": "console",
+      "label": "Console only",
+      "doc": "There is no file. The reason was printed to stderr.",
+      "kind": "normal"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "asleep",
+      "to": "switch",
+      "event": "message",
+      "actions": [ "on = debugBuild", "ownPath = 0", "shown = 0" ],
+      "doc": "The first message sets everything up. A lock keeps two threads from doing it twice.",
+      "src": {
+        "file": "src/utils/logger.zig",
+        "at": "// Resetting everything the environment may override keeps a second init"
+      }
+    },
+    {
+      "from": "switch",
+      "to": "where",
+      "guard": "setting == 1",
+      "actions": [ "on = 1", "shown = 1" ],
+      "doc": "Capital letters and spaces around the word do not matter.",
+      "src": {
+        "file": "src/utils/logger.zig",
+        "at": "for (debug_on_values) |v| if (std.ascii.eqlIgnoreCase(trimmed, v)) return true;"
+      }
+    },
+    {
+      "from": "switch",
+      "to": "where",
+      "guard": "setting == 2",
+      "actions": [ "on = 0", "shown = 1" ],
+      "doc": "This also silences a debug build.",
+      "src": {
+        "file": "src/utils/logger.zig",
+        "at": "for (debug_off_values) |v| if (std.ascii.eqlIgnoreCase(trimmed, v)) return false;"
+      }
+    },
+    {
+      "from": "switch",
+      "to": "where",
+      "guard": "setting == 3",
+      "actions": [ "shown = 1" ],
+      "doc": "The value is reported on stderr, and the build decides.",
+      "src": {
+        "file": "src/utils/logger.zig",
+        "at": "\"openmiles: ignoring OPENMILES_DEBUG='{s}': expected 1/0, true/false, yes/no, or on/off\\n\","
+      }
+    },
+    {
+      "from": "switch",
+      "to": "where",
+      "doc": "The variable is not set.",
+      "src": {
+        "file": "src/utils/logger.zig",
+        "at": "const build_default_debug: bool = builtin.mode == .debug and build_options.log_by_default;"
+      }
+    },
+    {
+      "from": "where",
+      "to": "openlog",
+      "guard": "place == 1",
+      "actions": [ "ownPath = 1", "shown = 1" ],
+      "doc": "The path may be absolute or start in the current folder.",
+      "src": { "file": "src/utils/logger.zig", "at": "@memcpy(log_path_buf[0..trimmed.len], trimmed);" }
+    },
+    {
+      "from": "where",
+      "to": "openlog",
+      "guard": "place == 2",
+      "actions": [ "shown = 1" ],
+      "doc": "The usual name is used and the mistake is reported.",
+      "src": {
+        "file": "src/utils/logger.zig",
+        "at": "if (trimmed.len < max_log_path_bytes and isDeviceLogPath(trimmed)) {"
+      }
+    },
+    {
+      "from": "where",
+      "to": "openlog",
+      "doc": "The file is openmiles.log in the current folder.",
+      "src": { "file": "src/utils/logger.zig", "at": "const default_log_name = \"openmiles.log\";" }
+    },
+    {
+      "from": "openlog",
+      "to": "silent",
+      "guard": "!on",
+      "doc": "No file is created.",
+      "src": { "file": "src/utils/logger.zig", "at": "if (openLog(logPath())) |f| {" }
+    },
+    {
+      "from": "openlog",
+      "to": "console",
+      "guard": "file == 2",
+      "doc": "A link could point to a file that must not be written to.",
+      "src": {
+        "file": "src/utils/logger.zig",
+        "at": "// existing non-regular file, checked without following links, and"
+      }
+    },
+    {
+      "from": "openlog",
+      "to": "writing",
+      "guard": "file == 1",
+      "doc": "The position is set to the end of the file.",
+      "src": { "file": "src/utils/logger.zig", "at": "log_offset = start;" }
+    },
+    {
+      "from": "openlog",
+      "to": "writing",
+      "doc": "A new file belongs only to the user who runs the game.",
+      "src": { "file": "src/utils/logger.zig", "at": "const opened = openLogFile(path, checked_inode == null);" }
+    },
+    {
+      "from": "silent",
+      "to": "silent",
+      "event": "message",
+      "doc": "This is one look at a flag.",
+      "src": {
+        "file": "src/utils/logger.zig",
+        "at": "if (!@atomicLoad(bool, &debug_enabled, .acquire) and @atomicLoad(bool, &initialized, .acquire)) return;"
+      }
+    },
+    {
+      "from": "writing",
+      "to": "writing",
+      "event": "message",
+      "calls": [ "emit" ],
+      "doc": "See the machine log-buffer for the way into the file.",
+      "src": { "file": "src/utils/logger.zig", "at": "const out = formatRecord(&rec, fmt, args);" }
+    },
+    {
+      "from": "console",
+      "to": "console",
+      "event": "message",
+      "calls": [ "emit" ],
+      "doc": "The first message in every run describes the settings.",
+      "src": { "file": "src/utils/logger.zig", "at": "std.debug.print(\"{s}\", .{out});" }
+    },
+    {
+      "from": "silent",
+      "to": "asleep",
+      "event": "shutdown",
+      "doc": "The next message reads the environment again.",
+      "src": { "file": "src/utils/logger.zig", "at": "@atomicStore(bool, &initialized, false, .release);" }
+    },
+    {
+      "from": "writing",
+      "to": "asleep",
+      "event": "shutdown",
+      "actions": [ "on = 0" ],
+      "calls": [ "flushAllLocked" ],
+      "doc": "The kept messages are written and the file is closed.",
+      "src": {
+        "file": "src/utils/logger.zig",
+        "at": "// The flag describes the environment of the run just ended. Carried into"
+      }
+    },
+    {
+      "from": "console",
+      "to": "asleep",
+      "event": "shutdown",
+      "actions": [ "on = 0" ],
+      "doc": "There is no file to close.",
+      "src": { "file": "src/utils/logger.zig", "at": "@atomicStore(bool, &config_logged, false, .release);" }
+    }
+  ],
+  "related": [ "log-buffer", "library-startup", "shutdown-sequence" ],
+  "notes": [
+    "Characters that could fake a second line or control a terminal are replaced with a dot before a message goes anywhere."
+  ],
+  "findings": [
+    "AIL_shutdown closes the log, but the shutdown is not the end of it. A call after that opens the file again, and its messages reach the disk only if AIL_shutdown runs once more."
+  ]
+}

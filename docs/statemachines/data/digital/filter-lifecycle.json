@@ -1,0 +1,181 @@
+{
+  "id": "filter-lifecycle",
+  "title": "Filter handles",
+  "subsystem": "digital",
+  "kind": "lifecycle",
+  "summary": "A filter opened with AIL_open_filter, from its creation to its release, including what happens when its order is changed.",
+  "since": "6",
+  "sources": [
+    { "file": "src/engine/filter.zig", "symbol": "Filter.init" },
+    { "file": "src/engine/filter.zig", "symbol": "Filter.deinit" },
+    { "file": "src/engine/filter.zig", "symbol": "Filter.setAttribute" },
+    { "file": "src/engine/filter.zig", "symbol": "Filter.setCutoffLocked" },
+    { "file": "src/engine/filter.zig", "symbol": "Filter.rebuildLpfNode" },
+    { "file": "src/engine/filter.zig", "symbol": "Filter.attachSample" },
+    { "file": "src/api/filter.zig", "symbol": "AIL_open_filter" }
+  ],
+  "variables": [
+    { "name": "open_filters", "role": "input", "type": "int", "init": 0, "min": 0, "max": 64, "doc": "Filters already open on this driver." },
+    { "name": "node_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the mixer can create the filter." },
+    { "name": "new_cutoff", "role": "input", "type": "int", "init": 1000, "min": 0, "max": 48000, "doc": "Cutoff in Hz the game asks for." },
+    { "name": "new_order", "role": "input", "type": "int", "init": 3, "min": 0, "max": 9, "doc": "Order the game asks for." },
+    {
+      "name": "cutoff",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 22050,
+      "doc": "Cutoff the filter reports, in Hz at a mixer rate of 44100."
+    },
+    { "name": "order", "role": "output", "type": "int", "init": 0, "min": 0, "max": 4, "doc": "Order the filter reports." }
+  ],
+  "events": [
+    { "id": "open", "label": "AIL_open_filter", "doc": "The game opens the filter." },
+    {
+      "id": "set-cutoff",
+      "label": "AIL_set_filter_preference(Cutoff)",
+      "doc": "The game sets the cutoff. From 7.0 on the call is AIL_filter_property."
+    },
+    { "id": "set-order", "label": "AIL_set_filter_preference(Order)", "doc": "The game sets the order." },
+    { "id": "close", "label": "AIL_close_filter", "doc": "The game closes the filter." },
+    { "id": "driver-close", "label": "AIL_close_digital_driver", "doc": "The last open of the driver is closed." }
+  ],
+  "initial": "none",
+  "states": [
+    { "id": "none", "label": "Not open", "doc": "The game has no filter." },
+    { "id": "working", "label": "Open", "doc": "The filter exists in the mixer with its cutoff and order." },
+    { "id": "ordering", "label": "A new order?", "doc": "The number is rounded and limited to 1 to 4, then compared.", "kind": "choice" },
+    { "id": "hollow", "label": "Open without a filter", "doc": "The handle answers questions, but there is nothing in the mixer behind it." },
+    { "id": "closed", "label": "Closed", "doc": "The memory is freed and the address is remembered." }
+  ],
+  "transitions": [
+    {
+      "from": "none",
+      "to": "none",
+      "event": "open",
+      "guard": "open_filters >= 64",
+      "doc": "The driver has 64 filters open already.",
+      "src": {
+        "file": "src/engine/filter.zig",
+        "at": "log(\"Filter.init: {d} filters are already open on this driver (the ceiling); no filter was created\\n\", .{count});"
+      }
+    },
+    {
+      "from": "none",
+      "to": "none",
+      "event": "open",
+      "guard": "open_filters < 64 && !node_ok",
+      "calls": ["setLastError"],
+      "doc": "The mixer cannot create the filter. The call returns null and sets the last error.",
+      "src": { "file": "src/engine/filter.zig", "at": "log(\"Filter.initLpfNode failed: {d} ({s})\\n\", .{ result, maResultDescription(result) });" }
+    },
+    {
+      "from": "none",
+      "to": "working",
+      "event": "open",
+      "guard": "open_filters < 64 && node_ok",
+      "actions": ["cutoff = 22050", "order = 2"],
+      "calls": ["initLpfNode", "trackLiveHandle"],
+      "doc": "The filter starts fully open, at half the mixer's rate, with an order of 2.",
+      "src": { "file": "src/engine/filter.zig", "at": "self.cutoff_frequency = @as(f64, @floatFromInt(@max(sample_rate, 2))) / 2.0;" }
+    },
+    {
+      "from": "working",
+      "to": "working",
+      "event": "set-cutoff",
+      "actions": ["cutoff = (new_cutoff < 20) * 20 + (new_cutoff >= 20 && new_cutoff <= 22050) * new_cutoff + (new_cutoff > 22050) * 22050"],
+      "calls": ["reinitLpf"],
+      "doc": "The value is limited to 20 Hz and half the mixer's rate, and the filter takes it while it runs.",
+      "src": {
+        "file": "src/engine/filter.zig",
+        "at": "const clamped = if (std.math.isNan(frequency)) 1000.0 else @max(20.0, @min(frequency, nyquist));"
+      }
+    },
+    {
+      "from": "hollow",
+      "to": "hollow",
+      "event": "set-cutoff",
+      "actions": ["cutoff = (new_cutoff < 20) * 20 + (new_cutoff >= 20 && new_cutoff <= 22050) * new_cutoff + (new_cutoff > 22050) * 22050"],
+      "doc": "The number changes and nothing else does.",
+      "src": { "file": "src/engine/filter.zig", "at": "/// when the node took the config or no node exists yet." }
+    },
+    {
+      "from": "working",
+      "to": "ordering",
+      "event": "set-order",
+      "doc": "The value is rounded and limited.",
+      "src": { "file": "src/engine/filter.zig", "at": "const new_order: u32 = @intFromFloat(@round(v));" }
+    },
+    {
+      "from": "ordering",
+      "to": "working",
+      "guard": "new_order == order || (new_order < 1 && order == 1) || (new_order > 4 && order == 4)",
+      "doc": "The order is the one already in use.",
+      "src": { "file": "src/engine/filter.zig", "at": "if (new_order != self.order) {" }
+    },
+    {
+      "from": "ordering",
+      "to": "working",
+      "guard": "node_ok",
+      "actions": ["order = (new_order < 1) + (new_order >= 1 && new_order <= 4) * new_order + (new_order > 4) * 4"],
+      "calls": ["rebuildLpfNode"],
+      "doc": "The old filter is destroyed and a new one takes its place, because the order is fixed when a filter is created.",
+      "src": { "file": "src/engine/filter.zig", "at": "/// cutoff. ma_lpf_node_reinit refuses an order change (sub-filter counts" }
+    },
+    {
+      "from": "ordering",
+      "to": "hollow",
+      "calls": ["rebuildLpfNode"],
+      "doc": "The old filter is destroyed and the new one cannot be created. The attempt to restore the old one does nothing, because it returns early when no filter exists.",
+      "src": {
+        "file": "src/engine/filter.zig",
+        "at": "log(\"Filter.setAttribute: the LPF node rejected order {d} ({d}); the filter keeps order {d}\\n\", .{ new_order, result, previous });"
+      }
+    },
+    {
+      "from": "hollow",
+      "to": "hollow",
+      "event": "set-order",
+      "actions": ["order = (new_order < 1) + (new_order >= 1 && new_order <= 4) * new_order + (new_order > 4) * 4"],
+      "doc": "The number changes, but no filter is ever built again.",
+      "src": { "file": "src/engine/filter.zig", "at": "fn rebuildLpfNode(self: *Filter) ?ma.ma_result {" }
+    },
+    {
+      "from": "*",
+      "to": "closed",
+      "event": "close",
+      "calls": ["claimHandleRelease"],
+      "doc": "The filter leaves the driver's list and is freed. Closing it a second time is recognised and ignored.",
+      "src": {
+        "file": "src/engine/filter.zig",
+        "at": "log(\"Filter.deinit: this handle has already been released; the release is ignored\\n\", .{});"
+      }
+    },
+    {
+      "from": "working",
+      "to": "closed",
+      "event": "driver-close",
+      "calls": ["Filter.deinit"],
+      "doc": "The driver frees the filters the game left open. A later AIL_close_filter is ignored.",
+      "src": { "file": "src/engine/filter.zig", "at": "/// Set while torn down by DigitalDriver.deinit: skip the driver's filters" }
+    },
+    {
+      "from": "hollow",
+      "to": "closed",
+      "event": "driver-close",
+      "calls": ["Filter.deinit"],
+      "doc": "The driver frees the filters the game left open.",
+      "src": { "file": "src/engine/filter.zig", "at": "// Unregister so DigitalDriver.deinit doesn't free us again. Skip" }
+    }
+  ],
+  "related": ["driver-teardown", "sample-output-routing", "handle-release-guard", "sample-low-pass", "provider-load"],
+  "notes": [
+    "The one filter this library offers is its own low-pass. AIL_enumerate_filters and AIL_find_filter lead to it.",
+    "The orders 1 to 4 correspond to slopes of 6 to 24 dB per octave."
+  ],
+  "findings": [
+    "No exported call connects a sample to a filter, so opening and setting one changes nothing that can be heard. The filter that works is the built-in low-pass of each sample.",
+    "If an order change fails, the log says that the filter keeps its old order although the filter itself is gone."
+  ]
+}

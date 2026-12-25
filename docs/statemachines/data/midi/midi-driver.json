@@ -1,0 +1,245 @@
+{
+  "id": "midi-driver",
+  "title": "Opening and closing the MIDI driver",
+  "subsystem": "midi",
+  "kind": "lifecycle",
+  "summary": "One MIDI driver holds the SoundFont and owns every sequence allocated on it. Opening it again returns the same handle, and closing it once closes it for everybody.",
+  "sources": [
+    { "file": "src/root.zig", "symbol": "openMidiDriver" },
+    { "file": "src/root.zig", "symbol": "closeMidiDriver" },
+    { "file": "src/root.zig", "symbol": "destroyMidiDriver" },
+    { "file": "src/root.zig", "symbol": "closeAllDrivers" },
+    { "file": "src/engine/midi.zig", "symbol": "MidiDriver.init" },
+    { "file": "src/engine/midi.zig", "symbol": "MidiDriver.deinit" },
+    { "file": "src/api/midi.zig", "symbol": "AIL_open_midi_driver" }
+  ],
+  "variables": [
+    {
+      "name": "devices",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 64,
+      "doc": "MIDI devices already in the table, counting DLS devices and wave synthesizers."
+    },
+    {
+      "name": "sequences",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 4,
+      "doc": "Sequence handles allocated on the open driver."
+    },
+    {
+      "name": "orphans",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 4,
+      "doc": "Handles that outlived a closed driver and still wait for their release."
+    }
+  ],
+  "events": [
+    {
+      "id": "open",
+      "label": "AIL_open_midi_driver",
+      "doc": "The game opens the driver, also through AIL_open_XMIDI_driver."
+    },
+    {
+      "id": "allocate",
+      "label": "AIL_allocate_sequence_handle",
+      "doc": "The game asks the driver for a sequence."
+    },
+    {
+      "id": "release",
+      "label": "AIL_release_sequence_handle",
+      "doc": "The game gives a sequence handle back."
+    },
+    {
+      "id": "close",
+      "label": "AIL_close_midi_driver",
+      "doc": "The game closes the driver, also through AIL_close_XMIDI_driver."
+    },
+    {
+      "id": "shutdown",
+      "label": "AIL_shutdown",
+      "doc": "The whole library shuts down and closes every device it still knows."
+    }
+  ],
+  "initial": "closed",
+  "states": [
+    {
+      "id": "closed",
+      "label": "Closed",
+      "doc": "No MIDI driver is current, so the next open builds one.",
+      "kind": "normal"
+    },
+    {
+      "id": "open",
+      "label": "Open",
+      "doc": "One driver exists and every open call returns it.",
+      "kind": "normal"
+    },
+    {
+      "id": "orphaning",
+      "label": "Orphan the sequences",
+      "doc": "Each sequence on the driver is marked as outliving it, while the table lock is held.",
+      "kind": "normal"
+    },
+    {
+      "id": "stopping",
+      "label": "Stop the voices",
+      "doc": "The sequences are stopped one by one without the lock, because a stop waits for the audio thread.",
+      "kind": "normal"
+    },
+    {
+      "id": "freeing",
+      "label": "Free the driver",
+      "doc": "Channel locks, the SoundFont and any bank still waiting to be closed go away with the driver.",
+      "kind": "normal"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "closed",
+      "to": "open",
+      "event": "open",
+      "guard": "devices < 64",
+      "actions": [ "sequences = 0" ],
+      "calls": [ "MidiDriver.init" ],
+      "doc": "A new driver is built, entered in the table and made current.",
+      "src": { "file": "src/root.zig", "at": "return MidiDriver.init(global_allocator.*) catch |err| {" }
+    },
+    {
+      "from": "closed",
+      "to": "closed",
+      "event": "open",
+      "guard": "devices >= 64",
+      "calls": [ "MidiDriver.deinit" ],
+      "doc": "The table is full, so the new driver is torn down again and the open returns null.",
+      "src": { "file": "src/engine/midi.zig", "at": "return error.MidiDriverUntrackable;" }
+    },
+    {
+      "from": "open",
+      "to": "open",
+      "event": "open",
+      "doc": "The driver that is already open is returned and nothing counts the second open.",
+      "src": { "file": "src/root.zig", "at": "if (lastMidiDriver()) |existing| return existing;" }
+    },
+    {
+      "from": "open",
+      "to": "open",
+      "event": "allocate",
+      "guard": "sequences + orphans < 4",
+      "actions": [ "sequences = sequences + 1" ],
+      "calls": [ "Sequence.init" ],
+      "doc": "The new sequence is entered in the process-wide sequence table.",
+      "src": { "file": "src/api/midi.zig", "at": "return openmiles.Sequence.init(driver) catch |err| {" }
+    },
+    {
+      "from": "open",
+      "to": "open",
+      "event": "allocate",
+      "doc": "The sequence table is full, so the allocation returns null.",
+      "src": { "file": "src/engine/midi.zig", "at": "return error.SequenceUntrackable;" }
+    },
+    {
+      "from": "open",
+      "to": "open",
+      "event": "release",
+      "guard": "sequences > 0",
+      "actions": [ "sequences = sequences - 1" ],
+      "calls": [ "Sequence.deinit" ],
+      "doc": "The sequence stops, leaves the table and is freed.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (!root.claimSequenceRelease(self)) {" }
+    },
+    {
+      "from": "open",
+      "to": "open",
+      "event": "release",
+      "guard": "orphans > 0",
+      "actions": [ "orphans = orphans - 1" ],
+      "calls": [ "Sequence.deinit" ],
+      "doc": "A handle left over from an earlier driver frees its place in the table.",
+      "src": { "file": "src/root.zig", "at": "for (global_sequences.items, 0..) |s, i| {" }
+    },
+    {
+      "from": "open",
+      "to": "orphaning",
+      "event": "close",
+      "calls": [ "claimMidiDriverClose" ],
+      "doc": "The first close removes the driver from the table, which is what makes it the only close that counts.",
+      "src": { "file": "src/root.zig", "at": "if (!claimMidiDriverClose(driver)) {" }
+    },
+    {
+      "from": "open",
+      "to": "orphaning",
+      "event": "shutdown",
+      "calls": [ "closeAllDrivers" ],
+      "doc": "Shutdown empties the table and tears every MIDI device down before the digital driver.",
+      "src": { "file": "src/root.zig", "at": "var midi_drivers = known_midi_drivers;" }
+    },
+    {
+      "from": "orphaning",
+      "to": "stopping",
+      "actions": [ "orphans = orphans + sequences", "sequences = 0" ],
+      "doc": "The handles stay valid for the game, but they no longer have a driver.",
+      "src": { "file": "src/root.zig", "at": "if (seq.driver == driver) seq.orphaned = true;" }
+    },
+    {
+      "from": "stopping",
+      "to": "freeing",
+      "calls": [ "Sequence.stopAndUninit" ],
+      "doc": "Each sequence remembers whether it was playing, then its voice leaves the audio engine.",
+      "src": { "file": "src/root.zig", "at": "seq.stopAndUninit();" }
+    },
+    {
+      "from": "freeing",
+      "to": "closed",
+      "calls": [ "releaseAllChannels", "tsf_close" ],
+      "doc": "The banks are closed without waiting, since no voice is left to read them.",
+      "src": { "file": "src/engine/midi.zig", "at": "for (self.pending_closes.items) |sf| tsf.tsf_close(sf);" }
+    },
+    {
+      "from": "closed",
+      "to": "closed",
+      "event": "close",
+      "doc": "A repeated close finds no table entry, so it is logged and ignored.",
+      "src": {
+        "file": "src/root.zig",
+        "at": "closeMidiDriver: this handle is not an open MIDI driver; the close is ignored"
+      }
+    },
+    {
+      "from": "closed",
+      "to": "closed",
+      "event": "release",
+      "guard": "orphans > 0",
+      "actions": [ "orphans = orphans - 1" ],
+      "calls": [ "Sequence.deinit" ],
+      "doc": "An orphaned handle can still be released after its driver is gone.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// The driver's allocator, held here, not read through `driver`: games"
+      }
+    }
+  ],
+  "related": [
+    "dls-device",
+    "midi-sequence",
+    "soundfont-swap",
+    "midi-channel-lock",
+    "digital-driver",
+    "handle-release-guard"
+  ],
+  "notes": [
+    "The table holds 4 sequences here; the library allows 256 across all drivers. Orphans keep their place in it until they are released."
+  ],
+  "findings": [
+    "Opens are not counted. A game that opens the MIDI driver twice and closes it once has closed it for both users, while the digital driver counts its opens and stays up until the last close.",
+    "Starting a sequence opens the digital driver, and nothing ever gives that open back. After two sequences have been started, AIL_close_digital_driver has to be called three times before the audio device closes, or AIL_shutdown has to do it."
+  ]
+}

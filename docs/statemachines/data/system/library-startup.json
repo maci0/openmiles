@@ -1,0 +1,201 @@
+{
+  "id": "library-startup",
+  "title": "Library startup and use count",
+  "subsystem": "system",
+  "kind": "lifecycle",
+  "summary": "AIL_startup builds the shared provider once and counts its callers; AIL_shutdown tears everything down only when the count runs out. A game that pairs its calls keeps the engine alive for exactly as long as it needs it.",
+  "sources": [
+    { "file": "src/api/digital.zig", "symbol": "AIL_startup" },
+    { "file": "src/api/digital.zig", "symbol": "releaseStartupUse" },
+    { "file": "src/root.zig", "symbol": "startup" }
+  ],
+  "variables": [
+    { "name": "provider_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the startup provider can be created." },
+    { "name": "codec_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the built-in ASI codec interface registers." },
+    {
+      "name": "stream_ok",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "Whether the ASI stream interface registers; its failure is not fatal."
+    },
+    {
+      "name": "uses",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "doc": "Outstanding AIL_startup calls, held in g_startup_count."
+    },
+    { "name": "returned", "role": "output", "type": "int", "init": 0, "doc": "The number the last AIL_startup handed back to the game." },
+    { "name": "error", "role": "output", "type": "bool", "init": 0, "doc": "Whether AIL_last_error has text after the last startup call." }
+  ],
+  "events": [
+    { "id": "startup", "label": "AIL_startup", "doc": "The game asks for the library and adds one use." },
+    { "id": "quick", "label": "AIL_quick_startup", "doc": "The Quick API brings up the same library without adding a use." },
+    { "id": "shutdown", "label": "AIL_shutdown", "doc": "The game gives back one use." }
+  ],
+  "initial": "down",
+  "states": [
+    { "id": "down", "label": "Down", "doc": "No startup provider is published, so codec queries find nothing built in." },
+    {
+      "id": "provider",
+      "label": "Creating the provider",
+      "doc": "startup() holds the startup lock and is building the provider.",
+      "kind": "choice"
+    },
+    {
+      "id": "codec",
+      "label": "Registering the codec",
+      "doc": "The built-in decoder is offered as the ASI codec interface.",
+      "kind": "choice"
+    },
+    {
+      "id": "stream",
+      "label": "Registering the stream codec",
+      "doc": "The same decoder is offered as ASI stream, which games query before streaming MP3.",
+      "kind": "choice"
+    },
+    { "id": "up", "label": "Up", "doc": "The provider is published and every codec query can find it." },
+    {
+      "id": "teardown",
+      "label": "Tearing down",
+      "doc": "shutdown() releases timers, event systems, drivers, banks, providers and the logger, in that order."
+    }
+  ],
+  "transitions": [
+    {
+      "from": "down",
+      "to": "provider",
+      "event": "startup",
+      "actions": ["error = 0", "uses = uses + 1", "returned = uses"],
+      "calls": ["ensureStartupTime"],
+      "doc": "Startup clears the last error, finds no published provider and starts building one. The use is counted whatever the outcome.",
+      "src": { "file": "src/api/digital.zig", "at": "const count = g_startup_count.fetchAdd(1, .acq_rel) + 1;" }
+    },
+    {
+      "from": "down",
+      "to": "provider",
+      "event": "quick",
+      "actions": ["error = 0"],
+      "calls": ["startup"],
+      "doc": "AIL_quick_startup runs the same bring-up and never touches the use count.",
+      "src": { "file": "src/api/quick.zig", "at": "// RIB_provider_library_handle(); Quick API users may skip AIL_startup." }
+    },
+    {
+      "from": "provider",
+      "to": "codec",
+      "guard": "provider_ok",
+      "calls": ["Provider.init"],
+      "doc": "The provider exists and still needs its interfaces.",
+      "src": { "file": "src/root.zig", "at": "_ = p.registerInterface(\"ASI codec\", @intCast(src.len), &src)" }
+    },
+    {
+      "from": "provider",
+      "to": "down",
+      "guard": "!provider_ok",
+      "actions": ["error = 1"],
+      "doc": "The provider could not be created, so the library stays down and only the last error says so.",
+      "src": { "file": "src/root.zig", "at": "setLastError(\"Failed to initialize the startup provider\");" }
+    },
+    {
+      "from": "codec",
+      "to": "stream",
+      "guard": "codec_ok",
+      "calls": ["registerInterface"],
+      "doc": "The codec interface is in place.",
+      "src": { "file": "src/root.zig", "at": "_ = p.registerInterface(\"ASI stream\", @intCast(src.len), &src)" }
+    },
+    {
+      "from": "codec",
+      "to": "down",
+      "guard": "!codec_ok",
+      "actions": ["error = 1"],
+      "calls": ["Provider.deinit"],
+      "doc": "Without the codec interface the provider is thrown away again.",
+      "src": { "file": "src/root.zig", "at": "setLastError(\"Failed to register the built-in ASI codec interface\");" }
+    },
+    {
+      "from": "stream",
+      "to": "up",
+      "guard": "stream_ok",
+      "calls": ["loadApplicationProviders"],
+      "doc": "The provider is published. Builds for 5.0 and later then scan the current directory for .asi, .m3d and .flt plugins.",
+      "src": { "file": "src/root.zig", "at": "startup_provider.store(p, .release);" }
+    },
+    {
+      "from": "stream",
+      "to": "up",
+      "guard": "!stream_ok",
+      "actions": ["error = 1"],
+      "doc": "The stream interface failed, which is reported but does not stop the provider from being published.",
+      "src": { "file": "src/root.zig", "at": "setLastError(\"Streaming ASI interface unavailable\");" }
+    },
+    {
+      "from": "up",
+      "to": "up",
+      "event": "startup",
+      "actions": ["error = 0", "uses = uses + 1", "returned = uses"],
+      "doc": "A nested startup finds the published provider, so it only clears the last error and adds a use.",
+      "src": { "file": "src/root.zig", "at": "// A retry or a racing second thread rechecks under the lock, finds the" }
+    },
+    {
+      "from": "up",
+      "to": "up",
+      "event": "quick",
+      "actions": ["error = 0"],
+      "doc": "A quick startup over a running library only clears the last error here, then opens the drivers it was asked for.",
+      "src": { "file": "src/api/quick.zig", "at": "if (use_dig != 0 and openmiles.openDigitalDriver(rate, bits, channels) == null) {" }
+    },
+    {
+      "from": "up",
+      "to": "up",
+      "event": "shutdown",
+      "guard": "uses > 1",
+      "actions": ["uses = uses - 1"],
+      "doc": "Other uses are still open, so the engine stays up.",
+      "src": { "file": "src/api/digital.zig", "at": "const last = remaining == 1;" }
+    },
+    {
+      "from": "up",
+      "to": "teardown",
+      "event": "shutdown",
+      "guard": "uses <= 1",
+      "actions": ["uses = 0"],
+      "doc": "The last use goes, and with it the engine. A count that is already zero tears down as well.",
+      "src": { "file": "src/api/digital.zig", "at": "if (first <= 0) return true;" }
+    },
+    {
+      "from": "down",
+      "to": "down",
+      "event": "shutdown",
+      "guard": "uses > 1",
+      "actions": ["uses = uses - 1"],
+      "doc": "Uses left over from startups that failed are given back one at a time.",
+      "src": { "file": "src/api/digital.zig", "at": "if (!releaseStartupUse()) return;" }
+    },
+    {
+      "from": "down",
+      "to": "teardown",
+      "event": "shutdown",
+      "guard": "uses <= 1",
+      "actions": ["uses = 0"],
+      "doc": "Shutting down a library that never came up still runs the whole teardown, which finds nothing to release.",
+      "src": { "file": "src/api/digital.zig", "at": "openmiles.shutdown();" }
+    },
+    {
+      "from": "teardown",
+      "to": "down",
+      "calls": ["releaseAllTimers", "closeAllDrivers", "closeAllBanks"],
+      "doc": "The provider is unpublished before it is freed, so another thread sees nothing instead of freed memory.",
+      "src": { "file": "src/root.zig", "at": "if (startup_provider.swap(null, .acq_rel)) |p| p.deinit();" }
+    }
+  ],
+  "related": ["shutdown-sequence", "last-error", "digital-driver", "provider-load"],
+  "notes": ["The down state covers both a library that never started and one that failed to start; the simulator keeps the use count between them."],
+  "findings": [
+    "AIL_startup returns a use count even when bring-up failed, so a return of 1 is not proof that the library is up. AIL_last_error is the only signal.",
+    "AIL_quick_startup is not counted. A game that mixes the two APIs loses the whole engine at the first AIL_shutdown that finds a count of 0 or 1.",
+    "A failed startup still leaves a use behind, so the next shutdown consumes that use first."
+  ]
+}

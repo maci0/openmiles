@@ -1,0 +1,192 @@
+{
+  "id": "quick-status",
+  "title": "Quick sample playback and status",
+  "subsystem": "quick",
+  "kind": "lifecycle",
+  "summary": "AIL_quick_status has its own three codes, worked out from the sample underneath. The two outputs put the Quick answer next to what AIL_sample_status says about the same handle.",
+  "sources": [
+    { "file": "src/api/quick.zig", "symbol": "AIL_quick_status" },
+    { "file": "src/api/quick.zig", "symbol": "AIL_quick_play" },
+    { "file": "src/api/quick.zig", "symbol": "AIL_quick_halt" },
+    { "file": "src/root.zig", "symbol": "QuickStatus" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.status" }
+  ],
+  "variables": [
+    { "name": "start_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the mixer accepts the start." },
+    { "name": "has_played", "role": "internal", "type": "bool", "init": 0, "doc": "Whether the sample has ever been started successfully." },
+    {
+      "name": "quick_says",
+      "role": "output",
+      "type": "int",
+      "init": 2,
+      "min": 1,
+      "max": 3,
+      "doc": "What AIL_quick_status returns: 1 done, 2 loaded, 3 playing."
+    },
+    {
+      "name": "sample_says",
+      "role": "output",
+      "type": "int",
+      "init": 2,
+      "min": 2,
+      "max": 16,
+      "doc": "What the sample status is: 2 done, 4 playing, 16 playing but released."
+    },
+    { "name": "returned", "role": "output", "type": "int", "init": 0, "min": 0, "max": 1, "doc": "What the last AIL_quick_play returned." }
+  ],
+  "events": [
+    { "id": "play", "label": "AIL_quick_play", "doc": "The game plays the sound from the beginning." },
+    { "id": "halt", "label": "AIL_quick_halt", "doc": "The game ends the sound." },
+    { "id": "end", "label": "The sound ends", "doc": "The mixer has played the last pass." },
+    { "id": "shutdown", "label": "AIL_quick_shutdown", "doc": "The game closes the audio drivers." },
+    { "id": "unload", "label": "AIL_quick_unload", "doc": "The game frees the sound." }
+  ],
+  "initial": "loaded",
+  "states": [
+    { "id": "loaded", "label": "Loaded", "value": "QSTAT_LOADED = 2", "doc": "The sound is in memory and has not played." },
+    { "id": "playing", "label": "Playing", "value": "QSTAT_PLAYING = 3", "doc": "The sound is audible." },
+    { "id": "done", "label": "Done", "value": "QSTAT_DONE = 1", "doc": "The sound ended by itself or was halted." },
+    { "id": "orphaned", "label": "Driver gone", "doc": "The drivers were closed and only the handle is left." },
+    { "id": "unloaded", "label": "Unloaded", "doc": "The handle and its copy of the sound are freed.", "kind": "final" }
+  ],
+  "transitions": [
+    {
+      "from": "loaded",
+      "to": "playing",
+      "event": "play",
+      "guard": "start_ok",
+      "actions": ["has_played = 1", "quick_says = 3", "sample_says = 4", "returned = 1"],
+      "calls": ["Sample.start"],
+      "doc": "The loop count is set and the sound starts.",
+      "src": { "file": "src/api/quick.zig", "at": "if (!(s.is_started.load(.acquire) and !s.is_paused.load(.acquire))) {" }
+    },
+    {
+      "from": "loaded",
+      "to": "loaded",
+      "event": "play",
+      "guard": "!start_ok",
+      "actions": ["has_played = 0", "quick_says = 2", "sample_says = 2", "returned = 1"],
+      "calls": ["Sample.start"],
+      "doc": "The mixer refused the start. The sample goes back to never played, and AIL_quick_play still returns 1.",
+      "src": { "file": "src/api/quick.zig", "at": "// SDK: S32, 0 on a null/invalid handle, non-zero once playing. A loaded" }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "play",
+      "actions": ["returned = 1"],
+      "doc": "The sound is playing already, so neither the position nor the loop count changes.",
+      "src": { "file": "src/api/quick.zig", "at": "// A repeat quick_play of a voice already playing is the same logical" }
+    },
+    {
+      "from": "playing",
+      "to": "done",
+      "event": "halt",
+      "actions": ["quick_says = 1", "sample_says = 2"],
+      "calls": ["Sample.end"],
+      "doc": "Halting counts as reaching the end, end callbacks included.",
+      "src": { "file": "src/api/quick.zig", "at": "// Real MSS AIL_quick_halt calls AIL_end_sample (stop + mark done) and" }
+    },
+    {
+      "from": "playing",
+      "to": "done",
+      "event": "end",
+      "actions": ["quick_says = 1", "sample_says = 2"],
+      "calls": ["eosCallbackBridge"],
+      "doc": "The last pass is over.",
+      "src": {
+        "file": "src/api/quick.zig",
+        "at": ".done => if (s.has_played.load(.acquire)) @backingInt(openmiles.QuickStatus.done) else @backingInt(openmiles.QuickStatus.loaded),"
+      }
+    },
+    {
+      "from": "done",
+      "to": "playing",
+      "event": "play",
+      "guard": "start_ok",
+      "actions": ["has_played = 1", "quick_says = 3", "sample_says = 4", "returned = 1"],
+      "calls": ["Sample.start"],
+      "doc": "A finished sound plays again from its beginning.",
+      "src": { "file": "src/api/quick.zig", "at": "// quick-audio sample always starts here, so report 1." }
+    },
+    {
+      "from": "done",
+      "to": "loaded",
+      "event": "play",
+      "guard": "!start_ok",
+      "actions": ["has_played = 0", "quick_says = 2", "sample_says = 2", "returned = 1"],
+      "calls": ["Sample.start"],
+      "doc": "The mixer refused the start.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"Sample.start: ma_sound_start failed ({d}: {s}); the sample stays silent\\n\", .{ res, maResultDescription(res) });"
+      }
+    },
+    {
+      "from": "done",
+      "to": "done",
+      "event": "halt",
+      "doc": "A finished sound cannot be halted again.",
+      "src": { "file": "src/api/quick.zig", "at": "pub fn AIL_quick_halt(s_opt: ?*Sample) callconv(.winapi) void {" }
+    },
+    {
+      "from": "loaded",
+      "to": "loaded",
+      "event": "halt",
+      "doc": "A sound that has not played cannot be halted.",
+      "src": { "file": "src/engine/digital.zig", "at": "// SDK wavefile.cpp AIL_API_end_sample: stop, mark SMP_DONE, and fire" }
+    },
+    {
+      "from": "playing",
+      "to": "orphaned",
+      "event": "shutdown",
+      "actions": ["quick_says = 3", "sample_says = 16"],
+      "calls": ["closeAllDrivers", "orphanAtDriverClose"],
+      "doc": "The sound is cut off and the status is frozen at playing.",
+      "src": { "file": "src/api/quick.zig", "at": ".playing, .playing_but_released => @backingInt(openmiles.QuickStatus.playing)," }
+    },
+    {
+      "from": "loaded",
+      "to": "orphaned",
+      "event": "shutdown",
+      "calls": ["closeAllDrivers", "orphanAtDriverClose"],
+      "doc": "The handle keeps its status and can no longer be heard.",
+      "src": { "file": "src/api/quick.zig", "at": "openmiles.closeAllDrivers();" }
+    },
+    {
+      "from": "done",
+      "to": "orphaned",
+      "event": "shutdown",
+      "calls": ["closeAllDrivers", "orphanAtDriverClose"],
+      "doc": "The handle keeps its status and can no longer be heard.",
+      "src": { "file": "src/api/quick.zig", "at": "log(\"AIL_quick_shutdown()\\n\", .{});" }
+    },
+    {
+      "from": "orphaned",
+      "to": "orphaned",
+      "event": "play",
+      "actions": ["has_played = 1", "returned = 1", "quick_says = 1 + 2 * (sample_says == 16)", "sample_says = 2 + 14 * (sample_says == 16)"],
+      "calls": ["Sample.start"],
+      "doc": "Playing an orphaned handle returns 1 and makes no sound.",
+      "src": { "file": "src/api/quick.zig", "at": "log(\"AIL_quick_play(s={*}, loop_count={d})\\n\", .{ s, loop_count });" }
+    },
+    {
+      "from": "*",
+      "to": "unloaded",
+      "event": "unload",
+      "calls": ["Sample.deinit"],
+      "doc": "The handle must be unloaded even after the drivers are closed.",
+      "src": { "file": "src/api/quick.zig", "at": "pub fn AIL_quick_unload(s_opt: ?*Sample) callconv(.winapi) void {" }
+    }
+  ],
+  "related": ["quick-load", "sample-playback", "driver-teardown", "stream-status"],
+  "notes": [
+    "Loop counts are left out; the end-of-play machine covers them.",
+    "The Quick family is not exported by builds for 8.0 and later.",
+    "The code also has AIL_quick_stop, which would keep the position and report QSTAT_LOADED. No build exports it."
+  ],
+  "findings": [
+    "After AIL_quick_shutdown, a sound that was playing reports QSTAT_PLAYING until it is unloaded.",
+    "AIL_quick_play returns 1 even when the mixer refused to start the sound."
+  ]
+}

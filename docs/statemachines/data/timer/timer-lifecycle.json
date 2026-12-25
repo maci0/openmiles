@@ -1,0 +1,240 @@
+{
+  "id": "timer-lifecycle",
+  "title": "Timer handle",
+  "subsystem": "timer",
+  "kind": "lifecycle",
+  "summary": "A registered timer owns a thread while it runs. The rules differ depending on whether the game thread or the timer's own callback makes the call, because a thread cannot wait for itself.",
+  "sources": [
+    { "file": "src/engine/timer.zig", "symbol": "Timer.init" },
+    { "file": "src/engine/timer.zig", "symbol": "Timer.start" },
+    { "file": "src/engine/timer.zig", "symbol": "Timer.stop" },
+    { "file": "src/engine/timer.zig", "symbol": "Timer.deinit" }
+  ],
+  "variables": [
+    { "name": "registered", "role": "input", "type": "int", "init": 0, "min": 0, "max": 256, "doc": "Other timers already registered." },
+    { "name": "spawn_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the system can create a thread." },
+    { "name": "virtual", "role": "input", "type": "bool", "init": 0, "doc": "Whether a test has installed the virtual clock." },
+    { "name": "thread", "role": "internal", "type": "bool", "init": 0, "doc": "Whether the timer holds a thread that has not been joined." },
+    { "name": "freed", "role": "output", "type": "int", "init": 0, "min": 0, "doc": "Timers freed so far." }
+  ],
+  "events": [
+    { "id": "register", "label": "AIL_register_timer", "doc": "The game registers a callback." },
+    { "id": "start", "label": "AIL_start_timer", "doc": "The game thread starts the timer." },
+    { "id": "stop", "label": "AIL_stop_timer", "doc": "The game thread stops the timer." },
+    { "id": "release", "label": "AIL_release_timer_handle", "doc": "The game thread releases the handle." },
+    { "id": "cb-start", "label": "AIL_start_timer from the callback", "doc": "The callback starts its own timer." },
+    { "id": "cb-stop", "label": "AIL_stop_timer from the callback", "doc": "The callback stops its own timer." },
+    { "id": "cb-release", "label": "AIL_release_timer_handle from the callback", "doc": "The callback releases its own timer." },
+    { "id": "cb-return", "label": "The callback returns", "doc": "Control goes back to the timer loop." }
+  ],
+  "initial": "none",
+  "states": [
+    { "id": "none", "label": "No timer", "doc": "The handle names nothing, either not yet or not any more." },
+    { "id": "registering", "label": "Registering", "doc": "The library checks the ceiling of 256 timers.", "kind": "choice" },
+    { "id": "stopped", "label": "Stopped", "doc": "The timer is registered and no callback runs." },
+    { "id": "running", "label": "Running", "doc": "Callbacks arrive at the set period." },
+    {
+      "id": "winding-down",
+      "label": "Stopped from its callback",
+      "doc": "The running flag is clear and the thread ends as soon as the callback returns."
+    },
+    {
+      "id": "retiring",
+      "label": "Released from its callback",
+      "doc": "The handle is dead for the game, and the thread frees the object once the callback returns."
+    }
+  ],
+  "transitions": [
+    {
+      "from": "none",
+      "to": "registering",
+      "event": "register",
+      "calls": ["Timer.init"],
+      "doc": "A new timer starts out stopped, with a period of 10 ms.",
+      "src": { "file": "src/engine/timer.zig", "at": "const self = try allocator.create(Timer);" }
+    },
+    {
+      "from": "registering",
+      "to": "none",
+      "guard": "registered >= 256",
+      "doc": "The table is full, so AIL_register_timer returns null and sets the last error.",
+      "src": { "file": "src/engine/timer.zig", "at": "return error.TooManyTimers;" }
+    },
+    {
+      "from": "registering",
+      "to": "stopped",
+      "guard": "registered < 256",
+      "actions": ["thread = 0"],
+      "calls": ["trackLiveHandle"],
+      "doc": "The timer joins the global list and its handle is tracked.",
+      "src": { "file": "src/engine/timer.zig", "at": "try global_timers.append(alloc_mod.global_allocator, self);" }
+    },
+    {
+      "from": "none",
+      "to": "none",
+      "event": "release",
+      "guard": "freed > 0",
+      "calls": ["claimHandleRelease"],
+      "doc": "A repeat release is recognised by address and ignored.",
+      "src": {
+        "file": "src/engine/timer.zig",
+        "at": "log(\"Timer.deinit: this handle has already been released; the release is ignored\\n\", .{});"
+      }
+    },
+    {
+      "from": "stopped",
+      "to": "running",
+      "event": "start",
+      "guard": "virtual",
+      "actions": ["thread = 0"],
+      "doc": "Under the virtual clock no thread is created, and the simulation's tick makes the callbacks.",
+      "src": { "file": "src/engine/timer.zig", "at": "// No thread under a virtual clock: nothing advances time, so the run" }
+    },
+    {
+      "from": "stopped",
+      "to": "running",
+      "event": "start",
+      "guard": "!virtual && spawn_ok",
+      "actions": ["thread = 1"],
+      "calls": ["Thread.spawn"],
+      "doc": "The timer gets its own thread and the first callback runs at once.",
+      "src": { "file": "src/engine/timer.zig", "at": "self.thread = std.Thread.spawn(.{}, run, .{self}) catch |err| {" }
+    },
+    {
+      "from": "stopped",
+      "to": "stopped",
+      "event": "start",
+      "guard": "!virtual && !spawn_ok",
+      "doc": "No thread could be created, so the timer stays stopped. The call returns nothing and only the log says so.",
+      "src": { "file": "src/engine/timer.zig", "at": "log(\"Timer.start: thread spawn failed ({any}); timer callbacks will not run\\n\", .{err});" }
+    },
+    {
+      "from": "running",
+      "to": "running",
+      "event": "start",
+      "doc": "Starting a running timer changes nothing.",
+      "src": { "file": "src/engine/timer.zig", "at": "if (@atomicLoad(bool, &self.is_running, .acquire)) return;" }
+    },
+    {
+      "from": "running",
+      "to": "running",
+      "event": "cb-start",
+      "doc": "Starting its own timer from the callback only sets a flag that is already set.",
+      "src": { "file": "src/engine/timer.zig", "at": "            @atomicStore(bool, &self.is_running, true, .release);" }
+    },
+    {
+      "from": "running",
+      "to": "stopped",
+      "event": "stop",
+      "actions": ["thread = 0"],
+      "calls": ["Thread.join"],
+      "doc": "The game thread waits until the callback in progress has returned and the thread has ended.",
+      "src": { "file": "src/engine/timer.zig", "at": "pub fn stop(self: *Timer) void {" }
+    },
+    {
+      "from": "stopped",
+      "to": "stopped",
+      "event": "stop",
+      "doc": "Stopping a stopped timer returns at once.",
+      "src": { "file": "src/engine/timer.zig", "at": "pub fn stop(self: *Timer) void {" }
+    },
+    {
+      "from": "running",
+      "to": "winding-down",
+      "event": "cb-stop",
+      "doc": "The callback clears the running flag and carries on; its thread cannot join itself.",
+      "src": { "file": "src/engine/timer.zig", "at": "// flag; the loop exits after the callback and deinit() reaps the handle." }
+    },
+    {
+      "from": "winding-down",
+      "to": "running",
+      "event": "cb-start",
+      "doc": "Starting again from the same callback revives the loop before it notices the stop.",
+      "src": { "file": "src/engine/timer.zig", "at": "            @atomicStore(bool, &self.is_running, true, .release);" }
+    },
+    {
+      "from": "winding-down",
+      "to": "stopped",
+      "event": "cb-return",
+      "doc": "The loop sees the flag and ends. Its finished thread stays attached until the next start or release joins it.",
+      "src": { "file": "src/engine/timer.zig", "at": "// The id names a *live* run loop, so it is cleared on exit. The OS" }
+    },
+    {
+      "from": "winding-down",
+      "to": "winding-down",
+      "event": "stop",
+      "doc": "The running flag is already clear, so AIL_stop_timer returns at once and does not wait for the callback.",
+      "src": { "file": "src/engine/timer.zig", "at": "pub fn stop(self: *Timer) void {" }
+    },
+    {
+      "from": "winding-down",
+      "to": "running",
+      "event": "start",
+      "actions": ["thread = 1"],
+      "calls": ["Thread.join", "Thread.spawn"],
+      "doc": "The old loop is joined first, which waits for its callback, and then a new thread starts.",
+      "src": { "file": "src/engine/timer.zig", "at": "stale.join();" }
+    },
+    {
+      "from": "*",
+      "to": "retiring",
+      "event": "cb-release",
+      "guard": "thread",
+      "calls": ["unlinkFromGlobalList"],
+      "doc": "The callback releases the timer it runs on. The free is left to the loop.",
+      "src": { "file": "src/engine/timer.zig", "at": "self.retiring.store(true, .release);" }
+    },
+    {
+      "from": "retiring",
+      "to": "retiring",
+      "event": "cb-start",
+      "doc": "A released timer cannot be started again, even while its callback still runs.",
+      "src": { "file": "src/engine/timer.zig", "at": "            if (self.retiring.load(.acquire)) return;" }
+    },
+    {
+      "from": "retiring",
+      "to": "none",
+      "event": "cb-return",
+      "actions": ["thread = 0", "freed = freed + 1"],
+      "doc": "The thread frees the timer as its last act.",
+      "src": { "file": "src/engine/timer.zig", "at": "// A deinit on this thread left the destroy to the loop, which was" }
+    },
+    {
+      "from": "stopped",
+      "to": "none",
+      "event": "release",
+      "actions": ["thread = 0", "freed = freed + 1"],
+      "calls": ["Thread.join"],
+      "doc": "A thread left over from a callback stop is joined, then the timer is freed.",
+      "src": { "file": "src/engine/timer.zig", "at": "if (free_self) self.allocator.destroy(self);" }
+    },
+    {
+      "from": "running",
+      "to": "none",
+      "event": "release",
+      "actions": ["thread = 0", "freed = freed + 1"],
+      "calls": ["Thread.join"],
+      "doc": "Release clears the flag, waits for the callback in progress and frees the timer.",
+      "src": { "file": "src/engine/timer.zig", "at": "// Hold state_mutex across the whole teardown. Releasing it between" }
+    },
+    {
+      "from": "winding-down",
+      "to": "none",
+      "event": "release",
+      "actions": ["thread = 0", "freed = freed + 1"],
+      "calls": ["Thread.join"],
+      "doc": "Unlike AIL_stop_timer, a release does wait for the callback.",
+      "src": { "file": "src/engine/timer.zig", "at": "self.unlinkFromGlobalList(true);" }
+    }
+  ],
+  "related": ["timer-run-loop", "library-clock", "handle-release-guard", "shutdown-sequence"],
+  "notes": [
+    "AIL_start_all_timers, AIL_stop_all_timers and AIL_release_all_timers apply the same steps to every registered timer.",
+    "AIL_shutdown releases every timer before it touches the audio drivers."
+  ],
+  "findings": [
+    "After a callback has stopped its own timer, AIL_stop_timer from the game thread returns without waiting. A game that frees the callback's data right after that call can free it while the callback is still using it.",
+    "AIL_stop_timer blocks until the callback in progress has finished, so calling it while holding a lock the callback wants is a deadlock.",
+    "AIL_set_timer_frequency with 0 Hz is ignored and the old period stays, while AIL_set_timer_divisor with 0 means 65536, the slowest rate of the PC timer chip."
+  ]
+}

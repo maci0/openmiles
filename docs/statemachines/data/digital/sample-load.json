@@ -1,0 +1,208 @@
+{
+  "id": "sample-load",
+  "title": "Loading a sound into a sample",
+  "subsystem": "digital",
+  "kind": "sequence",
+  "summary": "The three calls that give a sample its sound, the checks they make, and what is left in the sample when one of them fails.",
+  "sources": [
+    { "file": "src/api/digital.zig", "symbol": "AIL_set_sample_file" },
+    { "file": "src/api/digital.zig", "symbol": "AIL_set_named_sample_file" },
+    { "file": "src/api/digital.zig", "symbol": "AIL_set_sample_address" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.load" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.loadFromUnownedMemoryUnknownSize" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.loadFromBoundedPointer" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.loadFromMemory" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.setAddress" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.finishDecoderLoad" }
+  ],
+  "variables": [
+    {
+      "name": "size_mib",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 1024,
+      "doc": "Size the game passes, in MiB, for the calls that take one. 0 means no size."
+    },
+    { "name": "recognised", "role": "input", "type": "bool", "init": 1, "doc": "Whether the first bytes name a known format." },
+    { "name": "decodes", "role": "input", "type": "bool", "init": 1, "doc": "Whether the decoder can read the sound." },
+    { "name": "raw_name", "role": "input", "type": "bool", "init": 0, "doc": "Whether the type name is raw or pcm." },
+    {
+      "name": "type_set",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "Whether AIL_set_sample_type was called since the last AIL_init_sample."
+    },
+    { "name": "has_sound", "role": "internal", "type": "bool", "init": 0, "doc": "Whether the sample holds a sound." },
+    {
+      "name": "result",
+      "role": "output",
+      "type": "bool",
+      "init": 0,
+      "doc": "What the call returns. AIL_set_sample_address returns nothing, so only AIL_last_error tells."
+    }
+  ],
+  "events": [
+    { "id": "set-file", "label": "AIL_set_sample_file", "doc": "The game passes a pointer to a file image and no size." },
+    { "id": "set-named", "label": "AIL_set_named_sample_file", "doc": "The game passes an image, its type name and its size, from 5.0 on." },
+    { "id": "set-address", "label": "AIL_set_sample_address", "doc": "The game passes sound data and its size." }
+  ],
+  "initial": "resting",
+  "states": [
+    { "id": "resting", "label": "Between calls", "doc": "The sample holds a sound or nothing." },
+    { "id": "sniffing", "label": "Known format?", "doc": "The size has to come from the first bytes.", "kind": "choice" },
+    { "id": "naming", "label": "Raw or a file?", "doc": "The type name and the size decide how the data is read.", "kind": "choice" },
+    { "id": "sizing", "label": "Too big?", "doc": "Anything above 256 MiB is refused.", "kind": "choice" },
+    { "id": "typing", "label": "Raw samples or an image?", "doc": "An earlier AIL_set_sample_type call decides.", "kind": "choice" },
+    {
+      "id": "unloading",
+      "label": "Old sound removed",
+      "doc": "The old sound, its reverb and its low-pass are gone from the mixer.",
+      "kind": "choice"
+    },
+    { "id": "refused", "label": "Refused", "doc": "The checks failed before anything was touched.", "kind": "choice" }
+  ],
+  "transitions": [
+    {
+      "from": "resting",
+      "to": "sniffing",
+      "event": "set-file",
+      "calls": ["Sample.load"],
+      "doc": "The block argument is ignored; the whole image is always loaded.",
+      "src": { "file": "src/api/digital.zig", "at": "s.load(data, -1) catch |err| {" }
+    },
+    {
+      "from": "resting",
+      "to": "naming",
+      "event": "set-named",
+      "doc": "The type name is compared without regard to case.",
+      "src": { "file": "src/api/digital.zig", "at": "const is_raw = std.ascii.eqlIgnoreCase(ft, \"raw\") or" }
+    },
+    {
+      "from": "resting",
+      "to": "typing",
+      "event": "set-address",
+      "calls": ["setAddress"],
+      "doc": "The data goes to the address loader.",
+      "src": { "file": "src/api/digital.zig", "at": "s.setAddress(data, size) catch |err| {" }
+    },
+    {
+      "from": "sniffing",
+      "to": "refused",
+      "guard": "!recognised",
+      "doc": "The first bytes match nothing, so there is no safe limit for reading.",
+      "src": { "file": "src/engine/digital.zig", "at": "log(\"Sample.loadFromUnownedMemoryUnknownSize: unrecognized format, refusing\\n\", .{});" }
+    },
+    {
+      "from": "sniffing",
+      "to": "unloading",
+      "guard": "recognised",
+      "actions": ["has_sound = 0"],
+      "calls": ["detectImageClass", "loadFromBoundedPointer"],
+      "doc": "The size in the header, or 16 MiB for formats without one, becomes the limit for reading.",
+      "src": { "file": "src/engine/digital.zig", "at": "try self.loadFromBoundedPointer(data_ptr, detected);" }
+    },
+    {
+      "from": "naming",
+      "to": "typing",
+      "guard": "raw_name && size_mib > 0",
+      "calls": ["setAddress"],
+      "doc": "The name is raw or pcm and a size is given.",
+      "src": { "file": "src/api/digital.zig", "at": "if (is_raw and size > 0) {" }
+    },
+    {
+      "from": "naming",
+      "to": "sizing",
+      "guard": "!raw_name && size_mib > 0",
+      "calls": ["loadFromMemory"],
+      "doc": "The size is known, so the image is read in place.",
+      "src": { "file": "src/engine/digital.zig", "at": "try self.loadFromMemory(raw[0..@intCast(size)], false);" }
+    },
+    {
+      "from": "naming",
+      "to": "sniffing",
+      "guard": "size_mib == 0",
+      "calls": ["loadFromUnownedMemoryUnknownSize"],
+      "doc": "Without a size the call works like AIL_set_sample_file, and the type name is not used.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Size unknown: detect from header or use a bounded pointer." }
+    },
+    {
+      "from": "typing",
+      "to": "refused",
+      "guard": "size_mib > 256",
+      "doc": "The size is above the limit.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (@as(u64, size) > limits.max_file_load_bytes) return error.BadSize;" }
+    },
+    {
+      "from": "typing",
+      "to": "unloading",
+      "guard": "size_mib <= 256 && type_set",
+      "actions": ["has_sound = 0"],
+      "calls": ["buildWavFromPcm", "loadFromOwnedMemory"],
+      "doc": "The data is copied behind a WAV header made from the declared type and rate. Without a rate, 11025 Hz is used.",
+      "src": { "file": "src/engine/digital.zig", "at": "const wav = try buildWavFromPcm(self.driver.allocator, raw, fmt.channels, rate, fmt.bits);" }
+    },
+    {
+      "from": "typing",
+      "to": "sizing",
+      "guard": "size_mib <= 256 && !type_set",
+      "calls": ["loadFromMemory"],
+      "doc": "No type was declared, so the data is taken for a complete file image.",
+      "src": { "file": "src/engine/digital.zig", "at": "try self.loadFromMemory(raw, false);" }
+    },
+    {
+      "from": "sizing",
+      "to": "refused",
+      "guard": "size_mib > 256",
+      "doc": "The size is above the limit.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (@as(u64, @intCast(size)) > limits.max_file_load_bytes) return error.BadSize;" }
+    },
+    {
+      "from": "sizing",
+      "to": "unloading",
+      "guard": "size_mib <= 256",
+      "actions": ["has_sound = 0"],
+      "calls": ["cleanupPlaybackState"],
+      "doc": "The old sound is removed before the decoder sees the new one.",
+      "src": { "file": "src/engine/digital.zig", "at": "log(\"Sample.loadFromMemory mounting buffer of size: {d}\\n\", .{data.len});" }
+    },
+    {
+      "from": "unloading",
+      "to": "resting",
+      "guard": "decodes",
+      "actions": ["has_sound = 1", "result = 1"],
+      "calls": ["finishDecoderLoad"],
+      "doc": "The decoder accepts the sound. Volume, pan, rate, 3D state, low-pass and bus are applied to it.",
+      "src": { "file": "src/engine/digital.zig", "at": "/// Infallible tail of every decoder-backed Sample load: adopt the decoder," }
+    },
+    {
+      "from": "unloading",
+      "to": "resting",
+      "guard": "!decodes",
+      "actions": ["result = 0"],
+      "calls": ["setLastError"],
+      "doc": "The decoder rejects the sound. The call fails and the sample is empty, because the old sound is already gone.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"Sample.loadFromBoundedPointer: ma_decoder_init failed ({d}: {s})\\n\", .{ result, maResultDescription(result) });"
+      }
+    },
+    {
+      "from": "refused",
+      "to": "resting",
+      "actions": ["result = 0"],
+      "calls": ["setLastError"],
+      "doc": "The call fails and the old sound is still there.",
+      "src": { "file": "src/api/digital.zig", "at": "openmiles.setLastError(\"Failed to load sample file\");" }
+    }
+  ],
+  "related": ["image-detection", "sample-playback", "sample-output-routing", "sample-reverb", "last-error", "quick-load", "stream-open"],
+  "notes": ["AIL_allocate_file_sample makes the same checks as AIL_set_sample_file and releases the new handle again when they fail."],
+  "findings": [
+    "A failed load leaves the old sound in place or an empty sample, depending on where it failed, and the return value is 0 in both cases.",
+    "Unless the data is wrapped as raw samples, the library reads the game's own memory while the sound plays. The game must keep that memory until the sample is reloaded or released.",
+    "Ogg Vorbis files pass the format check and then fail to decode, because the library is built without a Vorbis decoder."
+  ]
+}

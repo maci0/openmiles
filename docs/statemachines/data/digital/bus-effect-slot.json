@@ -1,0 +1,180 @@
+{
+  "id": "bus-effect-slot",
+  "title": "Limiter and compressor on a bus",
+  "subsystem": "digital",
+  "kind": "lifecycle",
+  "summary": "A bus has room for one effect. Turning on the limiter takes the compressor out, and the other way round.",
+  "since": "9",
+  "sources": [
+    { "file": "src/engine/digital.zig", "symbol": "MixBus.enableLimiter" },
+    { "file": "src/engine/digital.zig", "symbol": "MixBus.installCompressor" },
+    { "file": "src/engine/digital.zig", "symbol": "MixBus.installEffect" },
+    { "file": "src/engine/digital.zig", "symbol": "MixBus.removeEffect" },
+    { "file": "src/api/v9.zig", "symbol": "AIL_bus_enable_limiter" },
+    { "file": "src/api/v9.zig", "symbol": "AIL_install_bus_compressor" }
+  ],
+  "variables": [
+    { "name": "install_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the effect can be created and connected." },
+    { "name": "remove_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the bus can be connected back to the output." }
+  ],
+  "events": [
+    {
+      "id": "limiter-on",
+      "label": "AIL_bus_enable_limiter(1)",
+      "doc": "The game turns the limiter on. AIL_enable_limiter does it on every bus."
+    },
+    { "id": "limiter-off", "label": "AIL_bus_enable_limiter(0)", "doc": "The game turns the limiter off." },
+    { "id": "compressor", "label": "AIL_install_bus_compressor", "doc": "The game installs the compressor." },
+    { "id": "free", "label": "AIL_free_all_busses", "doc": "The game frees every bus." }
+  ],
+  "initial": "clean",
+  "states": [
+    { "id": "clean", "label": "No effect", "doc": "The bus feeds the output directly." },
+    { "id": "limiting", "label": "Limiter", "doc": "Peaks above 0.7 of full scale are bent smoothly towards it." },
+    { "id": "compressing", "label": "Compressor", "doc": "Whatever exceeds half of full scale is reduced to a quarter." },
+    { "id": "freed", "label": "Bus freed", "doc": "The effect is removed together with the bus.", "kind": "final" }
+  ],
+  "transitions": [
+    {
+      "from": "clean",
+      "to": "limiting",
+      "event": "limiter-on",
+      "guard": "install_ok",
+      "calls": ["installEffect"],
+      "doc": "The limiter goes between the bus and the output.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.installEffect(LimiterNode, &self.limiter);" }
+    },
+    {
+      "from": "clean",
+      "to": "clean",
+      "event": "limiter-on",
+      "guard": "!install_ok",
+      "doc": "The effect could not be connected. The bus stays audible without it, and only the log says so.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"MixBus: {s} node could not take the bus's output ({d}); the effect is removed\\n\", .{ @typeName(Node), attach_group });"
+      }
+    },
+    {
+      "from": "limiting",
+      "to": "limiting",
+      "event": "limiter-on",
+      "doc": "The limiter is on already, so nothing is rebuilt.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (self.limiter != null) return;" }
+    },
+    {
+      "from": "compressing",
+      "to": "limiting",
+      "event": "limiter-on",
+      "guard": "remove_ok && install_ok",
+      "calls": ["removeEffect", "installEffect"],
+      "doc": "The compressor is removed first.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (self.compressor != null) self.removeEffect(CompressorNode, &self.compressor);" }
+    },
+    {
+      "from": "compressing",
+      "to": "clean",
+      "event": "limiter-on",
+      "guard": "remove_ok && !install_ok",
+      "calls": ["removeEffect"],
+      "doc": "The compressor is gone already when the limiter fails, so the bus has no effect left.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"MixBus: {s} node init failed with {d} ({s})\\n\", .{ @typeName(Node), init_result, maResultDescription(init_result) });"
+      }
+    },
+    {
+      "from": "limiting",
+      "to": "clean",
+      "event": "limiter-off",
+      "guard": "remove_ok",
+      "calls": ["removeEffect"],
+      "doc": "The bus feeds the output directly again.",
+      "src": { "file": "src/engine/digital.zig", "at": "/// Route the bus straight back to the endpoint, then free the node." }
+    },
+    {
+      "from": "limiting",
+      "to": "limiting",
+      "event": "limiter-off",
+      "guard": "!remove_ok",
+      "doc": "The bus could not be connected back, so the limiter stays in place.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"MixBus: {s} node removal failed to reattach the bus to the endpoint ({d}: {s}); the effect stays installed so the bus is not left wired to a freed node\\n\", .{ @typeName(Node), reattach, maResultDescription(reattach) });"
+      }
+    },
+    {
+      "from": "clean",
+      "to": "clean",
+      "event": "limiter-off",
+      "doc": "There is no limiter to remove.",
+      "src": { "file": "src/engine/digital.zig", "at": "const node = slot.* orelse return;" }
+    },
+    {
+      "from": "compressing",
+      "to": "compressing",
+      "event": "limiter-off",
+      "doc": "Only the limiter is asked to leave, so the compressor stays.",
+      "src": { "file": "src/engine/digital.zig", "at": "pub fn enableLimiter(self: *MixBus, on: bool) void {" }
+    },
+    {
+      "from": "clean",
+      "to": "compressing",
+      "event": "compressor",
+      "guard": "install_ok",
+      "calls": ["installEffect"],
+      "doc": "The compressor goes between the bus and the output.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.installEffect(CompressorNode, &self.compressor);" }
+    },
+    {
+      "from": "clean",
+      "to": "clean",
+      "event": "compressor",
+      "guard": "!install_ok",
+      "doc": "The effect could not be connected, and the call still returns 1.",
+      "src": { "file": "src/api/v9.zig", "at": "bus.installCompressor(true);" }
+    },
+    {
+      "from": "compressing",
+      "to": "compressing",
+      "event": "compressor",
+      "doc": "The compressor is installed already.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Already on: a repeat install must not churn the installed node." }
+    },
+    {
+      "from": "limiting",
+      "to": "compressing",
+      "event": "compressor",
+      "guard": "remove_ok && install_ok",
+      "calls": ["removeEffect", "installEffect"],
+      "doc": "The limiter is removed first.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (self.limiter != null) self.removeEffect(LimiterNode, &self.limiter);" }
+    },
+    {
+      "from": "limiting",
+      "to": "clean",
+      "event": "compressor",
+      "guard": "remove_ok && !install_ok",
+      "calls": ["removeEffect"],
+      "doc": "The limiter is gone already when the compressor fails.",
+      "src": { "file": "src/engine/digital.zig", "at": "pub fn installCompressor(self: *MixBus, on: bool) void {" }
+    },
+    {
+      "from": "*",
+      "to": "freed",
+      "event": "free",
+      "calls": ["freeBusses"],
+      "doc": "The effect is taken off before the bus is destroyed.",
+      "src": { "file": "src/engine/digital.zig", "at": "bus.enableLimiter(false); // detach + free any effect nodes first" }
+    }
+  ],
+  "related": ["mixer-bus", "sample-output-routing"],
+  "notes": [
+    "If the bus cannot be connected back to the output while one effect replaces the other, both stay allocated. The simulator offers no move for that case.",
+    "The filter stage and the input bus passed to AIL_install_bus_compressor are ignored, so the compressor listens to its own bus and not to another one."
+  ],
+  "findings": [
+    "No exported call removes the compressor. Turning the limiter on and off again does.",
+    "AIL_enable_limiter works on buses only. A game that never allocates a bus gets no limiter from it, and samples that play straight to the output are not limited."
+  ]
+}

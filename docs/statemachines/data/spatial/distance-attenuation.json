@@ -1,0 +1,222 @@
+{
+  "id": "distance-attenuation",
+  "title": "Distance and occlusion",
+  "subsystem": "spatial",
+  "kind": "dispatcher",
+  "summary": "How loud a source ends up: the distance range first, then the curve, then occlusion. The two generations of the interface treat occlusion differently.",
+  "since": "5",
+  "sources": [
+    { "file": "src/engine/digital.zig", "symbol": "Sample3D.setMinMaxDistance" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample3D.applyVolume" },
+    { "file": "src/api/v7.zig", "symbol": "AIL_set_sample_occlusion" },
+    { "file": "src/api/v7.zig", "symbol": "AIL_set_sample_3D_distances" },
+    { "file": "src/api/v7.zig", "symbol": "enable3D" }
+  ],
+  "variables": [
+    { "name": "want_min", "role": "input", "type": "int", "init": 1, "min": 1, "max": 500, "doc": "Minimum distance the game passes." },
+    { "name": "want_max", "role": "input", "type": "int", "init": 200, "min": 1, "max": 500, "doc": "Maximum distance the game passes." },
+    {
+      "name": "distance",
+      "role": "input",
+      "type": "int",
+      "init": 20,
+      "min": 0,
+      "max": 1000,
+      "doc": "Distance between the source and the listener."
+    },
+    { "name": "volume", "role": "input", "type": "int", "init": 100, "min": 0, "max": 100, "doc": "Volume of the source in percent." },
+    {
+      "name": "occlusion",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 100,
+      "doc": "Occlusion in percent, as if through a wall."
+    },
+    {
+      "name": "handle_3d",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "Whether the source is a 5.0 to 6.6 3D handle; otherwise it is a sample from 7.0 or later."
+    },
+    { "name": "placed", "role": "input", "type": "bool", "init": 1, "doc": "Whether a 7.0 or later sample has been given a 3D position." },
+    {
+      "name": "min_dist",
+      "role": "internal",
+      "type": "int",
+      "init": 1,
+      "min": 1,
+      "max": 500,
+      "doc": "Distance up to which the source has its full volume."
+    },
+    {
+      "name": "max_dist",
+      "role": "internal",
+      "type": "int",
+      "init": 200,
+      "min": 1,
+      "max": 500,
+      "doc": "Distance beyond which it gets no quieter."
+    },
+    { "name": "gain", "role": "output", "type": "int", "init": 0, "min": 0, "max": 1000, "doc": "Loudness in thousandths of full volume." },
+    { "name": "muffled", "role": "output", "type": "bool", "init": 0, "doc": "Whether a low-pass filter dulls the source." }
+  ],
+  "events": [
+    {
+      "id": "distances",
+      "label": "AIL_set_3D_sample_distances",
+      "doc": "The game sets the distance range; AIL_set_sample_3D_distances does the same from 7.0."
+    },
+    { "id": "mix", "label": "The mixer runs", "doc": "The next stretch of sound is mixed." }
+  ],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Between mixes", "doc": "The settings are stored." },
+    { "id": "ordering", "label": "Ordering the range", "doc": "The two distances are compared.", "kind": "choice" },
+    { "id": "occluding", "label": "Applying occlusion", "doc": "Occlusion acts on the volume or on the tone.", "kind": "choice" },
+    { "id": "placing", "label": "Is it in space?", "doc": "Only placed sources get quieter with distance.", "kind": "choice" },
+    { "id": "curve", "label": "On the curve", "doc": "The distance is compared with the range.", "kind": "choice" },
+    { "id": "mixed", "label": "Mixed", "doc": "The loudness for this stretch is settled." }
+  ],
+  "transitions": [
+    {
+      "from": "idle",
+      "to": "ordering",
+      "event": "distances",
+      "calls": ["setMinMaxDistance"],
+      "doc": "The game passes the maximum first and the minimum second.",
+      "src": { "file": "src/api/3d.zig", "at": "sample.setMinMaxDistance(min_dist, max_dist);" }
+    },
+    {
+      "from": "mixed",
+      "to": "ordering",
+      "event": "distances",
+      "calls": ["setMinMaxDistance"],
+      "doc": "The range can change at any time.",
+      "src": {
+        "file": "src/api/3d.zig",
+        "at": "pub fn AIL_set_3D_sample_distances(s: ?*anyopaque, max_dist: f32, min_dist: f32) callconv(.winapi) void {"
+      }
+    },
+    {
+      "from": "ordering",
+      "to": "idle",
+      "guard": "want_min <= want_max",
+      "actions": ["min_dist = want_min", "max_dist = want_max"],
+      "calls": ["ma_sound_set_min_distance"],
+      "doc": "The range is the right way round.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.min_distance = lo;" }
+    },
+    {
+      "from": "ordering",
+      "to": "idle",
+      "guard": "want_min > want_max",
+      "actions": ["min_dist = want_max", "max_dist = want_min"],
+      "calls": ["ma_sound_set_min_distance"],
+      "doc": "The minimum is larger than the maximum, so the two are swapped.",
+      "src": { "file": "src/engine/digital.zig", "at": "// SDK (m3d.cpp): swap so min <= max (miniaudio is undefined" }
+    },
+    {
+      "from": "idle",
+      "to": "occluding",
+      "event": "mix",
+      "actions": ["muffled = 0"],
+      "doc": "The mixer picks up the stored settings.",
+      "src": { "file": "src/engine/digital.zig", "at": "const eff = self.volume * (1.0 - occ);" }
+    },
+    {
+      "from": "mixed",
+      "to": "occluding",
+      "event": "mix",
+      "actions": ["muffled = 0"],
+      "doc": "The mixer runs again.",
+      "src": { "file": "src/engine/digital.zig", "at": "const occ = mss_math.clampUnitOr(self.occlusion, 0.0);" }
+    },
+    {
+      "from": "occluding",
+      "to": "placing",
+      "guard": "handle_3d",
+      "actions": ["gain = volume * (100 - occlusion) / 10"],
+      "doc": "On a 3D handle, occlusion lowers the volume and leaves the tone alone.",
+      "src": { "file": "src/engine/digital.zig", "at": "ma.ma_sound_set_volume(&self.sound, @max(0.0, eff));" }
+    },
+    {
+      "from": "occluding",
+      "to": "placing",
+      "guard": "!handle_3d",
+      "actions": ["gain = volume * 10", "muffled = occlusion > 1"],
+      "calls": ["setLowPassNormalized"],
+      "doc": "On a sample from 7.0 or later, occlusion drives a low-pass filter and leaves the volume alone. Up to 1 percent the filter stays open.",
+      "src": { "file": "src/api/v7.zig", "at": "s.setLowPassNormalized((1.0 - s.v7_occlusion) + 0.01);" }
+    },
+    {
+      "from": "placing",
+      "to": "mixed",
+      "guard": "!handle_3d && !placed",
+      "doc": "The sample has no position, so distance does not matter.",
+      "src": { "file": "src/api/v7.zig", "at": "s.is_3D = 1; // SDK: specifying a 3D position enables 3D until re-init (m3d.cpp)" }
+    },
+    {
+      "from": "placing",
+      "to": "curve",
+      "guard": "handle_3d || placed",
+      "doc": "The source has a place in the world.",
+      "src": { "file": "src/engine/digital.zig", "at": "ma.ma_sound_set_max_distance(&self.sound, self.max_distance);" }
+    },
+    {
+      "from": "curve",
+      "to": "mixed",
+      "guard": "min_dist >= max_dist",
+      "doc": "An empty range switches attenuation off, and the source is equally loud everywhere.",
+      "src": {
+        "file": "deps/miniaudio.h",
+        "at": "static float ma_attenuation_inverse(float distance, float minDistance, float maxDistance, float rolloff)"
+      }
+    },
+    {
+      "from": "curve",
+      "to": "mixed",
+      "guard": "min_dist < max_dist && distance <= min_dist",
+      "doc": "Inside the minimum distance the source keeps its volume.",
+      "src": {
+        "file": "deps/miniaudio.h",
+        "at": "return minDistance / (minDistance + rolloff * (ma_clamp(distance, minDistance, maxDistance) - minDistance));"
+      }
+    },
+    {
+      "from": "curve",
+      "to": "mixed",
+      "guard": "min_dist < max_dist && distance > min_dist && distance < max_dist",
+      "actions": ["gain = gain * min_dist / distance"],
+      "doc": "Between the two, the volume falls with the ratio of minimum distance to distance.",
+      "src": {
+        "file": "deps/miniaudio.h",
+        "at": "return minDistance / (minDistance + rolloff * (ma_clamp(distance, minDistance, maxDistance) - minDistance));"
+      }
+    },
+    {
+      "from": "curve",
+      "to": "mixed",
+      "guard": "min_dist < max_dist && distance >= max_dist",
+      "actions": ["gain = gain * min_dist / max_dist"],
+      "doc": "Beyond the maximum the volume stops falling and never reaches silence.",
+      "src": {
+        "file": "deps/miniaudio.h",
+        "at": "return minDistance / (minDistance + rolloff * (ma_clamp(distance, minDistance, maxDistance) - minDistance));"
+      }
+    }
+  ],
+  "related": ["sample-3d-playback", "sample-low-pass", "position-update"],
+  "notes": [
+    "The simulator assumes a rolloff factor of 1 and ignores cones and the direction of the source.",
+    "A distance that is not a finite number keeps the value it had before.",
+    "The curve itself is miniaudio's inverse attenuation; OpenMiles only supplies the range."
+  ],
+  "findings": [
+    "A source never falls silent with distance. With the default range of 1 to 200 it settles at one two-hundredth of its volume, and with a narrow range such as 100 to 200 it stays at half volume however far away it is.",
+    "Setting the minimum and the maximum to the same value switches distance off entirely.",
+    "Obstruction and exclusion are stored and returned but change nothing you can hear."
+  ]
+}

@@ -1,0 +1,226 @@
+{
+  "id": "xmidi-to-smf",
+  "title": "Converting XMIDI to standard MIDI",
+  "subsystem": "midi",
+  "kind": "sequence",
+  "summary": "The synthesizer only reads standard MIDI files, so an XMIDI file is taken apart and written again. An XMIDI file is a set of nested chunks and can hold several pieces of music.",
+  "sources": [
+    { "file": "src/engine/xmidi.zig", "symbol": "xmidiToSmf" },
+    { "file": "src/engine/xmidi.zig", "symbol": "xmidiBareToSmf" },
+    { "file": "src/engine/xmidi.zig", "symbol": "findEvntChunk" },
+    { "file": "src/engine/xmidi.zig", "symbol": "findBareEvnt" },
+    { "file": "src/engine/xmidi.zig", "symbol": "evntDataToSmf" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.loadMidi" }
+  ],
+  "variables": [
+    {
+      "name": "directory",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The file starts with a directory (XDIR), as a file with several pieces does; otherwise it is one bare piece (XMID)."
+    },
+    {
+      "name": "complete",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The outer chunk is not longer than the file."
+    },
+    {
+      "name": "pieces",
+      "role": "input",
+      "type": "int",
+      "init": 2,
+      "min": 0,
+      "max": 3,
+      "doc": "Pieces of music in the file."
+    },
+    {
+      "name": "wanted",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 3,
+      "doc": "Piece the game asked for, counted from 0."
+    },
+    {
+      "name": "hasEvents",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The chosen piece holds an EVNT chunk."
+    },
+    {
+      "name": "small",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The result stays below the 256 MiB limit."
+    },
+    {
+      "name": "seen",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 3,
+      "doc": "Pieces passed on the way to the wanted one."
+    }
+  ],
+  "events": [
+    {
+      "id": "convert",
+      "label": "AIL_init_sequence",
+      "doc": "The game loads music that starts with the letters FORM."
+    }
+  ],
+  "initial": "raw",
+  "states": [
+    { "id": "raw", "label": "XMIDI bytes", "doc": "The file as the game handed it over.", "kind": "normal" },
+    {
+      "id": "container",
+      "label": "Which kind of file?",
+      "doc": "The type of the outer chunk decides where the music lies.",
+      "kind": "choice"
+    },
+    {
+      "id": "catalog",
+      "label": "Walk the pieces",
+      "doc": "The pieces in the catalogue are counted.",
+      "kind": "choice"
+    },
+    {
+      "id": "piece",
+      "label": "Look for the events",
+      "doc": "The timbre and branch lists are passed over; only the EVNT chunk is used.",
+      "kind": "choice"
+    },
+    {
+      "id": "decode",
+      "label": "Read the events",
+      "doc": "Every event gets an absolute time, and every note gets an event that ends it.",
+      "kind": "normal"
+    },
+    {
+      "id": "sort",
+      "label": "Sort by time",
+      "doc": "At the same tick note ends come first, then controllers and instruments, then new notes.",
+      "kind": "choice"
+    },
+    {
+      "id": "smf",
+      "label": "Standard MIDI file",
+      "doc": "One track, 120 ticks to the beat.",
+      "kind": "final"
+    },
+    {
+      "id": "refused",
+      "label": "Refused",
+      "doc": "The load fails and the sequence keeps what it had.",
+      "kind": "final"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "raw",
+      "to": "container",
+      "event": "convert",
+      "doc": "The loader has seen the letters FORM.",
+      "src": { "file": "src/engine/midi.zig", "at": "XMIDI->SMF conversion failed: {any}" }
+    },
+    {
+      "from": "container",
+      "to": "refused",
+      "guard": "directory && !complete",
+      "doc": "A directory longer than the file means a cut file.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "if (8 +| outer_sz > data.len) return error.Truncated;" }
+    },
+    {
+      "from": "container",
+      "to": "catalog",
+      "guard": "directory",
+      "actions": [ "seen = 0" ],
+      "doc": "The catalogue chunk (CAT) of type XMID holds the pieces.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "std.mem.eql(u8, data[pos + 8 .. pos + 12], \"XMID\"))" }
+    },
+    {
+      "from": "container",
+      "to": "piece",
+      "doc": "A bare file is one piece, and the number the game asked for is not looked at.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "fn findBareEvnt(data: []const u8) ![]const u8 {" }
+    },
+    {
+      "from": "catalog",
+      "to": "refused",
+      "guard": "seen >= pieces",
+      "doc": "The file has fewer pieces than that.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "return error.SequenceNotFound;" }
+    },
+    {
+      "from": "catalog",
+      "to": "piece",
+      "guard": "seen == wanted",
+      "doc": "This is the piece.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "if (count == seq_num) {" }
+    },
+    {
+      "from": "catalog",
+      "to": "catalog",
+      "actions": [ "seen = seen + 1" ],
+      "doc": "The next piece is looked at.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "count += 1;" }
+    },
+    {
+      "from": "piece",
+      "to": "refused",
+      "guard": "!hasEvents",
+      "doc": "The piece holds no music.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "const eid = data[epos .. epos + 4];" }
+    },
+    {
+      "from": "piece",
+      "to": "decode",
+      "doc": "The chunk may be cut short by the end of the file; what is there is used.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "const evnt_end: usize = @min(epos +| 8 +| esz, iend);" }
+    },
+    {
+      "from": "decode",
+      "to": "sort",
+      "calls": [ "evntDataToSmf" ],
+      "doc": "The event list is complete.",
+      "src": {
+        "file": "src/engine/xmidi.zig",
+        "at": "// Sort by absolute time; at the same tick: meta, note-offs, channel state"
+      }
+    },
+    {
+      "from": "sort",
+      "to": "refused",
+      "guard": "!small",
+      "doc": "A crafted file that grows past the limit is refused.",
+      "src": {
+        "file": "src/engine/xmidi.zig",
+        "at": "if (track.items.len > max_converted_image_bytes) return error.OutOfMemory;"
+      }
+    },
+    {
+      "from": "sort",
+      "to": "smf",
+      "doc": "A tempo of one beat per second is written first, which makes one tick last 1/120 of a second as in XMIDI.",
+      "src": {
+        "file": "src/engine/xmidi.zig",
+        "at": "try track.appendSlice(allocator, &[_]u8{ 0x00, 0xFF, 0x51, 0x03, 0x0F, 0x42, 0x40 });"
+      }
+    }
+  ],
+  "related": [ "sequence-load", "xmidi-event-decoder", "xmidi-loop" ],
+  "notes": [ "Three pieces are enough to follow the search. A real file can hold as many as fit." ],
+  "findings": [
+    "The branch list (RBRN) is dropped here, so the player cannot find the branch points AIL_branch_index asks for.",
+    "The list of needed instruments (TIMB) is dropped as well.",
+    "A bare XMID file ignores the piece number. Asking for piece 5 loads the only one there is.",
+    "A cut directory is refused, but a cut bare file is played up to the cut."
+  ]
+}

@@ -1,0 +1,486 @@
+{
+  "id": "sample-playback",
+  "title": "Sample playback",
+  "subsystem": "digital",
+  "kind": "lifecycle",
+  "summary": "A sample from loading to release, and what AIL_sample_status says on the way. Loops are left out here; they are part of how a sound ends.",
+  "sources": [
+    { "file": "src/engine/digital.zig", "symbol": "Sample.start" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.stop" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.end" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.pause" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.resumePlayback" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.status" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.reset" }
+  ],
+  "variables": [
+    { "name": "start_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the mixer accepts the start." },
+    {
+      "name": "end_armed",
+      "role": "internal",
+      "type": "bool",
+      "init": 1,
+      "doc": "Whether the next end of the sound will be reported. An end uses this up and only AIL_start_sample renews it."
+    },
+    { "name": "sob_calls", "role": "output", "type": "int", "init": 0, "min": 0, "doc": "Times the start-of-sample callback has run." },
+    {
+      "name": "end_calls",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "doc": "Times the end-of-buffer and end-of-sample callbacks have run."
+    }
+  ],
+  "events": [
+    { "id": "load", "label": "AIL_set_sample_file", "doc": "The game gives the sample a sound." },
+    { "id": "start", "label": "AIL_start_sample", "doc": "The game plays the sound from its beginning." },
+    { "id": "stop", "label": "AIL_stop_sample", "doc": "The game stops the sound where it is." },
+    { "id": "resume", "label": "AIL_resume_sample", "doc": "The game continues from the current position." },
+    { "id": "finish", "label": "AIL_end_sample", "doc": "The game ends the sound early." },
+    {
+      "id": "pause",
+      "label": "AIL_pause_stream(1)",
+      "doc": "The sample belongs to a stream and the game pauses that stream. There is no exported pause for a plain sample."
+    },
+    { "id": "end", "label": "The sound ends", "doc": "The mixer has played the last frame." },
+    { "id": "init", "label": "AIL_init_sample", "doc": "The game resets the sample." },
+    { "id": "driver-close", "label": "AIL_close_digital_driver", "doc": "The last open of the driver is closed." },
+    { "id": "release", "label": "AIL_release_sample_handle", "doc": "The game frees the handle." }
+  ],
+  "initial": "empty",
+  "states": [
+    { "id": "empty", "label": "No sound", "value": "SMP_DONE = 2", "doc": "The sample holds nothing to play." },
+    {
+      "id": "hollow",
+      "label": "Started without a sound",
+      "value": "SMP_DONE = 2",
+      "doc": "The sample counts as started and plays nothing. Further starts are ignored until something is loaded."
+    },
+    { "id": "ready", "label": "Ready", "value": "SMP_DONE = 2", "doc": "A sound is loaded and is not playing, or its start failed." },
+    { "id": "playing", "label": "Playing", "value": "SMP_PLAYING = 4", "doc": "The sound is in the mix." },
+    {
+      "id": "paused",
+      "label": "Paused",
+      "value": "SMP_PLAYING = 4",
+      "doc": "The sound is silent and keeps its position, and the sample still calls itself playing."
+    },
+    { "id": "stopped", "label": "Stopped", "value": "SMP_STOPPED = 8", "doc": "The sound was stopped and keeps its position." },
+    { "id": "done", "label": "Done", "value": "SMP_DONE = 2", "doc": "The sound ended and the callbacks ran." },
+    {
+      "id": "wedged",
+      "label": "Ended without notice",
+      "value": "SMP_DONE = 2",
+      "doc": "The sound ended, no callback ran, and the sample still counts as started."
+    },
+    {
+      "id": "cut-off",
+      "label": "Cut off by the driver",
+      "value": "SMP_PLAYINGBUTRELEASED = 16",
+      "doc": "The driver was closed while the sample counted as started."
+    },
+    { "id": "orphaned", "label": "Driver gone", "value": "2 or 8, as before", "doc": "The driver was closed while the sample was idle." },
+    { "id": "released", "label": "Released", "doc": "The handle is freed.", "kind": "final" }
+  ],
+  "transitions": [
+    {
+      "from": "empty",
+      "to": "ready",
+      "event": "load",
+      "calls": ["finishDecoderLoad"],
+      "doc": "The sound is decoded on demand from the game's memory, and volume, pan and rate are applied to it.",
+      "src": { "file": "src/engine/digital.zig", "at": "fn finishDecoderLoad(self: *Sample, decoder: *ma.ma_decoder) void {" }
+    },
+    {
+      "from": "hollow",
+      "to": "ready",
+      "event": "load",
+      "calls": ["cleanupLoadedSound"],
+      "doc": "Loading clears the started mark, so the sample can be started again.",
+      "src": { "file": "src/engine/digital.zig", "at": "/// Tear down a loaded sound and its backing allocations, shared by Sample" }
+    },
+    {
+      "from": "ready",
+      "to": "ready",
+      "event": "load",
+      "calls": ["cleanupPlaybackState"],
+      "doc": "The new sound replaces the old one.",
+      "src": { "file": "src/engine/digital.zig", "at": "/// Pointer, loadStreamBuffer) and reset() run this first, so it releases" }
+    },
+    {
+      "from": "playing",
+      "to": "ready",
+      "event": "load",
+      "calls": ["cleanupPlaybackState"],
+      "doc": "The playing sound is cut off without a callback.",
+      "src": { "file": "src/engine/digital.zig", "at": "fn cleanupPlaybackState(self: *Sample) void {" }
+    },
+    {
+      "from": "paused",
+      "to": "ready",
+      "event": "load",
+      "calls": ["cleanupPlaybackState"],
+      "doc": "The new sound replaces the old one.",
+      "src": { "file": "src/engine/digital.zig", "at": "fn cleanupPlaybackState(self: *Sample) void {" }
+    },
+    {
+      "from": "done",
+      "to": "ready",
+      "event": "load",
+      "calls": ["cleanupPlaybackState"],
+      "doc": "The new sound replaces the old one.",
+      "src": { "file": "src/engine/digital.zig", "at": "fn cleanupPlaybackState(self: *Sample) void {" }
+    },
+    {
+      "from": "wedged",
+      "to": "ready",
+      "event": "load",
+      "calls": ["cleanupLoadedSound"],
+      "doc": "Loading clears the started mark, so the sample works again.",
+      "src": { "file": "src/engine/digital.zig", "at": "/// Tear down a loaded sound and its backing allocations, shared by Sample" }
+    },
+    {
+      "from": "stopped",
+      "to": "stopped",
+      "event": "load",
+      "calls": ["cleanupPlaybackState"],
+      "doc": "The new sound replaces the old one, but the stopped mark survives and the status stays SMP_STOPPED.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "was_stopped: std.atomic.Value(bool) = .init(false), // SMP_STOPPED only after explicit stop (else SMP_DONE)"
+      }
+    },
+    {
+      "from": "empty",
+      "to": "hollow",
+      "event": "start",
+      "actions": ["end_armed = 1", "sob_calls = sob_calls + 1"],
+      "calls": ["fireSampleCallback"],
+      "doc": "The sample is marked as started and the start callback runs, although there is nothing to play.",
+      "src": { "file": "src/engine/digital.zig", "at": "fireSampleCallback(&self.sob_callback, self);" }
+    },
+    {
+      "from": "ready",
+      "to": "playing",
+      "event": "start",
+      "guard": "start_ok",
+      "actions": ["end_armed = 1", "sob_calls = sob_calls + 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "The sound starts at its first frame and the start callback runs.",
+      "src": { "file": "src/engine/digital.zig", "at": "// SDK wavefile.cpp AIL_API_start_sample rewinds (buf[tail].pos = 0);" }
+    },
+    {
+      "from": "ready",
+      "to": "ready",
+      "event": "start",
+      "guard": "!start_ok",
+      "actions": ["end_armed = 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "The mixer refused. The sample is marked done and no callback runs.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"Sample.start: ma_sound_start failed ({d}: {s}); the sample stays silent\\n\", .{ res, maResultDescription(res) });"
+      }
+    },
+    {
+      "from": "done",
+      "to": "playing",
+      "event": "start",
+      "guard": "start_ok",
+      "actions": ["end_armed = 1", "sob_calls = sob_calls + 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "The sound starts over.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Arm this play's end delivery: a duplicate bridge fire of the same" }
+    },
+    {
+      "from": "done",
+      "to": "ready",
+      "event": "start",
+      "guard": "!start_ok",
+      "actions": ["end_armed = 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "The mixer refused and the sample stays done.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Immediate unless AIL_schedule_start_sample re-schedules after" }
+    },
+    {
+      "from": "stopped",
+      "to": "playing",
+      "event": "start",
+      "guard": "start_ok",
+      "actions": ["end_armed = 1", "sob_calls = sob_calls + 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "The sound starts over from its first frame.",
+      "src": { "file": "src/engine/digital.zig", "at": "// resuming in place is AIL_resume_sample (Sample.resumePlayback)." }
+    },
+    {
+      "from": "stopped",
+      "to": "ready",
+      "event": "start",
+      "guard": "!start_ok",
+      "actions": ["end_armed = 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "The mixer refused, so the sample is marked done.",
+      "src": { "file": "src/engine/digital.zig", "at": "pub fn start(self: *Sample) void {" }
+    },
+    {
+      "from": "paused",
+      "to": "playing",
+      "event": "start",
+      "guard": "start_ok",
+      "actions": ["end_armed = 1", "sob_calls = sob_calls + 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "The sound starts over instead of continuing.",
+      "src": { "file": "src/engine/digital.zig", "at": "pub fn start(self: *Sample) void {" }
+    },
+    {
+      "from": "paused",
+      "to": "ready",
+      "event": "start",
+      "guard": "!start_ok",
+      "actions": ["end_armed = 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "The mixer refused, so the sample is marked done.",
+      "src": { "file": "src/engine/digital.zig", "at": "pub fn start(self: *Sample) void {" }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "start",
+      "doc": "The sound is playing already. It is neither rewound nor announced again.",
+      "src": { "file": "src/engine/digital.zig", "at": "// A repeat start of a voice already playing (audibly or awaiting its" }
+    },
+    {
+      "from": "playing",
+      "to": "stopped",
+      "event": "stop",
+      "calls": ["ma_sound_stop"],
+      "doc": "The sound stops in place. No callback runs.",
+      "src": { "file": "src/engine/digital.zig", "at": "// becomes SMP_STOPPED; any other keeps its status." }
+    },
+    {
+      "from": "paused",
+      "to": "stopped",
+      "event": "stop",
+      "calls": ["ma_sound_stop"],
+      "doc": "A paused sample counts as playing, so it can be stopped.",
+      "src": { "file": "src/engine/digital.zig", "at": "return .playing; // MSS: paused samples report SMP_PLAYING" }
+    },
+    {
+      "from": "playing",
+      "to": "done",
+      "event": "finish",
+      "actions": ["end_calls = end_calls + 1"],
+      "calls": ["ma_sound_stop", "fireEobThenEosCallbacks"],
+      "doc": "The sound stops, then the end-of-buffer and end-of-sample callbacks run once each, in this order.",
+      "src": { "file": "src/engine/digital.zig", "at": "// SDK wavefile.cpp AIL_API_end_sample: stop, mark SMP_DONE, and fire" }
+    },
+    {
+      "from": "paused",
+      "to": "done",
+      "event": "finish",
+      "actions": ["end_calls = end_calls + 1"],
+      "calls": ["ma_sound_stop", "fireEobThenEosCallbacks"],
+      "doc": "A paused sample counts as playing, so it can be ended and the callbacks run.",
+      "src": { "file": "src/engine/digital.zig", "at": "/// Fire EOB then EOS (AILSAMPLECB: void callback(HSAMPLE S)). EOB first so" }
+    },
+    {
+      "from": "stopped",
+      "to": "stopped",
+      "event": "finish",
+      "doc": "A stopped sample is over already, so nothing is reported.",
+      "src": { "file": "src/engine/digital.zig", "at": "// not replace it. A stopped sample is likewise already terminal for" }
+    },
+    {
+      "from": "playing",
+      "to": "paused",
+      "event": "pause",
+      "calls": ["ma_sound_stop"],
+      "doc": "The sound stops in place.",
+      "src": { "file": "src/engine/digital.zig", "at": "log(\"Sample.pause: s={*}\\n\", .{self});" }
+    },
+    {
+      "from": "paused",
+      "to": "playing",
+      "event": "resume",
+      "guard": "start_ok",
+      "calls": ["ma_sound_start"],
+      "doc": "The sound continues where it was.",
+      "src": { "file": "src/engine/digital.zig", "at": "// covers a scheduled-but-not-yet-audible start, which status()" }
+    },
+    {
+      "from": "stopped",
+      "to": "playing",
+      "event": "resume",
+      "guard": "start_ok",
+      "calls": ["ma_sound_start"],
+      "doc": "The sound continues where it was stopped. No start callback runs.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Stops in place, no rewind, so AIL_resume_sample continues" }
+    },
+    {
+      "from": "ready",
+      "to": "playing",
+      "event": "resume",
+      "guard": "start_ok",
+      "calls": ["ma_sound_start"],
+      "doc": "A sound that has never played can be started with resume. No start callback runs.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Legacy MSS AIL_resume_sample also starts a newly loaded sample," }
+    },
+    {
+      "from": "done",
+      "to": "playing",
+      "event": "resume",
+      "guard": "start_ok",
+      "calls": ["ma_sound_start"],
+      "doc": "A finished sound plays again.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Resuming a finished sample restarts it: clear SMP_DONE (from" }
+    },
+    {
+      "from": "playing",
+      "to": "done",
+      "event": "end",
+      "guard": "end_armed",
+      "actions": ["end_armed = 0", "end_calls = end_calls + 1"],
+      "calls": ["Sample.eosCallbackBridge"],
+      "doc": "The end is reported once.",
+      "src": { "file": "src/engine/digital.zig", "at": "// All looping is handled manually here (miniaudio looping is disabled)." }
+    },
+    {
+      "from": "playing",
+      "to": "wedged",
+      "event": "end",
+      "guard": "!end_armed",
+      "calls": ["claimEosDelivery"],
+      "doc": "The sound was resumed after an earlier end, and that end has already been reported. This one is taken for a repeat and ignored.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Claim this end delivery first, before any loop spend: a duplicate" }
+    },
+    {
+      "from": "wedged",
+      "to": "wedged",
+      "event": "start",
+      "doc": "The sample still counts as started, so the start is ignored.",
+      "src": { "file": "src/engine/digital.zig", "at": "// miss it; is_started covers it. Re-scheduling clears is_started" }
+    },
+    {
+      "from": "wedged",
+      "to": "wedged",
+      "event": "resume",
+      "doc": "The resume is ignored for the same reason.",
+      "src": { "file": "src/engine/digital.zig", "at": "// A resume of a voice already started is a repeat of the same" }
+    },
+    {
+      "from": "cut-off",
+      "to": "cut-off",
+      "event": "init",
+      "doc": "The status stays SMP_PLAYINGBUTRELEASED for good.",
+      "src": { "file": "src/engine/digital.zig", "at": "// a live handle whose backing device is gone. Checked first because" }
+    },
+    {
+      "from": "orphaned",
+      "to": "orphaned",
+      "event": "init",
+      "doc": "There is no mixer left to reset.",
+      "src": { "file": "src/engine/digital.zig", "at": "pub fn reset(self: *Sample) void {" }
+    },
+    {
+      "from": "*",
+      "to": "empty",
+      "event": "init",
+      "calls": ["Sample.reset"],
+      "doc": "The sound is unloaded and every setting except the user data goes back to its default.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Re-init returns the sample to the fresh SMP_DONE / never-played state." }
+    },
+    {
+      "from": "playing",
+      "to": "cut-off",
+      "event": "driver-close",
+      "calls": ["orphanAtDriverClose"],
+      "doc": "The sound is taken out of the mixer and the handle remembers that it was playing.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.driver_closed_while_playing = true;" }
+    },
+    {
+      "from": "hollow",
+      "to": "cut-off",
+      "event": "driver-close",
+      "calls": ["orphanAtDriverClose"],
+      "doc": "Counting as started is enough to be reported as cut off.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (self.is_started.load(.acquire) or" }
+    },
+    {
+      "from": "wedged",
+      "to": "cut-off",
+      "event": "driver-close",
+      "calls": ["orphanAtDriverClose"],
+      "doc": "Counting as started is enough to be reported as cut off.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (self.is_started.load(.acquire) or" }
+    },
+    {
+      "from": "paused",
+      "to": "orphaned",
+      "event": "driver-close",
+      "calls": ["orphanAtDriverClose"],
+      "doc": "A paused sample does not count as started, so it is not reported as cut off and its status drops to SMP_DONE.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (@hasField(@TypeOf(self.*), \"is_paused\")) self.is_paused.store(false, .release);" }
+    },
+    {
+      "from": "empty",
+      "to": "orphaned",
+      "event": "driver-close",
+      "calls": ["orphanAtDriverClose"],
+      "doc": "The handle stays with the game.",
+      "src": { "file": "src/engine/digital.zig", "at": "fn orphanAtDriverClose(self: anytype) void {" }
+    },
+    {
+      "from": "ready",
+      "to": "orphaned",
+      "event": "driver-close",
+      "calls": ["orphanAtDriverClose"],
+      "doc": "The sound is taken out of the mixer.",
+      "src": { "file": "src/engine/digital.zig", "at": "fn orphanAtDriverClose(self: anytype) void {" }
+    },
+    {
+      "from": "stopped",
+      "to": "orphaned",
+      "event": "driver-close",
+      "calls": ["orphanAtDriverClose"],
+      "doc": "The sound is taken out of the mixer and the status stays SMP_STOPPED.",
+      "src": { "file": "src/engine/digital.zig", "at": "fn orphanAtDriverClose(self: anytype) void {" }
+    },
+    {
+      "from": "done",
+      "to": "orphaned",
+      "event": "driver-close",
+      "calls": ["orphanAtDriverClose"],
+      "doc": "The sound is taken out of the mixer.",
+      "src": { "file": "src/engine/digital.zig", "at": "fn orphanAtDriverClose(self: anytype) void {" }
+    },
+    {
+      "from": "*",
+      "to": "released",
+      "event": "release",
+      "calls": ["claimHandleRelease"],
+      "doc": "The sound and the handle are freed. A playing sound stops without a callback.",
+      "src": { "file": "src/engine/digital.zig", "at": "pub fn deinit(self: *Sample) void {" }
+    }
+  ],
+  "related": [
+    "sample-end-of-play",
+    "sample-scheduled-start",
+    "sample-load",
+    "sample-handle",
+    "stream-status",
+    "quick-status",
+    "sample-3d-playback",
+    "driver-teardown"
+  ],
+  "notes": [
+    "If the mixer refuses to stop a sound, the sample keeps playing and every status stays as it was. The simulator leaves that out.",
+    "On a sample whose driver is gone, AIL_start_sample runs the start callback and does nothing else. Loading a sound into it can crash.",
+    "AIL_sample_status checks in this order: cut off, done, paused, not started, really playing."
+  ],
+  "findings": [
+    "A paused sample reports SMP_PLAYING, while AIL_stream_status reports SMP_STOPPED for the same handle.",
+    "Resuming a sound that has ended naturally plays it once more, but the second end runs no callback and AIL_start_sample is ignored afterwards until the sample is reloaded, reset or released.",
+    "Starting a sample without a sound runs the start callback and returns no error.",
+    "After AIL_stop_sample, loading a new sound leaves the status at SMP_STOPPED until the next start or AIL_init_sample."
+  ]
+}

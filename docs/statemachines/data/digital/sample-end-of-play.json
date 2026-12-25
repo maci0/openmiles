@@ -1,0 +1,236 @@
+{
+  "id": "sample-end-of-play",
+  "title": "Loops and the end of a sample",
+  "subsystem": "digital",
+  "kind": "protocol",
+  "summary": "What the library does each time the mixer reaches the end of a sample: play another pass, report the end, or ignore a repeated report.",
+  "sources": [
+    { "file": "src/engine/digital.zig", "symbol": "Sample.eosCallbackBridge" },
+    { "file": "src/engine/digital.zig", "symbol": "restartLoopOnEnd" },
+    { "file": "src/engine/digital.zig", "symbol": "claimEosDelivery" },
+    { "file": "src/engine/digital.zig", "symbol": "applyLoopCount" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.fireEobThenEosCallbacks" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.setLoopCount" }
+  ],
+  "variables": [
+    {
+      "name": "loop_count",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": -1,
+      "max": 8,
+      "doc": "Count the game passes to AIL_set_sample_loop_count. 0 loops forever, and so does a negative count by design."
+    },
+    { "name": "restart_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the mixer accepts the jump back to the loop start." },
+    { "name": "budget", "role": "internal", "type": "int", "init": 1, "min": -1, "max": 8, "doc": "The loop count stored in the sample." },
+    {
+      "name": "remaining",
+      "role": "output",
+      "type": "int",
+      "init": 1,
+      "min": -1,
+      "max": 8,
+      "doc": "Passes left, as AIL_sample_loop_count reports them."
+    },
+    {
+      "name": "end_armed",
+      "role": "internal",
+      "type": "bool",
+      "init": 1,
+      "doc": "Whether the next end may be acted on. Only AIL_start_sample renews this."
+    },
+    { "name": "eob_calls", "role": "output", "type": "int", "init": 0, "min": 0, "doc": "Times the end-of-buffer callback has run." },
+    { "name": "eos_calls", "role": "output", "type": "int", "init": 0, "min": 0, "doc": "Times the end-of-sample callback has run." }
+  ],
+  "events": [
+    { "id": "set-count", "label": "AIL_set_sample_loop_count", "doc": "The game sets the number of passes." },
+    { "id": "start", "label": "AIL_start_sample", "doc": "The game plays the sample." },
+    { "id": "end", "label": "The mixer reaches the end", "doc": "The last frame of the sound or of its loop block has been played." },
+    { "id": "finish", "label": "AIL_end_sample", "doc": "The game ends the sample early." },
+    { "id": "init", "label": "AIL_init_sample", "doc": "The game resets the sample." }
+  ],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Not playing", "doc": "The sample is loaded and has not been started." },
+    { "id": "playing", "label": "Playing", "doc": "The sound is in the mix." },
+    {
+      "id": "claiming",
+      "label": "Is this end new?",
+      "doc": "The mixer may report the same end more than once, so each end has to be claimed.",
+      "kind": "choice"
+    },
+    { "id": "counting", "label": "Another pass?", "doc": "The passes that are left decide.", "kind": "choice" },
+    {
+      "id": "restarting",
+      "label": "Jumping back",
+      "doc": "The library seeks to the loop start and starts the sound again.",
+      "kind": "choice"
+    },
+    { "id": "done", "label": "Done", "value": "SMP_DONE = 2", "doc": "The end has been reported." },
+    {
+      "id": "wedged",
+      "label": "Ended without notice",
+      "value": "SMP_DONE = 2",
+      "doc": "The sound is silent, nothing was reported, and the sample still counts as started."
+    }
+  ],
+  "transitions": [
+    {
+      "from": "*",
+      "to": "*",
+      "event": "set-count",
+      "actions": ["budget = loop_count", "remaining = loop_count"],
+      "calls": ["applyLoopCount"],
+      "doc": "The count takes effect at once, also in the middle of a pass. Setting 1 ends an endless loop after the current pass.",
+      "src": { "file": "src/engine/digital.zig", "at": "pub fn setLoopCount(self: *Sample, count: i32) void {" }
+    },
+    {
+      "from": "idle",
+      "to": "playing",
+      "event": "start",
+      "actions": ["remaining = budget", "end_armed = 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "The stored count is loaded and the end claim is renewed.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Arm this play's end delivery: a duplicate bridge fire of the same" }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "start",
+      "doc": "The sample is playing already, so nothing changes.",
+      "src": { "file": "src/engine/digital.zig", "at": "// A repeat start of a voice already playing (audibly or awaiting its" }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "end",
+      "guard": "remaining == 0",
+      "doc": "With a count of 0 the mixer wraps by itself and never tells the library.",
+      "src": { "file": "src/engine/digital.zig", "at": "ma.ma_sound_set_looping(sound, if (count == 0) ma.MA_TRUE else ma.MA_FALSE);" }
+    },
+    {
+      "from": "playing",
+      "to": "claiming",
+      "event": "end",
+      "guard": "remaining != 0",
+      "calls": ["Sample.eosCallbackBridge"],
+      "doc": "The mixer stops the sound and calls the library on the audio thread.",
+      "src": { "file": "src/engine/digital.zig", "at": "const self: *Sample = @ptrCast(@alignCast(pUserData.?));" }
+    },
+    {
+      "from": "claiming",
+      "to": "wedged",
+      "guard": "!end_armed",
+      "doc": "This play has used up its one claim, so the end is taken for a repeat and dropped.",
+      "src": { "file": "src/engine/digital.zig", "at": "return self.eos_claim.cmpxchgStrong(false, true, .acq_rel, .acquire) == null;" }
+    },
+    {
+      "from": "claiming",
+      "to": "counting",
+      "guard": "end_armed",
+      "actions": ["end_armed = 0"],
+      "calls": ["claimEosDelivery"],
+      "doc": "The end is claimed.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Claim this end delivery first, before any loop spend: a duplicate" }
+    },
+    {
+      "from": "counting",
+      "to": "done",
+      "guard": "remaining == 1",
+      "actions": ["remaining = 0", "eob_calls = eob_calls + 1", "eos_calls = eos_calls + 1"],
+      "calls": ["fireEobThenEosCallbacks"],
+      "doc": "That was the last pass. The count reads 0 and both callbacks run, end-of-buffer first.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (remaining == 1) {" }
+    },
+    {
+      "from": "counting",
+      "to": "restarting",
+      "guard": "remaining != 1",
+      "actions": ["remaining = remaining - (remaining > 1)"],
+      "calls": ["ma_sound_seek_to_pcm_frame"],
+      "doc": "More passes are due. A negative count is not counted down.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (remaining > 1) _ = self.loops_remaining.fetchSub(1, .acq_rel);" }
+    },
+    {
+      "from": "restarting",
+      "to": "playing",
+      "guard": "restart_ok",
+      "calls": ["ma_sound_start"],
+      "doc": "The next pass begins at the loop start. The claim is not renewed, so the end of this pass will be dropped.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"restartLoopOnEnd: restarting at loop frame {d} failed ({d}: {s}); the sound ends here\\n\", .{ self.loop_start_frame, start_result, maResultDescription(start_result) });"
+      }
+    },
+    {
+      "from": "restarting",
+      "to": "done",
+      "guard": "!restart_ok",
+      "actions": ["remaining = 0", "eob_calls = eob_calls + 1", "eos_calls = eos_calls + 1"],
+      "calls": ["fireEobThenEosCallbacks"],
+      "doc": "The loop start lies outside the sound, or the mixer refuses. The sound ends here and the callbacks run.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"restartLoopOnEnd: seek to loop frame {d} failed ({d}: {s}); the sound ends here\\n\", .{ self.loop_start_frame, seek_result, maResultDescription(seek_result) });"
+      }
+    },
+    {
+      "from": "done",
+      "to": "playing",
+      "event": "start",
+      "actions": ["remaining = budget", "end_armed = 1"],
+      "calls": ["ma_sound_start"],
+      "doc": "The sample starts over with its full count.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Arm this play's end delivery: a duplicate bridge fire of the same" }
+    },
+    {
+      "from": "done",
+      "to": "done",
+      "event": "end",
+      "doc": "A repeated report of the same end changes nothing.",
+      "src": { "file": "src/engine/digital.zig", "at": "// terminal repeat; the is_done CAS below stays the single-winner" }
+    },
+    {
+      "from": "playing",
+      "to": "done",
+      "event": "finish",
+      "actions": ["eob_calls = eob_calls + 1", "eos_calls = eos_calls + 1"],
+      "calls": ["fireEobThenEosCallbacks"],
+      "doc": "Both callbacks run, whatever the count says.",
+      "src": { "file": "src/engine/digital.zig", "at": "// the single-winner claim: two concurrent ends (or the EOS bridge" }
+    },
+    {
+      "from": "wedged",
+      "to": "wedged",
+      "event": "start",
+      "doc": "The sample still counts as started, so the start is ignored.",
+      "src": { "file": "src/engine/digital.zig", "at": "// miss it; is_started covers it. Re-scheduling clears is_started" }
+    },
+    {
+      "from": "wedged",
+      "to": "wedged",
+      "event": "finish",
+      "doc": "The status is SMP_DONE, so there is nothing to end.",
+      "src": { "file": "src/engine/digital.zig", "at": "// EOB then EOS once unless already done. No rewind (AIL_start_sample" }
+    },
+    {
+      "from": "*",
+      "to": "idle",
+      "event": "init",
+      "actions": ["budget = 1", "remaining = 1"],
+      "calls": ["Sample.reset"],
+      "doc": "The sample is empty again and its loop count is 1.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.loops_remaining.store(1, .release);" }
+    }
+  ],
+  "related": ["sample-playback", "loop-block", "sample-3d-playback", "stream-status", "quick-status"],
+  "notes": [
+    "The callbacks run on the audio thread when the sound ends by itself and on the game's thread when it calls AIL_end_sample.",
+    "The library claims each end because the mixer repeats its report on every step while the sound sits at its end."
+  ],
+  "findings": [
+    "A sample with a loop count of 2 or more, or below 0, plays exactly two passes. The first end uses up the claim, the second end is dropped as a repeat, no callback runs, and AIL_start_sample does nothing until the sample is reset or reloaded. Counts of 0 and 1 work.",
+    "After a normal end AIL_sample_loop_count returns 0, the same value that means endless when it is set."
+  ]
+}

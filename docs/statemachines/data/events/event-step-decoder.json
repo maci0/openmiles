@@ -1,0 +1,360 @@
+{
+  "id": "event-step-decoder",
+  "title": "Reading an event step by step",
+  "subsystem": "events",
+  "kind": "dispatcher",
+  "summary": "AIL_next_event_step reads one step of an event text into a structure and returns the place where the next one starts. The first character of a step is its type: the type number added to the character 0.",
+  "since": "8",
+  "sources": [
+    { "file": "src/engine/event.zig", "symbol": "nextStep" },
+    { "file": "src/engine/event.zig", "symbol": "nextStepDepth" },
+    { "file": "src/engine/event.zig", "symbol": "Decoder" },
+    { "file": "src/engine/event.zig", "symbol": "StepType" },
+    { "file": "src/engine/event.zig", "symbol": "max_version_headers" },
+    { "file": "src/engine/event.zig", "symbol": "CURRENT_EVENT_VERSION" },
+    { "file": "src/api/v8.zig", "symbol": "AIL_next_event_step" }
+  ],
+  "variables": [
+    { "name": "versionOk", "role": "input", "type": "bool", "init": 1, "doc": "The header names version 4." },
+    {
+      "name": "stepFollows",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "A step stands right behind the header, on the same line."
+    },
+    {
+      "name": "fieldOk",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The next field parses, and its text fits in the caller's buffer."
+    },
+    {
+      "name": "kind",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 16,
+      "doc": "Type number of the step in the structure; 0 before the first one."
+    },
+    {
+      "name": "left",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 23,
+      "doc": "Fields of this step still to be read."
+    },
+    {
+      "name": "headers",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 4,
+      "doc": "Version headers seen in this call."
+    },
+    {
+      "name": "steps",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 20,
+      "doc": "Steps returned so far."
+    }
+  ],
+  "events": [
+    {
+      "id": "version",
+      "label": "'9' version header",
+      "doc": "The text starts with 9;4; as every event does."
+    },
+    {
+      "id": "start",
+      "label": "'1' start sound",
+      "doc": "Plays a sound, with its preset, labels, delay and volume range."
+    },
+    { "id": "control", "label": "'2' control sounds", "doc": "Stops or changes sounds that carry a label." },
+    { "id": "env", "label": "'3' apply environment", "doc": "Switches to an environment preset." },
+    { "id": "comment", "label": "'4' comment", "doc": "Holds a note for people." },
+    { "id": "cache", "label": "'5' cache sounds", "doc": "Loads a list of sounds ahead of time." },
+    { "id": "purge", "label": "'6' purge sounds", "doc": "Lets go of a list of sounds." },
+    { "id": "limits", "label": "'7' sound limits", "doc": "Sets how many sounds with a label may play." },
+    { "id": "persist", "label": "'8' persist preset", "doc": "Applies a preset to sounds that start later." },
+    { "id": "ramp", "label": "':' ramp", "doc": "Moves a value over a time span." },
+    {
+      "id": "blend",
+      "label": "';' blend",
+      "doc": "Mixes sounds by a variable. This one has a single range; up to ten are read."
+    },
+    { "id": "clear", "label": "'<' clear state", "doc": "Drops the persisted state." },
+    { "id": "exec", "label": "'=' run event", "doc": "Runs another event by name." },
+    { "id": "enable-limit", "label": "'>' enable limit", "doc": "Switches to a named set of limits." },
+    { "id": "lfo", "label": "'?' oscillator", "doc": "Lets a value swing up and down." },
+    { "id": "move-var", "label": "'@' move variable", "doc": "Changes a variable over time." },
+    {
+      "id": "line",
+      "label": "Line break",
+      "doc": "A bank written with line breaks has one between two steps."
+    },
+    { "id": "stray", "label": "Any other character", "doc": "The character stands for no step type." },
+    { "id": "end", "label": "End of the text", "doc": "Nothing is left." }
+  ],
+  "initial": "boundary",
+  "states": [
+    { "id": "boundary", "label": "At a step", "doc": "The next character is a step type.", "kind": "normal" },
+    { "id": "header", "label": "Check the version", "doc": "Only version 4 is understood.", "kind": "choice" },
+    {
+      "id": "body",
+      "label": "Read the fields",
+      "doc": "Each step type has a fixed list of fields, and text fields are copied behind the structure.",
+      "kind": "choice"
+    },
+    {
+      "id": "stop",
+      "label": "NULL returned",
+      "doc": "The walk is over, for a good reason or a bad one.",
+      "kind": "final"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "boundary",
+      "to": "stop",
+      "event": "end",
+      "doc": "The whole event has been read.",
+      "src": { "file": "src/engine/event.zig", "at": "if (cursor[0] == 0) return null;" }
+    },
+    {
+      "from": "boundary",
+      "to": "boundary",
+      "event": "line",
+      "doc": "Line breaks between steps are passed over.",
+      "src": {
+        "file": "src/engine/event.zig",
+        "at": "while (cursor[0] == '\\r' or cursor[0] == '\\n') cursor += 1;"
+      }
+    },
+    {
+      "from": "boundary",
+      "to": "stop",
+      "event": "stray",
+      "doc": "The rest of the event is given up.",
+      "src": {
+        "file": "src/engine/event.zig",
+        "at": "if (t < @backingInt(StepType.start_sound) or t > @backingInt(StepType.move_var)) return null;"
+      }
+    },
+    {
+      "from": "boundary",
+      "to": "header",
+      "event": "version",
+      "doc": "The header is not returned as a step; the reader goes on to the step behind it.",
+      "src": { "file": "src/engine/event.zig", "at": ".version => {" }
+    },
+    {
+      "from": "header",
+      "to": "stop",
+      "guard": "headers >= 4",
+      "doc": "A text with five headers in a row is a trick, not an event.",
+      "src": { "file": "src/engine/event.zig", "at": "if (version_headers >= max_version_headers) return null;" }
+    },
+    {
+      "from": "header",
+      "to": "stop",
+      "guard": "!versionOk",
+      "doc": "Another version is refused.",
+      "src": { "file": "src/engine/event.zig", "at": "if (ver != CURRENT_EVENT_VERSION) return null;" }
+    },
+    {
+      "from": "header",
+      "to": "stop",
+      "guard": "!stepFollows",
+      "doc": "The text ends here, or the line does.",
+      "src": {
+        "file": "src/engine/event.zig",
+        "at": "if (d.p[0] == 0 or d.p[0] == '\\r' or d.p[0] == '\\n') return null;"
+      }
+    },
+    {
+      "from": "header",
+      "to": "boundary",
+      "actions": [ "headers = headers + 1" ],
+      "doc": "The step behind the header is read in the same call.",
+      "src": {
+        "file": "src/engine/event.zig",
+        "at": "return nextStepDepth(@ptrCast(d.p), step, scratch, version_headers + 1);"
+      }
+    },
+    {
+      "from": "boundary",
+      "to": "body",
+      "event": "start",
+      "guard": "steps < 20",
+      "actions": [ "kind = 1", "left = 23" ],
+      "doc": "This step has 23 fields.",
+      "src": { "file": "src/engine/event.zig", "at": "d.copyField(&s.soundname);" }
+    },
+    {
+      "from": "boundary",
+      "to": "body",
+      "event": "control",
+      "guard": "steps < 20",
+      "actions": [ "kind = 2", "left = 9" ],
+      "doc": "This step has 9 fields.",
+      "src": { "file": "src/engine/event.zig", "at": "d.copyField(&step.u.control.labels);" }
+    },
+    {
+      "from": "boundary",
+      "to": "body",
+      "event": "env",
+      "guard": "steps < 20",
+      "actions": [ "kind = 3", "left = 2" ],
+      "doc": "This step has 2 fields.",
+      "src": { "file": "src/engine/event.zig", "at": "d.copyField(&step.u.env.envname);" }
+    },
+    {
+      "from": "boundary",
+      "to": "body",
+      "event": "comment",
+      "guard": "steps < 20",
+      "actions": [ "kind = 4", "left = 1" ],
+      "doc": "This step has one field.",
+      "src": { "file": "src/engine/event.zig", "at": "d.copyField(&step.u.comment.comment);" }
+    },
+    {
+      "from": "boundary",
+      "to": "body",
+      "event": "cache",
+      "guard": "steps < 20",
+      "actions": [ "kind = 5", "left = 2" ],
+      "doc": "This step has 2 fields.",
+      "src": { "file": "src/engine/event.zig", "at": "d.parseNameList(&step.u.load);" }
+    },
+    {
+      "from": "boundary",
+      "to": "body",
+      "event": "purge",
+      "guard": "steps < 20",
+      "actions": [ "kind = 6", "left = 2" ],
+      "doc": "This step has 2 fields.",
+      "src": { "file": "src/engine/event.zig", "at": "d.copyField(&step.u.load.lib);" }
+    },
+    {
+      "from": "boundary",
+      "to": "body",
+      "event": "limits",
+      "guard": "steps < 20",
+      "actions": [ "kind = 7", "left = 2" ],
+      "doc": "This step has 2 fields.",
+      "src": { "file": "src/engine/event.zig", "at": "d.copyField(&step.u.limits.name);" }
+    },
+    {
+      "from": "boundary",
+      "to": "body",
+      "event": "persist",
+      "guard": "steps < 20",
+      "actions": [ "kind = 8", "left = 4" ],
+      "doc": "This step has 4 fields.",
+      "src": { "file": "src/engine/event.zig", "at": "d.copyField(&step.u.persist.presetname);" }
+    },
+    {
+      "from": "boundary",
+      "to": "body",
+      "event": "ramp",
+      "guard": "steps < 20",
+      "actions": [ "kind = 10", "left = 7" ],
+      "doc": "This step has 7 fields.",
+      "src": { "file": "src/engine/event.zig", "at": "d.copyField(&step.u.ramp.name);" }
+    },
+    {
+      "from": "boundary",
+      "to": "body",
+      "event": "blend",
+      "guard": "steps < 20",
+      "actions": [ "kind = 11", "left = 8" ],
+      "doc": "This step has 8 fields.",
+      "src": { "file": "src/engine/event.zig", "at": "const n: usize = @intCast(@min(@max(count, 0), 10));" }
+    },
+    {
+      "from": "boundary",
+      "to": "body",
+      "event": "clear",
+      "guard": "steps < 20",
+      "actions": [ "kind = 12", "left = 0" ],
+      "doc": "This step has no fields.",
+      "src": { "file": "src/engine/event.zig", "at": ".clear_state => {" }
+    },
+    {
+      "from": "boundary",
+      "to": "body",
+      "event": "exec",
+      "guard": "steps < 20",
+      "actions": [ "kind = 13", "left = 1" ],
+      "doc": "This step has one field.",
+      "src": { "file": "src/engine/event.zig", "at": "d.copyField(&step.u.exec.eventname);" }
+    },
+    {
+      "from": "boundary",
+      "to": "body",
+      "event": "enable-limit",
+      "guard": "steps < 20",
+      "actions": [ "kind = 14", "left = 1" ],
+      "doc": "This step has one field.",
+      "src": { "file": "src/engine/event.zig", "at": "d.copyField(&step.u.enablelimit.limitname);" }
+    },
+    {
+      "from": "boundary",
+      "to": "body",
+      "event": "lfo",
+      "guard": "steps < 20",
+      "actions": [ "kind = 15", "left = 9" ],
+      "doc": "This step has 9 fields.",
+      "src": { "file": "src/engine/event.zig", "at": "d.copyField(&step.u.setlfo.name);" }
+    },
+    {
+      "from": "boundary",
+      "to": "body",
+      "event": "move-var",
+      "guard": "steps < 20",
+      "actions": [ "kind = 16", "left = 8" ],
+      "doc": "This step has 8 fields.",
+      "src": { "file": "src/engine/event.zig", "at": "d.copyField(&step.u.movevar.name);" }
+    },
+    {
+      "from": "body",
+      "to": "body",
+      "guard": "left > 0 && fieldOk",
+      "actions": [ "left = left - 1" ],
+      "doc": "One field is read up to its semicolon.",
+      "src": { "file": "src/engine/event.zig", "at": "fn setupString(self: *Decoder, x: *MSSStringC) void {" }
+    },
+    {
+      "from": "body",
+      "to": "stop",
+      "guard": "left > 0",
+      "doc": "A number that does not parse, a missing field or a full buffer spoils the step.",
+      "src": { "file": "src/engine/event.zig", "at": "if (d.overflow) return null;" }
+    },
+    {
+      "from": "body",
+      "to": "boundary",
+      "actions": [ "steps = steps + 1", "headers = 0" ],
+      "doc": "The place of the next step is returned. The next call starts there.",
+      "src": { "file": "src/engine/event.zig", "at": "return @ptrCast(d.p);" }
+    }
+  ],
+  "related": [ "event-constructor", "event-enqueue" ],
+  "notes": [
+    "The model stops at 20 steps. Fields are read one by one here, while the library reads the whole step before it gives up."
+  ],
+  "findings": [
+    "The end of an event and a damaged step both return NULL, so a caller cannot tell a complete event from a cut one. The structure is still handed out in both cases.",
+    "A line break right behind the header ends the event before its first step, although line breaks between steps are fine. A bank that writes 9;4; on its own line has events that do nothing.",
+    "An empty number field reads as 0, but a field with letters in it spoils the step."
+  ]
+}

@@ -1,0 +1,244 @@
+{
+  "id": "stream-open",
+  "title": "Opening a stream",
+  "subsystem": "stream",
+  "kind": "dispatcher",
+  "summary": "AIL_open_stream decides where the sound comes from: a memory address, the game's own file callbacks, a Windows file handle hidden in the name, or a plain file. Whatever the source, the whole file ends up in memory.",
+  "sources": [
+    { "file": "src/api/stream.zig", "symbol": "AIL_open_stream" },
+    { "file": "src/api/stream.zig", "symbol": "handleFromStreamName" },
+    { "file": "src/api/stream.zig", "symbol": "readRiffFromHandle" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.loadFromFile" }
+  ],
+  "variables": [
+    { "name": "driver_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the game passed an open digital driver." },
+    {
+      "name": "name",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 3,
+      "doc": "What the file name is: 0 null, 1 an ordinary path, 2 two or four backslashes and a number, 3 a name with no terminator within the path limit."
+    },
+    {
+      "name": "stream_mem",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": -1,
+      "max": 1000,
+      "doc": "The stream_mem argument, used as an address when the name is null."
+    },
+    { "name": "room", "role": "input", "type": "bool", "init": 1, "doc": "Whether the driver has fewer than 1024 samples." },
+    {
+      "name": "callbacks",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "Whether the game installed its own file callbacks with AIL_set_file_callbacks."
+    },
+    { "name": "disk_handle", "role": "input", "type": "bool", "init": 1, "doc": "Whether the Windows handle belongs to a disk file." },
+    { "name": "read_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the bytes can be read whole." },
+    { "name": "decodes", "role": "input", "type": "bool", "init": 1, "doc": "Whether a decoder accepts the bytes." },
+    { "name": "opened", "role": "output", "type": "bool", "init": 0, "doc": "Whether the game gets a stream handle." }
+  ],
+  "events": [{"id": "open", "label": "AIL_open_stream", "doc": "The game opens a stream."}],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Waiting", "doc": "No stream has been asked for." },
+    {
+      "id": "arguments",
+      "label": "Checking the arguments",
+      "doc": "The last error is cleared and the driver and the name are checked.",
+      "kind": "choice"
+    },
+    { "id": "source", "label": "Choosing the source", "doc": "A sample has been allocated to carry the stream.", "kind": "choice" },
+    {
+      "id": "memory",
+      "label": "From memory",
+      "doc": "The format is recognised from the first bytes, because no length was given.",
+      "kind": "choice"
+    },
+    { "id": "callback", "label": "Through the game's callbacks", "doc": "The game's own file system reads the whole file.", "kind": "choice" },
+    { "id": "handle", "label": "From a file handle", "doc": "The library reads from the handle's current position.", "kind": "choice" },
+    { "id": "file", "label": "From a file", "doc": "The file is read whole into memory.", "kind": "choice" },
+    { "id": "open", "label": "Open", "doc": "The game has a handle; the stream is stopped at the beginning.", "kind": "final" },
+    { "id": "failed", "label": "Refused", "doc": "The call returned null, freed the sample and set the last error.", "kind": "final" }
+  ],
+  "transitions": [
+    {
+      "from": "idle",
+      "to": "arguments",
+      "event": "open",
+      "actions": ["opened = 0"],
+      "calls": ["clearLastError"],
+      "doc": "The request clears the previous error.",
+      "src": { "file": "src/api/stream.zig", "at": "AIL_open_stream(driver={*}, filename='{s}', stream_mem={d})" }
+    },
+    {
+      "from": "arguments",
+      "to": "failed",
+      "guard": "!driver_ok",
+      "doc": "A null driver is refused.",
+      "src": { "file": "src/api/stream.zig", "at": "openmiles.setLastError(\"AIL_open_stream: driver is null\");" }
+    },
+    {
+      "from": "arguments",
+      "to": "failed",
+      "guard": "driver_ok && name == 3",
+      "doc": "A name without an end is refused before it can be logged or opened.",
+      "src": {
+        "file": "src/api/stream.zig",
+        "at": "const file_str = if (filename_opt) |ptr| (openmiles.boundedCString(ptr, std.fs.max_path_bytes) orelse {"
+      }
+    },
+    {
+      "from": "arguments",
+      "to": "failed",
+      "guard": "driver_ok && name != 3 && !room",
+      "doc": "The driver has 1024 samples already.",
+      "src": { "file": "src/api/stream.zig", "at": "openmiles.setLastError(\"Failed to allocate stream sample\");" }
+    },
+    {
+      "from": "arguments",
+      "to": "source",
+      "guard": "driver_ok && name != 3 && room",
+      "calls": ["Sample.init"],
+      "doc": "A stream handle is an ordinary sample underneath.",
+      "src": { "file": "src/api/stream.zig", "at": "const s = openmiles.Sample.init(driver) catch |err| {" }
+    },
+    {
+      "from": "source",
+      "to": "memory",
+      "guard": "name == 0 && stream_mem > 0",
+      "doc": "With no name, a positive stream_mem is the address of a sound in memory.",
+      "src": { "file": "src/api/stream.zig", "at": "if (stream_mem > 0) {" }
+    },
+    {
+      "from": "source",
+      "to": "failed",
+      "guard": "name == 0 && stream_mem <= 0",
+      "doc": "No name and no address leave nothing to open.",
+      "src": { "file": "src/api/stream.zig", "at": "openmiles.setLastError(\"Null filename and null stream_mem\");" }
+    },
+    {
+      "from": "source",
+      "to": "callback",
+      "guard": "name != 0 && callbacks",
+      "calls": ["fileCallbackReadAll"],
+      "doc": "The game's callbacks replace the file system for every name, handle names included.",
+      "src": { "file": "src/api/stream.zig", "at": "if (openmiles.currentFileCallbacks() != null) {" }
+    },
+    {
+      "from": "source",
+      "to": "handle",
+      "guard": "name == 2 && !callbacks",
+      "doc": "A name such as \\\\1234 means an open Windows file handle.",
+      "src": { "file": "src/api/stream.zig", "at": "if (handleFromStreamName(file_str)) |h| {" }
+    },
+    {
+      "from": "source",
+      "to": "file",
+      "guard": "name != 0 && name != 2 && !callbacks",
+      "calls": ["Sample.loadFromFile"],
+      "doc": "An ordinary path goes to the disk.",
+      "src": { "file": "src/api/stream.zig", "at": "log(\"AIL_open_stream: loading via loadFromFile\\n\", .{});" }
+    },
+    {
+      "from": "memory",
+      "to": "open",
+      "guard": "decodes",
+      "actions": ["opened = 1"],
+      "calls": ["loadFromUnownedMemoryUnknownSize"],
+      "doc": "The sound is played from the game's memory, which must stay valid.",
+      "src": { "file": "src/api/stream.zig", "at": "log(\"AIL_open_stream: Success via memory pointer\\n\", .{});" }
+    },
+    {
+      "from": "memory",
+      "to": "failed",
+      "guard": "!decodes",
+      "doc": "The bytes are not a sound the library recognises.",
+      "src": { "file": "src/api/stream.zig", "at": "openmiles.setLastError(\"Failed to load stream from memory block\");" }
+    },
+    {
+      "from": "callback",
+      "to": "failed",
+      "guard": "!read_ok",
+      "doc": "The game's callbacks could not deliver the file, and the disk is not tried instead.",
+      "src": { "file": "src/api/stream.zig", "at": "log(\"AIL_open_stream: fileCallbackReadAll failed ({any})\\n\", .{err});" }
+    },
+    {
+      "from": "callback",
+      "to": "failed",
+      "guard": "read_ok && !decodes",
+      "doc": "The file arrived but does not decode.",
+      "src": { "file": "src/api/stream.zig", "at": "openmiles.setLastError(\"Failed to load stream from callback buffer\");" }
+    },
+    {
+      "from": "callback",
+      "to": "open",
+      "guard": "read_ok && decodes",
+      "actions": ["opened = 1"],
+      "calls": ["loadFromOwnedMemory"],
+      "doc": "The stream owns the buffer that was read.",
+      "src": { "file": "src/api/stream.zig", "at": "log(\"AIL_open_stream: Success via custom callbacks\\n\", .{});" }
+    },
+    {
+      "from": "handle",
+      "to": "failed",
+      "guard": "!disk_handle",
+      "doc": "Pipes, consoles and devices are refused.",
+      "src": { "file": "src/api/stream.zig", "at": "log(\"AIL_open_stream: refusing handle stream: not a disk file handle\\n\", .{});" }
+    },
+    {
+      "from": "handle",
+      "to": "failed",
+      "guard": "disk_handle && !read_ok",
+      "doc": "Only RIFF data can be read this way, because its header gives the length to read.",
+      "src": { "file": "src/api/stream.zig", "at": "if (!std.mem.eql(u8, hdr[0..4], \"RIFF\")) return error.NotRiff;" }
+    },
+    {
+      "from": "handle",
+      "to": "failed",
+      "guard": "disk_handle && read_ok && !decodes",
+      "doc": "The RIFF data was read but does not decode.",
+      "src": { "file": "src/api/stream.zig", "at": "openmiles.setLastError(\"Failed to load stream from file handle\");" }
+    },
+    {
+      "from": "handle",
+      "to": "open",
+      "guard": "disk_handle && read_ok && decodes",
+      "actions": ["opened = 1"],
+      "calls": ["readRiffFromHandle", "loadFromOwnedMemory"],
+      "doc": "The handle stays the game's and is left where the read ended.",
+      "src": { "file": "src/api/stream.zig", "at": "log(\"AIL_open_stream: Success via file handle\\n\", .{});" }
+    },
+    {
+      "from": "file",
+      "to": "failed",
+      "guard": "!read_ok || !decodes",
+      "doc": "The file is missing, empty, over 256 MiB, cut short during the read or not decodable.",
+      "src": { "file": "src/api/stream.zig", "at": "log(\"AIL_open_stream: loadFromFile failed ({any})\\n\", .{err});" }
+    },
+    {
+      "from": "file",
+      "to": "open",
+      "guard": "read_ok && decodes",
+      "actions": ["opened = 1"],
+      "calls": ["loadFromOwnedMemory"],
+      "doc": "The stream owns the bytes of the whole file.",
+      "src": { "file": "src/api/stream.zig", "at": "log(\"AIL_open_stream: Success via loadFromFile\\n\", .{});" }
+    }
+  ],
+  "related": ["stream-status", "sample-load", "image-detection", "last-error"],
+  "notes": [
+    "LithTech games such as NOLF use the handle form to stream a sound out of the middle of an archive.",
+    "The handle branch exists only in the Windows build."
+  ],
+  "findings": [
+    "Nothing is streamed from disk. The whole file is read during AIL_open_stream, so opening a long piece of music takes the time and memory of a full load, and the stream_mem size only matters when the name is null.",
+    "Every disk failure reads Failed to open stream file. Whether the file was missing, empty, too large or not audio is only in the log.",
+    "Once the game installs file callbacks, a file they cannot find is an error even when it exists on disk."
+  ]
+}

@@ -1,0 +1,252 @@
+{
+  "id": "redbook-drive",
+  "title": "Redbook drive",
+  "subsystem": "redbook",
+  "kind": "lifecycle",
+  "summary": "A pretend CD drive with no tracks and no sound. It keeps a clock and a state so that games which insist on CD music carry on without a disc.",
+  "sources": [
+    { "file": "src/engine/redbook.zig", "symbol": "Redbook.play" },
+    { "file": "src/engine/redbook.zig", "symbol": "Redbook.pause" },
+    { "file": "src/engine/redbook.zig", "symbol": "Redbook.resumePlayback" },
+    { "file": "src/engine/redbook.zig", "symbol": "Redbook.getPosition" },
+    { "file": "src/api/redbook.zig", "symbol": "AIL_redbook_status" }
+  ],
+  "variables": [
+    { "name": "open_drives", "role": "input", "type": "int", "init": 0, "min": 0, "max": 16, "doc": "Other Redbook handles already open." },
+    {
+      "name": "start",
+      "role": "input",
+      "type": "int",
+      "init": 30000,
+      "min": 0,
+      "max": 120000,
+      "doc": "Start offset for the next AIL_redbook_play, in milliseconds."
+    },
+    {
+      "name": "end",
+      "role": "input",
+      "type": "int",
+      "init": 35000,
+      "min": 0,
+      "max": 120000,
+      "doc": "End offset for the next AIL_redbook_play, in milliseconds."
+    },
+    { "name": "range_start", "role": "internal", "type": "int", "init": 0, "min": 0, "doc": "Start offset of the current play." },
+    {
+      "name": "range_end",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "doc": "End offset of the current play, stored but never checked."
+    },
+    { "name": "position", "role": "output", "type": "int", "init": 0, "min": 0, "doc": "What AIL_redbook_position returns, in milliseconds." },
+    { "name": "returned", "role": "output", "type": "int", "init": 0, "min": 0, "max": 1, "doc": "What the last transport call returned." }
+  ],
+  "events": [
+    { "id": "open", "label": "AIL_redbook_open", "doc": "The game opens a drive." },
+    { "id": "play", "label": "AIL_redbook_play", "doc": "The game plays a range of the disc." },
+    { "id": "pause", "label": "AIL_redbook_pause", "doc": "The game pauses the disc." },
+    { "id": "resume", "label": "AIL_redbook_resume", "doc": "The game continues the disc." },
+    { "id": "stop", "label": "AIL_redbook_stop", "doc": "The game stops the disc; AIL_redbook_eject does the same." },
+    { "id": "second", "label": "A second passes", "doc": "The library clock moves on by one second." },
+    { "id": "close", "label": "AIL_redbook_close", "doc": "The game closes the drive." }
+  ],
+  "initial": "closed",
+  "states": [
+    {
+      "id": "closed",
+      "label": "Closed",
+      "value": "REDBOOK_ERROR = 3",
+      "doc": "No drive handle exists; asking a null handle for its status gives REDBOOK_ERROR."
+    },
+    { "id": "opening", "label": "Opening", "doc": "The library checks its ceiling of 16 handles.", "kind": "choice" },
+    { "id": "stopped", "label": "Stopped", "value": "REDBOOK_STOPPED = 0", "doc": "The drive is idle at position 0." },
+    { "id": "playing", "label": "Playing", "value": "REDBOOK_PLAYING = 1", "doc": "The position follows the clock and nothing is heard." },
+    { "id": "paused", "label": "Paused", "value": "REDBOOK_PAUSED = 2", "doc": "The position is frozen." }
+  ],
+  "transitions": [
+    {
+      "from": "closed",
+      "to": "opening",
+      "event": "open",
+      "calls": ["Redbook.init"],
+      "doc": "Any drive number is accepted; there is no hardware to look for.",
+      "src": { "file": "src/api/redbook.zig", "at": "pub fn AIL_redbook_open(drive: u32) callconv(.winapi) ?*openmiles.Redbook {" }
+    },
+    {
+      "from": "opening",
+      "to": "closed",
+      "guard": "open_drives >= 16",
+      "doc": "Sixteen drives are open already, so the call returns null.",
+      "src": { "file": "src/engine/redbook.zig", "at": "return error.TooManyRedbooks;" }
+    },
+    {
+      "from": "opening",
+      "to": "stopped",
+      "guard": "open_drives < 16",
+      "actions": ["position = 0"],
+      "doc": "A new drive starts out stopped.",
+      "src": { "file": "src/engine/redbook.zig", "at": "handle_registry.trackLiveHandle(.redbook, @intFromPtr(self));" }
+    },
+    {
+      "from": "stopped",
+      "to": "playing",
+      "event": "play",
+      "actions": ["range_start = start", "range_end = end", "position = start", "returned = 1"],
+      "doc": "The range is stored and the clock starts at its beginning.",
+      "src": { "file": "src/engine/redbook.zig", "at": "self.play_start_ms = nowMs();" }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "play",
+      "guard": "range_start == start && range_end == end",
+      "actions": ["returned = 1"],
+      "doc": "Playing the same range again is a repeat of the running play, so nothing restarts.",
+      "src": { "file": "src/engine/redbook.zig", "at": "if (self.status != .stopped and" }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "play",
+      "guard": "range_start != start || range_end != end",
+      "actions": ["range_start = start", "range_end = end", "position = start", "returned = 1"],
+      "doc": "A different range is a new play.",
+      "src": { "file": "src/engine/redbook.zig", "at": "self.start_offset_ms = start_ms;" }
+    },
+    {
+      "from": "paused",
+      "to": "paused",
+      "event": "play",
+      "guard": "range_start == start && range_end == end",
+      "actions": ["returned = 1"],
+      "doc": "Playing the paused range again returns 1 and leaves the drive paused.",
+      "src": { "file": "src/engine/redbook.zig", "at": "self.track_end == end_ms)" }
+    },
+    {
+      "from": "paused",
+      "to": "playing",
+      "event": "play",
+      "guard": "range_start != start || range_end != end",
+      "actions": ["range_start = start", "range_end = end", "position = start", "returned = 1"],
+      "doc": "A different range starts playing from its beginning.",
+      "src": { "file": "src/engine/redbook.zig", "at": "self.paused_position_ms = start_ms;" }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "second",
+      "actions": ["position = position + 1000"],
+      "doc": "The position runs on, past the end of the range as well.",
+      "src": { "file": "src/engine/redbook.zig", "at": ".playing => clamp(@as(i64, self.start_offset_ms) + (nowMs() - self.play_start_ms))," }
+    },
+    {
+      "from": "playing",
+      "to": "paused",
+      "event": "pause",
+      "actions": ["returned = 1"],
+      "doc": "The position is stored and the call returns 1.",
+      "src": { "file": "src/engine/redbook.zig", "at": "self.status = .paused;" }
+    },
+    {
+      "from": "stopped",
+      "to": "stopped",
+      "event": "pause",
+      "actions": ["returned = 0"],
+      "doc": "There is nothing to pause, so the call returns 0.",
+      "src": { "file": "src/api/redbook.zig", "at": "return if (was_playing and rb.status == .paused) 1 else 0;" }
+    },
+    {
+      "from": "paused",
+      "to": "paused",
+      "event": "pause",
+      "actions": ["returned = 0"],
+      "doc": "The drive is paused already, so the call returns 0.",
+      "src": { "file": "src/api/redbook.zig", "at": "// Report the transition, not the resulting status: pausing a stopped or" }
+    },
+    {
+      "from": "paused",
+      "to": "playing",
+      "event": "resume",
+      "actions": ["returned = 1"],
+      "doc": "The clock is moved so that the position continues where it stopped.",
+      "src": { "file": "src/engine/redbook.zig", "at": "self.play_start_ms = nowMs() - (self.paused_position_ms - @as(i64, self.start_offset_ms));" }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "resume",
+      "actions": ["returned = 0"],
+      "doc": "The drive is not paused, so the call returns 0.",
+      "src": { "file": "src/api/redbook.zig", "at": "return if (was_paused and rb.status == .playing) 1 else 0;" }
+    },
+    {
+      "from": "stopped",
+      "to": "stopped",
+      "event": "resume",
+      "actions": ["returned = 0"],
+      "doc": "A stopped drive cannot be resumed, so the call returns 0.",
+      "src": { "file": "src/api/redbook.zig", "at": "const was_paused = rb.status == .paused;" }
+    },
+    {
+      "from": "playing",
+      "to": "stopped",
+      "event": "stop",
+      "actions": ["position = 0", "returned = 1"],
+      "doc": "The position goes back to 0.",
+      "src": { "file": "src/engine/redbook.zig", "at": "self.status = .stopped;" }
+    },
+    {
+      "from": "paused",
+      "to": "stopped",
+      "event": "stop",
+      "actions": ["position = 0", "returned = 1"],
+      "doc": "Stopping forgets the paused position.",
+      "src": { "file": "src/engine/redbook.zig", "at": "self.paused_position_ms = 0;" }
+    },
+    {
+      "from": "stopped",
+      "to": "stopped",
+      "event": "stop",
+      "actions": ["returned = 1"],
+      "doc": "Stopping a stopped drive still returns 1.",
+      "src": { "file": "src/api/redbook.zig", "at": "pub fn AIL_redbook_stop(hb: ?*openmiles.Redbook) callconv(.winapi) u32 {" }
+    },
+    {
+      "from": "stopped",
+      "to": "closed",
+      "event": "close",
+      "calls": ["claimHandleRelease"],
+      "doc": "The handle is freed.",
+      "src": { "file": "src/engine/redbook.zig", "at": "self.allocator.destroy(self);" }
+    },
+    {
+      "from": "playing",
+      "to": "closed",
+      "event": "close",
+      "actions": ["position = 0"],
+      "calls": ["claimHandleRelease"],
+      "doc": "Closing needs no stop first.",
+      "src": { "file": "src/api/redbook.zig", "at": "rb.deinit();" }
+    },
+    {
+      "from": "paused",
+      "to": "closed",
+      "event": "close",
+      "actions": ["position = 0"],
+      "calls": ["claimHandleRelease"],
+      "doc": "The paused position is lost with the handle.",
+      "src": { "file": "src/api/redbook.zig", "at": "pub fn AIL_redbook_close(hb: ?*openmiles.Redbook) callconv(.winapi) void {" }
+    }
+  ],
+  "related": ["library-clock", "handle-release-guard"],
+  "notes": [
+    "The family was removed in 8.0, so builds for 8.0 and later do not export it.",
+    "AIL_redbook_tracks always returns 0, which leads many games to skip CD music altogether."
+  ],
+  "findings": [
+    "The end of the range is never enforced. The drive reports REDBOOK_PLAYING until the game stops it, and the position counts past the end, so a game that waits for the track to finish before starting the next one waits forever.",
+    "Repeating AIL_redbook_play for a paused range returns 1 and does not start playing. Only AIL_redbook_resume, a stop or another range does."
+  ]
+}

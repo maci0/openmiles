@@ -1,0 +1,253 @@
+{
+  "id": "log-buffer",
+  "title": "How log messages reach the disk",
+  "subsystem": "files",
+  "kind": "sequence",
+  "summary": "Messages can come from the thread that plays the sound, which must not wait for a disk. They are collected in two blocks of memory and written to the file when the library shuts down.",
+  "since": "3",
+  "sources": [
+    { "file": "src/utils/logger.zig", "symbol": "emit" },
+    { "file": "src/utils/logger.zig", "symbol": "spillLocked" },
+    { "file": "src/utils/logger.zig", "symbol": "flushStageLocked" },
+    { "file": "src/utils/logger.zig", "symbol": "flushAllLocked" },
+    { "file": "src/utils/logger.zig", "symbol": "deinit" },
+    { "file": "src/utils/logger.zig", "symbol": "max_log_bytes" },
+    { "file": "src/utils/logger.zig", "symbol": "log_stage_bytes" },
+    { "file": "src/utils/logger.zig", "symbol": "log_spill_bytes" }
+  ],
+  "variables": [
+    {
+      "name": "before",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 65536,
+      "doc": "Length of the log file in KiB when the library starts."
+    },
+    {
+      "name": "busy",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "Another thread is logging at the same moment."
+    },
+    {
+      "name": "base",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 65536,
+      "doc": "Place in the file where the next block goes, in KiB."
+    },
+    {
+      "name": "stage",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 8,
+      "doc": "KiB in the first block, which holds 8."
+    },
+    {
+      "name": "spill",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 36,
+      "doc": "KiB in the second block. It holds a little more than 36, so four full first blocks fit."
+    },
+    {
+      "name": "written",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 40,
+      "doc": "KiB written to the file by the last shutdown."
+    },
+    {
+      "name": "lost",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 24,
+      "doc": "KiB that never reach the file. This model counts up to 24."
+    }
+  ],
+  "events": [
+    {
+      "id": "start",
+      "label": "The log file is opened",
+      "doc": "Logging is on and the first message comes up."
+    },
+    {
+      "id": "message",
+      "label": "The library logs something",
+      "doc": "One event stands for 1 KiB of messages."
+    },
+    { "id": "shutdown", "label": "AIL_shutdown", "doc": "The last user of the library shuts it down." },
+    {
+      "id": "crash",
+      "label": "The game ends without AIL_shutdown",
+      "doc": "It crashes, or it leaves the cleaning up to the system."
+    }
+  ],
+  "initial": "closed",
+  "states": [
+    { "id": "closed", "label": "No log file", "doc": "Nothing is collected.", "kind": "normal" },
+    {
+      "id": "collecting",
+      "label": "Collecting",
+      "doc": "The file is open, and nothing is written to it.",
+      "kind": "normal"
+    },
+    {
+      "id": "drain",
+      "label": "Write the first block",
+      "doc": "It holds the newest messages.",
+      "kind": "choice"
+    },
+    {
+      "id": "drain2",
+      "label": "Write the second block",
+      "doc": "It holds the older messages.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "closed",
+      "to": "collecting",
+      "event": "start",
+      "actions": [ "base = before", "stage = 0", "spill = 0", "written = 0", "lost = 0" ],
+      "doc": "Writing goes on at the end of the file.",
+      "src": { "file": "src/utils/logger.zig", "at": "log_offset = start;" }
+    },
+    {
+      "from": "collecting",
+      "to": "collecting",
+      "event": "message",
+      "guard": "busy && lost <= 16",
+      "actions": [ "lost = lost + 1" ],
+      "doc": "The message is dropped. Only the first time is reported on stderr.",
+      "src": { "file": "src/utils/logger.zig", "at": "if (!mutex.tryLock()) {" }
+    },
+    {
+      "from": "collecting",
+      "to": "collecting",
+      "event": "message",
+      "guard": "base >= 65536 && lost <= 16",
+      "actions": [ "lost = lost + 1" ],
+      "doc": "The file has reached 64 MiB. Only the console still gets messages.",
+      "src": { "file": "src/utils/logger.zig", "at": "if (log_offset < max_log_bytes) {" }
+    },
+    {
+      "from": "collecting",
+      "to": "collecting",
+      "event": "message",
+      "guard": "!busy && base < 65536 && stage < 7",
+      "actions": [ "stage = stage + 1" ],
+      "doc": "The message is copied to the first block.",
+      "src": { "file": "src/utils/logger.zig", "at": "@memcpy(log_stage[log_stage_len..][0..out.len], out);" }
+    },
+    {
+      "from": "collecting",
+      "to": "collecting",
+      "event": "message",
+      "guard": "!busy && base < 65536 && spill <= 28",
+      "actions": [ "spill = spill + 8", "stage = 0" ],
+      "doc": "The first block is full and moves to the second one.",
+      "src": { "file": "src/utils/logger.zig", "at": "@memcpy(log_spill[log_spill_len..][0..bytes.len], bytes);" }
+    },
+    {
+      "from": "collecting",
+      "to": "collecting",
+      "event": "message",
+      "guard": "lost <= 16",
+      "actions": [ "stage = 0", "lost = lost + 8" ],
+      "doc": "Both are full. All 8 KiB of the first block are thrown away.",
+      "src": { "file": "src/utils/logger.zig", "at": "if (bytes.len > log_spill.len - log_spill_len) {" }
+    },
+    {
+      "from": "collecting",
+      "to": "collecting",
+      "event": "message",
+      "doc": "This model has stopped counting what is lost.",
+      "src": {
+        "file": "src/utils/logger.zig",
+        "at": "openmiles: log spill full; further overflow records are dropped until the next flush"
+      }
+    },
+    {
+      "from": "collecting",
+      "to": "drain",
+      "event": "shutdown",
+      "doc": "This is the only place where the file is written.",
+      "src": {
+        "file": "src/utils/logger.zig",
+        "at": "/// Drain stage then spill, in order. deinit only: emit() never writes"
+      }
+    },
+    {
+      "from": "drain",
+      "to": "drain2",
+      "guard": "base + stage > 65536",
+      "actions": [ "stage = 0" ],
+      "doc": "The block does not fit under 64 MiB and is thrown away as a whole.",
+      "src": {
+        "file": "src/utils/logger.zig",
+        "at": "if (log_offset >= max_log_bytes or @as(u64, log_stage_len) > max_log_bytes - log_offset) {"
+      }
+    },
+    {
+      "from": "drain",
+      "to": "drain2",
+      "actions": [ "base = base + stage", "written = stage", "stage = 0" ],
+      "doc": "The newest messages are written first.",
+      "src": { "file": "src/utils/logger.zig", "at": "if (log_stage_len > 0) flushStageLocked();" }
+    },
+    {
+      "from": "drain2",
+      "to": "closed",
+      "guard": "base + spill > 65536",
+      "actions": [ "spill = 0" ],
+      "doc": "The older messages do not fit any more.",
+      "src": {
+        "file": "src/utils/logger.zig",
+        "at": "if (log_offset >= max_log_bytes or @as(u64, log_spill_len) > max_log_bytes - log_offset) {"
+      }
+    },
+    {
+      "from": "drain2",
+      "to": "closed",
+      "actions": [ "base = base + spill", "written = written + spill", "spill = 0" ],
+      "doc": "The older messages follow the newer ones.",
+      "src": {
+        "file": "src/utils/logger.zig",
+        "at": "writeFileLocked(f, log_spill[0..log_spill_len]) catch return;"
+      }
+    },
+    {
+      "from": "collecting",
+      "to": "closed",
+      "event": "crash",
+      "actions": [ "stage = 0", "spill = 0", "written = 0" ],
+      "doc": "The file stays as long as it was before. Everything in memory is gone.",
+      "src": {
+        "file": "src/utils/logger.zig",
+        "at": "// The stage is bounded and held under `mutex`, so a full stage writes"
+      }
+    }
+  ],
+  "related": [ "debug-log", "shutdown-sequence" ],
+  "notes": [ "The console gets every message at once, unless another thread is logging at the same moment." ],
+  "findings": [
+    "A game that crashes leaves an empty log file, or an old one without the new messages. That is the case in which a log is needed most.",
+    "One run writes 40 KiB at the most, whatever happens in it. The limit of 64 MiB only matters for a file that has grown over many runs.",
+    "A log with more than 8 KiB is out of order. The newest messages come first, then those from the start of the run, and the ones between them are missing. A test with 3000 numbered messages gave 2904 to 2999 followed by 0 to 1055."
+  ]
+}

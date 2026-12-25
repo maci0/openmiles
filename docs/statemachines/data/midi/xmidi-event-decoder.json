@@ -1,0 +1,245 @@
+{
+  "id": "xmidi-event-decoder",
+  "title": "Reading XMIDI events",
+  "subsystem": "midi",
+  "kind": "dispatcher",
+  "summary": "The loop that reads an EVNT chunk byte by byte. The main difference from standard MIDI is that a note carries its own length, so the reader has to write the end of each note itself.",
+  "sources": [
+    { "file": "src/engine/xmidi.zig", "symbol": "evntDataToSmf" },
+    { "file": "src/engine/xmidi.zig", "symbol": "readVlq" }
+  ],
+  "variables": [
+    {
+      "name": "delta",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 3,
+      "doc": "Ticks before the next event."
+    },
+    {
+      "name": "velocity",
+      "role": "input",
+      "type": "int",
+      "init": 64,
+      "min": 0,
+      "max": 127,
+      "doc": "How hard the next note is struck."
+    },
+    {
+      "name": "duration",
+      "role": "input",
+      "type": "int",
+      "init": 2,
+      "min": 0,
+      "max": 3,
+      "doc": "Length of the next note in ticks."
+    },
+    {
+      "name": "room",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The list holds fewer than about 16.8 million events."
+    },
+    {
+      "name": "now",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 99,
+      "doc": "Ticks since the start of the piece."
+    },
+    {
+      "name": "lastOff",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 102,
+      "doc": "Tick at which the last note was given its end."
+    },
+    {
+      "name": "written",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 99,
+      "doc": "Events collected for the standard MIDI file."
+    }
+  ],
+  "events": [
+    { "id": "next", "label": "More bytes", "doc": "The chunk is not used up." },
+    { "id": "end", "label": "End of the chunk", "doc": "All bytes are read." },
+    { "id": "note", "label": "Note on (0x90)", "doc": "Key, velocity and length follow." },
+    {
+      "id": "channel",
+      "label": "Other channel event",
+      "doc": "Controller, instrument, pressure, bend or a note off, with one or two data bytes."
+    },
+    { "id": "timing", "label": "Tempo or time signature", "doc": "A meta event the player understands." },
+    { "id": "meta", "label": "Other meta event", "doc": "Text, markers and the end of track." },
+    { "id": "sysex", "label": "System exclusive", "doc": "A message for one particular synthesizer." },
+    { "id": "system", "label": "Other system byte (0xF1 to 0xFE)", "doc": "It should not appear in a file." },
+    { "id": "data", "label": "Byte below 0x80", "doc": "No status byte where one was expected." }
+  ],
+  "initial": "time",
+  "states": [
+    {
+      "id": "time",
+      "label": "Before an event",
+      "doc": "The next bytes are read as a waiting time.",
+      "kind": "normal"
+    },
+    {
+      "id": "bound",
+      "label": "Room left?",
+      "doc": "The size limit is checked before each event.",
+      "kind": "choice"
+    },
+    {
+      "id": "status",
+      "label": "At the status byte",
+      "doc": "The clock is set and the kind of event decides what follows.",
+      "kind": "normal"
+    },
+    {
+      "id": "struck",
+      "label": "Real note?",
+      "doc": "A velocity of 0 is an old way to end a note.",
+      "kind": "choice"
+    },
+    { "id": "done", "label": "List complete", "doc": "The events go on to sorting.", "kind": "final" },
+    {
+      "id": "refused",
+      "label": "Refused",
+      "doc": "The list has reached its limit and the conversion fails.",
+      "kind": "final"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "time",
+      "to": "done",
+      "event": "end",
+      "doc": "The loop ends with the data.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "while (pos < evnt.len) {" }
+    },
+    {
+      "from": "time",
+      "to": "bound",
+      "event": "next",
+      "guard": "now <= 90 && written <= 90",
+      "doc": "Another event may follow.",
+      "src": {
+        "file": "src/engine/xmidi.zig",
+        "at": "// Expansion bound: a crafted EVNT grows the event list first (16 bytes"
+      }
+    },
+    {
+      "from": "bound",
+      "to": "refused",
+      "guard": "!room",
+      "doc": "A note takes four bytes in the file and two list entries, so a crafted file could fill the memory.",
+      "src": {
+        "file": "src/engine/xmidi.zig",
+        "at": "if (events.items.len >= max_events_in_conversion) return error.OutOfMemory;"
+      }
+    },
+    {
+      "from": "bound",
+      "to": "status",
+      "actions": [ "now = now + delta" ],
+      "doc": "The waiting time is added to the clock.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "abs_time +|= delta;" }
+    },
+    {
+      "from": "status",
+      "to": "struck",
+      "event": "note",
+      "actions": [ "written = written + 1" ],
+      "doc": "The note is copied and its length is read.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "const dur = readVlq(evnt, &pos);" }
+    },
+    {
+      "from": "struck",
+      "to": "time",
+      "guard": "velocity > 0",
+      "actions": [ "written = written + 1", "lastOff = now + duration" ],
+      "doc": "The end of the note is written for the tick at which it is due.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "off.data[0] = 0x80 | (status & 0x0F);" }
+    },
+    {
+      "from": "struck",
+      "to": "time",
+      "doc": "A silent note needs no end, but its length has still been read.",
+      "src": {
+        "file": "src/engine/xmidi.zig",
+        "at": "// XMIDI always has a duration VLQ after Note On, even for vel=0"
+      }
+    },
+    {
+      "from": "status",
+      "to": "time",
+      "event": "channel",
+      "actions": [ "written = written + 1" ],
+      "doc": "The event is copied unchanged, loop markers included.",
+      "src": {
+        "file": "src/engine/xmidi.zig",
+        "at": "const ndata: usize = if (etype == 0xC0 or etype == 0xD0) 1 else 2;"
+      }
+    },
+    {
+      "from": "status",
+      "to": "time",
+      "event": "timing",
+      "actions": [ "written = written + 1" ],
+      "doc": "The event is copied.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "ev.len = @intCast(mlen + 3);" }
+    },
+    {
+      "from": "status",
+      "to": "time",
+      "event": "meta",
+      "doc": "The event is passed over. An end-of-track event does not stop the loop.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "pos +|= mlen;" }
+    },
+    {
+      "from": "status",
+      "to": "time",
+      "event": "sysex",
+      "doc": "The message is passed over.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "pos +|= slen;" }
+    },
+    {
+      "from": "status",
+      "to": "time",
+      "event": "system",
+      "doc": "One byte is passed over, and any data behind it is read as the next waiting time.",
+      "src": {
+        "file": "src/engine/xmidi.zig",
+        "at": "// Remaining system messages (0xF1-0xF6, 0xF8-0xFE): the status"
+      }
+    },
+    {
+      "from": "status",
+      "to": "done",
+      "event": "data",
+      "doc": "The reader has lost its place. It keeps what it has and reports success.",
+      "src": { "file": "src/engine/xmidi.zig", "at": "else => break," }
+    }
+  ],
+  "related": [ "xmidi-to-smf", "sequence-load" ],
+  "notes": [
+    "The clock and the event count stop near 90 here to keep the numbers small.",
+    "A chunk that ends in the middle of an event also ends the loop without an error."
+  ],
+  "findings": [
+    "The reader expects a waiting time in front of every event. In a file written by the Miles converter there is none before an event that happens at the same time as the one before it, and a long wait is a row of bytes to be added up. On such a file the reader takes a status byte for a waiting time and loses its place, sometimes at the first event.",
+    "Losing its place is not an error. The game gets a sequence that loads, starts and is silent or stops early.",
+    "Tempo events are copied, but XMIDI time always runs at 120 ticks a second. The player then speeds the file up or slows it down by a tempo that was only meant for counting beats."
+  ]
+}

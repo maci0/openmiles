@@ -1,0 +1,333 @@
+{
+  "id": "midi-render",
+  "title": "Rendering one audio buffer",
+  "subsystem": "midi",
+  "kind": "dispatcher",
+  "summary": "Every time the audio device needs samples, this callback plays the MIDI events that are due and lets the synthesizer fill the time between them.",
+  "sources": [
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.onRead" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.recordController" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.applyTempoEvent" },
+    { "file": "src/engine/midi.zig", "symbol": "MidiDriver.claimSoundfont" }
+  ],
+  "variables": [
+    {
+      "name": "playing",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The sequence is marked as playing."
+    },
+    {
+      "name": "locked",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "Another thread is inside a call on the same sequence."
+    },
+    { "name": "bank", "role": "input", "type": "bool", "init": 1, "doc": "The driver has a SoundFont." },
+    {
+      "name": "controller",
+      "role": "input",
+      "type": "int",
+      "init": 7,
+      "min": 0,
+      "max": 127,
+      "doc": "Controller number of the next control change."
+    },
+    {
+      "name": "veto",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The game registered a timbre callback and it returns 0."
+    },
+    {
+      "name": "space",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 4,
+      "doc": "Quarters of the buffer that still have to be filled."
+    }
+  ],
+  "events": [
+    { "id": "callback", "label": "Audio callback", "doc": "The audio device asks for a buffer." },
+    { "id": "note-on", "label": "Note on due", "doc": "The next event starts a note." },
+    { "id": "note-off", "label": "Note off due", "doc": "The next event ends a note." },
+    { "id": "program", "label": "Program change due", "doc": "The next event selects an instrument." },
+    { "id": "control", "label": "Control change due", "doc": "The next event is a controller." },
+    { "id": "bend", "label": "Pitch bend due", "doc": "The next event moves the pitch wheel." },
+    { "id": "tempo", "label": "Tempo event due", "doc": "The next event sets the tempo." },
+    { "id": "gap", "label": "Nothing due yet", "doc": "The next event lies in the future." },
+    {
+      "id": "start",
+      "label": "AIL_start_sequence",
+      "doc": "The game starts the sequence again after a stop."
+    },
+    { "id": "no-events", "label": "No events left", "doc": "The end of the message list has been reached." }
+  ],
+  "initial": "between",
+  "states": [
+    {
+      "id": "between",
+      "label": "Between buffers",
+      "doc": "The audio device is playing what it was given last.",
+      "kind": "normal"
+    },
+    {
+      "id": "enter",
+      "label": "Enter the callback",
+      "doc": "The callback may not wait, so it only takes locks that are free.",
+      "kind": "choice"
+    },
+    {
+      "id": "dispatch",
+      "label": "Look at the next event",
+      "doc": "The callback compares the time of the next event with its clock.",
+      "kind": "normal"
+    },
+    {
+      "id": "patch",
+      "label": "Program change",
+      "doc": "The game may forbid an instrument change.",
+      "kind": "choice"
+    },
+    {
+      "id": "control",
+      "label": "Control change",
+      "doc": "Four controller numbers have a meaning only in XMIDI.",
+      "kind": "choice"
+    },
+    {
+      "id": "filled",
+      "label": "Buffer full?",
+      "doc": "Samples were added, so the space that is left is checked.",
+      "kind": "choice"
+    },
+    {
+      "id": "dropped",
+      "label": "Empty buffer",
+      "doc": "The callback reported no samples, and the audio engine stops the voice.",
+      "kind": "normal"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "between",
+      "to": "enter",
+      "event": "callback",
+      "doc": "The engine calls the sequence as if it were a sound file.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "fn onRead(pDataSource: ?*ma.ma_data_source, pFramesOut: ?*anyopaque, frameCount: ma.ma_uint64, pFramesRead: ?*ma.ma_uint64) callconv(.c) ma.ma_result {"
+      }
+    },
+    {
+      "from": "enter",
+      "to": "dropped",
+      "guard": "!playing",
+      "doc": "A stopped sequence gives nothing.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (!self.is_playing.load(.acquire)) {" }
+    },
+    {
+      "from": "enter",
+      "to": "dropped",
+      "guard": "locked",
+      "doc": "The callback does not wait for the other thread.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (!self.state_mutex.tryLock()) {" }
+    },
+    {
+      "from": "enter",
+      "to": "dropped",
+      "guard": "!bank",
+      "doc": "Without a SoundFont there is nothing to render with.",
+      "src": { "file": "src/engine/midi.zig", "at": "const soundfont = self.driver.claimSoundfont() orelse {" }
+    },
+    {
+      "from": "enter",
+      "to": "dispatch",
+      "actions": [ "space = 4" ],
+      "calls": [ "claimSoundfont" ],
+      "doc": "The bank is held until the buffer is done, so a swap has to wait.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// Hold the bank for the whole callback so a swap waits out this render"
+      }
+    },
+    {
+      "from": "dispatch",
+      "to": "dispatch",
+      "event": "note-on",
+      "calls": [ "tsf_channel_note_on" ],
+      "doc": "The note starts on the channel the game mapped it to.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "_ = tsf.tsf_channel_note_on(soundfont, phys_ch, tmlFirstByte(msg), velocityGain[tmlSecondByte(msg)]);"
+      }
+    },
+    {
+      "from": "dispatch",
+      "to": "dispatch",
+      "event": "note-off",
+      "calls": [ "tsf_channel_note_off" ],
+      "doc": "The note is released and its tail rings on.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "tsf.tsf_channel_note_off(soundfont, phys_ch, tmlFirstByte(msg));"
+      }
+    },
+    {
+      "from": "dispatch",
+      "to": "patch",
+      "event": "program",
+      "doc": "The callback registered with AIL_register_timbre_callback is asked first.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "allow = cb(@ptrCast(self.driver), self.channel_bank[@intCast(@as(u32, @intCast(phys_ch)))], @intCast(prog));"
+      }
+    },
+    {
+      "from": "patch",
+      "to": "dispatch",
+      "guard": "!veto",
+      "calls": [ "tsf_channel_set_presetnumber" ],
+      "doc": "The channel gets the new instrument; channel 10 uses the drum bank.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "_ = tsf.tsf_channel_set_presetnumber(soundfont, phys_ch, prog, if (phys_ch == 9) 1 else 0);"
+      }
+    },
+    {
+      "from": "patch",
+      "to": "dispatch",
+      "doc": "The game said no, so the channel keeps its instrument.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (allow != 0) {" }
+    },
+    {
+      "from": "dispatch",
+      "to": "control",
+      "event": "control",
+      "doc": "The controller number decides what happens.",
+      "src": { "file": "src/engine/midi.zig", "at": "const phys_ch = phys_channels[" }
+    },
+    {
+      "from": "control",
+      "to": "dispatch",
+      "guard": "controller == 116 || controller == 117",
+      "calls": [ "xmidiShouldJump" ],
+      "doc": "Loop markers are handled by the loop stack.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (ctrl == 116) {" }
+    },
+    {
+      "from": "control",
+      "to": "dispatch",
+      "guard": "controller == 112",
+      "calls": [ "prefix callback" ],
+      "doc": "The value goes to the callback from AIL_register_prefix_callback.",
+      "src": { "file": "src/engine/midi.zig", "at": "} else if (ctrl == 112) {" }
+    },
+    {
+      "from": "control",
+      "to": "dispatch",
+      "guard": "controller == 119",
+      "calls": [ "trigger callback" ],
+      "doc": "The value goes to the callback from AIL_register_trigger_callback.",
+      "src": { "file": "src/engine/midi.zig", "at": "} else if (ctrl == 119) {" }
+    },
+    {
+      "from": "control",
+      "to": "dispatch",
+      "calls": [ "recordController", "tsf_channel_midi_control", "event callback" ],
+      "doc": "Every other controller is remembered, applied, and reported to the event callback.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "_ = tsf.tsf_channel_midi_control(soundfont, phys_ch, ctrl, val);"
+      }
+    },
+    {
+      "from": "dispatch",
+      "to": "dispatch",
+      "event": "bend",
+      "calls": [ "tsf_channel_set_pitchwheel" ],
+      "doc": "The pitch of the whole channel moves.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "_ = tsf.tsf_channel_set_pitchwheel(soundfont, phys_ch, tmlPitchBend(msg));"
+      }
+    },
+    {
+      "from": "dispatch",
+      "to": "dispatch",
+      "event": "tempo",
+      "calls": [ "applyTempoEvent" ],
+      "doc": "The beat clock and the tempo ratio follow the file.",
+      "src": { "file": "src/engine/midi.zig", "at": "// Only a tempo event rewrites tempo_ratio between" }
+    },
+    {
+      "from": "dispatch",
+      "to": "filled",
+      "event": "gap",
+      "actions": [ "space = space - 1" ],
+      "calls": [ "tsf_render_float", "advanceTempoFade", "fireBeatCallbacksAt" ],
+      "doc": "The synthesizer renders up to the next event, or to the end of the buffer.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "const framesToRender = @min(framesRemaining, @max(1, framesUntilEvent));"
+      }
+    },
+    {
+      "from": "filled",
+      "to": "dispatch",
+      "guard": "space > 0",
+      "doc": "There is room left, so the next event is looked at.",
+      "src": { "file": "src/engine/midi.zig", "at": "while (framesProcessed < frameCount) {" }
+    },
+    {
+      "from": "filled",
+      "to": "between",
+      "calls": [ "releaseSoundfontClaim" ],
+      "doc": "The buffer goes to the device.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (pFramesRead) |pr| pr.* = framesProcessed;" }
+    },
+    {
+      "from": "dispatch",
+      "to": "between",
+      "event": "no-events",
+      "actions": [ "space = 0" ],
+      "calls": [ "tsf_render_float" ],
+      "doc": "The rest of the buffer is rendered, and then the sequence loops or ends.",
+      "src": { "file": "src/engine/midi.zig", "at": "const remaining_f: f64 = @floatFromInt(framesRemaining);" }
+    },
+    {
+      "from": "dropped",
+      "to": "between",
+      "event": "start",
+      "calls": [ "ma_sound_start" ],
+      "doc": "A start that reaches the audio engine clears the end mark, and the callbacks come again.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// reports SEQ_PLAYING for a silent sequence and the game waits"
+      }
+    }
+  ],
+  "related": [
+    "midi-sequence",
+    "xmidi-loop",
+    "midi-beat-clock",
+    "midi-tempo-fade",
+    "soundfont-swap",
+    "midi-channel-lock"
+  ],
+  "notes": [
+    "A buffer is four equal parts here. The library renders whatever number of frames lies between two events.",
+    "A sequence that loops keeps filling the same buffer from its first event."
+  ],
+  "findings": [
+    "Callbacks for beats, prefixes, triggers, instruments and the end of the piece all run on the audio thread while the sequence is locked. A callback that starts, stops or seeks the same sequence never returns.",
+    "Notes that are still ringing when the last event has played are cut off at the end of that buffer, because the sequence ends there.",
+    "The prefix callback listens to controller 112. In the Miles headers 112 is VOICE_PROTECT, while the callback prefix is 108.",
+    "Locked channels are not looked at here. Music plays on a channel that AIL_lock_channel has reserved."
+  ]
+}

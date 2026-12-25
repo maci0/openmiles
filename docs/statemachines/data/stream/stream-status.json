@@ -1,0 +1,310 @@
+{
+  "id": "stream-status",
+  "title": "Stream playback and status",
+  "subsystem": "stream",
+  "kind": "lifecycle",
+  "summary": "A stream handle is a sample underneath, but AIL_stream_status names its states differently. The two outputs show what each status call says about the same handle.",
+  "sources": [
+    { "file": "src/api/stream.zig", "symbol": "AIL_stream_status" },
+    { "file": "src/api/stream.zig", "symbol": "AIL_pause_stream" },
+    { "file": "src/api/stream.zig", "symbol": "AIL_service_stream" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.status" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.start" }
+  ],
+  "variables": [
+    {
+      "name": "stream_says",
+      "role": "output",
+      "type": "int",
+      "init": 8,
+      "min": 2,
+      "max": 8,
+      "doc": "What AIL_stream_status returns: 2 done, 4 playing, 8 stopped."
+    },
+    {
+      "name": "sample_says",
+      "role": "output",
+      "type": "int",
+      "init": 2,
+      "min": 2,
+      "max": 16,
+      "doc": "What AIL_sample_status returns for the same handle: 2 done, 4 playing, 8 stopped, 16 playing but released."
+    },
+    {
+      "name": "end_armed",
+      "role": "internal",
+      "type": "bool",
+      "init": 1,
+      "doc": "Whether the next end of the sound will be reported. An end uses this up and only a start renews it."
+    },
+    { "name": "callbacks", "role": "output", "type": "int", "init": 0, "min": 0, "doc": "Times the stream callback has run." }
+  ],
+  "events": [
+    { "id": "start", "label": "AIL_start_stream", "doc": "The game starts the stream from the beginning." },
+    { "id": "pause", "label": "AIL_pause_stream(1)", "doc": "The game pauses the stream." },
+    { "id": "resume", "label": "AIL_pause_stream(0)", "doc": "The game continues the stream." },
+    { "id": "end", "label": "The sound ends", "doc": "The mixer has played the last frame." },
+    { "id": "driver-close", "label": "AIL_close_digital_driver", "doc": "The last open of the driver is closed while the stream exists." },
+    { "id": "close", "label": "AIL_close_stream", "doc": "The game closes the stream." }
+  ],
+  "initial": "opened",
+  "states": [
+    { "id": "opened", "label": "Opened", "value": "SMP_STOPPED = 8", "doc": "The stream is loaded and has not played." },
+    { "id": "playing", "label": "Playing", "value": "SMP_PLAYING = 4", "doc": "The stream is audible." },
+    { "id": "paused", "label": "Paused", "value": "SMP_STOPPED = 8", "doc": "The stream is silent and keeps its position." },
+    { "id": "finished", "label": "Finished", "value": "SMP_DONE = 2", "doc": "The end was reached and the callback ran." },
+    { "id": "ending", "label": "End reached", "doc": "The library decides whether this end still has to be reported.", "kind": "choice" },
+    {
+      "id": "silent-end",
+      "label": "Finished without notice",
+      "value": "SMP_DONE = 2",
+      "doc": "The end was reached after a resume, so no callback ran and the handle still counts as started."
+    },
+    { "id": "orphaned", "label": "Driver gone", "doc": "The driver was closed first and only the handle is left." },
+    { "id": "closed", "label": "Closed", "doc": "The handle is freed.", "kind": "final" }
+  ],
+  "transitions": [
+    {
+      "from": "opened",
+      "to": "playing",
+      "event": "start",
+      "actions": ["end_armed = 1", "stream_says = 4", "sample_says = 4"],
+      "calls": ["Sample.start"],
+      "doc": "The stream starts at its first frame and the end callback is armed.",
+      "src": { "file": "src/api/stream.zig", "at": "pub fn AIL_start_stream(s_opt: ?*Sample) callconv(.winapi) void {" }
+    },
+    {
+      "from": "opened",
+      "to": "opened",
+      "event": "pause",
+      "calls": ["Sample.pause"],
+      "doc": "A stream that is not playing cannot be paused.",
+      "src": { "file": "src/api/stream.zig", "at": "if (onoff != 0) s.pause() else s.resumePlayback();" }
+    },
+    {
+      "from": "opened",
+      "to": "playing",
+      "event": "resume",
+      "actions": ["stream_says = 4", "sample_says = 4"],
+      "calls": ["Sample.resumePlayback"],
+      "doc": "Resuming a stream that never started does start it.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Legacy MSS AIL_resume_sample also starts a newly loaded sample," }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "start",
+      "doc": "A second start of a playing stream is ignored and does not rewind it.",
+      "src": { "file": "src/engine/digital.zig", "at": "// A repeat start of a voice already playing (audibly or awaiting its" }
+    },
+    {
+      "from": "playing",
+      "to": "paused",
+      "event": "pause",
+      "actions": ["stream_says = 8", "sample_says = 4"],
+      "calls": ["Sample.pause"],
+      "doc": "The stream reports SMP_STOPPED while a paused sample reports SMP_PLAYING.",
+      "src": { "file": "src/api/stream.zig", "at": "if (onoff != 0) s.pause() else s.resumePlayback();" }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "resume",
+      "doc": "The stream is started already, so nothing happens.",
+      "src": { "file": "src/engine/digital.zig", "at": "// A resume of a voice already started is a repeat of the same" }
+    },
+    {
+      "from": "playing",
+      "to": "ending",
+      "event": "end",
+      "doc": "The mixer stops the sound and calls the end bridge.",
+      "src": { "file": "src/engine/digital.zig", "at": "// All looping is handled manually here (miniaudio looping is disabled)." }
+    },
+    {
+      "from": "ending",
+      "to": "finished",
+      "guard": "end_armed",
+      "actions": ["end_armed = 0", "stream_says = 2", "sample_says = 2", "callbacks = callbacks + 1"],
+      "calls": ["eosCallbackBridge"],
+      "doc": "The end is claimed, the handle is marked done and the callback runs.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Claim this end delivery first, before any loop spend: a duplicate" }
+    },
+    {
+      "from": "ending",
+      "to": "silent-end",
+      "guard": "!end_armed",
+      "actions": ["stream_says = 2", "sample_says = 2"],
+      "doc": "An earlier end already used up the claim, so nobody is told. The status still says done, because the sound sits at its end.",
+      "src": { "file": "src/api/stream.zig", "at": "if (ma.ma_sound_at_end(&s.sound) != 0) return done;" }
+    },
+    {
+      "from": "paused",
+      "to": "playing",
+      "event": "resume",
+      "actions": ["stream_says = 4", "sample_says = 4"],
+      "calls": ["Sample.resumePlayback"],
+      "doc": "Playback goes on where it stopped.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Resuming a finished sample restarts it: clear SMP_DONE (from" }
+    },
+    {
+      "from": "paused",
+      "to": "playing",
+      "event": "start",
+      "actions": ["end_armed = 1", "stream_says = 4", "sample_says = 4"],
+      "calls": ["Sample.start"],
+      "doc": "Starting a paused stream begins again at the first frame.",
+      "src": { "file": "src/engine/digital.zig", "at": "// SDK wavefile.cpp AIL_API_start_sample rewinds (buf[tail].pos = 0);" }
+    },
+    {
+      "from": "paused",
+      "to": "paused",
+      "event": "pause",
+      "doc": "The stream is paused already.",
+      "src": { "file": "src/api/stream.zig", "at": "pub fn AIL_pause_stream(s_opt: ?*Sample, onoff: i32) callconv(.winapi) void {" }
+    },
+    {
+      "from": "finished",
+      "to": "playing",
+      "event": "start",
+      "actions": ["end_armed = 1", "stream_says = 4", "sample_says = 4"],
+      "calls": ["Sample.start"],
+      "doc": "A finished stream starts over with a fresh end callback.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Arm this play's end delivery: a duplicate bridge fire of the same" }
+    },
+    {
+      "from": "finished",
+      "to": "playing",
+      "event": "resume",
+      "actions": ["stream_says = 4", "sample_says = 4"],
+      "calls": ["Sample.resumePlayback"],
+      "doc": "Resuming a finished stream plays it again, but the end callback stays used up.",
+      "src": { "file": "src/engine/digital.zig", "at": "// AIL_end_sample or reaching the end)." }
+    },
+    {
+      "from": "finished",
+      "to": "finished",
+      "event": "pause",
+      "doc": "There is nothing to pause.",
+      "src": { "file": "src/api/stream.zig", "at": "pub fn AIL_pause_stream(s_opt: ?*Sample, onoff: i32) callconv(.winapi) void {" }
+    },
+    {
+      "from": "silent-end",
+      "to": "silent-end",
+      "event": "start",
+      "doc": "The handle still counts as started, so the start is ignored and the stream stays silent.",
+      "src": { "file": "src/engine/digital.zig", "at": "// miss it; is_started covers it. Re-scheduling clears is_started" }
+    },
+    {
+      "from": "silent-end",
+      "to": "silent-end",
+      "event": "resume",
+      "doc": "Resume is ignored for the same reason.",
+      "src": { "file": "src/engine/digital.zig", "at": "// covers a scheduled-but-not-yet-audible start, which status()" }
+    },
+    {
+      "from": "playing",
+      "to": "orphaned",
+      "event": "driver-close",
+      "actions": ["stream_says = 8", "sample_says = 16"],
+      "calls": ["orphanAtDriverClose"],
+      "doc": "The driver goes away under a playing stream. The sample status says so with SMP_PLAYINGBUTRELEASED, and the stream status only says stopped.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.driver_closed_while_playing = true;" }
+    },
+    {
+      "from": "paused",
+      "to": "orphaned",
+      "event": "driver-close",
+      "actions": ["stream_says = 8", "sample_says = 2"],
+      "calls": ["orphanAtDriverClose"],
+      "doc": "A paused stream does not count as playing, so both calls fall back to an idle status.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (@hasField(@TypeOf(self.*), \"is_paused\")) self.is_paused.store(false, .release);" }
+    },
+    {
+      "from": "opened",
+      "to": "orphaned",
+      "event": "driver-close",
+      "actions": ["stream_says = 8", "sample_says = 2"],
+      "calls": ["orphanAtDriverClose"],
+      "doc": "The sound is removed from the mixer and the handle stays.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.driver_is_dead = true;" }
+    },
+    {
+      "from": "finished",
+      "to": "orphaned",
+      "event": "driver-close",
+      "actions": ["stream_says = 2", "sample_says = 2"],
+      "calls": ["orphanAtDriverClose"],
+      "doc": "The done mark survives the close.",
+      "src": { "file": "src/engine/digital.zig", "at": "for (dead_samples.items) |s| {" }
+    },
+    {
+      "from": "silent-end",
+      "to": "orphaned",
+      "event": "driver-close",
+      "actions": ["stream_says = 8", "sample_says = 16"],
+      "calls": ["orphanAtDriverClose"],
+      "doc": "The handle counted as started, so the sample status claims it was playing.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (self.is_started.load(.acquire) or" }
+    },
+    {
+      "from": "opened",
+      "to": "closed",
+      "event": "close",
+      "calls": ["Sample.deinit"],
+      "doc": "The sample and its copy of the file are freed.",
+      "src": { "file": "src/api/stream.zig", "at": "pub fn AIL_close_stream(s_opt: ?*Sample) callconv(.winapi) void {" }
+    },
+    {
+      "from": "playing",
+      "to": "closed",
+      "event": "close",
+      "calls": ["Sample.deinit"],
+      "doc": "Closing stops the sound; the stream callback does not run.",
+      "src": { "file": "src/api/stream.zig", "at": "pub fn AIL_close_stream(s_opt: ?*Sample) callconv(.winapi) void {" }
+    },
+    {
+      "from": "paused",
+      "to": "closed",
+      "event": "close",
+      "calls": ["Sample.deinit"],
+      "doc": "The paused position is lost.",
+      "src": { "file": "src/api/stream.zig", "at": "pub fn AIL_close_stream(s_opt: ?*Sample) callconv(.winapi) void {" }
+    },
+    {
+      "from": "finished",
+      "to": "closed",
+      "event": "close",
+      "calls": ["Sample.deinit"],
+      "doc": "A finished stream still has to be closed by the game.",
+      "src": { "file": "src/api/stream.zig", "at": "pub fn AIL_close_stream(s_opt: ?*Sample) callconv(.winapi) void {" }
+    },
+    {
+      "from": "silent-end",
+      "to": "closed",
+      "event": "close",
+      "calls": ["Sample.deinit"],
+      "doc": "Closing the stream is the way out of the silent end.",
+      "src": { "file": "src/api/stream.zig", "at": "pub fn AIL_close_stream(s_opt: ?*Sample) callconv(.winapi) void {" }
+    },
+    {
+      "from": "orphaned",
+      "to": "closed",
+      "event": "close",
+      "calls": ["Sample.deinit"],
+      "doc": "The handle is freed through its own allocator, because the driver no longer exists.",
+      "src": { "file": "src/engine/digital.zig", "at": "// An orphaned handle's engine is gone: its sound and effect nodes" }
+    }
+  ],
+  "related": ["stream-open", "sample-playback", "sample-end-of-play", "driver-teardown", "quick-status"],
+  "notes": [
+    "AIL_auto_service_stream does nothing and AIL_service_stream returns 0 until the stream is finished and -1 from then on, because the whole file is in memory already.",
+    "Loop counts are left out here; the end-of-play machine covers them and applies to streams unchanged."
+  ],
+  "findings": [
+    "A paused stream reports SMP_STOPPED, while a paused sample reports SMP_PLAYING.",
+    "A stream that was opened but never started reports SMP_STOPPED, while a sample in that situation reports SMP_DONE.",
+    "A finished stream that is resumed with AIL_pause_stream(0) plays again, but when it ends no callback runs, and after that AIL_start_stream is ignored.",
+    "AIL_register_stream_callback, AIL_register_EOF_callback and AIL_register_EOS_callback all share one slot, so the last registration wins.",
+    "Closing the driver under a playing stream makes AIL_stream_status say SMP_STOPPED, where AIL_sample_status on the same handle says SMP_PLAYINGBUTRELEASED."
+  ]
+}

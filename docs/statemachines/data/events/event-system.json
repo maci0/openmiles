@@ -1,0 +1,176 @@
+{
+  "id": "event-system",
+  "title": "Event systems",
+  "subsystem": "events",
+  "kind": "lifecycle",
+  "summary": "MilesStartupEventSystem sets up the bookkeeping for events. A game can add more systems, for example one per sound driver, but they share almost everything.",
+  "since": "8",
+  "sources": [
+    { "file": "src/api/miles.zig", "symbol": "MilesStartupEventSystem" },
+    { "file": "src/api/miles.zig", "symbol": "MilesAddEventSystem" },
+    { "file": "src/api/miles.zig", "symbol": "MilesShutdownEventSystem" },
+    { "file": "src/api/miles.zig", "symbol": "MilesSetVarF" },
+    { "file": "src/engine/miles_events.zig", "symbol": "EventSystem" },
+    { "file": "src/engine/miles_events.zig", "symbol": "installSystem" },
+    { "file": "src/engine/miles_events.zig", "symbol": "appendSystem" },
+    { "file": "src/engine/miles_events.zig", "symbol": "shutdownAllSystems" },
+    { "file": "src/engine/miles_events.zig", "symbol": "max_event_systems" },
+    { "file": "src/engine/miles_events.zig", "symbol": "resolveSystem" }
+  ],
+  "variables": [
+    {
+      "name": "systems",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 64,
+      "doc": "Event systems that exist."
+    },
+    {
+      "name": "cache",
+      "role": "output",
+      "type": "bool",
+      "init": 0,
+      "doc": "The list of loaded sounds has entries."
+    },
+    {
+      "name": "rules",
+      "role": "output",
+      "type": "bool",
+      "init": 0,
+      "doc": "Persisted presets or label limits are recorded."
+    },
+    {
+      "name": "variable",
+      "role": "output",
+      "type": "bool",
+      "init": 0,
+      "doc": "The first system holds the game's variable."
+    }
+  ],
+  "events": [
+    { "id": "startup", "label": "MilesStartupEventSystem", "doc": "The game starts the event system." },
+    { "id": "add", "label": "MilesAddEventSystem", "doc": "The game asks for one more system." },
+    {
+      "id": "event",
+      "label": "MilesEnqueueEvent",
+      "doc": "An event with cache, persist and limit steps runs."
+    },
+    { "id": "set-var", "label": "MilesSetVarF", "doc": "The game sets a variable in the default system." },
+    {
+      "id": "shutdown",
+      "label": "MilesShutdownEventSystem",
+      "doc": "The game ends all event systems. AIL_shutdown does the same."
+    }
+  ],
+  "initial": "down",
+  "states": [
+    { "id": "down", "label": "Not started", "doc": "There is no event system.", "kind": "normal" },
+    {
+      "id": "up",
+      "label": "Running",
+      "doc": "The first system is the default one, and calls without a context use it.",
+      "kind": "normal"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "down",
+      "to": "up",
+      "event": "startup",
+      "actions": [ "systems = 1", "cache = false", "rules = false" ],
+      "calls": [ "cacheClear", "persistClear", "limitsClear", "installSystem" ],
+      "doc": "The shared lists are emptied, whatever was in them.",
+      "src": { "file": "src/api/miles.zig", "at": "ev.limitsClear();" }
+    },
+    {
+      "from": "down",
+      "to": "up",
+      "event": "add",
+      "actions": [ "systems = 1", "cache = false" ],
+      "calls": [ "cacheClear", "appendSystem" ],
+      "doc": "Adding a system first works too, and it becomes the default. Only the list of loaded sounds is emptied.",
+      "src": { "file": "src/api/miles.zig", "at": "if (ev.systemCount() == 0) ev.cacheClear();" }
+    },
+    {
+      "from": "down",
+      "to": "down",
+      "event": "event",
+      "actions": [ "cache = true", "rules = true" ],
+      "doc": "Events run without a system.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "pub fn enqueueParse(event: ?[*]const u8, user_buffer: ?*anyopaque, ubl: i32, flags: i32) u64 {"
+      }
+    },
+    {
+      "from": "down",
+      "to": "down",
+      "event": "set-var",
+      "doc": "There is no system to hold the variable, so the call does nothing.",
+      "src": { "file": "src/api/miles.zig", "at": "ev.setVar(sys, name, true, 0, value);" }
+    },
+    {
+      "from": "up",
+      "to": "up",
+      "event": "startup",
+      "doc": "The system that is there already is returned, and nothing is emptied.",
+      "src": { "file": "src/api/miles.zig", "at": "if (ev.resolveSystem(0)) |r| return @ptrCast(r);" }
+    },
+    {
+      "from": "up",
+      "to": "up",
+      "event": "add",
+      "guard": "systems < 64",
+      "actions": [ "systems = systems + 1" ],
+      "calls": [ "appendSystem" ],
+      "doc": "The new system has its own variables and nothing else of its own.",
+      "src": { "file": "src/api/miles.zig", "at": "ev.appendSystem(sys);" }
+    },
+    {
+      "from": "up",
+      "to": "up",
+      "event": "add",
+      "doc": "The call returns NULL when 64 systems exist.",
+      "src": { "file": "src/api/miles.zig", "at": "if (system_count >= ev.max_event_systems) {" }
+    },
+    {
+      "from": "up",
+      "to": "up",
+      "event": "event",
+      "actions": [ "cache = true", "rules = true" ],
+      "doc": "The lists are shared by all systems.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "pub var g_cached: std.StringHashMapUnmanaged(void) = .empty;"
+      }
+    },
+    {
+      "from": "up",
+      "to": "up",
+      "event": "set-var",
+      "actions": [ "variable = true" ],
+      "doc": "The variable is stored under its name, in upper or lower case alike.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "sys.vars.put(alloc_mod.global_allocator, key, value) catch |err| {"
+      }
+    },
+    {
+      "from": "*",
+      "to": "down",
+      "event": "shutdown",
+      "actions": [ "systems = 0", "cache = false", "rules = false", "variable = false" ],
+      "calls": [ "freeSystem" ],
+      "doc": "Every sound instance, list, open token and system goes at once.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "pub fn shutdownAllSystems() void {" }
+    }
+  ],
+  "related": [ "event-enqueue", "sound-instance", "sound-label-limits", "event-builder-token", "shutdown-sequence" ],
+  "findings": [
+    "One MilesShutdownEventSystem ends all systems, however many calls started or added them. A second component that shares the library loses its events too.",
+    "Variables are stored and can be read back, but no step reads them. Changing a variable changes no sound.",
+    "The driver passed to MilesStartupEventSystem is remembered and never used, because event sounds are not mixed."
+  ]
+}

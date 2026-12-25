@@ -1,0 +1,251 @@
+{
+  "id": "capture-input",
+  "title": "Capture input",
+  "subsystem": "capture",
+  "kind": "lifecycle",
+  "summary": "Records from the default microphone into one second of memory. The game polls it, and each poll takes everything captured since the last one.",
+  "since": "6",
+  "sources": [
+    { "file": "src/engine/input.zig", "symbol": "Input.init" },
+    { "file": "src/engine/input.zig", "symbol": "Input.start" },
+    { "file": "src/engine/input.zig", "symbol": "Input.stop" },
+    { "file": "src/engine/input.zig", "symbol": "Input.getInfo" },
+    { "file": "src/api/input.zig", "symbol": "AIL_set_input_state" }
+  ],
+  "variables": [
+    { "name": "open_inputs", "role": "input", "type": "int", "init": 0, "min": 0, "max": 16, "doc": "Other capture handles already open." },
+    { "name": "device_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the system has a usable capture device." },
+    { "name": "start_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the device accepts the start request." },
+    { "name": "stop_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the device accepts the stop request." },
+    {
+      "name": "chunk",
+      "role": "input",
+      "type": "int",
+      "init": 300,
+      "min": 1,
+      "max": 1500,
+      "doc": "Milliseconds of audio in the next chunk from the device."
+    },
+    {
+      "name": "contended",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "Whether the game is inside AIL_input_info when the chunk arrives."
+    },
+    {
+      "name": "held",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 1000,
+      "doc": "Milliseconds of audio waiting for the next poll."
+    },
+    {
+      "name": "polled",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 1000,
+      "doc": "Milliseconds the last AIL_input_info reported, as a frame count."
+    },
+    {
+      "name": "returned",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 1,
+      "doc": "What the last AIL_set_input_state returned."
+    }
+  ],
+  "events": [
+    { "id": "open", "label": "AIL_open_input", "doc": "The game asks for a capture device." },
+    { "id": "enable", "label": "AIL_set_input_state(1)", "doc": "The game switches recording on." },
+    { "id": "disable", "label": "AIL_set_input_state(0)", "doc": "The game switches recording off." },
+    { "id": "chunk", "label": "A chunk arrives", "doc": "The audio thread delivers captured sound." },
+    { "id": "poll", "label": "AIL_input_info", "doc": "The game asks what has been captured." },
+    { "id": "close", "label": "AIL_close_input", "doc": "The game closes the device." }
+  ],
+  "initial": "closed",
+  "states": [
+    { "id": "closed", "label": "Closed", "doc": "No capture handle exists." },
+    {
+      "id": "opening",
+      "label": "Opening",
+      "doc": "The library checks the ceiling of 16 handles and opens the default device.",
+      "kind": "choice"
+    },
+    {
+      "id": "stopped",
+      "label": "Open, not recording",
+      "value": "state = 0",
+      "doc": "The device is open and silent; earlier audio stays available for one more poll."
+    },
+    { "id": "recording", "label": "Recording", "value": "state = 1", "doc": "The device delivers chunks on the audio thread." }
+  ],
+  "transitions": [
+    {
+      "from": "closed",
+      "to": "opening",
+      "event": "open",
+      "calls": ["Input.init"],
+      "doc": "The device argument is ignored; the system default is always opened.",
+      "src": { "file": "src/api/input.zig", "at": "_ = device;" }
+    },
+    {
+      "from": "opening",
+      "to": "closed",
+      "guard": "open_inputs >= 16",
+      "doc": "Sixteen handles are open already, so the call returns null.",
+      "src": { "file": "src/engine/input.zig", "at": "return error.TooManyInputs;" }
+    },
+    {
+      "from": "opening",
+      "to": "closed",
+      "guard": "open_inputs < 16 && !device_ok",
+      "doc": "No capture device could be opened.",
+      "src": { "file": "src/engine/input.zig", "at": "return error.CaptureDeviceInitFailed;" }
+    },
+    {
+      "from": "opening",
+      "to": "stopped",
+      "guard": "open_inputs < 16 && device_ok",
+      "actions": ["held = 0"],
+      "calls": ["ma_device_init"],
+      "doc": "The device's real rate is adopted and two one-second buffers are set aside.",
+      "src": { "file": "src/engine/input.zig", "at": "handle_registry.trackLiveHandle(.input, @intFromPtr(self));" }
+    },
+    {
+      "from": "stopped",
+      "to": "recording",
+      "event": "enable",
+      "guard": "start_ok",
+      "actions": ["returned = 1"],
+      "calls": ["ma_device_start"],
+      "doc": "The device started, so the call returns 1.",
+      "src": { "file": "src/engine/input.zig", "at": "@atomicStore(i32, &self.state, 1, .release);" }
+    },
+    {
+      "from": "stopped",
+      "to": "stopped",
+      "event": "enable",
+      "guard": "!start_ok",
+      "actions": ["returned = 0"],
+      "calls": ["ma_device_start"],
+      "doc": "The device refused to start, so the call returns 0 and the handle stays stopped.",
+      "src": { "file": "src/engine/input.zig", "at": "log(\"Input.start: ma_device_start failed; capture stays stopped\\n\", .{});" }
+    },
+    {
+      "from": "recording",
+      "to": "recording",
+      "event": "enable",
+      "actions": ["returned = 1"],
+      "doc": "The handle is in the requested state already, so its state, 1, is returned.",
+      "src": { "file": "src/api/input.zig", "at": "if (cur == want) return cur;" }
+    },
+    {
+      "from": "recording",
+      "to": "stopped",
+      "event": "disable",
+      "guard": "stop_ok",
+      "actions": ["returned = 1"],
+      "calls": ["ma_device_stop"],
+      "doc": "The device stopped and the call returns 1.",
+      "src": { "file": "src/engine/input.zig", "at": "@atomicStore(i32, &self.state, 0, .release);" }
+    },
+    {
+      "from": "recording",
+      "to": "recording",
+      "event": "disable",
+      "guard": "!stop_ok",
+      "actions": ["returned = 1"],
+      "calls": ["ma_device_stop"],
+      "doc": "The device refused to stop. Recording goes on, but the call still returns 1.",
+      "src": { "file": "src/engine/input.zig", "at": "log(\"Input.stop: ma_device_stop failed; capture stays recording\\n\", .{});" }
+    },
+    {
+      "from": "stopped",
+      "to": "stopped",
+      "event": "disable",
+      "actions": ["returned = 0"],
+      "doc": "The handle is stopped already, so its state, 0, is returned.",
+      "src": { "file": "src/api/input.zig", "at": "const cur = @atomicLoad(i32, &input.state, .acquire);" }
+    },
+    {
+      "from": "recording",
+      "to": "recording",
+      "event": "chunk",
+      "guard": "contended",
+      "doc": "The game holds the lock, and the audio thread drops the chunk instead of waiting.",
+      "src": { "file": "src/engine/input.zig", "at": "if (!self.mutex.tryLock()) return;" }
+    },
+    {
+      "from": "recording",
+      "to": "recording",
+      "event": "chunk",
+      "guard": "!contended && held + chunk > 1000",
+      "actions": ["held = 1000"],
+      "doc": "The buffer would exceed one second, so the oldest audio is dropped to keep the newest second.",
+      "src": { "file": "src/engine/input.zig", "at": "if (self.buffer.items.len + incoming.len > self.max_buffer_bytes) {" }
+    },
+    {
+      "from": "recording",
+      "to": "recording",
+      "event": "chunk",
+      "guard": "!contended && held + chunk <= 1000",
+      "actions": ["held = held + chunk"],
+      "doc": "The chunk is appended.",
+      "src": { "file": "src/engine/input.zig", "at": "self.buffer.appendSliceAssumeCapacity(incoming);" }
+    },
+    {
+      "from": "recording",
+      "to": "recording",
+      "event": "poll",
+      "actions": ["polled = held", "held = 0"],
+      "doc": "The full buffer is swapped for an empty one, so each poll covers only the time since the last.",
+      "src": { "file": "src/engine/input.zig", "at": "self.snapshot = self.buffer;" }
+    },
+    {
+      "from": "stopped",
+      "to": "stopped",
+      "event": "poll",
+      "actions": ["polled = held", "held = 0"],
+      "doc": "Audio captured before the stop is still handed out once.",
+      "src": { "file": "src/engine/input.zig", "at": "const tmp = self.snapshot;" }
+    },
+    {
+      "from": "stopped",
+      "to": "closed",
+      "event": "close",
+      "actions": ["held = 0"],
+      "calls": ["ma_device_uninit"],
+      "doc": "The device and both buffers are freed.",
+      "src": { "file": "src/engine/input.zig", "at": "self.snapshot.deinit(self.allocator);" }
+    },
+    {
+      "from": "recording",
+      "to": "closed",
+      "event": "close",
+      "actions": ["held = 0"],
+      "calls": ["ma_device_stop", "ma_device_uninit"],
+      "doc": "Closing while recording stops the device first.",
+      "src": { "file": "src/engine/input.zig", "at": "if (ma.ma_device_stop(&self.device) != ma.MA_SUCCESS) {" }
+    }
+  ],
+  "related": ["handle-release-guard"],
+  "notes": [
+    "The simulator measures audio in milliseconds; AIL_input_info returns PCM frames at the device's own rate.",
+    "The exported names differ by version: AIL_input_info in 6.0, AIL_get_input_info from 6.1."
+  ],
+  "findings": [
+    "Switching off an input that is already off returns 0, while switching it off when it was on returns 1. Code that treats 0 as an error sees one on a harmless repeat.",
+    "A failed stop returns 1 like a successful one. Calling again is the only way to notice, because the state is still recording.",
+    "Only the frame count is returned. The captured samples stay inside the library, and no exported call hands them out.",
+    "A game that polls less than once a second silently loses the oldest audio.",
+    "AIL_open_input ignores the settings the game passes, including its capture callback, which never runs.",
+    "The 6.1 header says that AIL_get_input_info returns a pointer to those settings. A game that reads through the returned number, which is a frame count here, will crash."
+  ]
+}

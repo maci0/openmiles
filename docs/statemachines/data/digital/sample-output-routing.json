@@ -1,0 +1,179 @@
+{
+  "id": "sample-output-routing",
+  "title": "Which way a sample leaves",
+  "subsystem": "digital",
+  "kind": "dispatcher",
+  "summary": "A sample has one output. The reverb, the bus and the built-in low-pass all want to use it, and the call made last wins.",
+  "since": "6",
+  "sources": [
+    { "file": "src/engine/digital.zig", "symbol": "Sample.outputTarget" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.outputSource" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.setReverb" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.removeReverb" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.wireLowPassWithCutoff" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.applyOutputRouting" },
+    { "file": "src/engine/digital.zig", "symbol": "MixBus.route" }
+  ],
+  "variables": [
+    { "name": "has_bus", "role": "internal", "type": "bool", "init": 0, "doc": "Whether the sample is assigned to a bus that exists." },
+    { "name": "has_reverb", "role": "internal", "type": "bool", "init": 0, "doc": "Whether a reverb is installed for the sample." },
+    {
+      "name": "low_pass",
+      "role": "internal",
+      "type": "bool",
+      "init": 0,
+      "doc": "Whether the low-pass is in front of the output. It travels with the sample and never blocks the others."
+    }
+  ],
+  "events": [
+    { "id": "set-bus", "label": "AIL_set_sample_bus", "doc": "The game assigns the sample to a bus that exists, from 9.0 on." },
+    { "id": "reverb-on", "label": "AIL_set_sample_reverb_levels", "doc": "The game asks for reverb with a wet level above 0." },
+    { "id": "reverb-off", "label": "AIL_set_sample_reverb_levels(1, 0)", "doc": "The game sets the wet level to 0." },
+    { "id": "low-pass-on", "label": "AIL_set_sample_low_pass_cut_off(0.5)", "doc": "The game muffles the sample." },
+    { "id": "low-pass-off", "label": "AIL_set_sample_low_pass_cut_off(1)", "doc": "The game opens the filter." },
+    { "id": "load", "label": "AIL_set_sample_file", "doc": "The game loads another sound." }
+  ],
+  "initial": "direct",
+  "states": [
+    { "id": "direct", "label": "To the output", "doc": "Nothing sits between the sample and the output except its low-pass." },
+    {
+      "id": "through-reverb",
+      "label": "Through its reverb",
+      "doc": "The reverb feeds the output directly, so the bus volume and the bus effect do not apply."
+    },
+    { "id": "to-bus", "label": "To its bus", "doc": "The bus volume applies. An installed reverb gets no input and is not heard." },
+    {
+      "id": "choosing",
+      "label": "Who comes first?",
+      "doc": "When the output has to be chosen afresh, reverb comes before the bus.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "*",
+      "to": "to-bus",
+      "event": "set-bus",
+      "actions": ["has_bus = 1"],
+      "calls": ["MixBus.route"],
+      "doc": "The sample is connected to the bus, past a reverb that may be installed.",
+      "src": { "file": "src/engine/digital.zig", "at": "// installed) so bussing does not silently drop the cutoff." }
+    },
+    {
+      "from": "*",
+      "to": "through-reverb",
+      "event": "reverb-on",
+      "guard": "!has_reverb",
+      "actions": ["has_reverb = 1"],
+      "calls": ["setReverb"],
+      "doc": "A reverb is created and the sample is connected to it, past its bus.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Wire source -> delay_node -> endpoint, where source is the" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "reverb-on",
+      "guard": "has_reverb",
+      "calls": ["ma_delay_node_set_wet"],
+      "doc": "The reverb exists already. Its levels are updated and the connection is left alone, so a sample on its bus stays there.",
+      "src": { "file": "src/engine/digital.zig", "at": "// miniaudio's delay node has no runtime delay setter: update the live" }
+    },
+    {
+      "from": "*",
+      "to": "choosing",
+      "event": "reverb-off",
+      "guard": "has_reverb",
+      "actions": ["has_reverb = 0"],
+      "calls": ["removeReverb", "outputTarget"],
+      "doc": "The reverb is removed and the output is chosen again.",
+      "src": { "file": "src/engine/digital.zig", "at": "// target excludes the reverb node itself (outputTarget would" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "reverb-off",
+      "guard": "!has_reverb",
+      "doc": "There is no reverb to remove.",
+      "src": { "file": "src/engine/digital.zig", "at": "fn removeReverb(self: *Sample) void {" }
+    },
+    {
+      "from": "*",
+      "to": "choosing",
+      "event": "low-pass-on",
+      "guard": "!low_pass",
+      "actions": ["low_pass = 1"],
+      "calls": ["wireLowPassWithCutoff", "outputTarget"],
+      "doc": "The low-pass is put behind the sound, and its own output is chosen again.",
+      "src": { "file": "src/engine/digital.zig", "at": "/// Install the built-in low-pass for the stored cutoff, rewiring the" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "low-pass-on",
+      "guard": "low_pass",
+      "calls": ["ma_lpf_node_reinit"],
+      "doc": "The low-pass exists already and only takes the new cutoff.",
+      "src": { "file": "src/engine/digital.zig", "at": "const result = ma.ma_lpf_node_reinit(&config, node);" }
+    },
+    {
+      "from": "*",
+      "to": "choosing",
+      "event": "low-pass-off",
+      "guard": "low_pass",
+      "actions": ["low_pass = 0"],
+      "calls": ["removeLowPass", "outputTarget"],
+      "doc": "The low-pass is removed and the output is chosen again.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "const reattach = ma.ma_node_attach_output_bus(@ptrCast(&self.sound.engineNode), 0, self.outputTarget(), 0);"
+      }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "low-pass-off",
+      "guard": "!low_pass",
+      "doc": "There is no low-pass to remove.",
+      "src": { "file": "src/engine/digital.zig", "at": "const node = self.low_pass_node orelse return;" }
+    },
+    {
+      "from": "*",
+      "to": "choosing",
+      "event": "load",
+      "actions": ["has_reverb = 0"],
+      "calls": ["cleanupPlaybackState", "applyOutputRouting"],
+      "doc": "The old reverb is dropped with the old sound and is not built again. The low-pass and the bus are.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (self.low_pass_cutoff_norm < 1.0) self.wireLowPass();" }
+    },
+    {
+      "from": "choosing",
+      "to": "through-reverb",
+      "guard": "has_reverb",
+      "doc": "The reverb comes first.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (self.reverb_node) |node| return @ptrCast(&node.baseNode);" }
+    },
+    {
+      "from": "choosing",
+      "to": "to-bus",
+      "guard": "!has_reverb && has_bus",
+      "doc": "Without a reverb the bus is next.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (self.driver.busAt(idx)) |bus| return @ptrCast(&bus.group.engineNode.baseNode);" }
+    },
+    {
+      "from": "choosing",
+      "to": "direct",
+      "guard": "!has_reverb && !has_bus",
+      "doc": "Neither of them is there.",
+      "src": { "file": "src/engine/digital.zig", "at": "return ma.ma_engine_get_endpoint(&self.driver.engine);" }
+    }
+  ],
+  "related": ["mixer-bus", "sample-reverb", "sample-low-pass", "filter-lifecycle", "sample-load"],
+  "notes": [
+    "The code gives an attached filter precedence over both, but no exported call can attach one.",
+    "The event labels are the 6.5 and later names. AIL_set_sample_reverb and AIL_quick_set_reverb lead to the same place."
+  ],
+  "findings": [
+    "A sample cannot have reverb and be on a bus at the same time. The call made last decides which of the two is heard.",
+    "Assigning the bus last leaves the reverb installed and silent. Muffling the sample afterwards brings the reverb back and takes the sample off the bus."
+  ]
+}

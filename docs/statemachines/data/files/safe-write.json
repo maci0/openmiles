@@ -1,0 +1,342 @@
+{
+  "id": "safe-write",
+  "title": "Writing a file without losing the old one",
+  "subsystem": "files",
+  "kind": "sequence",
+  "summary": "AIL_file_write stores a block of memory as a file. The bytes go to a new file with a random name first, which takes the place of the old one only when it is complete.",
+  "since": "3",
+  "sources": [
+    { "file": "src/utils/fs_compat.zig", "symbol": "writeWholeFile" },
+    { "file": "src/utils/fs_compat.zig", "symbol": "stagedName" },
+    { "file": "src/utils/fs_compat.zig", "symbol": "removeStaged" },
+    { "file": "src/utils/fs_compat.zig", "symbol": "staged_permissions" },
+    { "file": "src/utils/path_safety.zig", "symbol": "isSafeWritePath" },
+    { "file": "src/api/file.zig", "symbol": "AIL_file_write" },
+    { "file": "src/api/digital.zig", "symbol": "AIL_WAV_file_write" }
+  ],
+  "variables": [
+    {
+      "name": "remote",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The name starts with ~ or with two slashes, as for another computer."
+    },
+    {
+      "name": "climbs",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The name contains two dots in a row."
+    },
+    {
+      "name": "disguised",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The name holds control characters, a second colon, an empty folder, or a dot or a space at the end of a part."
+    },
+    {
+      "name": "floating",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The name depends on the current folder of a drive, such as C:save.dat, or starts with a single dot."
+    },
+    {
+      "name": "device",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The last part is a device name such as CON or LPT1, or it is missing."
+    },
+    {
+      "name": "size",
+      "role": "input",
+      "type": "int",
+      "init": 2,
+      "min": 0,
+      "max": 300,
+      "doc": "MiB to write."
+    },
+    {
+      "name": "rate",
+      "role": "input",
+      "type": "int",
+      "init": 22050,
+      "min": -1,
+      "max": 48000,
+      "doc": "Sample rate for AIL_WAV_file_write."
+    },
+    {
+      "name": "target",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 2,
+      "doc": "What has the name now: 0 nothing, 1 a plain file, 2 a folder, a link or a device."
+    },
+    {
+      "name": "folderOk",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "New files can be created in the folder."
+    },
+    {
+      "name": "fits",
+      "role": "input",
+      "type": "int",
+      "init": 300,
+      "min": 0,
+      "max": 300,
+      "doc": "MiB that can still be stored on the disk."
+    },
+    {
+      "name": "swapped",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "Another program puts a link or a folder in place of the target during the write."
+    },
+    {
+      "name": "renames",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The system can replace the old file. Another program may hold it open."
+    },
+    { "name": "done", "role": "output", "type": "bool", "init": 0, "doc": "The last call returned 1." },
+    {
+      "name": "extra",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 1,
+      "doc": "Unfinished files next to the target."
+    }
+  ],
+  "events": [
+    { "id": "write", "label": "AIL_file_write", "doc": "The game stores a block of bytes." },
+    {
+      "id": "wav",
+      "label": "AIL_WAV_file_write",
+      "doc": "The game stores sound. A WAV header is put in front."
+    }
+  ],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Idle", "doc": "Nothing is being written.", "kind": "normal" },
+    {
+      "id": "name",
+      "label": "Check the name",
+      "doc": "The name must mean the file that a reader would expect. An absolute path is allowed.",
+      "kind": "choice"
+    },
+    { "id": "look", "label": "Look at the target", "doc": "A link is not followed.", "kind": "choice" },
+    {
+      "id": "store",
+      "label": "Write the new file",
+      "doc": "The new file is called like the target, followed by .omstg and 16 random letters and digits.",
+      "kind": "choice"
+    },
+    {
+      "id": "swap",
+      "label": "Replace the old file",
+      "doc": "The new file is complete and safely on the disk.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "idle",
+      "to": "name",
+      "event": "write",
+      "guard": "size <= 256",
+      "actions": [ "done = 0" ],
+      "doc": "The length is believed up to 256 MiB.",
+      "src": {
+        "file": "src/api/file.zig",
+        "at": "pub fn AIL_file_write(filename: [*:0]const u8, data: *anyopaque, len: u32) callconv(.winapi) i32 {"
+      }
+    },
+    {
+      "from": "idle",
+      "to": "idle",
+      "event": "write",
+      "actions": [ "done = 0" ],
+      "doc": "The call returns 0.",
+      "src": { "file": "src/api/file.zig", "at": "openmiles.setFileError(\"Oversized file\");" }
+    },
+    {
+      "from": "idle",
+      "to": "name",
+      "event": "wav",
+      "guard": "rate > 0 && size <= 256",
+      "actions": [ "done = 0" ],
+      "doc": "The name is checked before the header is built.",
+      "src": {
+        "file": "src/api/digital.zig",
+        "at": "openmiles.setFileErrorFmt(\"AIL_WAV_file_write: '{s}' contains '..' or names a device/stream\", .{out_path});"
+      }
+    },
+    {
+      "from": "idle",
+      "to": "idle",
+      "event": "wav",
+      "actions": [ "done = 0" ],
+      "doc": "A rate of 0 or less, or too many bytes.",
+      "src": {
+        "file": "src/api/digital.zig",
+        "at": "openmiles.setFileErrorFmt(\"AIL_WAV_file_write: rate {d} is not positive\", .{rate});"
+      }
+    },
+    {
+      "from": "name",
+      "to": "idle",
+      "guard": "remote",
+      "doc": "Some systems would write to the home folder or to another computer.",
+      "src": {
+        "file": "src/utils/path_safety.zig",
+        "at": "// A UNC path names a remote host: a truncating create would overwrite a"
+      }
+    },
+    {
+      "from": "name",
+      "to": "idle",
+      "guard": "climbs",
+      "doc": "The file could end up outside the folder of the game. A name such as a..b is refused too.",
+      "src": {
+        "file": "src/utils/path_safety.zig",
+        "at": "/// appears to name is a confused-deputy write. Refused: `..` or a forbidden"
+      }
+    },
+    {
+      "from": "name",
+      "to": "idle",
+      "guard": "disguised",
+      "doc": "Windows would store the file under a different name.",
+      "src": {
+        "file": "src/utils/path_safety.zig",
+        "at": "// or space before the next component resolves (\"dir /out.wav\"): either"
+      }
+    },
+    {
+      "from": "name",
+      "to": "idle",
+      "guard": "floating",
+      "doc": "The place would depend on more than the name.",
+      "src": {
+        "file": "src/utils/path_safety.zig",
+        "at": "// A drive-relative spelling (\"C:out.wav\": no separator after the colon)"
+      }
+    },
+    {
+      "from": "name",
+      "to": "idle",
+      "guard": "device",
+      "doc": "The bytes would go to a device.",
+      "src": {
+        "file": "src/utils/path_safety.zig",
+        "at": "const stem_end = std.mem.indexOfScalar(u8, base, '.') orelse base.len;"
+      }
+    },
+    {
+      "from": "name",
+      "to": "look",
+      "doc": "The name is accepted.",
+      "src": {
+        "file": "src/api/file.zig",
+        "at": "const written = fs_compat.writeWholeFile(io, path, buf[0..len]) catch |err| {"
+      }
+    },
+    {
+      "from": "look",
+      "to": "idle",
+      "guard": "target == 2",
+      "doc": "Only a plain file is ever replaced.",
+      "src": {
+        "file": "src/utils/fs_compat.zig",
+        "at": "if (!limits.isRegularKind(st.kind)) return error.PathAlreadyExists;"
+      }
+    },
+    {
+      "from": "look",
+      "to": "idle",
+      "guard": "!folderOk",
+      "doc": "The folder is missing or read-only.",
+      "src": {
+        "file": "src/utils/fs_compat.zig",
+        "at": "const tmpf = try createFile(io, tmp, .{ .exclusive = true, .permissions = staged_permissions });"
+      }
+    },
+    {
+      "from": "look",
+      "to": "store",
+      "actions": [ "extra = 1" ],
+      "doc": "The random name must be new.",
+      "src": { "file": "src/utils/fs_compat.zig", "at": "const tmp = try stagedName(path, &tmp_buf);" }
+    },
+    {
+      "from": "store",
+      "to": "idle",
+      "guard": "fits < size",
+      "actions": [ "extra = 0" ],
+      "calls": [ "deleteFile" ],
+      "doc": "The disk is full. The old file is still complete.",
+      "src": { "file": "src/utils/fs_compat.zig", "at": "removeStaged(io, tmp, path, \"a failed write\", err);" }
+    },
+    {
+      "from": "store",
+      "to": "swap",
+      "doc": "The system has confirmed that the bytes are on the disk.",
+      "src": { "file": "src/utils/fs_compat.zig", "at": "tmpf.sync(io) catch |err| {" }
+    },
+    {
+      "from": "swap",
+      "to": "idle",
+      "guard": "swapped",
+      "actions": [ "extra = 0" ],
+      "calls": [ "deleteFile" ],
+      "doc": "The target is looked at once more just before the last step.",
+      "src": {
+        "file": "src/utils/fs_compat.zig",
+        "at": "removeStaged(io, tmp, path, \"refusing a link at\", null);"
+      }
+    },
+    {
+      "from": "swap",
+      "to": "idle",
+      "guard": "!renames",
+      "actions": [ "extra = 0" ],
+      "calls": [ "deleteFile" ],
+      "doc": "The old file stays.",
+      "src": {
+        "file": "src/utils/fs_compat.zig",
+        "at": "removeStaged(io, tmp, path, \"a failed rename onto\", null);"
+      }
+    },
+    {
+      "from": "swap",
+      "to": "idle",
+      "actions": [ "done = 1", "extra = 0" ],
+      "calls": [ "rename" ],
+      "doc": "The new file takes the name in one step.",
+      "src": {
+        "file": "src/utils/fs_compat.zig",
+        "at": "(if (std.fs.path.isAbsolute(path)) std.Io.Dir.renameAbsolute(tmp, path, io)"
+      }
+    }
+  ],
+  "related": [ "file-read", "plugin-path-gate", "asi-image", "debug-log" ],
+  "notes": [
+    "If the unfinished file cannot be deleted, it stays on the disk and the debug log names it.",
+    "AIL_file_write does not use the functions installed with AIL_set_file_callbacks. Those can only read."
+  ],
+  "findings": [
+    "The new file belongs only to the user who runs the game (mode 0600) on systems other than Windows. A save that other users could read before loses that after the first overwrite, because the old file is replaced and not changed.",
+    "Every refusal of a name gives the same text about two dots, a device or a stream, also for a name that starts with ~ or a single dot."
+  ]
+}

@@ -1,0 +1,164 @@
+{
+  "id": "sample-handle",
+  "title": "Sample handles",
+  "subsystem": "digital",
+  "kind": "lifecycle",
+  "summary": "From AIL_allocate_sample_handle to AIL_release_sample_handle, including handles that outlive their driver.",
+  "sources": [
+    { "file": "src/engine/digital.zig", "symbol": "Sample.init" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.deinit" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.reset" },
+    { "file": "src/engine/digital.zig", "symbol": "orphanAtDriverClose" },
+    { "file": "src/api/digital.zig", "symbol": "AIL_allocate_sample_handle" },
+    { "file": "src/utils/handle_registry.zig", "symbol": "claimHandleRelease" }
+  ],
+  "variables": [
+    {
+      "name": "in_use",
+      "role": "input",
+      "type": "int",
+      "init": 12,
+      "min": 0,
+      "max": 1024,
+      "doc": "Sample handles already allocated on this driver."
+    },
+    {
+      "name": "user_data",
+      "role": "internal",
+      "type": "bool",
+      "init": 0,
+      "doc": "Whether the game has stored something with AIL_set_sample_user_data."
+    },
+    { "name": "callbacks_set", "role": "internal", "type": "bool", "init": 0, "doc": "Whether the game has registered callbacks." }
+  ],
+  "events": [
+    { "id": "allocate", "label": "AIL_allocate_sample_handle", "doc": "The game asks for a sample." },
+    { "id": "prepare", "label": "The game sets the handle up", "doc": "The game registers callbacks and stores user data." },
+    { "id": "init", "label": "AIL_init_sample", "doc": "The game resets the sample for its next sound." },
+    { "id": "load", "label": "AIL_set_sample_file", "doc": "The game gives the sample a sound." },
+    { "id": "driver-close", "label": "AIL_close_digital_driver", "doc": "The last open of the driver is closed." },
+    { "id": "release", "label": "AIL_release_sample_handle", "doc": "The game gives the handle back." }
+  ],
+  "initial": "none",
+  "states": [
+    { "id": "none", "label": "No handle", "doc": "The game has nothing yet." },
+    { "id": "live", "label": "Allocated", "doc": "The handle belongs to an open driver." },
+    {
+      "id": "orphaned",
+      "label": "Outlived its driver",
+      "doc": "Only the handle and its sound data are left. It can be asked for its status and released."
+    },
+    { "id": "released", "label": "Released", "doc": "The memory is freed and the address is remembered." },
+    {
+      "id": "fault",
+      "label": "Freed memory used",
+      "doc": "The library read the driver after it was freed. The game may crash here.",
+      "kind": "final"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "none",
+      "to": "none",
+      "event": "allocate",
+      "guard": "in_use >= 1024",
+      "doc": "The driver has 1024 samples already. The call returns null and AIL_last_error says so.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"Sample.init: {d} samples are already allocated on this driver (the ceiling); no handle was created\\n\", .{count});"
+      }
+    },
+    {
+      "from": "none",
+      "to": "live",
+      "event": "allocate",
+      "guard": "in_use < 1024",
+      "calls": ["trackLiveHandle"],
+      "doc": "The handle starts at the volume from DIG_DEFAULT_VOLUME, not at full volume.",
+      "src": { "file": "src/engine/digital.zig", "at": "// A fresh handle starts at DIG_DEFAULT_VOLUME (see reset), not the" }
+    },
+    {
+      "from": "live",
+      "to": "live",
+      "event": "prepare",
+      "actions": ["user_data = 1", "callbacks_set = 1"],
+      "doc": "The library stores both in the handle.",
+      "src": {
+        "file": "src/api/digital.zig",
+        "at": "pub fn AIL_register_EOS_callback(s_opt: ?*Sample, callback: ?*anyopaque) callconv(.winapi) ?*anyopaque {"
+      }
+    },
+    {
+      "from": "live",
+      "to": "live",
+      "event": "init",
+      "actions": ["callbacks_set = 0"],
+      "calls": ["Sample.reset"],
+      "doc": "The sound is unloaded and volume, pan, loops, 3D state and callbacks go back to their defaults. User data stays.",
+      "src": { "file": "src/engine/digital.zig", "at": "// user_data is kept: Miles 6.0i's AIL_init_sample leaves it, and NOLF's" }
+    },
+    {
+      "from": "live",
+      "to": "live",
+      "event": "load",
+      "calls": ["Sample.load"],
+      "doc": "The sound is attached to the handle.",
+      "src": {
+        "file": "src/api/digital.zig",
+        "at": "pub fn AIL_set_sample_file(s_opt: ?*Sample, data: *anyopaque, block: i32) callconv(.winapi) i32 {"
+      }
+    },
+    {
+      "from": "live",
+      "to": "orphaned",
+      "event": "driver-close",
+      "calls": ["orphanAtDriverClose"],
+      "doc": "The sound is taken out of the mixer and the handle stays with the game.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.driver_is_dead = true;" }
+    },
+    {
+      "from": "live",
+      "to": "released",
+      "event": "release",
+      "calls": ["Sample.cleanupPlaybackState"],
+      "doc": "The handle leaves the driver's list and its sound is freed.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (!handle_registry.claimHandleRelease(.sample, @intFromPtr(self))) {" }
+    },
+    {
+      "from": "orphaned",
+      "to": "released",
+      "event": "release",
+      "calls": ["cleanupLoadedSound"],
+      "doc": "The handle frees its own data and does not touch the driver.",
+      "src": { "file": "src/engine/digital.zig", "at": "// An orphaned handle's engine is gone: its sound and effect nodes" }
+    },
+    {
+      "from": "orphaned",
+      "to": "fault",
+      "event": "load",
+      "calls": ["loadFromBoundedPointer"],
+      "doc": "The load asks the driver for memory and for the mixer, and both are gone.",
+      "src": { "file": "src/engine/digital.zig", "at": "const ctx = try self.driver.allocator.create(BoundedMemCtx);" }
+    },
+    {
+      "from": "released",
+      "to": "released",
+      "event": "release",
+      "calls": ["claimHandleRelease"],
+      "doc": "The address is known to be released, so nothing is freed twice.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "log(\"Sample.deinit: this handle has already been released; the release is ignored\\n\", .{});"
+      }
+    }
+  ],
+  "related": ["handle-release-guard", "sample-playback", "sample-load", "driver-teardown", "digital-driver"],
+  "notes": [
+    "AIL_allocate_file_sample allocates a handle and loads it in one call. If the load fails, the handle is released again and the call returns null.",
+    "AIL_init_sample on a handle that outlived its driver is safe from 6.5 on. Earlier builds read the driver's master volume there."
+  ],
+  "findings": [
+    "AIL_init_sample removes the callbacks but keeps the user data. No One Lives Forever finds its own voice record through that data when a sound ends.",
+    "Allocation never takes a sample away from a sound that has finished. A game that forgets to release its handles runs out at 1024."
+  ]
+}

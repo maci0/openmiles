@@ -1,0 +1,270 @@
+{
+  "id": "soundbank-load",
+  "title": "Opening a sound bank",
+  "subsystem": "soundbank",
+  "kind": "lifecycle",
+  "summary": "A sound bank is one file with events, sounds, presets and environments. The library keeps one copy per file and counts how often it has been opened.",
+  "since": "8",
+  "sources": [
+    { "file": "src/engine/soundbank.zig", "symbol": "loadFromMemory" },
+    { "file": "src/engine/soundbank.zig", "symbol": "registryAdd" },
+    { "file": "src/engine/soundbank.zig", "symbol": "registryAcquireBySource" },
+    { "file": "src/engine/soundbank.zig", "symbol": "registryRelease" },
+    { "file": "src/engine/soundbank.zig", "symbol": "closeAllBanks" },
+    { "file": "src/engine/soundbank.zig", "symbol": "Bank.deinit" },
+    { "file": "src/engine/soundbank.zig", "symbol": "max_loaded_banks" },
+    { "file": "src/api/v8.zig", "symbol": "AIL_open_soundbank" },
+    { "file": "src/api/v8.zig", "symbol": "AIL_close_soundbank" },
+    { "file": "src/api/miles.zig", "symbol": "MilesAddSoundBank" },
+    { "file": "src/api/miles.zig", "symbol": "MilesReleaseSoundBank" }
+  ],
+  "variables": [
+    { "name": "readable", "role": "input", "type": "bool", "init": 1, "doc": "The file can be read." },
+    {
+      "name": "header",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The file starts with the letters BANK and has version 8."
+    },
+    {
+      "name": "tables",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The lists of names lie inside the file."
+    },
+    {
+      "name": "others",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 256,
+      "doc": "Other banks that are loaded."
+    },
+    {
+      "name": "named",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The game passes a bank name to AIL_open_soundbank."
+    },
+    {
+      "name": "nameFits",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "That name equals the first four bytes of the name in the file."
+    },
+    {
+      "name": "check",
+      "role": "internal",
+      "type": "bool",
+      "init": 0,
+      "doc": "The name is compared at the end of this call."
+    },
+    {
+      "name": "refs",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 9,
+      "doc": "Times this file is open."
+    }
+  ],
+  "events": [
+    { "id": "open", "label": "AIL_open_soundbank", "doc": "The game opens the bank file." },
+    { "id": "add", "label": "MilesAddSoundBank", "doc": "The game adds the bank to the event system." },
+    {
+      "id": "close",
+      "label": "AIL_close_soundbank",
+      "doc": "The game closes the bank. MilesReleaseSoundBank is the same call."
+    },
+    { "id": "shutdown", "label": "AIL_shutdown", "doc": "The library shuts down." }
+  ],
+  "initial": "closed",
+  "states": [
+    {
+      "id": "closed",
+      "label": "Not loaded",
+      "doc": "The library holds nothing of this file.",
+      "kind": "normal"
+    },
+    {
+      "id": "read",
+      "label": "Read and check",
+      "doc": "The whole file is read, and only its descriptions are kept. The sound data at the end is not.",
+      "kind": "choice"
+    },
+    {
+      "id": "name",
+      "label": "Compare the name",
+      "doc": "The bank is loaded already when its name is checked.",
+      "kind": "choice"
+    },
+    {
+      "id": "settle",
+      "label": "Still in use?",
+      "doc": "The count decides whether the bank stays.",
+      "kind": "choice"
+    },
+    {
+      "id": "open",
+      "label": "Loaded",
+      "doc": "Events and sounds of the bank can be found by name.",
+      "kind": "normal"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "closed",
+      "to": "read",
+      "event": "open",
+      "actions": [ "check = named" ],
+      "doc": "The file is read through the game's file callbacks if it has set any.",
+      "src": {
+        "file": "src/api/v8.zig",
+        "at": "pub fn AIL_open_soundbank(filename: ?*anyopaque, name: ?*anyopaque) callconv(.winapi) ?*anyopaque {"
+      }
+    },
+    {
+      "from": "closed",
+      "to": "read",
+      "event": "add",
+      "actions": [ "check = false" ],
+      "doc": "The name argument is ignored by this call.",
+      "src": {
+        "file": "src/api/miles.zig",
+        "at": "pub fn MilesAddSoundBank(filename: ?[*:0]const u8, name: ?[*:0]const u8) callconv(.winapi) ?*anyopaque {"
+      }
+    },
+    {
+      "from": "open",
+      "to": "read",
+      "event": "open",
+      "guard": "refs < 9",
+      "actions": [ "check = named" ],
+      "doc": "The file is read again, even if the bank is loaded.",
+      "src": {
+        "file": "src/api/v8.zig",
+        "at": "pub fn AIL_open_soundbank(filename: ?*anyopaque, name: ?*anyopaque) callconv(.winapi) ?*anyopaque {"
+      }
+    },
+    {
+      "from": "open",
+      "to": "read",
+      "event": "add",
+      "guard": "refs < 9",
+      "actions": [ "check = false" ],
+      "doc": "The file is read again, even if the bank is loaded.",
+      "src": {
+        "file": "src/api/miles.zig",
+        "at": "pub fn MilesAddSoundBank(filename: ?[*:0]const u8, name: ?[*:0]const u8) callconv(.winapi) ?*anyopaque {"
+      }
+    },
+    {
+      "from": "read",
+      "to": "settle",
+      "guard": "!readable",
+      "doc": "The call returns NULL.",
+      "src": { "file": "src/api/v8.zig", "at": "AIL_open_soundbank: read '{s}' failed ({any})" }
+    },
+    {
+      "from": "read",
+      "to": "settle",
+      "guard": "!header",
+      "doc": "The file is not a bank, or it was made for another version.",
+      "src": { "file": "src/engine/soundbank.zig", "at": "!= BANK_VERSION) return error.BadVersion;" }
+    },
+    {
+      "from": "read",
+      "to": "name",
+      "guard": "refs > 0",
+      "actions": [ "refs = refs + 1" ],
+      "doc": "The path is known, so the loaded bank is returned and the bytes just read are dropped.",
+      "src": { "file": "src/engine/soundbank.zig", "at": "if (registryAcquireBySource(source)) |existing| {" }
+    },
+    {
+      "from": "read",
+      "to": "settle",
+      "guard": "!tables",
+      "doc": "A list that reaches past the end of the file is refused.",
+      "src": { "file": "src/engine/soundbank.zig", "at": "if (base == 0 or end > msz) return error.BadAssetTable;" }
+    },
+    {
+      "from": "read",
+      "to": "settle",
+      "guard": "others >= 256",
+      "doc": "The table of banks is full.",
+      "src": { "file": "src/engine/soundbank.zig", "at": "if (g_registry.items.len >= max_loaded_banks) {" }
+    },
+    {
+      "from": "read",
+      "to": "name",
+      "actions": [ "refs = 1" ],
+      "calls": [ "buildNameIndex", "registryAdd" ],
+      "doc": "The names are indexed and the bank is put at the end of the list.",
+      "src": {
+        "file": "src/engine/soundbank.zig",
+        "at": "self.event_index = self.buildNameIndex(.events) catch |err| blk: {"
+      }
+    },
+    {
+      "from": "name",
+      "to": "settle",
+      "guard": "check && !nameFits",
+      "actions": [ "refs = refs - 1" ],
+      "doc": "The call returns NULL with the error Bank name mismatch.",
+      "src": { "file": "src/api/v8.zig", "at": "openmiles.setLastError(\"Bank name mismatch\");" }
+    },
+    {
+      "from": "name",
+      "to": "open",
+      "doc": "The game gets its handle.",
+      "src": { "file": "src/engine/soundbank.zig", "at": "return registered;" }
+    },
+    {
+      "from": "open",
+      "to": "settle",
+      "event": "close",
+      "actions": [ "refs = refs - 1" ],
+      "doc": "Each open needs its own close.",
+      "src": { "file": "src/engine/soundbank.zig", "at": "bank.refs -= 1;" }
+    },
+    {
+      "from": "settle",
+      "to": "open",
+      "guard": "refs > 0",
+      "doc": "Someone else still uses the bank.",
+      "src": { "file": "src/engine/soundbank.zig", "at": "if (bank.refs > 0) return false;" }
+    },
+    {
+      "from": "settle",
+      "to": "closed",
+      "calls": [ "teardown" ],
+      "doc": "The bank and its index are freed.",
+      "src": { "file": "src/engine/soundbank.zig", "at": "_ = g_registry.orderedRemove(idx);" }
+    },
+    {
+      "from": "open",
+      "to": "closed",
+      "event": "shutdown",
+      "actions": [ "refs = 0" ],
+      "calls": [ "closeAllBanks" ],
+      "doc": "All banks go, whatever their counts say.",
+      "src": { "file": "src/engine/soundbank.zig", "at": "for (drained.items) |bank| bank.teardown();" }
+    }
+  ],
+  "related": [ "soundbank-lookup", "file-read", "event-system", "shutdown-sequence" ],
+  "notes": [
+    "The model stops at nine opens of the same file.",
+    "An event that is being read also counts as one use, so a bank cannot vanish while its text is walked."
+  ],
+  "findings": [
+    "Only four bytes of the bank's name are kept. The bank that ships with the Miles 9.3b SDK is called examples, and opening it by that name fails with Bank name mismatch, while the name exam works. The field is declared with four bytes in the SDK source, but the full text follows it in the file.",
+    "Banks are told apart by their path alone. If the file has changed on disk, opening it again returns the old bank until every user has closed it.",
+    "AIL_get_soundbank_name returns at most those four bytes."
+  ]
+}

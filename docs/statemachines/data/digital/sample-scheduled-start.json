@@ -1,0 +1,218 @@
+{
+  "id": "sample-scheduled-start",
+  "title": "Delayed and scheduled starts",
+  "subsystem": "digital",
+  "kind": "lifecycle",
+  "summary": "A sample can be told to start later, by a fixed delay from 8.0 on or at a point on the mixer's clock from 9.0 on. Until then it counts as started but is silent.",
+  "since": "8",
+  "sources": [
+    { "file": "src/api/v9.zig", "symbol": "AIL_schedule_start_sample" },
+    { "file": "src/api/v8.zig", "symbol": "AIL_set_sample_playback_delay" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.start" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.setScheduledStartMs" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.stop" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.status" }
+  ],
+  "variables": [
+    {
+      "name": "start_at",
+      "role": "input",
+      "type": "int",
+      "init": 50,
+      "min": 0,
+      "max": 1000,
+      "doc": "Time the game passes to AIL_schedule_start_sample, taken as milliseconds on the mixer's clock."
+    },
+    {
+      "name": "want_delay",
+      "role": "input",
+      "type": "int",
+      "init": 30,
+      "min": 0,
+      "max": 1000,
+      "doc": "Delay the game passes to AIL_set_sample_playback_delay, in milliseconds."
+    },
+    { "name": "now", "role": "output", "type": "int", "init": 0, "min": 0, "doc": "The mixer's clock in milliseconds." },
+    { "name": "delay", "role": "internal", "type": "int", "init": 0, "min": 0, "max": 1000, "doc": "The delay stored in the sample." },
+    { "name": "due", "role": "internal", "type": "int", "init": 0, "min": 0, "doc": "When the sound becomes audible." },
+    { "name": "counts_as_started", "role": "internal", "type": "bool", "init": 0, "doc": "The mark that makes a second start a repeat." },
+    {
+      "name": "schedule_time",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 1000,
+      "doc": "What AIL_sample_schedule_time returns."
+    },
+    { "name": "sob_calls", "role": "output", "type": "int", "init": 0, "min": 0, "doc": "Times the start-of-sample callback has run." }
+  ],
+  "events": [
+    { "id": "schedule", "label": "AIL_schedule_start_sample", "doc": "The game names the time at which the sample should start." },
+    { "id": "set-delay", "label": "AIL_set_sample_playback_delay", "doc": "The game sets a delay for every following start." },
+    { "id": "start", "label": "AIL_start_sample", "doc": "The game starts the sample." },
+    { "id": "tick", "label": "10 ms are mixed", "doc": "The mixer's clock moves on." },
+    { "id": "stop", "label": "AIL_stop_sample", "doc": "The game stops the sample; AIL_end_sample behaves the same here." }
+  ],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Not started", "value": "2, or 8 after a stop", "doc": "A sound is loaded and silent." },
+    { "id": "arming", "label": "When is it due?", "doc": "The start time is compared with the clock.", "kind": "choice" },
+    {
+      "id": "waiting",
+      "label": "Waiting",
+      "value": "SMP_DONE = 2",
+      "doc": "The start is armed. The start callback has run and nothing is heard yet."
+    },
+    { "id": "playing", "label": "Audible", "value": "SMP_PLAYING = 4", "doc": "The sound plays." }
+  ],
+  "transitions": [
+    {
+      "from": "waiting",
+      "to": "waiting",
+      "event": "schedule",
+      "guard": "counts_as_started && schedule_time == start_at",
+      "doc": "The same time is armed already, so the call is a repeat and changes nothing.",
+      "src": { "file": "src/api/v9.zig", "at": "if (s.is_started.load(.acquire) and s.v9_schedule_time == mix_time_to_start) return;" }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "schedule",
+      "guard": "counts_as_started && schedule_time == start_at",
+      "doc": "The sample was started with this very time, so the call is a repeat.",
+      "src": { "file": "src/api/v9.zig", "at": "// no-op. The armed time is the dedup token, as in Sequence's fade key." }
+    },
+    {
+      "from": "*",
+      "to": "arming",
+      "event": "schedule",
+      "actions": ["counts_as_started = 1", "sob_calls = sob_calls + 1", "due = start_at", "schedule_time = start_at"],
+      "calls": ["Sample.start", "setScheduledStartMs"],
+      "doc": "The sample is started, which rewinds it and runs the start callback, and then its start time is moved.",
+      "src": { "file": "src/api/v9.zig", "at": "s.setScheduledStartMs(mix_time_to_start);" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "set-delay",
+      "guard": "want_delay == delay",
+      "doc": "The value is the one already stored, so nothing changes.",
+      "src": { "file": "src/api/v8.zig", "at": "// playing (a duplicate start stays a no-op)." }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "set-delay",
+      "guard": "want_delay != delay",
+      "actions": ["delay = want_delay", "counts_as_started = 0"],
+      "doc": "The delay is stored for the next start, and the started mark is cleared even if the sample is playing.",
+      "src": { "file": "src/api/v8.zig", "at": "if (s.v9_playback_delay != delay_ms) s.is_started.store(false, .release);" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "start",
+      "guard": "counts_as_started",
+      "doc": "The sample counts as started, so this is a repeat.",
+      "src": { "file": "src/engine/digital.zig", "at": "// scheduled point) is the same logical operation: rewinding and" }
+    },
+    {
+      "from": "*",
+      "to": "arming",
+      "event": "start",
+      "guard": "!counts_as_started",
+      "actions": ["counts_as_started = 1", "sob_calls = sob_calls + 1", "due = now + delay", "schedule_time = 0"],
+      "calls": ["mixDelayToFrames", "ma_sound_start"],
+      "doc": "The start is armed at the current time plus the stored delay, and the start callback runs at once.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (self.v9_playback_delay > 0) {" }
+    },
+    {
+      "from": "arming",
+      "to": "playing",
+      "guard": "due <= now",
+      "doc": "The time has come or is already past, so the sound is heard with the next block.",
+      "src": { "file": "src/engine/digital.zig", "at": "ma.ma_sound_reset_start_time(&self.sound);" }
+    },
+    {
+      "from": "arming",
+      "to": "waiting",
+      "guard": "due > now",
+      "doc": "The mixer holds the sound back until its time.",
+      "src": {
+        "file": "src/engine/digital.zig",
+        "at": "if (self.is_initialized) ma.ma_sound_set_start_time_in_pcm_frames(&self.sound, self.scheduled_start_frames);"
+      }
+    },
+    {
+      "from": "waiting",
+      "to": "playing",
+      "event": "tick",
+      "guard": "now + 10 >= due",
+      "actions": ["now = now + 10"],
+      "calls": ["ma_engine_read_pcm_frames"],
+      "doc": "The clock reaches the start time inside this block.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.scheduled_start_frames = mixTimeMsToFrames(mix_ms, self.driver.engine_sample_rate);" }
+    },
+    {
+      "from": "waiting",
+      "to": "waiting",
+      "event": "tick",
+      "guard": "now + 10 < due",
+      "actions": ["now = now + 10"],
+      "doc": "The sound is still held back.",
+      "src": { "file": "src/engine/digital.zig", "at": "// re-firing SOB would restart the sound a second time. A pending" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "tick",
+      "actions": ["now = now + 10"],
+      "doc": "The clock moves on.",
+      "src": { "file": "src/api/v9.zig", "at": "return openmiles.ma.ma_engine_get_time_in_pcm_frames(&d.engine);" }
+    },
+    {
+      "from": "playing",
+      "to": "idle",
+      "event": "stop",
+      "guard": "counts_as_started",
+      "actions": ["counts_as_started = 0"],
+      "calls": ["ma_sound_stop"],
+      "doc": "The sound stops in place.",
+      "src": { "file": "src/engine/digital.zig", "at": "// becomes SMP_STOPPED; any other keeps its status." }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "stop",
+      "guard": "!counts_as_started",
+      "doc": "The started mark is gone, so the status is SMP_DONE and the stop is refused. The sound plays on.",
+      "src": { "file": "src/engine/digital.zig", "at": "// is set. Skipping the probe for idle handles saves its engine-clock" }
+    },
+    {
+      "from": "waiting",
+      "to": "waiting",
+      "event": "stop",
+      "doc": "The sound is not audible yet, so the status is SMP_DONE and the stop is refused. It will still start at its time.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Never played or finished -> SMP_DONE (the SDK's initial state);" }
+    },
+    {
+      "from": "idle",
+      "to": "idle",
+      "event": "stop",
+      "doc": "Nothing is playing.",
+      "src": { "file": "src/engine/digital.zig", "at": "// SDK wavefile.cpp AIL_API_stop_sample: only an SMP_PLAYING sample" }
+    }
+  ],
+  "related": ["sample-playback", "library-clock", "sample-group", "sample-handle"],
+  "notes": [
+    "A scheduled time that has passed starts the sound at once.",
+    "AIL_schedule_start_sample ignores the stored delay, because its own time is set last."
+  ],
+  "findings": [
+    "A waiting sample cannot be cancelled with AIL_stop_sample or AIL_end_sample. Both see SMP_DONE and return, and the sound starts when it is due. AIL_init_sample and AIL_release_sample_handle do cancel it.",
+    "Changing the delay of a sample that is playing makes its status SMP_DONE, and AIL_stop_sample can no longer stop it.",
+    "The start-of-sample callback runs when the start is armed, not when the sound is heard.",
+    "The 9.3 header says the scheduled time counts samples, like AIL_digital_mixed_samples. This library reads it as milliseconds, so a game that follows the header waits about 44 times too long at 44100 Hz."
+  ]
+}

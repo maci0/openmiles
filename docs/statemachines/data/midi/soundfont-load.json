@@ -1,0 +1,331 @@
+{
+  "id": "soundfont-load",
+  "title": "Loading a SoundFont",
+  "subsystem": "midi",
+  "kind": "lifecycle",
+  "summary": "Loading a bank reads it, checks its tables, lets TinySoundFont parse it and only then replaces the bank that is playing. A load that fails at any step leaves the old bank in place.",
+  "sources": [
+    { "file": "src/engine/midi.zig", "symbol": "loadSoundfontLocked" },
+    { "file": "src/engine/midi.zig", "symbol": "loadSoundfontImageLocked" },
+    { "file": "src/engine/midi.zig", "symbol": "unloadDLS" },
+    { "file": "src/engine/midi.zig", "symbol": "unloadAllSoundfont" },
+    { "file": "src/api/dls.zig", "symbol": "AIL_DLS_load_file" },
+    { "file": "src/api/dls.zig", "symbol": "AIL_DLS_load_memory" }
+  ],
+  "variables": [
+    {
+      "name": "sameSource",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The request names the file, or the memory block, that the current bank came from."
+    },
+    {
+      "name": "readable",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The file exists and its bytes can be read."
+    },
+    {
+      "name": "megabytes",
+      "role": "input",
+      "type": "int",
+      "init": 8,
+      "min": 0,
+      "max": 4096,
+      "doc": "Size of the image in MiB."
+    },
+    {
+      "name": "tablesOk",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The record tables of the SoundFont only point at records that exist."
+    },
+    {
+      "name": "parses",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "TinySoundFont accepts the image."
+    },
+    {
+      "name": "refs",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 4,
+      "doc": "Loads of the current bank that have not been unloaded yet."
+    },
+    {
+      "name": "generation",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 3,
+      "doc": "Which bank is installed, counting 1 to 3 and round again; 0 means none so far."
+    }
+  ],
+  "events": [
+    {
+      "id": "load",
+      "label": "AIL_DLS_load_file",
+      "doc": "The game loads a bank by name, or from memory with AIL_DLS_load_memory."
+    },
+    { "id": "unload", "label": "AIL_DLS_unload_file", "doc": "The game unloads the bank it was given." },
+    {
+      "id": "unload-other",
+      "label": "AIL_DLS_unload_file (old handle)",
+      "doc": "The game unloads a handle that is no longer the current bank."
+    },
+    { "id": "unload-all", "label": "DLSUnloadAll", "doc": "The game drops whatever bank the driver holds." }
+  ],
+  "initial": "empty",
+  "states": [
+    {
+      "id": "empty",
+      "label": "No bank",
+      "doc": "Sequences on this driver have nothing to play with.",
+      "kind": "normal"
+    },
+    {
+      "id": "loaded",
+      "label": "Bank loaded",
+      "doc": "The bank is installed and sequences render from it.",
+      "kind": "normal"
+    },
+    {
+      "id": "repeat",
+      "label": "Already loaded?",
+      "doc": "The request is compared with the source of the current bank.",
+      "kind": "choice"
+    },
+    {
+      "id": "read",
+      "label": "Read the file",
+      "doc": "The whole image is brought into memory.",
+      "kind": "choice"
+    },
+    {
+      "id": "size",
+      "label": "Size limit",
+      "doc": "The image length is compared with what the parser can take.",
+      "kind": "choice"
+    },
+    {
+      "id": "check",
+      "label": "Check the tables",
+      "doc": "OpenMiles walks the record tables before the parser may trust them.",
+      "kind": "choice"
+    },
+    {
+      "id": "parse",
+      "label": "Parse",
+      "doc": "TinySoundFont builds a new bank beside the old one.",
+      "kind": "choice"
+    },
+    {
+      "id": "publish",
+      "label": "Install",
+      "doc": "The output rate is set on the new bank, then the driver switches to it.",
+      "kind": "normal"
+    },
+    {
+      "id": "failed",
+      "label": "Load failed",
+      "doc": "The call returns null and the driver keeps what it had.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "empty",
+      "to": "read",
+      "event": "load",
+      "doc": "There is no bank to compare with, so this is a real load.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "const already = if (self.soundfont_path) |p| fs_compat.pathEql(p, path_z) and self.currentSoundfont() != null else false;"
+      }
+    },
+    {
+      "from": "loaded",
+      "to": "repeat",
+      "event": "load",
+      "doc": "The driver first asks whether it already has this bank.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// The repeat check, the tsf load and the install run in one hold, so"
+      }
+    },
+    {
+      "from": "repeat",
+      "to": "loaded",
+      "guard": "sameSource && refs < 4",
+      "actions": [ "refs = refs + 1" ],
+      "doc": "The bank stays and only the number of outstanding loads grows.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "loadSoundfont: '{s}' is already loaded; the bank in place is kept"
+      }
+    },
+    {
+      "from": "repeat",
+      "to": "loaded",
+      "guard": "sameSource",
+      "doc": "Another repeat behaves the same; the count simply runs higher than this model shows.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// Already loaded: keep the bank. Replacing it would close the"
+      }
+    },
+    {
+      "from": "repeat",
+      "to": "read",
+      "doc": "A different source means a new bank.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// Read here, not via tsf_load_filename: its fopen reads the name in"
+      }
+    },
+    {
+      "from": "read",
+      "to": "failed",
+      "guard": "!readable",
+      "calls": [ "readWholeFile" ],
+      "doc": "The file could not be read.",
+      "src": { "file": "src/engine/midi.zig", "at": "loadSoundfont: cannot read '{s}' ({any})" }
+    },
+    {
+      "from": "read",
+      "to": "size",
+      "doc": "The bytes are in memory.",
+      "src": { "file": "src/engine/midi.zig", "at": "const image = file_io.readWholeFile(path_z) catch |err| {" }
+    },
+    {
+      "from": "size",
+      "to": "failed",
+      "guard": "megabytes > 256",
+      "doc": "The image is over the 256 MiB limit that every whole-file load shares.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (@as(u64, size) > limits.max_file_load_bytes) {" }
+    },
+    {
+      "from": "size",
+      "to": "check",
+      "doc": "The length fits the C int that the parser takes.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (image.len > std.math.maxInt(c_int)) {" }
+    },
+    {
+      "from": "check",
+      "to": "failed",
+      "guard": "!tablesOk",
+      "calls": [ "validateSf2Hydra" ],
+      "doc": "A table entry points outside its neighbour, so the parser never sees the image.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (!validateSf2Hydra(image)) {" }
+    },
+    {
+      "from": "check",
+      "to": "parse",
+      "calls": [ "tsf_load_memory" ],
+      "doc": "The new bank is parsed while the old one keeps playing.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "const loaded = tsf.tsf_load_memory(image.ptr, @intCast(image.len));"
+      }
+    },
+    {
+      "from": "parse",
+      "to": "failed",
+      "guard": "!parses",
+      "doc": "TinySoundFont refused the image.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "loadSoundfont: tsf_load_memory rejected '{s}' ({d} bytes); the previous bank stays loaded"
+      }
+    },
+    {
+      "from": "parse",
+      "to": "publish",
+      "calls": [ "adoptOutputRate", "tsf_set_output" ],
+      "doc": "The rate and channel layout are set before any render can see the bank.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// Configure before publishing: a render the moment the swap lands"
+      }
+    },
+    {
+      "from": "publish",
+      "to": "loaded",
+      "actions": [ "refs = 1", "generation = generation % 3 + 1" ],
+      "calls": [ "publishSoundfontLocked", "closeWhenIdle" ],
+      "doc": "The pointer switches, and the old bank is closed once no render uses it.",
+      "src": { "file": "src/engine/midi.zig", "at": "const displaced = self.publishSoundfontLocked(loaded, true);" }
+    },
+    {
+      "from": "failed",
+      "to": "empty",
+      "guard": "refs == 0",
+      "doc": "The driver still has no bank.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "/// Load a DLS/SF2 image, or return the bank already loaded from this"
+      }
+    },
+    {
+      "from": "failed",
+      "to": "loaded",
+      "doc": "The previous bank plays on.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// Load the replacement before releasing the old one: a failed load"
+      }
+    },
+    {
+      "from": "loaded",
+      "to": "loaded",
+      "event": "unload",
+      "guard": "refs > 1",
+      "actions": [ "refs = refs - 1" ],
+      "doc": "One of several loads is answered, and the bank stays for the others.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (self.soundfont_refs > 1) {" }
+    },
+    {
+      "from": "loaded",
+      "to": "empty",
+      "event": "unload",
+      "actions": [ "refs = 0" ],
+      "calls": [ "publishSoundfontLocked", "closeWhenIdle" ],
+      "doc": "The last load is answered, so the bank goes.",
+      "src": { "file": "src/engine/midi.zig", "at": "close_outside = true;" }
+    },
+    {
+      "from": "loaded",
+      "to": "loaded",
+      "event": "unload-other",
+      "doc": "A handle that is not the current bank is ignored without a message.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (self.currentSoundfont() == sf) {" }
+    },
+    {
+      "from": "loaded",
+      "to": "empty",
+      "event": "unload-all",
+      "actions": [ "refs = 0" ],
+      "calls": [ "publishSoundfontLocked", "closeWhenIdle" ],
+      "doc": "The bank goes at once, however many loads are outstanding.",
+      "src": { "file": "src/engine/midi.zig", "at": "pub fn unloadAllSoundfont(self: *MidiDriver) void {" }
+    }
+  ],
+  "related": [ "sf2-validation", "soundfont-swap", "dls-device", "file-callbacks", "midi-render" ],
+  "notes": [
+    "Only one bank can be installed at a time, so loading a second one replaces the first.",
+    "The size check belongs to the memory route; the file route applies the same limit while it reads."
+  ],
+  "findings": [
+    "The driver holds one bank. A game that loads a second file and expects to keep both silently loses the first, and its first handle then points at a closed bank.",
+    "A repeated load is recognised by its path only. If the file changed on disk in between, the game still gets the old bank.",
+    "When file callbacks are installed and fail, the log says it is falling back to a direct read. The fallback asks the same callbacks again, so a file that only exists on disk is never found."
+  ]
+}

@@ -1,0 +1,121 @@
+{
+  "id": "shutdown-sequence",
+  "title": "Teardown order",
+  "subsystem": "system",
+  "kind": "sequence",
+  "summary": "What the last AIL_shutdown releases, and in which order. Each step stops something that could still call into the steps after it.",
+  "sources": [{"file": "src/root.zig", "symbol": "shutdown"}, {"file": "src/root.zig", "symbol": "closeAllDrivers"}],
+  "variables": [
+    {
+      "name": "timers",
+      "role": "input",
+      "type": "int",
+      "init": 2,
+      "min": 0,
+      "max": 8,
+      "doc": "Timers still registered when the game shuts down."
+    },
+    { "name": "driver_uses", "role": "input", "type": "int", "init": 2, "min": 0, "max": 8, "doc": "Opens still held on the digital driver." },
+    { "name": "midi_open", "role": "input", "type": "bool", "init": 1, "doc": "Whether a MIDI driver is open." },
+    { "name": "released", "role": "output", "type": "int", "init": 0, "min": 0, "max": 8, "doc": "Groups of objects released so far." }
+  ],
+  "events": [{"id": "shutdown", "label": "AIL_shutdown", "doc": "The last use of the library is given back."}],
+  "initial": "running",
+  "states": [
+    { "id": "running", "label": "Running", "doc": "The library is up and the game is using it." },
+    {
+      "id": "timers-stopped",
+      "label": "Timers gone",
+      "doc": "Every timer thread has been joined, so no callback can reach the objects freed next."
+    },
+    { "id": "events-stopped", "label": "Event systems gone", "doc": "Every Miles event system and its instances are gone." },
+    {
+      "id": "midi-closed",
+      "label": "MIDI closed",
+      "doc": "The MIDI devices are destroyed while the digital engine still runs, because their voices play through it."
+    },
+    {
+      "id": "digital-closed",
+      "label": "Digital drivers closed",
+      "doc": "The device is gone and samples that were playing are marked as released while playing."
+    },
+    { "id": "banks-closed", "label": "Sound banks closed", "doc": "Banks the game never released have been drained." },
+    { "id": "startup-provider-gone", "label": "Startup provider gone", "doc": "The built-in codec provider is unpublished and freed." },
+    { "id": "plugins-gone", "label": "Plugins gone", "doc": "Application-wide plugin providers are freed under their lock." },
+    { "id": "done", "label": "Finished", "doc": "The logger is closed and the library is down.", "kind": "final" }
+  ],
+  "transitions": [
+    {
+      "from": "running",
+      "to": "timers-stopped",
+      "event": "shutdown",
+      "actions": ["timers = 0", "released = released + 1"],
+      "calls": ["releaseAllTimers"],
+      "doc": "Timers go first because their callbacks may touch the drivers.",
+      "src": { "file": "src/root.zig", "at": "// stop first (callbacks may touch the drivers), then MIDI sequences (their" }
+    },
+    {
+      "from": "timers-stopped",
+      "to": "events-stopped",
+      "actions": ["released = released + 1"],
+      "calls": ["shutdownAllSystems"],
+      "doc": "Event systems are drained before the banks whose sounds they name.",
+      "src": { "file": "src/root.zig", "at": "miles_events.shutdownAllSystems();" }
+    },
+    {
+      "from": "events-stopped",
+      "to": "midi-closed",
+      "actions": ["midi_open = 0", "released = released + 1"],
+      "calls": ["destroyMidiDriver"],
+      "doc": "Sequence voices attach to the digital engine, so MIDI is destroyed first.",
+      "src": { "file": "src/root.zig", "at": "for (midi_drivers.items) |m| destroyMidiDriver(m);" }
+    },
+    {
+      "from": "midi-closed",
+      "to": "digital-closed",
+      "actions": ["driver_uses = 0", "released = released + 1"],
+      "calls": ["destroyDigitalDriver"],
+      "doc": "Every digital driver is destroyed however many opens are still outstanding.",
+      "src": { "file": "src/root.zig", "at": "for (digital_drivers.items) |d| destroyDigitalDriver(d);" }
+    },
+    {
+      "from": "digital-closed",
+      "to": "banks-closed",
+      "actions": ["released = released + 1"],
+      "calls": ["closeAllBanks"],
+      "doc": "Banks outlive the drivers in their own registry, so they need a separate drain.",
+      "src": { "file": "src/root.zig", "at": "soundbank.closeAllBanks();" }
+    },
+    {
+      "from": "banks-closed",
+      "to": "startup-provider-gone",
+      "actions": ["released = released + 1"],
+      "calls": ["Provider.deinit"],
+      "doc": "The pointer is swapped to null before the free, so a concurrent query sees nothing.",
+      "src": { "file": "src/root.zig", "at": "if (startup_provider.swap(null, .acq_rel)) |p| p.deinit();" }
+    },
+    {
+      "from": "startup-provider-gone",
+      "to": "plugins-gone",
+      "actions": ["released = released + 1"],
+      "calls": ["Provider.deinit"],
+      "doc": "The application plugin list is emptied under the provider lock.",
+      "src": { "file": "src/root.zig", "at": "for (global_providers.items) |p| p.deinit();" }
+    },
+    {
+      "from": "plugins-gone",
+      "to": "done",
+      "actions": ["released = released + 1"],
+      "calls": ["logger.deinit"],
+      "doc": "The logger is last, so every earlier step could still write to it.",
+      "src": { "file": "src/root.zig", "at": "logger.deinit();" }
+    }
+  ],
+  "related": ["library-startup", "driver-teardown", "timer-lifecycle", "midi-sequence"],
+  "notes": ["The simulator runs the steps one after another; in the library they are one call on the thread that shuts down."],
+  "findings": [
+    "The digital driver's open count is ignored here. A second AIL_open_digital_driver keeps the device alive across AIL_close_digital_driver, but not across the last AIL_shutdown.",
+    "The startup lock is deliberately not held, because a timer callback that calls AIL_startup during the join would otherwise hang shutdown forever.",
+    "Sample handles survive: they are only detached from the dead driver and still have to be released."
+  ]
+}

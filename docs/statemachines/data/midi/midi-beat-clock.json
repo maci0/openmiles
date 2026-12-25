@@ -1,0 +1,212 @@
+{
+  "id": "midi-beat-clock",
+  "title": "Beat and measure clock",
+  "subsystem": "midi",
+  "kind": "protocol",
+  "summary": "The clock behind AIL_sequence_position and the beat callback. It moves with the rendered audio, so it stays in step with what is heard.",
+  "sources": [
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.fireBeatCallbacksAt" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.resyncBeatClockAt" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.applyTempoEvent" },
+    { "file": "src/engine/xmidi.zig", "symbol": "parseSmfBeatsPerMeasure" },
+    { "file": "src/engine/xmidi.zig", "symbol": "beatsPerMeasure" },
+    { "file": "src/api/midi.zig", "symbol": "AIL_register_beat_callback" },
+    { "file": "src/api/midi.zig", "symbol": "AIL_sequence_position" }
+  ],
+  "variables": [
+    {
+      "name": "crossed",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 20,
+      "doc": "Beats that the next piece of audio runs through."
+    },
+    {
+      "name": "callback",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The game registered a beat callback."
+    },
+    {
+      "name": "perMeasure",
+      "role": "input",
+      "type": "int",
+      "init": 4,
+      "min": 1,
+      "max": 8,
+      "doc": "Quarter notes in a measure, from the time signature of the file."
+    },
+    {
+      "name": "position",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 999,
+      "doc": "Beats since the start of the piece."
+    },
+    {
+      "name": "left",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 20,
+      "doc": "Beats that have not been counted yet."
+    },
+    {
+      "name": "budget",
+      "role": "internal",
+      "type": "int",
+      "init": 16,
+      "min": 0,
+      "max": 16,
+      "doc": "Beats this piece of audio may still count one by one."
+    },
+    {
+      "name": "calls",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 16,
+      "doc": "Beat callbacks made for the last piece of audio."
+    },
+    {
+      "name": "beat",
+      "role": "output",
+      "type": "int",
+      "init": 1,
+      "min": 1,
+      "max": 8,
+      "doc": "Beat reported by AIL_sequence_position."
+    },
+    {
+      "name": "measure",
+      "role": "output",
+      "type": "int",
+      "init": 1,
+      "min": 1,
+      "max": 1000,
+      "doc": "Measure reported by AIL_sequence_position."
+    }
+  ],
+  "events": [
+    { "id": "audio", "label": "Audio rendered", "doc": "The synthesizer has filled a piece of the buffer." },
+    { "id": "tempo", "label": "Tempo event", "doc": "The file changes its tempo." },
+    { "id": "restart", "label": "Start or loop", "doc": "The piece goes back to its beginning." }
+  ],
+  "initial": "counting",
+  "states": [
+    {
+      "id": "counting",
+      "label": "Between beats",
+      "doc": "The time of the next beat is known.",
+      "kind": "normal"
+    },
+    {
+      "id": "due",
+      "label": "Beat due?",
+      "doc": "The clock is compared with the time of the next beat.",
+      "kind": "choice"
+    },
+    {
+      "id": "resync",
+      "label": "Recalculate",
+      "doc": "The beat and the measure are derived from the position again.",
+      "kind": "normal"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "counting",
+      "to": "due",
+      "event": "audio",
+      "guard": "position <= 900",
+      "actions": [ "left = crossed", "position = position + crossed", "budget = 16", "calls = 0" ],
+      "doc": "The clock has moved on by the length of the audio.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (at_ms < self.next_beat_ms) return;" }
+    },
+    {
+      "from": "due",
+      "to": "due",
+      "guard": "left > 0 && budget > 0 && beat < perMeasure",
+      "actions": [ "left = left - 1", "budget = budget - 1", "beat = beat + 1", "calls = calls + callback" ],
+      "calls": [ "beat callback" ],
+      "doc": "The game is told about the beat that has just ended, then the count goes up.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.current_beat_in_measure.store(beat +| 1, .release);" }
+    },
+    {
+      "from": "due",
+      "to": "due",
+      "guard": "left > 0 && budget > 0",
+      "actions": [
+        "left = left - 1",
+        "budget = budget - 1",
+        "beat = 1",
+        "measure = measure + 1",
+        "calls = calls + callback"
+      ],
+      "calls": [ "beat callback" ],
+      "doc": "The measure is full, so the next one starts at beat 1.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.current_measure.store(measure +| 1, .release);" }
+    },
+    {
+      "from": "due",
+      "to": "resync",
+      "guard": "left > 0",
+      "doc": "Sixteen beats fell into one piece of audio, and the rest is not counted one by one.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (budget == 0 and at_ms >= self.next_beat_ms) {" }
+    },
+    {
+      "from": "due",
+      "to": "counting",
+      "doc": "The next beat lies in the future.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "while (at_ms >= self.next_beat_ms and budget > 0) : (budget -= 1) {"
+      }
+    },
+    {
+      "from": "resync",
+      "to": "counting",
+      "actions": [ "left = 0", "beat = position % perMeasure + 1", "measure = position / perMeasure + 1" ],
+      "doc": "The counters are right again, but the callbacks for the skipped beats are lost.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "self.current_beat_in_measure.store(@intCast(@mod(b, per_measure) + 1), .release);"
+      }
+    },
+    {
+      "from": "counting",
+      "to": "resync",
+      "event": "tempo",
+      "doc": "The length of a beat changes, so the next beat has to be found again.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// Anchor the new grid at the current position: a beat deadline set at the old"
+      }
+    },
+    {
+      "from": "counting",
+      "to": "counting",
+      "event": "restart",
+      "actions": [ "position = 0", "left = 0", "beat = 1", "measure = 1", "calls = 0" ],
+      "doc": "The clock starts over with the piece.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.next_beat_ms = self.ms_per_beat;" }
+    }
+  ],
+  "related": [ "midi-render", "midi-sequence", "sequence-seek" ],
+  "notes": [
+    "A tempo event does not move the beat position here. The library divides the elapsed time by the new beat length, so a file with several tempos gets a position that the old beats do not add up to.",
+    "The clock stops at beat 900 to keep the numbers small."
+  ],
+  "findings": [
+    "The first beat of a piece has no callback. The first call comes one beat in, and it names beat 1, the one that has just ended.",
+    "After a tempo change the measure is worked out as if the new tempo had applied from the start, so the reported measure can jump forwards or backwards.",
+    "Beats are always quarter notes. A 6/8 file counts three beats to the measure."
+  ]
+}

@@ -1,0 +1,274 @@
+{
+  "id": "soundfont-swap",
+  "title": "Closing a replaced SoundFont",
+  "subsystem": "midi",
+  "kind": "protocol",
+  "summary": "The audio thread may still be reading a bank when the game replaces it. The new bank is published at once, and the old one is closed only when no render holds it or when a limit is reached.",
+  "sources": [
+    { "file": "src/engine/midi.zig", "symbol": "swapSoundfont" },
+    { "file": "src/engine/midi.zig", "symbol": "publishSoundfontLocked" },
+    { "file": "src/engine/midi.zig", "symbol": "closeWhenIdle" },
+    { "file": "src/engine/midi.zig", "symbol": "waitForIdleReaders" },
+    { "file": "src/engine/midi.zig", "symbol": "claimSoundfont" },
+    { "file": "src/engine/midi.zig", "symbol": "max_pending_bank_closes" },
+    { "file": "src/engine/midi.zig", "symbol": "swap_wait_budget_ms" }
+  ],
+  "variables": [
+    {
+      "name": "owned",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The driver loaded the old bank itself, so it is the one that has to close it."
+    },
+    {
+      "name": "memoryFails",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The small lists used for bookkeeping cannot grow."
+    },
+    {
+      "name": "pending",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 16,
+      "doc": "Old banks that an earlier swap could not close."
+    },
+    {
+      "name": "taken",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 16,
+      "doc": "Banks this swap has taken off the pending list to close."
+    },
+    {
+      "name": "extra",
+      "role": "internal",
+      "type": "bool",
+      "init": 0,
+      "doc": "The bank of this swap did not fit on the list and stays with the call."
+    },
+    {
+      "name": "closed",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 17,
+      "doc": "Banks closed by the last swap."
+    },
+    {
+      "name": "risky",
+      "role": "output",
+      "type": "bool",
+      "init": 0,
+      "doc": "The last swap closed banks while a render could still be reading one."
+    }
+  ],
+  "events": [
+    {
+      "id": "swap",
+      "label": "AIL_DLS_load_file",
+      "doc": "A load or an unload puts another bank, or none, in the driver."
+    },
+    {
+      "id": "idle",
+      "label": "Last render lets go",
+      "doc": "No audio callback holds a claim on a bank any more."
+    },
+    {
+      "id": "budget",
+      "label": "500 ms pass",
+      "doc": "The wait budget runs out while a render still holds its claim."
+    },
+    { "id": "close-driver", "label": "AIL_close_midi_driver", "doc": "The driver itself goes away." }
+  ],
+  "initial": "steady",
+  "states": [
+    {
+      "id": "steady",
+      "label": "Bank in place",
+      "doc": "No swap is running; old banks may still be waiting for their close.",
+      "kind": "normal"
+    },
+    {
+      "id": "publish",
+      "label": "Publish the new bank",
+      "doc": "The pointer has been switched, so every later render uses the new bank.",
+      "kind": "choice"
+    },
+    {
+      "id": "queue",
+      "label": "Queue the old bank",
+      "doc": "The old bank needs a place on the pending list.",
+      "kind": "choice"
+    },
+    {
+      "id": "drain",
+      "label": "Take the list",
+      "doc": "This call takes every pending bank, its own included.",
+      "kind": "choice"
+    },
+    {
+      "id": "waiting",
+      "label": "Wait for renders",
+      "doc": "The call checks every 100 microseconds whether the last claim is gone.",
+      "kind": "normal"
+    },
+    {
+      "id": "requeue",
+      "label": "Give up waiting",
+      "doc": "The banks go back on the list if they fit.",
+      "kind": "choice"
+    },
+    {
+      "id": "gone",
+      "label": "Driver gone",
+      "doc": "Every pending bank was closed with the driver.",
+      "kind": "final"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "steady",
+      "to": "publish",
+      "event": "swap",
+      "actions": [ "closed = 0", "risky = false", "extra = false" ],
+      "calls": [ "publishSoundfontLocked" ],
+      "doc": "The pointer changes under the lock, and the lock is dropped before any waiting.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "const displaced = self.publishSoundfontLocked(next, next_owned);"
+      }
+    },
+    {
+      "from": "publish",
+      "to": "queue",
+      "guard": "owned",
+      "doc": "The old bank belongs to this driver.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "return if (previous != next and previous_owned) previous else null;"
+      }
+    },
+    {
+      "from": "publish",
+      "to": "drain",
+      "doc": "There is no old bank, or somebody else owns it, but older banks still get their chance.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (candidate) |sf| {" }
+    },
+    {
+      "from": "queue",
+      "to": "drain",
+      "guard": "pending >= 16",
+      "actions": [ "extra = true" ],
+      "doc": "Sixteen banks are waiting already, so this one stays with the call.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "if (self.pending_closes.items.len >= max_pending_bank_closes) {"
+      }
+    },
+    {
+      "from": "queue",
+      "to": "drain",
+      "guard": "memoryFails",
+      "actions": [ "extra = true" ],
+      "doc": "The list cannot grow, so the bank stays with the call.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "MidiDriver: cannot queue a displaced bank for a later close ({any}); it is closed by this call once readers go idle"
+      }
+    },
+    {
+      "from": "queue",
+      "to": "drain",
+      "actions": [ "pending = pending + 1" ],
+      "doc": "The bank joins the list.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "} else self.pending_closes.append(self.allocator, sf) catch |err| {"
+      }
+    },
+    {
+      "from": "drain",
+      "to": "steady",
+      "guard": "pending == 0 && extra",
+      "actions": [ "closed = 1", "extra = false" ],
+      "calls": [ "tsf_close" ],
+      "doc": "The list is empty, so the extra bank is closed at once, without checking for renders.",
+      "src": { "file": "src/engine/midi.zig", "at": "// close it here, outside the lock." }
+    },
+    {
+      "from": "drain",
+      "to": "steady",
+      "guard": "pending == 0",
+      "doc": "There is nothing to close.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (to_close.items.len == 0) {" }
+    },
+    {
+      "from": "drain",
+      "to": "waiting",
+      "actions": [ "taken = pending", "pending = 0" ],
+      "doc": "The list now belongs to this call alone.",
+      "src": { "file": "src/engine/midi.zig", "at": "to_close = self.pending_closes;" }
+    },
+    {
+      "from": "waiting",
+      "to": "steady",
+      "event": "idle",
+      "actions": [ "closed = taken + extra", "taken = 0", "extra = false" ],
+      "calls": [ "tsf_close" ],
+      "doc": "No render can hold an old bank now, so all of them are closed.",
+      "src": { "file": "src/engine/midi.zig", "at": "while (self.render_readers.load(.seq_cst) != 0) {" }
+    },
+    {
+      "from": "waiting",
+      "to": "requeue",
+      "event": "budget",
+      "doc": "A render is parked, perhaps in a game callback that waits for this very thread.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (platformNowNs() >= deadline) return false;" }
+    },
+    {
+      "from": "requeue",
+      "to": "steady",
+      "guard": "taken + extra > 16 || memoryFails",
+      "actions": [ "closed = taken + extra", "risky = true", "taken = 0", "extra = false" ],
+      "calls": [ "tsf_close" ],
+      "doc": "The banks do not fit back on the list, so they are closed while a render may be using one.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (needed > max_pending_bank_closes) {" }
+    },
+    {
+      "from": "requeue",
+      "to": "steady",
+      "actions": [ "pending = taken + extra", "taken = 0", "extra = false" ],
+      "doc": "The banks wait for the next swap.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "for (to_close.items) |sf| self.pending_closes.appendAssumeCapacity(sf);"
+      }
+    },
+    {
+      "from": "steady",
+      "to": "gone",
+      "event": "close-driver",
+      "actions": [ "closed = pending", "pending = 0" ],
+      "calls": [ "tsf_close" ],
+      "doc": "The sequences have been stopped by now, so the banks are closed without waiting.",
+      "src": { "file": "src/engine/midi.zig", "at": "for (self.pending_closes.items) |sf| tsf.tsf_close(sf);" }
+    }
+  ],
+  "related": [ "soundfont-load", "midi-render", "midi-driver" ],
+  "notes": [
+    "Only one swap runs at a time here. The library lets two threads swap at once, and each closes only the banks it took from the list."
+  ],
+  "findings": [
+    "Nothing closes the waiting banks on a timer. They stay in memory until the next load, unload or driver close, however long that takes.",
+    "After seventeen swaps under one stuck render the library prefers a possible crash over a growing list: it closes all of them while the render may still be reading.",
+    "A wave synthesizer borrows the bank it is given. The claims are counted per driver, so the driver that owns the bank can close it while the synthesizer is rendering from it."
+  ]
+}

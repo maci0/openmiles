@@ -1,0 +1,211 @@
+{
+  "id": "soundbank-lookup",
+  "title": "Finding an event or a sound",
+  "subsystem": "soundbank",
+  "kind": "dispatcher",
+  "summary": "Names are looked up in all loaded banks, in the order they were loaded. Upper and lower case count as the same.",
+  "since": "8",
+  "sources": [
+    { "file": "src/engine/soundbank.zig", "symbol": "containerFindEventOwned" },
+    { "file": "src/engine/soundbank.zig", "symbol": "containerSoundDurationMs" },
+    { "file": "src/engine/soundbank.zig", "symbol": "bareSoundName" },
+    { "file": "src/engine/soundbank.zig", "symbol": "Bank.findEventContents" },
+    { "file": "src/engine/soundbank.zig", "symbol": "Bank.soundDurationMs" },
+    { "file": "src/engine/soundbank.zig", "symbol": "NameIndex" }
+  ],
+  "variables": [
+    {
+      "name": "banks",
+      "role": "input",
+      "type": "int",
+      "init": 2,
+      "min": 0,
+      "max": 3,
+      "doc": "Banks that are loaded."
+    },
+    {
+      "name": "holder",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 3,
+      "doc": "First bank that lists the name exactly as it was asked for; 0 for none."
+    },
+    {
+      "name": "prefixed",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The sound name has a bank name in front, for example examples/crow."
+    },
+    {
+      "name": "bareHolder",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 3,
+      "doc": "First bank that lists the sound without that prefix; 0 for none."
+    },
+    {
+      "name": "target",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 3,
+      "doc": "Bank that has the name this search uses."
+    },
+    {
+      "name": "tried",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 3,
+      "doc": "Banks searched so far."
+    },
+    {
+      "name": "forEvent",
+      "role": "internal",
+      "type": "bool",
+      "init": 0,
+      "doc": "The search is for an event."
+    },
+    {
+      "name": "answer",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 3,
+      "doc": "Bank that answered the last search; 0 if none did."
+    }
+  ],
+  "events": [
+    { "id": "event", "label": "MilesEnqueueEventByName", "doc": "The game fires an event by its name." },
+    {
+      "id": "sound",
+      "label": "Start sound step",
+      "doc": "An event starts a sound, and the library wants its length."
+    },
+    {
+      "id": "close",
+      "label": "MilesReleaseSoundBank",
+      "doc": "The game closes the bank while the event is read."
+    },
+    { "id": "done", "label": "End of the event", "doc": "The last step has been read." }
+  ],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Idle", "doc": "No search is running.", "kind": "normal" },
+    {
+      "id": "scan",
+      "label": "Ask the next bank",
+      "doc": "Each bank has an index of its event names and one of its sound names.",
+      "kind": "choice"
+    },
+    {
+      "id": "held",
+      "label": "Bank in use",
+      "doc": "The event text lies inside the bank, so the bank is held until the text is read.",
+      "kind": "normal"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "idle",
+      "to": "scan",
+      "event": "event",
+      "actions": [ "tried = 0", "target = holder", "forEvent = true", "answer = 0" ],
+      "doc": "The name is used as it is.",
+      "src": {
+        "file": "src/engine/soundbank.zig",
+        "at": "pub fn containerFindEventOwned(event_name: []const u8) ?FoundEvent {"
+      }
+    },
+    {
+      "from": "idle",
+      "to": "scan",
+      "event": "sound",
+      "guard": "prefixed",
+      "actions": [ "tried = 0", "target = bareHolder", "forEvent = false", "answer = 0" ],
+      "doc": "Everything up to the last slash is cut off first.",
+      "src": {
+        "file": "src/engine/soundbank.zig",
+        "at": "const slash = std.mem.lastIndexOfAny(u8, name, \"/\\\\\") orelse return name;"
+      }
+    },
+    {
+      "from": "idle",
+      "to": "scan",
+      "event": "sound",
+      "actions": [ "tried = 0", "target = holder", "forEvent = false", "answer = 0" ],
+      "doc": "There is no slash, so the name stays whole.",
+      "src": { "file": "src/engine/soundbank.zig", "at": "const bare = bareSoundName(sound_name);" }
+    },
+    {
+      "from": "scan",
+      "to": "idle",
+      "guard": "tried >= banks && forEvent",
+      "doc": "No bank has the event. The call returns 0 and does nothing.",
+      "src": { "file": "src/engine/soundbank.zig", "at": "if (b.findEventContents(event_name)) |ev| {" }
+    },
+    {
+      "from": "scan",
+      "to": "idle",
+      "guard": "tried >= banks",
+      "doc": "No bank has the sound. It gets a length of 0 and is started all the same.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "const dur: u32 = soundbank.containerSoundDurationMs(sound) orelse 0;"
+      }
+    },
+    {
+      "from": "scan",
+      "to": "held",
+      "guard": "tried + 1 == target && forEvent",
+      "actions": [ "answer = target" ],
+      "doc": "The bank gets one more user.",
+      "src": { "file": "src/engine/soundbank.zig", "at": "return .{ .bank = b, .data = ev };" }
+    },
+    {
+      "from": "scan",
+      "to": "idle",
+      "guard": "tried + 1 == target",
+      "actions": [ "answer = target" ],
+      "doc": "The length in the sound's record is returned; a record that is cut short gives 0.",
+      "src": { "file": "src/engine/soundbank.zig", "at": "if (b.soundDurationMs(bare)) |ms| return ms;" }
+    },
+    {
+      "from": "scan",
+      "to": "scan",
+      "actions": [ "tried = tried + 1" ],
+      "doc": "This bank does not have the name.",
+      "src": { "file": "src/engine/soundbank.zig", "at": ".absent => return null," }
+    },
+    {
+      "from": "held",
+      "to": "held",
+      "event": "close",
+      "doc": "The bank stays in memory, because the search still counts as a user.",
+      "src": { "file": "src/engine/soundbank.zig", "at": "b.refs += 1;" }
+    },
+    {
+      "from": "held",
+      "to": "idle",
+      "event": "done",
+      "doc": "The bank is let go. If it was closed in the meantime, it is freed now.",
+      "src": {
+        "file": "src/api/miles.zig",
+        "at": "pub fn MilesEnqueueEventByName(name: ?[*:0]const u8) callconv(.winapi) u64 {"
+      }
+    }
+  ],
+  "related": [ "soundbank-load", "event-enqueue", "sound-instance" ],
+  "findings": [
+    "Banks made by the Miles tools list sounds with the bank name in front, for example examples/crow. The lookup cuts that prefix off and then finds nothing, so every sound of such a bank gets a length of 0 and MilesGetEventLength returns 0. Checked with the bank of the Miles 9.3b SDK, with its version number set to 8.",
+    "Two banks can hold the same event name without any warning. The one loaded first answers, and the other takes over when that one is closed."
+  ]
+}

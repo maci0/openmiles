@@ -1,0 +1,471 @@
+{
+  "id": "sound-instance",
+  "title": "A sound started by an event",
+  "subsystem": "events",
+  "kind": "lifecycle",
+  "summary": "Each start sound step makes one entry in a list. The entry goes through the states the Miles headers define, but by the clock alone: these sounds are never sent to the mixer.",
+  "since": "8",
+  "sources": [
+    { "file": "src/engine/miles_events.zig", "symbol": "SoundInstance" },
+    { "file": "src/engine/miles_events.zig", "symbol": "MilesSoundStatus" },
+    { "file": "src/engine/miles_events.zig", "symbol": "createInstance" },
+    { "file": "src/engine/miles_events.zig", "symbol": "beginQueueProcessing" },
+    { "file": "src/engine/miles_events.zig", "symbol": "expireInstanceAt" },
+    { "file": "src/engine/miles_events.zig", "symbol": "expireAndReapInstances" },
+    { "file": "src/engine/miles_events.zig", "symbol": "pauseInstances" },
+    { "file": "src/engine/miles_events.zig", "symbol": "resumeInstances" },
+    { "file": "src/engine/miles_events.zig", "symbol": "stopInstances" },
+    { "file": "src/engine/miles_events.zig", "symbol": "clearQueue" },
+    { "file": "src/engine/miles_events.zig", "symbol": "setInstanceStartOffsetAt" },
+    { "file": "src/engine/miles_events.zig", "symbol": "findNextInstance" },
+    { "file": "src/engine/miles_events.zig", "symbol": "max_tracked_instances" },
+    { "file": "src/api/miles.zig", "symbol": "MilesStartSoundInstance" },
+    { "file": "src/api/miles.zig", "symbol": "MilesEnumerateSoundInstances" }
+  ],
+  "variables": [
+    {
+      "name": "duration",
+      "role": "input",
+      "type": "int",
+      "init": 1500,
+      "min": 0,
+      "max": 3000,
+      "doc": "Length of the sound in milliseconds, as its bank states it. A sound no bank knows has 0."
+    },
+    {
+      "name": "offset",
+      "role": "input",
+      "type": "int",
+      "init": 500,
+      "min": 0,
+      "max": 2000,
+      "doc": "Start offset the game asks for."
+    },
+    {
+      "name": "elapsed",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 9000,
+      "doc": "Milliseconds between the start of the sound and now."
+    },
+    {
+      "name": "paused",
+      "role": "internal",
+      "type": "bool",
+      "init": 0,
+      "doc": "The game has paused the sound."
+    },
+    {
+      "name": "pausedFor",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 9000,
+      "doc": "Milliseconds since the pause began."
+    }
+  ],
+  "events": [
+    {
+      "id": "create",
+      "label": "MilesEnqueueEvent",
+      "doc": "An event with a start sound step runs. MilesStartSoundInstance does the same for one sound."
+    },
+    {
+      "id": "begin",
+      "label": "MilesBeginEventQueueProcessing",
+      "doc": "The game starts its event update for this frame."
+    },
+    { "id": "finish", "label": "MilesCompleteEventQueueProcessing", "doc": "The game ends its event update." },
+    { "id": "poll", "label": "MilesGetEventSystemState", "doc": "The game asks how many sounds play." },
+    {
+      "id": "enumerate",
+      "label": "MilesEnumerateSoundInstances",
+      "doc": "The game walks through the sounds and reads their states."
+    },
+    { "id": "time", "label": "500 ms pass", "doc": "Nobody calls the library." },
+    {
+      "id": "pause",
+      "label": "MilesPauseSoundInstances",
+      "doc": "The game pauses sounds by label and state."
+    },
+    { "id": "resume", "label": "MilesResumeSoundInstances", "doc": "The game lets paused sounds go on." },
+    {
+      "id": "offset",
+      "label": "MilesSetSoundStartOffset",
+      "doc": "The game sets where in the sound playback starts."
+    },
+    { "id": "stop", "label": "MilesStopSoundInstances", "doc": "The game stops sounds by label and state." },
+    { "id": "clear", "label": "MilesClearEventQueue", "doc": "The game drops everything that waits." },
+    {
+      "id": "evict",
+      "label": "A newer sound needs the room",
+      "doc": "The list has reached 4096 entries, or a label limit is full."
+    }
+  ],
+  "initial": "none",
+  "states": [
+    { "id": "none", "label": "Not created", "doc": "No event has asked for the sound yet.", "kind": "normal" },
+    {
+      "id": "pending",
+      "label": "PENDING",
+      "value": "0x1",
+      "doc": "The sound waits for the next event update.",
+      "kind": "normal"
+    },
+    {
+      "id": "playing",
+      "label": "PLAYING",
+      "value": "0x2",
+      "doc": "The sound counts as playing until its length has passed.",
+      "kind": "normal"
+    },
+    {
+      "id": "expired",
+      "label": "Length over?",
+      "doc": "The time since the start is compared with the length.",
+      "kind": "choice"
+    },
+    {
+      "id": "complete",
+      "label": "COMPLETE",
+      "value": "0x4",
+      "doc": "The sound is over but its entry is still in the list.",
+      "kind": "normal"
+    },
+    {
+      "id": "gone",
+      "label": "Forgotten",
+      "doc": "The entry is freed, and its number is never used again.",
+      "kind": "final"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "none",
+      "to": "pending",
+      "event": "create",
+      "actions": [ "elapsed = 0", "paused = false", "pausedFor = 0" ],
+      "doc": "The entry gets a number, and the length is looked up in the loaded banks.",
+      "src": { "file": "src/engine/miles_events.zig", "at": ".status = .pending," }
+    },
+    {
+      "from": "pending",
+      "to": "playing",
+      "event": "begin",
+      "guard": "!paused",
+      "actions": [ "elapsed = 0" ],
+      "doc": "The clock of the sound starts now.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "if (inst.paused) inst.paused_at_ms = now else inst.start_ms = now;"
+      }
+    },
+    {
+      "from": "pending",
+      "to": "playing",
+      "event": "begin",
+      "actions": [ "pausedFor = 0" ],
+      "doc": "The sound changes state although it is paused, and keeps the time it was created as its start.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "// An instance paused before its queue turn keeps the pause: stamping"
+      }
+    },
+    {
+      "from": "pending",
+      "to": "pending",
+      "event": "finish",
+      "doc": "A pending sound is left alone.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "if (inst.status != .playing) return;" }
+    },
+    {
+      "from": "pending",
+      "to": "pending",
+      "event": "poll",
+      "doc": "A pending sound is not counted as playing.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "if (inst.status == .playing) playing += 1;" }
+    },
+    {
+      "from": "pending",
+      "to": "pending",
+      "event": "enumerate",
+      "doc": "The game sees the state PENDING.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "// expiring each visited instance inline (expiry only stamps COMPLETE;"
+      }
+    },
+    {
+      "from": "pending",
+      "to": "pending",
+      "event": "time",
+      "guard": "paused && elapsed <= 5000",
+      "actions": [ "elapsed = elapsed + 500", "pausedFor = pausedFor + 500" ],
+      "doc": "The clock runs on during a pause. The library only remembers when the pause began.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "inst.paused_at_ms = now;" }
+    },
+    {
+      "from": "pending",
+      "to": "pending",
+      "event": "time",
+      "guard": "elapsed <= 5000",
+      "actions": [ "elapsed = elapsed + 500" ],
+      "doc": "Time passes, and a pending sound never expires.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "const elapsed: u64 = if (now > inst.start_ms) @intCast(now - inst.start_ms) else 0;"
+      }
+    },
+    {
+      "from": "pending",
+      "to": "pending",
+      "event": "pause",
+      "guard": "!paused",
+      "actions": [ "paused = true", "pausedFor = 0" ],
+      "doc": "The state stays as it is; the pause is a separate flag that the game cannot read back.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "inst.paused = true;" }
+    },
+    {
+      "from": "pending",
+      "to": "pending",
+      "event": "resume",
+      "guard": "paused",
+      "actions": [ "elapsed = elapsed - pausedFor", "pausedFor = 0", "paused = false" ],
+      "doc": "The start of the sound is moved forward by the length of the pause.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "if (now > inst.paused_at_ms) inst.start_ms += now - inst.paused_at_ms;"
+      }
+    },
+    {
+      "from": "pending",
+      "to": "pending",
+      "event": "offset",
+      "actions": [ "elapsed = offset + pausedFor" ],
+      "doc": "The start is moved so that the sound is offset milliseconds in.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "inst.start_ms = if (anchor >= off_ms) anchor - off_ms else 0;"
+      }
+    },
+    {
+      "from": "playing",
+      "to": "expired",
+      "event": "finish",
+      "doc": "Every sound in the list is checked and the finished ones are freed.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "pub fn completeQueueProcessing(now: u64) void {" }
+    },
+    {
+      "from": "playing",
+      "to": "expired",
+      "event": "poll",
+      "doc": "Asking for the state also frees the finished sounds.",
+      "src": {
+        "file": "src/api/miles.zig",
+        "at": "o.PlayingSoundCount = @intCast(ev.expireAndReapInstances(openmiles.getMsCount64()));"
+      }
+    },
+    {
+      "from": "expired",
+      "to": "gone",
+      "guard": "elapsed >= duration",
+      "doc": "The sound is over and freed in the same step, so the game never sees COMPLETE this way.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "if (inst.status == .complete) {" }
+    },
+    {
+      "from": "expired",
+      "to": "playing",
+      "doc": "The sound has time left.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "return playing;" }
+    },
+    {
+      "from": "playing",
+      "to": "complete",
+      "event": "enumerate",
+      "guard": "elapsed >= duration",
+      "doc": "Walking the list marks the sound as over but does not free it.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "if (elapsed >= inst.duration_ms) inst.status = .complete;"
+      }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "enumerate",
+      "doc": "The game sees the state PLAYING.",
+      "src": { "file": "src/api/miles.zig", "at": ".Status = @backingInt(inst.status)," }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "time",
+      "guard": "paused && elapsed <= 5000",
+      "actions": [ "elapsed = elapsed + 500", "pausedFor = pausedFor + 500" ],
+      "doc": "The clock runs on during a pause. The library only remembers when the pause began.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "inst.paused_at_ms = now;" }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "time",
+      "guard": "elapsed <= 5000",
+      "actions": [ "elapsed = elapsed + 500" ],
+      "doc": "Time passes. Nothing changes until a call looks at the clock.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "const elapsed: u64 = if (now > inst.start_ms) @intCast(now - inst.start_ms) else 0;"
+      }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "pause",
+      "guard": "!paused",
+      "actions": [ "paused = true", "pausedFor = 0" ],
+      "doc": "The state stays as it is; the pause is a separate flag that the game cannot read back.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "inst.paused = true;" }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "resume",
+      "guard": "paused",
+      "actions": [ "elapsed = elapsed - pausedFor", "pausedFor = 0", "paused = false" ],
+      "doc": "The start of the sound is moved forward by the length of the pause.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "if (now > inst.paused_at_ms) inst.start_ms += now - inst.paused_at_ms;"
+      }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "offset",
+      "actions": [ "elapsed = offset + pausedFor" ],
+      "doc": "The start is moved so that the sound is offset milliseconds in.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "inst.start_ms = if (anchor >= off_ms) anchor - off_ms else 0;"
+      }
+    },
+    {
+      "from": "complete",
+      "to": "complete",
+      "event": "enumerate",
+      "doc": "The game sees the state COMPLETE.",
+      "src": { "file": "src/api/miles.zig", "at": ".Status = @backingInt(inst.status)," }
+    },
+    {
+      "from": "complete",
+      "to": "gone",
+      "event": "finish",
+      "doc": "The entry is freed.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "if (inst.status == .complete) {" }
+    },
+    {
+      "from": "complete",
+      "to": "gone",
+      "event": "poll",
+      "doc": "The entry is freed.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "if (inst.status == .complete) {" }
+    },
+    {
+      "from": "pending",
+      "to": "gone",
+      "event": "stop",
+      "doc": "The entry is freed at once, without passing through COMPLETE.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "pub fn stopInstances(query: []const u8, filter: u64) u64 {"
+      }
+    },
+    {
+      "from": "pending",
+      "to": "gone",
+      "event": "clear",
+      "doc": "The waiting sound is dropped.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "g_instances.clearRetainingCapacity();" }
+    },
+    {
+      "from": "pending",
+      "to": "gone",
+      "event": "evict",
+      "doc": "The oldest sound makes room for the newest.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "for (g_instances.items[0..excess]) |inst| destroyInstance(inst);"
+      }
+    },
+    {
+      "from": "playing",
+      "to": "gone",
+      "event": "stop",
+      "doc": "The entry is freed at once, without passing through COMPLETE.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "pub fn stopInstances(query: []const u8, filter: u64) u64 {"
+      }
+    },
+    {
+      "from": "playing",
+      "to": "gone",
+      "event": "clear",
+      "doc": "The call drops sounds in every state, not only the waiting ones.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "g_instances.clearRetainingCapacity();" }
+    },
+    {
+      "from": "playing",
+      "to": "gone",
+      "event": "evict",
+      "doc": "The oldest sound makes room for the newest.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "for (g_instances.items[0..excess]) |inst| destroyInstance(inst);"
+      }
+    },
+    {
+      "from": "complete",
+      "to": "gone",
+      "event": "stop",
+      "doc": "The entry is freed at once, without passing through COMPLETE.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "pub fn stopInstances(query: []const u8, filter: u64) u64 {"
+      }
+    },
+    {
+      "from": "complete",
+      "to": "gone",
+      "event": "clear",
+      "doc": "The call drops sounds in every state, not only the waiting ones.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "g_instances.clearRetainingCapacity();" }
+    },
+    {
+      "from": "complete",
+      "to": "gone",
+      "event": "evict",
+      "doc": "The oldest sound makes room for the newest.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "for (g_instances.items[0..excess]) |inst| destroyInstance(inst);"
+      }
+    }
+  ],
+  "related": [ "event-enqueue", "sound-label-limits", "soundbank-lookup", "sample-playback" ],
+  "notes": [
+    "The clock stops near 5 seconds here to keep the numbers small.",
+    "Stop, pause and resume pick sounds by label and by state. This model has one sound that always matches."
+  ],
+  "findings": [
+    "A sound started by an event is silent. The library tracks how long it would play, so a game that waits for the end of a sound goes on, but nothing is heard.",
+    "The pause does not hold the clock. A paused sound still runs out of time and is freed at the next update, and a later MilesResumeSoundInstances does not find it.",
+    "A start offset set before MilesBeginEventQueueProcessing is lost, because the update sets the start of the sound anew. In the SDK source that is the only time the call works.",
+    "A sound no loaded bank knows has a length of 0 and is over at the first update after it starts. This is also what happens to every sound of a bank made by the Miles tools, because the length is looked up under the wrong name.",
+    "A sound that loops is over after one pass.",
+    "COMPLETE is only visible through MilesEnumerateSoundInstances. The two calls that end an update or read the state free a finished sound in the same step."
+  ]
+}

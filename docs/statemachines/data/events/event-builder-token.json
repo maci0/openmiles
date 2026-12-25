@@ -1,0 +1,298 @@
+{
+  "id": "event-builder-token",
+  "title": "Building a queued event call",
+  "subsystem": "events",
+  "kind": "protocol",
+  "summary": "The AIL_enqueue_event family fires an event in several calls. The first one hands out a number, the token, and the later ones attach things to it until the last one names the event.",
+  "since": "9",
+  "sources": [
+    { "file": "src/engine/miles_events.zig", "symbol": "enqueueEventStart" },
+    { "file": "src/engine/miles_events.zig", "symbol": "enqueueEventCancel" },
+    { "file": "src/engine/miles_events.zig", "symbol": "enqueueEventEndNamed" },
+    { "file": "src/engine/miles_events.zig", "symbol": "enqueueEventVariablef" },
+    { "file": "src/engine/miles_events.zig", "symbol": "enqueueEventBuffer" },
+    { "file": "src/engine/miles_events.zig", "symbol": "endedBefore" },
+    { "file": "src/engine/miles_events.zig", "symbol": "markEnded" },
+    { "file": "src/engine/miles_events.zig", "symbol": "max_pending_enqueues" },
+    { "file": "src/engine/miles_events.zig", "symbol": "max_ended_enqueues" },
+    { "file": "src/api/v9.zig", "symbol": "AIL_enqueue_event_start" },
+    { "file": "src/api/v9.zig", "symbol": "AIL_enqueue_event_end_named" },
+    { "file": "src/api/v9.zig", "symbol": "AIL_enqueue_event_cancel" }
+  ],
+  "variables": [
+    {
+      "name": "others",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 256,
+      "doc": "Tokens that were started elsewhere and not finished."
+    },
+    {
+      "name": "eventKnown",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "Some loaded bank has an event of that name."
+    },
+    {
+      "name": "buffer",
+      "role": "internal",
+      "type": "bool",
+      "init": 0,
+      "doc": "The game's data pointer is attached to the token."
+    },
+    {
+      "name": "variable",
+      "role": "output",
+      "type": "bool",
+      "init": 0,
+      "doc": "A variable was changed through the token."
+    },
+    {
+      "name": "fired",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 9,
+      "doc": "Events run through these tokens."
+    }
+  ],
+  "events": [
+    {
+      "id": "start",
+      "label": "AIL_enqueue_event_start",
+      "doc": "The game begins a new call and gets a token."
+    },
+    {
+      "id": "attach",
+      "label": "AIL_enqueue_event_buffer",
+      "doc": "The game attaches its own data to the token."
+    },
+    {
+      "id": "set-var",
+      "label": "AIL_enqueue_event_variablef",
+      "doc": "The game sets an event variable through the token."
+    },
+    {
+      "id": "filter",
+      "label": "AIL_enqueue_event_position and others",
+      "doc": "The game sets a position, a velocity, a filter or a selection."
+    },
+    {
+      "id": "end",
+      "label": "AIL_enqueue_event_end_named",
+      "doc": "The game names the event and wants it run."
+    },
+    {
+      "id": "end-null",
+      "label": "AIL_enqueue_event_end_named(NULL)",
+      "doc": "The game finishes without a name."
+    },
+    { "id": "cancel", "label": "AIL_enqueue_event_cancel", "doc": "The game changes its mind." }
+  ],
+  "initial": "none",
+  "states": [
+    { "id": "none", "label": "No token", "doc": "Nothing has been started.", "kind": "normal" },
+    {
+      "id": "slot",
+      "label": "Room for a token?",
+      "doc": "At most 256 tokens are tracked at once.",
+      "kind": "choice"
+    },
+    {
+      "id": "pending",
+      "label": "Pending",
+      "doc": "The library remembers the token and what is attached to it.",
+      "kind": "normal"
+    },
+    {
+      "id": "untracked",
+      "label": "Untracked",
+      "doc": "The number is valid but the library holds nothing for it.",
+      "kind": "normal"
+    },
+    {
+      "id": "lookup",
+      "label": "Find the event",
+      "doc": "The token is marked as finished and the loaded banks are searched.",
+      "kind": "choice"
+    },
+    { "id": "ended", "label": "Finished", "doc": "The token is spent.", "kind": "normal" }
+  ],
+  "transitions": [
+    {
+      "from": "none",
+      "to": "slot",
+      "event": "start",
+      "actions": [ "buffer = false" ],
+      "doc": "The number is one higher than the last one, so the first token is 2.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "const token = g_enqueue_token.fetchAdd(1, .acq_rel) + 1;"
+      }
+    },
+    {
+      "from": "slot",
+      "to": "untracked",
+      "guard": "others >= 256",
+      "doc": "The table is full, and the token is handed out all the same.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "if (g_pending_enqueue.count() >= max_pending_enqueues) {"
+      }
+    },
+    {
+      "from": "slot",
+      "to": "pending",
+      "doc": "The token is entered in the table.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "g_pending_enqueue.put(alloc_mod.global_allocator, token, .{}) catch |err| {"
+      }
+    },
+    {
+      "from": "pending",
+      "to": "pending",
+      "event": "attach",
+      "actions": [ "buffer = true" ],
+      "doc": "The pointer is kept and passed on to the sounds the event makes.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "p.user_buffer = user_buffer;" }
+    },
+    {
+      "from": "pending",
+      "to": "pending",
+      "event": "set-var",
+      "actions": [ "variable = true" ],
+      "calls": [ "setVar" ],
+      "doc": "The variable changes at once, not when the event runs.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "setVar(sys, @ptrCast(@alignCast(nm)), true, 0, value);"
+      }
+    },
+    {
+      "from": "pending",
+      "to": "pending",
+      "event": "filter",
+      "doc": "The values are thrown away and the token is returned.",
+      "src": {
+        "file": "src/api/v9.zig",
+        "at": "pub fn AIL_enqueue_event_position(token: ?*i32, _: f32, _: f32, _: f32) callconv(.winapi) i32 {"
+      }
+    },
+    {
+      "from": "pending",
+      "to": "ended",
+      "event": "cancel",
+      "actions": [ "buffer = false" ],
+      "doc": "The token is taken off the table for good.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "if (g_pending_enqueue.remove(token)) markEnded(token);"
+      }
+    },
+    {
+      "from": "pending",
+      "to": "ended",
+      "event": "end-null",
+      "actions": [ "buffer = false" ],
+      "doc": "Finishing without a name is a cancel.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "const nm = name orelse {" }
+    },
+    {
+      "from": "pending",
+      "to": "lookup",
+      "event": "end",
+      "doc": "The token leaves the table before the search starts.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "pending = p.*;" }
+    },
+    {
+      "from": "untracked",
+      "to": "untracked",
+      "event": "attach",
+      "doc": "There is no entry to attach anything to.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "pub fn enqueueEventBuffer(token: ?*i32, user_buffer: ?*anyopaque, user_buffer_len: i32, _: i32) i32 {"
+      }
+    },
+    {
+      "from": "untracked",
+      "to": "untracked",
+      "event": "set-var",
+      "doc": "The variable is not changed.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "if (!known) return tok;" }
+    },
+    {
+      "from": "untracked",
+      "to": "untracked",
+      "event": "cancel",
+      "doc": "The library does not know the token, so the cancel is lost.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "pub fn enqueueEventCancel(token: i32) void {" }
+    },
+    {
+      "from": "untracked",
+      "to": "lookup",
+      "event": "end",
+      "doc": "An unknown token is accepted.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "// Untracked tokens (past the pending ceiling, or never started) claim"
+      }
+    },
+    {
+      "from": "lookup",
+      "to": "ended",
+      "guard": "eventKnown && fired < 9",
+      "actions": [ "fired = fired + 1", "buffer = false" ],
+      "calls": [ "enqueueParse" ],
+      "doc": "The event runs and its number is returned.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "return enqueueParse(found.data, pending.user_buffer, pending.user_buffer_len, 0);"
+      }
+    },
+    {
+      "from": "lookup",
+      "to": "ended",
+      "guard": "eventKnown",
+      "doc": "The event runs. This model has stopped counting.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "defer found.bank.deinit();" }
+    },
+    {
+      "from": "lookup",
+      "to": "untracked",
+      "actions": [ "buffer = false" ],
+      "doc": "The call returns 0 and the token may be used again once the bank is loaded, but what was attached to it is gone.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "unmarkEnded(token);" }
+    },
+    {
+      "from": "ended",
+      "to": "ended",
+      "event": "end",
+      "doc": "The call returns 0, so an event cannot fire twice by accident.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "if (endedBefore(token)) {" }
+    },
+    {
+      "from": "ended",
+      "to": "slot",
+      "event": "start",
+      "actions": [ "buffer = false" ],
+      "doc": "The next call gets a new token.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "pub fn enqueueEventStart() i32 {" }
+    }
+  ],
+  "related": [ "event-enqueue", "soundbank-lookup", "event-system" ],
+  "notes": [
+    "The library remembers the last 1024 finished tokens. An older one that is finished again fires its event again."
+  ],
+  "findings": [
+    "A variable set through a token stays set even if the call is cancelled later.",
+    "When the event is not found, the attached data is lost. A second try after loading the bank fires the event without it.",
+    "Cancelling a token beyond the first 256 does nothing, and finishing it afterwards still fires the event.",
+    "Position, velocity, filter and selection have no effect at all."
+  ]
+}

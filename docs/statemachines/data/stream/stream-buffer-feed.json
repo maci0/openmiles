@@ -1,0 +1,189 @@
+{
+  "id": "stream-buffer-feed",
+  "title": "Loading a sample buffer",
+  "subsystem": "stream",
+  "kind": "dispatcher",
+  "summary": "AIL_load_sample_buffer means two different things. With a raw format set on the sample it feeds the streaming ring, and without one it loads a complete sound file image.",
+  "sources": [
+    { "file": "src/api/digital.zig", "symbol": "AIL_load_sample_buffer" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.loadStreamBuffer" },
+    { "file": "src/engine/stream_buffer.zig", "symbol": "StreamSource.loadBuffer" }
+  ],
+  "variables": [
+    { "name": "sample_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the sample handle is not null." },
+    {
+      "name": "buff_num",
+      "role": "input",
+      "type": "int",
+      "init": -1,
+      "min": -3,
+      "max": 9,
+      "doc": "Buffer number the game passes; -1 is MSS_BUFFER_HEAD, the next one in turn."
+    },
+    { "name": "buffers", "role": "input", "type": "int", "init": 2, "min": 2, "max": 8, "doc": "Number of buffers in the ring." },
+    {
+      "name": "raw_format",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "Whether AIL_set_sample_type or AIL_set_sample_info gave the sample a raw format."
+    },
+    { "name": "data_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the data pointer is not null." },
+    { "name": "too_long", "role": "input", "type": "bool", "init": 0, "doc": "Whether the length is over 256 MiB." },
+    { "name": "slot_free", "role": "input", "type": "bool", "init": 1, "doc": "Whether the chosen buffer is empty." },
+    { "name": "decodes", "role": "input", "type": "bool", "init": 1, "doc": "Whether the image decodes as a sound file." },
+    { "name": "head", "role": "internal", "type": "int", "init": 0, "min": 0, "max": 7, "doc": "The buffer that MSS_BUFFER_HEAD names next." },
+    { "name": "slot", "role": "internal", "type": "int", "init": 0, "min": -3, "max": 9, "doc": "The buffer this call works on." },
+    { "name": "returned", "role": "output", "type": "int", "init": 0, "min": -1, "max": 9, "doc": "What the call returned." }
+  ],
+  "events": [
+    { "id": "load", "label": "AIL_load_sample_buffer", "doc": "The game hands over a buffer." },
+    { "id": "again", "label": "Another call", "doc": "The game makes the next call." }
+  ],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Waiting", "doc": "No call is in progress." },
+    { "id": "range", "label": "Checking the number", "doc": "The handle and the buffer number are checked.", "kind": "choice" },
+    { "id": "kind", "label": "Raw or image", "doc": "The sample's raw format decides what the data means.", "kind": "choice" },
+    { "id": "ring", "label": "Feeding the ring", "doc": "The data goes into one buffer of the ring.", "kind": "choice" },
+    { "id": "image", "label": "Loading an image", "doc": "The data is treated as a whole sound file.", "kind": "choice" },
+    { "id": "accepted", "label": "Accepted", "doc": "The start-of-buffer callback ran and the buffer number was returned." },
+    { "id": "refused", "label": "Refused", "doc": "The call returned -1 and set the last error." }
+  ],
+  "transitions": [
+    {
+      "from": "idle",
+      "to": "range",
+      "event": "load",
+      "actions": ["slot = (buff_num == -1) * head + (buff_num != -1) * buff_num"],
+      "calls": ["clearLastError"],
+      "doc": "The last error is cleared, and MSS_BUFFER_HEAD is replaced by the next buffer in turn.",
+      "src": { "file": "src/api/digital.zig", "at": "if (bn == MSS_BUFFER_HEAD) {" }
+    },
+    {
+      "from": "range",
+      "to": "refused",
+      "guard": "!sample_ok",
+      "actions": ["returned = -1"],
+      "doc": "A null sample is refused.",
+      "src": { "file": "src/api/digital.zig", "at": "openmiles.setLastError(\"AIL_load_sample_buffer: sample is null\");" }
+    },
+    {
+      "from": "range",
+      "to": "refused",
+      "guard": "sample_ok && buff_num >= buffers",
+      "actions": ["returned = -1"],
+      "doc": "The number is past the end of the ring.",
+      "src": { "file": "src/api/digital.zig", "at": "if (buff_num >= s.n_buffers) {" }
+    },
+    {
+      "from": "range",
+      "to": "refused",
+      "guard": "sample_ok && buff_num < buffers && slot < 0",
+      "actions": ["returned = -1"],
+      "doc": "Any negative number other than MSS_BUFFER_HEAD is refused.",
+      "src": { "file": "src/api/digital.zig", "at": "if (bn < 0) {" }
+    },
+    {
+      "from": "range",
+      "to": "kind",
+      "guard": "sample_ok && buff_num < buffers && slot >= 0",
+      "doc": "The buffer number is usable.",
+      "src": { "file": "src/api/digital.zig", "at": "s.loadStreamBuffer(@intCast(bn), data, if (data == null) 0 else len) catch |err| {" }
+    },
+    {
+      "from": "kind",
+      "to": "ring",
+      "guard": "raw_format",
+      "doc": "The sample has a raw format, so this is one piece of a stream.",
+      "src": { "file": "src/api/digital.zig", "at": "if (s.pcm_format != null) {" }
+    },
+    {
+      "from": "kind",
+      "to": "image",
+      "guard": "!raw_format",
+      "doc": "There is no raw format, so the data must be a complete file image.",
+      "src": { "file": "src/api/digital.zig", "at": "// No format hint: treat as a complete encoded file image (whole-buffer)." }
+    },
+    {
+      "from": "ring",
+      "to": "refused",
+      "guard": "data_ok && too_long",
+      "actions": ["returned = -1"],
+      "doc": "The piece is longer than 256 MiB.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (@as(u64, len) > limits.max_file_load_bytes) return error.BadSize;" }
+    },
+    {
+      "from": "ring",
+      "to": "refused",
+      "guard": "!(data_ok && too_long) && !slot_free",
+      "actions": ["returned = -1"],
+      "doc": "The buffer still holds sound that has not played, so the new piece is refused.",
+      "src": { "file": "src/engine/digital.zig", "at": "return error.BufferSlotOccupied;" }
+    },
+    {
+      "from": "ring",
+      "to": "accepted",
+      "guard": "!(data_ok && too_long) && slot_free",
+      "actions": ["returned = slot", "head = (buff_num == -1) * ((slot + 1) % buffers) + (buff_num != -1) * head"],
+      "calls": ["fireSampleCallback"],
+      "doc": "The buffer is stored. A null pointer or a length of 0 stores the end marker instead.",
+      "src": { "file": "src/api/digital.zig", "at": "s.last_loaded_buffer.store(bn, .release);" }
+    },
+    {
+      "from": "image",
+      "to": "refused",
+      "guard": "!data_ok",
+      "actions": ["returned = -1"],
+      "doc": "There is no ring to put an end marker in.",
+      "src": { "file": "src/api/digital.zig", "at": "openmiles.setLastErrorFmt(\"AIL_load_sample_buffer: buffer {d} has nothing to load\", .{bn});" }
+    },
+    {
+      "from": "image",
+      "to": "refused",
+      "guard": "data_ok && too_long",
+      "actions": ["returned = -1"],
+      "doc": "The image is longer than 256 MiB.",
+      "src": {
+        "file": "src/api/digital.zig",
+        "at": "openmiles.setLastErrorFmt(\"AIL_load_sample_buffer: length {d} exceeds the {d}-byte image cap\", .{ len, openmiles.max_file_load_bytes });"
+      }
+    },
+    {
+      "from": "image",
+      "to": "refused",
+      "guard": "data_ok && !too_long && !decodes",
+      "actions": ["returned = -1"],
+      "doc": "No decoder accepts the image.",
+      "src": { "file": "src/api/digital.zig", "at": "log(\"AIL_load_sample_buffer: load failed: {any}\\n\", .{err});" }
+    },
+    {
+      "from": "image",
+      "to": "accepted",
+      "guard": "data_ok && !too_long && decodes",
+      "actions": ["returned = slot", "head = (buff_num == -1) * ((slot + 1) % buffers) + (buff_num != -1) * head"],
+      "calls": ["Sample.load", "fireSampleCallback"],
+      "doc": "The image replaces whatever the sample held, whichever buffer number was given.",
+      "src": { "file": "src/api/digital.zig", "at": "s.load(data.?, @intCast(len)) catch |err| {" }
+    },
+    {
+      "from": "accepted",
+      "to": "idle",
+      "event": "again",
+      "doc": "The turn moved on only because the buffer was taken.",
+      "src": { "file": "src/api/digital.zig", "at": "if (head_advanced) s.stream_head = head_next;" }
+    },
+    {
+      "from": "refused",
+      "to": "idle",
+      "event": "again",
+      "doc": "The turn did not move, so MSS_BUFFER_HEAD still names the same buffer.",
+      "src": { "file": "src/api/digital.zig", "at": "// The cursor moves only once its slot is taken, so after a refusal the" }
+    }
+  ],
+  "related": ["stream-buffer-ring", "sample-load", "last-error"],
+  "findings": [
+    "Forgetting AIL_set_sample_type changes the meaning of the call. Raw sound is then taken for a file image and refused because no decoder accepts it.",
+    "The start-of-buffer callback runs inside this call, at the moment the buffer is accepted, not when the mixer begins to play it."
+  ]
+}

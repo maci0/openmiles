@@ -1,0 +1,249 @@
+{
+  "id": "dls-device",
+  "title": "DLS device and the current MIDI driver",
+  "subsystem": "midi",
+  "kind": "protocol",
+  "summary": "AIL_DLS_open builds a second MIDI driver and puts it in the slot that AIL_open_midi_driver reads. Closing the device hands the slot back to the driver it pushed aside.",
+  "since": "4",
+  "sources": [
+    { "file": "src/api/dls.zig", "symbol": "AIL_DLS_open" },
+    { "file": "src/api/dls.zig", "symbol": "AIL_DLS_close" },
+    { "file": "src/root.zig", "symbol": "closeDLSMidiDriver" },
+    { "file": "src/root.zig", "symbol": "clearLastMidiDriver" },
+    { "file": "src/root.zig", "symbol": "openMidiDriver" }
+  ],
+  "variables": [
+    {
+      "name": "library",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 2,
+      "doc": "What the libname argument names: 0 nothing, 1 a bank that loads, 2 a bank that does not load."
+    },
+    {
+      "name": "app",
+      "role": "internal",
+      "type": "bool",
+      "init": 0,
+      "doc": "The game's own MIDI driver is open."
+    },
+    {
+      "name": "displaced",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 2,
+      "doc": "What the device remembers having pushed aside: 0 nothing, 1 the live driver, 2 a driver that has been freed since."
+    },
+    {
+      "name": "current",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 3,
+      "doc": "What AIL_open_midi_driver would return: 0 nothing, 1 the game's driver, 2 the DLS device, 3 freed memory."
+    }
+  ],
+  "events": [
+    { "id": "open-midi", "label": "AIL_open_midi_driver", "doc": "The game opens its own MIDI driver." },
+    { "id": "close-midi", "label": "AIL_close_midi_driver", "doc": "The game closes its own MIDI driver." },
+    {
+      "id": "dls-open",
+      "label": "AIL_DLS_open",
+      "doc": "The game opens a DLS device, with or without a bank name."
+    },
+    { "id": "dls-close", "label": "AIL_DLS_close", "doc": "The game closes the DLS device." }
+  ],
+  "initial": "no-device",
+  "states": [
+    {
+      "id": "no-device",
+      "label": "No DLS device",
+      "doc": "The current slot holds the game's driver, or nothing.",
+      "kind": "normal"
+    },
+    {
+      "id": "loading",
+      "label": "Load the named bank",
+      "doc": "The device already sits in the current slot while its bank is loaded.",
+      "kind": "choice"
+    },
+    {
+      "id": "device-open",
+      "label": "Device open",
+      "doc": "The DLS device is the current MIDI driver, whatever else is open.",
+      "kind": "normal"
+    },
+    {
+      "id": "restoring",
+      "label": "Restore the slot",
+      "doc": "The device is gone and the driver it displaced is looked at.",
+      "kind": "choice"
+    },
+    {
+      "id": "dangling",
+      "label": "Slot points at freed memory",
+      "doc": "The current slot names a driver that was closed earlier.",
+      "kind": "normal"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "no-device",
+      "to": "no-device",
+      "event": "open-midi",
+      "guard": "!app",
+      "actions": [ "app = true", "current = 1" ],
+      "calls": [ "openMidiDriver" ],
+      "doc": "The game's driver becomes the current one.",
+      "src": { "file": "src/root.zig", "at": "if (lastMidiDriver()) |existing| return existing;" }
+    },
+    {
+      "from": "no-device",
+      "to": "no-device",
+      "event": "close-midi",
+      "guard": "app",
+      "actions": [ "app = false", "current = 0" ],
+      "calls": [ "closeMidiDriver" ],
+      "doc": "The slot is cleared because it names the driver being closed.",
+      "src": {
+        "file": "src/root.zig",
+        "at": "_ = last_midi_driver.cmpxchgStrong(driver, null, .acq_rel, .acquire);"
+      }
+    },
+    {
+      "from": "no-device",
+      "to": "loading",
+      "event": "dls-open",
+      "actions": [ "displaced = app", "current = 2" ],
+      "calls": [ "MidiDriver.init" ],
+      "doc": "The previous current driver is noted and the new device takes its place at once.",
+      "src": { "file": "src/api/dls.zig", "at": "const prev_driver = openmiles.lastMidiDriver();" }
+    },
+    {
+      "from": "loading",
+      "to": "dangling",
+      "guard": "library == 2 && displaced == 2",
+      "actions": [ "current = 3", "displaced = 0" ],
+      "calls": [ "MidiDriver.deinit", "setLastMidiDriver" ],
+      "doc": "The open fails and puts the bad pointer back.",
+      "src": {
+        "file": "src/api/dls.zig",
+        "at": "// MidiDriver.init publishes itself as last_midi_driver; keep the previous"
+      }
+    },
+    {
+      "from": "loading",
+      "to": "no-device",
+      "guard": "library == 2",
+      "actions": [ "current = app", "displaced = 0" ],
+      "calls": [ "MidiDriver.deinit", "setLastMidiDriver" ],
+      "doc": "A device without its bank would play silence, so the open fails and the slot goes back.",
+      "src": { "file": "src/api/dls.zig", "at": "AIL_DLS_open: failed to load DLS library '{s}' ({any})" }
+    },
+    {
+      "from": "loading",
+      "to": "device-open",
+      "doc": "The open succeeds; without a bank name the device simply starts empty.",
+      "src": { "file": "src/api/dls.zig", "at": "driver.displaced_driver = prev_driver;" }
+    },
+    {
+      "from": "device-open",
+      "to": "device-open",
+      "event": "open-midi",
+      "doc": "The game gets the DLS device back, even when its own driver is still open.",
+      "src": {
+        "file": "src/root.zig",
+        "at": "// A second open returns the open driver (MidiDriver.init records it); a"
+      }
+    },
+    {
+      "from": "device-open",
+      "to": "device-open",
+      "event": "close-midi",
+      "guard": "app",
+      "actions": [ "app = false", "displaced = 2" ],
+      "calls": [ "closeMidiDriver" ],
+      "doc": "The game's driver is freed, but the device keeps the old pointer to it.",
+      "src": { "file": "src/root.zig", "at": "_ = closeDLSMidiDriver(driver);" }
+    },
+    {
+      "from": "device-open",
+      "to": "restoring",
+      "event": "dls-close",
+      "actions": [ "current = 0" ],
+      "calls": [ "closeDLSMidiDriver" ],
+      "doc": "The device leaves the table, its sequences stop, and the remembered driver is returned.",
+      "src": { "file": "src/root.zig", "at": "const displaced = driver.displaced_driver;" }
+    },
+    {
+      "from": "restoring",
+      "to": "no-device",
+      "guard": "displaced == 0",
+      "doc": "There was no earlier driver, so the slot stays empty.",
+      "src": {
+        "file": "src/api/dls.zig",
+        "at": "// The shared close stops and releases this device's sequences before the"
+      }
+    },
+    {
+      "from": "restoring",
+      "to": "no-device",
+      "guard": "displaced == 1",
+      "actions": [ "current = 1", "displaced = 0" ],
+      "calls": [ "setLastMidiDriver" ],
+      "doc": "The game's driver is current again.",
+      "src": {
+        "file": "src/api/dls.zig",
+        "at": "if (openmiles.closeDLSMidiDriver(driver)) |displaced| openmiles.setLastMidiDriver(displaced);"
+      }
+    },
+    {
+      "from": "restoring",
+      "to": "dangling",
+      "guard": "displaced == 2",
+      "actions": [ "current = 3", "displaced = 0" ],
+      "calls": [ "setLastMidiDriver" ],
+      "doc": "The remembered driver was closed while the device was open, and nothing checks for that.",
+      "src": {
+        "file": "src/api/dls.zig",
+        "at": "// would deref the freed device and re-restore over a newer current one."
+      }
+    },
+    {
+      "from": "dangling",
+      "to": "dangling",
+      "event": "open-midi",
+      "doc": "The open returns the freed driver as if it were live.",
+      "src": {
+        "file": "src/root.zig",
+        "at": "// second driver would hold a second soundfont with no releasable handle."
+      }
+    },
+    {
+      "from": "dangling",
+      "to": "loading",
+      "event": "dls-open",
+      "actions": [ "displaced = 2", "current = 2" ],
+      "calls": [ "MidiDriver.init" ],
+      "doc": "A new device covers the bad pointer, and brings it back when it closes.",
+      "src": {
+        "file": "src/api/dls.zig",
+        "at": "// one so the failure path can restore it rather than leave none current."
+      }
+    }
+  ],
+  "related": [ "midi-driver", "soundfont-load", "soundfont-swap" ],
+  "notes": [
+    "The table ceiling of 64 devices and an unterminated bank name are left out; both fail the open like a bank that does not load."
+  ],
+  "findings": [
+    "AIL_DLS_open ignores its MIDI and digital driver arguments. A bank loaded into the device is heard only by sequences allocated on the device itself. A game that follows the usual Miles recipe, with the sequence allocated on its own MIDI driver, plays silence.",
+    "Closing the game's MIDI driver before the DLS device leaves the device holding a pointer to it. AIL_DLS_close then makes that freed driver current again, and the next AIL_open_midi_driver hands it to the game.",
+    "While a DLS device is open, AIL_open_midi_driver returns the device. A game that opens the device first gets one handle under two names, and closing either closes both."
+  ]
+}

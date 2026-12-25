@@ -1,0 +1,530 @@
+{
+  "id": "midi-sequence",
+  "title": "Sequence playback",
+  "subsystem": "midi",
+  "kind": "lifecycle",
+  "summary": "What AIL_sequence_status reports from the first load to the release of the handle. Games poll it to know when a piece of music has ended.",
+  "since": "3",
+  "sources": [
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.start" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.stop" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.pause" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.resumePlayback" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.status" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.stopAndUninit" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.onRead" },
+    { "file": "src/engine/midi.zig", "symbol": "MidiStatus" },
+    { "file": "src/api/midi.zig", "symbol": "AIL_start_sequence" },
+    { "file": "src/api/midi.zig", "symbol": "AIL_end_sequence" }
+  ],
+  "variables": [
+    {
+      "name": "loopCount",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 3,
+      "doc": "Loop count for AIL_set_sequence_loop_count; 0 plays forever."
+    },
+    {
+      "name": "validData",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The MIDI data given to AIL_init_sequence can be parsed."
+    },
+    {
+      "name": "deviceOk",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "A digital driver is open or can be opened."
+    },
+    {
+      "name": "voiceOk",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The audio engine agrees to start the voice."
+    },
+    {
+      "name": "voiceReady",
+      "role": "internal",
+      "type": "bool",
+      "init": 0,
+      "doc": "The sequence already has a voice in the audio engine."
+    },
+    {
+      "name": "wasStopped",
+      "role": "internal",
+      "type": "bool",
+      "init": 0,
+      "doc": "The flag that turns SEQ_DONE into SEQ_STOPPED."
+    },
+    {
+      "name": "loopsLeft",
+      "role": "output",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 3,
+      "doc": "What AIL_sequence_loop_count returns."
+    }
+  ],
+  "events": [
+    { "id": "load", "label": "AIL_init_sequence", "doc": "The game loads a sequence into the handle." },
+    { "id": "start", "label": "AIL_start_sequence", "doc": "The game starts playback." },
+    { "id": "stop", "label": "AIL_stop_sequence", "doc": "The game stops playback." },
+    { "id": "end", "label": "AIL_end_sequence", "doc": "The game ends playback." },
+    { "id": "resume", "label": "AIL_resume_sequence", "doc": "The game asks to continue." },
+    {
+      "id": "pause",
+      "label": "Sequence.pause (not exported)",
+      "doc": "Only code inside the library can pause a sequence."
+    },
+    { "id": "set-loops", "label": "AIL_set_sequence_loop_count", "doc": "The game sets the loop count." },
+    { "id": "song-end", "label": "Last event played", "doc": "The audio callback runs out of events." },
+    {
+      "id": "empty-buffer",
+      "label": "Callback has nothing to give",
+      "doc": "The audio callback finds no SoundFont, or finds the sequence locked by another call."
+    },
+    { "id": "close", "label": "AIL_close_midi_driver", "doc": "The driver under the sequence is closed." },
+    { "id": "release", "label": "AIL_release_sequence_handle", "doc": "The game releases the handle." }
+  ],
+  "initial": "done",
+  "states": [
+    {
+      "id": "done",
+      "label": "Ready or finished",
+      "value": "SEQ_DONE = 2",
+      "doc": "Nothing is playing: the handle is new, freshly loaded or played to its end.",
+      "kind": "normal"
+    },
+    {
+      "id": "starting",
+      "label": "Starting",
+      "doc": "The voice is prepared and the sequence goes back to its beginning.",
+      "kind": "choice"
+    },
+    {
+      "id": "playing",
+      "label": "Playing",
+      "value": "SEQ_PLAYING = 4",
+      "doc": "The audio callback renders the sequence.",
+      "kind": "normal"
+    },
+    {
+      "id": "loop",
+      "label": "End of the data",
+      "doc": "The loop count decides whether the piece starts over.",
+      "kind": "choice"
+    },
+    {
+      "id": "paused",
+      "label": "Paused",
+      "value": "SEQ_PLAYING = 4",
+      "doc": "The voice is stopped, but the status does not show it.",
+      "kind": "normal"
+    },
+    {
+      "id": "starved",
+      "label": "Playing in name only",
+      "value": "SEQ_PLAYING = 4",
+      "doc": "The audio engine has dropped the voice while the sequence still reports playback.",
+      "kind": "normal"
+    },
+    {
+      "id": "stopped",
+      "label": "Stopped",
+      "value": "SEQ_STOPPED = 8",
+      "doc": "Playback was stopped and the sequence is back at its beginning.",
+      "kind": "normal"
+    },
+    {
+      "id": "orphan-playing",
+      "label": "Orphaned while playing",
+      "value": "SEQ_PLAYINGBUTRELEASED = 16",
+      "doc": "The driver was closed in the middle of the piece, and the handle remembers that.",
+      "kind": "normal"
+    },
+    {
+      "id": "orphan-quiet",
+      "label": "Orphaned",
+      "value": "SEQ_DONE = 2 or SEQ_STOPPED = 8",
+      "doc": "The driver was closed while the sequence was silent, so the old status stays.",
+      "kind": "normal"
+    },
+    {
+      "id": "released",
+      "label": "Released",
+      "doc": "The handle is freed and must not be used again.",
+      "kind": "final"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "done",
+      "to": "starting",
+      "event": "start",
+      "doc": "The sequence is not playing, so the start goes ahead.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// A repeat start of a playing sequence is the same operation:"
+      }
+    },
+    {
+      "from": "stopped",
+      "to": "starting",
+      "event": "start",
+      "doc": "A stopped sequence starts from its beginning.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "/// Reset playback state to the beginning of the sequence (shared by start/stop)."
+      }
+    },
+    {
+      "from": "starting",
+      "to": "done",
+      "guard": "!voiceReady && !deviceOk && !wasStopped",
+      "doc": "No voice could be made, so nothing changes and the status stays SEQ_DONE.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "Sequence.start: sound init failed ({any}); sequence will not play"
+      }
+    },
+    {
+      "from": "starting",
+      "to": "stopped",
+      "guard": "!voiceReady && !deviceOk",
+      "doc": "No voice could be made, so nothing changes and the status stays SEQ_STOPPED.",
+      "src": { "file": "src/engine/midi.zig", "at": "// Say why: the caller sees SEQ_DONE forever otherwise." }
+    },
+    {
+      "from": "starting",
+      "to": "stopped",
+      "guard": "!voiceOk",
+      "actions": [ "voiceReady = true", "wasStopped = true", "loopsLeft = loopCount" ],
+      "calls": [ "ma_sound_start" ],
+      "doc": "The engine refused the voice, and the sequence calls itself stopped.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "Sequence.start: ma_sound_start failed ({d}: {s}); the sequence stays stopped"
+      }
+    },
+    {
+      "from": "starting",
+      "to": "playing",
+      "actions": [ "voiceReady = true", "wasStopped = false", "loopsLeft = loopCount" ],
+      "calls": [ "ma_sound_start" ],
+      "doc": "The voice runs and the loop count is counted down from its full value again.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// As in pause/resume: a failed start is not playing, or status()"
+      }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "start",
+      "doc": "Starting a sequence that is playing does nothing, so it is not rewound.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (self.is_playing.load(.acquire)) return;" }
+    },
+    {
+      "from": "paused",
+      "to": "paused",
+      "event": "start",
+      "doc": "A paused sequence counts as playing, so a start does nothing.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// as playing here (is_playing stays set), so a paused sequence"
+      }
+    },
+    {
+      "from": "starved",
+      "to": "starved",
+      "event": "start",
+      "doc": "The library thinks the sequence is playing, so the start does nothing.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// rewinding would restart the music a second time. Paused counts"
+      }
+    },
+    {
+      "from": "playing",
+      "to": "loop",
+      "event": "song-end",
+      "doc": "The remaining frames of the buffer were rendered with no event left.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "tsf.tsf_render_float(soundfont, buffer + (@as(usize, @intCast(framesProcessed)) * 2), @intCast(@as(usize, @intCast(framesRemaining))), 0);"
+      }
+    },
+    {
+      "from": "loop",
+      "to": "playing",
+      "guard": "loopsLeft <= 0",
+      "calls": [ "rewindToStart" ],
+      "doc": "A loop count of 0 starts over for ever.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (self.loops_remaining <= 0 or self.loops_remaining > 1) {" }
+    },
+    {
+      "from": "loop",
+      "to": "playing",
+      "guard": "loopsLeft > 1",
+      "actions": [ "loopsLeft = loopsLeft - 1" ],
+      "calls": [ "rewindToStart" ],
+      "doc": "One pass is spent and the piece starts over.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (self.loops_remaining > 1) self.loops_remaining -= 1;" }
+    },
+    {
+      "from": "loop",
+      "to": "done",
+      "actions": [ "wasStopped = false" ],
+      "calls": [ "sequence callback" ],
+      "doc": "The last pass is over, and the callback registered by the game runs on the audio thread.",
+      "src": { "file": "src/engine/midi.zig", "at": "const seq_raw = sequence_callback_raw;" }
+    },
+    {
+      "from": "playing",
+      "to": "starved",
+      "event": "empty-buffer",
+      "doc": "The callback returns no frames, which the audio engine takes for the end of the sound.",
+      "src": { "file": "src/engine/midi.zig", "at": "const soundfont = self.driver.claimSoundfont() orelse {" }
+    },
+    {
+      "from": "playing",
+      "to": "stopped",
+      "event": "stop",
+      "actions": [ "wasStopped = true", "loopsLeft = loopCount" ],
+      "calls": [ "ma_sound_stop" ],
+      "doc": "The voice stops and the sequence rewinds.",
+      "src": { "file": "src/engine/midi.zig", "at": "pub fn stop(self: *Sequence) void {" }
+    },
+    {
+      "from": "done",
+      "to": "stopped",
+      "event": "stop",
+      "actions": [ "wasStopped = true", "loopsLeft = loopCount" ],
+      "doc": "Even a sequence that never played reports SEQ_STOPPED after a stop.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// SEQ_STOPPED only after AIL_stop_sequence, which marks it even if"
+      }
+    },
+    {
+      "from": "paused",
+      "to": "stopped",
+      "event": "stop",
+      "actions": [ "wasStopped = true", "loopsLeft = loopCount" ],
+      "calls": [ "ma_sound_stop" ],
+      "doc": "Stopping clears the pause as well.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// A failed stop leaves the voice playing; clearing is_playing and"
+      }
+    },
+    {
+      "from": "starved",
+      "to": "stopped",
+      "event": "stop",
+      "actions": [ "wasStopped = true", "loopsLeft = loopCount" ],
+      "calls": [ "ma_sound_stop" ],
+      "doc": "A stop is the only way to get a dropped voice going again, together with a new start.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "Sequence.stop: ma_sound_stop failed ({d}: {s}); the sequence keeps playing"
+      }
+    },
+    {
+      "from": "playing",
+      "to": "stopped",
+      "event": "end",
+      "actions": [ "wasStopped = true", "loopsLeft = loopCount" ],
+      "calls": [ "Sequence.stop" ],
+      "doc": "Ending is the same call as stopping.",
+      "src": {
+        "file": "src/api/midi.zig",
+        "at": "pub fn AIL_end_sequence(seq_opt: ?*Sequence) callconv(.winapi) void {"
+      }
+    },
+    {
+      "from": "stopped",
+      "to": "stopped",
+      "event": "resume",
+      "doc": "The sequence is not paused, so nothing happens and the music stays off.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (self.is_playing.load(.acquire) and self.is_paused) {" }
+    },
+    {
+      "from": "playing",
+      "to": "paused",
+      "event": "pause",
+      "calls": [ "ma_sound_stop" ],
+      "doc": "The voice stops without a rewind.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (self.is_playing.load(.acquire) and !self.is_paused) {" }
+    },
+    {
+      "from": "paused",
+      "to": "playing",
+      "event": "resume",
+      "calls": [ "ma_sound_start" ],
+      "doc": "The voice continues where it was.",
+      "src": { "file": "src/engine/midi.zig", "at": "pub fn resumePlayback(self: *Sequence) void {" }
+    },
+    {
+      "from": "done",
+      "to": "done",
+      "event": "load",
+      "guard": "validData",
+      "actions": [ "wasStopped = false", "loopsLeft = loopCount" ],
+      "calls": [ "loadMidi" ],
+      "doc": "The new data replaces the old and nothing plays yet.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// Loading stops playback (MSS: init_sequence → stopped). Status returns"
+      }
+    },
+    {
+      "from": "playing",
+      "to": "done",
+      "event": "load",
+      "guard": "validData",
+      "actions": [ "wasStopped = false", "loopsLeft = loopCount" ],
+      "calls": [ "loadMidi" ],
+      "doc": "Loading into a playing handle ends the old piece.",
+      "src": { "file": "src/engine/midi.zig", "at": "// this function, so otherwise the audio thread could follow" }
+    },
+    {
+      "from": "stopped",
+      "to": "done",
+      "event": "load",
+      "guard": "validData",
+      "actions": [ "wasStopped = false", "loopsLeft = loopCount" ],
+      "calls": [ "loadMidi" ],
+      "doc": "Loading clears the stopped flag, so the status is SEQ_DONE again.",
+      "src": { "file": "src/engine/midi.zig", "at": "// was_stopped, and SEQ_DONE covers \"not yet played\"." }
+    },
+    {
+      "from": "starved",
+      "to": "done",
+      "event": "load",
+      "guard": "validData",
+      "actions": [ "wasStopped = false", "loopsLeft = loopCount" ],
+      "calls": [ "loadMidi" ],
+      "doc": "The playing flag is cleared, so the next start reaches the audio engine again.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// a successful parse, or current_msg could point at freed TML memory"
+      }
+    },
+    {
+      "from": "done",
+      "to": "done",
+      "event": "load",
+      "doc": "The data was refused and the old sequence stays loaded.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "loadMidi: tml_load_memory rejected the {d}-byte sequence; the previous sequence stays loaded"
+      }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "load",
+      "doc": "The data was refused and the old piece plays on.",
+      "src": {
+        "file": "src/api/midi.zig",
+        "at": "seq.loadMidi(midi_data, @intCast(@max(0, sequence_num))) catch |err| {"
+      }
+    },
+    {
+      "from": "playing",
+      "to": "playing",
+      "event": "set-loops",
+      "actions": [ "loopsLeft = loopCount" ],
+      "doc": "The new count takes effect in the current pass.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.loops_remaining = count;" }
+    },
+    {
+      "from": "done",
+      "to": "done",
+      "event": "set-loops",
+      "actions": [ "loopsLeft = loopCount" ],
+      "doc": "The count is stored for the next start.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.loop_count = count;" }
+    },
+    {
+      "from": "playing",
+      "to": "orphan-playing",
+      "event": "close",
+      "calls": [ "stopAndUninit" ],
+      "doc": "The close stops the voice and notes that it was playing.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "if (self.is_playing.load(.acquire)) self.was_playing_at_close.store(true, .release);"
+      }
+    },
+    {
+      "from": "starved",
+      "to": "orphan-playing",
+      "event": "close",
+      "calls": [ "stopAndUninit" ],
+      "doc": "The playing flag is still set, so this counts as playing.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "if (self.orphaned and self.was_playing_at_close.load(.acquire)) return .playing_but_released;"
+      }
+    },
+    {
+      "from": "done",
+      "to": "orphan-quiet",
+      "event": "close",
+      "calls": [ "stopAndUninit" ],
+      "doc": "The handle outlives its driver.",
+      "src": { "file": "src/engine/midi.zig", "at": "orphaned: bool = false," }
+    },
+    {
+      "from": "stopped",
+      "to": "orphan-quiet",
+      "event": "close",
+      "calls": [ "stopAndUninit" ],
+      "doc": "The handle outlives its driver and keeps reporting SEQ_STOPPED.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "return if (self.was_stopped.load(.acquire)) .stopped else .done;"
+      }
+    },
+    {
+      "from": "*",
+      "to": "released",
+      "event": "release",
+      "calls": [ "Sequence.deinit" ],
+      "doc": "The handle leaves the table, its voice and data are freed.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (!root.claimSequenceRelease(self)) {" }
+    }
+  ],
+  "related": [
+    "sequence-load",
+    "midi-render",
+    "midi-driver",
+    "midi-volume-fade",
+    "midi-tempo-fade",
+    "sequence-seek",
+    "xmidi-loop",
+    "sample-playback",
+    "handle-release-guard"
+  ],
+  "notes": [
+    "The audio engine never refuses a stop in practice, so the branch that keeps a sequence playing after a failed stop is left out.",
+    "Calls that change nothing are shown only where the result is surprising."
+  ],
+  "findings": [
+    "AIL_resume_sequence never does anything for a game. It only undoes a pause, and AIL_pause_sequence is not exported. A game that stops its music for a menu and then resumes it gets silence, while the original resumes a stopped sequence.",
+    "One empty buffer silences a sequence for good. If the audio callback finds the sequence locked by another call, or finds no SoundFont loaded, the audio engine takes the empty result for the end of the sound. The status stays SEQ_PLAYING, the end is never reported, and only AIL_stop_sequence followed by a new start brings the music back.",
+    "The end callback runs while the sequence is locked. Calling AIL_start_sequence, AIL_stop_sequence or AIL_init_sequence on the same handle from inside it hangs the audio thread.",
+    "Only AIL_sequence_status checks whether the driver is gone. Starting, stopping, loading or seeking an orphaned sequence reads the freed driver.",
+    "AIL_end_sequence reports SEQ_STOPPED, not SEQ_DONE.",
+    "Starting a handle that was never loaded works: it plays one silent buffer and reports SEQ_DONE. With a loop count of 0 it plays silence for ever."
+  ]
+}

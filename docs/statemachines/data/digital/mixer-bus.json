@@ -1,0 +1,137 @@
+{
+  "id": "mixer-bus",
+  "title": "Mixer buses",
+  "subsystem": "digital",
+  "kind": "lifecycle",
+  "summary": "A bus is a submix that samples can play through. The diagram follows one sample while the game allocates, assigns and frees buses.",
+  "since": "9",
+  "sources": [
+    { "file": "src/engine/digital.zig", "symbol": "DigitalDriver.allocateBus" },
+    { "file": "src/engine/digital.zig", "symbol": "DigitalDriver.freeAllBusses" },
+    { "file": "src/engine/digital.zig", "symbol": "DigitalDriver.busAt" },
+    { "file": "src/engine/digital.zig", "symbol": "MixBus.route" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.applyOutputRouting" },
+    { "file": "src/api/v9.zig", "symbol": "AIL_set_sample_bus" }
+  ],
+  "variables": [
+    {
+      "name": "bus_index",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 63,
+      "doc": "Index the game passes to AIL_set_sample_bus."
+    },
+    { "name": "buses", "role": "internal", "type": "int", "init": 0, "min": 0, "max": 64, "doc": "Buses that exist." },
+    {
+      "name": "assigned",
+      "role": "output",
+      "type": "int",
+      "init": -1,
+      "min": -1,
+      "max": 63,
+      "doc": "Bus index stored in the sample; -1 means never set, which AIL_sample_bus reports as 0."
+    }
+  ],
+  "events": [
+    { "id": "allocate", "label": "AIL_allocate_bus", "doc": "The game asks for another bus." },
+    { "id": "assign", "label": "AIL_set_sample_bus", "doc": "The game assigns the sample to a bus." },
+    { "id": "load", "label": "AIL_set_sample_file", "doc": "The game loads another sound into the sample." },
+    { "id": "free", "label": "AIL_free_all_busses", "doc": "The game frees every bus." }
+  ],
+  "initial": "direct",
+  "states": [
+    { "id": "direct", "label": "Straight to the output", "doc": "The sample is not assigned to a bus that exists." },
+    { "id": "on-bus", "label": "On a bus", "doc": "The bus volume and the bus effect apply to the sample." },
+    {
+      "id": "disconnected",
+      "label": "Connected to nothing",
+      "doc": "The bus was freed under the sample. The sound is silent and its position stands still, but the status stays SMP_PLAYING."
+    },
+    { "id": "rerouting", "label": "Where does it go now?", "doc": "The stored index is looked up after a load.", "kind": "choice" }
+  ],
+  "transitions": [
+    {
+      "from": "*",
+      "to": "*",
+      "event": "allocate",
+      "guard": "buses < 64",
+      "actions": ["buses = buses + 1"],
+      "calls": ["ma_sound_group_init"],
+      "doc": "The new bus gets the next index, starting at 0.",
+      "src": { "file": "src/engine/digital.zig", "at": "bus.index = @intCast(self.buses.items.len);" }
+    },
+    {
+      "from": "*",
+      "to": "on-bus",
+      "event": "assign",
+      "guard": "bus_index < buses",
+      "actions": ["assigned = bus_index"],
+      "calls": ["MixBus.route"],
+      "doc": "The bus exists, so the sample is connected to it at once, even while it plays.",
+      "src": { "file": "src/api/v9.zig", "at": "if (s.driver.busAt(bus_index)) |bus| _ = bus.route(s);" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "assign",
+      "guard": "bus_index >= buses",
+      "actions": ["assigned = bus_index"],
+      "doc": "The bus does not exist. The index is stored and the sample stays connected as it was.",
+      "src": { "file": "src/api/v9.zig", "at": "s.setV9Bus(bus_index);" }
+    },
+    {
+      "from": "*",
+      "to": "rerouting",
+      "event": "load",
+      "calls": ["applyOutputRouting"],
+      "doc": "A new sound starts out connected to the output, then the stored index is applied to it.",
+      "src": { "file": "src/engine/digital.zig", "at": "fn applyOutputRouting(self: *Sample) void {" }
+    },
+    {
+      "from": "rerouting",
+      "to": "on-bus",
+      "guard": "assigned >= 0 && assigned < buses",
+      "calls": ["MixBus.route"],
+      "doc": "The stored bus exists.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (self.driver.busAt(idx)) |bus| _ = bus.route(self);" }
+    },
+    {
+      "from": "rerouting",
+      "to": "direct",
+      "guard": "assigned < 0 || assigned >= buses",
+      "doc": "There is no such bus, so the sound goes straight to the output.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (index < 0 or index >= self.buses.items.len) return null;" }
+    },
+    {
+      "from": "on-bus",
+      "to": "disconnected",
+      "event": "free",
+      "actions": ["buses = 0"],
+      "calls": ["ma_sound_group_uninit"],
+      "doc": "Every bus is destroyed. The sample is neither stopped nor connected to the output.",
+      "src": { "file": "src/engine/digital.zig", "at": "pub fn freeAllBusses(self: *DigitalDriver) void {" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "free",
+      "actions": ["buses = 0"],
+      "calls": ["ma_sound_group_uninit"],
+      "doc": "The buses are gone and this sample was not on one.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Drain under registry_mutex (a concurrent limiter walk or busAt" }
+    }
+  ],
+  "related": ["bus-effect-slot", "sample-output-routing", "sample-playback", "driver-teardown"],
+  "notes": [
+    "The sample is assumed to hold a sound. For an empty sample the index is only stored and applied by the next load.",
+    "A driver has at most 64 buses. After that AIL_allocate_bus returns null.",
+    "AIL_bus_sample_handle returns null for an index that does not exist."
+  ],
+  "findings": [
+    "Freeing the buses under a playing sample leaves it stuck. It never reaches its end, so its callbacks never run. Assigning it to a new bus or loading a sound connects it again.",
+    "The first bus allocated here has index 0. The 9.3 header keeps index 0 for the main bus and gives the first allocated bus index 1, so a game that assigns samples to bus 1 after one AIL_allocate_bus hears them outside the bus.",
+    "In the 9.3 header a bus handle is a sample handle, and games set the bus volume with the sample calls. Here it is a smaller object of another kind, and a sample call on it reads and writes past its end."
+  ]
+}

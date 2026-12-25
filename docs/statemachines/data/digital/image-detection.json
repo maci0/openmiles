@@ -1,0 +1,164 @@
+{
+  "id": "image-detection",
+  "title": "Measuring an image without a size",
+  "subsystem": "digital",
+  "kind": "dispatcher",
+  "summary": "Several calls pass a pointer to a file image and no length. The first bytes decide how far the library may read.",
+  "sources": [
+    { "file": "src/engine/audio_detect.zig", "symbol": "detectImageClass" },
+    { "file": "src/engine/audio_detect.zig", "symbol": "detectMidiSize" },
+    { "file": "src/engine/audio_detect.zig", "symbol": "detectAudioSize" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.loadFromUnownedMemoryUnknownSize" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample3D.loadFromUnownedPointer" }
+  ],
+  "variables": [
+    {
+      "name": "magic",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 6,
+      "doc": "First bytes of the image: 0 RIFF, 1 FORM, 2 MThd, 3 OggS, 4 an MPEG frame or an ID3 tag, 5 fLaC, 6 anything else."
+    },
+    {
+      "name": "declared_mib",
+      "role": "input",
+      "type": "int",
+      "init": 3,
+      "min": 0,
+      "max": 4096,
+      "doc": "Size in MiB that the header declares."
+    },
+    {
+      "name": "tracks_ok",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "For MThd: whether every track announced in the header follows within 16 MiB."
+    },
+    { "name": "limit_mib", "role": "output", "type": "int", "init": 0, "min": 0, "max": 256, "doc": "How far the decoder may read, in MiB." }
+  ],
+  "events": [{"id": "load", "label": "AIL_set_sample_file", "doc": "A call without a size needs a limit."}],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Nothing measured", "doc": "No image has been looked at." },
+    { "id": "magic-check", "label": "First bytes", "doc": "The first two to four bytes are compared.", "kind": "choice" },
+    { "id": "midi-walk", "label": "Walking the tracks", "doc": "Each track header says where the next one starts.", "kind": "choice" },
+    { "id": "sized", "label": "Size known", "doc": "The header declares the size and the decoder stops there." },
+    {
+      "id": "streaming",
+      "label": "Size unknown",
+      "doc": "The format has no overall size. The decoder may read up to 16 MiB and is expected to find its own end."
+    },
+    { "id": "unrecognised", "label": "Not recognised", "doc": "No format matches, and the load is refused." }
+  ],
+  "transitions": [
+    {
+      "from": "*",
+      "to": "magic-check",
+      "event": "load",
+      "actions": ["limit_mib = 0"],
+      "doc": "Only the pointer is known.",
+      "src": { "file": "src/engine/audio_detect.zig", "at": "pub fn detectImageClass(raw: [*]const u8) ?DetectedImage {" }
+    },
+    {
+      "from": "magic-check",
+      "to": "sized",
+      "guard": "magic == 0 && declared_mib <= 256",
+      "actions": ["limit_mib = declared_mib"],
+      "doc": "A RIFF header holds the size of what follows, lowest byte first. Whether it really is a WAV file is not checked here.",
+      "src": { "file": "src/engine/audio_detect.zig", "at": "const body = std.mem.readInt(u32, raw[4..8], .little);" }
+    },
+    {
+      "from": "magic-check",
+      "to": "sized",
+      "guard": "magic == 1 && declared_mib <= 256",
+      "actions": ["limit_mib = declared_mib"],
+      "doc": "An AIFF or XMIDI file has the size in the same place, highest byte first.",
+      "src": {
+        "file": "src/engine/audio_detect.zig",
+        "at": "/// Unknown-size class: `sized` = header extent, `streaming` = sentinel. Null if unrecognized."
+      }
+    },
+    {
+      "from": "magic-check",
+      "to": "sized",
+      "guard": "magic <= 1 && declared_mib > 256",
+      "actions": ["limit_mib = 256"],
+      "doc": "The declared size is cut to 256 MiB, the most any load accepts.",
+      "src": { "file": "src/engine/audio_detect.zig", "at": "pub const max_declared_image_size: usize = @intCast(limits.max_file_load_bytes);" }
+    },
+    {
+      "from": "magic-check",
+      "to": "midi-walk",
+      "guard": "magic == 2",
+      "calls": ["detectMidiSize"],
+      "doc": "A MIDI file has no overall size, so its tracks are walked.",
+      "src": { "file": "src/engine/audio_detect.zig", "at": "return switch (detectMidiSize(raw)) {" }
+    },
+    {
+      "from": "midi-walk",
+      "to": "sized",
+      "guard": "tracks_ok",
+      "actions": ["limit_mib = 1"],
+      "doc": "Every track was found, so the end of the last one is the size.",
+      "src": { "file": "src/engine/audio_detect.zig", "at": "return .{ .sized = pos };" }
+    },
+    {
+      "from": "midi-walk",
+      "to": "streaming",
+      "guard": "!tracks_ok",
+      "actions": ["limit_mib = 16"],
+      "doc": "A chunk that is no track, or a track past 16 MiB, ends the walk without a size.",
+      "src": { "file": "src/engine/audio_detect.zig", "at": "if (!std.mem.eql(u8, raw[pos .. pos + 4], \"MTrk\")) return .unmeasurable;" }
+    },
+    {
+      "from": "magic-check",
+      "to": "streaming",
+      "guard": "magic == 3",
+      "actions": ["limit_mib = 16"],
+      "doc": "An Ogg file has no overall size.",
+      "src": {
+        "file": "src/engine/audio_detect.zig",
+        "at": "if (raw[0] == 'O' and raw[1] == 'g' and raw[2] == 'g' and raw[3] == 'S') return .streaming;"
+      }
+    },
+    {
+      "from": "magic-check",
+      "to": "streaming",
+      "guard": "magic == 4",
+      "actions": ["limit_mib = 16"],
+      "doc": "MPEG audio has no overall size either.",
+      "src": { "file": "src/engine/audio_detect.zig", "at": "if ((raw[0] == 0xFF and (raw[1] & 0xE0) == 0xE0) or" }
+    },
+    {
+      "from": "magic-check",
+      "to": "streaming",
+      "guard": "magic == 5",
+      "actions": ["limit_mib = 16"],
+      "doc": "A FLAC file has no overall size.",
+      "src": {
+        "file": "src/engine/audio_detect.zig",
+        "at": "if (raw[0] == 'f' and raw[1] == 'L' and raw[2] == 'a' and raw[3] == 'C') return .streaming;"
+      }
+    },
+    {
+      "from": "magic-check",
+      "to": "unrecognised",
+      "guard": "magic == 6",
+      "actions": ["limit_mib = 0"],
+      "doc": "Nothing matches. The load fails instead of guessing how far it may read.",
+      "src": { "file": "src/engine/audio_detect.zig", "at": "/// `detectImageClass` as a flat byte count (0 = unrecognized, the sentinel =" }
+    }
+  ],
+  "related": ["sample-load", "file-type-detection", "sample-3d-playback", "stream-open"],
+  "notes": [
+    "The simulator shows a measured MIDI file as 1 MiB; the real result is the exact end of its last track.",
+    "Recognising a format is not the same as playing it. A MIDI or Ogg image passes here and is rejected by the decoder afterwards."
+  ],
+  "findings": [
+    "An MP3 longer than 16 MiB that is given to a sample without its size is cut off at 16 MiB.",
+    "The first four bytes are read before anything is known about the pointer, so an image shorter than its own header cannot be caught."
+  ]
+}

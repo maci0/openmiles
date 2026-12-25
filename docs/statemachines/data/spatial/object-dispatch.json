@@ -1,0 +1,120 @@
+{
+  "id": "object-dispatch",
+  "title": "Listener or source",
+  "subsystem": "spatial",
+  "kind": "dispatcher",
+  "summary": "AIL_set_3D_position, its velocity and orientation relatives and their getters accept either the listener or a sound source. The library decides by checking whether the handle is an open digital driver.",
+  "since": "5",
+  "sources": [
+    { "file": "src/api/3d.zig", "symbol": "AIL_set_3D_position" },
+    { "file": "src/api/3d.zig", "symbol": "AIL_open_3D_listener" },
+    { "file": "src/api/3d.zig", "symbol": "AIL_allocate_3D_sample_handle" },
+    { "file": "src/root.zig", "symbol": "isKnownDriver" }
+  ],
+  "variables": [
+    {
+      "name": "handle",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 4,
+      "doc": "What the game passes: 0 null, 1 an open digital driver, 2 a 3D sample, 3 a listener opened from an enumerated 3D provider, 4 a digital driver that has been closed."
+    },
+    { "name": "listener_moves", "role": "output", "type": "int", "init": 0, "min": 0, "doc": "Times the listener was moved." },
+    { "name": "source_moves", "role": "output", "type": "int", "init": 0, "min": 0, "doc": "Times a source was moved." },
+    {
+      "name": "stray_writes",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "doc": "Times something that is not a 3D sample was written to as if it were one."
+    }
+  ],
+  "events": [{"id": "set", "label": "AIL_set_3D_position", "doc": "The game moves something."}],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Waiting", "doc": "No call is in progress." },
+    {
+      "id": "which",
+      "label": "Whose handle is it?",
+      "doc": "The address is compared with the open drivers without looking inside.",
+      "kind": "choice"
+    },
+    {
+      "id": "as-source",
+      "label": "Treated as a source",
+      "doc": "Everything that is not an open driver is taken for a 3D sample.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "idle",
+      "to": "which",
+      "event": "set",
+      "doc": "The game passes a handle and three coordinates.",
+      "src": { "file": "src/api/3d.zig", "at": "pub fn AIL_set_3D_position(obj: ?*anyopaque, x: f32, y: f32, z: f32) callconv(.winapi) void {" }
+    },
+    {
+      "from": "which",
+      "to": "idle",
+      "guard": "handle == 0",
+      "doc": "A null handle is ignored.",
+      "src": { "file": "src/api/3d.zig", "at": "// MSS positions listener and sample with one function; the obj handle decides." }
+    },
+    {
+      "from": "which",
+      "to": "idle",
+      "guard": "handle == 1",
+      "actions": ["listener_moves = listener_moves + 1"],
+      "calls": ["setListenerPosition"],
+      "doc": "The handle is an open driver, so the listener moves.",
+      "src": { "file": "src/root.zig", "at": "if (@as(usize, @intFromPtr(@as(*anyopaque, @ptrCast(d)))) == want) return true;" }
+    },
+    {
+      "from": "which",
+      "to": "as-source",
+      "guard": "handle >= 2",
+      "doc": "No open driver has this address.",
+      "src": { "file": "src/root.zig", "at": "if (slot.load(.acquire) == want) return true;" }
+    },
+    {
+      "from": "as-source",
+      "to": "idle",
+      "guard": "handle == 2",
+      "actions": ["source_moves = source_moves + 1"],
+      "calls": ["Sample3D.setPosition"],
+      "doc": "It really is a 3D sample, so the source moves.",
+      "src": { "file": "src/api/3d.zig", "at": "sample.setPosition(x, y, z);" }
+    },
+    {
+      "from": "as-source",
+      "to": "idle",
+      "guard": "handle == 3",
+      "actions": ["stray_writes = stray_writes + 1"],
+      "calls": ["Sample3D.setPosition"],
+      "doc": "AIL_open_3D_listener returned the provider itself. The listener does not move, and the coordinates are written past the end of the provider object.",
+      "src": { "file": "src/api/3d.zig", "at": "return provider;" }
+    },
+    {
+      "from": "as-source",
+      "to": "idle",
+      "actions": ["stray_writes = stray_writes + 1"],
+      "calls": ["Sample3D.setPosition"],
+      "doc": "The closed driver is no longer known, so its freed memory is written to as if it held a 3D sample.",
+      "src": { "file": "src/root.zig", "at": "// driver the table has dropped. Membership compares addresses only, never" }
+    }
+  ],
+  "related": ["sample-3d-playback", "position-update", "digital-driver", "provider-load"],
+  "notes": [
+    "AIL_set_3D_velocity, AIL_set_3D_orientation, AIL_3D_position, AIL_3D_velocity and AIL_3D_orientation make the same decision.",
+    "From 7.0 on the listener and the samples have separate calls and this decision is gone."
+  ],
+  "findings": [
+    "The order the 5.0 to 6.6 headers describe is to enumerate a provider, open it, open a listener from it and move that listener. Here the listener handle is the provider object, which is not a driver, so moving it writes outside the object and the listener stays where it is. Games that pass the digital driver as the listener work.",
+    "AIL_allocate_3D_sample_handle has the same weakness. Those headers give it a provider, and this library reads the handle as a digital driver.",
+    "AIL_open_3D_object handles both cases, because it checks whether it was given a driver and otherwise uses the current one."
+  ]
+}

@@ -1,0 +1,306 @@
+{
+  "id": "midi-tempo-fade",
+  "title": "Changing the tempo",
+  "subsystem": "midi",
+  "kind": "protocol",
+  "summary": "AIL_set_sequence_tempo speeds the music up or slows it down, at once or over a time span. The library plays the file at its own tempo and stretches the time by a ratio.",
+  "since": "3",
+  "sources": [
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.startTempoFade" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.advanceTempoFade" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.recalcTempoRatio" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.clampedTempoRatio" },
+    { "file": "src/api/midi.zig", "symbol": "AIL_set_sequence_tempo" },
+    { "file": "src/api/midi.zig", "symbol": "AIL_sequence_tempo" }
+  ],
+  "variables": [
+    {
+      "name": "target",
+      "role": "input",
+      "type": "int",
+      "init": 240,
+      "min": 0,
+      "max": 400,
+      "doc": "Beats per minute the game asks for; 0 means the tempo of the file."
+    },
+    {
+      "name": "ms",
+      "role": "input",
+      "type": "int",
+      "init": 1000,
+      "min": 0,
+      "max": 2000,
+      "doc": "Length of the change in milliseconds."
+    },
+    {
+      "name": "fileTempo",
+      "role": "input",
+      "type": "int",
+      "init": 120,
+      "min": 60,
+      "max": 240,
+      "doc": "Beats per minute the file asks for at this point."
+    },
+    {
+      "name": "wanted",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 400,
+      "doc": "The tempo the game asked for last; 0 if it never did."
+    },
+    {
+      "name": "length",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 2000,
+      "doc": "Length of the running fade."
+    },
+    {
+      "name": "elapsed",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 2250,
+      "doc": "Milliseconds of audio rendered since the fade began."
+    },
+    {
+      "name": "startRatio",
+      "role": "internal",
+      "type": "int",
+      "init": 100,
+      "min": 0,
+      "max": 700,
+      "doc": "Speed in percent when the fade began."
+    },
+    {
+      "name": "goalRatio",
+      "role": "internal",
+      "type": "int",
+      "init": 100,
+      "min": 0,
+      "max": 700,
+      "doc": "Speed in percent when the fade ends."
+    },
+    {
+      "name": "ratio",
+      "role": "output",
+      "type": "int",
+      "init": 100,
+      "min": 0,
+      "max": 700,
+      "doc": "Playback speed in percent of the file's own tempo."
+    }
+  ],
+  "events": [
+    { "id": "set", "label": "AIL_set_sequence_tempo", "doc": "The game asks for a tempo." },
+    {
+      "id": "render",
+      "label": "250 ms of audio rendered",
+      "doc": "The audio callback fills a quarter of a second."
+    },
+    { "id": "file-tempo", "label": "Tempo event in the file", "doc": "The music itself changes its tempo." },
+    { "id": "rewind", "label": "Start, stop or loop", "doc": "The sequence goes back to its beginning." },
+    { "id": "load", "label": "AIL_init_sequence", "doc": "Another file is loaded into the handle." }
+  ],
+  "initial": "steady",
+  "states": [
+    { "id": "steady", "label": "Steady", "doc": "The speed does not change by itself.", "kind": "normal" },
+    {
+      "id": "request",
+      "label": "New request",
+      "doc": "The length of the change decides how it is done.",
+      "kind": "choice"
+    },
+    {
+      "id": "fading",
+      "label": "Fading",
+      "doc": "The speed moves in a straight line with the rendered audio.",
+      "kind": "normal"
+    },
+    {
+      "id": "advance",
+      "label": "Move the fade",
+      "doc": "The rendered time is compared with the length of the fade.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "steady",
+      "to": "request",
+      "event": "set",
+      "doc": "Any request is accepted.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "pub fn startTempoFade(self: *Sequence, target_bpm: i32, duration_ms: i32) void {"
+      }
+    },
+    {
+      "from": "fading",
+      "to": "fading",
+      "event": "set",
+      "guard": "target == wanted && ms == length && ms > 0",
+      "doc": "The same request again leaves the running fade alone.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "if (self.tempo_fade_active and self.user_bpm == target_bpm and"
+      }
+    },
+    {
+      "from": "fading",
+      "to": "request",
+      "event": "set",
+      "doc": "A different request starts from the speed reached so far.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// the running fade; a different target or duration is a new fade."
+      }
+    },
+    {
+      "from": "request",
+      "to": "steady",
+      "guard": "ms == 0 && target > 0",
+      "actions": [ "wanted = target", "ratio = target * 100 / fileTempo" ],
+      "doc": "Without a length the speed changes at once.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.tempo_ratio = clampedTempoRatio(raw);" }
+    },
+    {
+      "from": "request",
+      "to": "steady",
+      "guard": "ms == 0",
+      "actions": [ "wanted = 0", "ratio = 100" ],
+      "doc": "A target of 0 goes back to the file.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (target_bpm > 0 and self.tempo > 0) {" }
+    },
+    {
+      "from": "request",
+      "to": "fading",
+      "guard": "target > 0",
+      "actions": [
+        "wanted = target",
+        "length = ms",
+        "elapsed = 0",
+        "startRatio = ratio",
+        "goalRatio = target * 100 / fileTempo"
+      ],
+      "doc": "The fade is armed; it moves only when audio is rendered.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.tempo_fade_target_ratio = clampedTempoRatio(raw);" }
+    },
+    {
+      "from": "request",
+      "to": "fading",
+      "actions": [ "wanted = 0", "length = ms", "elapsed = 0", "startRatio = ratio", "goalRatio = 100" ],
+      "doc": "The speed fades back to the file's own tempo.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.tempo_fade_start_ratio = self.tempo_ratio;" }
+    },
+    {
+      "from": "fading",
+      "to": "advance",
+      "event": "render",
+      "actions": [ "elapsed = elapsed + 250" ],
+      "doc": "The fade follows the audio, so it stands still while nothing plays.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.tempo_fade_elapsed_ms += real_ms;" }
+    },
+    {
+      "from": "advance",
+      "to": "steady",
+      "guard": "elapsed >= length",
+      "actions": [ "ratio = goalRatio" ],
+      "doc": "The fade is over.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.tempo_ratio = self.tempo_fade_target_ratio;" }
+    },
+    {
+      "from": "advance",
+      "to": "fading",
+      "actions": [ "ratio = startRatio + (goalRatio - startRatio) * elapsed / length" ],
+      "doc": "The speed is a point on the line between start and goal.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "const t = self.tempo_fade_elapsed_ms / self.tempo_fade_duration_ms;"
+      }
+    },
+    {
+      "from": "fading",
+      "to": "fading",
+      "event": "file-tempo",
+      "guard": "wanted > 0",
+      "actions": [ "goalRatio = wanted * 100 / fileTempo" ],
+      "doc": "The fade now aims at the same beats per minute over the new file tempo.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.tempo_fade_target_ratio = target;" }
+    },
+    {
+      "from": "fading",
+      "to": "steady",
+      "event": "file-tempo",
+      "actions": [ "ratio = 100" ],
+      "doc": "A fade back to the file is cut short and the speed jumps to normal.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "/// Recalculate tempo_ratio from user_bpm and a given file BPM."
+      }
+    },
+    {
+      "from": "steady",
+      "to": "steady",
+      "event": "file-tempo",
+      "guard": "wanted > 0",
+      "actions": [ "ratio = wanted * 100 / fileTempo" ],
+      "doc": "The game's tempo wins over the one in the file.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.tempo_ratio = target;" }
+    },
+    {
+      "from": "steady",
+      "to": "steady",
+      "event": "file-tempo",
+      "actions": [ "ratio = 100" ],
+      "doc": "The game never asked for a tempo, so the file is followed.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (self.user_bpm > 0 and file_bpm > 0) {" }
+    },
+    {
+      "from": "fading",
+      "to": "steady",
+      "event": "rewind",
+      "guard": "wanted > 0",
+      "actions": [ "ratio = wanted * 100 / fileTempo" ],
+      "doc": "The fade is dropped and the speed jumps to its goal.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// Restart at the file's tempo: a tempo change from the finished pass"
+      }
+    },
+    {
+      "from": "fading",
+      "to": "steady",
+      "event": "rewind",
+      "actions": [ "ratio = 100" ],
+      "doc": "The fade is dropped and the file's own tempo is back at once.",
+      "src": { "file": "src/engine/midi.zig", "at": "// plays at the wrong speed." }
+    },
+    {
+      "from": "*",
+      "to": "steady",
+      "event": "load",
+      "actions": [ "wanted = 0", "ratio = 100" ],
+      "doc": "The request belonged to the old file and is forgotten.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// A user tempo (AIL_set_sequence_tempo) is file state like the beat"
+      }
+    }
+  ],
+  "related": [ "midi-render", "midi-sequence", "sequence-load", "midi-volume-fade" ],
+  "notes": [
+    "Speeds are whole percents here. The library keeps the exact ratio between 0.01 and 100 times.",
+    "The first tempo of the file stands in for the one at the current place when the sequence rewinds."
+  ],
+  "findings": [
+    "AIL_sequence_tempo reports the requested tempo from the moment the fade starts, not the tempo that is heard.",
+    "A piece that loops during a fade jumps straight to the final speed.",
+    "Loading a file forgets the requested tempo but keeps the volume and the loop count, so a game has to set the tempo again for every piece."
+  ]
+}

@@ -1,0 +1,258 @@
+{
+  "id": "sequence-load",
+  "title": "Loading a sequence",
+  "subsystem": "midi",
+  "kind": "sequence",
+  "summary": "AIL_init_sequence gets a bare pointer, so it first has to measure the data. It then turns XMIDI into a standard MIDI file and swaps the result into the handle.",
+  "since": "3",
+  "sources": [
+    { "file": "src/api/midi.zig", "symbol": "AIL_init_sequence" },
+    { "file": "src/engine/audio_detect.zig", "symbol": "detectMidiSize" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.loadMidi" },
+    { "file": "src/engine/xmidi.zig", "symbol": "xmidiToSmf" },
+    { "file": "src/engine/xmidi.zig", "symbol": "xmidiBareToSmf" }
+  ],
+  "variables": [
+    {
+      "name": "format",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 4,
+      "doc": "What the data starts with: 0 MThd, 1 FORM XDIR, 2 FORM XMID, 3 another FORM, 4 something else."
+    },
+    {
+      "name": "tracksOk",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "Every track chunk of a MIDI file is where its header says."
+    },
+    {
+      "name": "convertsOk",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The XMIDI container holds the sequence that was asked for."
+    },
+    {
+      "name": "megabytes",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 512,
+      "doc": "Size of the MIDI file after any conversion, in MiB."
+    },
+    {
+      "name": "parsesOk",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The MIDI parser accepts the result."
+    },
+    {
+      "name": "result",
+      "role": "output",
+      "type": "bool",
+      "init": 0,
+      "doc": "What AIL_init_sequence returned last."
+    }
+  ],
+  "events": [
+    { "id": "init", "label": "AIL_init_sequence", "doc": "The game passes a pointer and a sequence number." }
+  ],
+  "initial": "waiting",
+  "states": [
+    {
+      "id": "waiting",
+      "label": "Waiting",
+      "doc": "The handle holds its old sequence, or none.",
+      "kind": "normal"
+    },
+    {
+      "id": "measure",
+      "label": "Measure the data",
+      "doc": "The length is worked out from the header, because the game does not pass one.",
+      "kind": "choice"
+    },
+    {
+      "id": "convert",
+      "label": "Convert XMIDI",
+      "doc": "The container is opened and its event chunk is rewritten as a MIDI file.",
+      "kind": "choice"
+    },
+    { "id": "limit", "label": "Size limit", "doc": "The size of the MIDI file is checked.", "kind": "choice" },
+    {
+      "id": "parse",
+      "label": "Parse",
+      "doc": "The parser builds a list of timed messages without touching the old one.",
+      "kind": "choice"
+    },
+    {
+      "id": "swap",
+      "label": "Swap",
+      "doc": "The old message list is freed under the lock and the new one takes its place.",
+      "kind": "normal"
+    },
+    {
+      "id": "scan",
+      "label": "Scan for tempo and length",
+      "doc": "One pass over the messages finds the first tempo and the time of the last event.",
+      "kind": "normal"
+    },
+    {
+      "id": "reset",
+      "label": "Reset the handle",
+      "doc": "Tempo, fades, loops, banks and controllers go back to their defaults.",
+      "kind": "normal"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "waiting",
+      "to": "measure",
+      "event": "init",
+      "actions": [ "result = false" ],
+      "calls": [ "detectMidiSize" ],
+      "doc": "The handle is not touched yet.",
+      "src": { "file": "src/api/midi.zig", "at": "const midi_len: usize = switch (openmiles.detectMidiSize(raw)) {" }
+    },
+    {
+      "from": "measure",
+      "to": "waiting",
+      "guard": "format == 4",
+      "doc": "The data is neither a FORM nor an MThd file.",
+      "src": { "file": "src/api/midi.zig", "at": "AIL_init_sequence: no usable MIDI length (unmeasurable)" }
+    },
+    {
+      "from": "measure",
+      "to": "waiting",
+      "guard": "format == 0 && !tracksOk",
+      "doc": "A track chunk is missing or longer than 16 MiB, so the file has no length that can be trusted.",
+      "src": {
+        "file": "src/engine/audio_detect.zig",
+        "at": "if (!std.mem.eql(u8, raw[pos .. pos + 4], \"MTrk\")) return .unmeasurable;"
+      }
+    },
+    {
+      "from": "measure",
+      "to": "limit",
+      "guard": "format == 0",
+      "doc": "A standard MIDI file is used as it is.",
+      "src": { "file": "src/engine/audio_detect.zig", "at": "return .{ .sized = pos };" }
+    },
+    {
+      "from": "measure",
+      "to": "convert",
+      "guard": "format == 1",
+      "calls": [ "xmidiToSmf" ],
+      "doc": "A directory of sequences, from which one is picked by number.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "converted = xmidi.xmidiToSmf(alloc, data, seq_num) catch |err| {"
+      }
+    },
+    {
+      "from": "measure",
+      "to": "convert",
+      "guard": "format == 2",
+      "calls": [ "xmidiBareToSmf" ],
+      "doc": "A single sequence without a directory; the sequence number is ignored.",
+      "src": { "file": "src/engine/midi.zig", "at": "converted = xmidi.xmidiBareToSmf(alloc, data) catch |err| {" }
+    },
+    {
+      "from": "measure",
+      "to": "limit",
+      "doc": "Any other FORM goes to the MIDI parser as it is, and will fail there.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (std.mem.eql(u8, data[8..12], \"XDIR\")) {" }
+    },
+    {
+      "from": "convert",
+      "to": "waiting",
+      "guard": "!convertsOk",
+      "doc": "The container is damaged or has no such sequence.",
+      "src": { "file": "src/engine/midi.zig", "at": "XMIDI->SMF conversion failed: {any}" }
+    },
+    {
+      "from": "convert",
+      "to": "limit",
+      "doc": "The conversion produced a MIDI file in memory.",
+      "src": { "file": "src/engine/midi.zig", "at": "const smf_data: []const u8 = blk: {" }
+    },
+    {
+      "from": "limit",
+      "to": "waiting",
+      "guard": "megabytes > 256",
+      "doc": "The file is over the limit shared by every load.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "if (@as(u64, @intCast(smf_data.len)) > limits.max_file_load_bytes) {"
+      }
+    },
+    {
+      "from": "limit",
+      "to": "parse",
+      "calls": [ "tml_load_memory" ],
+      "doc": "The parser runs before the lock is taken.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "const loaded = tsf.tml_load_memory(smf_data.ptr, @intCast(smf_data.len));"
+      }
+    },
+    {
+      "from": "parse",
+      "to": "waiting",
+      "guard": "!parsesOk || format == 3",
+      "doc": "The parser refused the file, and the old sequence stays loaded.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "loadMidi: tml_load_memory rejected the {d}-byte sequence; the previous sequence stays loaded"
+      }
+    },
+    {
+      "from": "parse",
+      "to": "swap",
+      "doc": "There is a message list to install.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// Parse into a local first; swap (and free the old sequence) only after"
+      }
+    },
+    {
+      "from": "swap",
+      "to": "scan",
+      "calls": [ "tml_free" ],
+      "doc": "The audio thread cannot run through the list while it changes.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.midi = loaded;" }
+    },
+    {
+      "from": "scan",
+      "to": "reset",
+      "calls": [ "parseSmfBeatsPerMeasure" ],
+      "doc": "A file without a tempo event plays at 120 beats per minute.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// Single pass: find initial tempo AND compute total duration."
+      }
+    },
+    {
+      "from": "reset",
+      "to": "waiting",
+      "actions": [ "result = true" ],
+      "calls": [ "resyncBeatClockAt" ],
+      "doc": "The volume, the loop count and the channel map survive; everything that came from the old file does not.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// The new file starts at zero, so reset what the predecessor left (as"
+      }
+    }
+  ],
+  "related": [ "xmidi-to-smf", "midi-sequence", "midi-tempo-fade", "midi-beat-clock" ],
+  "notes": [ "The limit check for a MIDI file that was not converted uses the measured size." ],
+  "findings": [
+    "The sequence number is used only for a FORM XDIR file. For any other data every number loads the same music.",
+    "The data is read past its end if the header lies: a FORM claims its own size, and there is no length argument to compare it with."
+  ]
+}

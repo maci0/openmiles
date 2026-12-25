@@ -1,0 +1,161 @@
+{
+  "id": "sample-low-pass",
+  "title": "Built-in low-pass and occlusion",
+  "subsystem": "digital",
+  "kind": "lifecycle",
+  "summary": "Each sample has its own low-pass filter. AIL_set_sample_low_pass_cut_off drives it directly, and from 7.0 on so does occlusion.",
+  "since": "6.5",
+  "sources": [
+    { "file": "src/engine/digital.zig", "symbol": "Sample.setLowPassNormalized" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.wireLowPass" },
+    { "file": "src/engine/digital.zig", "symbol": "Sample.removeLowPass" },
+    { "file": "src/api/v7.zig", "symbol": "AIL_set_sample_low_pass_cut_off" },
+    { "file": "src/api/v7.zig", "symbol": "AIL_set_sample_occlusion" }
+  ],
+  "variables": [
+    {
+      "name": "cutoff",
+      "role": "input",
+      "type": "int",
+      "init": 250,
+      "min": -1000,
+      "max": 1000,
+      "doc": "Cutoff the game asks for, in thousandths; 1000 is fully open."
+    },
+    {
+      "name": "occlusion",
+      "role": "input",
+      "type": "int",
+      "init": 60,
+      "min": 0,
+      "max": 200,
+      "doc": "Occlusion the game asks for, in percent."
+    },
+    { "name": "want", "role": "internal", "type": "int", "init": 1000, "doc": "Cutoff being applied, in thousandths." },
+    {
+      "name": "stored",
+      "role": "output",
+      "type": "int",
+      "init": 1000,
+      "min": 0,
+      "max": 1000,
+      "doc": "Cutoff AIL_sample_low_pass_cut_off returns, in thousandths."
+    },
+    { "name": "loaded", "role": "internal", "type": "bool", "init": 1, "doc": "Whether the sample holds a sound." },
+    {
+      "name": "hz",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 22050,
+      "doc": "Cutoff in Hz with a mixer at 44100 Hz, or 0 without a filter."
+    }
+  ],
+  "events": [
+    { "id": "set-cutoff", "label": "AIL_set_sample_low_pass_cut_off", "doc": "The game sets the cutoff, from 6.5 on." },
+    {
+      "id": "set-occlusion",
+      "label": "AIL_set_sample_occlusion",
+      "doc": "The game says how much stands between the source and the listener."
+    },
+    { "id": "load", "label": "AIL_set_sample_file", "doc": "The game loads another sound." },
+    { "id": "init", "label": "AIL_init_sample", "doc": "The game resets the sample." }
+  ],
+  "initial": "open",
+  "states": [
+    { "id": "open", "label": "Open", "doc": "No filter is installed." },
+    { "id": "deciding", "label": "How much passes?", "doc": "The new cutoff decides whether a filter is needed at all.", "kind": "choice" },
+    { "id": "pending", "label": "Remembered", "doc": "The sample is empty. The filter is installed by the next load." },
+    { "id": "filtering", "label": "Filtering", "doc": "Everything above the cutoff is reduced by 12 dB per octave." }
+  ],
+  "transitions": [
+    {
+      "from": "*",
+      "to": "deciding",
+      "event": "set-cutoff",
+      "actions": ["want = cutoff"],
+      "calls": ["setLowPassNormalized"],
+      "doc": "The value is a share of the highest frequency the mixer can carry, not a number of Hz.",
+      "src": { "file": "src/api/v7.zig", "at": "s.setLowPassNormalized(cut_off);" }
+    },
+    {
+      "from": "*",
+      "to": "deciding",
+      "event": "set-occlusion",
+      "actions": ["want = 1010 - occlusion * 10"],
+      "calls": ["setLowPassNormalized"],
+      "doc": "The cutoff becomes 1.01 minus the occlusion.",
+      "src": { "file": "src/api/v7.zig", "at": "s.setLowPassNormalized((1.0 - s.v7_occlusion) + 0.01);" }
+    },
+    {
+      "from": "deciding",
+      "to": "open",
+      "guard": "want < 0 || want >= 999",
+      "actions": ["stored = 1000", "hz = 0"],
+      "calls": ["removeLowPass"],
+      "doc": "A cutoff of 0.999 or more, or below 0, means open. The filter is removed.",
+      "src": { "file": "src/engine/digital.zig", "at": "const eff: f32 = if (!(norm >= 0.0) or norm >= 0.999) 1.0 else norm;" }
+    },
+    {
+      "from": "deciding",
+      "to": "pending",
+      "guard": "want >= 0 && want < 999 && !loaded",
+      "actions": ["stored = want"],
+      "doc": "There is no sound to filter yet.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.low_pass_cutoff_norm = eff;" }
+    },
+    {
+      "from": "deciding",
+      "to": "filtering",
+      "guard": "want >= 0 && want < 999 && loaded",
+      "actions": ["stored = want", "hz = want * 2205 / 100", "hz = hz + (hz < 20) * (20 - hz)"],
+      "calls": ["wireLowPassWithCutoff", "ma_lpf_node_reinit"],
+      "doc": "The filter is installed, or takes the new cutoff if it is there already. It never goes below 20 Hz.",
+      "src": { "file": "src/engine/digital.zig", "at": "const cutoff_hz: f64 = @max(20.0, @min(@as(f64, eff) * nyquist, nyquist));" }
+    },
+    {
+      "from": "pending",
+      "to": "filtering",
+      "event": "load",
+      "actions": ["loaded = 1", "hz = stored * 2205 / 100", "hz = hz + (hz < 20) * (20 - hz)"],
+      "calls": ["wireLowPass"],
+      "doc": "The filter is built for the new sound.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Install the built-in low-pass first so the filter/bus below route" }
+    },
+    {
+      "from": "filtering",
+      "to": "filtering",
+      "event": "load",
+      "calls": ["removeLowPass", "wireLowPass"],
+      "doc": "The filter is removed with the old sound and built again with the same cutoff.",
+      "src": { "file": "src/engine/digital.zig", "at": "// Drop the built-in low-pass first: removeLowPass rewires the sound" }
+    },
+    {
+      "from": "open",
+      "to": "open",
+      "event": "load",
+      "actions": ["loaded = 1"],
+      "doc": "There is nothing to install.",
+      "src": { "file": "src/engine/digital.zig", "at": "if (self.low_pass_cutoff_norm < 1.0) self.wireLowPass();" }
+    },
+    {
+      "from": "*",
+      "to": "open",
+      "event": "init",
+      "actions": ["loaded = 0", "stored = 1000", "hz = 0"],
+      "calls": ["Sample.reset"],
+      "doc": "The filter is removed and the cutoff goes back to open.",
+      "src": { "file": "src/engine/digital.zig", "at": "self.low_pass_cutoff_norm = 1.0; // fully open (no filtering)" }
+    }
+  ],
+  "related": ["sample-output-routing", "distance-attenuation", "sample-load"],
+  "notes": [
+    "The cutoff and the occlusion share one filter, so the call made last wins.",
+    "The channel argument that the call has from 8.0 on is ignored."
+  ],
+  "findings": [
+    "Full occlusion does not silence a source. It leaves a cutoff of about 220 Hz.",
+    "An occlusion above 1.01 makes the cutoff negative, which counts as open, so the source is heard without any muffling."
+  ]
+}

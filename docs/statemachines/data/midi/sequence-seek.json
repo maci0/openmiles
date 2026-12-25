@@ -1,0 +1,196 @@
+{
+  "id": "sequence-seek",
+  "title": "Seeking and branching",
+  "subsystem": "midi",
+  "kind": "sequence",
+  "summary": "Moving to a time replays every setting the music would have made on the way there. Branching to a marker jumps straight to it and replays nothing.",
+  "since": "3",
+  "sources": [
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.setMsPosition" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.branchIndex" },
+    { "file": "src/engine/midi.zig", "symbol": "Sequence.recalcBeatPosition" },
+    { "file": "src/api/midi.zig", "symbol": "AIL_set_sequence_ms_position" },
+    { "file": "src/api/midi.zig", "symbol": "AIL_branch_index" }
+  ],
+  "variables": [
+    {
+      "name": "before",
+      "role": "input",
+      "type": "int",
+      "init": 3,
+      "min": 0,
+      "max": 5,
+      "doc": "Events that lie before the target time."
+    },
+    {
+      "name": "bank",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The driver has a SoundFont, so its channels can be set."
+    },
+    {
+      "name": "markerFound",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "Some FOR marker in the file has the wanted value."
+    },
+    {
+      "name": "left",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 5,
+      "doc": "Events still to be replayed."
+    },
+    {
+      "name": "settings",
+      "role": "output",
+      "type": "bool",
+      "init": 1,
+      "doc": "Instruments and controllers match the new place in the music."
+    }
+  ],
+  "events": [
+    {
+      "id": "seek",
+      "label": "AIL_set_sequence_ms_position",
+      "doc": "The game moves the sequence to a time in milliseconds."
+    },
+    { "id": "branch", "label": "AIL_branch_index", "doc": "The game jumps to a numbered marker." }
+  ],
+  "initial": "in-place",
+  "states": [
+    { "id": "in-place", "label": "In place", "doc": "The next event and the clock agree.", "kind": "normal" },
+    {
+      "id": "clearing",
+      "label": "Forget the old settings",
+      "doc": "The remembered controllers and banks are cleared and the clock is set to the target.",
+      "kind": "normal"
+    },
+    {
+      "id": "replay",
+      "label": "Replay",
+      "doc": "Each earlier event is looked at once, from the first one on.",
+      "kind": "choice"
+    },
+    {
+      "id": "search",
+      "label": "Search for the marker",
+      "doc": "The file is searched from the beginning, not from the current place.",
+      "kind": "choice"
+    },
+    {
+      "id": "jump",
+      "label": "Jump",
+      "doc": "The clock and the next event are moved to the marker.",
+      "kind": "normal"
+    },
+    {
+      "id": "beat",
+      "label": "Rebuild the beat clock",
+      "doc": "The beat and measure are worked out for the new time, and open loops are dropped.",
+      "kind": "normal"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "in-place",
+      "to": "clearing",
+      "event": "seek",
+      "calls": [ "allNotesOff" ],
+      "doc": "Sounding notes are cut first.",
+      "src": { "file": "src/engine/midi.zig", "at": "pub fn setMsPosition(self: *Sequence, ms: i32) void {" }
+    },
+    {
+      "from": "clearing",
+      "to": "replay",
+      "actions": [ "left = before", "settings = bank" ],
+      "calls": [ "tsf_channel_set_pitchrange" ],
+      "doc": "The walk starts at the first event of the file.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "// Replay non-note events before the target (program, control, pitch"
+      }
+    },
+    {
+      "from": "replay",
+      "to": "replay",
+      "guard": "left > 0 && bank",
+      "actions": [ "left = left - 1" ],
+      "calls": [ "tsf_channel_set_presetnumber", "tsf_channel_midi_control", "tsf_channel_set_pitchwheel" ],
+      "doc": "Instruments, controllers and bends are applied, while notes and XMIDI markers are passed over.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "if (ctrl != 112 and ctrl != 116 and ctrl != 117 and ctrl != 119) {"
+      }
+    },
+    {
+      "from": "replay",
+      "to": "replay",
+      "guard": "left > 0",
+      "actions": [ "left = left - 1" ],
+      "calls": [ "applyTempoEvent" ],
+      "doc": "Without a SoundFont only the tempo is followed.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "if (msg.*.type == tsf.TML_SET_TEMPO) self.applyTempoEvent(msg);"
+      }
+    },
+    {
+      "from": "replay",
+      "to": "beat",
+      "doc": "The next event lies at or after the target.",
+      "src": { "file": "src/engine/midi.zig", "at": "if (@as(f64, @floatFromInt(msg.*.time)) >= target_ms) break;" }
+    },
+    {
+      "from": "in-place",
+      "to": "search",
+      "event": "branch",
+      "doc": "The markers are read in file order.",
+      "src": {
+        "file": "src/engine/midi.zig",
+        "at": "pub fn branchIndex(self: *Sequence, marker_number: u32) void {"
+      }
+    },
+    {
+      "from": "search",
+      "to": "in-place",
+      "guard": "!markerFound",
+      "doc": "There is no such marker, so nothing happens and nothing is reported.",
+      "src": { "file": "src/engine/midi.zig", "at": "@as(u32, tmlSecondByte(m)) == marker_number)" }
+    },
+    {
+      "from": "search",
+      "to": "jump",
+      "calls": [ "allNotesOff" ],
+      "doc": "The first match wins.",
+      "src": { "file": "src/engine/midi.zig", "at": "tmlFirstByte(m) == 116 and" }
+    },
+    {
+      "from": "jump",
+      "to": "beat",
+      "actions": [ "settings = false" ],
+      "calls": [ "setTimeMs" ],
+      "doc": "Playback goes on after the marker with whatever instruments are set now.",
+      "src": { "file": "src/engine/midi.zig", "at": "self.current_msg = m.*.next;" }
+    },
+    {
+      "from": "beat",
+      "to": "in-place",
+      "calls": [ "resyncBeatClockAt" ],
+      "doc": "The sequence keeps its status: a playing one plays on, a stopped one stays stopped.",
+      "src": { "file": "src/engine/midi.zig", "at": "fn recalcBeatPosition(self: *Sequence, target_ms: f64) void {" }
+    }
+  ],
+  "related": [ "midi-sequence", "xmidi-loop", "midi-beat-clock" ],
+  "notes": [ "Up to five events are replayed here; the library walks through all of them." ],
+  "findings": [
+    "AIL_branch_index looks for loop markers (controller 116) whose count equals the marker number. The Miles headers give branch points their own controller, 120, and the AIL 2 source reads them from an RBRN chunk that this library skips. On a real file the call lands on the wrong place or does nothing.",
+    "Seeking a sequence that is not playing is forgotten, because AIL_start_sequence always goes back to the beginning.",
+    "A seek into the middle of a loop drops the loop, so its NEXT marker is passed without a repeat.",
+    "A negative time is accepted. The clock then has to run up to zero before the first note sounds."
+  ]
+}

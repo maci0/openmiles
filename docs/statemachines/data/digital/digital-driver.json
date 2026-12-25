@@ -1,0 +1,149 @@
+{
+  "id": "digital-driver",
+  "title": "Digital driver opens",
+  "subsystem": "digital",
+  "kind": "lifecycle",
+  "summary": "The process has one digital driver. Every open after the first adds a use, and the device goes away with the last close.",
+  "sources": [
+    { "file": "src/root.zig", "symbol": "openDigitalDriver" },
+    { "file": "src/root.zig", "symbol": "closeDigitalDriver" },
+    { "file": "src/engine/digital.zig", "symbol": "DigitalDriver.init" },
+    { "file": "src/api/digital.zig", "symbol": "AIL_open_digital_driver" },
+    { "file": "src/api/digital.zig", "symbol": "AIL_waveOutOpen" },
+    { "file": "src/api/digital.zig", "symbol": "AIL_waveOutClose" }
+  ],
+  "variables": [
+    {
+      "name": "rate_asked",
+      "role": "input",
+      "type": "int",
+      "init": 22050,
+      "min": 0,
+      "max": 192000,
+      "doc": "Sample rate the game passes to AIL_open_digital_driver."
+    },
+    { "name": "device_ok", "role": "input", "type": "bool", "init": 1, "doc": "Whether the audio backend can open a device." },
+    { "name": "uses", "role": "internal", "type": "int", "init": 0, "min": 0, "doc": "Opens that have not been closed." },
+    { "name": "rate", "role": "output", "type": "int", "init": 0, "min": 0, "max": 192000, "doc": "Rate the mixer runs at." }
+  ],
+  "events": [
+    { "id": "open", "label": "AIL_open_digital_driver", "doc": "The game opens the driver." },
+    { "id": "wave-open", "label": "AIL_waveOutOpen", "doc": "The game opens the driver through the older call, offered up to 6.6." },
+    { "id": "close", "label": "AIL_close_digital_driver", "doc": "The game closes one open; AIL_waveOutClose does the same." },
+    { "id": "shutdown", "label": "AIL_shutdown", "doc": "The last use of the library is given back." }
+  ],
+  "initial": "closed",
+  "states": [
+    { "id": "closed", "label": "Closed", "doc": "There is no device and no driver object." },
+    { "id": "starting", "label": "Starting the mixer", "doc": "The driver object exists and the mixer is being created.", "kind": "choice" },
+    { "id": "open", "label": "Open", "doc": "The mixer runs and samples can be allocated." },
+    { "id": "closing", "label": "Counting the close", "doc": "The use count decides whether the device survives.", "kind": "choice" }
+  ],
+  "transitions": [
+    {
+      "from": "closed",
+      "to": "starting",
+      "event": "open",
+      "actions": ["rate = rate_asked + (rate_asked == 0) * 44100"],
+      "calls": ["DigitalDriver.init"],
+      "doc": "No driver exists yet, so one is made. The bit depth and the flags are ignored.",
+      "src": { "file": "src/root.zig", "at": "const driver = DigitalDriver.init(global_allocator.*, frequency, bits, ch) catch |err| {" }
+    },
+    {
+      "from": "closed",
+      "to": "starting",
+      "event": "wave-open",
+      "actions": ["rate = 44100"],
+      "calls": ["openDigitalDriver"],
+      "doc": "The older call always asks for 44100 Hz stereo and does not look at the wave format it is given.",
+      "src": { "file": "src/api/digital.zig", "at": "const driver = openmiles.openDigitalDriver(44100, 16, 2) orelse {" }
+    },
+    {
+      "from": "starting",
+      "to": "closed",
+      "guard": "!device_ok",
+      "actions": ["rate = 0"],
+      "calls": ["setLastError"],
+      "doc": "The mixer cannot start. The call returns null and AIL_last_error says the driver failed to initialize.",
+      "src": { "file": "src/engine/digital.zig", "at": "log(\"ma_engine_init failed: {d} ({s})\\n\", .{ result, maResultDescription(result) });" }
+    },
+    {
+      "from": "starting",
+      "to": "open",
+      "guard": "device_ok",
+      "actions": ["uses = 1"],
+      "calls": ["registerDriver", "loadAllAsi"],
+      "doc": "The driver is registered and published, and from 5.0 on the plugins in the redist directory are loaded.",
+      "src": { "file": "src/root.zig", "at": "if (rd.len > 0) driver.loadAllAsi(rd);" }
+    },
+    {
+      "from": "open",
+      "to": "open",
+      "event": "open",
+      "actions": ["uses = uses + 1"],
+      "doc": "The driver that is already open is handed out again. The rate and the channels of this call are ignored.",
+      "src": { "file": "src/root.zig", "at": "_ = existing.refs.fetchAdd(1, .monotonic);" }
+    },
+    {
+      "from": "open",
+      "to": "open",
+      "event": "wave-open",
+      "actions": ["uses = uses + 1"],
+      "doc": "Both open calls share the one driver.",
+      "src": { "file": "src/root.zig", "at": "if (lastDigitalDriver()) |existing| {" }
+    },
+    {
+      "from": "open",
+      "to": "closing",
+      "event": "close",
+      "doc": "The handle is known, so the close counts.",
+      "src": { "file": "src/root.zig", "at": "pub fn closeDigitalDriver(driver: *DigitalDriver) void {" }
+    },
+    {
+      "from": "closing",
+      "to": "open",
+      "guard": "uses > 1",
+      "actions": ["uses = uses - 1"],
+      "doc": "Another open still needs the device.",
+      "src": { "file": "src/root.zig", "at": "if (driver.refs.cmpxchgWeak(cur, cur - 1, .acq_rel, .acquire) == null) return;" }
+    },
+    {
+      "from": "closing",
+      "to": "closed",
+      "guard": "uses <= 1",
+      "actions": ["uses = 0", "rate = 0"],
+      "calls": ["unregisterDriver", "destroyDigitalDriver"],
+      "doc": "That was the last open, so the driver leaves the table and is torn down.",
+      "src": { "file": "src/root.zig", "at": "if (driver.refs.cmpxchgWeak(cur, 0, .acq_rel, .acquire) == null) {" }
+    },
+    {
+      "from": "closed",
+      "to": "closed",
+      "event": "close",
+      "doc": "The handle is not in the table any more. The address is only compared, never read, so an extra close is harmless.",
+      "src": {
+        "file": "src/root.zig",
+        "at": "log(\"closeDigitalDriver: this handle is not an open digital driver; the close is ignored\\n\", .{});"
+      }
+    },
+    {
+      "from": "open",
+      "to": "closed",
+      "event": "shutdown",
+      "actions": ["uses = 0", "rate = 0"],
+      "calls": ["closeAllDrivers"],
+      "doc": "The teardown ignores the count and destroys the driver however many opens are left.",
+      "src": { "file": "src/root.zig", "at": "for (digital_drivers.items) |d| destroyDigitalDriver(d);" }
+    }
+  ],
+  "related": ["driver-teardown", "sample-handle", "shutdown-sequence", "library-startup", "object-dispatch"],
+  "notes": [
+    "A rate of 0 means 44100, and rates above the mixer's limit of 384000 are lowered to it.",
+    "One driver can be open a million times at once; the next open fails.",
+    "AIL_digital_handle_release and AIL_digital_handle_reacquire return 1 and leave the device running."
+  ],
+  "findings": [
+    "The first open decides the rate for everyone. A game that opens the driver again at another rate gets the old handle and the old rate, without an error.",
+    "Closing the driver once is not enough if it was opened twice, even when the second open was AIL_waveOutOpen."
+  ]
+}

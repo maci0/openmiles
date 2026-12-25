@@ -1,0 +1,199 @@
+{
+  "id": "sound-label-limits",
+  "title": "Limits per label",
+  "subsystem": "events",
+  "kind": "protocol",
+  "summary": "A sound can carry labels, and a game can limit how many sounds with one label may exist. A new sound is always let in; older ones have to go.",
+  "since": "8",
+  "sources": [
+    { "file": "src/engine/miles_events.zig", "symbol": "setLimits" },
+    { "file": "src/engine/miles_events.zig", "symbol": "enforceLimits" },
+    { "file": "src/engine/miles_events.zig", "symbol": "evictOldestWithLabel" },
+    { "file": "src/engine/miles_events.zig", "symbol": "limitFor" },
+    { "file": "src/api/miles.zig", "symbol": "MilesSetSoundLabelLimits" }
+  ],
+  "variables": [
+    {
+      "name": "count",
+      "role": "input",
+      "type": "int",
+      "init": 2,
+      "min": 0,
+      "max": 5,
+      "doc": "Limit in the next call for the label that is followed here."
+    },
+    {
+      "name": "valid",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The text for this label reads as a name and a number, for example: voice 2."
+    },
+    {
+      "name": "named",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The text mentions this label at all."
+    },
+    {
+      "name": "limit",
+      "role": "output",
+      "type": "int",
+      "init": -1,
+      "min": -1,
+      "max": 5,
+      "doc": "Limit in force, or -1 for none."
+    },
+    {
+      "name": "live",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 9,
+      "doc": "Sounds with this label in the list."
+    }
+  ],
+  "events": [
+    {
+      "id": "set",
+      "label": "MilesSetSoundLabelLimits",
+      "doc": "The game sets the limits, or an event does it with a sound limits step."
+    },
+    { "id": "sound", "label": "Start sound step", "doc": "An event starts a sound that carries the label." },
+    {
+      "id": "over",
+      "label": "A sound ends",
+      "doc": "A sound with the label is stopped, or it is finished and freed."
+    }
+  ],
+  "initial": "free",
+  "states": [
+    {
+      "id": "free",
+      "label": "No limit",
+      "doc": "Any number of sounds may carry the label.",
+      "kind": "normal"
+    },
+    {
+      "id": "read",
+      "label": "Read the limits",
+      "doc": "All old limits are dropped first, then the new text is read.",
+      "kind": "choice"
+    },
+    { "id": "capped", "label": "Limited", "doc": "The label has a limit.", "kind": "normal" },
+    {
+      "id": "room",
+      "label": "Room for one more?",
+      "doc": "The sounds with the label are counted, waiting and finished ones included.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "free",
+      "to": "read",
+      "event": "set",
+      "actions": [ "limit = -1" ],
+      "calls": [ "limitsClear" ],
+      "doc": "The text looks like this: voice 2:steps 4.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "pub fn setLimits(limits_str: []const u8) u32 {" }
+    },
+    {
+      "from": "capped",
+      "to": "read",
+      "event": "set",
+      "actions": [ "limit = -1" ],
+      "calls": [ "limitsClear" ],
+      "doc": "The limits of all other labels go as well.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "var dropped: u32 = 0;" }
+    },
+    {
+      "from": "read",
+      "to": "capped",
+      "guard": "named && valid",
+      "actions": [ "limit = count" ],
+      "doc": "The new limit holds for sounds that start from now on. Sounds that exist are not touched.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "g_limits.put(alloc_mod.global_allocator, key, count) catch |err| {"
+      }
+    },
+    {
+      "from": "read",
+      "to": "free",
+      "guard": "named",
+      "doc": "The entry is skipped and noted as the last error, but the call returns 1.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "const count = std.fmt.parseInt(u32, count_s, 10) catch |err| {"
+      }
+    },
+    {
+      "from": "read",
+      "to": "free",
+      "doc": "The label is not in the text, so it has no limit any more.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "return dropped;" }
+    },
+    {
+      "from": "free",
+      "to": "free",
+      "event": "sound",
+      "guard": "live < 9",
+      "actions": [ "live = live + 1" ],
+      "doc": "Nothing is checked.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "for (caps[0..ncaps]) |c| {" }
+    },
+    {
+      "from": "capped",
+      "to": "room",
+      "event": "sound",
+      "doc": "Room is made before the new sound is added.",
+      "src": {
+        "file": "src/engine/miles_events.zig",
+        "at": "enforceLimits(labels_in); // evict to make room under each labelled cap"
+      }
+    },
+    {
+      "from": "room",
+      "to": "capped",
+      "guard": "limit <= 1",
+      "actions": [ "live = 1" ],
+      "doc": "All older sounds with the label go, and the new one is added.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "if (cap <= 1) {" }
+    },
+    {
+      "from": "room",
+      "to": "capped",
+      "guard": "live >= limit",
+      "actions": [ "live = limit" ],
+      "doc": "The oldest ones go until one place is free.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "ring[ring_head].evict_mark = true;" }
+    },
+    {
+      "from": "room",
+      "to": "capped",
+      "actions": [ "live = live + 1" ],
+      "doc": "There is room.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "ring[ring_head + ring_len] = inst;" }
+    },
+    {
+      "from": "*",
+      "to": "*",
+      "event": "over",
+      "guard": "live > 0",
+      "actions": [ "live = live - 1" ],
+      "doc": "The place is free again.",
+      "src": { "file": "src/engine/miles_events.zig", "at": "pub fn destroyInstance(inst: *SoundInstance) void {" }
+    }
+  ],
+  "related": [ "sound-instance", "event-enqueue" ],
+  "notes": [ "The model stops at nine sounds." ],
+  "findings": [
+    "A limit of 0 does not silence a label. The new sound is let in every time and pushes out the one before it, as with a limit of 1.",
+    "Setting limits replaces the whole list. An event with a sound limits step wipes the limits the game has set through MilesSetSoundLabelLimits.",
+    "The priority and the eviction type of a sound are not looked at; the oldest sound always goes first.",
+    "MilesSetSoundLabelLimits returns 1 even when no entry could be read. Only AIL_last_error tells."
+  ]
+}
