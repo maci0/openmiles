@@ -1,19 +1,21 @@
-<a href="https://maci0.github.io/openmiles/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.svg">
-    <img src="docs/banner-light.svg" alt="OpenMiles. Your old game lost its sound. Drop in one DLL." width="100%">
-  </picture>
-</a>
+<p align="center">
+  <a href="https://maci0.github.io/openmiles/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+      <img src="docs/logo-light.svg" alt="OpenMiles" width="460">
+    </picture>
+  </a>
+</p>
 
 **OpenMiles is an open-source replacement for `mss32.dll`, the Miles Sound
 System (MSS) library that older Windows games load to play sound.** Swap the
 file and the game plays through a current audio stack, on Windows or under
 [Wine](https://www.winehq.org/).
 
-[![CI](https://img.shields.io/github/actions/workflow/status/maci0/openmiles/ci.yml?branch=main&style=flat-square&label=CI&labelColor=121314)](https://github.com/maci0/openmiles/actions)
-[![Release](https://img.shields.io/github/v/release/maci0/openmiles?style=flat-square&label=release&labelColor=121314&color=f4411f)](https://github.com/maci0/openmiles/releases/latest)
-[![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-f4411f?style=flat-square&labelColor=121314)](LICENSE)
-[![Built with Zig](https://img.shields.io/badge/built%20with-Zig%200.17.1-f4411f?style=flat-square&labelColor=121314)](https://ziglang.org)
+[![CI](https://img.shields.io/github/actions/workflow/status/maci0/openmiles/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/maci0/openmiles/actions)
+[![Release](https://img.shields.io/github/v/release/maci0/openmiles?style=flat-square&label=release&color=008080)](https://github.com/maci0/openmiles/releases/latest)
+[![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-008080?style=flat-square)](LICENSE)
+[![Built with Zig](https://img.shields.io/badge/built%20with-Zig%200.17.1-008080?style=flat-square)](https://ziglang.org)
 
 [Website](https://maci0.github.io/openmiles/) |
 [State machine atlas](https://maci0.github.io/openmiles/atlas/) |
@@ -95,8 +97,6 @@ Still silent? [Turn on the debug log](#debug-logging) and read
 [docs/API_STATUS.md](docs/API_STATUS.md) per function.
 
 ## Targeting an MSS version
-
-<a href="https://maci0.github.io/openmiles/"><img src="docs/banner-sleeves.svg" alt="Eight record sleeves, one for each swept release with its export count: MSS 3 (164), 4 (209), 5 (285), 6.1 (350), 6.5 (361), 7 (329), 8 (306) and 9 (391)." width="100%"></a>
 
 One DLL cannot stand in for every Miles release, so the version is a build
 option:

@@ -1,1 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 82" width="480" height="82" role="img"><title>OpenMiles</title><path fill="#eff1ee" d="M28.4 81.8l0 0q-9.7 0-15.9-4.1q-6.3-4.2-9.4-13.2q-3.1-9-3.1-23.6l0 0q0-14.6 3.1-23.6q3.1-9 9.4-13.1q6.2-4.2 15.9-4.2l0 0q9.6 0 15.9 4.2q6.3 4.1 9.4 13.1q3 9 3 23.6l0 0q0 14.6-3 23.6q-3.1 9-9.4 13.2q-6.3 4.1-15.9 4.1M28.4 63.8l0 0q2.4 0 3.7-1.1q1.4-1 2.1-2.9q.7-1.9.9-4.6q.3-2.7.3-6l0 0l0-16.6q0-3.3-.3-5.9q-.2-2.7-.9-4.6q-.7-2-2.1-3q-1.3-1-3.7-1l0 0q-2.5 0-3.8 1q-1.4 1-2.1 3q-.7 1.9-.9 4.6q-.2 2.6-.2 5.9l0 0l0 16.6q0 3.3.2 6q.2 2.7.9 4.6q.7 1.9 2.1 2.9q1.3 1.1 3.8 1.1M82.1 80.4l-21 0l0-79l29.9 0q7.5 0 12 3.3q4.6 3.3 6.6 9.2q2 6 2 14l0 0q0 8.3-2.2 14.6q-2.2 6.2-6.8 9.8q-4.6 3.5-11.9 3.5l0 0l-8.6 0l0 24.6M82.1 18.8l0 19.9l4.2 0q2.6 0 3.4-2.9q.8-2.9.8-7.2l0 0q0-2.8-.3-5.1q-.3-2.2-1.2-3.5q-.9-1.2-2.7-1.2l0 0l-4.2 0M161.2 80.4l-45.9 0l0-79l45.3 0l0 18.2l-24.3 0l0 11.7l20.2 0l0 18.1l-20.2 0l0 12.9l24.9 0l0 18.1M165.8 80.4L165.8 1.4L186.2 1.4L195.9 35.4L195.9 1.4L216.1 1.4L216.1 80.4L195.6 80.4L186 46.4L186 80.4zM329.4 80.4l-21 0l0-79l21 0l0 79M378.6 80.4l-43.8 0l0-79l21 0l0 60.9l22.8 0l0 18.1M427.8 80.4l-46 0l0-79l45.4 0l0 18.2l-24.3 0l0 11.7l20.2 0l0 18.1l-20.2 0l0 12.9l24.9 0l0 18.1M455.7 81.8l0 0q-5.2 0-9.7-1q-4.5-1.1-7.9-3.8q-3.4-2.7-5.4-7.5q-2-4.8-2-12.5l0 0q0-.2 0-1.1q0-.9.2-1.3l0 0l19.9 0q0 .6 0 1.2q0 .6 0 1.2l0 0q0 3 .6 4.5q.6 1.5 1.5 2q.9.5 2.1.5l0 0q.8 0 1.4-.2q.5-.3 1-.7q.4-.5.7-1.2q.3-.7.4-1.6q.1-.9.1-1.9l0 0q0-2.2-1.1-3.7q-1.1-1.5-3-2.6q-1.9-1.2-4.3-2.3q-2.5-1.1-5-2.3q-2.6-1.3-5-3.1q-2.4-1.8-4.3-4.4q-1.9-2.6-3.1-6.3q-1.1-3.7-1.1-8.7l0 0q0-6.9 1.9-11.7q2-4.8 5.4-7.7q3.5-2.9 7.8-4.3q4.3-1.4 9-1.4l0 0q4.7 0 8.8 1.2q4.1 1.1 7.2 3.7q3.1 2.5 4.9 6.7q1.8 4.3 1.8 10.5l0 0l0 3.3l-19.7 0l0-1.4q0-1.9-.2-3.2q-.2-1.4-.8-2.1q-.5-.6-1.9-.6l0 0q-1.2 0-1.8.5q-.7.6-1 1.6q-.2 1-.2 2.3l0 0q0 2.4 1.2 4.2q1.1 1.7 3.1 2.9q1.9 1.2 4.3 2.3q2.4 1.1 5 2.3q2.5 1.3 4.9 3q2.4 1.7 4.4 4.3q1.9 2.5 3.1 6.1q1.1 3.5 1.1 8.5l0 0q0 8.6-2.9 14.3q-3 5.7-8.4 8.6q-5.3 2.9-13 2.9M222.7 1.4h11.3v79h-11.3zM239.6 22h11.3v58.4h-11.3zM273.5 22h11.3v58.4h-11.3zM290.4 1.4h11.3v79h-11.3z"/><path fill="#f4411f" d="M256.6 42.5h11.3v37.9h-11.3z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 120" width="480" height="120" role="img" aria-label="OpenMiles">
+  <title>OpenMiles</title>
+  <defs>
+    <linearGradient id="wave" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4a9eff"/>
+      <stop offset="55%" stop-color="#1fc2d4"/>
+      <stop offset="100%" stop-color="#00d4aa"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.18"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#wave)">
+    <rect x="10" y="44" width="9" height="32" rx="4.5"/>
+    <rect x="24" y="34" width="9" height="52" rx="4.5"/>
+    <rect x="38" y="22" width="9" height="76" rx="4.5"/>
+    <rect x="52" y="12" width="9" height="96" rx="4.5"/>
+    <rect x="66" y="22" width="9" height="76" rx="4.5"/>
+    <rect x="80" y="34" width="9" height="52" rx="4.5"/>
+    <rect x="94" y="44" width="9" height="32" rx="4.5"/>
+  </g>
+  <g fill="url(#gloss)">
+    <rect x="11.5" y="45.5" width="6" height="29" rx="3"/>
+    <rect x="25.5" y="35.5" width="6" height="49" rx="3"/>
+    <rect x="39.5" y="23.5" width="6" height="73" rx="3"/>
+    <rect x="53.5" y="13.5" width="6" height="93" rx="3"/>
+    <rect x="67.5" y="23.5" width="6" height="73" rx="3"/>
+    <rect x="81.5" y="35.5" width="6" height="49" rx="3"/>
+    <rect x="95.5" y="45.5" width="6" height="29" rx="3"/>
+  </g>
+  <text x="128" y="80" font-family="system-ui, -apple-system, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="60" letter-spacing="-1.2">
+    <tspan font-weight="400" fill="#eef6ff">Open</tspan><tspan font-weight="750" fill="url(#wave)">Miles</tspan>
+  </text>
+</svg>

@@ -381,11 +381,9 @@ entries=(
   "deps/tsf_tml.h:deps/tsf_tml.h"
   "deps/windows_stub.h:deps/windows_stub.h"
   # The docs the shipped README links: API status matrix, support and version
-  # tables, plugin coverage list, threat model, its light/dark banner pair and
-  # sleeve strip, and the logos.
-  "docs/banner-light.svg:docs/banner-light.svg"
-  "docs/banner-dark.svg:docs/banner-dark.svg"
-  "docs/banner-sleeves.svg:docs/banner-sleeves.svg"
+  # tables, plugin coverage list, threat model, and the logos on its first
+  # line (the light/dark picture pair, plus the plain logo for readers
+  # without prefers-color-scheme support).
   "docs/logo.svg:docs/logo.svg"
   "docs/logo-light.svg:docs/logo-light.svg"
   "docs/logo-dark.svg:docs/logo-dark.svg"
