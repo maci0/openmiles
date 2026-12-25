@@ -33,6 +33,8 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-25
+
 ### Changed
 
 - Condensed source comments, script headers and documentation, and re-aimed
@@ -4969,7 +4971,8 @@ contract.
   mixer for audio output, so event-driven sounds are queryable but silent.
   See `docs/API_STATUS.md` for the per-function matrix.
 
-[Unreleased]: https://github.com/maci0/openmiles/compare/v0.14.38...HEAD
+[Unreleased]: https://github.com/maci0/openmiles/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/maci0/openmiles/compare/v0.14.38...v0.15.0
 [0.14.38]: https://github.com/maci0/openmiles/compare/v0.14.37...v0.14.38
 [0.14.37]: https://github.com/maci0/openmiles/compare/v0.14.36...v0.14.37
 [0.14.36]: https://github.com/maci0/openmiles/compare/v0.14.35...v0.14.36
