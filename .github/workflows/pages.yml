@@ -51,6 +51,9 @@ jobs:
         working-directory: site
       - run: bun test
         working-directory: site
+        env:
+          # Ubuntu's AppArmor denies the sandbox to the image's plain chromium.
+          CHROMIUM: /usr/bin/google-chrome
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
         if: github.ref == 'refs/heads/main'
         with:

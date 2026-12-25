@@ -45,8 +45,11 @@ describe.skipIf(!BROWSER)("in a browser", () => {
       },
     });
     const profile = mkdtempSync(join(tmpdir(), "openmiles-profile-"));
-    const browser = Bun.spawn([BROWSER as string, "--headless=new", "--disable-gpu", "--no-first-run", "--force-prefers-reduced-motion", `--user-data-dir=${profile}`, "--remote-debugging-port=0", server.url.href], { stdout: "ignore", stderr: "ignore" });
+    const log = join(profile, "stderr.log");
+    const browser = Bun.spawn([BROWSER as string, "--headless=new", "--disable-gpu", "--no-first-run", "--force-prefers-reduced-motion", `--user-data-dir=${profile}`, "--remote-debugging-port=0", server.url.href], { stdout: "ignore", stderr: Bun.file(log) });
     const timer = setTimeout(() => report.reject(new Error("the browser sent no report")), LIMIT - 10_000);
+    // A browser that cannot start (no usable sandbox, say) exits at once: say why instead of waiting.
+    void browser.exited.then(async (status) => report.reject(new Error(`the browser exited with ${status}: ${(await Bun.file(log).text()).slice(-2000)}`))).catch(report.reject);
     try {
       const { visits, found } = await report.promise;
       expect(found).toEqual([]);
