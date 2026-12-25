@@ -48,7 +48,7 @@ describe("the built site", () => {
 
   test("everything a host needs is there", () => {
     const all = files(outs.fixture);
-    for (const f of ["atlas/index.html", "atlas/map/index.html", "atlas/calls/index.html", "atlas/findings/index.html", "atlas/voice/index.html", "shared/tokens.css", "shared/fonts/archivo.woff2", "shared/fonts/besley.woff2", "shared/fonts/martian-mono.woff2", "shared/fonts/archivo-OFL.txt", "404.html", ".nojekyll", "robots.txt", "sitemap.xml"]) expect(all).toContain(f);
+    for (const f of ["atlas/index.html", "atlas/map/index.html", "atlas/calls/index.html", "atlas/findings/index.html", "atlas/voice/index.html", "shared/tokens.css", "shared/fonts/arimo.woff2", "shared/fonts/cousine-400.woff2", "shared/fonts/cousine-700.woff2", "shared/fonts/arimo-OFL.txt", "shared/fonts/cousine-OFL.txt", "shared/brand/icon.svg", "404.html", ".nojekyll", "robots.txt", "sitemap.xml"]) expect(all).toContain(f);
     expect(all.filter((f) => f.endsWith(".ts"))).toEqual([]);
     expect(read(outs.fixture, "sitemap.xml")).toContain(`<loc>${HOME}atlas/voice/</loc>`);
   });
@@ -119,19 +119,28 @@ describe("the built site", () => {
 
   test("a machine page reads without scripts", () => {
     const page = read(outs.fixture, "atlas/voice/index.html");
-    for (const text of ["Voice playback", "The image is accepted and the voice is armed.", "The mixer reads frames from the voice.", "Every pass has been heard.", "Any state", "reports <code>SMP_<wbr>DONE</code>"]) expect(page).toContain(text);
+    for (const text of ["Voice playback", "The image is accepted and the voice is armed.", "The mixer reads frames from the voice.", "Every pass has been heard.", "Any state", "reports <code>SMP_DONE</code>"]) expect(page).toContain(text);
     expect(page.match(/<svg class="diagram/g)?.length).toBe(2);
     expect(page.match(/data-row="/g)?.length).toBe(12);
   });
 
-  test("the index shelves and lists every machine once", () => {
+  test("the index and the contents tree list every machine once, in one order", () => {
+    const machines = files(outs.real).filter((f) => /^atlas\/[^/]+\/index\.html$/.test(f) && read(outs.real, f).includes('id="machine"'));
     const index = read(outs.real, "atlas/index.html");
-    const listed = [...index.matchAll(/<li><a href="([^"]+)\/"><h3>/g)].map((m) => m[1]);
-    const spines = [...index.matchAll(/<a tabindex="-1" data-ink="[^"]+" href="([^"]+)\/"/g)].map((m) => m[1]);
+    const listed = [...index.matchAll(/<tr><td><a href="([^"]+)\/"/g)].map((m) => m[1] as string);
+    const tree = [...index.matchAll(/<li><a href="\.\.\/atlas\/([^"]+)\/"/g)].map((m) => m[1]);
     expect(listed.length).toBeGreaterThan(0);
-    expect(new Set(listed).size).toBe(listed.length);
-    expect(spines).toEqual(listed);
+    expect(listed.toSorted()).toEqual(machines.map((f) => f.split("/")[1] as string).sort());
+    expect(tree).toEqual(listed);
   });
+
+  test("a machine page opens the tree at its own machine", () => {
+    const page = read(outs.fixture, "atlas/voice/index.html");
+    expect(page.match(/<details open>/g)?.length).toBe(1);
+    expect(page.match(/ aria-current="page"/g)?.length).toBe(1);
+    expect(page).toContain('<a href="../../atlas/voice/" aria-current="page">Voice playback</a>');
+  });
+
   test("data cannot close the script element it is stored in", () => {
     for (const f of files(outs.real).filter((x) => /^atlas\/[^/]+\/index\.html$/.test(x))) {
       const data = /<script type="application\/json" id="machine">([\s\S]*?)<\/script>/.exec(read(outs.real, f))?.[1];

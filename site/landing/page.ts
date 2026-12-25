@@ -1,8 +1,7 @@
-import { openCrate } from "./crate.ts";
 import { Deck } from "./deck.ts";
-import { Meter, must } from "./meter.ts";
 import { type LogLine, Player, type View } from "./player.ts";
 import { CALLS, type Call } from "./sample.ts";
+import { must, Scope } from "./scope.ts";
 import { requestLoop } from "./worker.ts";
 
 const find = <T extends Element>(selector: string): T => must(document.querySelector<T>(selector));
@@ -15,65 +14,51 @@ const LABELS = { done: "Play", stopped: "Play", playing: "Pause", paused: "Resum
 
 /** Wire the page up. Reading works without any of this. */
 export function startPage(): void {
-  const hero = find<HTMLElement>(".hero");
+  startSound();
+  startVersions();
+}
+
+function startSound(): void {
   const play = find<HTMLButtonElement>(".play");
   const log = find<HTMLOListElement>(".log");
-  const mini = find<HTMLElement>(".mini");
-  const word = find<SVGSVGElement>(".word");
-  let heroVisible = true;
+  const tray = find<HTMLElement>(".tray");
+  let testVisible = true;
 
   function show(view: View): void {
-    document.documentElement.classList.toggle("playing", view.phase === "playing");
     play.setAttribute("aria-disabled", `${view.busy}`);
-    text(".play-label", view.busy ? "One moment" : LABELS[view.phase]);
-    text(".mini-toggle", LABELS[view.phase]);
+    text(".play-label", view.busy ? "Wait" : LABELS[view.phase]);
     text(".status", view.name);
-    text(".mini-status", view.name);
+    text(".tray-status", view.name);
     text(".asked .number", `${view.status}`);
     text(".meaning", view.meaning);
-    for (const node of document.querySelectorAll<SVGGElement>(".node")) {
-      node.classList.toggle("here", node.dataset.node === view.phase);
-    }
-    const { taken } = view;
-    for (const edge of document.querySelectorAll<SVGGElement>(".edge")) {
-      const [from, calls = ""] = (edge.dataset.edge ?? "").split(":");
-      edge.classList.toggle("taken", taken !== undefined && taken.from === from && calls.split(",").includes(taken.call));
-    }
-    showMini(view);
-    meter.wake();
+    showTray(view);
+    scope.wake();
   }
 
-  function showMini(view: View): void {
-    const active = view.phase === "playing" || view.phase === "paused";
-    mini.hidden = heroVisible || !active;
+  function showTray(view: View): void {
+    tray.hidden = testVisible || (view.phase !== "playing" && view.phase !== "paused");
   }
 
   function write(line: LogLine): void {
     const item = document.createElement("li");
-    item.classList.toggle("idle", line.idle);
     for (const part of [line.call, line.result]) {
       const span = document.createElement("span");
       span.textContent = part;
       item.append(span);
     }
     log.append(item);
-    // Keep what fits the ledger: the oldest calls leave first.
-    while (log.childElementCount > 1 && log.scrollHeight > log.clientHeight) log.firstElementChild?.remove();
+    log.scrollTop = log.scrollHeight;
   }
 
   const deck = new Deck(() => requestLoop(import.meta.url));
   const player = new Player(deck, show, write);
-  const meter = new Meter(word, find<HTMLElement>(".sleeve"), find<SVGSVGElement>(".mini-mark"), () => {
+  const scope = new Scope(find<HTMLCanvasElement>(".scope"), () => {
     const { phase } = player.view();
-    const mode = phase === "playing" ? "live" : phase === "paused" ? "hold" : "rest";
-    return { analyser: deck.analyser, mode };
+    return { analyser: deck.analyser, mode: phase === "playing" ? "live" : phase === "paused" ? "hold" : "rest" };
   });
 
   const isCall = (value: string | undefined): value is Call => CALLS.some((call) => call === value);
-
   play.addEventListener("click", () => player.toggle());
-  word.addEventListener("click", () => player.toggle());
-  find(".mini-toggle").addEventListener("click", () => player.toggle());
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-call]")) {
     const { call } = button.dataset;
     if (isCall(call)) button.addEventListener("click", () => player.call(call));
@@ -86,10 +71,33 @@ export function startPage(): void {
   else setTimeout(prepare, 1200);
 
   new IntersectionObserver(([entry]) => {
-    heroVisible = entry?.isIntersecting ?? true;
-    showMini(player.view());
-  }, { rootMargin: "-20% 0px 0px 0px" }).observe(hero);
-
-  openCrate(find<HTMLElement>(".catalogue"));
+    testVisible = entry?.isIntersecting ?? true;
+    showTray(player.view());
+  }).observe(find(".test"));
   show(player.view());
+}
+
+function startVersions(): void {
+  const command = find<HTMLElement>(".command code");
+  const flag = must(command.lastElementChild);
+  const copy = find<HTMLButtonElement>(".copy");
+  for (const input of document.querySelectorAll<HTMLInputElement>("[name=version]")) {
+    const choose = (): void => {
+      if (!input.checked) return;
+      text(".chosen", input.value);
+      flag.textContent = `-Dmss-version=${input.value}`;
+      copy.textContent = "Copy";
+    };
+    input.addEventListener("change", choose);
+    choose(); // A reload keeps the choice in some browsers.
+  }
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(command.textContent ?? "");
+      copy.textContent = "Copied";
+    } catch {
+      getSelection()?.selectAllChildren(command);
+      copy.textContent = "Selected";
+    }
+  });
 }

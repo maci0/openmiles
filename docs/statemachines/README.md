@@ -58,5 +58,6 @@ The commit in the source links comes from `GITHUB_SHA`, else from
 ## New subsystems
 
 A new directory under `data/` needs an entry in
-[`site/atlas/subsystems.ts`](../../site/atlas/subsystems.ts): its name, its ink
-and a line about it. The order there is the order of the shelf.
+[`site/atlas/subsystems.ts`](../../site/atlas/subsystems.ts): its name, a VGA
+colour no other subsystem has and a line about it. The order there is the order
+of the contents tree.

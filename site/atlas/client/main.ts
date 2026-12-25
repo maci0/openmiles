@@ -2,57 +2,39 @@ import { html } from "../html.ts";
 import type { Machine } from "../schema.ts";
 import { type Item, search } from "../search.ts";
 import { runMachine } from "./machine.ts";
+import { startMap } from "./map.ts";
 import { startSearch } from "./search.ts";
 
-const KEY = "openmiles-theme";
 const atlas = document.body.dataset.atlas ?? "./";
 const version = new URL(import.meta.url).search;
 
 function startTheme(button: HTMLButtonElement): void {
   const root = document.documentElement;
-  const system = matchMedia("(prefers-color-scheme: dark)");
-  const dark = () => (root.dataset.theme ? root.dataset.theme === "dark" : system.matches);
-  const say = () => {
-    const label = button.querySelector("span");
-    if (label) label.textContent = dark() ? "Switch to the light stock" : "Switch to the dark pressing";
-  };
+  const say = () => button.setAttribute("aria-pressed", String(root.dataset.theme === "dark"));
   button.hidden = false;
   button.addEventListener("click", () => {
-    const next = dark() ? "light" : "dark";
-    root.dataset.theme = next;
+    root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
     try {
-      localStorage.setItem(KEY, next);
+      localStorage.setItem("openmiles-theme", root.dataset.theme);
     } catch {
       // Without storage the choice lasts for this page only.
     }
     say();
   });
-  system.addEventListener("change", say);
   say();
 }
 
-// Pointing at a phrase keeps its ties and mutes the rest of the sheet.
-function startMap(poster: HTMLElement): void {
-  const light = (id: string | undefined) => {
-    const near = new Set(id ? [id] : []);
-    for (const map of poster.querySelectorAll("svg")) {
-      const raised = map.querySelector("[data-raised]");
-      const own = id === undefined ? [] : [...map.querySelectorAll<SVGElement>(".ties [data-tie]")].filter((t) => (t.dataset.tie ?? "").split(" ").includes(id));
-      for (const t of own) for (const end of (t.dataset.tie ?? "").split(" ")) near.add(end);
-      const copies = own.map((t) => t.cloneNode() as SVGElement);
-      for (const c of copies) c.removeAttribute("data-tie");
-      const casings = copies.map((t) => t.cloneNode() as SVGElement);
-      for (const c of casings) c.setAttribute("class", "casing");
-      raised?.replaceChildren(...casings, ...copies);
-    }
-    poster.classList.toggle("is-listening", id !== undefined);
-    for (const p of poster.querySelectorAll<SVGElement>("[data-id]")) p.classList.toggle("is-on", near.has(p.dataset.id ?? ""));
+function startContents(contents: HTMLElement): void {
+  const here = contents.querySelector<HTMLElement>("[aria-current]");
+  const reveal = () => {
+    if (here) contents.scrollTop = here.offsetTop - contents.clientHeight / 2;
   };
-  const at = (e: Event) => (e.target instanceof Element ? e.target.closest<SVGElement>("[data-id]")?.dataset.id : undefined);
-  poster.addEventListener("pointerover", (e) => light(at(e)));
-  poster.addEventListener("pointerleave", () => light(undefined));
-  poster.addEventListener("focusin", (e) => light(at(e)));
-  poster.addEventListener("focusout", () => light(undefined));
+  reveal();
+  contents.addEventListener("toggle", (e) => e.target === contents && reveal());
+  // The pane beside the page must not stay open as a popover.
+  matchMedia("(min-width: 1000px)").addEventListener("change", (e) => {
+    if (e.matches && contents.matches(":popover-open")) contents.hidePopover();
+  });
 }
 
 function startSift(root: HTMLElement): void {
@@ -79,33 +61,40 @@ function startSift(root: HTMLElement): void {
   if (input.value) sift();
 }
 
-// On the page for missing addresses: what the last part of the address may have meant.
-async function startNear(root: HTMLElement): Promise<void> {
+// On the page for missing addresses: the address, and what its last part may have meant.
+async function startMissing(missing: HTMLElement, suggest: HTMLElement): Promise<void> {
   try {
-    const last = decodeURIComponent(location.pathname).split("/").filter(Boolean).at(-1) ?? "";
-    const words = last.replace(/\.html?$/, "").replaceAll(/[-+]+/g, " ").trim();
+    const path = decodeURIComponent(location.pathname);
+    missing.innerHTML = html` (<code>${path.length > 80 ? `${path.slice(0, 80)}...` : path}</code>)`.text;
+    const words = (path.split("/").filter(Boolean).at(-1) ?? "").replace(/\.html?$/, "").replaceAll(/[-+]+/g, " ").trim();
     const found = await fetch(`${atlas}assets/search.json${version}`);
     if (!words || !found.ok) return;
     const items = ((await found.json()) as Item[]).filter((i) => i.k === "m" || i.k === "c");
     const hits = search(items, words).slice(0, 3);
     if (!hits.length) return;
-    root.innerHTML = html`<p>Did you mean</p><ul>${hits.map((h) => html`<li><a data-ink="${h.i}" href="${atlas + h.u}">${h.t}</a></li>`)}</ul>`.text;
-    root.hidden = false;
+    suggest.innerHTML = html`<p>Pages with a similar name:</p><ul class="field">${hits.map((h) => html`<li><a href="${atlas + h.u}">${h.t}</a></li>`)}</ul>`.text;
+    suggest.hidden = false;
   } catch {
     // Without suggestions the links below still lead on.
   }
 }
 
-const theme = document.querySelector<HTMLButtonElement>("[data-theme-toggle]");
+const get = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector);
+const theme = get<HTMLButtonElement>("[data-theme-toggle]");
 if (theme) startTheme(theme);
-const find = document.querySelector<HTMLElement>("[data-find]");
+const contents = get("#contents");
+if (contents) startContents(contents);
+const find = get("[data-find]");
 if (find) startSearch(find, atlas, version);
-const poster = document.querySelector<HTMLElement>("[data-map]");
-if (poster) startMap(poster);
-const near = document.querySelector<HTMLElement>("[data-near]");
-if (near) startNear(near);
-const sift = document.querySelector<HTMLElement>("[data-sift]");
+const map = get("[data-map]");
+const relations = get("[data-relations]");
+const hint = get("[data-hint]");
+if (map && relations && hint) startMap(map, relations, hint);
+const missing = get("[data-missing]");
+const suggest = get("[data-suggest]");
+if (missing && suggest) startMissing(missing, suggest);
+const sift = get("[data-sift]");
 if (sift) startSift(sift);
-const stage = document.querySelector<HTMLElement>("[data-stage]");
-const data = document.querySelector("#machine")?.textContent;
+const stage = get("[data-stage]");
+const data = get("#machine")?.textContent;
 if (stage && data) runMachine(stage, JSON.parse(data) as Machine);

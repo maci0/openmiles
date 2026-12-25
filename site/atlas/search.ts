@@ -3,21 +3,21 @@ import { callEntries } from "./calls.ts";
 import type { Machine } from "./schema.ts";
 import { subsystem } from "./subsystems.ts";
 
-// Short keys: the file holds a few thousand of these. t title, w where, u link, i ink, k kind.
-export type Item = { k: "m" | "s" | "e" | "c" | "f"; t: string; w: string; u: string; i: string };
+// Short keys: the file holds a few thousand of these. k kind, t title, w where, u link.
+export type Item = { k: "m" | "s" | "e" | "c" | "f"; t: string; w: string; u: string };
 
 export function searchItems(machines: Machine[]): Item[] {
   const out: Item[] = [];
   for (const m of machines) {
-    const { ink, name } = subsystem(m.subsystem);
-    out.push({ k: "m", t: m.title, w: name, u: `${m.id}/`, i: ink });
-    for (const s of m.states) out.push({ k: "s", t: s.label, w: m.title, u: `${m.id}/#state-${s.id}`, i: ink });
-    for (const e of m.events) out.push({ k: "e", t: e.label, w: m.title, u: `${m.id}/#event-${e.id}`, i: ink });
+    const { name } = subsystem(m.subsystem);
+    out.push({ k: "m", t: m.title, w: name, u: `${m.id}/` });
+    for (const s of m.states) out.push({ k: "s", t: s.label, w: m.title, u: `${m.id}/#state-${s.id}` });
+    for (const e of m.events) out.push({ k: "e", t: e.label, w: m.title, u: `${m.id}/#event-${e.id}` });
     (m.findings ?? []).forEach((f, i) => {
-      out.push({ k: "f", t: f, w: m.title, u: `findings/#${m.id}-${i + 1}`, i: ink });
+      out.push({ k: "f", t: f, w: m.title, u: `findings/#${m.id}-${i + 1}` });
     });
   }
-  for (const c of callEntries(machines)) out.push({ k: "c", t: c.name, w: c.uses.map((u) => u.machine.title).join(", "), u: `calls/#${c.name}`, i: subsystem(c.uses[0]?.machine.subsystem ?? "").ink });
+  for (const c of callEntries(machines)) out.push({ k: "c", t: c.name, w: c.uses.map((u) => u.machine.title).join(", "), u: `calls/#${c.name}` });
   return out;
 }
 

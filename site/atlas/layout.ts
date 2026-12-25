@@ -17,14 +17,14 @@ export type Edge = { id: string; from: string; to: string; transitions: number[]
 export type Layout = { w: number; h: number; nodes: Node[]; edges: Edge[]; start: { at: Point; points: Point[] } };
 export type Frame = { w: number; h: number; column: boolean };
 
-export const TITLE: Style = { face: "state", size: 23, lead: 22 };
-export const VALUE: Style = { face: "mono", size: 10.5, lead: 15 };
-export const EVENT: Style = { face: "event", size: 13.5, lead: 16 };
-export const CALL: Style = { face: "mono", size: 11, lead: 15 };
-export const GUARD: Style = { face: "mono", size: 10.5, lead: 14 };
-export const PAD = { x: 16, y: 12, row: 5, label: 9 };
-export const START = 11;
-const MARGIN = 28;
+export const TITLE: Style = { face: "bold", size: 14, lead: 17 };
+export const VALUE: Style = { face: "mono", size: 12, lead: 15 };
+export const EVENT: Style = { face: "plain", size: 13, lead: 16 };
+export const CALL: Style = { face: "mono", size: 12, lead: 15 };
+export const GUARD: Style = { face: "mono", size: 12, lead: 15 };
+export const PAD = { x: 12, y: 8, row: 6, label: 8 };
+export const START = 6;
+const MARGIN = 14;
 
 type ElkShape = { id: string; width: number; height: number; x?: number; y?: number; layoutOptions?: Record<string, string> };
 type ElkLabel = { text: string; width: number; height: number; x?: number; y?: number; layoutOptions: Record<string, string> };
@@ -79,19 +79,19 @@ type Draft = { nodes: Omit<Node, "x" | "y">[]; edges: Omit<Edge, "points" | "lab
 
 function draft(m: Machine, frame: Frame): Draft {
   const label = frame.column ? 150 : 190;
-  const title = frame.column ? 140 : 170;
+  const title = frame.column ? 130 : 150;
   const nodes: Draft["nodes"] = m.states.map((s) => {
     const kind = s.kind ?? "normal";
     const lines = wrap(s.label, TITLE, title);
     const value = s.value === undefined ? [] : wrap(s.value, VALUE, title + 10);
-    const side = kind === "choice" ? PAD.x + 14 : PAD.x;
+    const side = kind === "choice" ? PAD.x + 10 : PAD.x;
     return {
       id: s.id,
       kind,
       title: lines,
       value,
       rows: [],
-      w: Math.ceil(Math.max(84, Math.max(widest(lines, TITLE), widest(value, VALUE)) + side * 2)) + (kind === "final" ? 12 : 0),
+      w: Math.ceil(Math.max(64, Math.max(widest(lines, TITLE), widest(value, VALUE)) + side * 2)),
       h: PAD.y * 2 + lines.length * TITLE.lead + (value.length ? value.length * VALUE.lead + 3 : 0),
     };
   });
@@ -125,17 +125,17 @@ function draft(m: Machine, frame: Frame): Draft {
 const BASE = {
   "elk.algorithm": "layered",
   "elk.edgeRouting": "ORTHOGONAL",
-  "elk.spacing.nodeNode": "26",
-  "elk.spacing.edgeNode": "20",
-  "elk.spacing.edgeEdge": "14",
+  "elk.spacing.nodeNode": "18",
+  "elk.spacing.edgeNode": "14",
+  "elk.spacing.edgeEdge": "11",
   "elk.spacing.edgeLabel": "4",
-  "elk.spacing.labelLabel": "10",
-  "elk.spacing.labelNode": "10",
-  "elk.spacing.nodeSelfLoop": "16",
-  "elk.spacing.componentComponent": "40",
-  "elk.layered.spacing.nodeNodeBetweenLayers": "26",
-  "elk.layered.spacing.edgeNodeBetweenLayers": "16",
-  "elk.layered.spacing.edgeEdgeBetweenLayers": "14",
+  "elk.spacing.labelLabel": "8",
+  "elk.spacing.labelNode": "8",
+  "elk.spacing.nodeSelfLoop": "12",
+  "elk.spacing.componentComponent": "30",
+  "elk.layered.spacing.nodeNodeBetweenLayers": "20",
+  "elk.layered.spacing.edgeNodeBetweenLayers": "12",
+  "elk.layered.spacing.edgeEdgeBetweenLayers": "11",
   "elk.layered.thoroughness": "10",
   "elk.padding": `[top=${MARGIN},left=${MARGIN},bottom=${MARGIN},right=${MARGIN}]`,
 };
@@ -228,7 +228,7 @@ function place(d: Draft, g: ElkGraph): Layout {
     nodes: d.nodes.map((n) => ({ ...n, ...box(shapes.get(n.id)) })),
     edges: d.edges.map((e) => {
       const label = shapes.get(`${e.id}#`);
-      if (label) return { ...e, points: through(run(e.id), run(`${e.id}+`)), label: box(label) };
+      if (label) return { ...e, points: through(run(e.id), run(`${e.id}+`), box(label)), label: box(label) };
       return { ...e, points: run(e.id), label: box(g.edges.find((x) => x.id === e.id)?.labels?.[0]) };
     }),
     start: { at: { x: round((start?.x ?? 0) + START), y: round((start?.y ?? 0) + START) }, points: run("^") },
@@ -236,12 +236,12 @@ function place(d: Draft, g: ElkGraph): Layout {
 }
 
 // Joins the two halves of a line behind the label that sits between them.
-function through(before: Point[], after: Point[]): Point[] {
+function through(before: Point[], after: Point[], label: Box): Point[] {
   const a = before.at(-1);
   const b = after[0];
   if (!a || !b) return [...before, ...after];
   if (a.y === b.y) return [...before.slice(0, -1), ...after.slice(1)];
-  const x = round((a.x + b.x) / 2);
+  const x = round(label.x + label.w / 2);
   return [...before.slice(0, -1), { x, y: a.y }, { x, y: b.y }, ...after.slice(1)];
 }
 

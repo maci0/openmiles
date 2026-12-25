@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildLanding } from "./build.ts";
-import { buildCommand, PRESSINGS } from "./data.ts";
+import { RELEASES } from "./data.ts";
 import { type Loop, LOOP_SECONDS, RATE, renderLoop } from "./loop.ts";
 import { type Call, CALL_NAMES, type Phase, Sample, type Status, type Voice } from "./sample.ts";
 
@@ -113,8 +113,8 @@ for v in sys.argv[1:]: print(*(n for n in table if c.emitted(table, never, n, in
 }
 
 test("export counts match the table in src/main.zig", () => {
-  const counts = exportedNames(PRESSINGS.map((p) => p.encoded)).map((names) => names.length);
-  expect(counts).toEqual(PRESSINGS.map((p) => p.exports));
+  const counts = exportedNames(RELEASES.map((p) => p.encoded)).map((names) => names.length);
+  expect(counts).toEqual(RELEASES.map((p) => p.exports));
 });
 
 test("every AIL_ call the page names is one the default build exports", () => {
@@ -127,7 +127,7 @@ test("every AIL_ call the page names is one the default build exports", () => {
 
 test("each reference DLL is the one the parity sweep names", () => {
   const sweep = readFileSync(join(REPO, "docs/EXPORT_PARITY.md"), "utf8").replace(/\s+/g, " ");
-  expect(sweep).toContain(PRESSINGS.map((p) => p.reference).join(", "));
+  expect(sweep).toContain(RELEASES.map((p) => p.reference).join(", "));
 });
 
 describe("the built page", () => {
@@ -141,14 +141,16 @@ describe("the built page", () => {
 
   test("fills every slot and lists every build", () => {
     expect(html).not.toContain("{{");
-    // What Copy puts on the clipboard: the text of each command, newest first.
-    const commands = [...html.matchAll(/<pre><code>(.*?)<\/code><\/pre>/g)].map((m) => (m[1] ?? "").replace(/<[^>]*>/g, ""));
-    expect(commands).toEqual(PRESSINGS.map((p) => buildCommand(p.version)).reverse());
+    const listed = [...html.matchAll(/name="version" value="([^"]+)"/g)].map((m) => m[1]);
+    expect(listed).toEqual(RELEASES.map((p) => p.version).reverse());
+    // What Copy puts on the clipboard.
+    const command = /<div class="command"><code[^>]*>(.*?)<\/code>/.exec(html)?.[1] ?? "";
+    expect(command.replace(/<[^>]*>/g, "")).toBe("zig build -Dtarget=x86-windows -Doptimize=ReleaseFast -Dmss-version=9");
   });
 
   test("loads nothing from another host, and nothing by absolute path", () => {
     const loaded = [...html.matchAll(/<(?:script|img|link)\b[^>]*?\b(?:src|href)="([^"]+)"/g)].map((m) => m[1] ?? "");
-    expect(loaded.length).toBeGreaterThan(8);
+    expect(loaded.length).toBeGreaterThan(6);
     for (const url of loaded) {
       if (url === "https://maci0.github.io/openmiles/") continue; // canonical, not fetched
       expect(url).toMatch(/^(?:shared\/|landing-)/);

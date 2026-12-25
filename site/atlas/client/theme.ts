@@ -1,14 +1,8 @@
-// Runs before the first paint so a chosen pressing never flashes the other one.
-const KEY = "openmiles-theme";
-
+// Runs before the first paint, so that a page never opens in the other scheme.
+let saved: string | null = null;
 try {
-  const saved = localStorage.getItem(KEY);
-  if (saved === "dark" || saved === "light") document.documentElement.dataset.theme = saved;
+  saved = localStorage.getItem("openmiles-theme");
 } catch {
   // Storage can be blocked; the system preference still applies.
 }
-document.documentElement.classList.add("js");
-
-// The browser may skip the transition between two pages, for example in a background tab.
-type Turn = Event & { viewTransition?: { ready: Promise<void> } | null };
-for (const name of ["pageswap", "pagereveal"]) addEventListener(name, (e) => (e as Turn).viewTransition?.ready.catch(() => undefined));
+document.documentElement.dataset.theme = saved === "dark" || saved === "light" ? saved : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";

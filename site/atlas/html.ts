@@ -33,8 +33,8 @@ export function prose(text: string): Markup {
   return raw(out + escapeHtml(text.slice(last)));
 }
 
-// Long identifiers may break after an underscore or a dot, and at a capital inside a word.
-export const breakable = (s: string) => escapeHtml(s).replace(/([_./])(?=\w)|([a-z])(?=[A-Z])/g, "$&<wbr>");
+// Identifiers over 24 characters may break after an underscore or a dot, and at a capital inside a word.
+export const breakable = (s: string) => escapeHtml(s).replace(/\S{25,}/g, (word) => word.replace(/([_./])(?=\w)|([a-z])(?=[A-Z])/g, "$&<wbr>"));
 export const code = (s: string) => raw(`<code>${breakable(s)}</code>`);
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

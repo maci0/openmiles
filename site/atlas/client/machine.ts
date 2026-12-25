@@ -1,10 +1,10 @@
-// The running machine: desk, drawing, score and keyboard, all driven by one Sim.
+// The running machine: controls, diagram, log and keyboard, all driven by one Sim.
 import { edgeClass, marksOf, rowClass } from "../marks.ts";
-import { keysPanel, nowPanel, scorePanel, spoken, valuesPanel, why } from "../panel.ts";
+import { keysPanel, logPanel, nowPanel, spoken, valuesPanel, why } from "../panel.ts";
 import type { Machine } from "../schema.ts";
 import { type Entry, Sim, type Step, decodeRun, encodeRun } from "../sim.ts";
 import { Overview } from "./overview.ts";
-import { play as sing } from "./sound.ts";
+import { play as sound } from "./sound.ts";
 import { View } from "./view.ts";
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -21,8 +21,9 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
   const now = find("[data-now]", stage);
   const keys = find("[data-keys]", stage);
   const values = find("[data-values]", stage);
-  const score = find("[data-score]", stage);
-  const said = find("[data-spoken]", stage);
+  const log = find("[data-log]", stage);
+  const said = find("[data-spoken]");
+  const cell = find("[data-state-cell]");
   const sim = new Sim(machine);
   const views = [...sheet.querySelectorAll<SVGSVGElement>("svg.diagram")].map((svg) => new View(sheet, svg, () => calm.matches));
   const overviews = views.map((v) => new Overview(v));
@@ -32,24 +33,25 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
   let sequence = 0;
 
   stage.classList.add("is-running");
-  for (const el of stage.querySelectorAll<HTMLElement>("[data-lens], [data-transport]")) el.hidden = false;
+  for (const el of stage.querySelectorAll<HTMLElement>("[data-tools]")) el.hidden = false;
 
   // -- Drawing the state of the run ------------------------------------------------------------
 
   function paint(): void {
     const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.key : undefined;
-    const hadFocus = document.activeElement !== null && [now, keys, values, score].some((el) => el.contains(document.activeElement));
+    const hadFocus = document.activeElement !== null && [now, keys, values, log].some((el) => el.contains(document.activeElement));
     now.innerHTML = nowPanel(sim).text;
     keys.innerHTML = keysPanel(sim).text;
     values.innerHTML = valuesPanel(sim).text;
-    score.innerHTML = scorePanel(sim).text;
+    log.innerHTML = logPanel(sim).text;
     if (hadFocus) {
       const again = focused ? stage.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]:not(:disabled)`) : null;
       (again ?? keys.querySelector<HTMLElement>("button") ?? find("[data-do=back]", stage)).focus({ preventScroll: true });
     }
     find<HTMLButtonElement>("[data-do=back]", stage).disabled = !sim.canGoBack();
     find<HTMLButtonElement>("[data-do=reset]", stage).disabled = !sim.canGoBack();
-    score.scrollTo({ left: score.scrollWidth, behavior: calm.matches ? "auto" : "smooth" });
+    log.scrollTop = log.scrollHeight;
+    cell.textContent = machine.states.find((s) => s.id === sim.state)?.label ?? sim.state;
     said.textContent = spoken(sim);
     const last = new Set(sim.log.at(-1)?.steps.map((s) => s.index));
     for (const row of document.querySelectorAll<HTMLElement>("tr[data-row]")) row.classList.toggle("is-last", last.has(Number(row.dataset.row)));
@@ -63,7 +65,7 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
     for (const { svg } of views) {
       for (const n of svg.querySelectorAll<SVGElement>("[data-state]")) n.classList.toggle("is-on", n.dataset.state === state);
       for (const r of svg.querySelectorAll<SVGElement>("[data-t]")) r.setAttribute("class", rowClass(Number(r.dataset.t), marks));
-      for (const e of svg.querySelectorAll<SVGElement>("[data-edge]")) e.setAttribute("class", edgeClass((e.dataset.rows ?? "").split(" ").map(Number), e.dataset.from ?? "", marks));
+      for (const e of svg.querySelectorAll<SVGElement>("[data-edge]")) e.setAttribute("class", edgeClass((e.dataset.rows ?? "").split(" ").map(Number), marks));
     }
   }
 
@@ -79,7 +81,7 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
       mark(step.from);
       const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
       dot.setAttribute("class", "dot");
-      dot.setAttribute("r", "8");
+      dot.setAttribute("r", "5");
       svg.append(dot);
       const total = line.getTotalLength();
       const time = Math.min(460, 180 + total * 0.5) / Math.min(3, Math.max(1, steps.length / 2));
@@ -107,7 +109,7 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
   function after(entry: Entry | undefined): boolean {
     if (!entry) return false;
     paint();
-    if (sounding) sing(machine, entry.steps.length ? entry.steps.map((s) => s.to) : [sim.state]);
+    if (sounding) sound(machine, entry.steps.length ? entry.steps.map((s) => s.to) : [sim.state]);
     travel(entry.steps);
     if (calm.matches) view().show(sim.state);
     return true;
@@ -164,7 +166,7 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
     sound: () => {
       sounding = !sounding;
       find("[data-do=sound]", stage).setAttribute("aria-pressed", String(sounding));
-      if (sounding) sing(machine, [sim.state]);
+      if (sounding) sound(machine, [sim.state]);
     },
   };
 
@@ -182,14 +184,15 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
     else if (button?.dataset.zoom) {
       if (button.dataset.zoom === "fit") view().fit();
       else view().zoom(button.dataset.zoom === "in" ? 1.3 : 1 / 1.3);
-    } else if (button && "full" in button.dataset) {
+    } else if (button && "share" in button.dataset) share();
+    else if (button && "full" in button.dataset) {
       if (document.fullscreenElement) document.exitFullscreen();
       else stage.requestFullscreen();
     } else pressDrawing(target);
   });
 
   const note = document.createElement("div");
-  note.className = "slip";
+  note.className = "tip";
   note.hidden = true;
   sheet.append(note);
 
@@ -202,7 +205,7 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
       if (t?.event !== undefined && sim.pick(t.event) === index) {
         halt();
         fire(t.event);
-      } else if (t) slip(row, index);
+      } else if (t) explain(row, index);
       return;
     }
     const node = target?.closest<SVGElement>("[data-state]");
@@ -210,7 +213,7 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
   }
 
   // Says why a label in the drawing cannot be taken now.
-  function slip(at: Element, index: number): void {
+  function explain(at: Element, index: number): void {
     const t = machine.transitions[index];
     if (!t) return;
     const label = (id: string) => (id === "*" ? "any state" : (machine.states.find((s) => s.id === id)?.label ?? id));
@@ -228,9 +231,9 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
     const box = sheet.getBoundingClientRect();
     const r = at.getBoundingClientRect();
     const left = Math.min(box.width - note.offsetWidth - 12, Math.max(12, r.left + r.width / 2 - box.left - note.offsetWidth / 2));
-    const below = r.bottom - box.top + 10;
+    const below = r.bottom - box.top + 6;
     note.style.left = `${left}px`;
-    note.style.top = `${below + note.offsetHeight > box.height ? Math.max(12, r.top - box.top - note.offsetHeight - 10) : below}px`;
+    note.style.top = `${below + note.offsetHeight > box.height ? Math.max(12, r.top - box.top - note.offsetHeight - 6) : below}px`;
   }
 
   values.addEventListener("change", (e) => {
@@ -289,23 +292,22 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
 
   // -- Links to a run ----------------------------------------------------------------------------
 
-  document.querySelector("[data-share]")?.addEventListener("click", async (e) => {
-    const button = e.currentTarget as HTMLElement;
+  async function share(): Promise<void> {
     const url = `${location.href.split("#")[0]}#run=${encodeRun(sim.log)}`;
     history.replaceState(null, "", url);
-    let done = "The address bar now holds this run";
+    const label = find("[data-share] span", stage);
     try {
       await navigator.clipboard.writeText(url);
-      done = "Copied";
+      label.textContent = "Copied";
+      said.textContent = "A link that repeats this run is on the clipboard.";
     } catch {
       // The clipboard can be refused; the address bar has the link either way.
+      said.textContent = "The address bar holds a link that repeats this run.";
     }
-    const before = button.textContent;
-    button.textContent = done;
     setTimeout(() => {
-      button.textContent = before;
+      label.textContent = "Copy link";
     }, 1800);
-  });
+  }
 
   function openRun(): boolean {
     const run = /^#run=(.*)$/.exec(decodeURIComponent(location.hash))?.[1];
@@ -322,6 +324,7 @@ export function runMachine(stage: HTMLElement, machine: Machine): void {
 
   const full = stage.querySelector<HTMLElement>("[data-full]");
   if (full && document.fullscreenEnabled) full.hidden = false;
+  document.addEventListener("fullscreenchange", () => full?.setAttribute("aria-pressed", String(document.fullscreenElement !== null)));
 
   openRun();
   paint();

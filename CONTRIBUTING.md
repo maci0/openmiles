@@ -305,7 +305,6 @@ bun install --frozen-lockfile
 bun run validate                      # every machine definition and its citations
 bun run build                         # writes site/dist
 bun test                              # after a build: links, simulator, citations
-bun run shared/brand/generate.ts      # redraws logos, icons, banners and sleeves
 ```
 
 An atlas citation quotes source text, so a `src/` edit that removes or

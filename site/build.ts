@@ -2,7 +2,7 @@
 // bun run build --draft         leaves out machines that do not validate yet
 // bun run build --out <dir>     builds somewhere else
 import { spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type AtlasOptions, buildAtlas, write } from "./atlas/build.ts";
@@ -10,10 +10,12 @@ import { SITE } from "./atlas/pages.ts";
 
 const HERE = import.meta.dir;
 const FONTS = [
-  { family: "archivo", file: "archivo-latin-standard-normal.woff2" },
-  { family: "besley", file: "besley-latin-wght-normal.woff2" },
-  { family: "martian-mono", file: "martian-mono-latin-standard-normal.woff2" },
+  { from: "@fontsource-variable/arimo", file: "arimo-latin-wght-normal.woff2", to: "arimo" },
+  { from: "@fontsource/cousine", file: "cousine-latin-400-normal.woff2", to: "cousine-400" },
+  { from: "@fontsource/cousine", file: "cousine-latin-700-normal.woff2", to: "cousine-700" },
 ];
+// The logo has one home, docs/: the README and the site show the same files.
+const LOGOS = ["icon.svg", "logo-light.svg", "logo-dark.svg"];
 
 export type SiteOptions = Omit<AtlasOptions, "commit"> & { commit?: string; landing?: boolean };
 
@@ -27,14 +29,14 @@ function copyShared(out: string): void {
   const shared = join(out, "shared");
   mkdirSync(join(shared, "fonts"), { recursive: true });
   copyFileSync(join(HERE, "shared/tokens.css"), join(shared, "tokens.css"));
-  for (const { family, file } of FONTS) {
-    const from = join(HERE, "node_modules/@fontsource-variable", family);
-    copyFileSync(join(from, "files", file), join(shared, "fonts", `${family}.woff2`));
-    copyFileSync(join(from, "LICENSE"), join(shared, "fonts", `${family}-OFL.txt`));
+  for (const { from, file, to } of FONTS) {
+    const font = join(HERE, "node_modules", from);
+    copyFileSync(join(font, "files", file), join(shared, "fonts", `${to}.woff2`));
+    copyFileSync(join(font, "LICENSE"), join(shared, "fonts", `${to.replace(/-\d+$/, "")}-OFL.txt`));
   }
-  const art = /\.(svg|png|ico)$/;
-  const brand = join(HERE, "shared/brand");
-  cpSync(brand, join(shared, "brand"), { recursive: true, filter: (from) => art.test(from) || !/\.\w+$/.test(from.slice(brand.length)) || from.endsWith("sleeves") });
+  mkdirSync(join(shared, "brand"));
+  for (const logo of LOGOS) copyFileSync(join(HERE, "../docs", logo), join(shared, "brand", logo));
+  copyFileSync(join(HERE, "shared/brand/og.png"), join(shared, "brand/og.png"));
 }
 
 export async function buildSite(options: SiteOptions): Promise<string[]> {

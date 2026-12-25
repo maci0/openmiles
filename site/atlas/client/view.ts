@@ -2,11 +2,10 @@
 type Rect = { x: number; y: number; w: number; h: number };
 
 const MOST = 2.5;
-const READABLE = 0.72;
-const LENS = { w: 230, h: 50 };
-// How far past its edges a drawing may be pulled, so that nothing has to stay under the
-// zoom buttons or the overview.
-const SLACK = 130;
+// The smallest type is 12 units high: at this scale it is still about 11 px.
+const READABLE = 0.9;
+// How far past its edges a drawing may be pulled, so that nothing has to stay under the overview.
+const SLACK = 110;
 
 // Keeps a view on a drawing, or a drawing in its view, give or take the margin on either side.
 const hold = (at: number, view: number, all: number, before: number, after: number) => Math.min(Math.max(all - view, 0) + after, Math.max(Math.min(all - view, 0) - before, at));
@@ -41,43 +40,30 @@ export class View {
     return this.svg.getClientRects().length > 0 && this.svg.clientWidth > 0;
   }
 
-  // The part of the drawing inside the sheet.
+  // The part of the drawing inside the field.
   get seen(): Rect {
     return { x: this.x, y: this.y, w: this.box.clientWidth / this.scale, h: this.box.clientHeight / this.scale };
   }
 
-  private get least(): number {
-    return this.whole().s;
-  }
-
-  // The scale and position that show the whole drawing, moved down when the zoom buttons in
-  // the corner would cover part of it.
+  // The scale and position that show the whole drawing.
   private whole(): { s: number; x: number; y: number } {
-    const fit = (top: number) => {
-      const w = this.box.clientWidth;
-      const h = this.box.clientHeight - top;
-      const s = Math.min(1.2, w / this.size.w, h / this.size.h);
-      return { s, x: (this.size.w - w / s) / 2, y: (this.size.h - h / s) / 2 - top / s };
-    };
-    const best = fit(0);
-    const corner = [...this.svg.querySelectorAll<SVGGraphicsElement>(".box, .bracket, .disc, .labels > .slab")].some((el) => {
-      const b = el.getBBox();
-      return (b.x - best.x) * best.s < LENS.w && (b.y - best.y) * best.s < LENS.h;
-    });
-    return corner ? fit(LENS.h) : best;
+    const w = this.box.clientWidth;
+    const h = this.box.clientHeight;
+    const s = Math.min(1.15, w / this.size.w, h / this.size.h);
+    return { s, x: (this.size.w - w / s) / 2, y: (this.size.h - h / s) / 2 };
   }
 
   // Opens on the whole drawing when it can be read at that size, else on the current state.
   open(state: string): void {
-    this.fit(true);
+    this.fit();
     if (this.scale >= READABLE) return;
     // Zoomed in first, so that the overview is there when the state is placed clear of it.
-    this.go({ s: Math.max(READABLE + 0.08, this.least), x: this.x, y: this.y }, true);
+    this.go({ s: READABLE + 0.02, x: this.x, y: this.y }, true);
     this.show(state, true);
   }
 
-  fit(jump = false): void {
-    this.go(this.whole(), jump);
+  fit(): void {
+    this.go(this.whole(), true);
   }
 
   // The state's box with the labels of the steps that leave it, nearest first, as many as the
@@ -108,38 +94,28 @@ export class View {
     const b = node.getBBox();
     const w = this.box.clientWidth / this.scale;
     const h = this.box.clientHeight / this.scale;
-    const edge = 70;
+    const edge = 24;
     const inside = b.x > this.x + edge && b.x + b.width < this.x + w - edge && b.y > this.y + edge && b.y + b.height < this.y + h - edge;
     if (inside && !jump) return;
-    // The middle of what the zoom buttons above and the overview below leave free.
-    const top = LENS.h / this.scale;
+    // The middle of what the overview below leaves free.
     const foot = (this.box.querySelector<SVGElement>(".overview.is-cut")?.clientHeight ?? 0) / this.scale;
-    const all = this.around(state, { x: b.x, y: b.y, w: b.width, h: b.height }, w, h - top - foot);
+    const all = this.around(state, { x: b.x, y: b.y, w: b.width, h: b.height }, w, h - foot);
     const rim = 24 / this.scale;
-    const x = hold(all.x + all.w / 2 - w / 2, w, this.size.w, rim, rim);
-    const y = hold(all.y + all.h / 2 - (h + top - foot) / 2, h, this.size.h, top, foot);
-    this.go({ s: this.scale, x, y: this.clear(x, y) }, jump);
+    // A drawing that fits the width stays in the middle of it.
+    const x = this.size.w <= w ? (this.size.w - w) / 2 : hold(all.x + all.w / 2 - w / 2, w, this.size.w, rim, rim);
+    const y = hold(all.y + all.h / 2 - (h - foot) / 2, h, this.size.h, 0, foot);
+    // Near the top the view shows the top itself, rather than a slice of what stands there.
+    this.go({ s: this.scale, x, y: y < 30 ? 0 : y }, jump);
   }
 
-  // The same view moved down just enough that no state is half hidden by the zoom buttons.
-  private clear(x: number, y: number): number {
-    const w = LENS.w / this.scale;
-    const h = LENS.h / this.scale;
-    const under = [...this.svg.querySelectorAll<SVGGraphicsElement>(".box, .bracket, .disc")].flatMap((el) => {
-      const b = el.getBBox();
-      return b.x < x + w && b.x + b.width > x && b.y < y + h && b.y + b.height > y ? [b.y] : [];
-    });
-    return under.length ? Math.min(y, Math.max(Math.min(...under) - h, y - h)) : y;
-  }
-
-  zoom(by: number, at?: { x: number; y: number }, jump = false): void {
+  zoom(by: number, at?: { x: number; y: number }): void {
     const c = at ?? { x: this.box.clientWidth / 2, y: this.box.clientHeight / 2 };
-    const s = Math.min(MOST, Math.max(this.least * 0.8, this.scale * by));
-    this.go({ s, x: this.x + c.x / this.scale - c.x / s, y: this.y + c.y / this.scale - c.y / s }, jump);
+    const s = Math.min(MOST, Math.max(this.whole().s * 0.8, this.scale * by));
+    this.go({ s, x: this.x + c.x / this.scale - c.x / s, y: this.y + c.y / this.scale - c.y / s }, true);
   }
 
-  pan(dx: number, dy: number, jump = false): void {
-    this.go({ s: this.scale, x: this.x + dx / this.scale, y: this.y + dy / this.scale }, jump);
+  pan(dx: number, dy: number): void {
+    this.go({ s: this.scale, x: this.x + dx / this.scale, y: this.y + dy / this.scale }, true);
   }
 
   centre(x: number, y: number): void {
@@ -187,7 +163,7 @@ export class View {
     if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
     const r = this.box.getBoundingClientRect();
-    this.zoom(Math.exp(-e.deltaY * 0.004), { x: e.clientX - r.left, y: e.clientY - r.top }, true);
+    this.zoom(Math.exp(-e.deltaY * 0.004), { x: e.clientX - r.left, y: e.clientY - r.top });
   };
 
   private readonly down = (e: PointerEvent) => {
@@ -209,9 +185,9 @@ export class View {
         const r = this.box.getBoundingClientRect();
         const before = Math.hypot(last.x - other.x, last.y - other.y);
         const after = Math.hypot(e.clientX - other.x, e.clientY - other.y);
-        this.zoom(after / Math.max(1, before), { x: (e.clientX + other.x) / 2 - r.left, y: (e.clientY + other.y) / 2 - r.top }, true);
+        this.zoom(after / Math.max(1, before), { x: (e.clientX + other.x) / 2 - r.left, y: (e.clientY + other.y) / 2 - r.top });
       }
-    } else if (this.moved > 6) this.pan(-dx, -dy, true);
+    } else if (this.moved > 6) this.pan(-dx, -dy);
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   };
 

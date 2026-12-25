@@ -1,7 +1,8 @@
-// The whole drawing in the corner of the sheet, while part of it lies off the edge.
+// The whole drawing in the corner of the field, while part of it lies off the edge.
 import type { View } from "./view.ts";
 
 const NS = "http://www.w3.org/2000/svg";
+const MOST = { w: 150, h: 90 };
 
 export class Overview {
   private readonly svg = document.createElementNS(NS, "svg");
@@ -19,14 +20,15 @@ export class Overview {
       p.setAttribute("d", d);
       return p;
     };
-    this.svg.setAttribute("class", `overview ${view.svg.classList.contains("tall") ? "for-tall" : "for-wide"}`);
+    this.svg.setAttribute("class", `overview ${view.svg.classList.contains("for-tall") ? "for-tall" : "for-wide"}`);
     this.svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
     this.svg.setAttribute("aria-hidden", "true");
-    this.svg.style.setProperty("--w", String(w));
-    this.svg.style.setProperty("--h", String(h));
+    const k = Math.min(MOST.w / w, MOST.h / h);
+    this.svg.setAttribute("width", String(Math.round(w * k)));
+    this.svg.setAttribute("height", String(Math.round(h * k)));
     this.here.setAttribute("class", "mini-here");
     this.lens.setAttribute("class", "mini-lens");
-    this.svg.append(path("mini-lines", all(".edge .line")), path("mini-nodes", all(".box, .any > .slab")), this.here, this.lens);
+    this.svg.append(path("mini-lines", all(".edge .line")), path("mini-nodes", all(".box")), this.here, this.lens);
     this.svg.addEventListener("pointerdown", (e) => {
       this.svg.setPointerCapture(e.pointerId);
       this.aim(e);

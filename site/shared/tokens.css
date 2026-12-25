@@ -1,43 +1,164 @@
-/* Reissue tokens. Contract: site/DESIGN.md. */
+/* Colours, type and window chrome. Contract: site/DESIGN.md. */
 @font-face {
-  font-family: "Archivo";
-  src: url("./fonts/archivo.woff2") format("woff2");
-  font-weight: 100 900;
-  font-stretch: 62% 125%;
+  font-family: "Arimo";
+  src: url("./fonts/arimo.woff2") format("woff2");
+  font-weight: 400 700;
   font-display: swap;
 }
 @font-face {
-  font-family: "Besley";
-  src: url("./fonts/besley.woff2") format("woff2");
-  font-weight: 400 900;
+  font-family: "Cousine";
+  src: url("./fonts/cousine-400.woff2") format("woff2");
+  font-weight: 400;
   font-display: swap;
 }
 @font-face {
-  font-family: "Martian Mono";
-  src: url("./fonts/martian-mono.woff2") format("woff2");
-  font-weight: 100 800;
-  font-stretch: 75% 112.5%;
+  font-family: "Cousine";
+  src: url("./fonts/cousine-700.woff2") format("woff2");
+  font-weight: 700;
   font-display: swap;
 }
 
 :root {
-  --ink: #121314;
-  --stock: #eff1ee;
-  --stock-2: #dfe3df;
-  --vermilion: #f4411f;
-  --marigold: #ffb700;
-  --cobalt: #1a38d6;
-  --viridian: #00734f;
-  --rose: #f6a3b7;
-  --lime: #c9dc2f;
-  --sky: #7fc6f1;
-  --plum: #571a49;
+  color-scheme: light;
+  --desktop: #008080;
+  --face: #c0c0c0;
+  --light: #dfdfdf;
+  --hilight: #fff;
+  --shadow: #808080;
+  --edge: #0a0a0a;
+  --text: #000;
+  --muted: #404040;
+  --field: #fff;
+  --field-text: #000;
+  --field-muted: #505050;
+  --rule: #c0c0c0;
+  --select: #000080;
+  --select-text: #fff;
+  --title-from: #000080;
+  --title-to: #1084d0;
+  --title-text: #fff;
+  --link: #0000c8;
+  --tip: #ffffe1;
+  --disabled: var(--shadow);
+  --disabled-shade: 1px 1px var(--hilight);
 
-  --sans: "Archivo", "Helvetica Neue", Arial, sans-serif;
-  --serif: "Besley", Rockwell, Georgia, serif;
-  --mono: "Martian Mono", ui-monospace, Menlo, Consolas, monospace;
+  --sans: "Arimo", Arial, "Liberation Sans", Helvetica, sans-serif;
+  --mono: "Cousine", "Courier New", "Liberation Mono", monospace;
 
-  --ease: cubic-bezier(0.16, 1, 0.3, 1);
-  --fast: 140ms;
-  --rule: 2px;
+  --raised: inset -1px -1px var(--edge), inset 1px 1px var(--hilight), inset -2px -2px var(--shadow), inset 2px 2px var(--light);
+  --pressed: inset -1px -1px var(--hilight), inset 1px 1px var(--edge), inset -2px -2px var(--light), inset 2px 2px var(--shadow);
+  --sunken: inset -1px -1px var(--hilight), inset 1px 1px var(--shadow), inset -2px -2px var(--light), inset 2px 2px var(--edge);
+  --frame: inset -1px -1px var(--edge), inset 1px 1px var(--light), inset -2px -2px var(--shadow), inset 2px 2px var(--hilight);
+  --cell: inset -1px -1px var(--hilight), inset 1px 1px var(--shadow);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --desktop: #0b2a2c;
+  --face: #33363a;
+  --light: #44484d;
+  --hilight: #6a7077;
+  --shadow: #1d1f22;
+  --edge: #000;
+  --text: #f0f0f0;
+  --muted: #c4c8cc;
+  --field: #16181a;
+  --field-text: #ececec;
+  --field-muted: #b0b5ba;
+  --rule: #3c4045;
+  --select: #2f6fc4;
+  --title-from: #10264f;
+  --title-to: #1d5f94;
+  --link: #8cc2ff;
+  --tip: #3a3a22;
+  --disabled: #8d949b;
+  --disabled-shade: none;
+}
+
+.window {
+  background: var(--face);
+  color: var(--text);
+  box-shadow: var(--frame);
+  padding: 4px;
+}
+.title-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  margin: 0;
+  padding: 3px 6px;
+  background: linear-gradient(90deg, var(--title-from), var(--title-to));
+  color: var(--title-text);
+  font: 700 14px/20px var(--sans);
+}
+.title-bar img,
+.title-bar svg { flex: none; width: 16px; height: 16px; }
+
+.field {
+  background: var(--field);
+  color: var(--field-text);
+  box-shadow: var(--sunken);
+  padding: 2px;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 88px;
+  min-height: 30px;
+  margin: 0;
+  padding: 5px 14px;
+  border: 0;
+  border-radius: 0;
+  background: var(--face);
+  color: var(--text);
+  box-shadow: var(--raised);
+  font: 400 14px/20px var(--sans);
+  text-decoration: none;
+  cursor: default;
+}
+.button.default { outline: 1px solid var(--edge); font-weight: 700; }
+.button:active,
+.button[aria-pressed="true"] { box-shadow: var(--pressed); padding: 6px 13px 4px 15px; }
+.button:focus-visible { outline: 1px dotted var(--text); outline-offset: -5px; }
+.button:disabled,
+.button[aria-disabled="true"] { color: var(--disabled); text-shadow: var(--disabled-shade); }
+
+.group {
+  margin: 0;
+  padding: 10px 14px 14px;
+  border: 1px solid var(--shadow);
+  box-shadow: inset 1px 1px var(--hilight), 1px 1px var(--hilight);
+}
+.group > legend { padding: 0 5px; background: var(--face); font: 400 14px/20px var(--sans); }
+
+.status-bar { display: flex; gap: 2px; margin-top: 4px; font: 400 14px/20px var(--sans); }
+.status-bar > * { margin: 0; padding: 3px 8px; box-shadow: var(--cell); }
+.status-bar > .grow { flex: 1; min-width: 0; }
+
+.tabs { display: flex; flex-wrap: wrap; margin: 0; padding: 2px 2px 0; }
+.tabs > * {
+  position: relative;
+  min-height: 28px;
+  margin: 2px 0 0;
+  padding: 4px 11px;
+  border: 0;
+  border-radius: 3px 3px 0 0;
+  background: var(--face);
+  color: var(--text);
+  box-shadow: inset 1px 0 var(--hilight), inset 0 1px var(--hilight), inset -1px 0 var(--edge), inset -2px 0 var(--shadow);
+  font: 400 14px/20px var(--sans);
+  text-decoration: none;
+  cursor: default;
+}
+.tabs > [aria-selected="true"],
+.tabs > [aria-current="page"] { z-index: 1; margin: 0 -2px -2px; padding: 5px 13px 7px; }
+.tabs > :focus-visible { outline: 1px dotted var(--text); outline-offset: -5px; }
+.tab-page { padding: 14px; box-shadow: var(--raised); }
+
+@media (pointer: coarse) {
+  .button, .tabs > * { min-height: 44px; }
 }
