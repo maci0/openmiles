@@ -1,0 +1,204 @@
+{
+  "id": "asi-codec-lookup",
+  "title": "Asking for a decoder",
+  "subsystem": "plugins",
+  "kind": "dispatcher",
+  "summary": "A game that wants to decode a file itself looks for a plugin with the interface ASI codec and asks it for its functions. If a plugin has no such interface, the built-in decoder answers in its place.",
+  "since": "5",
+  "sources": [
+    { "file": "src/api/rib.zig", "symbol": "RIB_enumerate_providers" },
+    { "file": "src/api/rib.zig", "symbol": "RIB_request_interface" },
+    { "file": "src/api/rib.zig", "symbol": "RIB_find_file_provider" },
+    { "file": "src/api/rib.zig", "symbol": "findFirstProvider" },
+    { "file": "src/engine/asi.zig", "symbol": "get_ASI_INTERFACE" }
+  ],
+  "variables": [
+    {
+      "name": "started",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "AIL_startup has run, so the built-in provider exists."
+    },
+    {
+      "name": "wantsCodec",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The game asks for ASI codec or ASI stream, not for some other interface."
+    },
+    {
+      "name": "others",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 3,
+      "doc": "Plugins in the list that have the wanted interface."
+    },
+    {
+      "name": "has",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The provider that is asked has registered the interface."
+    },
+    {
+      "name": "codecName",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The interface asked for is called ASI codec."
+    },
+    {
+      "name": "place",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 4,
+      "doc": "How far the walk through the providers has come."
+    },
+    {
+      "name": "result",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 1,
+      "doc": "What the last call returned."
+    },
+    {
+      "name": "builtin",
+      "role": "output",
+      "type": "bool",
+      "init": 0,
+      "doc": "The answer came from the built-in table."
+    }
+  ],
+  "events": [
+    {
+      "id": "enumerate",
+      "label": "RIB_enumerate_providers",
+      "doc": "The game asks for the next provider with the interface."
+    },
+    {
+      "id": "find",
+      "label": "RIB_find_file_provider",
+      "doc": "The game asks for a provider that can handle a certain file."
+    },
+    {
+      "id": "request",
+      "label": "RIB_request_interface",
+      "doc": "The game asks a provider for the functions of the interface."
+    }
+  ],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Idle", "doc": "No question is open.", "kind": "normal" },
+    {
+      "id": "walk",
+      "label": "Next provider",
+      "doc": "The built-in one comes first, then the plugins in the order they were loaded.",
+      "kind": "choice"
+    },
+    {
+      "id": "ask",
+      "label": "Does it have the interface?",
+      "doc": "Interface names are compared without regard to case.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "idle",
+      "to": "walk",
+      "event": "enumerate",
+      "doc": "The walk goes on where the last call stopped.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "var cursor: usize = if (next) |n| openmiles.enumCursorIndex(n.*) else 0;"
+      }
+    },
+    {
+      "from": "idle",
+      "to": "walk",
+      "event": "find",
+      "actions": [ "place = 0" ],
+      "doc": "The file name and the property are not looked at; the search always starts from the front.",
+      "src": { "file": "src/api/rib.zig", "at": "_ = RIB_enumerate_providers(name, null, &handle);" }
+    },
+    {
+      "from": "walk",
+      "to": "idle",
+      "guard": "place == 0 && started && wantsCodec",
+      "actions": [ "place = 1", "result = 1", "builtin = true" ],
+      "doc": "The built-in provider has both interfaces.",
+      "src": { "file": "src/api/rib.zig", "at": "startup.?" }
+    },
+    {
+      "from": "walk",
+      "to": "idle",
+      "guard": "place - 1 < others && place > 0",
+      "actions": [ "place = place + 1", "result = 1", "builtin = false" ],
+      "doc": "The next plugin is returned.",
+      "src": { "file": "src/api/rib.zig", "at": "if (next) |n| n.* = @ptrFromInt(cursor + 1);" }
+    },
+    {
+      "from": "walk",
+      "to": "idle",
+      "guard": "place == 0 && others > 0",
+      "actions": [ "place = 2", "result = 1", "builtin = false" ],
+      "doc": "The first plugin is returned.",
+      "src": { "file": "src/api/rib.zig", "at": "openmiles.getProviderAt(cursor - global_base) orelse break;" }
+    },
+    {
+      "from": "walk",
+      "to": "idle",
+      "actions": [ "place = 0", "result = 0", "builtin = false" ],
+      "doc": "There are no more, and the walk starts over the next time.",
+      "src": { "file": "src/api/rib.zig", "at": "const total = global_base + openmiles.getProviderCount();" }
+    },
+    {
+      "from": "idle",
+      "to": "ask",
+      "event": "request",
+      "doc": "The provider's own interfaces are searched.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "pub fn RIB_request_interface(provider_opt: ?*Provider, name: [*:0]const u8, count: i32, entries: *anyopaque) callconv(.c) i32 {"
+      }
+    },
+    {
+      "from": "ask",
+      "to": "idle",
+      "guard": "has",
+      "actions": [ "result = 1", "builtin = false" ],
+      "doc": "The value of each entry that is known is written into the list. Unknown ones are left as they were.",
+      "src": { "file": "src/api/rib.zig", "at": "if (iface.tokenFor(ename)) |tok| {" }
+    },
+    {
+      "from": "ask",
+      "to": "idle",
+      "guard": "codecName",
+      "actions": [ "result = 1", "builtin = true" ],
+      "doc": "The provider does not have it, so the built-in table is copied over the list, names included.",
+      "src": { "file": "src/api/rib.zig", "at": "for (src[0..limit], 0..) |entry, i| {" }
+    },
+    {
+      "from": "ask",
+      "to": "idle",
+      "actions": [ "result = 0", "builtin = false" ],
+      "doc": "Nobody can answer.",
+      "src": { "file": "src/api/rib.zig", "at": "const src = openmiles.get_ASI_INTERFACE();" }
+    }
+  ],
+  "related": [ "rib-interface-register", "plugin-scan", "asi-stream", "asi-decompress" ],
+  "notes": [ "RIB_find_files_provider and RIB_find_provider answer in the same way." ],
+  "findings": [
+    "A game written for the SDK gets no functions from RIB_request_interface. The SDK macro puts the address of a variable into each entry and expects the function to be written there. This library writes into the entry itself, so the game's variables stay as they were.",
+    "The return value is the wrong way round. The SDK defines 0 as success and 2 as not found; here 1 means found and 0 means not found. RIB_request_interface_entry has the same problem.",
+    "The built-in table names its functions with spaces, such as ASI stream open. The Miles plugins from version 5 to 9 use ASI_stream_open, so a request by the usual names finds none of them.",
+    "RIB_find_file_provider ignores the file name. Asked for an Ogg file it returns the built-in decoder, which cannot read Ogg."
+  ]
+}

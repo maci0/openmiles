@@ -1,0 +1,234 @@
+{
+  "id": "plugin-scan",
+  "title": "Looking for plugins in a folder",
+  "subsystem": "plugins",
+  "kind": "sequence",
+  "summary": "Plugins are loaded from the game's folder at startup and from the redist folder when a sound driver is there. Each scan reads one folder and loads every plugin that is not loaded yet.",
+  "since": "5",
+  "sources": [
+    { "file": "src/root.zig", "symbol": "sortedPluginNames" },
+    { "file": "src/root.zig", "symbol": "loadApplicationProviders" },
+    { "file": "src/root.zig", "symbol": "adoptPlugin" },
+    { "file": "src/root.zig", "symbol": "setRedistDirectory" },
+    { "file": "src/root.zig", "symbol": "startup" },
+    { "file": "src/root.zig", "symbol": "openDigitalDriver" },
+    { "file": "src/root.zig", "symbol": "max_scanned_plugin_names" },
+    { "file": "src/engine/digital.zig", "symbol": "DigitalDriver.loadAllAsi" },
+    { "file": "src/api/rib.zig", "symbol": "RIB_load_application_providers" }
+  ],
+  "variables": [
+    {
+      "name": "files",
+      "role": "input",
+      "type": "int",
+      "init": 2,
+      "min": 0,
+      "max": 5,
+      "doc": "Files in the folder with a plugin ending and a plain name."
+    },
+    { "name": "readable", "role": "input", "type": "bool", "init": 1, "doc": "The folder can be opened." },
+    { "name": "driver", "role": "input", "type": "bool", "init": 0, "doc": "A digital driver is open." },
+    {
+      "name": "changed",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The redist folder differs from the one set before."
+    },
+    { "name": "known", "role": "input", "type": "bool", "init": 0, "doc": "The next file is loaded already." },
+    { "name": "good", "role": "input", "type": "bool", "init": 1, "doc": "The next file can be loaded." },
+    {
+      "name": "left",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 5,
+      "doc": "Files of this folder still to be tried."
+    },
+    {
+      "name": "found",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 5,
+      "doc": "Plugins loaded by this scan."
+    },
+    {
+      "name": "listed",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 256,
+      "doc": "Plugins in the list the game can walk through."
+    },
+    {
+      "name": "own",
+      "role": "internal",
+      "type": "bool",
+      "init": 0,
+      "doc": "The plugins go to the driver's own list."
+    }
+  ],
+  "events": [
+    { "id": "startup", "label": "AIL_startup", "doc": "The library starts and looks in the current folder." },
+    { "id": "app", "label": "RIB_load_application_providers", "doc": "The game names a folder." },
+    {
+      "id": "open",
+      "label": "AIL_open_digital_driver",
+      "doc": "A driver is opened, and the redist folder is scanned for it."
+    },
+    {
+      "id": "redist",
+      "label": "AIL_set_redist_directory",
+      "doc": "The game names the folder with the Miles plugins."
+    }
+  ],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Idle", "doc": "No scan is running.", "kind": "normal" },
+    {
+      "id": "folder",
+      "label": "Read the folder",
+      "doc": "The names are collected first, at most 256 of them, and sorted, so the order does not depend on the disk.",
+      "kind": "choice"
+    },
+    {
+      "id": "next",
+      "label": "Next file",
+      "doc": "The files are taken in alphabetical order.",
+      "kind": "choice"
+    },
+    {
+      "id": "load",
+      "label": "Load it",
+      "doc": "The plugin's own code runs during the load.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "idle",
+      "to": "folder",
+      "event": "startup",
+      "actions": [ "own = false" ],
+      "doc": "The folder is the current one, which is normally the game's.",
+      "src": { "file": "src/root.zig", "at": "const n = loadApplicationProviders(\".\");" }
+    },
+    {
+      "from": "idle",
+      "to": "folder",
+      "event": "app",
+      "actions": [ "own = false" ],
+      "doc": "The text is taken as the name of a folder.",
+      "src": { "file": "src/api/rib.zig", "at": "const count = openmiles.loadApplicationProviders(dir_str);" }
+    },
+    {
+      "from": "idle",
+      "to": "folder",
+      "event": "open",
+      "actions": [ "own = true" ],
+      "doc": "This happens for the first open only; later ones share the driver.",
+      "src": { "file": "src/root.zig", "at": "if (rd.len > 0) driver.loadAllAsi(rd);" }
+    },
+    {
+      "from": "idle",
+      "to": "folder",
+      "event": "redist",
+      "guard": "changed && driver",
+      "actions": [ "own = true" ],
+      "doc": "The driver that is open gets the plugins of the new folder. Those of the old one stay.",
+      "src": { "file": "src/root.zig", "at": "driver.loadAllAsi(scan_path);" }
+    },
+    {
+      "from": "idle",
+      "to": "idle",
+      "event": "redist",
+      "doc": "The folder is remembered for the next driver.",
+      "src": { "file": "src/root.zig", "at": "if (unchanged or mss_version < first_plugin_version) return;" }
+    },
+    {
+      "from": "folder",
+      "to": "idle",
+      "guard": "!readable",
+      "actions": [ "found = 0" ],
+      "doc": "The scan ends with 0 plugins. The reason is only in the log.",
+      "src": {
+        "file": "src/root.zig",
+        "at": "log(\"loadApplicationProviders: failed to open directory '{s}': {any}\\n\", .{ dir, err });"
+      }
+    },
+    {
+      "from": "folder",
+      "to": "next",
+      "actions": [ "left = files", "found = 0" ],
+      "doc": "The names are ready.",
+      "src": { "file": "src/root.zig", "at": "std.mem.sort([]u8, names.items, {}, struct {" }
+    },
+    {
+      "from": "next",
+      "to": "idle",
+      "guard": "left == 0",
+      "doc": "The scan is over. RIB_load_application_providers returns the number of new plugins.",
+      "src": { "file": "src/root.zig", "at": "for (names.items) |name| {" }
+    },
+    {
+      "from": "next",
+      "to": "next",
+      "guard": "known",
+      "actions": [ "left = left - 1" ],
+      "doc": "The file is loaded already, so it is passed over.",
+      "src": { "file": "src/root.zig", "at": "if (already_loaded) continue;" }
+    },
+    {
+      "from": "next",
+      "to": "load",
+      "doc": "The file is new.",
+      "src": { "file": "src/root.zig", "at": "const p = Provider.load(alloc, full_path) catch |err| {" }
+    },
+    {
+      "from": "load",
+      "to": "next",
+      "guard": "!good",
+      "actions": [ "left = left - 1" ],
+      "doc": "A plugin that does not load is logged, and the scan goes on.",
+      "src": {
+        "file": "src/root.zig",
+        "at": "log(\"loadApplicationProviders: failed to load plugin '{s}': {any}\\n\", .{ name, err });"
+      }
+    },
+    {
+      "from": "load",
+      "to": "next",
+      "guard": "own",
+      "actions": [ "left = left - 1", "found = found + 1" ],
+      "doc": "The plugin belongs to the driver and goes away with it.",
+      "src": { "file": "src/root.zig", "at": "list.append(p.allocator, p) catch |err| {" }
+    },
+    {
+      "from": "load",
+      "to": "next",
+      "guard": "listed < 256",
+      "actions": [ "left = left - 1", "found = found + 1", "listed = listed + 1" ],
+      "doc": "The plugin joins the list that RIB_enumerate_providers walks through.",
+      "src": { "file": "src/root.zig", "at": "global_providers.append(global_allocator.*, p) catch |err| {" }
+    },
+    {
+      "from": "load",
+      "to": "next",
+      "actions": [ "left = left - 1" ],
+      "doc": "The list is full, so the plugin is unloaded again.",
+      "src": { "file": "src/root.zig", "at": "if (global_providers.items.len >= max_tracked_providers) {" }
+    }
+  ],
+  "related": [ "provider-load", "asi-codec-lookup", "library-startup", "digital-driver" ],
+  "notes": [ "The model scans at most five files. The driver's own list also ends at 256." ],
+  "findings": [
+    "RIB_load_application_providers takes a file pattern such as *.asi in the SDK, and AIL_startup calls it that way itself. Here the text is used as the name of a folder, so a pattern loads nothing and returns 0.",
+    "Plugins found through the redist folder are loaded but hidden. RIB_enumerate_providers does not walk the driver's list.",
+    "A plugin counts as known only if its path is spelled the same way. A game that names its own folder by its full path loads every plugin a second time, because the startup scan has noted them relative to the current folder.",
+    "No plugin ever decodes a sound for the library. Sounds and streams are decoded by the built-in decoder, and a plugin is only handed out to a game that asks for it."
+  ]
+}

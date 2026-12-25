@@ -1,0 +1,157 @@
+{
+  "id": "static-library",
+  "title": "A plugin linked into the game",
+  "subsystem": "plugins",
+  "kind": "lifecycle",
+  "summary": "RIB_load_static_provider_library registers a plugin that is part of the program itself. There is no file, so the game passes the address of the plugin's main function.",
+  "since": "6.5",
+  "sources": [
+    { "file": "src/api/v7.zig", "symbol": "RIB_load_static_provider_library" },
+    { "file": "src/rib/provider.zig", "symbol": "callStaticRibMain" },
+    { "file": "src/rib/provider.zig", "symbol": "Provider.init" },
+    { "file": "src/rib/provider.zig", "symbol": "Provider.deinit" },
+    { "file": "src/rib/provider.zig", "symbol": "max_live_providers" },
+    { "file": "src/root.zig", "symbol": "adoptPlugin" }
+  ],
+  "variables": [
+    { "name": "room", "role": "input", "type": "bool", "init": 1, "doc": "The plugin list has a free place." },
+    {
+      "name": "running",
+      "role": "output",
+      "type": "bool",
+      "init": 0,
+      "doc": "The plugin's main function has been started and not stopped."
+    },
+    {
+      "name": "entries",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 3,
+      "doc": "Entries for this plugin in the list."
+    }
+  ],
+  "events": [
+    {
+      "id": "load",
+      "label": "RIB_load_static_provider_library",
+      "doc": "The game passes the function and a description."
+    },
+    { "id": "ok", "label": "Main function returns 1", "doc": "The plugin has registered its interfaces." },
+    { "id": "fail", "label": "Main function returns 0", "doc": "The plugin could not start." },
+    { "id": "free", "label": "RIB_free_provider_library", "doc": "The game lets the plugin go." }
+  ],
+  "initial": "absent",
+  "states": [
+    {
+      "id": "absent",
+      "label": "Not registered",
+      "doc": "The library knows nothing of the plugin.",
+      "kind": "normal"
+    },
+    {
+      "id": "starting",
+      "label": "Main function runs",
+      "doc": "The plugin registers its interfaces through the functions it is given.",
+      "kind": "normal"
+    },
+    { "id": "adopt", "label": "Room in the list?", "doc": "The list ends at 256 plugins.", "kind": "choice" },
+    {
+      "id": "listed",
+      "label": "Registered",
+      "doc": "The plugin is found like one that was loaded from a file.",
+      "kind": "normal"
+    },
+    {
+      "id": "left",
+      "label": "Any entry left?",
+      "doc": "Each load has made an entry of its own.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "absent",
+      "to": "starting",
+      "event": "load",
+      "actions": [ "running = true" ],
+      "calls": [ "RIB_Main" ],
+      "doc": "The description becomes the plugin's name.",
+      "src": { "file": "src/api/v7.zig", "at": "const status = openmiles.callStaticRibMain(provider, rib_main, 1);" }
+    },
+    {
+      "from": "listed",
+      "to": "starting",
+      "event": "load",
+      "guard": "entries < 3",
+      "actions": [ "running = true" ],
+      "calls": [ "RIB_Main" ],
+      "doc": "The library does not notice that it is the same plugin, and starts it again.",
+      "src": {
+        "file": "src/api/v7.zig",
+        "at": "const provider = openmiles.Provider.init(openmiles.global_allocator.*) catch |err| {"
+      }
+    },
+    {
+      "from": "starting",
+      "to": "left",
+      "event": "fail",
+      "actions": [ "running = entries > 0" ],
+      "doc": "The call returns NULL and the interfaces are dropped.",
+      "src": { "file": "src/api/v7.zig", "at": "if (status == 0) {" }
+    },
+    {
+      "from": "starting",
+      "to": "adopt",
+      "event": "ok",
+      "doc": "The plugin is ready.",
+      "src": { "file": "src/api/v7.zig", "at": "if (!openmiles.adoptPlugin(provider, null)) {" }
+    },
+    {
+      "from": "adopt",
+      "to": "left",
+      "guard": "!room",
+      "doc": "The call returns NULL. The plugin is not told.",
+      "src": {
+        "file": "src/api/v7.zig",
+        "at": "// provider on failure, so disarm the errdefer first to avoid a double free."
+      }
+    },
+    {
+      "from": "adopt",
+      "to": "listed",
+      "actions": [ "entries = entries + 1" ],
+      "doc": "The game gets the handle.",
+      "src": { "file": "src/api/v7.zig", "at": "return @ptrCast(provider);" }
+    },
+    {
+      "from": "listed",
+      "to": "left",
+      "event": "free",
+      "actions": [ "entries = entries - 1" ],
+      "doc": "The entry and its interfaces are freed. The main function is not called.",
+      "src": { "file": "src/rib/provider.zig", "at": "if (self.lib) |*lib| {" }
+    },
+    {
+      "from": "left",
+      "to": "absent",
+      "guard": "entries == 0",
+      "doc": "The library has forgotten the plugin.",
+      "src": { "file": "src/rib/provider.zig", "at": "self.interfaces.deinit(self.allocator);" }
+    },
+    {
+      "from": "left",
+      "to": "listed",
+      "doc": "An earlier load still has its entry.",
+      "src": { "file": "src/api/v7.zig", "at": "var owned = true;" }
+    }
+  ],
+  "related": [ "provider-library", "rib-interface-register" ],
+  "notes": [ "The model stops at three entries." ],
+  "findings": [
+    "The plugin is never told to stop. Its main function is called with 1 at the start and is not called with 0 at the end, neither by RIB_free_provider_library nor by AIL_shutdown. The SDK source makes both calls.",
+    "Loading the same main function twice registers it twice. The SDK source recognises the address and only counts.",
+    "A plugin from a file that reports failure is kept, while a static one is dropped."
+  ]
+}

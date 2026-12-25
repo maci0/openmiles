@@ -1,0 +1,243 @@
+{
+  "id": "asi-stream",
+  "title": "The built-in decoder as a stream",
+  "subsystem": "plugins",
+  "kind": "lifecycle",
+  "summary": "The decoder functions that the library hands out itself. They read MP3, WAV and FLAC and give back 16-bit sound.",
+  "since": "5",
+  "sources": [
+    { "file": "src/engine/asi.zig", "symbol": "ASI_Stream_Impl" },
+    { "file": "src/engine/asi.zig", "symbol": "openmiles_ASI_stream_open" },
+    { "file": "src/engine/asi.zig", "symbol": "openmiles_ASI_stream_process" },
+    { "file": "src/engine/asi.zig", "symbol": "openmiles_ASI_stream_seek" },
+    { "file": "src/engine/asi.zig", "symbol": "openmiles_ASI_stream_attribute" },
+    { "file": "src/engine/asi.zig", "symbol": "max_open_asi_streams" }
+  ],
+  "variables": [
+    {
+      "name": "others",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 256,
+      "doc": "Streams that are open elsewhere."
+    },
+    {
+      "name": "readable",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The file can be read and is not larger than 256 MiB."
+    },
+    { "name": "format", "role": "input", "type": "bool", "init": 1, "doc": "The file is MP3, WAV or FLAC." },
+    {
+      "name": "length",
+      "role": "input",
+      "type": "int",
+      "init": 6,
+      "min": 1,
+      "max": 8,
+      "doc": "Length of the sound in blocks."
+    },
+    {
+      "name": "ask",
+      "role": "input",
+      "type": "int",
+      "init": 2,
+      "min": 0,
+      "max": 4,
+      "doc": "Blocks the game asks for in one call."
+    },
+    {
+      "name": "target",
+      "role": "input",
+      "type": "int",
+      "init": 3,
+      "min": 0,
+      "max": 8,
+      "doc": "Block the game wants to jump to."
+    },
+    {
+      "name": "position",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 8,
+      "doc": "Block that is decoded next."
+    },
+    {
+      "name": "got",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 8,
+      "doc": "What the last call returned, in blocks."
+    }
+  ],
+  "events": [
+    { "id": "open", "label": "ASI stream open", "doc": "The game opens a file by its name." },
+    { "id": "process", "label": "ASI stream process", "doc": "The game asks for decoded sound." },
+    { "id": "seek", "label": "ASI stream seek", "doc": "The game jumps to a place in the decoded sound." },
+    {
+      "id": "broken",
+      "label": "The data is damaged",
+      "doc": "The decoder reports an error in the middle of the file."
+    },
+    { "id": "close", "label": "ASI stream close", "doc": "The game is done." }
+  ],
+  "initial": "closed",
+  "states": [
+    { "id": "closed", "label": "Closed", "doc": "There is no stream.", "kind": "normal" },
+    {
+      "id": "opening",
+      "label": "Open the file",
+      "doc": "The whole file is read into memory first.",
+      "kind": "choice"
+    },
+    {
+      "id": "ready",
+      "label": "Ready",
+      "doc": "The decoder stands at some place in the sound.",
+      "kind": "normal"
+    },
+    { "id": "read", "label": "Decode", "doc": "Only whole frames are given out.", "kind": "choice" }
+  ],
+  "transitions": [
+    {
+      "from": "closed",
+      "to": "opening",
+      "event": "open",
+      "doc": "One of 256 places is taken.",
+      "src": {
+        "file": "src/engine/asi.zig",
+        "at": "if (!ceilings.claimSlot(&live_asi_streams, max_open_asi_streams)) {"
+      }
+    },
+    {
+      "from": "opening",
+      "to": "closed",
+      "guard": "others >= 256",
+      "doc": "Too many streams are open, and the call returns NULL.",
+      "src": { "file": "src/engine/asi.zig", "at": "return error.TooManyStreams;" }
+    },
+    {
+      "from": "opening",
+      "to": "closed",
+      "guard": "!readable",
+      "doc": "The file is missing, empty or too large.",
+      "src": { "file": "src/engine/asi.zig", "at": "self.image = file_io.readWholeFile(filename) catch |err| {" }
+    },
+    {
+      "from": "opening",
+      "to": "closed",
+      "guard": "!format",
+      "doc": "The decoder does not know the format. Ogg files end here.",
+      "src": {
+        "file": "src/engine/asi.zig",
+        "at": "const result = ma.ma_decoder_init_memory(self.image.ptr, self.image.len, &config, &self.decoder);"
+      }
+    },
+    {
+      "from": "opening",
+      "to": "ready",
+      "actions": [ "position = 0", "got = 0" ],
+      "doc": "The sound keeps its own rate and number of channels.",
+      "src": {
+        "file": "src/engine/asi.zig",
+        "at": "var config = ma.ma_decoder_config_init(ma.ma_format_s16, 0, 0);"
+      }
+    },
+    {
+      "from": "ready",
+      "to": "read",
+      "event": "process",
+      "doc": "The size is given in bytes and turned into frames.",
+      "src": {
+        "file": "src/engine/asi.zig",
+        "at": "const frames_to_read = @as(u64, @intCast(len)) / bytes_per_frame;"
+      }
+    },
+    {
+      "from": "read",
+      "to": "ready",
+      "guard": "position + ask <= length",
+      "actions": [ "got = ask", "position = position + ask" ],
+      "doc": "The buffer is filled.",
+      "src": {
+        "file": "src/engine/asi.zig",
+        "at": "const result = ma.ma_decoder_read_pcm_frames(&s.decoder, buffer, frames_to_read, &frames_read);"
+      }
+    },
+    {
+      "from": "read",
+      "to": "ready",
+      "guard": "position < length",
+      "actions": [ "got = length - position", "position = length" ],
+      "doc": "The rest is given out.",
+      "src": { "file": "src/engine/asi.zig", "at": "if (result != ma.MA_SUCCESS and result != ma.MA_AT_END) {" }
+    },
+    {
+      "from": "read",
+      "to": "ready",
+      "actions": [ "got = 0" ],
+      "doc": "The sound is over, and every further call returns 0.",
+      "src": {
+        "file": "src/engine/asi.zig",
+        "at": "return @intCast(@min(frames_read *| @as(u64, @intCast(bytes_per_frame)), std.math.maxInt(i32)));"
+      }
+    },
+    {
+      "from": "ready",
+      "to": "ready",
+      "event": "seek",
+      "guard": "target <= length",
+      "actions": [ "position = target", "got = target" ],
+      "doc": "The new place is returned.",
+      "src": {
+        "file": "src/engine/asi.zig",
+        "at": "const result = ma.ma_decoder_seek_to_pcm_frame(&s.decoder, frame);"
+      }
+    },
+    {
+      "from": "ready",
+      "to": "ready",
+      "event": "seek",
+      "actions": [ "got = 0" ],
+      "doc": "The decoder cannot go there and stays where it is.",
+      "src": {
+        "file": "src/engine/asi.zig",
+        "at": "log(\"openmiles.ASI_stream_seek: seek to frame {d} failed with {d} ({s})\\n\", .{ frame, result, maResultDescription(result) });"
+      }
+    },
+    {
+      "from": "ready",
+      "to": "ready",
+      "event": "broken",
+      "actions": [ "got = 0" ],
+      "doc": "The call returns 0, which also means the end of the sound.",
+      "src": {
+        "file": "src/engine/asi.zig",
+        "at": "log(\"openmiles.ASI_stream_process: ma_decoder_read_pcm_frames failed with {d} ({s})\\n\", .{ result, maResultDescription(result) });"
+      }
+    },
+    {
+      "from": "ready",
+      "to": "closed",
+      "event": "close",
+      "doc": "The decoder and the file image are freed. A second close of the same handle is ignored.",
+      "src": {
+        "file": "src/engine/asi.zig",
+        "at": "if (!handle_registry.claimHandleRelease(.asi_stream, @intFromPtr(self))) {"
+      }
+    }
+  ],
+  "related": [ "asi-codec-lookup", "file-read" ],
+  "notes": [ "A block stands for any number of whole frames." ],
+  "findings": [
+    "The functions do not take the arguments the SDK describes. An SDK decoder is opened with a function that fetches data, while this one expects a file name. A game that follows the SDK would pass the address of its own code as the file name.",
+    "A jump to the very start returns 0, the same as a jump that failed."
+  ]
+}

@@ -47,6 +47,8 @@ test_media/
 
 # Closed-source proprietary plugins (NOT distributable)
 plugins/
+# The atlas definitions for the plugin loader are ours.
+!docs/statemachines/data/plugins/
 *.asi
 *.AS6
 *.m3d

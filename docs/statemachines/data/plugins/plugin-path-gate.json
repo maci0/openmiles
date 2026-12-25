@@ -1,0 +1,225 @@
+{
+  "id": "plugin-path-gate",
+  "title": "Which plugin paths are allowed",
+  "subsystem": "plugins",
+  "kind": "sequence",
+  "summary": "RIB_load_provider_library runs whatever file it is given, so the path is checked first. A path passes only if it can mean one single file.",
+  "since": "5",
+  "sources": [
+    { "file": "src/utils/path_safety.zig", "symbol": "isSafeProviderLibraryPath" },
+    { "file": "src/utils/path_safety.zig", "symbol": "isSafePluginFilename" },
+    { "file": "src/utils/path_safety.zig", "symbol": "isPluginExtension" },
+    { "file": "src/utils/path_safety.zig", "symbol": "hasForbiddenCodepoint" },
+    { "file": "src/utils/path_safety.zig", "symbol": "isUncPath" },
+    { "file": "src/utils/path_safety.zig", "symbol": "hasNtfsStreamColon" },
+    { "file": "src/utils/path_safety.zig", "symbol": "hasTrailingDotOrSpaceComponent" },
+    { "file": "src/utils/path_safety.zig", "symbol": "isDosDeviceName" },
+    { "file": "src/api/rib.zig", "symbol": "RIB_load_provider_library" }
+  ],
+  "variables": [
+    { "name": "home", "role": "input", "type": "bool", "init": 0, "doc": "The path starts with a tilde." },
+    {
+      "name": "hidden",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The path holds control characters or characters that change how text is shown."
+    },
+    {
+      "name": "stream",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The path has a colon anywhere but after the drive letter."
+    },
+    {
+      "name": "remote",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The path starts with two slashes and so names another computer."
+    },
+    {
+      "name": "detour",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "Some part of the path is empty, is a dot or two dots, or ends in a dot or a space."
+    },
+    {
+      "name": "form",
+      "role": "input",
+      "type": "int",
+      "init": 2,
+      "min": 0,
+      "max": 3,
+      "doc": "0 is a bare file name, 1 is a folder and a name, 2 is a full path, 3 depends on the current drive or its current folder."
+    },
+    {
+      "name": "ending",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The name ends in .asi, .m3d or .flt."
+    },
+    {
+      "name": "device",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The name is a DOS device such as NUL or COM1, with any ending."
+    }
+  ],
+  "events": [ { "id": "load", "label": "RIB_load_provider_library", "doc": "The game names a plugin file." } ],
+  "initial": "path",
+  "states": [
+    { "id": "path", "label": "Path from the game", "doc": "The text has not been checked.", "kind": "normal" },
+    { "id": "characters", "label": "Characters", "doc": "Is the path what it looks like?", "kind": "choice" },
+    {
+      "id": "parts",
+      "label": "Parts",
+      "doc": "Does every part of the path stand for itself?",
+      "kind": "choice"
+    },
+    {
+      "id": "anchor",
+      "label": "Starting point",
+      "doc": "Is it clear where the path starts?",
+      "kind": "choice"
+    },
+    { "id": "name", "label": "File name", "doc": "Is the file a plugin by its name?", "kind": "choice" },
+    { "id": "allowed", "label": "Allowed", "doc": "The path goes on to the loader.", "kind": "final" },
+    {
+      "id": "refused",
+      "label": "Refused",
+      "doc": "The call returns NULL with the error Failed to load provider library.",
+      "kind": "final"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "path",
+      "to": "characters",
+      "event": "load",
+      "doc": "A path without an end within the limit is refused before this.",
+      "src": { "file": "src/api/rib.zig", "at": "if (!openmiles.isSafeProviderLibraryPath(span_path)) {" }
+    },
+    {
+      "from": "characters",
+      "to": "refused",
+      "guard": "home",
+      "doc": "Some systems replace the tilde with a home folder.",
+      "src": { "file": "src/utils/path_safety.zig", "at": "// than depend on the host not expanding it." }
+    },
+    {
+      "from": "characters",
+      "to": "refused",
+      "guard": "hidden",
+      "doc": "Such a name can look like another one in a log or a dialog.",
+      "src": { "file": "src/utils/path_safety.zig", "at": "// Forbidden codepoints anywhere, not just the basename" }
+    },
+    {
+      "from": "characters",
+      "to": "refused",
+      "guard": "stream",
+      "doc": "On Windows the colon opens a hidden stream inside a file.",
+      "src": {
+        "file": "src/utils/path_safety.zig",
+        "at": "// stream, so the loader's file is not the directory entry's. The"
+      }
+    },
+    {
+      "from": "characters",
+      "to": "refused",
+      "guard": "remote",
+      "doc": "Code is not loaded from other computers.",
+      "src": {
+        "file": "src/utils/path_safety.zig",
+        "at": "// A UNC path is anchored to a remote host; refused like the drive- and"
+      }
+    },
+    {
+      "from": "characters",
+      "to": "parts",
+      "doc": "The characters are fine.",
+      "src": {
+        "file": "src/utils/path_safety.zig",
+        "at": "// Every component: no \".\" (refused at the head for the working-directory"
+      }
+    },
+    {
+      "from": "parts",
+      "to": "refused",
+      "guard": "detour",
+      "doc": "Windows drops dots and spaces at the end of a name, so the file opened would not be the file named.",
+      "src": {
+        "file": "src/utils/path_safety.zig",
+        "at": "// except the leading one of a POSIX-absolute path. Trailing dot/space"
+      }
+    },
+    {
+      "from": "parts",
+      "to": "anchor",
+      "doc": "Every part is plain.",
+      "src": {
+        "file": "src/utils/path_safety.zig",
+        "at": "// Require an anchored path: absolute, or with a separator and a real first"
+      }
+    },
+    {
+      "from": "anchor",
+      "to": "refused",
+      "guard": "form == 0",
+      "doc": "Windows would look for a bare name in several folders.",
+      "src": {
+        "file": "src/utils/path_safety.zig",
+        "at": "const first_sep = std.mem.indexOfAny(u8, path, \"/\\\\\") orelse return false;"
+      }
+    },
+    {
+      "from": "anchor",
+      "to": "refused",
+      "guard": "form == 3",
+      "doc": "The file would depend on the current drive or folder.",
+      "src": {
+        "file": "src/utils/path_safety.zig",
+        "at": "// An empty first component is root-relative (\"\\decoder.asi\","
+      }
+    },
+    {
+      "from": "anchor",
+      "to": "name",
+      "doc": "The path starts at a folder that is named.",
+      "src": {
+        "file": "src/utils/path_safety.zig",
+        "at": "const is_drive_prefix = first.len == 2 and first[1] == ':' and std.ascii.isAlphabetic(first[0]);"
+      }
+    },
+    {
+      "from": "name",
+      "to": "refused",
+      "guard": "!ending",
+      "doc": "Any other ending is not a plugin.",
+      "src": { "file": "src/utils/path_safety.zig", "at": "if (!isPluginExtension(base)) return false;" }
+    },
+    {
+      "from": "name",
+      "to": "refused",
+      "guard": "device",
+      "doc": "Windows would open the device and not a file.",
+      "src": { "file": "src/utils/path_safety.zig", "at": "if (isDosDeviceName(name[0..stem_end])) return false;" }
+    },
+    {
+      "from": "name",
+      "to": "allowed",
+      "doc": "The path can mean only one file.",
+      "src": { "file": "src/utils/path_safety.zig", "at": "if (!isSafePluginFilename(base)) return false;" }
+    }
+  ],
+  "related": [ "provider-library", "provider-load", "plugin-scan", "safe-write" ],
+  "notes": [ "On Linux a path that starts with one slash is a full path and passes." ],
+  "findings": [
+    "A bare name is refused. The SDK source hands the name to Windows unchanged, so a game that loads mssmp3.asi without a folder works there and gets NULL here.",
+    "A path like plugins\\decoder.asi passes, although it depends on the current folder too."
+  ]
+}

@@ -1,0 +1,222 @@
+{
+  "id": "asi-decompress",
+  "title": "Decompressing a sound in memory",
+  "subsystem": "plugins",
+  "kind": "sequence",
+  "summary": "AIL_decompress_ASI turns a compressed sound into a plain WAV file in memory. The original picks a plugin by the file ending; here the built-in decoder does all the work.",
+  "since": "5",
+  "sources": [
+    { "file": "src/api/rib.zig", "symbol": "AIL_decompress_ASI" },
+    { "file": "src/api/rib.zig", "symbol": "AIL_compress_ASI" },
+    { "file": "src/api/rib.zig", "symbol": "mallocPcmWavOut" }
+  ],
+  "variables": [
+    {
+      "name": "size",
+      "role": "input",
+      "type": "int",
+      "init": 1,
+      "min": 0,
+      "max": 2,
+      "doc": "Size of the input: 0 is empty, 1 is ordinary, 2 is more than 256 MiB."
+    },
+    { "name": "known", "role": "input", "type": "bool", "init": 1, "doc": "The data is MP3, WAV or FLAC." },
+    {
+      "name": "chunks",
+      "role": "input",
+      "type": "int",
+      "init": 3,
+      "min": 0,
+      "max": 5,
+      "doc": "Pieces of sound in the data."
+    },
+    {
+      "name": "damaged",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The decoder meets an error on the way."
+    },
+    {
+      "name": "limit",
+      "role": "input",
+      "type": "int",
+      "init": 6,
+      "min": 1,
+      "max": 6,
+      "doc": "Pieces that fit into 256 MiB of decoded sound."
+    },
+    {
+      "name": "wantsData",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The game passes a place for the result and not only for its size."
+    },
+    {
+      "name": "done",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 5,
+      "doc": "Pieces decoded so far."
+    },
+    {
+      "name": "returned",
+      "role": "output",
+      "type": "bool",
+      "init": 0,
+      "doc": "The game got a WAV file it has to free."
+    }
+  ],
+  "events": [
+    {
+      "id": "call",
+      "label": "AIL_decompress_ASI",
+      "doc": "The game passes the compressed data, its size and a file ending."
+    }
+  ],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Idle", "doc": "Nothing is being decoded.", "kind": "normal" },
+    {
+      "id": "input",
+      "label": "Check the input",
+      "doc": "The size is checked before the decoder looks at the data.",
+      "kind": "choice"
+    },
+    {
+      "id": "decode",
+      "label": "Decode piece by piece",
+      "doc": "The memory grows with the sound, not with what the header claims.",
+      "kind": "choice"
+    },
+    {
+      "id": "output",
+      "label": "Build the WAV file",
+      "doc": "A header is put in front of the sound.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "idle",
+      "to": "input",
+      "event": "call",
+      "actions": [ "done = 0", "returned = false" ],
+      "doc": "The file ending is ignored.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "pub fn AIL_decompress_ASI(indata: ?*const anyopaque, insize: u32, ext: ?[*:0]const u8, wav_out: ?*?*anyopaque, wavsize: ?*u32, callback: ?*anyopaque) callconv(.winapi) i32 {"
+      }
+    },
+    {
+      "from": "input",
+      "to": "idle",
+      "guard": "size == 0",
+      "doc": "The call returns 0.",
+      "src": { "file": "src/api/rib.zig", "at": "if (insize == 0) return 0;" }
+    },
+    {
+      "from": "input",
+      "to": "idle",
+      "guard": "size == 2",
+      "doc": "The call returns 0 and sets an error.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "openmiles.setLastError(\"AIL_decompress_ASI: input exceeds the size limit\");"
+      }
+    },
+    {
+      "from": "input",
+      "to": "idle",
+      "guard": "!known",
+      "doc": "The decoder does not recognise the data.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "openmiles.setLastError(\"AIL_decompress_ASI: failed to open input\");"
+      }
+    },
+    {
+      "from": "input",
+      "to": "decode",
+      "doc": "The sound keeps its rate and channels.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "// Channels and rate 0 keep the source's own, with no upmix or resample."
+      }
+    },
+    {
+      "from": "decode",
+      "to": "idle",
+      "guard": "damaged && done > 0",
+      "doc": "Half a sound is not returned. The call fails.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "// A decoder error also reports 0 frames; fail rather than return a"
+      }
+    },
+    {
+      "from": "decode",
+      "to": "idle",
+      "guard": "done > limit",
+      "doc": "A small file can hold hours of silence, so the result is limited too.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "openmiles.setLastError(\"AIL_decompress_ASI: decoded output exceeds the size limit\");"
+      }
+    },
+    {
+      "from": "decode",
+      "to": "decode",
+      "guard": "done < chunks",
+      "actions": [ "done = done + 1" ],
+      "doc": "One more piece is decoded.",
+      "src": { "file": "src/api/rib.zig", "at": "all_pcm.items.len += @intCast(fr * pcm_bytes_per_frame);" }
+    },
+    {
+      "from": "decode",
+      "to": "output",
+      "doc": "The end of the data is reached.",
+      "src": { "file": "src/api/rib.zig", "at": "if (fr == 0) break;" }
+    },
+    {
+      "from": "output",
+      "to": "idle",
+      "guard": "done == 0",
+      "doc": "No sound came out, which counts as a failure.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "openmiles.setLastError(\"AIL_decompress_ASI: the input decoded to no audio\");"
+      }
+    },
+    {
+      "from": "output",
+      "to": "idle",
+      "guard": "wantsData",
+      "actions": [ "returned = true" ],
+      "calls": [ "malloc" ],
+      "doc": "The game frees the result with AIL_mem_free_lock.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "// Header + payload land directly in the caller's malloc'd buffer:"
+      }
+    },
+    {
+      "from": "output",
+      "to": "idle",
+      "doc": "Only the size is reported.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "// A size-only query (wav_out null, wavsize set) just reports the size:"
+      }
+    }
+  ],
+  "related": [ "asi-codec-lookup", "asi-stream", "quick-load" ],
+  "findings": [
+    "An external plugin is never asked, whatever the file ending says. Formats that only a plugin can read, such as Ogg or voice codecs, cannot be decompressed.",
+    "AIL_compress_ASI ignores the file ending as well. Asked for MP3 it returns a WAV file with IMA ADPCM.",
+    "The progress callback is never called."
+  ]
+}

@@ -1,0 +1,247 @@
+{
+  "id": "rib-interface-register",
+  "title": "Registering what a plugin can do",
+  "subsystem": "plugins",
+  "kind": "sequence",
+  "summary": "An interface is a named list of functions and attributes, for example ASI codec. A plugin registers one with a single call, and games and the library find the entries by name.",
+  "since": "5",
+  "sources": [
+    { "file": "src/rib/provider.zig", "symbol": "Provider.registerInterface" },
+    { "file": "src/rib/provider.zig", "symbol": "Provider.unregisterInterface" },
+    { "file": "src/rib/provider.zig", "symbol": "Provider.unregisterInterfaceHandle" },
+    { "file": "src/rib/provider.zig", "symbol": "Interface.add" },
+    { "file": "src/rib/provider.zig", "symbol": "max_interface_entries" },
+    { "file": "src/rib/provider.zig", "symbol": "max_registered_interfaces" },
+    { "file": "src/api/rib.zig", "symbol": "RIB_register_interface" },
+    { "file": "src/api/rib.zig", "symbol": "RIB_unregister_interface" }
+  ],
+  "variables": [
+    {
+      "name": "count",
+      "role": "input",
+      "type": "int",
+      "init": 3,
+      "min": -1,
+      "max": 4,
+      "doc": "Entries the plugin announces. A negative number is a mistake."
+    },
+    {
+      "name": "array",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The plugin passes a list of entries."
+    },
+    {
+      "name": "named",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The next entry has a name that ends within 1024 bytes."
+    },
+    {
+      "name": "same",
+      "role": "input",
+      "type": "bool",
+      "init": 0,
+      "doc": "The plugin has registered exactly this interface before."
+    },
+    {
+      "name": "held",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 256,
+      "doc": "Interfaces the plugin has registered before."
+    },
+    {
+      "name": "left",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 4,
+      "doc": "Entries still to be copied."
+    },
+    {
+      "name": "stored",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 4,
+      "doc": "Entries in the new interface."
+    },
+    {
+      "name": "copies",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 3,
+      "doc": "Interfaces with this name that can be found."
+    }
+  ],
+  "events": [
+    {
+      "id": "register",
+      "label": "RIB_register_interface",
+      "doc": "The plugin or the game registers an interface."
+    },
+    {
+      "id": "unregister",
+      "label": "RIB_unregister_interface",
+      "doc": "The game takes an interface back by its name."
+    },
+    {
+      "id": "callback",
+      "label": "Unregister callback with a handle",
+      "doc": "The plugin takes back the one registration whose number it passes."
+    }
+  ],
+  "initial": "idle",
+  "states": [
+    { "id": "idle", "label": "Idle", "doc": "Nothing is being registered.", "kind": "normal" },
+    {
+      "id": "limits",
+      "label": "Check the numbers",
+      "doc": "Count and list come from the plugin and are not trusted.",
+      "kind": "choice"
+    },
+    {
+      "id": "copy",
+      "label": "Copy the entries",
+      "doc": "Names are copied, so the plugin may reuse its memory.",
+      "kind": "choice"
+    },
+    {
+      "id": "place",
+      "label": "Find a place",
+      "doc": "The finished interface is compared with those the plugin has.",
+      "kind": "choice"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "idle",
+      "to": "limits",
+      "event": "register",
+      "actions": [ "stored = 0" ],
+      "doc": "The name of the interface has been checked for its end.",
+      "src": {
+        "file": "src/rib/provider.zig",
+        "at": "pub fn registerInterface(self: *Provider, name: []const u8, count: i32, entries: ?*anyopaque) !*Interface {"
+      }
+    },
+    {
+      "from": "limits",
+      "to": "idle",
+      "guard": "count < 0",
+      "doc": "The call fails. More than 65536 entries fail in the same way.",
+      "src": { "file": "src/rib/provider.zig", "at": "return error.NegativeEntryCount;" }
+    },
+    {
+      "from": "limits",
+      "to": "idle",
+      "guard": "count > 0 && !array",
+      "doc": "Entries are announced and none are passed.",
+      "src": { "file": "src/rib/provider.zig", "at": "return error.MissingEntryArray;" }
+    },
+    {
+      "from": "limits",
+      "to": "copy",
+      "actions": [ "left = count" ],
+      "doc": "An empty interface is fine.",
+      "src": { "file": "src/rib/provider.zig", "at": "const entry_count: usize = @intCast(count);" }
+    },
+    {
+      "from": "copy",
+      "to": "place",
+      "guard": "left == 0",
+      "doc": "All entries have been looked at.",
+      "src": {
+        "file": "src/rib/provider.zig",
+        "at": "// A repeat of the same registration (a retried plugin load, a chunk"
+      }
+    },
+    {
+      "from": "copy",
+      "to": "copy",
+      "guard": "named",
+      "actions": [ "left = left - 1", "stored = stored + 1" ],
+      "doc": "A name that is there already gets the new value in the old place.",
+      "src": {
+        "file": "src/rib/provider.zig",
+        "at": "try iface.add(bounded, entry.token, entryTypeFromWire(entry.entry_type), entry.subtype);"
+      }
+    },
+    {
+      "from": "copy",
+      "to": "copy",
+      "actions": [ "left = left - 1" ],
+      "doc": "The entry is dropped, and the interface is registered without it.",
+      "src": { "file": "src/rib/provider.zig", "at": "has an unterminated name; the entry is dropped" }
+    },
+    {
+      "from": "place",
+      "to": "idle",
+      "guard": "same && copies > 0",
+      "doc": "The first registration stays and its number is returned.",
+      "src": { "file": "src/rib/provider.zig", "at": "if (interfacesEqual(existing, iface)) {" }
+    },
+    {
+      "from": "place",
+      "to": "idle",
+      "guard": "held >= 256",
+      "doc": "The plugin has too many interfaces, and the call fails.",
+      "src": { "file": "src/rib/provider.zig", "at": "return error.TooManyInterfaces;" }
+    },
+    {
+      "from": "place",
+      "to": "idle",
+      "guard": "copies < 3",
+      "actions": [ "copies = copies + 1" ],
+      "doc": "The interface gets a number that is never used again.",
+      "src": { "file": "src/rib/provider.zig", "at": "iface.handle = self.next_handle;" }
+    },
+    {
+      "from": "place",
+      "to": "idle",
+      "doc": "This model has stopped counting.",
+      "src": { "file": "src/rib/provider.zig", "at": "self.next_handle += 1;" }
+    },
+    {
+      "from": "idle",
+      "to": "idle",
+      "event": "unregister",
+      "actions": [ "copies = 0" ],
+      "doc": "All interfaces with that name go, and the list of entries in the call is ignored.",
+      "src": {
+        "file": "src/rib/provider.zig",
+        "at": "pub fn unregisterInterface(self: *Provider, name: []const u8) void {"
+      }
+    },
+    {
+      "from": "idle",
+      "to": "idle",
+      "event": "callback",
+      "guard": "copies > 0",
+      "actions": [ "copies = copies - 1" ],
+      "doc": "Only the one registration goes.",
+      "src": {
+        "file": "src/rib/provider.zig",
+        "at": "pub fn unregisterInterfaceHandle(self: *Provider, handle: usize) void {"
+      }
+    }
+  ],
+  "related": [ "provider-load", "static-library", "asi-codec-lookup" ],
+  "notes": [
+    "The model has at most four entries and three copies. The limits in the library are 65536 entries and 256 interfaces."
+  ],
+  "findings": [
+    "The function that a plugin gets for registering returns the number of the registration. In the SDK it returns 0 for success, so a plugin that checks the result takes every success for an error.",
+    "The function for unregistering expects that number alone. The SDK passes the plugin, a name, a count and a list, so a plugin written for the SDK removes nothing with it.",
+    "RIB_unregister_interface removes the whole interface even if the caller lists only some of its entries."
+  ]
+}

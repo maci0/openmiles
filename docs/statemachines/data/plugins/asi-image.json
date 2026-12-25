@@ -1,0 +1,306 @@
+{
+  "id": "asi-image",
+  "title": "A plugin from memory",
+  "subsystem": "plugins",
+  "kind": "lifecycle",
+  "summary": "AIL_open_ASI_provider loads a plugin whose bytes the game already has in memory. Windows can only load a DLL from a file, so the bytes are written to a temporary file first.",
+  "since": "4",
+  "sources": [
+    { "file": "src/api/rib.zig", "symbol": "AIL_open_ASI_provider" },
+    { "file": "src/api/rib.zig", "symbol": "AIL_close_ASI_provider" },
+    { "file": "src/api/rib.zig", "symbol": "tempDir" },
+    { "file": "src/api/rib.zig", "symbol": "sweepOrphanTempImages" },
+    { "file": "src/api/rib.zig", "symbol": "isTempImageName" },
+    { "file": "src/api/rib.zig", "symbol": "deleteTempImage" },
+    { "file": "src/rib/provider.zig", "symbol": "Provider.publishImage" },
+    { "file": "src/rib/provider.zig", "symbol": "Provider.releaseImage" },
+    { "file": "src/rib/provider.zig", "symbol": "max_open_images" }
+  ],
+  "variables": [
+    {
+      "name": "looksRight",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The data starts with the letters MZ and is between 2 bytes and 256 MiB long."
+    },
+    {
+      "name": "tempUsable",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The folder for temporary files can be used."
+    },
+    {
+      "name": "taken",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 4,
+      "doc": "Random names in a row that exist already."
+    },
+    { "name": "writes", "role": "input", "type": "bool", "init": 1, "doc": "All bytes reach the file." },
+    { "name": "loads", "role": "input", "type": "bool", "init": 1, "doc": "The system loads the DLL." },
+    {
+      "name": "others",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 64,
+      "doc": "Other plugins that are open from memory."
+    },
+    {
+      "name": "inTemp",
+      "role": "internal",
+      "type": "bool",
+      "init": 0,
+      "doc": "The file goes to the folder for temporary files, not to the current folder."
+    },
+    {
+      "name": "tries",
+      "role": "internal",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 4,
+      "doc": "Names tried so far."
+    },
+    {
+      "name": "refs",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 9,
+      "doc": "Times these bytes are open."
+    },
+    {
+      "name": "tracked",
+      "role": "internal",
+      "type": "bool",
+      "init": 0,
+      "doc": "The library recognises the bytes when they are opened again."
+    },
+    {
+      "name": "files",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 2,
+      "doc": "Temporary files on disk for these bytes."
+    }
+  ],
+  "events": [
+    { "id": "open", "label": "AIL_open_ASI_provider", "doc": "The game passes the bytes of a plugin." },
+    { "id": "close", "label": "AIL_close_ASI_provider", "doc": "The game is done with the plugin." }
+  ],
+  "initial": "closed",
+  "states": [
+    { "id": "closed", "label": "Not open", "doc": "The plugin is not loaded.", "kind": "normal" },
+    {
+      "id": "check",
+      "label": "Check the bytes",
+      "doc": "Only the first two letters and the size are looked at.",
+      "kind": "choice"
+    },
+    {
+      "id": "sweep",
+      "label": "Tidy up",
+      "doc": "Files that earlier runs left behind are deleted, as far as they are not in use.",
+      "kind": "normal"
+    },
+    {
+      "id": "name",
+      "label": "Find a free name",
+      "doc": "The name is om_asi_ with 16 random digits, and an existing file is never overwritten.",
+      "kind": "choice"
+    },
+    {
+      "id": "write",
+      "label": "Write and load",
+      "doc": "The file is written in full, closed and loaded.",
+      "kind": "choice"
+    },
+    {
+      "id": "same",
+      "label": "Open already?",
+      "doc": "The bytes are compared by their SHA-256 sum.",
+      "kind": "choice"
+    },
+    {
+      "id": "settle",
+      "label": "Still in use?",
+      "doc": "The count decides whether the plugin stays.",
+      "kind": "choice"
+    },
+    {
+      "id": "open",
+      "label": "Open",
+      "doc": "The plugin is loaded from its temporary file.",
+      "kind": "normal"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "closed",
+      "to": "check",
+      "event": "open",
+      "doc": "The first open.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.winapi) ?*Provider {"
+      }
+    },
+    {
+      "from": "open",
+      "to": "check",
+      "event": "open",
+      "guard": "refs < 9 && tracked",
+      "doc": "The same bytes are opened once more. They are written and loaded again before the library compares them.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "pub fn AIL_open_ASI_provider(buffer: *const anyopaque, size: u32) callconv(.winapi) ?*Provider {"
+      }
+    },
+    {
+      "from": "check",
+      "to": "settle",
+      "guard": "!looksRight",
+      "doc": "The call returns NULL.",
+      "src": { "file": "src/api/rib.zig", "at": "if (raw[0] != 'M' or raw[1] != 'Z') {" }
+    },
+    {
+      "from": "check",
+      "to": "sweep",
+      "actions": [ "inTemp = tempUsable", "tries = 0" ],
+      "doc": "On Windows the folder comes from the system, elsewhere from TMPDIR or /tmp.",
+      "src": { "file": "src/api/rib.zig", "at": "var in_tmp_dir = use_tmp_dir;" }
+    },
+    {
+      "from": "sweep",
+      "to": "name",
+      "doc": "Only files whose whole name fits the pattern are deleted.",
+      "src": { "file": "src/api/rib.zig", "at": "sweepOrphanTempImages(if (in_tmp_dir) tmp_dir.? else \".\");" }
+    },
+    {
+      "from": "name",
+      "to": "name",
+      "guard": "tries < taken && tries < 3",
+      "actions": [ "tries = tries + 1" ],
+      "doc": "The name exists, so a new one is drawn.",
+      "src": { "file": "src/api/rib.zig", "at": "occupied += 1;" }
+    },
+    {
+      "from": "name",
+      "to": "name",
+      "guard": "tries < taken && inTemp",
+      "actions": [ "inTemp = false", "tries = 0" ],
+      "doc": "Four names in a row were taken. The file goes to the current folder.",
+      "src": { "file": "src/api/rib.zig", "at": "if (occupied >= name_attempts) {" }
+    },
+    {
+      "from": "name",
+      "to": "settle",
+      "guard": "tries < taken",
+      "doc": "There is no free name in the current folder either, and the call returns NULL.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "log(\"AIL_open_ASI_provider: no free temp name after {d} collisions (last '{s}')\\n\", .{ name_attempts, path });"
+      }
+    },
+    {
+      "from": "name",
+      "to": "write",
+      "actions": [ "files = files + 1" ],
+      "doc": "The file is created, and only this user may read it.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "const temp_image_permissions: std.Io.File.Permissions = if (builtin.os.tag == .windows)"
+      }
+    },
+    {
+      "from": "write",
+      "to": "settle",
+      "guard": "!writes",
+      "actions": [ "files = files - 1" ],
+      "doc": "A file that is too short is deleted.",
+      "src": { "file": "src/api/rib.zig", "at": "if (written != raw.len) {" }
+    },
+    {
+      "from": "write",
+      "to": "settle",
+      "guard": "!loads",
+      "actions": [ "files = files - 1" ],
+      "doc": "The file is deleted and the call returns NULL.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "log(\"AIL_open_ASI_provider: loading '{s}' failed ({any})\\n\", .{ path, err });"
+      }
+    },
+    {
+      "from": "write",
+      "to": "same",
+      "calls": [ "RIB_Main" ],
+      "doc": "The plugin has been started.",
+      "src": { "file": "src/api/rib.zig", "at": "const live = p.publishImage(openmiles.Provider.imageKeyOf(raw));" }
+    },
+    {
+      "from": "same",
+      "to": "open",
+      "guard": "refs > 0",
+      "actions": [ "refs = refs + 1", "files = files - 1" ],
+      "doc": "The bytes are open already. The new copy is unloaded and its file deleted, and the game gets the old handle.",
+      "src": { "file": "src/rib/provider.zig", "at": "p.image_refs += 1;" }
+    },
+    {
+      "from": "same",
+      "to": "open",
+      "guard": "others >= 64",
+      "actions": [ "refs = 1", "tracked = false" ],
+      "doc": "The table is full. The plugin works, but the same bytes would be loaded a second time.",
+      "src": { "file": "src/rib/provider.zig", "at": "if (g_image_providers.items.len >= max_open_images) {" }
+    },
+    {
+      "from": "same",
+      "to": "open",
+      "actions": [ "refs = 1", "tracked = true" ],
+      "doc": "The bytes are entered in the table.",
+      "src": { "file": "src/rib/provider.zig", "at": "self.image_refs = 1;" }
+    },
+    {
+      "from": "open",
+      "to": "settle",
+      "event": "close",
+      "actions": [ "refs = refs - 1" ],
+      "doc": "Each open needs its own close.",
+      "src": { "file": "src/api/rib.zig", "at": "if (!provider.releaseImage()) return;" }
+    },
+    {
+      "from": "settle",
+      "to": "open",
+      "guard": "refs > 0",
+      "doc": "The plugin is still open from before.",
+      "src": { "file": "src/rib/provider.zig", "at": "if (self.image_refs > 1) {" }
+    },
+    {
+      "from": "settle",
+      "to": "closed",
+      "actions": [ "files = 0", "tracked = false" ],
+      "calls": [ "RIB_Main" ],
+      "doc": "The plugin is unloaded first, because Windows does not delete a DLL that is in use. Then the file goes.",
+      "src": { "file": "src/rib/provider.zig", "at": "if (self.temp_path) |tmp| {" }
+    }
+  ],
+  "related": [ "provider-load", "asi-codec-lookup" ],
+  "notes": [
+    "The model stops at nine opens. A temporary folder that turns out to be read-only also leads to the current folder."
+  ],
+  "findings": [
+    "No build exports this call. The code is there and tested, but a game cannot reach it.",
+    "Opening the same bytes twice runs the plugin twice. The second copy is started, compared and stopped again before the game gets the first one.",
+    "If the temporary folder cannot be used, the file lands next to the game, and the reason is printed on stderr once."
+  ]
+}

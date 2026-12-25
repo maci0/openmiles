@@ -1,0 +1,198 @@
+{
+  "id": "provider-library",
+  "title": "Counting the users of a plugin",
+  "subsystem": "plugins",
+  "kind": "protocol",
+  "summary": "The same plugin file can be asked for several times. The library loads it once and counts, and only the last RIB_free_provider_library unloads it.",
+  "since": "5",
+  "sources": [
+    { "file": "src/api/rib.zig", "symbol": "RIB_load_provider_library" },
+    { "file": "src/api/rib.zig", "symbol": "RIB_free_provider_library" },
+    { "file": "src/api/rib.zig", "symbol": "RIB_free_provider_handle" },
+    { "file": "src/root.zig", "symbol": "findLoadedProviderByPath" },
+    { "file": "src/root.zig", "symbol": "releaseFileProvider" },
+    { "file": "src/root.zig", "symbol": "adoptPlugin" },
+    { "file": "src/root.zig", "symbol": "unpublishProvider" },
+    { "file": "src/root.zig", "symbol": "max_tracked_providers" }
+  ],
+  "variables": [
+    {
+      "name": "allowed",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The path passes the check for plugin paths."
+    },
+    {
+      "name": "good",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The file can be loaded as a plugin."
+    },
+    {
+      "name": "others",
+      "role": "input",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 256,
+      "doc": "Other plugins in the list."
+    },
+    {
+      "name": "refs",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 9,
+      "doc": "Users of this plugin."
+    }
+  ],
+  "events": [
+    { "id": "load", "label": "RIB_load_provider_library", "doc": "The game asks for the plugin by its path." },
+    { "id": "scan", "label": "Plugin scan", "doc": "A scan of the game's folder finds the same file." },
+    {
+      "id": "free",
+      "label": "RIB_free_provider_library",
+      "doc": "The game gives one use back. RIB_free_provider_handle does the same."
+    },
+    { "id": "shutdown", "label": "AIL_shutdown", "doc": "The library shuts down." }
+  ],
+  "initial": "absent",
+  "states": [
+    { "id": "absent", "label": "Not loaded", "doc": "No list holds the plugin.", "kind": "normal" },
+    {
+      "id": "gate",
+      "label": "May it be loaded?",
+      "doc": "The path and the file are checked.",
+      "kind": "choice"
+    },
+    {
+      "id": "listed",
+      "label": "Loaded and listed",
+      "doc": "The plugin is found by its path and by its interfaces.",
+      "kind": "normal"
+    },
+    { "id": "last", "label": "Last user?", "doc": "The count decides.", "kind": "choice" }
+  ],
+  "transitions": [
+    {
+      "from": "absent",
+      "to": "gate",
+      "event": "load",
+      "doc": "The path is checked before the lists are searched.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "pub fn RIB_load_provider_library(path: [*:0]const u8) callconv(.c) ?*Provider {"
+      }
+    },
+    {
+      "from": "gate",
+      "to": "absent",
+      "guard": "!allowed",
+      "doc": "The call returns NULL.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "log(\"RIB_load_provider_library: refusing '{s}': not an anchored .asi/.m3d/.flt path\\n\", .{span_path});"
+      }
+    },
+    {
+      "from": "gate",
+      "to": "absent",
+      "guard": "!good",
+      "doc": "The call returns NULL.",
+      "src": {
+        "file": "src/api/rib.zig",
+        "at": "log(\"RIB_load_provider_library: loading '{s}' failed ({any})\\n\", .{ span_path, err });"
+      }
+    },
+    {
+      "from": "gate",
+      "to": "absent",
+      "guard": "others >= 256",
+      "doc": "The list is full. The plugin has run already and is unloaded again.",
+      "src": { "file": "src/root.zig", "at": "if (global_providers.items.len >= max_tracked_providers) {" }
+    },
+    {
+      "from": "gate",
+      "to": "listed",
+      "actions": [ "refs = 1" ],
+      "doc": "The game is the first user.",
+      "src": { "file": "src/api/rib.zig", "at": "p.file_refs = 1;" }
+    },
+    {
+      "from": "absent",
+      "to": "listed",
+      "event": "scan",
+      "actions": [ "refs = 1" ],
+      "doc": "The list itself counts as a user.",
+      "src": {
+        "file": "src/root.zig",
+        "at": "/// Adoption by a list is itself one open: a provider a scan adopted carries"
+      }
+    },
+    {
+      "from": "listed",
+      "to": "listed",
+      "event": "load",
+      "guard": "refs < 9",
+      "actions": [ "refs = refs + 1" ],
+      "doc": "The same handle is returned, and RIB_Main does not run again.",
+      "src": {
+        "file": "src/root.zig",
+        "at": "// so a free on another thread cannot unload the module between the search"
+      }
+    },
+    {
+      "from": "listed",
+      "to": "listed",
+      "event": "scan",
+      "doc": "A scan passes the file over and does not count.",
+      "src": { "file": "src/root.zig", "at": "if (already_loaded) continue;" }
+    },
+    {
+      "from": "listed",
+      "to": "last",
+      "event": "free",
+      "doc": "The count is looked at under a lock, so a load on another thread cannot get a dead handle.",
+      "src": { "file": "src/root.zig", "at": "pub fn releaseFileProvider(p: *Provider) bool {" }
+    },
+    {
+      "from": "last",
+      "to": "listed",
+      "guard": "refs > 1",
+      "actions": [ "refs = refs - 1" ],
+      "doc": "Somebody else still uses the plugin.",
+      "src": { "file": "src/root.zig", "at": "if (p.file_refs > 1) {" }
+    },
+    {
+      "from": "last",
+      "to": "absent",
+      "actions": [ "refs = 0" ],
+      "calls": [ "unpublishProvider", "RIB_Main" ],
+      "doc": "The plugin leaves the lists first and is unloaded then.",
+      "src": { "file": "src/root.zig", "at": "_ = startup_provider.cmpxchgStrong(p, null, .acq_rel, .acquire);" }
+    },
+    {
+      "from": "listed",
+      "to": "absent",
+      "event": "shutdown",
+      "actions": [ "refs = 0" ],
+      "doc": "The plugin is unloaded, whatever the count says.",
+      "src": { "file": "src/root.zig", "at": "for (global_providers.items) |p| p.deinit();" }
+    },
+    {
+      "from": "absent",
+      "to": "absent",
+      "event": "free",
+      "doc": "A handle that has been freed is recognised by its address and ignored.",
+      "src": { "file": "src/root.zig", "at": "if (isHandleReleased(.provider, @intFromPtr(p))) return false;" }
+    }
+  ],
+  "related": [ "plugin-path-gate", "provider-load", "plugin-scan", "handle-release-guard" ],
+  "notes": [ "The model stops at nine users." ],
+  "findings": [
+    "RIB_provider_library_handle returns the built-in provider when no plugin is starting. A game that frees that handle removes the built-in decoder from every later search."
+  ]
+}

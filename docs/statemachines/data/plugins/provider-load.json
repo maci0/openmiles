@@ -1,0 +1,262 @@
+{
+  "id": "provider-load",
+  "title": "Loading a plugin",
+  "subsystem": "plugins",
+  "kind": "lifecycle",
+  "summary": "Miles plugins are DLLs with the endings asi, m3d or flt. Loading one runs its code: first the DLL's own start, then the function RIB_Main, which tells the library what the plugin can do.",
+  "since": "5",
+  "sources": [
+    { "file": "src/rib/provider.zig", "symbol": "Provider" },
+    { "file": "src/rib/provider.zig", "symbol": "Provider.load" },
+    { "file": "src/rib/provider.zig", "symbol": "Provider.deinit" },
+    { "file": "src/rib/provider.zig", "symbol": "RIB_Main_ptr" },
+    { "file": "src/rib/provider.zig", "symbol": "current_loading_provider" },
+    { "file": "src/utils/dynlib.zig", "symbol": "DynLib" }
+  ],
+  "variables": [
+    { "name": "exists", "role": "input", "type": "bool", "init": 1, "doc": "The file is there." },
+    {
+      "name": "regular",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "It is an ordinary file, not a link, a folder or a device."
+    },
+    {
+      "name": "loads",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The operating system accepts the DLL."
+    },
+    {
+      "name": "hasMain",
+      "role": "input",
+      "type": "bool",
+      "init": 1,
+      "doc": "The DLL exports a function named RIB_Main, spelled exactly like that."
+    },
+    {
+      "name": "interfaces",
+      "role": "output",
+      "type": "int",
+      "init": 0,
+      "min": 0,
+      "max": 4,
+      "doc": "Interfaces the plugin has registered."
+    }
+  ],
+  "events": [
+    {
+      "id": "load",
+      "label": "RIB_load_provider_library",
+      "doc": "The game loads one plugin. The startup scan and AIL_open_ASI_provider come through here as well."
+    },
+    {
+      "id": "register",
+      "label": "RIB_register_interface",
+      "doc": "The plugin registers a set of functions or attributes."
+    },
+    { "id": "unregister", "label": "RIB_unregister_interface", "doc": "The plugin takes a set back." },
+    { "id": "ok", "label": "RIB_Main returns 1", "doc": "The plugin reports success." },
+    { "id": "fail", "label": "RIB_Main returns 0", "doc": "The plugin reports a failure." },
+    {
+      "id": "free",
+      "label": "RIB_free_provider_library",
+      "doc": "The last user lets the plugin go, or the library shuts down."
+    }
+  ],
+  "initial": "none",
+  "states": [
+    {
+      "id": "none",
+      "label": "Not loaded",
+      "doc": "The library has no handle for this file.",
+      "kind": "normal"
+    },
+    {
+      "id": "check",
+      "label": "Check the file",
+      "doc": "Loading a DLL runs it, so the file is looked at first.",
+      "kind": "choice"
+    },
+    {
+      "id": "open",
+      "label": "Hand it to the system",
+      "doc": "The system loads the DLL and the DLLs it needs.",
+      "kind": "choice"
+    },
+    {
+      "id": "starting",
+      "label": "RIB_Main (up) runs",
+      "doc": "The library remembers for this thread which plugin is starting, so the calls it makes land in the right place.",
+      "kind": "normal"
+    },
+    { "id": "loaded", "label": "Loaded", "doc": "The plugin has a handle.", "kind": "normal" },
+    {
+      "id": "leave",
+      "label": "Has RIB_Main?",
+      "doc": "A plugin that was started is also told to stop.",
+      "kind": "choice"
+    },
+    {
+      "id": "stopping",
+      "label": "RIB_Main (down) runs",
+      "doc": "The plugin cleans up while its code is still in memory.",
+      "kind": "normal"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "none",
+      "to": "check",
+      "event": "load",
+      "actions": [ "interfaces = 0" ],
+      "doc": "The name is first matched against the spelling on disk.",
+      "src": {
+        "file": "src/rib/provider.zig",
+        "at": "pub fn load(allocator: std.mem.Allocator, path: []const u8) !*Provider {"
+      }
+    },
+    {
+      "from": "check",
+      "to": "none",
+      "guard": "exists && !regular",
+      "doc": "A link could lead anywhere, so it is refused, not followed.",
+      "src": { "file": "src/rib/provider.zig", "at": "if (st.kind != .file) {" }
+    },
+    {
+      "from": "check",
+      "to": "open",
+      "doc": "A missing file is left to the system, which gives the better error.",
+      "src": { "file": "src/rib/provider.zig", "at": "if (stat_err != error.FileNotFound) {" }
+    },
+    {
+      "from": "open",
+      "to": "none",
+      "guard": "!exists || !loads",
+      "doc": "The load fails. The log names the plugin and the system's error.",
+      "src": { "file": "src/rib/provider.zig", "at": "var lib = DynLib.open(resolved_path) catch |err| {" }
+    },
+    {
+      "from": "open",
+      "to": "starting",
+      "guard": "hasMain",
+      "calls": [ "RIB_Main" ],
+      "doc": "The plugin is called with its handle and with three functions it can use.",
+      "src": {
+        "file": "src/rib/provider.zig",
+        "at": "const status = rib_main(self.handle, 1, rib_alloc_provider_handle, rib_register_interface, rib_unregister_interface);"
+      }
+    },
+    {
+      "from": "open",
+      "to": "loaded",
+      "doc": "There is no RIB_Main. The plugin counts as loaded, with no interfaces unless its DLL start has registered some.",
+      "src": {
+        "file": "src/rib/provider.zig",
+        "at": "// No RIB_Main: the load succeeds and the provider is adopted, but"
+      }
+    },
+    {
+      "from": "starting",
+      "to": "starting",
+      "event": "register",
+      "guard": "interfaces < 4",
+      "actions": [ "interfaces = interfaces + 1" ],
+      "doc": "The set is stored with the plugin that is starting.",
+      "src": {
+        "file": "src/rib/provider.zig",
+        "at": "const iface = p.registerInterface(z_name, entry_count, entries) catch |err| {"
+      }
+    },
+    {
+      "from": "starting",
+      "to": "loaded",
+      "event": "ok",
+      "doc": "The handle is ready.",
+      "src": {
+        "file": "src/rib/provider.zig",
+        "at": "// As in init: without a live entry, a released record left at this"
+      }
+    },
+    {
+      "from": "starting",
+      "to": "loaded",
+      "event": "fail",
+      "doc": "The failure is logged and nothing else. The plugin stays loaded.",
+      "src": {
+        "file": "src/rib/provider.zig",
+        "at": "log(\"Provider.load: RIB_Main in '{s}' reported failure (returned 0)\\n\", .{name});"
+      }
+    },
+    {
+      "from": "loaded",
+      "to": "leave",
+      "event": "free",
+      "doc": "The handle is taken off the list of live handles, so a second free does nothing.",
+      "src": {
+        "file": "src/rib/provider.zig",
+        "at": "if (!handle_registry.claimHandleRelease(.provider, @intFromPtr(self))) {"
+      }
+    },
+    {
+      "from": "leave",
+      "to": "stopping",
+      "guard": "hasMain",
+      "calls": [ "RIB_Main" ],
+      "doc": "The plugin is called once more.",
+      "src": {
+        "file": "src/rib/provider.zig",
+        "at": "if (rib_main(self.handle, 0, rib_alloc_provider_handle, rib_register_interface, rib_unregister_interface) == 0) {"
+      }
+    },
+    {
+      "from": "leave",
+      "to": "none",
+      "actions": [ "interfaces = 0" ],
+      "doc": "There is nobody to tell. The DLL is unloaded.",
+      "src": { "file": "src/rib/provider.zig", "at": "if (self.source_path) |sp| self.allocator.free(sp);" }
+    },
+    {
+      "from": "stopping",
+      "to": "stopping",
+      "event": "unregister",
+      "guard": "interfaces > 0",
+      "actions": [ "interfaces = interfaces - 1" ],
+      "doc": "The set is removed.",
+      "src": { "file": "src/rib/provider.zig", "at": "p.unregisterInterfaceHandle(handle);" }
+    },
+    {
+      "from": "stopping",
+      "to": "none",
+      "event": "ok",
+      "actions": [ "interfaces = 0" ],
+      "doc": "The DLL is unloaded and what is left of its interfaces is freed.",
+      "src": {
+        "file": "src/rib/provider.zig",
+        "at": "// Delete the temp image only after unload: Windows locks loaded DLLs,"
+      }
+    },
+    {
+      "from": "stopping",
+      "to": "none",
+      "event": "fail",
+      "actions": [ "interfaces = 0" ],
+      "doc": "The failure is logged and the DLL is unloaded anyway.",
+      "src": {
+        "file": "src/rib/provider.zig",
+        "at": "log(\"Provider.deinit: RIB_Main in '{s}' reported failure while unloading\\n\", .{self.name});"
+      }
+    }
+  ],
+  "related": [ "plugin-path-gate", "plugin-scan", "provider-library", "rib-interface-register", "asi-image" ],
+  "notes": [
+    "A plugin on disk that needs another DLL finds it next to itself, next to the game, or in the system folder. The current folder and PATH are not searched."
+  ],
+  "findings": [
+    "Genuine 32-bit plugins do not export the plain name RIB_Main. The plugins of Miles 6.1 to 7.2 export _RIB_Main@8, and those of 9.3 export _RIB_Main@20, so the lookup here misses all of them. Such a plugin loads and never registers anything. The 64-bit plugins use the plain name.",
+    "The Miles 5 plugins export nothing at all and register while their DLL starts, through calls into mss32.dll.",
+    "A plugin that reports failure is kept. In the SDK source it is unloaded."
+  ]
+}
