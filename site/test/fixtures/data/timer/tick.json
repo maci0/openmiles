@@ -1,0 +1,28 @@
+{
+  "id": "tick",
+  "title": "Timer tick",
+  "subsystem": "timer",
+  "kind": "dispatcher",
+  "summary": "A timer calls the game back at a fixed rate once it has been given a period and started.",
+  "sources": [{ "file": "src/voice.zig", "symbol": "Timer.start" }],
+  "variables": [
+    { "name": "hz", "role": "input", "type": "int", "init": 0, "min": 0, "max": 1000, "doc": "Rate the game asked for, in calls per second." },
+    { "name": "calls", "role": "output", "type": "int", "init": 0, "doc": "Callbacks delivered since the timer started." }
+  ],
+  "events": [
+    { "id": "start", "label": "AIL_start_timer", "doc": "The game starts the timer." },
+    { "id": "stop", "label": "AIL_stop_timer", "doc": "The game stops the timer." },
+    { "id": "period", "label": "Period elapses", "doc": "One period has passed." }
+  ],
+  "initial": "stopped",
+  "states": [
+    { "id": "stopped", "label": "Stopped", "doc": "The timer thread is asleep." },
+    { "id": "running", "label": "Running", "doc": "The timer thread wakes once per period." }
+  ],
+  "transitions": [
+    { "from": "stopped", "to": "running", "event": "start", "guard": "hz > 0", "actions": ["calls = 0"], "doc": "A timer with a rate starts to run.", "src": { "file": "src/voice.zig", "at": "self.running = true;" } },
+    { "from": "running", "to": "stopped", "event": "stop", "doc": "The timer thread goes back to sleep.", "src": { "file": "src/voice.zig", "at": "self.running = false;" } },
+    { "from": "running", "to": "running", "event": "period", "actions": ["calls = calls + 1"], "doc": "The game's callback runs once.", "src": { "file": "src/voice.zig", "at": "running: bool = false," } }
+  ],
+  "related": ["voice"]
+}

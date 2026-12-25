@@ -41,3 +41,7 @@ docs/*.png -text
 docs/*.ico -text
 docs/*.icns -text
 docs/*.svg text eol=lf
+
+# Website sources and generated brand assets, same rules as docs/.
+site/**/*.png -text
+site/**/*.svg text eol=lf

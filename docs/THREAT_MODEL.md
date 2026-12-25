@@ -20,7 +20,7 @@ still refuses only a non-integer epoch (`build.zig:681 SOURCE_DATE_EPOCH`)
 and stamps no zip entry, so no ceiling binds there; GNU tar (>=1.35)
 and coreutils (>=9.4) floors bind beside accepted BSD builds and are
 inventoried in the SBOM (`Makefile:777 TAR_MIN_VERSION`,
-`Makefile:782 COREUTILS_MIN_VERSION`, `scripts/gen_sbom.py:206 TAR_MIN_VERSION`,
+`Makefile:782 COREUTILS_MIN_VERSION`, `scripts/gen_sbom.py:209 TAR_MIN_VERSION`,
 `scripts/check_toolchain_pins.py:95 TAR_MIN_VERSION`); the shipped
 32-bit x86 targets join `CROSS_TARGETS`, gated in the throwaway-prefix
 sweep rather than only the Windows DLL build (`Makefile:492 CROSS_TARGETS`);
@@ -89,7 +89,7 @@ concurrent repeat soundfont load/unload and sample start are claimed
 once (`src/engine/midi.zig:797 loadSoundfont`,
 `src/engine/digital.zig:2549 cmpxchgStrong`); SBOM components key to
 upstream `pkg:github` repositories
-(`scripts/gen_sbom.py:338 purl`); a raw `zig build` refuses an
+(`scripts/gen_sbom.py:341 purl`); a raw `zig build` refuses an
 invalid `SOURCE_DATE_EPOCH` (`build.zig:681 SOURCE_DATE_EPOCH`); and an
 unknown `make` target exits 2 (`Makefile:1058 exit`). No
 `SECURITY.md` claim was contradicted; its `AIL_set_error` sentence is
@@ -1151,7 +1151,7 @@ Gaps:
   (`scripts/check_toolchain_pins.py:95 TAR_MIN_VERSION`), and both are
   inventoried in the SBOM with a GNU-or-BSD constraint so a scanner does
   not read the floor as a requirement on every host
-  (`scripts/gen_sbom.py:206 TAR_MIN_VERSION`). Ambient zip
+  (`scripts/gen_sbom.py:209 TAR_MIN_VERSION`). Ambient zip
   steering rides the same set: Info-ZIP reads `ZIPOPT` (flags, e.g. `-0`
   changes compression; verified: steered archive bytes differ) and `ZIP`
   (the archive path) on every run, so a direct `zig build` refuses both
@@ -1422,7 +1422,7 @@ Gaps:
 | Orphan temp-image sweep on open, exact shape only | `src/api/rib.zig:362 sweepOrphanTempImages`, `src/api/rib.zig:431 isTempImageName` | Dead-process temp images accumulating; a wider glob would delete game-owned files, and a symlink with the orphan shape would delete its target. Sweep skips non-regular files (`src/api/rib.zig:375 file`), so a symlink with that shape is never unlinked through |
 | Driver-list unlink on provider free, every live driver | `src/root.zig:847 removeFirst` | Freed scan module handed out again or freed twice from any live driver's list; the driver-table snapshot is a stack copy capped at `max_tracked_drivers`, so it cannot fail |
 | Release PE hardening asserted, stack canaries | `build.zig:507 stackCanariesFor`, `.github/workflows/release.yml:497 DYNAMIC_BASE` | Memory-corruption exploitability in the shipped x86-windows ReleaseFast DLL: ASLR (`DYNAMIC_BASE`) and NX (`NX_COMPAT`) asserted on the built image before publish, stack canaries on non-Debug builds; the shipped-library linker settings are stated explicitly in `build.zig` rather than left to linker defaults (`build.zig:982 link_z_relro`, `build.zig:983 link_z_lazy`, `build.zig:987 linker_dynamicbase`, `build.zig:993 link_z_notext`), so a Zig bump flipping a default fails review instead of shipping unhardened; the installed test mock plugin states the same PE flags (`build.zig:1333 linker_dynamicbase`, `build.zig:1334 link_z_notext`), so that one installed library does not rely on the LLD default either. GUARD_CF is asserted absent (no Zig 0.17.1 option; `.github/workflows/release.yml:508 GUARD_CF`), so control-flow guard is a named gap on a toolchain bump, not a claimed control |
-| Release ELF hardening asserted (Linux `.so`) | `build.zig:982 link_z_relro`, `Makefile:613 check-install-set`, `Makefile:639 GNU_RELRO`, `Makefile:645 BIND_NOW`, `Makefile:646 TEXTREL` | Memory-corruption exploitability in the shipped Linux ReleaseFast library: full RELRO (`GNU_RELRO` + `BIND_NOW`) and a non-executable `GNU_STACK` asserted with a pinned `readelf` (`OBJDUMP_VERSION`) before the install set is accepted, and a `TEXTREL` dynamic relocation refused so the text segment stays read-only; stated explicitly in `build.zig` (`build.zig:982 link_z_relro`, `build.zig:983 link_z_lazy`, `build.zig:993 link_z_notext`), so a Zig bump flipping the linker default fails review instead of shipping unhardened. The installed test mock plugin (`bin/plugins/mock.asi`, built into the same throwaway prefix by the `install-harness` step) is asserted the same way in the same gate, so its stated flags (`build.zig:1304 mock_asi`) are read back, not trusted. `readelf` is declared in the SBOM and setup gates (`scripts/gen_sbom.py:870 main`) |
+| Release ELF hardening asserted (Linux `.so`) | `build.zig:982 link_z_relro`, `Makefile:613 check-install-set`, `Makefile:639 GNU_RELRO`, `Makefile:645 BIND_NOW`, `Makefile:646 TEXTREL` | Memory-corruption exploitability in the shipped Linux ReleaseFast library: full RELRO (`GNU_RELRO` + `BIND_NOW`) and a non-executable `GNU_STACK` asserted with a pinned `readelf` (`OBJDUMP_VERSION`) before the install set is accepted, and a `TEXTREL` dynamic relocation refused so the text segment stays read-only; stated explicitly in `build.zig` (`build.zig:982 link_z_relro`, `build.zig:983 link_z_lazy`, `build.zig:993 link_z_notext`), so a Zig bump flipping the linker default fails review instead of shipping unhardened. The installed test mock plugin (`bin/plugins/mock.asi`, built into the same throwaway prefix by the `install-harness` step) is asserted the same way in the same gate, so its stated flags (`build.zig:1304 mock_asi`) are read back, not trusted. `readelf` is declared in the SBOM and setup gates (`scripts/gen_sbom.py:873 main`) |
 | Ambient tar steering dropped before extraction | `Makefile:110 unexport`, `.github/workflows/ci.yml:92 unset`, `.github/workflows/release.yml:91 unset`, `scripts/check_toolchain_pins.py:193 AMBIENT_STEERING` | A job-level `TAR_OPTIONS` (for example `--absolute-names`) or `GZIP`/`XZ_DEFAULTS`/`XZ_OPT` steering `tar -xf`/`-xzf`/`-xJf` past the reviewed flags in the repro mirror or a toolchain download extraction; `make` unexports and both workflows unset the same set, and the names ride the five-copy `AMBIENT_STEERING` drift check (section 4), so a tar variable added to one copy only fails `make check-pins` |
 | Shipped-mode gate for timed/run compiles | `Makefile:907 check-build-modes`, `scripts/check_build_modes.py:65 SHIPPED` | A timing, benchmark, profile, or run command (`zig build` defaults to Debug) reading as shipped evidence while running unoptimized code, or a shipped-compile command silently losing `-Doptimize=ReleaseFast`; the gate fails it unless the step is a named unoptimized use (`scripts/check_build_modes.py:89 UNOPTIMIZED_OK`: the Debug edit loop, `compile-all`, sanitize, baseline-ISA). The sanitize and v4 exemptions are token-bounded (`_SANITIZE_RE` at `scripts/check_build_modes.py:100 _SANITIZE_RE`: bare or `=true` only, so `=false` exempting nothing; `_UNOPTIMIZED_VERSION_RE` at `scripts/check_build_modes.py:99 _UNOPTIMIZED_VERSION_RE`: the whole `4` value, either separator spelling, so `4x`/`44` exempt nothing), and single-quoted Python `zig build` argv lists are read like double-quoted ones (`_python_argv_lines` at `scripts/check_build_modes.py:192 _python_argv_lines`) |
 | Release attested pre-publish, draft, fail-on-unmatched | `.github/workflows/release.yml:655 provenance`, `.github/workflows/release.yml:677 draft` | Substituted/stale zip unverifiable; SHA256SUMS proves consistency, not origin |
@@ -1440,7 +1440,7 @@ Gaps:
 | Log-record forge neutralization: CR/LF/ESC/C1/bidi controls in names scrubbed, only the call-site terminator survives | `src/utils/logger.zig:682 sanitizeText`, `src/utils/logger.zig:750 neutralizeCodepoint`, `src/utils/logger.zig:904 formatRecord` | A crafted asset/VFS name forging a second log line or driving a terminal escape when the debug log is read. The same sanitized record is the one sent to the Windows debug stream (`src/utils/logger.zig:1014 OutputDebugStringW`). |
 | Step-type range check, header depth limit, `wlimit`-bounded string copies | `src/engine/event.zig:512 copyString` | Crafted event bytecode |
 | Vendored-header provenance gate (40-hex commit, approved host and repository, digest, SBOM in lint) | `scripts/check_vendored.py:63 COMMIT_RE`, `scripts/check_vendored.py:78 SOURCE_HOSTS`, `scripts/check_vendored.py:79 SOURCE_REPOS` | Swapped header shipping silently. Digest proves bytes, not origin; commit+host+repo bind reviewed upstream. Rewriting digests to match is a reviewed-diff gate, not prevented by code alone. |
-| SBOM components keyed to upstream `pkg:github` repositories | `scripts/gen_sbom.py:338 purl`, `scripts/gen_sbom.py:761 purl`, `SBOM.cdx.json:280 purl` | A `pkg:generic` component naming no repository a GHSA/OSV scanner can match, so a known-vulnerable vendored header reads clean; the unversioned `c89atomic` section claiming a fabricated `@unknown` release instead of a versionless purl. Owner/repo come from the recorded Source (already host/repo-restricted); a non-GitHub source fails generation rather than losing its namespace |
+| SBOM components keyed to upstream `pkg:github` repositories | `scripts/gen_sbom.py:341 purl`, `scripts/gen_sbom.py:764 purl`, `SBOM.cdx.json:280 purl` | A `pkg:generic` component naming no repository a GHSA/OSV scanner can match, so a known-vulnerable vendored header reads clean; the unversioned `c89atomic` section claiming a fabricated `@unknown` release instead of a versionless purl. Owner/repo come from the recorded Source (already host/repo-restricted); a non-GitHub source fails generation rather than losing its namespace |
 | Capture ring bounded, pre-allocated, no allocation on audio thread | `src/engine/input.zig:33 max_buffer_bytes`, `src/engine/input.zig:146 captureCallback` | Unbounded mic retention, callback allocator stall. Does not mitigate consent/privacy. |
 | Handle-stream RIFF size rejection, 256 MiB | `src/api/stream.zig:173 BadRiffSize` | Handle-named stream allocating past cap from lying RIFF body. Handle itself is caller-trusted. |
 | `AIL_sprintf` output ceiling, 4096 | `src/bindings/c_impl.c:49 AIL_SPRINTF_MAX` | Unbounded formatted output length. Over-long output refused whole (empty result); a caller buffer smaller than the documented 4096 still overruns on short output, which the length-less ABI cannot prevent. |
@@ -1500,7 +1500,7 @@ Single points of failure:
   in-tree parser that runs on a just-loaded plugin image before the OS
   loader returns; its bounds (`src/utils/dynlib.zig:88 programHeaderTableFits`,
   `src/utils/dynlib.zig:229 dyn_entries`) carry threat 4 alone.
-- SBOM generation (`scripts/gen_sbom.py:870 main`) derives the inventory
+- SBOM generation (`scripts/gen_sbom.py:873 main`) derives the inventory
   from `deps/README.md` provenance, `deps/SHA256SUMS` digests, the pip pins,
   the Makefile pins, and the workflow actions; a vendored file that stops
   recording provenance fails generation, and `--check` fails lint on a stale
@@ -2140,7 +2140,7 @@ Fixed classes likely to recur where the same shape survives:
   path, which stamps none. GNU tar and coreutils ran every extraction and
   digest check with no floor and no SBOM entry; both now carry floors
   beside accepted BSD builds and an SBOM component
-  (`Makefile:777 TAR_MIN_VERSION`, `scripts/gen_sbom.py:206 TAR_MIN_VERSION`).
+  (`Makefile:777 TAR_MIN_VERSION`, `scripts/gen_sbom.py:209 TAR_MIN_VERSION`).
   A new entry point consuming an epoch or invoking tar/coreutils without
   the ceiling/floor reopens it.
 - Single-word assumption on a multi-word filter. `make test1 <filter>`

@@ -1,0 +1,43 @@
+/* Reissue tokens. Contract: site/DESIGN.md. */
+@font-face {
+  font-family: "Archivo";
+  src: url("./fonts/archivo.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Besley";
+  src: url("./fonts/besley.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Martian Mono";
+  src: url("./fonts/martian-mono.woff2") format("woff2");
+  font-weight: 100 800;
+  font-stretch: 75% 112.5%;
+  font-display: swap;
+}
+
+:root {
+  --ink: #121314;
+  --stock: #eff1ee;
+  --stock-2: #dfe3df;
+  --vermilion: #f4411f;
+  --marigold: #ffb700;
+  --cobalt: #1a38d6;
+  --viridian: #00734f;
+  --rose: #f6a3b7;
+  --lime: #c9dc2f;
+  --sky: #7fc6f1;
+  --plum: #571a49;
+
+  --sans: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --serif: "Besley", Rockwell, Georgia, serif;
+  --mono: "Martian Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --fast: 140ms;
+  --rule: 2px;
+}

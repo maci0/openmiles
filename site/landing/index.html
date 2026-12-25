@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenMiles: an open mss32.dll for old Windows games</title>
+<meta name="description" content="OpenMiles is a clean-room, open-source replacement for the Miles Sound System DLL. Put its mss32.dll in the game folder and old Windows games keep their sound on modern systems and Wine.">
+<link rel="canonical" href="https://maci0.github.io/openmiles/">
+<meta name="theme-color" content="#f4411f">
+<meta name="color-scheme" content="light">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="OpenMiles">
+<meta property="og:url" content="https://maci0.github.io/openmiles/">
+<meta property="og:title" content="OpenMiles: an open mss32.dll for old Windows games">
+<meta property="og:description" content="A drop-in mss32.dll, so old Windows games keep their sound on modern systems and Wine.">
+<meta property="og:image" content="https://maci0.github.io/openmiles/shared/brand/og.png">
+<meta property="og:image:alt" content="OpenMiles">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="shared/brand/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="shared/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="shared/tokens.css">
+<link rel="stylesheet" href="{{style}}">
+<script>document.documentElement.classList.add("js")</script>
+<script type="module" src="{{app}}"></script>
+</head>
+<body>
+<a class="skip" href="#install">Skip to the install steps</a>
+
+<header class="hero">
+  <div class="sleeve">
+    <nav aria-label="Main">
+      <a href="#install">Install</a>
+      <a href="#catalogue">Catalogue</a>
+      <a class="spare" href="#sides">Limits</a>
+      <a href="./atlas/">Atlas</a>
+      <a href="https://github.com/maci0/openmiles">GitHub</a>
+    </nav>
+    <h1>{{wordmark}}</h1>
+  </div>
+
+  <div class="obi">
+    <p class="lead">A drop-in <code>mss32.dll</code>, so old Windows games keep their sound on modern systems and Wine.</p>
+    <a class="band download" href="https://github.com/maci0/openmiles/releases/latest">
+      <span>Download for Windows</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4v9h5l-7 8-7-8h5zM3 20h18v3H3z"/></svg>
+    </a>
+    <div class="player" id="player">
+      <button class="band play" type="button">
+        <span class="play-label">Play</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="icon-play" d="M4 2v20l17-10z"/><path class="icon-pause" d="M4 2h6v20H4zM14 2h6v20h-6z"/></svg>
+      </button>
+      <div class="readout">
+        <p class="asked"><code>AIL_sample_status(S)</code> returns <code class="number">2</code></p>
+        <p class="status">SMP_DONE</p>
+        <p class="meaning" role="status">Never played. Miles calls that done.</p>
+      </div>
+      <div class="more">
+        <button type="button" data-call="stop">Stop</button>
+        <button type="button" data-call="end">End</button>
+      </div>
+      <ol class="log" aria-label="Calls made so far"></ol>
+      <p class="fine">A model of the DLL's sample handle and a loop written for this page, both running in your browser. It is not the DLL.</p>
+    </div>
+    <noscript><p class="fine">The player and the record crate need JavaScript. Everything else on this page works without it.</p></noscript>
+  </div>
+</header>
+
+<main>
+<section class="install" id="install" aria-labelledby="install-title">
+  <div class="install-head">
+    <h2 id="install-title">Drop it in</h2>
+    <p>Old games that used the Miles Sound System keep a file called <code>mss32.dll</code> beside the program. You swap that one file.</p>
+  </div>
+  <ol class="steps">
+    <li>
+      {{pictogram1}}
+      <h3>Download</h3>
+      <p>Get the zip from the <a href="https://github.com/maci0/openmiles/releases/latest">latest release</a> and open it. The file you need is <code>mss32.dll</code>.</p>
+    </li>
+    <li>
+      {{pictogram2}}
+      <h3>Rename</h3>
+      <p>In the game’s folder, find its own <code>mss32.dll</code> and rename it <code>mss32-original.dll</code>. That is your way back.</p>
+    </li>
+    <li>
+      {{pictogram3}}
+      <h3>Copy</h3>
+      <p>Copy the new <code>mss32.dll</code> into the same folder. On Linux, add a second copy named <code>MSS32.DLL</code>, because capitals count there.</p>
+    </li>
+    <li>
+      {{pictogram4}}
+      <h3>Run</h3>
+      <p>Start the game as you always did, on Windows or through Wine. To undo it, delete the new file and give the old one its name back.</p>
+    </li>
+  </ol>
+  <div class="aside"><p>The zip holds the version 9 build. To see which Miles your game shipped with, right-click its original <code>mss32.dll</code>, choose Properties, then Details, and read the file version. If it is older, the <a href="#catalogue">catalogue</a> has the build that matches.</p></div>
+</section>
+
+<section class="catalogue" id="catalogue" aria-labelledby="catalogue-title">
+  <div class="crate">
+    <div class="crate-head">
+      <h2 id="catalogue-title">Eight <br>pressings <br>of one <br>DLL</h2>
+      <p>Miles changed its functions from release to release, and a game only finds the ones it was built for. Each build exports the names of one release.</p>
+    </div>
+    <div class="stage">
+      <div class="sleeves" role="tablist" aria-label="Miles versions">
+{{sleeves}}
+      </div>
+    </div>
+    <div class="lip">
+      <button type="button" class="flip" data-flip="-1" aria-label="Newer version"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 2v20L3 12z"/></svg></button>
+      <p class="fine-pointer">Drag, or use the arrow keys</p>
+      <p class="touch">Swipe to flip</p>
+      <button type="button" class="flip" data-flip="1" aria-label="Older version"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v20l13-10z"/></svg></button>
+    </div>
+  </div>
+  <div class="notes">
+{{notes}}
+  </div>
+</section>
+
+<section class="sides" id="sides" aria-labelledby="sides-title">
+  <h2 id="sides-title" class="visually-hidden">What plays and what does not</h2>
+  <div class="side a">
+    <b class="letter" aria-hidden="true">A</b>
+    <h3>Side A plays</h3>
+    <ul>
+      <li><strong>Samples and streams</strong> WAV, MP3 and FLAC, with volume, pan, pitch and loops.</li>
+      <li><strong>MIDI and XMIDI</strong> Real-time synthesis from an SF2 SoundFont, with loops, branches and beat callbacks.</li>
+      <li><strong>3D sound</strong> Distance, Doppler, cones, obstruction and occlusion.</li>
+      <li><strong>Low-pass and reverb</strong> For each sample, in real time.</li>
+      <li><strong>Plugins</strong> External <code>.asi</code> files load on version 5 and later.</li>
+    </ul>
+    <p>One game is on the tested list so far: Europa 1400: The Guild, Gold Edition.</p>
+  </div>
+  <svg class="disc" viewBox="0 0 1000 1000" aria-hidden="true">
+    <path class="half-a" d="M500 0a500 500 0 0 0 0 1000z"/>
+    <path class="half-b" d="M500 0a500 500 0 0 1 0 1000z"/>
+    <path class="cut" d="{{cut}}"/>
+    <path class="blank" d="{{blank}}"/>
+    <path class="label-a" d="M500 340a160 160 0 0 0 0 320z"/>
+    <path class="label-b" d="M500 340a160 160 0 0 1 0 320z"/>
+    <path class="hole-a" d="M500 486a14 14 0 0 0 0 28z"/>
+    <path class="hole-b" d="M500 486a14 14 0 0 1 0 28z"/>
+  </svg>
+  <div class="side b">
+    <b class="letter" aria-hidden="true">B</b>
+    <h3>Side B is silent</h3>
+    <ul>
+      <li><strong>Events, versions 8 and 9</strong> A game can start one, time it and ask about it. No sound comes out: events are not wired to the mixer yet.</li>
+      <li><strong>CD audio</strong> The game finds a drive and can press play. The drive is empty and stays quiet, so the game carries on without its CD music.</li>
+      <li><strong>Ogg Vorbis</strong> No Vorbis decoder is built in. Samples need the game's own <code>Mssogg.asi</code>. Streamed Ogg files stay silent even with it.</li>
+      <li><strong>Bink Audio and Voxware speech</strong> Not decoded.</li>
+    </ul>
+    <p>Every function has a row in the <a href="https://github.com/maci0/openmiles/blob/main/docs/API_STATUS.md">status list</a>.</p>
+  </div>
+</section>
+
+<section class="atlas" id="atlas" aria-labelledby="atlas-title">
+  <div class="atlas-head">
+    <h2 id="atlas-title">Know the <br>state it is in</h2>
+    <div>
+      <p>This is one handle, the sample at the top of the page. A game steers it with four calls and reads back one number. Pause is the engine’s own step, used for streams: the sample goes quiet and still reports playing.</p>
+      <a class="enter" href="./atlas/">Open the state machine atlas</a>
+    </div>
+  </div>
+  <figure>
+    {{machine}}
+    <figcaption class="visually-hidden">Sample states. Done, SMP_DONE, goes to playing on start or resume. Playing, SMP_PLAYING, goes to paused on pause, to stopped on stop, and to done on end or when the last loop ends. Paused still reports SMP_PLAYING; it goes back to playing on resume or start, to stopped on stop, and to done on end. Stopped, SMP_STOPPED, goes to playing on start or resume.</figcaption>
+  </figure>
+  <fieldset class="calls" aria-label="Calls on the sample">
+    <button type="button" data-call="start">AIL_start_sample</button>
+    <button type="button" data-call="pause">Sample.pause</button>
+    <button type="button" data-call="resume">AIL_resume_sample</button>
+    <button type="button" data-call="stop">AIL_stop_sample</button>
+    <button type="button" data-call="end">AIL_end_sample</button>
+  </fieldset>
+</section>
+</main>
+
+<footer class="colophon">
+  <h2>Colophon</h2>
+  <div class="credits">
+    <p class="licence">OpenMiles is free software under the <a href="https://github.com/maci0/openmiles/blob/main/LICENSE">GNU General Public License</a>, version 2 or any later version.</p>
+    <p>It is a clean-room reimplementation, written in <a href="https://ziglang.org/">Zig</a>, and contains no code from the original Miles Sound System. It is not affiliated with RAD Game Tools or Epic Games.</p>
+    <dl>
+      <div><dt>Output, decoding, mixing, 3D</dt><dd><a href="https://github.com/mackron/miniaudio">miniaudio</a> 0.11.25, MIT-0 or public domain</dd></div>
+      <div><dt>SoundFont synthesis</dt><dd><a href="https://github.com/schellingb/TinySoundFont">TinySoundFont</a> 0.9, MIT</dd></div>
+      <div><dt>MIDI files</dt><dd>TinyMidiLoader 0.7, zlib</dd></div>
+      <div><dt>Type</dt><dd>Archivo, Besley and Martian Mono, SIL Open Font License</dd></div>
+      <div><dt>Sound on this page</dt><dd>“Drop-in”, sixteen bars, computed in your browser from arithmetic</dd></div>
+    </dl>
+    <ul class="links">
+      <li><a href="https://github.com/maci0/openmiles">Source</a></li>
+      <li><a href="https://github.com/maci0/openmiles/releases">Releases</a></li>
+      <li><a href="https://github.com/maci0/openmiles/blob/main/CHANGELOG.md">Changelog</a></li>
+      <li><a href="https://github.com/maci0/openmiles/issues">Report a problem</a></li>
+      <li><a href="https://github.com/maci0/openmiles/blob/main/CONTRIBUTING.md">Contribute</a></li>
+      <li><a href="./atlas/">Atlas</a></li>
+    </ul>
+  </div>
+  {{footmark}}
+</footer>
+
+<div class="mini" hidden>
+  {{mark}}
+  <span class="mini-status">SMP_PLAYING</span>
+  <button type="button" class="mini-toggle">Pause</button>
+  <button type="button" data-call="stop">Stop</button>
+</div>
+</body>
+</html>

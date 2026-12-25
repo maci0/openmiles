@@ -147,13 +147,16 @@ PIP_HASH_RE = re.compile(r"--hash=sha256:([0-9a-f]{64})")
 ZON_VERSION_RE = re.compile(r'^\s*\.version\s*=\s*"([^"]*)"', re.MULTILINE)
 
 # The license of each SHA-pinned GitHub Action, from its upstream repository
-# (all five MIT), so scanners match them like the pip pins. An action with no
+# (all MIT), so scanners match them like the pip pins. An action with no
 # entry fails the generator instead of entering the inventory unlicensed.
 ACTION_LICENSES = {
     "actions/attest-build-provenance": "MIT",
     "actions/cache": "MIT",
     "actions/checkout": "MIT",
+    "actions/deploy-pages": "MIT",
     "actions/upload-artifact": "MIT",
+    "actions/upload-pages-artifact": "MIT",
+    "oven-sh/setup-bun": "MIT",
     "softprops/action-gh-release": "MIT",
 }
 

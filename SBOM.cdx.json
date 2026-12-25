@@ -1301,6 +1301,43 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:github/actions/deploy-pages@5.0.1",
+      "name": "deploy-pages",
+      "version": "5.0.1",
+      "scope": "excluded",
+      "purl": "pkg:github/actions/deploy-pages@5.0.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "368f82528645a54fb793d4d04e342629a3f51346"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/actions/deploy-pages/commit/368f82528645a54fb793d4d04e342629a3f51346"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        },
+        {
+          "name": "openmiles:action-owner",
+          "value": "actions"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:github/actions/upload-artifact@7.0.2",
       "name": "upload-artifact",
       "version": "7.0.2",
@@ -1333,6 +1370,80 @@
         {
           "name": "openmiles:action-owner",
           "value": "actions"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:github/actions/upload-pages-artifact@5.0.1",
+      "name": "upload-pages-artifact",
+      "version": "5.0.1",
+      "scope": "excluded",
+      "purl": "pkg:github/actions/upload-pages-artifact@5.0.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "184611a949513b20f61dfa428290541c8711cfdf"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/actions/upload-pages-artifact/commit/184611a949513b20f61dfa428290541c8711cfdf"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        },
+        {
+          "name": "openmiles:action-owner",
+          "value": "actions"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:github/oven-sh/setup-bun@2.2.0",
+      "name": "setup-bun",
+      "version": "2.2.0",
+      "scope": "excluded",
+      "purl": "pkg:github/oven-sh/setup-bun@2.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "0c5077e51419868618aeaa5fe8019c62421857d6"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/oven-sh/setup-bun/commit/0c5077e51419868618aeaa5fe8019c62421857d6"
+        }
+      ],
+      "properties": [
+        {
+          "name": "openmiles:shipped-in-release",
+          "value": "false"
+        },
+        {
+          "name": "openmiles:action-owner",
+          "value": "oven-sh"
         }
       ]
     },
@@ -1500,7 +1611,19 @@
       "dependsOn": []
     },
     {
+      "ref": "pkg:github/actions/deploy-pages@5.0.1",
+      "dependsOn": []
+    },
+    {
       "ref": "pkg:github/actions/upload-artifact@7.0.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:github/actions/upload-pages-artifact@5.0.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:github/oven-sh/setup-bun@2.2.0",
       "dependsOn": []
     },
     {

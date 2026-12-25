@@ -1,0 +1,24 @@
+{
+  "name": "openmiles-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun run build.ts",
+    "validate": "bun run atlas/cli.ts validate",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome lint --error-on-warnings ."
+  },
+  "dependencies": {
+    "elkjs": "0.12.2"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@fontsource-variable/archivo": "5.3.1",
+    "@fontsource-variable/besley": "5.3.1",
+    "@fontsource-variable/martian-mono": "5.3.1",
+    "@types/bun": "1.5.0",
+    "opentype.js": "2.0.2",
+    "typescript": "7.1.2"
+  }
+}

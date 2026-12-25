@@ -1,0 +1,53 @@
+{
+  "id": "voice",
+  "title": "Voice playback",
+  "subsystem": "digital",
+  "kind": "lifecycle",
+  "summary": "A voice carries one sound from load to release. A game polls its status every frame to learn when a line of speech is over.",
+  "since": "3",
+  "sources": [
+    { "file": "src/voice.zig", "symbol": "Voice" },
+    { "file": "src/voice.zig", "symbol": "Voice.start" }
+  ],
+  "variables": [
+    { "name": "bytes", "role": "input", "type": "int", "init": 4096, "min": 0, "max": 65536, "doc": "Length of the sound image the game hands over." },
+    { "name": "loop_count", "role": "input", "type": "int", "init": 2, "min": 0, "max": 8, "doc": "Plays requested; 0 repeats for ever." },
+    { "name": "left", "role": "internal", "type": "int", "init": 0, "min": 0, "max": 8, "doc": "Plays still to go, counting the current one." },
+    { "name": "ended", "role": "output", "type": "bool", "init": 0, "doc": "The end-of-sample callback has fired." }
+  ],
+  "events": [
+    { "id": "load", "label": "AIL_set_sample_file", "doc": "The game hands over a sound image." },
+    { "id": "start", "label": "AIL_start_sample", "doc": "The game starts the voice from the beginning." },
+    { "id": "stop", "label": "AIL_stop_sample", "doc": "The game halts the voice where it is." },
+    { "id": "resume", "label": "AIL_resume_sample", "doc": "The game continues a halted voice." },
+    { "id": "data-end", "label": "Buffer runs out", "doc": "The mixer reads past the last frame." },
+    { "id": "release", "label": "AIL_release_sample_handle", "doc": "The game gives the handle back." }
+  ],
+  "initial": "empty",
+  "states": [
+    { "id": "empty", "label": "Empty", "value": "SMP_DONE = 2", "doc": "The handle exists but holds no sound." },
+    { "id": "ready", "label": "Ready", "value": "SMP_DONE = 2", "doc": "A sound is loaded and has not been started." },
+    { "id": "playing", "label": "Playing", "value": "SMP_PLAYING = 4", "doc": "The mixer reads frames from the voice." },
+    { "id": "at-end", "label": "Another pass?", "doc": "The voice decides whether to rewind or to finish.", "kind": "choice" },
+    { "id": "stopped", "label": "Stopped", "value": "SMP_STOPPED = 8", "doc": "The voice is halted and keeps its position." },
+    { "id": "done", "label": "Done", "value": "SMP_DONE = 2", "doc": "Every pass has been heard." },
+    { "id": "released", "label": "Released", "doc": "The handle is gone and must not be used.", "kind": "final" }
+  ],
+  "transitions": [
+    { "from": "empty", "to": "ready", "event": "load", "guard": "bytes > 0", "calls": ["backend_seek"], "doc": "The image is accepted and the voice is armed.", "src": { "file": "src/voice.zig", "at": "self.loaded = true;" } },
+    { "from": "empty", "to": "empty", "event": "load", "doc": "An empty image is refused.", "src": { "file": "src/voice.zig", "at": "if (bytes == 0) return false;" } },
+    { "from": "ready", "to": "playing", "event": "start", "actions": ["left = loop_count", "ended = false"], "calls": ["backend_start"], "doc": "The voice starts from its first frame.", "src": { "file": "src/voice.zig", "at": "if (!self.loaded) return;" } },
+    { "from": "playing", "to": "playing", "event": "start", "actions": ["left = loop_count"], "calls": ["backend_start"], "doc": "Starting a playing voice rewinds it.", "src": { "file": "src/voice.zig", "at": "if (!self.loaded) return;" } },
+    { "from": "playing", "to": "stopped", "event": "stop", "calls": ["backend_stop"], "doc": "The voice halts and keeps its place.", "src": { "file": "src/voice.zig", "at": "self.paused = true;" } },
+    { "from": "stopped", "to": "playing", "event": "resume", "calls": ["backend_start"], "doc": "The voice continues where it halted.", "src": { "file": "src/voice.zig", "at": "self.paused = false; // resume" } },
+    { "from": "playing", "to": "at-end", "event": "data-end", "guard": "left > 0", "actions": ["left = left - 1"], "doc": "The last frame has been mixed.", "src": { "file": "src/voice.zig", "at": "self.loops -= 1;" } },
+    { "from": "playing", "to": "at-end", "event": "data-end", "doc": "A voice that repeats for ever has no count to lower.", "src": { "file": "src/voice.zig", "at": "if (self.loops == 0) return self.rewind();" } },
+    { "from": "at-end", "to": "playing", "guard": "loop_count == 0 || left > 0", "calls": ["backend_seek"], "doc": "Another pass is due, so the voice rewinds.", "src": { "file": "src/voice.zig", "at": "if (self.loops > 0) return self.rewind();" } },
+    { "from": "at-end", "to": "done", "guard": "loop_count != 0 && left <= 0", "actions": ["ended = true"], "doc": "No pass is left and the callback fires.", "src": { "file": "src/voice.zig", "at": "self.done = true;" } },
+    { "from": "done", "to": "playing", "event": "start", "actions": ["left = loop_count", "ended = false"], "calls": ["backend_start"], "doc": "A finished voice can be started again.", "src": { "file": "src/voice.zig", "at": "if (!self.loaded) return;" } },
+    { "from": "*", "to": "released", "event": "release", "calls": ["backend_uninit"], "doc": "The voice leaves the mixer and the handle dies.", "src": { "file": "src/voice.zig", "at": "backend_uninit(self);" } }
+  ],
+  "related": ["tick"],
+  "notes": ["The fixture counts whole passes and ignores the frame position."],
+  "findings": ["A voice that never held a sound reports SMP_DONE, the same value as one that has finished."]
+}

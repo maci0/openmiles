@@ -292,3 +292,23 @@ every call would use a null pointer.
 `deps/README.md` to update it. Declare new exports in `src/mss.h` in the
 same change. `make check-header` compares it with `src/main.zig`'s export
 table for every `-Dmss-version`.
+
+## The website and the atlas
+
+<https://maci0.github.io/openmiles/> is built from `site/` and
+`docs/statemachines/` by `.github/workflows/pages.yml` on every push to `main`
+that touches them or `src/`. It needs [Bun](https://bun.sh) at the version in
+`site/.bun-version`. From `site/`:
+
+```bash
+bun install --frozen-lockfile
+bun run validate                      # every machine definition and its citations
+bun run build                         # writes site/dist
+bun test                              # after a build: links, simulator, citations
+bun run shared/brand/generate.ts      # redraws logos, icons, banners and sleeves
+```
+
+An atlas citation quotes source text, so a `src/` edit that removes or
+duplicates cited text fails `bun run validate`: update the machine with the
+code. Rules: [docs/statemachines/AUTHORING.md](https://github.com/maci0/openmiles/blob/main/docs/statemachines/AUTHORING.md)
+for definitions, [site/DESIGN.md](https://github.com/maci0/openmiles/blob/main/site/DESIGN.md) for anything visible.

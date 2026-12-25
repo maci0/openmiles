@@ -1,0 +1,73 @@
+name: Pages
+
+on:
+  push:
+    branches: ["main"]
+    # src is here because the atlas cites source lines by their text: an edit
+    # that removes cited code must fail this build.
+    paths:
+      - ".github/workflows/pages.yml"
+      - "docs/statemachines/**"
+      - "site/**"
+      - "src/**"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - ".github/workflows/pages.yml"
+      - "docs/statemachines/**"
+      - "site/**"
+      - "src/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Never cancel a deployment halfway; a superseded pull request build may go.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build site and atlas
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
+        with:
+          bun-version-file: site/.bun-version
+      - run: bun install --frozen-lockfile
+        working-directory: site
+      - run: bun run validate
+        working-directory: site
+      - run: bun run lint
+        working-directory: site
+      - run: bun run typecheck
+        working-directory: site
+      - run: bun run build
+        working-directory: site
+      - run: bun test
+        working-directory: site
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: site/dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
