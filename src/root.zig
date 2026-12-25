@@ -1,9 +1,13 @@
-//! `openmiles` module root. Layering (outermost first; dependencies point inward):
-//!   main.zig      DLL root (DllMain + PE export table only)
-//!   api/*.zig     AIL_*/Miles*/RIB_* C ABI (uses engine only via re-exports here)
+//! The `openmiles` module root: everything but the exported C ABI hangs off
+//! this file.
+//!
+//! Layering, outermost first:
+//!
+//!   main.zig      the DLL root, owns DllMain and the PE export table only
+//!   api/*.zig     the AIL_*/Miles*/RIB_* C ABI, one module per SDK area
 //!   engine/*.zig  drivers, mixers, codecs, loaders
-//!   rib/          RIB plugin/provider registry
-//!   utils/*.zig   leaves (import std/siblings only; engine imports directly)
+//!   rib/          the RIB plugin/provider registry
+//!   utils/*.zig   leaves: logging, wide strings, fs, dynlib, pure helpers
 //!
 //! Dependencies point inward. `api/` reaches the engine only through the
 //! symbols re-exported here, never by importing an `engine/` file. `utils/` is

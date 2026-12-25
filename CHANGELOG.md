@@ -33,6 +33,12 @@ OpenMiles records notable changes using
 
 ## [Unreleased]
 
+### Changed
+
+- Condensed source comments, script headers and documentation, and re-aimed
+  the threat model's line references to match. No API, export or runtime
+  behavior change since 0.14.38.
+
 ## [0.14.38] - 2026-12-22
 
 ### Fixed
